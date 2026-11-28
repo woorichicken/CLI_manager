@@ -821,7 +821,7 @@ export class ControlApiService {
         const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
         if (!running()) return 'gone'
         await this.deps.mirror.flush(terminalId)
-        const box = agent === 'codex' ? this.deps.mirror.codexInput(terminalId) : this.promptBox(terminalId)
+        const box = agent === 'codex' ? this.deps.mirror.codexInput(terminalId) : this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
@@ -915,12 +915,13 @@ export class ControlApiService {
     }
 
     /**
-     * The program's input box: OpenCode's `┃` composer when one is drawn (its shape is OpenCode's own),
-     * else Claude Code's rule-line box. Without the composer an OpenCode send was never checked for
-     * submission, and an answer's `─` table could read as a box (code review).
+     * The program's input box: OpenCode's `┃` composer for an OpenCode session, else Claude Code's
+     * rule-line box. Without it an OpenCode send was never checked for submission (code review). By the
+     * session's agent, not by what the screen shows: a Claude or Codex answer that quotes OpenCode's
+     * composer rows would read as one (Codex review).
      */
-    private promptBox(sessionId: string): ReturnType<TerminalMirror['inputBox']> {
-        return this.deps.mirror.opencodeInput(sessionId) ?? this.deps.mirror.inputBox(sessionId)
+    private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName): ReturnType<TerminalMirror['inputBox']> {
+        return agent === 'opencode' ? this.deps.mirror.opencodeInput(sessionId) : this.deps.mirror.inputBox(sessionId)
     }
 
     /** How many `[Pasted text #n …]` placeholders the agent's input box shows now (0 without a box). */
