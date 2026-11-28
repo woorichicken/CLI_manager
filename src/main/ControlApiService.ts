@@ -829,7 +829,7 @@ export class ControlApiService {
         await sleep(submitDelay(line.length))
         if (!running()) return 'gone'
         this.write(terminalId, '\r')
-        return (await this.confirmSubmitted(terminalId, line)) ? 'submitted' : 'stuck'
+        return (await this.confirmSubmitted(terminalId, line, undefined, 0, agent)) ? 'submitted' : 'stuck'
     }
 
     /**
@@ -938,12 +938,13 @@ export class ControlApiService {
      * typed. (019248e1: the placeholder was taken as submitted, so an Enter lost
      * there left a long Chat message in the box while the Chat called it sent.)
      */
-    private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0): Promise<boolean> {
+    private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
         const stillInBox = async (): Promise<boolean> => {
             await this.deps.mirror.flush(sessionId)
-            const box = this.promptBox(sessionId)
+            // a loop terminal is no saved session: its agent comes from the caller (Codex review)
+            const box = this.promptBox(sessionId, agent ?? this.findSession(sessionId)?.session.cliToolName)
             return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
         }
 
