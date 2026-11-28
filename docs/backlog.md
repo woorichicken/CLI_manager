@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Getting started 「Connect an AI agent」 — 리뷰 nit 3건(#208, 머지 ddd4e34)
+- Discovered: 2026-11-28 PR #208 독립 리뷰(서브에이전트, head 1c85200 — important 0 · nit 4, ship-bar independent-verify).
+- Evidence: ① 스킬 감지(`skillInstallPaths`, `src/shared/gettingStarted.ts` · `src/main/index.ts` `isSkillInstalled()`)가 `homedir()` 아래 `.claude|.agents|.codex/skills` 만 본다 — 앱의 다른 곳은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME` 을 따르므로, 그걸 쓰고 `~/.agents` 에 스킬이 없는 사람은 4번째 칸이 영영 안 체크된다 ② `GettingStartedCard.tsx` 의 시작 실패 문구(`controlApiError`)가 App 상태에 남아, Settings 에서 API 를 켰다 끈 뒤 옛 오류가 다시 보일 수 있다 ③ `src/main/GettingStarted.ts` `check()` 주석은 「그 칸이 열려 있을 때만 읽는다」인데 실제로는 `ai` 가 미완료인 동안 다른 칸이 열려 있어도 3초마다 플래그 1개 + `existsSync` 3번(비용은 무시할 만함, 주석만 어긋남). (리뷰의 넷째 — 다시 보기 직후 한 확인 동안 「API: Off」 깜빡임 — 은 다음 확인이 고쳐서 뺐다.)
+- Why deferred: 머지 기준(T2 GO) 통과 뒤 나온 nit 이고, 기본 설정 사용자에게는 안 보인다.
+- Trigger: 4번째 칸이 안 체크된다는 제보(특히 `CLAUDE_CONFIG_DIR` 사용자) · Getting started 를 다시 만질 때.
+- Fix direction: ① `skillInstallPaths` 에 `CLAUDE_CONFIG_DIR/skills`·`CODEX_HOME/skills` 를 더하고(환경변수가 있을 때만) T159 유닛에 한 줄 ② API 가 켜진 상태를 받으면 `controlApiError` 를 비움 ③ 주석을 실제 동작에 맞춤.
+- Owner: 없음
+
 ### Getting started 카드가 좁은 창에서 찌그러진다 — 사이드바가 열린 채 메인 칸이 약 110px 일 때
 - Discovered: 2026-11-27 온보딩 4번째 칸 작업(onboarding-1127)의 390 폭 캡처.
 - Evidence: 창 폭 390 + 사이드바 열림(256px)이면 메인 칸이 약 110px 라 풀 카드(`w-[360px] max-w-[calc(100%-32px)]`)의 글이 한 글자 폭으로 접힌다 — 4번째 칸을 넣기 **전 판에서도 같다**(`~/Downloads/_batches/onboarding-1127/review/shots/a-fresh-full-390-before.png`). 데스크톱 앱이라 실사용 폭이 아닐 수 있다.
