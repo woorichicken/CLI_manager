@@ -25,6 +25,52 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - 제안: 메인 칸이 카드 최소폭(약 240px)보다 좁으면 풀 카드 대신 사이드바 아래 compact 로 보내거나 사이드바를 접는 안내.
 - Why deferred: 이번 범위(4번째 칸)가 아니고, 이 폭이 실제로 쓰이는지 사람이 정해야 한다.
 - Trigger: 좁은 창 제보가 오거나 앱 최소 창 폭을 정할 때.
+
+### OpenCode — 남은 것: 질문·권한 카드 · fork · `@skill` · 2.x 저장소 · 기본 밖 저장소
+- Discovered: 2026-11-27 `feat/opencode-1127` 1차(세션 찾기·재시작 resume·Chat 읽기/보내기/Stop·화면 상태 — T193–T196). 조사 브리프 `~/Downloads/_batches/agents-port-1127/port-opencode.md`.
+- Evidence: 질문 패널(`↑↓ select  enter submit  esc dismiss`, 실제 화면 `tests/terminal/fixtures/opencode/opencode-1.18.15-question.*`)은 카드 없이 터미널에서 답한다 — 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐. 권한 화면(`△ Permission required`)은 herdr 규칙만 있고 녹화 못 함(기본 권한이 bash 를 허락). `opencode --session <id> --fork` 가 1.18.15 에 있어 Reply in thread 가 가능. `@skill` 보내기는 ovis `opencode-skill-attach.ts`(Tab 으로 자동완성 받기, 픽스처 필요). 2.x(`session_v2` · 백그라운드 서비스 `service.json`)는 ovis 가 읽지만 이 Mac 은 1.18.15. 리더는 앱 환경의 기본 저장소만 읽는다 — 프로세스가 `OPENCODE_DB` 로 다른 저장소를 쓰면 동기화는 찾아도(lsof) Chat 은 「not found」.
+- Why deferred: 1차 범위는 agy 와 같은 「정상 사용」(사람 11-27 「opencode 까지」).
+- Trigger: opencode 질문을 Chat 에서 답하고 싶다는 제보 → 녹화한 화면으로 카드 · 권한 화면이 보이면 그때 녹화 · opencode 2.x 로 올리면 `session_v2` 읽기(ovis 2.x 시험 fixme 를 풀면서) · `OPENCODE_DB` 를 쓰는 사람이 나오면 세션에 저장소 경로를 같이 저장.
+- 폰: OpenCode 세션도 폰에서는 Terminal 만이다 — `phoneSetup.ts` 의 에이전트 판정 두 줄이 claude·codex 만 본다. agy 와 같은 결함으로 `found-defects.md` 「폰 — agy(Antigravity) 세션에 Chat 이 없다」에 적혀 있고, 그 고침(「Chat 이 읽는 에이전트」 목록 한 곳)이 OpenCode 도 함께 연다.
+- Owner: 없음
+
+### OpenCode — 코드 리뷰가 남긴 작은 것 5건 (#210)
+- Discovered: 2026-11-28 `/code-review feat/opencode-1127`(중요 2건은 같은 PR 에서 고침 — 이름 겹침 소거 · 보낸 글 확인).
+- Evidence: ① Stop 이 둘째 Esc 를 못 보내도(`esc again to interrupt` 가 1초 안에 안 뜸) `stopped` 를 돌려준다(`ConversationService.ts` `secondEsc`) ② `OpencodeSessionSync.sync()` 가 터미널을 보기 전에 mark·titles·scannedAt 을 저장해, 한 터미널의 SQLite busy 예외가 그 틱 전체를 버리고 30초까지 미룬다 ③ 잘린 제목 비교가 JS UTF-16 `slice(0, 37)` ↔ SQLite `substr` 코드포인트라 37자 근처 이모지 제목은 못 찾는다(`opencodeStore.ts`) ④ `validateCliSessionIds` 가 OpenCode 를 건너뛰어 지운 세션의 묶음이 남는다(재시작마다 `--session ses_gone`) ⑤ 렌더러 `resumeCommand.ts` 의 OpenCode 재시작 명령이 저장된 `cliCommand` 옵션을 빼고 보인다(main 이 치는 것과 다름).
+- Why deferred: 리뷰 등급 nit — 정상 사용에선 안 보이거나 드물다.
+- Trigger: OpenCode Stop 이 「멈췄다」는데 계속 돈다는 제보 · OpenCode 세션이 Chat 버튼을 늦게 얻거나 못 얻음 · 지운 세션이 재시작마다 열림 → 그 줄부터.
+- Fix direction: ① `secondEsc` 가 보냈는지 돌려주고 못 보냈으면 `not_stopped` ② 루프 뒤에 저장하고 터미널마다 try/catch ③ `Array.from(title)` 로 자르기 ④ 앱 저장소를 읽을 수 있고 `OPENCODE_DB`·`XDG_DATA_HOME` 이 없을 때만 지움 ⑤ `opencodeStartCommand` 규칙으로 만들기.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 첫 묶음 ② — Chat 입력칸 `@` 세션 태그가 폰에 없다
+- Discovered: 2026-11-28 phone-parity-1128 대화 세션(제보 61f92f7c 「맥북 데스크톱에서 되는거 웹에서도 다 되었으면」). 사람 11-28 「진행하자」 — 추천안 A(PR 폰 한 줄 + 격차 백로그) 채택, 첫 묶음 순서 agy → @ 세션 → 스레드.
+- Evidence: `ChatTransport.listSessionMentions` 는 선택 메서드고(`src/shared/conversation.ts`) Mac 만 구현한다(`utils/electronChatTransport.ts` — 렌더러의 세션 목록·관계·최근 본 순). `phone/phoneChatTransport.ts` 에 없어서 `Composer.tsx:354` 가 「Sessions」 묶음을 말없이 건너뛴다.
+- Why deferred: 폰 서버에 경로가 새로 필요하다(폰 렌더러는 Mac 의 세션 목록·관계를 안 들고 있다).
+- Trigger: 첫 묶음 ① agy 폰 Chat(`found-defects.md`)을 고친 다음.
+- Fix direction: 폰 서버 `GET /api/phone/chat/<id>/mentions?q=` — main 이 `sessionMentionsFor`(`utils/sessionMentions.ts`, 순수 함수)를 `workspaces`·`sessionRelations`·`recentSessions` 저장값으로 부르고, 넣는 글(`이름 (climanager://session/<8자>)`)은 Mac 과 같다. 보기 전용 기기는 빈 목록. 시험은 T170 화면 판정을 폰(390)에서.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 검색으로만 닿는다
+- Discovered: 2026-11-28 phone-parity-1128(위와 같음).
+- Evidence: 폰 세션 목록은 답 스레드를 뺀다(`phone/sessionListLines.ts:25`, Mac 사이드바와 같은 규칙 1b965ad1). Mac 은 대신 답 아래 칩·옆 스레드 칸·Threads 목록(💬)으로 닿는데, 폰은 셋 다 없다 — `ChatTransport.getThreads`·`subscribeThreads` 미구현이고 `ChatView/index.tsx:182·242` 가 `touch` 면 끈다(이유 주석 없음). Fork(모달)는 폰에도 있어서 폰에서 만든 스레드가 목록에서 바로 사라진다.
+- Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩을 누르면 무엇을 여는지 정해야 한다.
+- Trigger: 첫 묶음 ② 다음, 또는 폰에서 스레드를 못 찾는다는 제보.
+- Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
+- Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
+- Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · 메모 고치기(읽기만, `PhoneMemoPanel.tsx`) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
+- Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. `@` 파일은 결정 0010(대화가 이름 댄 파일만)의 범위를 넓히는 일이라 결정이 먼저다.
+- Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
+- Fix direction: 하나씩 이 항목에서 떼어 제 항목으로 옮긴다. 새 기능 PR 은 `.claude/rules/phone-parity-checklist.md` 의 「폰:」 한 줄을 적는다.
+- Owner: 없음
+
+### `check:publish` 의 「unpushed release commit」이 `docs(release-todos)` 커밋을 릴리즈로 읽는다
+- Discovered: 2026-11-28 fb-1128 팀장 — `git switch -c <브랜치> origin/main` 으로 딴 브랜치(upstream = origin/main)에서 ship-bar `check:publish` 가 exit 1.
+- Evidence: `scripts/prepublish-check.cjs:194-205` — `@{upstream}..HEAD` 커밋 제목을 `/릴리즈|release|chore: v\d/i` 로 보고, `docs(release-todos): …` 한 줄이 걸려 FAIL. upstream 을 제 원격 브랜치로 바꾸자(`git branch -u origin/<브랜치>`) 통과. 같은 회차 sidebar 브랜치는 처음부터 제 원격을 추적해 통과했다.
+- Why deferred: 이번 범위(제보) 밖이고, 우회(upstream 바로잡기)가 한 줄이다.
+- Trigger: 다음에 이 FAIL 을 또 보거나 prepublish-check 를 만질 때 → 정규식을 버전 꼴(`release v\d`·`chore: v\d`·`릴리즈 \d`)로 좁히고, upstream 이 기본 브랜치면 그 검사를 건너뛴다. 시험: `release-todos` 제목 커밋은 통과 · `chore: v1.39.0` 은 FAIL.
 - Owner: 없음
 
 ### Grok CLI(`grok`, xAI Grok Build) 붙이기 — 설치·실제 화면 녹화가 먼저
