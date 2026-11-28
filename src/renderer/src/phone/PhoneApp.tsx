@@ -405,7 +405,9 @@ export function PhoneApp() {
         showQuickReplies: quickRepliesOn,
         quickReplies: me.quickReplies ?? [],
         quickReplyColors: me.quickReplyColors as ChatPreferences['quickReplyColors'],
-        pinLastMessage: pinLastOn
+        pinLastMessage: pinLastOn,
+        // Settings › Chat «Collapse work» on the Mac — the phone has no switch of its own for it
+        foldWork: me.foldWork !== false
     }
 
     return (

@@ -1,12 +1,18 @@
-import { useEffect, useRef } from 'react'
-import { MoreHorizontal, Pencil, Power, StickyNote } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Copy, MoreHorizontal, Pencil, Power, StickyNote } from 'lucide-react'
 import type { PhoneSession } from '../../../shared/phone'
+import { copyWords } from './DocSendSheet'
+
+/** How long «Copied» shows before the menu closes by itself. */
+const COPIED_MS = 900
 
 /**
  * The ⋯ at the end of a session row and its small menu (f683eafe): what a held press used to hide,
  * in plain sight — Rename, Memo when the session has one, and End session (f683eafe r2, the person
  * on 11-23: 「나는 넣었으면 좋겠고」 — decision 0009). Only for a device that may type; the held press
  * still renames. End asks first (PhoneEndSheet); the phone still never makes a session.
+ * Copy Session ID is the Mac row's own (CopyNotice) — the full id, for a chat or an agent; it leaves the phone
+ * for its clipboard only.
  */
 export function SessionRowMenu({
     session,
@@ -26,6 +32,15 @@ export function SessionRowMenu({
     onEnd: () => void
 }) {
     const box = useRef<HTMLDivElement>(null)
+    const [copied, setCopied] = useState<'yes' | 'no' | null>(null)
+    useEffect(() => {
+        if (!open) setCopied(null)
+    }, [open])
+    useEffect(() => {
+        if (copied === null) return
+        const timer = window.setTimeout(onClose, COPIED_MS)
+        return () => window.clearTimeout(timer)
+    }, [copied, onClose])
     useEffect(() => {
         if (!open) return
         // a tap anywhere else, or Escape, closes it — as the Mac's context menus do (540ceb60)
@@ -62,6 +77,18 @@ export function SessionRowMenu({
                     <button type="button" role="menuitem" data-testid="phone-row-menu-rename" onClick={onRename}>
                         <Pencil size={14} aria-hidden="true" />
                         Rename
+                    </button>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="phone-row-menu-copy-id"
+                        data-copied={copied ?? undefined}
+                        onClick={() => {
+                            void copyWords(session.id).then((done) => setCopied(done ? 'yes' : 'no'))
+                        }}
+                    >
+                        <Copy size={14} aria-hidden="true" />
+                        {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Could not copy' : 'Copy Session ID'}
                     </button>
                     {session.memoPages !== undefined && (
                         <button type="button" role="menuitem" data-testid="phone-row-menu-memo" onClick={onMemo}>

@@ -812,44 +812,46 @@ function claudeSessionFor(id: string): { cliSessionId: string; cwd: string } | u
     }
     return claudeSessions.get(id)
 }
+// a red dot after a turn that ended on an API error (fb-1123 3239a243): from the Claude transcript's last turn.
+// The sidebar's poller and the phone's (its list's dot and alerts) ask the same function.
+const lastTurnApiError = (terminalId: string): string | null => {
+    const session = claudeSessionFor(terminalId)
+    if (!session) return null
+    // a transcript not on disk yet (or gone) is looked for again after a while, not every second:
+    // locate scans every project folder when the direct path misses
+    const missedAt = apiErrorMisses.get(session.cliSessionId)
+    if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
+    const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd)
+    if (!file) {
+        apiErrorMisses.set(session.cliSessionId, Date.now())
+        return null
+    }
+    apiErrorMisses.delete(session.cliSessionId)
+    const error = apiErrorTails.read(file)
+    // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
+    // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
+    if (!error) {
+        agentInFront.delete(terminalId)
+        return null
+    }
+    // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. Read with `ps`
+    // (node-pty's foreground name gives the shell's path on macOS while a program runs), only while there is
+    // an error, at most every few seconds; until the first answer, no dot
+    const front = agentInFront.get(terminalId)
+    if (!front || Date.now() - front.at >= AGENT_IN_FRONT_TTL_MS) {
+        if (!front?.reading) {
+            agentInFront.set(terminalId, { ...(front ?? { agent: false, at: 0 }), reading: true })
+            void terminalManager.foregroundProgram(terminalId).then((group) => {
+                agentInFront.set(terminalId, { agent: group !== null, at: Date.now(), reading: false })
+            })
+        }
+    }
+    return front && front.at > 0 && front.agent ? error : null
+}
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
-    // a red dot after a turn that ended on an API error (fb-1123 3239a243): from the Claude transcript's last turn
-    lastTurnError: (terminalId) => {
-        const session = claudeSessionFor(terminalId)
-        if (!session) return null
-        // a transcript not on disk yet (or gone) is looked for again after a while, not every second:
-        // locate scans every project folder when the direct path misses
-        const missedAt = apiErrorMisses.get(session.cliSessionId)
-        if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
-        const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd)
-        if (!file) {
-            apiErrorMisses.set(session.cliSessionId, Date.now())
-            return null
-        }
-        apiErrorMisses.delete(session.cliSessionId)
-        const error = apiErrorTails.read(file)
-        // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
-        // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
-        if (!error) {
-            agentInFront.delete(terminalId)
-            return null
-        }
-        // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. Read with `ps`
-        // (node-pty's foreground name gives the shell's path on macOS while a program runs), only while there is
-        // an error, at most every few seconds; until the first answer, no dot
-        const front = agentInFront.get(terminalId)
-        if (!front || Date.now() - front.at >= AGENT_IN_FRONT_TTL_MS) {
-            if (!front?.reading) {
-                agentInFront.set(terminalId, { ...(front ?? { agent: false, at: 0 }), reading: true })
-                void terminalManager.foregroundProgram(terminalId).then((group) => {
-                    agentInFront.set(terminalId, { agent: group !== null, at: Date.now(), reading: false })
-                })
-            }
-        }
-        return front && front.at > 0 && front.agent ? error : null
-    },
+    lastTurnError: lastTurnApiError,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
     // Tests read tick timings from main (window.__termDebug has no view of main).
     onTick: process.env.CLIMANGER_TERM_DEBUG === '1'
@@ -4332,6 +4334,7 @@ app.whenReady().then(async () => {
             }
         },
         hookStatus: (id) => agentStatusResolver.getStatus(id),
+        lastTurnError: lastTurnApiError,
         broadcast,
         mask: { homeDir: os.homedir(), username: currentUsername() },
         userDataDir: app.getPath('userData'),

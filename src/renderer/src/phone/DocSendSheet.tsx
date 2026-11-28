@@ -25,7 +25,7 @@ const COPIED_MS = 1500
  * The phone page is http over USB (localhost) and https over Tailscale. Where the async clipboard is missing or refuses,
  * the older copy command still works from a press. False: neither did.
  */
-async function copyWords(text: string): Promise<boolean> {
+export async function copyWords(text: string): Promise<boolean> {
     try {
         await navigator.clipboard.writeText(text)
         return true

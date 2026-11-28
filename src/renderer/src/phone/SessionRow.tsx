@@ -12,6 +12,7 @@ import { PhoneRenameBar } from './PhoneRenameBar'
 
 const STATE_TEXT: Partial<Record<PhoneSession['state'], string>> = {
     working: 'Working…',
+    error: 'Turn failed',
     stopped: 'Not running',
     exited: 'Exited'
 }
@@ -160,6 +161,9 @@ export function SessionRow({
                     {stateText && <span className="phone-row-sub"> · {stateText}</span>}
                 </span>
                 {session.state === 'waiting' && <span className="phone-row-question" data-testid="phone-row-question">{session.question ?? 'Waiting for you'}</span>}
+                {session.state === 'error' && session.error && (
+                    <span className="phone-row-question phone-row-error" data-testid="phone-row-error">{session.error.replace(/^API Error:\s*/, '')}</span>
+                )}
             </span>
         </button>
     )
