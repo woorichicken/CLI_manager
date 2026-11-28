@@ -97,6 +97,8 @@ export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' |
     quickRepliesSet?(): boolean
     /** Settings › Chat «Keep my last message on top»: a phone follows it until it chooses */
     pinLastMessage?(): boolean
+    /** Settings › Chat «Collapse work» is off: a phone opens the running block too, as the Mac does */
+    foldWorkOff?(): boolean
 }
 
 export interface PhoneRequestAccess {
@@ -422,6 +424,8 @@ export class PhoneServer {
             ...(access.role === 'drive' && this.quickReplyColors() ? { quickReplyColors: this.quickReplyColors() } : {}),
             ...(access.role === 'drive' && this.deps.quickRepliesSet?.() ? { quickRepliesSet: true } : {}),
             ...(this.deps.pinLastMessage?.() ? { pinLastMessage: true } : {}),
+            // only the off state travels: an older page treats a missing key as the default (on)
+            ...(this.deps.foldWorkOff?.() ? { foldWork: false as const } : {}),
             // no Dock on this Mac: the page has no line for it at all
             ...(this.deps.dock?.installed() ? { dock: true as const } : {})
         }

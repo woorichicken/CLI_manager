@@ -364,6 +364,9 @@ body.phone-body #root {
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
+.phone-row-error {
+    color: #f87171;
+}
 .phone-dot {
     width: 8px;
     height: 8px;
@@ -384,6 +387,12 @@ body.phone-body #root {
 }
 .phone-dot-idle {
     border-color: var(--text-tertiary);
+}
+/* the sidebar's red dot: the last turn ended on an API error */
+.phone-dot-error {
+    background: #ef4444;
+    border-color: #ef4444;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2);
 }
 .phone-dot-exited,
 .phone-dot-stopped {

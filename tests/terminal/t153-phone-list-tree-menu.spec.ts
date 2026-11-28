@@ -213,7 +213,7 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
     await tap(cdp, phone, more(CHIEF))
     const menu = phone.locator(`[data-testid="phone-row-menu"][data-session-id="${CHIEF}"]`)
     await expect(menu).toBeVisible()
-    await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Memo', 'End session'])
+    await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'Memo', 'End session'])
     const menuBox = (await menu.boundingBox())!
     expect(menuBox.x + menuBox.width, 'menu inside the screen').toBeLessThanOrEqual(390)
     await shot(phone, 'E-menu-390')
@@ -234,7 +234,7 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
 
     // a session without a memo: no Memo
     await tap(cdp, phone, more(TALK))
-    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${TALK}"]`).getByRole('menuitem')).toHaveText(['Rename', 'End session'])
+    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${TALK}"]`).getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'End session'])
 
     // Rename: the same editor as the held press; the Mac sidebar and the store follow
     await tap(cdp, phone, '[data-testid="phone-row-menu-rename"]')

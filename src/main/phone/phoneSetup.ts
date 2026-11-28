@@ -53,6 +53,8 @@ export interface PhoneSetupDeps {
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
     hookStatus(id: string): AgentStatusUpdate | null
+    /** the API error a Claude session's last turn ended on (the sidebar's red dot, fb-1123 3239a243) */
+    lastTurnError?(id: string): string | null
     broadcast(channel: string, payload: unknown): void
     mask: MaskOptions
     userDataDir: string
@@ -111,6 +113,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const poller = new SessionScreenStatusPoller({
         mirror: deps.mirror,
         hookStatus: deps.hookStatus,
+        ...(deps.lastTurnError ? { lastTurnError: deps.lastTurnError } : {}),
         publish: (message) => {
             if (message.changes.length > 0) server.statusChanged(message.changes)
         }
@@ -160,6 +163,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             else if (deps.mirror.hasExited(session.id)) state = 'exited'
             else if (dot?.state === 'waiting') state = 'waiting'
             else if (dot?.state === 'working') state = 'working'
+            else if (dot?.state === 'error') state = 'error'
             const agent = session.cliToolName === 'claude' ? 'claude' : session.cliToolName === 'codex' ? 'codex' : null
             const folderId = session.sessionFolderId && sessionFolders.some((f) => f.id === session.sessionFolderId) ? session.sessionFolderId : undefined
             const logo = session.templateId ? logoOf.get(session.templateId) : undefined
@@ -177,6 +181,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 agent,
                 state,
                 ...(state === 'waiting' && dot?.question ? { question: maskLine(dot.question) } : {}),
+                ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
                 ...(folderId ? { sessionFolderId: folderId } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
@@ -283,6 +288,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         },
         quickRepliesSet: () => ((deps.store.get('settings') as UserSettings | undefined)?.chat?.quickReplies ?? []).some((reply) => reply.trim()),
         pinLastMessage: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.pinLastMessage === true,
+        foldWorkOff: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.foldWork === false,
         // what a disconnected device left in a Chat queue is not typed later (F03)
         onDeviceRevoked: (deviceId) => {
             queueHooks.deviceRevoked(deviceId)
