@@ -19,6 +19,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Getting started 카드가 좁은 창에서 찌그러진다 — 사이드바가 열린 채 메인 칸이 약 110px 일 때
+- Discovered: 2026-11-27 온보딩 4번째 칸 작업(onboarding-1127)의 390 폭 캡처.
+- Evidence: 창 폭 390 + 사이드바 열림(256px)이면 메인 칸이 약 110px 라 풀 카드(`w-[360px] max-w-[calc(100%-32px)]`)의 글이 한 글자 폭으로 접힌다 — 4번째 칸을 넣기 **전 판에서도 같다**(`~/Downloads/_batches/onboarding-1127/review/shots/a-fresh-full-390-before.png`). 데스크톱 앱이라 실사용 폭이 아닐 수 있다.
+- 제안: 메인 칸이 카드 최소폭(약 240px)보다 좁으면 풀 카드 대신 사이드바 아래 compact 로 보내거나 사이드바를 접는 안내.
+- Why deferred: 이번 범위(4번째 칸)가 아니고, 이 폭이 실제로 쓰이는지 사람이 정해야 한다.
+- Trigger: 좁은 창 제보가 오거나 앱 최소 창 폭을 정할 때.
+
 ### OpenCode — 남은 것: 질문·권한 카드 · fork · `@skill` · 2.x 저장소 · 기본 밖 저장소
 - Discovered: 2026-11-27 `feat/opencode-1127` 1차(세션 찾기·재시작 resume·Chat 읽기/보내기/Stop·화면 상태 — T193–T196). 조사 브리프 `~/Downloads/_batches/agents-port-1127/port-opencode.md`.
 - Evidence: 질문 패널(`↑↓ select  enter submit  esc dismiss`, 실제 화면 `tests/terminal/fixtures/opencode/opencode-1.18.15-question.*`)은 카드 없이 터미널에서 답한다 — 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐. 권한 화면(`△ Permission required`)은 herdr 규칙만 있고 녹화 못 함(기본 권한이 bash 를 허락). `opencode --session <id> --fork` 가 1.18.15 에 있어 Reply in thread 가 가능. `@skill` 보내기는 ovis `opencode-skill-attach.ts`(Tab 으로 자동완성 받기, 픽스처 필요). 2.x(`session_v2` · 백그라운드 서비스 `service.json`)는 ovis 가 읽지만 이 Mac 은 1.18.15. 리더는 앱 환경의 기본 저장소만 읽는다 — 프로세스가 `OPENCODE_DB` 로 다른 저장소를 쓰면 동기화는 찾아도(lsof) Chat 은 「not found」.
