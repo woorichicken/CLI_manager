@@ -33,14 +33,17 @@ export function SessionRowMenu({
 }) {
     const box = useRef<HTMLDivElement>(null)
     const [copied, setCopied] = useState<'yes' | 'no' | null>(null)
+    // a copy that ends after this menu closed (another row's opened meanwhile) must not close that one
+    const openRef = useRef(open)
+    openRef.current = open
     useEffect(() => {
         if (!open) setCopied(null)
     }, [open])
     useEffect(() => {
-        if (copied === null) return
+        if (copied === null || !open) return
         const timer = window.setTimeout(onClose, COPIED_MS)
         return () => window.clearTimeout(timer)
-    }, [copied, onClose])
+    }, [copied, open, onClose])
     useEffect(() => {
         if (!open) return
         // a tap anywhere else, or Escape, closes it — as the Mac's context menus do (540ceb60)
@@ -84,7 +87,9 @@ export function SessionRowMenu({
                         data-testid="phone-row-menu-copy-id"
                         data-copied={copied ?? undefined}
                         onClick={() => {
-                            void copyWords(session.id).then((done) => setCopied(done ? 'yes' : 'no'))
+                            void copyWords(session.id).then((done) => {
+                                if (openRef.current) setCopied(done ? 'yes' : 'no')
+                            })
                         }}
                     >
                         <Copy size={14} aria-hidden="true" />
