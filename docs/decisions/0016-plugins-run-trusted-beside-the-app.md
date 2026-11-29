@@ -1,0 +1,79 @@
+---
+description: When adding, installing, running or drawing a plugin (Settings › Plugins), changing what a plugin's server process or panel may reach, the `climanager-plugin:` scheme, or how a plugin is shared and updated
+authority: Rationale for running a person's chosen plugins as trusted code in a process beside the app, drawn in an isolated frame, shared from a pinned Git commit
+status: active
+owner: maintainer
+last-reviewed: 2026-11-29
+---
+
+# 0016. Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit
+
+## Context
+
+The person asked for plugins the way Paseo has them (paseo.sh/docs/plugins, read 2026-11-24 and 11-29): someone else's code that
+adds a screen or an `@` menu group, shared like a skill. Paseo runs a plugin's server code as a child of its daemon with the
+user's rights — "trusted, unsandboxed" in its own words — and leans on a global switch (off by default), a reviewed registry
+pinned to a commit, and a "where your data goes" note.
+
+The first recommendation here was a wall: commands that print JSON, a frame with no network, a token scoped to some sessions.
+The person's answer: *the code runs on my own computer anyway*. That holds. A skill's scripts, `statusCommand` (a login shell,
+`statusCommand.ts`), brew and npm packages already run with the same rights, and nobody walls them. What a plugin adds that
+those do not is three accidents, not a new trust boundary:
+
+1. The terminals live in the main process (`TerminalManager`). Code loaded into main shares a crash and an event loop with
+   every PTY — a plugin's busy loop would freeze typing.
+2. A plugin that updates itself changes under the person without them seeing it.
+3. The window's renderer holds `window.api`, which types into any terminal. A panel drawn there could type into a session by
+   mistake (or by a bug), not only by intent.
+
+## Decision
+
+- **Trusted code, chosen by the person.** A plugin is a folder with `climanager-plugin.json`. Nothing installs itself; nothing
+  runs until the person turns on the global switch (Settings › Plugins, off by default) and the plugin's own switch. With the
+  global switch off there is no process, timer or listener for plugins.
+- **The server runs in its own process, never in main.** `server` in the manifest is a JavaScript (or type-strippable
+  TypeScript) file. The app starts it with its own executable as Node (`ELECTRON_RUN_AS_NODE=1`) — no `node` on `PATH` is
+  needed, which a Finder launch would not have. It has the user's rights, like Paseo's: files, processes, network. It does not
+  get the Control API token; it may read the discovery file like any other process the person runs. It talks to the app over
+  stdin/stdout, one JSON object per line (`id` + `method` + `params` → `id` + `result` | `error`).
+- **A crash restarts it, three times a minute.** The fourth exit inside 60 seconds turns the plugin off, and Settings › Plugins
+  shows why and the last lines it printed. Turning it on again starts the count over.
+- **The panel is drawn in an isolated frame on a custom scheme**, `climanager-plugin://plugin/<token>/<file>` — the same kind of
+  frame as a report (0013): `sandbox="allow-scripts allow-forms allow-modals"` without `allow-same-origin`, the same flags in a
+  `Content-Security-Policy: sandbox` header, so the page has an opaque origin and `parent.api` throws. Its sources are its own
+  folder. It reaches the app only through a bridge the frame's host keeps: a message from that frame's window may call **its own
+  plugin's** server methods, nothing else. The plugin id comes from the frame the host made, never from the message. No terminal
+  input, no session list, no `window.api`.
+- **Network is warned, not walled.** A manifest lists where its data goes (`network`: origins). The install and update screens
+  show them first, in a warning the person must accept; the panel's `connect-src` allows exactly those (https, or http on
+  `localhost`/`127.0.0.1`). The server is not limited — it is a Node process — so the list is a disclosure the person reads, as in
+  Paseo's registry.
+- **Shared like a skill: a folder, or `owner/repo@commit`.** A folder is used where it is and never deleted on remove. A GitHub
+  plugin is cloned with the person's own `git`, checked out at one commit, and copied without `.git` into the app's data folder.
+  Before it is kept the person sees the manifest, the warnings, and the files (on an update, the diff from the commit they have);
+  nothing is kept unless they approve, and a failed install throws the candidate away and leaves the old commit. No
+  `npm install`, no build, no lifecycle script runs on install — a plugin ships what it runs.
+- **Overlap is decided as Paseo does.** Ids are unique (a second install of the same id is refused). The app's own `@` groups
+  (Sessions, Files) come first; plugins' groups follow in install order. A plugin's answer that takes longer than 1.5 s, throws,
+  or is not the documented shape is skipped for that keystroke; the menu never waits for it. A `requires.climanager` range the
+  app does not meet keeps the plugin off, with the reason shown.
+- **Mac only for now.** The phone (0009) does not show plugin groups or panels; that is a separate decision, kept in the backlog.
+
+## Consequences
+
+- A plugin can do anything the person's account can. The switch, the commit pin and the warnings are what keep that a choice;
+  the frame keeps the panel from typing into a terminal by accident, not from a determined plugin (its server can open the
+  Control API's discovery file).
+- A plugin's panel calling a web API directly depends on that API answering the `null` origin (CORS). Calls that need a key
+  belong in the server, which holds the key where the panel cannot read it.
+- Each enabled plugin with a server is one more process (an Electron binary as Node, about 40 MB resident).
+- A plugin needs no build step from the app, so a TypeScript plugin with imports must ship its bundled output in the commit.
+- Updates are by hand: Check for update compares the default branch's head with the pinned commit and shows the diff.
+
+## Reversal
+
+- If plugins become common enough that people install ones they have not read, add a reviewed index (a repository with
+  `index.json` and PR review, as Paseo's registry) before anything that installs from a search.
+- If the phone should draw panels, decide it with 0009 — the phone's server would have to carry the bridge.
+- If a plugin needs to change what a session sends or opens (Paseo's `before` hooks), that is a new decision: it would put a
+  plugin's answer in the path of the AI Control API's input (0005), which this record deliberately does not.

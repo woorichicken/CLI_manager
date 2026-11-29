@@ -3,7 +3,7 @@ description: When changing how the Mac app draws an HTML report (the preview win
 authority: Rationale for drawing reports in a sandboxed frame on a custom scheme, with the phone's rules (0011)
 status: active
 owner: maintainer
-last-reviewed: 2026-11-16
+last-reviewed: 2026-11-29
 ---
 
 # 0013. The Mac draws a report in a sandboxed frame on a custom scheme
@@ -29,7 +29,8 @@ to serve the page from.
   run in subframes (`nodeIntegrationInSubFrames` is off).
 - **The page's policy is the phone's:** `connect-src 'none'`, `form-action 'none'`, every other source limited to its own token's
   folder. No fetch, beacon, XHR, socket or form leaves the frame.
-- **The window's policy gains `frame-src climanager-doc:`** and nothing else. It also keeps the frame from navigating to the web;
+- **The window's policy gains `frame-src climanager-doc:`** and nothing else (plus `climanager-plugin:` since 0016 — a plugin's
+  panel is a frame of the same kind with its own rules: its declared hosts in `connect-src`, a bridge to its own server). It also keeps the frame from navigating to the web;
   main's `will-frame-navigate` holds the same rule where no page can reach it.
 - **A token names one document's folder**, minted by `doc-preview-open` when the person opens a page: the document itself, plus the
   file types a page loads (the phone's list — no `.json`, `.env`, dot files), and nothing beside a document kept directly in home,
@@ -68,4 +69,6 @@ to serve the page from.
 - If reports need to send comments to a session from the Mac, add the phone's send sheet and its messages to the bridge (0011).
 - If a real browser tab is wanted (any site, login, downloads), that is the backlog's (b): a `WebContentsView` with its own
   session, decided separately — not a loosening of this frame.
+- A plugin panel's looser policy (0016) is not a reason to loosen this frame: a report is a file the chat named, a plugin is
+  code the person installed and was warned about.
 - If web fonts turn out common, add their hosts to `style-src`/`font-src`, knowing each open then tells that host.
