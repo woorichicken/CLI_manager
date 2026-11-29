@@ -1,12 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Terminal, GitBranch, Settings as SettingsIcon, Edit2, Trash2, GitMerge, Download, HardDrive, Copy, RefreshCw, FolderOpen, SquareX, Eraser, Pin, Folder, FolderMinus, ChevronRight, Repeat, Type, Hash, Link2, Plus, Bot, LocateFixed } from 'lucide-react'
-import { Workspace, TerminalTemplate, TerminalSession } from '../../../../shared/types'
+import { Workspace, TerminalTemplate, TerminalSession, type ShortcutAction } from '../../../../shared/types'
 import { TemplateIcon } from '../TemplateIcon'
 import { AgentTemplateRows } from './AgentTemplateRows'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import type { SessionWorkRole } from '../../../../shared/sessionLabels'
 import { SessionLabelMenuItems, SUBMENU_ATTRIBUTE } from './SessionLabelMenuItems'
+import { useShortcutKeys } from '../../utils/shortcutHints'
 
 /**
  * Closes the menu on a press anywhere outside it, and on Esc (report 540ceb60). A window `click`
@@ -722,6 +723,11 @@ export function SessionContextMenu({
     onClose
 }: SessionContextMenuProps) {
     const menuRef = useCloseOnOutside(onClose)
+    const keys = useShortcutKeys()
+    const shortcut = (action: ShortcutAction): React.ReactElement | null => {
+        const label = keys(action)
+        return label ? <span className="ml-auto pl-3 text-[10px] text-gray-500 shrink-0" data-menu-shortcut>{label}</span> : null
+    }
     useLayoutEffect(() => {
         const menu = menuRef.current
         if (!menu) return
@@ -740,7 +746,7 @@ export function SessionContextMenu({
         <div
             ref={menuRef}
             data-sidebar-menu="session"
-            className={`fixed z-[${MENU_Z_INDEX}] bg-[#1e1e20] border border-white/10 rounded shadow-xl py-0.5 w-40 backdrop-blur-md`}
+            className={`fixed z-[${MENU_Z_INDEX}] bg-[#1e1e20] border border-white/10 rounded shadow-xl py-0.5 w-48 backdrop-blur-md`}
             style={{ top: y, left: x, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
             onClick={e => e.stopPropagation()}
         >
@@ -754,6 +760,7 @@ export function SessionContextMenu({
             >
                 <Eraser size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Clear Terminal</span>
+                {shortcut('clearSession')}
             </button>
             {onGoToFolder && (
                 <button
@@ -852,6 +859,7 @@ export function SessionContextMenu({
             >
                 <Edit2 size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Rename</span>
+                {shortcut('renameSession')}
             </button>
             <button
                 className="w-full text-left px-2.5 py-1.5 text-xs text-red-300 hover:bg-red-500/20 hover:text-red-200 transition-colors flex items-center gap-2"
@@ -862,6 +870,7 @@ export function SessionContextMenu({
             >
                 <Trash2 size={12} className="text-red-400 shrink-0" />
                 <span className="truncate">Delete</span>
+                {shortcut('closeSession')}
             </button>
         </div>,
         document.body

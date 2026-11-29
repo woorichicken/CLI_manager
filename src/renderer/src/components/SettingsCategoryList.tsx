@@ -3,11 +3,16 @@ import { Search, X } from 'lucide-react'
 import { searchSettings, type SettingsCategory, type SettingsEntry } from './settingsIndex'
 import { hasPrimaryModifier } from '../utils/platform'
 import { keyFromCode } from '../hooks/useKeyboardShortcuts'
+import { formatBinding } from '../utils/shortcutHints'
+import type { KeyBinding } from '../../../shared/types'
 
 export interface SettingsCategoryGroup {
     label: string
     items: { id: SettingsCategory; label: string; icon: ReactNode }[]
 }
+
+/** The key that focuses the search box while Settings is open (the handler below); the box shows it (fb-1129 cbbb5d7d). Fixed — not one of the remappable shortcuts. */
+const SETTINGS_SEARCH_KEY: KeyBinding = { key: 'F', modifiers: ['mod'], code: 'f' }
 
 /** How long a found setting stays lit after the search scrolls to it. */
 const HIGHLIGHT_MS = 1600
@@ -111,7 +116,8 @@ export function SettingsCategoryList({
                         type="text"
                         value={query}
                         data-testid="settings-search"
-                        placeholder="Search"
+                        placeholder={`Search (${formatBinding(SETTINGS_SEARCH_KEY)})`}
+                        title={`Search settings (${formatBinding(SETTINGS_SEARCH_KEY)})`}
                         aria-label="Search settings"
                         spellCheck={false}
                         onChange={(event) => setQuery(event.target.value)}

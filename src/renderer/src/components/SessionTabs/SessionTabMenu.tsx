@@ -5,7 +5,7 @@ import { useCloseOnOutside } from '../Sidebar/ContextMenus'
 import { requestEditSessionLabels } from '../Sidebar/SessionLabelsDialog'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { tabsToClose, type TabCloseScope } from '../../../../shared/sessionTabs'
-import { useShortcutHint } from '../../utils/shortcutHints'
+import { useShortcutHint, useShortcutKeys } from '../../utils/shortcutHints'
 
 /** What the tab menu can do beyond the row itself — App owns split view and ending sessions. */
 export interface SessionTabMenuActions {
@@ -42,10 +42,16 @@ const ITEM = 'w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-whit
 /** Keeps the menu off the window edge; it opens under the pointer like the sidebar's. */
 const EDGE_MARGIN_PX = 8
 
+/** The shortcut an item already has, at the item's right edge (fb-1129 9b88d500). Nothing when it is unbound. */
+function MenuKeys({ keys }: { keys: string }): React.ReactElement | null {
+    return keys ? <span className="ml-auto pl-3 text-[10px] text-gray-500 shrink-0" data-menu-shortcut>{keys}</span> : null
+}
+
 /** Right-click on a tab: the VS Code tab menu's close group, plus split view and ending the session. */
 export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRenameTab, onClose }: SessionTabMenuProps): React.ReactElement {
     const menuRef = useCloseOnOutside(onClose)
     const hint = useShortcutHint()
+    const keys = useShortcutKeys()
     useLayoutEffect(() => {
         const menu = menuRef.current
         if (!menu) return
@@ -79,6 +85,7 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
                     <button className={ITEM} data-tab-menu-item="rename" title={hint('Rename the session', 'renameSession', false)} onClick={run(() => onRenameTab(tabId))}>
                         <Pencil size={12} className="text-gray-400 shrink-0" />
                         <span className="truncate">Rename…</span>
+                        <MenuKeys keys={keys('renameSession')} />
                     </button>
                     <button className={ITEM} data-tab-menu-item="labels" title="What the session is for (shown as its icon) and tags beside its name" onClick={run(() => requestEditSessionLabels(tabId))}>
                         <Tag size={12} className="text-gray-400 shrink-0" />
@@ -151,6 +158,7 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
             >
                 <Trash2 size={12} className="text-red-400 shrink-0" />
                 <span className="truncate">End Session</span>
+                <MenuKeys keys={keys('closeSession')} />
             </button>
         </div>,
         document.body

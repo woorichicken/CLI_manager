@@ -55,7 +55,8 @@ test.describe('T197 session menu: no Disconnect AI, Connect only where nothing i
         ctx = await launchAppWithWorkspaces(
             [{ id: 'ws-t197', name: 'T197 workspace', sessions: seed }],
             {
-                settings: { showHomeWorkspace: false },
+                // the header robot is opt-in since fb-1129 ba3e72b1 (this test reads its tooltip)
+                settings: { showHomeWorkspace: false, showAiBadge: true },
                 env: { CLAUDE_CONFIG_DIR: claudeDir },
                 // Raw store rows: the seed helper has no field for the AI mark or a tool name without an id.
                 config: {
