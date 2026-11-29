@@ -28,7 +28,7 @@ export type PhoneRefusal =
 
 /** GET /api/phone/me — who this request is. */
 export type PhoneMe =
-    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; dock?: true }
+    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; dock?: true }
     | { access: 'none'; reason: PhoneRefusal }
 
 /** `push` is absent when the Mac's alert key file is malformed: the page shows no bell. */
@@ -47,8 +47,11 @@ export interface PhoneFeedbackInfo {
     appVersion: string
 }
 
-/** The status dot of a session row, read from its screen like the sidebar's. */
-export type PhoneSessionState = 'working' | 'waiting' | 'idle' | 'exited' | 'stopped'
+/**
+ * The status dot of a session row, read from its screen like the sidebar's. `error`: the last turn ended on
+ * an API error (a dropped connection — the sidebar's red dot, fb-1123 3239a243); the next turn clears it.
+ */
+export type PhoneSessionState = 'working' | 'waiting' | 'error' | 'idle' | 'exited' | 'stopped'
 
 export interface PhoneSession {
     id: string
@@ -61,6 +64,8 @@ export interface PhoneSession {
     state: PhoneSessionState
     /** the question on screen when `waiting` — masked like a feedback report's lines */
     question?: string
+    /** the agent's error words when `error` (`API Error: Connection dropped …`), masked the same way */
+    error?: string
     /** the All sessions folder it sits in */
     sessionFolderId?: string
     pinned?: boolean

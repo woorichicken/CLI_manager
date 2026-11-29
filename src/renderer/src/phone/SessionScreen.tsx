@@ -1,7 +1,7 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Menu, MessageSquareText, StickyNote, TerminalSquare } from 'lucide-react'
+import { Menu, MessageSquareText, StickyNote, TerminalSquare, X } from 'lucide-react'
 import type { PhoneRole, PhoneSession } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
 import { createPhoneChatTransport } from './phoneChatTransport'
@@ -106,9 +106,17 @@ export function SessionScreen({
         if (keptName !== null && session.name === keptName) setKeptName(null)
     }, [session.name, keptName])
     const shownName = keptName ?? session.name
+    // The chat sent a command only the terminal shows (`/config`, a bare `/model`): the terminal opens with
+    // the Mac's «Back to Chat» bar on top (SessionChatSlot), so the switch says why it happened.
+    const [peek, setPeek] = useState<string | null>(null)
+    useEffect(() => setPeek(null), [session.id])
     const transport = useMemo(() => createPhoneChatTransport(undefined, openFile), [openFile])
     const chatAvailable = session.agent !== null
     const view: SessionLens = chatAvailable ? lens : 'terminal'
+    // back on the chat by any way (a tab, an alert): the bar's reason is over
+    useEffect(() => {
+        if (view === 'chat') setPeek(null)
+    }, [view])
     // the tabs carry what was being written (4b9cb0c2); a view-only phone moves nothing
     const switchLens = (next: SessionLens): void => {
         if (role === 'drive' && chatAvailable) carryDraft(transport, session.id, view, next)
@@ -194,13 +202,32 @@ export function SessionScreen({
                         readOnly={role === 'watch'}
                         canOpenFiles={role === 'drive'}
                         onSessionLink={onSessionLink}
-                        onOpenTerminal={() => onLens('terminal')}
+                        onOpenTerminal={(command) => {
+                            setPeek(command ?? null)
+                            onLens('terminal')
+                        }}
                         turnPage={PHONE_CHAT_TURN_PAGE}
                         isThread={session.thread === true}
                     />
                 ) : (
-                    // keyed: another session's terminal must not inherit this one's Type, Ctrl or line
-                    <PhoneTerminal key={session.id} sessionId={session.id} deviceRole={role} />
+                    <>
+                        {peek && chatAvailable && (
+                            <div className="chat-peek-bar" role="status" data-testid="chat-peek-bar">
+                                <span className="chat-peek-text">
+                                    Opened for <code>{peek}</code>
+                                </span>
+                                {/* as the Mac's bar: back to the chat, nothing carried (the terminal was opened for a command) */}
+                                <button type="button" data-testid="chat-peek-back" onClick={() => onLens('chat')}>
+                                    <MessageSquareText size={12} aria-hidden="true" /> Back to Chat
+                                </button>
+                                <button type="button" data-testid="chat-peek-keep" aria-label="Keep Terminal" onClick={() => setPeek(null)}>
+                                    <X size={12} aria-hidden="true" /> Keep Terminal
+                                </button>
+                            </div>
+                        )}
+                        {/* keyed: another session's terminal must not inherit this one's Type, Ctrl or line */}
+                        <PhoneTerminal key={session.id} sessionId={session.id} deviceRole={role} />
+                    </>
                 )}
             </div>
             {file && file.sessionId === session.id && !opensAsDocument(file) && <PhoneFilePanel key={`${file.path}:${file.line ?? ''}`} target={file} onClose={closeFile} />}

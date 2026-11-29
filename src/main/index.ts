@@ -38,6 +38,8 @@ import { TerminalEventLog } from './TerminalEventLog'
 import { buildFeedbackTerminalContext } from './feedbackTerminalContext'
 import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
+import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
+import { opencodeDatabasePath, OPENCODE_SESSION_ID } from './transcript/opencodeTranscript'
 import { ControlApiError, ControlApiService } from './ControlApiService'
 import { ControlApiServer } from './ControlApiServer'
 import { SessionRelations, SESSION_RELATIONS_CHANNEL } from './SessionRelations'
@@ -71,7 +73,7 @@ import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
 import { openInDock } from './dockOpen'
-import { AgentCliChecker, GettingStarted, checkAgentClis, parseAgentCliFake } from './GettingStarted'
+import { AgentCliChecker, GettingStarted, checkAgentClis, isSkillInstalled, parseAgentCliFake } from './GettingStarted'
 import { BUILTIN_AGENT_TEMPLATES } from '../shared/gettingStarted'
 import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
@@ -682,6 +684,8 @@ const agyHome = (): string => process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(
 /** The ledger a stored agy conversation reads from (TranscriptReader.locateAgy). */
 const agyConversationExists = (id: string): boolean =>
     /^[0-9a-f-]{36}$/i.test(id) && existsSync(path.join(agyHome(), 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'))
+/** OpenCode's store, as OpenCode resolves it from the app's environment (OPENCODE_DB · XDG_DATA_HOME). */
+const opencodeStore = (): string | null => opencodeDatabasePath(process.env, os.homedir())
 const conversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -694,7 +698,7 @@ const conversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome }),
+    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
     home: os.homedir(),
     mirror: terminalMirror,
@@ -720,7 +724,9 @@ const gettingStarted = new GettingStarted({
     foregroundAgents: () => terminalManager.foregroundAgentKinds(),
     agentStarted: () => codexAwaitingFirstMessage.size > 0 || ((store.get('workspaces') as Workspace[] | undefined) ?? [])
         .some((w) => (w.sessions ?? []).some((s) => s.cliToolName === 'claude' || s.cliToolName === 'codex')),
-    hasConversation: (id) => conversationService.hasConversation(id)
+    hasConversation: (id) => conversationService.hasConversation(id),
+    controlApiRunning: () => controlApiServer.state().running,
+    skillInstalled: () => isSkillInstalled()
 })
 // Tests never ask the person's shell: CLIMANAGER_AGENT_CLI_FAKE answers instead, and without it the answer is unknown
 const agentCliChecker = new AgentCliChecker(process.env.CLIMANGER_TEST_USERDATA
@@ -774,8 +780,8 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
         if (!session) continue
         session.cliSessionId = info.cliSessionId
         session.cliToolName = info.cliToolName
-        if (info.cliToolName === 'agy') {
-            // AgySessionSync hands over the command without its conversation flags (resumableCommand)
+        if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
+            // AgySessionSync / OpencodeSessionSync hand over the command without its session flags (resumableCommand)
             session.cliCommand = info.baseCommand
         } else {
             const agent = info.cliToolName === 'claude' ? 'claude' : 'codex'
@@ -822,44 +828,46 @@ function claudeSessionFor(id: string): { cliSessionId: string; cwd: string } | u
     }
     return claudeSessions.get(id)
 }
+// a red dot after a turn that ended on an API error (fb-1123 3239a243): from the Claude transcript's last turn.
+// The sidebar's poller and the phone's (its list's dot and alerts) ask the same function.
+const lastTurnApiError = (terminalId: string): string | null => {
+    const session = claudeSessionFor(terminalId)
+    if (!session) return null
+    // a transcript not on disk yet (or gone) is looked for again after a while, not every second:
+    // locate scans every project folder when the direct path misses
+    const missedAt = apiErrorMisses.get(session.cliSessionId)
+    if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
+    const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd)
+    if (!file) {
+        apiErrorMisses.set(session.cliSessionId, Date.now())
+        return null
+    }
+    apiErrorMisses.delete(session.cliSessionId)
+    const error = apiErrorTails.read(file)
+    // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
+    // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
+    if (!error) {
+        agentInFront.delete(terminalId)
+        return null
+    }
+    // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. Read with `ps`
+    // (node-pty's foreground name gives the shell's path on macOS while a program runs), only while there is
+    // an error, at most every few seconds; until the first answer, no dot
+    const front = agentInFront.get(terminalId)
+    if (!front || Date.now() - front.at >= AGENT_IN_FRONT_TTL_MS) {
+        if (!front?.reading) {
+            agentInFront.set(terminalId, { ...(front ?? { agent: false, at: 0 }), reading: true })
+            void terminalManager.foregroundProgram(terminalId).then((group) => {
+                agentInFront.set(terminalId, { agent: group !== null, at: Date.now(), reading: false })
+            })
+        }
+    }
+    return front && front.at > 0 && front.agent ? error : null
+}
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
-    // a red dot after a turn that ended on an API error (fb-1123 3239a243): from the Claude transcript's last turn
-    lastTurnError: (terminalId) => {
-        const session = claudeSessionFor(terminalId)
-        if (!session) return null
-        // a transcript not on disk yet (or gone) is looked for again after a while, not every second:
-        // locate scans every project folder when the direct path misses
-        const missedAt = apiErrorMisses.get(session.cliSessionId)
-        if (missedAt !== undefined && Date.now() - missedAt < API_ERROR_MISS_RETRY_MS) return null
-        const [file] = apiErrorReader.locate('claude', session.cliSessionId, session.cwd)
-        if (!file) {
-            apiErrorMisses.set(session.cliSessionId, Date.now())
-            return null
-        }
-        apiErrorMisses.delete(session.cliSessionId)
-        const error = apiErrorTails.read(file)
-        // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. A program in front
-        // (the agent, resumed after a restart too) keeps it. A synchronous look at the pty, only when there is an error.
-        if (!error) {
-            agentInFront.delete(terminalId)
-            return null
-        }
-        // back at the shell (Ctrl+C, /exit): the agent is not there to be retried — no red dot. Read with `ps`
-        // (node-pty's foreground name gives the shell's path on macOS while a program runs), only while there is
-        // an error, at most every few seconds; until the first answer, no dot
-        const front = agentInFront.get(terminalId)
-        if (!front || Date.now() - front.at >= AGENT_IN_FRONT_TTL_MS) {
-            if (!front?.reading) {
-                agentInFront.set(terminalId, { ...(front ?? { agent: false, at: 0 }), reading: true })
-                void terminalManager.foregroundProgram(terminalId).then((group) => {
-                    agentInFront.set(terminalId, { agent: group !== null, at: Date.now(), reading: false })
-                })
-            }
-        }
-        return front && front.at > 0 && front.agent ? error : null
-    },
+    lastTurnError: lastTurnApiError,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
     // Tests read tick timings from main (window.__termDebug has no view of main).
     onTick: process.env.CLIMANGER_TERM_DEBUG === '1'
@@ -1493,6 +1501,10 @@ function validateCliSessionIds(): void {
     let modified = false
     for (const ws of workspaces) {
         for (const session of ws.sessions) {
+            // OpenCode bindings are kept: the shell's OPENCODE_DB / XDG_DATA_HOME may name another store than the
+            // app's (Finder) environment, so «not in the store» proves nothing here, and a store that cannot be read
+            // must not stop the start. A resumed id OpenCode no longer has opens its home screen.
+            if (session.cliToolName === 'opencode') continue
             if (session.cliSessionId && session.cliToolName === 'agy') {
                 if (agyConversationExists(session.cliSessionId)) continue
                 console.log(`[validateCliSessionIds] CLEAR stale agy conversation ${session.cliSessionId} (no ledger)`)
@@ -1546,7 +1558,7 @@ app.whenReady().then(async () => {
     void ensureShellAliases()
     validateCliSessionIds()
     for (const ws of (store.get('workspaces') as Workspace[])) {
-        for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy')) pendingSessionRestores.add(session.id)
+        for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
     }
 
     // Histories of sessions deleted since the last run; then keep saving.
@@ -1826,7 +1838,12 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
-        if (!session?.cliSessionId || (session.cliToolName !== 'codex' && session.cliToolName !== 'claude' && session.cliToolName !== 'agy')) { pendingSessionRestores.delete(terminalId); return undefined }
+        if (!session?.cliSessionId || (session.cliToolName !== 'codex' && session.cliToolName !== 'claude' && session.cliToolName !== 'agy' && session.cliToolName !== 'opencode')) { pendingSessionRestores.delete(terminalId); return undefined }
+        // OpenCode: the command it was started with (OpencodeSessionSync stored it without session flags)
+        if (session.cliToolName === 'opencode') {
+            if (!OPENCODE_SESSION_ID.test(session.cliSessionId)) { pendingSessionRestores.delete(terminalId); return undefined }
+            return `${opencodeStartCommand(session.cliCommand)} --session ${session.cliSessionId}`
+        }
         if (!CONVERSATION_ID.test(session.cliSessionId)) { pendingSessionRestores.delete(terminalId); return undefined }
         // agy: the command it was started with (AgySessionSync stored it without conversation flags)
         if (session.cliToolName === 'agy') return `${agyStartCommand(session.cliCommand)} --conversation ${session.cliSessionId}`
@@ -1889,12 +1906,28 @@ app.whenReady().then(async () => {
             persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'agy', baseCommand: command })
         }
     })
+    // The OpenCode session each terminal shows (its command line, or its folder and terminal title), the same way.
+    const opencodeSessionSync = new OpencodeSessionSync({
+        defaultStore: opencodeStore,
+        ptyPids: () => terminalManager.listPtyPids(),
+        title: (terminalId) => terminalMirror.title(terminalId),
+        intervalMs: Number(process.env.CLIMANAGER_OPENCODE_SYNC_MS) || undefined,
+        onSession: (terminalId, cliSessionId, command) => {
+            const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
+            const session = workspaces.flatMap((w) => w.sessions ?? []).find((s) => s.id === terminalId)
+            if (!session || (session.cliToolName === 'opencode' && session.cliSessionId === cliSessionId)) return
+            console.log(`[opencode-session] ${terminalId} → ${cliSessionId} (was ${session.cliSessionId ?? 'none'})`)
+            persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'opencode', baseCommand: command })
+        }
+    })
     forgetClaudeSession = (id) => {
         claudeSessionSync.forget(id)
         agySessionSync.forget(id)
+        opencodeSessionSync.forget(id)
     }
     claudeSessionSync.start()
     agySessionSync.start()
+    opencodeSessionSync.start()
 
     // Update CLI session info on a session (from renderer, e.g., template rewrite)
     ipcMain.handle('update-session-cli-info', (_, workspaceId: string, sessionId: string, cliSessionId: string, cliToolName: string, cliCommand?: string): boolean => {
@@ -4342,6 +4375,7 @@ app.whenReady().then(async () => {
             }
         },
         hookStatus: (id) => agentStatusResolver.getStatus(id),
+        lastTurnError: lastTurnApiError,
         broadcast,
         mask: { homeDir: os.homedir(), username: currentUsername() },
         userDataDir: app.getPath('userData'),
