@@ -377,6 +377,9 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made) | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
 | GET | `/v1/sessions/:id` | | session |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
+| GET | `/v1/sessions/:id/turns` | `?limit=` (default 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). Marks the session AI-touched like a screen read, records no relation (decision 0006). `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1) · `503 unavailable` |
+| GET | `/v1/loops` | | `{ projects[] }` — the Loop window's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
+| GET | `/v1/usage` | | `{ claude, codex, updatedAt }` — the app's own `UsageTracker` reading in the phone's shape (`phoneUsage.appUsageForPhone`): `claude: { fiveHour?, sevenDay?, updatedAt } \| null`, `codex: { weekly?, updatedAt } \| null`, each window `{ usedPercent, resetsAt (ISO\|null) }`, times ISO. `updatedAt` is the newer reading, null when neither was read. No agent-swap accounts (`aswap` is never run from the API) and no emails — the app's reading carries none |
 | POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force` | session; `submitted: false` when the text is still in the agent's input box after Enter (see below) |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
@@ -402,6 +405,8 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/checklists/:checklist/items` | `items` (string or list) or `text` | `{ checklist, added }` — text it already has is skipped. Empty → `400`, over the cap → `409 too_many` |
 | POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`; item by number from 1 or id | `{ checklist }`. `404 item_not_found` |
 | DELETE | `/v1/checklists/:checklist/items/:item` | | `{ checklist }` |
+
+The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `list_loops`, `get_usage`) are code in `ControlApiService.readTurns`·`listLoops`·`getUsage`, wired in `index.ts` from `ConversationService`, `LoopManager` and `UsageTracker`. Tests: `t213-control-api-gap-unit.spec.ts` (no Electron), `t214-control-api-gap.spec.ts` (the app). Not on the phone: it holds no API token ([`0009`](../decisions/0009-phone-connection-second-server.md)).
 
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
 `screenPartial`, `orchestrator` and `openedBy` (see [Master sessions](#master-sessions-orchestrators)).
@@ -446,7 +451,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
-`open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`,
+`open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`,
 `focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),

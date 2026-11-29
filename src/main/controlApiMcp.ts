@@ -200,6 +200,29 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'read_turns',
+        description:
+            "Read the last turns of a session's agent conversation (Claude, Codex, agy, opencode) from its transcript — what was asked and answered, not the screen. Returns agent, conversationId, total, truncated, working and turns (oldest first). A session with no conversation answers 404 no_conversation.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                ...sessionIdProperty,
+                limit: { type: 'number', description: 'How many turns, from the end. Default 20, max 200.' }
+            },
+            required: ['session_id']
+        }
+    },
+    {
+        name: 'list_loops',
+        description: "List the Loop window's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'get_usage',
+        description: "The app's own Claude (5-hour, 7-day) and Codex (weekly) usage windows with reset times, as the Usage panel shows them. Does not query agent-swap accounts.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
         name: 'list_agent_conversations',
         description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
@@ -567,6 +590,12 @@ async function callTool(
                 await service.readOutput(str(args, 'session_id', true)!, { mode, lines: num(args, 'lines'), client, caller })
             )
         }
+        case 'read_turns':
+            return JSON.stringify(await service.readTurns(str(args, 'session_id', true)!, { limit: num(args, 'limit'), client, caller }), null, 1)
+        case 'list_loops':
+            return JSON.stringify(service.listLoops(), null, 1)
+        case 'get_usage':
+            return JSON.stringify(service.getUsage(), null, 1)
         case 'list_agent_conversations':
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':
