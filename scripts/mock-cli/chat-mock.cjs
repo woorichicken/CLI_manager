@@ -19,6 +19,11 @@
  *                         Tab takes it into the box (as Claude does), a submitted prompt drops it (ba2ae0cb, T143)
  *   --restore-on-esc      (Claude) Esc while the turn works puts the sent prompt back in the input box, as Claude Code
  *                         does when a turn is stopped before it answered (682ea4de, T156)
+ *   --quiet-stop          (Claude) that Esc records no "[Request interrupted by user]" — the prompt stays the record's last
+ *                         entry, as on the reported 2.1.3xx screen (f49af50a: no «Stopped» under the returned prompt, T202)
+ *   --wrap-box            (Claude) the input box word-wraps a long prompt over rows (the next row two spaces in) and shows a
+ *                         prompt's line breaks as rows, and Ctrl+U clears only the row the cursor is on — Claude Code
+ *                         2.1.332 measured 11-29 (f49af50a r2: Stop's returned prompt over several rows, T202)
  *   --paste-placeholder   (Claude) a paste with a line break, or longer than 800 characters, stands in the input box as
  *                         `[Pasted text #n +L lines]` (Claude Code folds a long paste so); the words go out whole on Enter
  *   --lose-enters N       (Claude) the next N Enters pressed while the box holds a paste placeholder do nothing — the
@@ -126,6 +131,7 @@ let suggestion = AGENT === 'codex' ? null : arg('--suggest') ?? null
 let nextSuggestion = null
 let workStartedAt = 0
 const PASTE_PLACEHOLDER = process.argv.includes('--paste-placeholder') && AGENT !== 'codex'
+const WRAP_BOX = process.argv.includes('--wrap-box') && AGENT !== 'codex'
 /** Enters still to drop while the box holds a paste placeholder (--lose-enters) */
 let enterLosses = Number(arg('--lose-enters', '0'))
 /** placeholder → the pasted words it stands for */
@@ -338,7 +344,33 @@ function boxLines() {
           ? [`${glyph === '∗' ? '✶' : glyph} Galloping… (${seconds}s · ↓ ${12 * (spinner + 1)} tokens)`]
           : [`${glyph} Working… (${AGENT === 'codex' ? 'Esc' : 'esc'} to interrupt)`]
     if (AGENT === 'codex') return [...status, `› ${input}`, '  ? for shortcuts']
-    return [...status, topRule(), `❯ ${input || suggestionRow()}`, rule(), ...(MODE_ROW === 'none' ? [] : [`  ${MODE_ROW}`])]
+    const typed = WRAP_BOX && input ? boxRows(input).map((row, at) => `${at === 0 ? '❯' : ' '} ${row.text}`) : [`❯ ${input || suggestionRow()}`]
+    return [...status, topRule(), ...typed, rule(), ...(MODE_ROW === 'none' ? [] : [`  ${MODE_ROW}`])]
+}
+
+/**
+ * --wrap-box: the box's rows — each of the prompt's lines word-wrapped to the width after «❯ », the space it broke at
+ * dropped (as 2.1.332 draws it). `start`: where the row begins in `input`, for Ctrl+U.
+ */
+function boxRows(text) {
+    const width = cols() - 2
+    const rows = []
+    let offset = 0
+    for (const line of text.split('\n')) {
+        let rest = line
+        let at = offset
+        while (rest.length > width) {
+            const cut = rest.lastIndexOf(' ', width)
+            const end = cut > 0 ? cut : width
+            rows.push({ text: rest.slice(0, end), start: at })
+            const skip = cut > 0 ? end + 1 : end
+            rest = rest.slice(skip)
+            at += skip
+        }
+        rows.push({ text: rest, start: at })
+        offset += line.length + 1
+    }
+    return rows
 }
 
 /** Claude Code's suggestion row: the cursor inverse on the first letter, the rest dim — fitted to the width before the escapes go in */
@@ -398,7 +430,7 @@ function interrupt() {
     say('  ⎿  Interrupted · What should Claude do instead?')
     say('INTERRUPTED')
     if (AGENT === 'codex') record({ timestamp: now(), type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted' } })
-    else claudeEntry('user', { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] })
+    else if (!process.argv.includes('--quiet-stop')) claudeEntry('user', { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] })
     draw()
 }
 
@@ -807,7 +839,7 @@ function handleKey(key) {
     // Tab in the empty box takes the suggestion, as Claude Code does
     if (key === '\t' && input === '' && suggestion && !busy) input = suggestion
     else if (key === '\x7f') input = input.slice(0, -1)
-    else if (key === '\x15') input = ''
+    else if (key === '\x15') input = WRAP_BOX ? input.slice(0, boxRows(input).at(-1).start) : ''
     else if (key === '\x03') process.exit(0)
     else if (key >= ' ') input += key
     draw()
