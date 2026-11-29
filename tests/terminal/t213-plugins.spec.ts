@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { execFileSync } from 'child_process'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -53,7 +55,19 @@ const git = (cwd: string, ...args: string[]): string =>
 /** Plugin server processes whose entry is under `root` — the count main really started. */
 function serverProcesses(root: string): number {
     const out = execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
-    return out.split('\n').filter((line) => line.includes(root) && line.includes('server.js')).length
+    return out.split('\n').filter((line) => line.includes(root) && /server\.(js|ts)\b/.test(line)).length
+}
+
+/** A local web server that answers the `null` origin and counts what reached it. */
+async function countingServer(): Promise<{ origin: string; hits: () => number; close: () => void }> {
+    let hits = 0
+    const server = http.createServer((_request, response) => {
+        hits++
+        response.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/plain' })
+        response.end('pong')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits: () => hits, close: () => server.close() }
 }
 
 const readStore = (userDataDir: string): { enabled: boolean; list: { id: string; enabled: boolean; dir: string; source: { kind: string; commit?: string } }[] } =>
@@ -67,13 +81,29 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     fs.writeFileSync(path.join(project, 'review-notes.txt'), 'x')
     const folderPlugin = path.join(home, 'my-plugins', 'hello-todos')
     fs.cpSync(FIXTURE, folderPlugin, { recursive: true })
+    // the panel may reach the origin it declares, and nothing else
+    const declared = await countingServer()
+    const undeclared = await countingServer()
+    const folderManifestFile = path.join(folderPlugin, 'climanager-plugin.json')
+    fs.writeFileSync(folderManifestFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(folderManifestFile, 'utf8')), network: [declared.origin] }, null, 2))
+    fs.appendFileSync(
+        path.join(folderPlugin, 'panel', 'panel.js'),
+        `\nconst tryFetch = (url, key) => fetch(url).then((r) => r.text()).then((t) => { document.body.dataset[key] = t }, () => { document.body.dataset[key] = 'blocked' })\n` +
+            `tryFetch('${declared.origin}/ping', 'netDeclared')\ntryFetch('${undeclared.origin}/ping', 'netOther')\n`
+    )
+    // a bundler's node_modules is not counted against the caps, only named
+    fs.mkdirSync(path.join(folderPlugin, 'node_modules', 'left-pad'), { recursive: true })
+    fs.writeFileSync(path.join(folderPlugin, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1')
     // the GitHub one: a local repository under <remotes>/acme/gh-todos, another id
     const remotes = path.join(home, 'remotes')
     const repo = path.join(remotes, 'acme', 'gh-todos')
     fs.cpSync(FIXTURE, repo, { recursive: true })
     const manifestFile = path.join(repo, 'climanager-plugin.json')
     const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
-    Object.assign(manifest, { id: 'gh-todos', name: 'GH Todos', mentions: { title: 'GH Todos' }, panel: null, network: ['api.todoist.com'] })
+    // its server is TypeScript: the app's executable as Node strips the types
+    fs.renameSync(path.join(repo, 'server.js'), path.join(repo, 'server.ts'))
+    fs.writeFileSync(path.join(repo, 'server.ts'), fs.readFileSync(path.join(repo, 'server.ts'), 'utf8').replace('const todos = [', 'const todos: { id: string; label: string; detail: string | null }[] = ['))
+    Object.assign(manifest, { id: 'gh-todos', name: 'GH Todos', server: 'server.ts', mentions: { title: 'GH Todos' }, panel: null, network: ['api.todoist.com'] })
     fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
     git(repo, 'init', '-q', '-b', 'main')
     git(repo, 'add', '-A')
@@ -118,6 +148,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     const warnings = dialog.getByTestId('plugin-install-warnings')
     await expect(warnings).toContainText('Runs server.js as a program')
     await expect(warnings).toContainText('Used where it is')
+    await expect(warnings).toContainText('Ships node_modules/ — not listed below.')
     await expect(dialog.getByTestId('plugin-install-files')).toContainText('panel/index.html')
     await shot(page, 't213-1-install-dialog')
     // Cancel keeps nothing
@@ -155,12 +186,13 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
         ['hello-todos', null, folderPlugin],
         ['gh-todos', first, ghDir]
     ])
-    expect(fs.existsSync(path.join(ghDir, 'server.js'))).toBe(true)
+    expect(fs.existsSync(path.join(ghDir, 'server.ts'))).toBe(true)
+    await expect.poll(() => serverProcesses(ghDir)).toBe(1)
     expect(fs.existsSync(path.join(ghDir, '.git'))).toBe(false)
     expect(fs.readdirSync(path.join(userDataDir, 'plugin-staging'))).toEqual([])
 
     // a new commit: the update shows its diff, then moves the pin
-    fs.appendFileSync(path.join(repo, 'server.js'), '\n// T213 second commit\n')
+    fs.appendFileSync(path.join(repo, 'server.ts'), '\n// T213 second commit\n')
     git(repo, 'commit', '-qam', 'second')
     const second = git(repo, 'rev-parse', 'HEAD').trim()
     await ghRow.getByTestId('plugin-check-update').click()
@@ -222,6 +254,11 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(frame.locator('body')).toHaveAttribute('data-loaded', '3', { timeout: 10_000 })
     await expect(frame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
     await expect(frame.locator('#probe')).toHaveText('api:blocked origin:null')
+    await expect(frame.locator('body')).toHaveAttribute('data-net-declared', 'pong', { timeout: 10_000 })
+    await expect(frame.locator('body')).toHaveAttribute('data-net-other', 'blocked')
+    expect([declared.hits(), undeclared.hits()]).toEqual([1, 0])
+    declared.close()
+    undeclared.close()
     await expect(page.locator('[data-plugin-frame="hello-todos"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-modals')
     await shot(page, 't213-5-panel')
     // from inside the frame: its calls reach its own plugin, even when the message names another one
@@ -264,6 +301,25 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await modal.getByTestId('plugins-global').click()
     await expect(modal.getByTestId('plugins-global')).toHaveAttribute('aria-checked', 'false')
     await expect.poll(() => serverProcesses(home)).toBe(0)
+    await expect.poll(() => serverProcesses(userDataDir)).toBe(0)
     await expect(page.getByTestId('plugins-header-button')).toHaveCount(0)
     expect(readStore(userDataDir).enabled).toBe(false)
+})
+
+test('T213 quitting leaves no plugin process, even one that ignores SIGTERM; a saved switch starts it at launch', async () => {
+    test.setTimeout(120_000)
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t213q-')))
+    const plugin = path.join(home, 'stubborn')
+    fs.cpSync(FIXTURE, plugin, { recursive: true })
+    fs.appendFileSync(path.join(plugin, 'server.js'), "\nprocess.on('SIGTERM', () => console.error('ignoring SIGTERM'))\nsetInterval(() => undefined, 1000)\n")
+    result = await launchAppWithWorkspaces([{ id: 'w-t213q', name: 'T213 quit', path: home, sessions: [{ id: '213b0001-0000-4000-8000-000000000001', name: 'T213 shell' }] }], {
+        config: { plugins: { enabled: true, list: [{ id: 'hello-todos', source: { kind: 'folder', path: plugin }, dir: plugin, enabled: true, installedAt: 1 }] } }
+    })
+    await expect.poll(() => serverProcesses(plugin), { timeout: 15_000 }).toBe(1)
+    const rss = Number(execFileSync('sh', ['-c', `ps -A -o rss=,command= | grep '${plugin}/server.js' | grep -v grep | awk '{print $1}' | head -1`], { encoding: 'utf8' }).trim())
+    console.log(`T213 plugin server RSS ${Math.round(rss / 1024)} MB`)
+    const done = result
+    result = null
+    await closeApp(done)
+    await expect.poll(() => serverProcesses(plugin), { timeout: 5_000 }).toBe(0)
 })

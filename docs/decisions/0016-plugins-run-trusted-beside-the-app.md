@@ -67,7 +67,8 @@ those do not is three accidents, not a new trust boundary:
   Control API's discovery file).
 - A plugin's panel calling a web API directly depends on that API answering the `null` origin (CORS). Calls that need a key
   belong in the server, which holds the key where the panel cannot read it.
-- Each enabled plugin with a server is one more process (an Electron binary as Node, about 40 MB resident).
+- Each enabled plugin with a server is one more process (an Electron binary as Node: 56 MB resident for the test plugin, T213).
+  Quitting kills them at once (SIGKILL); a server must also end when its stdin closes, which is what it sees if the app dies.
 - A plugin needs no build step from the app, so a TypeScript plugin with imports must ship its bundled output in the commit.
 - Updates are by hand: Check for update compares the default branch's head with the pinned commit and shows the diff.
 

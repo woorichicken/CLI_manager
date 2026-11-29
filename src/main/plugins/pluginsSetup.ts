@@ -63,6 +63,6 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     ipcMain.handle('plugins-call', (_event, pluginId: unknown, method: unknown, params: unknown) => manager.call(id(pluginId), method, params))
 
     void manager.start()
-    app.on('will-quit', () => manager.stopAll())
+    app.on('will-quit', () => manager.stopAll(true))
     return manager
 }

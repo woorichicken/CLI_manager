@@ -62,6 +62,10 @@ shown in Settings).
 - Environment: `CLIMANAGER_PLUGIN_ID`, `CLIMANAGER_PLUGIN_DIR` (its folder), `CLIMANAGER_PLUGIN_DATA` (a folder for what it keeps,
   `userData/plugin-data/<id>`), `CLIMANAGER_APP_VERSION`. The working directory is the plugin's folder.
 - Exits: restarted after 0.5 s, three times within a minute; the fourth exit turns the plugin off with the reason and the log.
+- **End when stdin closes.** Turning a plugin off sends SIGTERM (SIGKILL 2 s later); quitting the app sends SIGKILL at once. If the
+  app itself is killed, a closed stdin is the only sign — a `readline` loop on stdin ends by itself; a server with timers must exit.
+- `.ts`/`.mts` runs as is (Node 22's type stripping, checked with Electron 39); imports of packages need a bundle or a shipped
+  `node_modules` (listed by name only in the install dialog, not counted against the 5,000-file cap).
 
 ## Panel: `window.climanager.call`
 

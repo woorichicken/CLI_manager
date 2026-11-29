@@ -92,16 +92,23 @@ export async function readManifestIn(dir: string): Promise<{ manifest: PluginMan
     return parsePluginManifest(raw)
 }
 
-/** The files a plugin holds, without `.git`. Refused past the caps: a plugin is not a home folder. */
-export async function listPluginFiles(dir: string): Promise<{ files: PluginInstallFile[]; totalBytes: number } | { error: string }> {
+/** Folders listed by name only: `.git` is never kept, and a bundler's `node_modules` would pass the caps by itself. */
+const NOT_LISTED = new Set(['.git', 'node_modules'])
+
+/** The files a plugin holds, without `.git` and `node_modules`. Refused past the caps: a plugin is not a home folder. */
+export async function listPluginFiles(dir: string): Promise<{ files: PluginInstallFile[]; totalBytes: number; unlisted: string[] } | { error: string }> {
     const files: PluginInstallFile[] = []
+    const unlisted: string[] = []
     let totalBytes = 0
     const walk = async (relative: string): Promise<string | null> => {
         const entries = await readdir(path.join(dir, relative), { withFileTypes: true })
         entries.sort((a, b) => a.name.localeCompare(b.name))
         for (const entry of entries) {
-            if (entry.name === '.git') continue
             const child = relative ? `${relative}/${entry.name}` : entry.name
+            if (NOT_LISTED.has(entry.name) && entry.isDirectory()) {
+                if (entry.name !== '.git') unlisted.push(`${child}/`)
+                continue
+            }
             if (entry.isDirectory()) {
                 const problem = await walk(child)
                 if (problem) return problem
@@ -117,7 +124,7 @@ export async function listPluginFiles(dir: string): Promise<{ files: PluginInsta
     }
     try {
         const problem = await walk('')
-        return problem ? { error: problem } : { files, totalBytes }
+        return problem ? { error: problem } : { files, totalBytes, unlisted }
     } catch (error) {
         return { error: `Could not read the folder (${(error as Error).message.slice(0, 120)})` }
     }
@@ -163,7 +170,8 @@ export class PluginInstaller {
         const listed = await listPluginFiles(real)
         if ('error' in listed) return refused(listed.error)
         const source: PluginSource = { kind: 'folder', path: real }
-        return this.keep({ kind: 'install', manifest: read.manifest, source, ...listed, previousCommit: null, diff: null, diffTruncated: false }, real, null)
+        const { unlisted, ...counted } = listed
+        return this.keep({ kind: 'install', manifest: read.manifest, source, ...counted, previousCommit: null, diff: null, diffTruncated: false }, real, null, unlisted)
     }
 
     /** A new plugin from GitHub (`update` null), or a newer commit of one installed from there. */
@@ -217,7 +225,8 @@ export class PluginInstaller {
         const listed = await listPluginFiles(staging)
         if ('error' in listed) return discard(listed.error)
         const source: PluginSource = { kind: 'github', repo: spec.repo, commit }
-        const result = this.keep({ kind: update ? 'update' : 'install', manifest, source, ...listed, previousCommit, diff, diffTruncated }, staging, staging)
+        const { unlisted, ...counted } = listed
+        const result = this.keep({ kind: update ? 'update' : 'install', manifest, source, ...counted, previousCommit, diff, diffTruncated }, staging, staging, unlisted)
         if (update && previousCommit && diff === null) {
             result.preview.warnings.unshift(`The commit you have (${previousCommit.slice(0, 12)}) is no longer in the repository, so there is no diff — read the files.`)
         }
@@ -294,10 +303,13 @@ export class PluginInstaller {
     private keep(
         fields: Omit<PluginInstallPreview, 'token' | 'warnings'>,
         dir: string,
-        staging: string | null
+        staging: string | null,
+        unlisted: string[]
     ): { status: 'ok'; preview: PluginInstallPreview } {
         const token = randomBytes(16).toString('hex')
-        const preview: PluginInstallPreview = { ...fields, token, warnings: installWarnings(fields.manifest, fields.source) }
+        const warnings = installWarnings(fields.manifest, fields.source)
+        if (unlisted.length > 0) warnings.push(`Ships ${unlisted.slice(0, 3).join(', ')}${unlisted.length > 3 ? ` and ${unlisted.length - 3} more` : ''} — not listed below.`)
+        const preview: PluginInstallPreview = { ...fields, token, warnings }
         this.candidates.set(token, { preview, dir, staging, expires: this.now() + PREVIEW_TTL_MS })
         return { status: 'ok', preview }
     }

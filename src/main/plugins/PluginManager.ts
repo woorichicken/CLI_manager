@@ -123,9 +123,9 @@ export class PluginManager {
         this.options.onChange()
     }
 
-    /** On quit: every server stops. */
-    stopAll(): void {
-        for (const id of [...this.live.keys()]) this.stopPlugin(id)
+    /** Every server stops; `now` on quit (SIGKILL at once — nothing outlives the app). */
+    stopAll(now = false): void {
+        for (const id of [...this.live.keys()]) this.stopPlugin(id, now)
     }
 
     async overview(): Promise<PluginsOverview> {
@@ -373,12 +373,12 @@ export class PluginManager {
         this.options.onChange()
     }
 
-    private stopPlugin(id: string): void {
+    private stopPlugin(id: string, now = false): void {
         const live = this.live.get(id)
         if (!live) return
         if (live.restartTimer) clearTimeout(live.restartTimer)
         live.restartTimer = null
-        live.server?.stop()
+        live.server?.stop(now)
         this.panels.forget(id)
     }
 

@@ -118,14 +118,21 @@ export class PluginServer {
         })
     }
 
-    /** Stops it on purpose: no restart, waiting calls fail. */
-    stop(): void {
+    /**
+     * Stops it on purpose: no restart, waiting calls fail. `now` (the app quitting) kills at once — a timer for a later
+     * SIGKILL would not outlive the app, and a server that ignores SIGTERM would be left running.
+     */
+    stop(now = false): void {
         const child = this.child
         if (!child) return
         this.stopping = true
         this.child = null
         this.failAll(new Error("the plugin's server was stopped"))
         child.stdin?.end()
+        if (now) {
+            child.kill('SIGKILL')
+            return
+        }
         child.kill('SIGTERM')
         const timer = setTimeout(() => {
             if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')

@@ -172,6 +172,18 @@ test.describe('T212 server process', () => {
         expect(server.log.at(-1)).toBe('[app] exited with code 3')
     })
 
+    test('stop now kills at once — a server that ignores SIGTERM does not outlive the app', async () => {
+        const root = copyPlugin(path.join(tmp(), 'stubborn'))
+        fs.appendFileSync(path.join(root, 'server.js'), "\nprocess.on('SIGTERM', () => console.error('ignoring SIGTERM'))\nsetInterval(() => undefined, 1000)\n")
+        const server = new PluginServer(path.join(root, 'server.js'), root, process.env, () => undefined)
+        server.start()
+        expect(await server.call('echo', 1, 5000)).toBe(1)
+        const alive = (): boolean => execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' }).includes(path.join(root, 'server.js'))
+        expect(alive()).toBe(true)
+        server.stop(true)
+        await until(() => !alive(), 3000)
+    })
+
     test('the restart budget: three restarts a minute, the fourth exit is refused; old exits are forgotten', () => {
         let now = 0
         const budget = new RestartBudget(3, 60_000, () => now)
@@ -209,6 +221,17 @@ test.describe('T212 install', () => {
         expect(again).toEqual({ status: 'refused', message: 'A plugin with the id "hello-todos" is already installed' })
         expect((await installer.previewFolder(path.join(root, 'nope'), [])).status).toBe('refused')
         expect((await installer.previewFolder(root, [])).status).toBe('refused') // no manifest
+        // a bundler's node_modules (here 5,100 files, past the file cap) is named, not counted
+        const bundled = copyPlugin(path.join(root, 'bundled'), (m) => (m.id = 'bundled'))
+        const modules = path.join(bundled, 'node_modules', 'big')
+        fs.mkdirSync(modules, { recursive: true })
+        for (let i = 0; i < 5100; i++) fs.writeFileSync(path.join(modules, `f${i}.js`), '')
+        const big = await installer.previewFolder(bundled, [])
+        expect(big.status).toBe('ok')
+        if (big.status === 'ok') {
+            expect(big.preview.files).toHaveLength(5)
+            expect(big.preview.warnings).toContain('Ships node_modules/ — not listed below.')
+        }
     })
 
     test('GitHub: cloned, pinned to a commit, copied without .git; an update shows the diff; cancel and failure leave nothing', async () => {
