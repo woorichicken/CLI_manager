@@ -1,4 +1,4 @@
-import type { ChatSendResult } from '../../../shared/conversation'
+import { CHAT_AGENT_NAMES, type ChatSendResult } from '../../../shared/conversation'
 import type { PhoneDocMessage, PhoneDocOpened, PhoneDocTarget } from '../../../shared/phone'
 import { PHONE_MAX_COMMENT_CHARS, PHONE_MAX_DOC_STORE_BYTES } from '../../../shared/phone'
 
@@ -62,8 +62,6 @@ export function composeComment(opened: Pick<PhoneDocOpened, 'url' | 'displayRoot
 
 export const commentTooLong = (text: string): boolean => text.length > PHONE_MAX_COMMENT_CHARS
 
-const AGENT_NAMES: Record<PhoneDocTarget['agent'], string> = { claude: 'Claude', codex: 'Codex' }
-
 export type SendOutcome =
     | { kind: 'done'; notice: string }
     /** the Mac's input box holds text: the chat's own two-press note */
@@ -73,7 +71,7 @@ export type SendOutcome =
 /** What a send's answer means for the sheet. Everything but `done` keeps the words on screen. */
 export function sendOutcome(result: ChatSendResult, target: PhoneDocTarget): SendOutcome {
     if (result.status === 'sent') return { kind: 'done', notice: `Sent to ${target.name}` }
-    if (result.status === 'queued') return { kind: 'done', notice: `${AGENT_NAMES[target.agent]} is working — it gets this when the turn ends.` }
+    if (result.status === 'queued') return { kind: 'done', notice: `${CHAT_AGENT_NAMES[target.agent]} is working — it gets this when the turn ends.` }
     const refused = (retry: boolean, pick = false, openChat = false, message = result.message): SendOutcome => ({ kind: 'refused', message, retry, pick, openChat })
     switch (result.reason) {
         case 'awaiting_input':

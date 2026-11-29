@@ -8,6 +8,8 @@
  * decision 0009) — the same rename and close the Control API does.
  */
 
+import type { ChatAgent } from './conversation'
+
 /** What a request may do: `drive` types and answers, `watch` only reads. */
 export type PhoneRole = 'drive' | 'watch'
 
@@ -59,8 +61,8 @@ export interface PhoneSession {
     workspaceId: string
     /** shown dim on the row, as the Mac's All sessions list labels each row with its workspace */
     workspaceName: string
-    /** Claude Code / Codex: opens in Chat */
-    agent: 'claude' | 'codex' | null
+    /** Agent whose conversation the Chat reads (Claude Code, Codex, Antigravity, OpenCode): opens in Chat */
+    agent: ChatAgent | null
     state: PhoneSessionState
     /** the question on screen when `waiting` — masked like a feedback report's lines */
     question?: string
@@ -305,7 +307,7 @@ export type PhoneDocRefusal = PhoneFileRefusal | 'not_html'
 export interface PhoneDocTarget {
     id: string
     name: string
-    agent: 'claude' | 'codex'
+    agent: ChatAgent
 }
 
 /** POST /api/phone/doc/open `{ session, path }` */

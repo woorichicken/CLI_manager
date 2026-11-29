@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { CHAT_AGENT_NAMES } from '../../../shared/conversation'
 import { PHONE_API, type PhoneEndResponse, type PhoneSession } from '../../../shared/phone'
 import { PhoneApiError, postJson } from './api'
 
@@ -14,7 +15,7 @@ import { PhoneApiError, postJson } from './api'
 
 /** What ending interrupts, from the state the list shows; null when nothing is going on. */
 export function endWarning(session: Pick<PhoneSession, 'agent' | 'state'>): string | null {
-    const who = session.agent === 'claude' ? 'Claude' : session.agent === 'codex' ? 'Codex' : null
+    const who = session.agent ? CHAT_AGENT_NAMES[session.agent] : null
     if (session.state === 'waiting') return `${who ?? 'The session'} is waiting for your answer — ending drops the question.`
     if (session.state === 'working') return who ? `${who} is still working — it will be stopped.` : 'Something is still running — it will be stopped.'
     return null

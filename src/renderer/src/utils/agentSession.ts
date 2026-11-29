@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { chatAgentOf } from '../../../shared/conversation'
 import type { TerminalSession } from '../../../shared/types'
 
 /**
@@ -36,6 +37,6 @@ export function useAgentPendingVersion(): number {
  * Codex that waits for its first message.
  */
 export function isAgentSession(session: (Pick<TerminalSession, 'cliToolName'> & { id?: string }) | null | undefined): boolean {
-    if (session?.cliToolName === 'claude' || session?.cliToolName === 'codex' || session?.cliToolName === 'agy' || session?.cliToolName === 'opencode') return true
+    if (chatAgentOf(session?.cliToolName) !== null) return true
     return session?.id !== undefined && awaitingFirstMessage.has(session.id)
 }
