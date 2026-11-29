@@ -6,12 +6,15 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
 import type { ConversationTurn } from '../../src/shared/conversation'
 import { ApiInputLog, CLOCK_SKEW_MS, inputHash, isApiMessage, markApiTurns, MATCH_WINDOW_MS, MAX_PER_SESSION, turnHashCount, type ApiInputEntry } from '../../src/main/ApiInputLog'
 import { createClaudeTranscriptParser } from '../../src/main/transcript/claudeTranscript'
+import { apiReplyTurns } from '../../src/renderer/src/components/ChatView/chatLib'
 
 /**
  * T203 — fb-1128 efa3932b: «Mine» leaves out what other sessions sent. The agent's record does not say who typed a
  * prompt; the app now keeps a hash of each message the Control API types (ApiInputLog) and marks the matching user
  * turn. Chat shows «From <session>» over it, and «Mine» hides it — the person's own words (typed in the terminal or
- * sent from the Chat) stay.
+ * sent from the Chat) stay. r2 (people 11-29: «from 세션 이름 붙고, 흐리게 보이고 + 대답까지 … 설정으로»): the message and
+ * the agent's answer to it are faded; Settings › Chat «Messages from other sessions» Hide leaves both out (the phone
+ * gets it through /me).
  *
  * T203_SHOTS=<dir> (+ T203_LABEL) saves captures before the checks.
  */
@@ -135,6 +138,16 @@ test.describe('T203 unit: which user turns the API typed', () => {
     })
 })
 
+test('T203 unit r2: the answer to another session\'s message goes with it — every turn up to the next prompt', () => {
+    const via = (text: string, ms: number): ConversationTurn => ({ ...user(text, ms), via: { kind: 'api', from: 'Lead' } })
+    const notice: ConversationTurn = { role: 'user', ts: at(T0 + 3), parts: [{ kind: 'notice', text: 'compacted', source: 'informational' }] }
+    const turns = [user('mine', T0), reply(T0 + 1), via('status please', T0 + 2), notice, reply(T0 + 4), reply(T0 + 5), user('mine again', T0 + 6), reply(T0 + 7)]
+    expect([...apiReplyTurns(turns)]).toEqual([3, 4, 5])
+    // two API messages in a row, then the person: both answers dim, the person's answer not
+    expect([...apiReplyTurns([via('a', T0), reply(T0 + 1), via('b', T0 + 2), reply(T0 + 3), user('c', T0 + 4), reply(T0 + 5)])]).toEqual([1, 3])
+    expect([...apiReplyTurns([user('a', T0), reply(T0 + 1)])]).toEqual([])
+})
+
 let result: LaunchResult | null = null
 test.afterEach(async () => {
     if (result) await closeApp(result)
@@ -207,6 +220,17 @@ test('T203 efa3932b: a message another session sent is marked «From …», and 
     await expect(bubble('[Event lead] status please').getByTestId('chat-api-mark')).toHaveText('From T203 Event lead')
     await expect(bubble('typed by the person').getByTestId('chat-api-mark')).toHaveCount(0)
     await expect(bubble('sent from the chat').getByTestId('chat-api-mark')).toHaveCount(0)
+    // r2: faded — the message and the agent's answer to it; the person's turns and their answers are not
+    const answerTo = (words: string) => chat.locator('[data-testid="chat-turn"][data-role="assistant"]').filter({ hasText: `Echo: ${words}` })
+    const opacity = (locator: ReturnType<typeof bubble>) => locator.evaluate((element) => Number(getComputedStyle(element).opacity))
+    await expect(bubble('[Event lead] status please')).toHaveAttribute('data-other-session', 'true')
+    await expect(answerTo('[Event lead] status please')).toHaveAttribute('data-other-session', 'true')
+    await page.mouse.move(2, 2)
+    expect(await opacity(bubble('[Event lead] status please'))).toBeLessThan(0.7)
+    expect(await opacity(answerTo('[Event lead] status please'))).toBeLessThan(0.7)
+    await expect(bubble('typed by the person')).not.toHaveAttribute('data-other-session', 'true')
+    await expect(answerTo('typed by the person')).not.toHaveAttribute('data-other-session', 'true')
+    expect(await opacity(answerTo('typed by the person'))).toBe(1)
     await shot(page, 't203-1-all')
 
     // Mine: only the person's (before: the API's message stayed as one of «mine»)
@@ -229,6 +253,25 @@ test('T203 efa3932b: a message another session sent is marked «From …», and 
     await waitForBufferText(page, WORKER, 'Echo: hold on please', 20_000)
     await expect(bubble('hold on please')).toHaveCount(1, { timeout: 10_000 })
     await expect(bubble('hold on please').getByTestId('chat-api-mark')).toHaveCount(0)
+
+    // r2: Settings › Chat «Messages from other sessions» → Hide: the message and its answer leave the chat
+    await page.keyboard.press('Meta+Comma')
+    await page.getByTestId('settings-category-chat').click()
+    const choice = page.getByTestId('chat-setting-other-sessions')
+    await choice.scrollIntoViewIfNeeded()
+    await expect(page.getByTestId('chat-setting-other-sessions-dim')).toHaveAttribute('aria-checked', 'true')
+    await shot(page, 't203-3-setting')
+    await page.getByTestId('chat-setting-other-sessions-hide').click()
+    await expect(page.getByTestId('chat-setting-other-sessions-hide')).toHaveAttribute('aria-checked', 'true')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(composer).toBeVisible()
+    await expect(bubble('[Event lead] status please')).toHaveCount(0, { timeout: 5000 })
+    await expect(answerTo('[Event lead] status please')).toHaveCount(0)
+    await expect(bubble('typed by the person')).toHaveCount(1)
+    await expect(answerTo('typed by the person')).toHaveCount(1)
+    await shot(page, 't203-4-hidden')
+    const config = JSON.parse(fs.readFileSync(path.join(result.userDataDir, 'config.json'), 'utf8')) as { settings?: { chat?: { otherSessionMessages?: string } } }
+    expect(config.settings?.chat?.otherSessionMessages).toBe('hide')
 
     // the app keeps no words, only hashes
     const kept = path.join(result.userDataDir, 'api-inputs.json')

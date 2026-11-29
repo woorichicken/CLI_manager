@@ -480,6 +480,12 @@ export interface ChatPreferences {
      * (fb 4c6ea086). Off: the running block opens, as in ovis by default. Default on.
      */
     foldWork?: boolean
+    /**
+     * Messages the Control API typed — another session, Autocron, an AI outside the app — and the agent's answers to
+     * them (efa3932b r2): `'dim'` shows them faded under «From <session>», `'hide'` leaves them out of the chat. «Mine»
+     * leaves them out either way. Default dim.
+     */
+    otherSessionMessages?: 'dim' | 'hide'
 }
 
 export const DEFAULT_QUICK_REPLIES = ['continue', 'yes', 'no', 'retry']
@@ -550,7 +556,11 @@ export interface ChatTransport {
     /** Chat → Terminal: the unsent text into Claude's input box, without Enter (4b9cb0c2). Absent: not offered. */
     placeDraftInTerminal?(sessionId: string, text: string): Promise<DraftToTerminalResult>
     /** Terminal → Chat: a one-row draft out of Claude's input box (4b9cb0c2). Absent: not offered. */
-    takeTerminalDraft?(sessionId: string): Promise<DraftFromTerminalResult>
+    /**
+     * `returned`: the prompt Stop sent back (682ea4de) — the box may hold it across rows or as a paste placeholder,
+     * which a plain draft move leaves (f49af50a r2); those words come back whole.
+     */
+    takeTerminalDraft?(sessionId: string, returned?: string): Promise<DraftFromTerminalResult>
     /** Stops the agent's turn (Esc to its terminal) — refused unless its screen shows a turn in progress. */
     interrupt(sessionId: string): Promise<InterruptResult>
     answerPrompt(sessionId: string, answer: PromptAnswer): Promise<PromptAnswerResult>

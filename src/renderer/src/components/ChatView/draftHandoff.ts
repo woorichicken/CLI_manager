@@ -76,12 +76,13 @@ export async function draftFromTerminal(transport: ChatTransport, sessionId: str
 
 /**
  * After Stop in Chat (682ea4de): Claude Code, stopped before it answered, puts the prompt back in its input
- * box — the chat's box gets it instead, as a view switch would carry it. Only while the chat box is empty
- * and only a one-line draft (the same rule as draftFromTerminal); nothing is said when there is none.
+ * box — the chat's box gets it instead, as a view switch would carry it. The sent words go along so a prompt
+ * over several rows or pasted (a placeholder in the box) comes back whole too (f49af50a r2, people's decision
+ * 11-29: «창에 돌아와야할거 같고»). Text already in the chat box stays first, the prompt under it.
  */
 export async function draftBackAfterStop(transport: ChatTransport, sessionId: string, sentText: string): Promise<'moved' | 'none' | 'other'> {
-    if (!transport.takeTerminalDraft || !sentText.trim() || readDraft(sessionId).trim()) return 'none'
-    const result = await transport.takeTerminalDraft(sessionId).catch(() => null)
+    if (!transport.takeTerminalDraft || !sentText.trim()) return 'none'
+    const result = await transport.takeTerminalDraft(sessionId, sentText).catch(() => null)
     if (result?.status !== 'moved') return 'none'
     // something the person was writing in the terminal, not the prompt Claude gave back: it goes back there
     if (result.text.trim() !== sentText.trim()) {

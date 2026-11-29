@@ -119,7 +119,7 @@ test('T210 app: the red dot, Back to Chat, Copy Session ID and «Collapse work»
         }],
         {
             // the sidebar's own status dots stay off: the phone's poller is its own
-            settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false, chat: { foldWork: false } },
+            settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false, chat: { foldWork: false, otherSessionMessages: 'hide' } },
             env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager') }
         }
     )
@@ -139,6 +139,8 @@ test('T210 app: the red dot, Back to Chat, Copy Session ID and «Collapse work»
     // --- «Collapse work» off on the Mac: /me says so (an older Mac sends nothing — the default, on) ----------
     const me = await phone.evaluate(async () => (await fetch('/api/phone/me')).json())
     expect.soft(me.foldWork).toBe(false)
+    // fb-1128 efa3932b r2: Settings › Chat «Messages from other sessions» Hide reaches the phone the same way
+    expect.soft(me.otherSessionMessages).toBe('hide')
 
     // --- the red dot ------------------------------------------------------------------------------------
     const dropped = phone.locator(row(DROPPED_ID))

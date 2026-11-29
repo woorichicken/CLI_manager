@@ -35,7 +35,8 @@ export const ChatTurn = memo(function ChatTurn({
     sessionId,
     sessionName,
     answerNumber,
-    answerTotal
+    answerTotal,
+    fromOtherSession = false
 }: {
     turn: ConversationTurn
     last: boolean
@@ -56,6 +57,8 @@ export const ChatTurn = memo(function ChatTurn({
     sessionName?: string
     answerNumber?: number
     answerTotal?: number
+    /** a message the Control API typed, or the agent's answer to one: shown faded (efa3932b r2) */
+    fromOtherSession?: boolean
 }) {
     if (turn.role === 'user') {
         // the person's own words, to copy back (16f1402e) — not the «Stopped» marker
@@ -63,7 +66,7 @@ export const ChatTurn = memo(function ChatTurn({
             .flatMap((part) => (part.kind === 'text' && !INTERRUPTED_TEXT.test(part.text.trim()) ? [part.text] : []))
             .join('\n\n')
         return (
-            <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-turn-index={index} title={turnTime(turn.ts)}>
+            <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
                 {turn.via && <ApiMark via={turn.via} />}
                 <UserParts parts={turn.parts} last={last} />
                 {said.trim() && <CopyMine text={said} />}
@@ -78,7 +81,7 @@ export const ChatTurn = memo(function ChatTurn({
         .join('\n\n')
     const settled = !(live && last)
     return (
-        <div className="chat-turn chat-turn-assistant" data-testid="chat-turn" data-role="assistant" data-turn-index={index}>
+        <div className={`chat-turn chat-turn-assistant${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="assistant" data-other-session={fromOtherSession || undefined} data-turn-index={index}>
             {segments.map((segment, segmentIndex) => {
                 const lastSegment = segmentIndex === segments.length - 1
                 if (segment.kind === 'answer') {

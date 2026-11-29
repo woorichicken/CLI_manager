@@ -1159,8 +1159,20 @@ export class ConversationService {
     }
 
     /** Ctrl+K, Ctrl+U, then waits for the box to read empty. False when it did not in time. */
-    private async emptyBox(sessionId: string): Promise<boolean> {
-        for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
+    /**
+     * `rounds`: a box of several lines takes Ctrl+K·Ctrl+U per line, and a Backspace to join it to the one above —
+     * repeated, each round only while text is left (Stop's returned prompt, f49af50a r2). One round otherwise.
+     */
+    private async emptyBox(sessionId: string, rounds = 1): Promise<boolean> {
+        for (let round = 0; round < rounds; round++) {
+            if (round > 0) {
+                await this.deps.mirror.flush(sessionId)
+                if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
+                this.deps.writeInput(sessionId, BACKSPACE)
+            }
+            for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
+            if (rounds > 1) await sleep(CLEAR_POLL_MS)
+        }
         const deadline = Date.now() + CLEAR_WAIT_MS
         for (;;) {
             await this.deps.mirror.flush(sessionId)
@@ -1203,13 +1215,21 @@ export class ConversationService {
      * Terminal → Chat (4b9cb0c2): a one-row draft in Claude's box moves out (Ctrl+K, Ctrl+U) for the chat
      * to take. More rows, bash mode or a paste placeholder stay — those keys edit one row. Claude only.
      */
-    async takeTerminalDraft(sessionId: string, from?: From): Promise<DraftFromTerminalResult> {
+    async takeTerminalDraft(sessionId: string, from?: From, returned?: string): Promise<DraftFromTerminalResult> {
         const sender = senderOf(from)
         if (agentOf(this.deps.session(sessionId)) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
         await this.deps.mirror.flush(sessionId)
         const box = this.deps.mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
+        // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
+        // when the box holds just them, the box empties and the whole message comes back.
+        if (returned?.trim() && holdsReturnedPrompt(box, returned)) {
+            if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
+            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS))) return { status: 'left', reason: 'not_cleared' }
+            return { status: 'moved', text: returned.replace(/\s+$/, '') }
+        }
         const draft = clearableDraft(box)
         if (draft === null) return { status: 'left', reason: box.clipped || (box.typedRows ?? 0) > 1 ? 'several_lines' : 'kept' }
         if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
@@ -1417,6 +1437,9 @@ function senderOf(from: From): ChatSender | null {
 const TYPED_LINE_MAX = 200
 /** Ctrl+K, Ctrl+U: what empties a one-row Claude input box. */
 const CLEAR_INPUT_KEYS = ['\x0b', '\x15']
+const BACKSPACE = '\x7f'
+/** Clearing rounds for Stop's returned prompt: enough for a box of a dozen lines; each stops once the box is empty */
+const RETURNED_CLEAR_ROUNDS = 12
 const CLEAR_WAIT_MS = 1500
 const CLEAR_POLL_MS = 50
 
@@ -1436,12 +1459,29 @@ export function chatSuggestion(
 }
 /** A paste or an image Claude folded into a placeholder stands for more than the box shows. */
 const DRAFT_PLACEHOLDER = /\[(?:Pasted text #\d+|Image #\d+)/
+/** Only Claude Code's paste placeholders («[Pasted text #1 +12 lines]»), nothing typed around them */
+const DRAFT_PLACEHOLDER_ONLY = /^(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]\s*)+$/
 
 /**
  * The typed text the chat may offer to clear (ovis claudeClearableDraft, MIT): one row of a `❯`
  * box. Not a box clipped by the screen, not bash mode (`!` in place of `❯`, its own Backspace),
  * not a placeholder. Null otherwise.
  */
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * The box holds Stop's returned prompt and nothing else (f49af50a r2): its rows read as those words (wrapped rows join
+ * with a space, as the mirror reads them), or it is only Claude Code's paste placeholder(s) — a Chat send needs an empty
+ * box (input_busy), so right after Stop a placeholder there is the prompt that was pasted. A clipped box is not read.
+ */
+function holdsReturnedPrompt(box: { typed: string; clipped?: boolean }, returned: string): boolean {
+    if (box.clipped) return false
+    const typed = squash(box.typed)
+    if (!typed) return false
+    if (typed === squash(returned)) return true
+    return DRAFT_PLACEHOLDER_ONLY.test(typed)
+}
+
 function clearableDraft(box: { typed: string; clipped?: boolean; typedRows?: number } | null): string | null {
     if (!box || box.clipped || box.typedRows !== 1) return null
     const typed = box.typed.trim()

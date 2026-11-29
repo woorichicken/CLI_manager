@@ -289,6 +289,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         quickRepliesSet: () => ((deps.store.get('settings') as UserSettings | undefined)?.chat?.quickReplies ?? []).some((reply) => reply.trim()),
         pinLastMessage: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.pinLastMessage === true,
         foldWorkOff: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.foldWork === false,
+        hideOtherSessions: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.otherSessionMessages === 'hide',
         // what a disconnected device left in a Chat queue is not typed later (F03)
         onDeviceRevoked: (deviceId) => {
             queueHooks.deviceRevoked(deviceId)

@@ -4211,8 +4211,8 @@ app.whenReady().then(async () => {
             ? conversationService.placeDraftInTerminal(sessionId, text)
             : { status: 'refused', reason: 'empty' }
     )
-    ipcMain.handle('chat-draft-from-terminal', (_e, sessionId: unknown) =>
-        typeof sessionId === 'string' ? conversationService.takeTerminalDraft(sessionId) : { status: 'empty' }
+    ipcMain.handle('chat-draft-from-terminal', (_e, sessionId: unknown, returned?: unknown) =>
+        typeof sessionId === 'string' ? conversationService.takeTerminalDraft(sessionId, undefined, typeof returned === 'string' ? returned : undefined) : { status: 'empty' }
     )
     ipcMain.handle('chat-send', (_e, sessionId: string, text: string, options?: { clearDraft?: unknown }) =>
         typeof sessionId === 'string' && typeof text === 'string'

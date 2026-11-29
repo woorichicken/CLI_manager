@@ -386,14 +386,60 @@ export function lastPersonTurnTs(turns: ConversationTurn[]): string | null {
     return null
 }
 
+/** A turn that only says Claude Code was stopped («[Request interrupted by user]»). */
+function onlyInterruptMarker(turn: ConversationTurn): boolean {
+    return turn.role === 'user' && turn.parts.length > 0 && turn.parts.every((part) => part.kind === 'text' && INTERRUPTED_TEXT.test(part.text.trim()))
+}
+
+/**
+ * The person's prompts Stop ended before any answer came (f49af50a r2, people's decision 11-29: «아예 숨겨야할듯 기존
+ * 안쓰는 말은»), read from the record so they stay hidden after the words are sent again, on the phone, after a remount:
+ * a person's prompt whose next turn — past «stopped» markers — is another person's prompt, with nothing of the agent's
+ * between. Its markers go with it. A `/command` (answered in the terminal, no model turn) and a message the Control
+ * API typed are not the person's prompts. The last prompt is not here — still unanswered may mean still working; Stop's
+ * latch (`returnedPromptTurns`) covers it while its words sit in the message box.
+ */
+export function stoppedPromptTurns(turns: ConversationTurn[]): Set<number> {
+    const hidden = new Set<number>()
+    for (let at = 0; at < turns.length; at++) {
+        const turn = turns[at]
+        if (turn.role !== 'user' || turn.via) continue
+        const words = userTurnWords(turn).trim()
+        if (!words || isCommandText(words)) continue
+        let next = at + 1
+        while (next < turns.length && onlyInterruptMarker(turns[next])) next++
+        const after = turns[next]
+        if (!after || after.role !== 'user' || !userTurnWords(after).trim()) continue
+        for (let marker = at; marker < next; marker++) hidden.add(marker)
+    }
+    return hidden
+}
+
+/**
+ * What the agent said back to a message the Control API typed (efa3932b r2, people's decision 11-29: «흐리게 보이고 +
+ * 대답까지»): every turn after such a message up to the next prompt that is not one — answers, notices, task results.
+ * A message another session sent and its answer go dim together, or hide together.
+ */
+export function apiReplyTurns(turns: ConversationTurn[]): Set<number> {
+    const replies = new Set<number>()
+    let inReply = false
+    for (let at = 0; at < turns.length; at++) {
+        const turn = turns[at]
+        if (turn.role === 'user' && userTurnWords(turn).trim()) {
+            inReply = Boolean(turn.via)
+            continue
+        }
+        if (inReply) replies.add(at)
+    }
+    return replies
+}
+
 export function returnedPromptTurns(turns: ConversationTurn[], returned: string | null, ts?: string | null): { prompt: number; markers: number[] } | null {
     if (!returned?.trim()) return null
     const markers: number[] = []
     let at = turns.length - 1
     for (; at >= 0; at--) {
-        const turn = turns[at]
-        const onlyMarker = turn.role === 'user' && turn.parts.length > 0 && turn.parts.every((part) => part.kind === 'text' && INTERRUPTED_TEXT.test(part.text.trim()))
-        if (!onlyMarker) break
+        if (!onlyInterruptMarker(turns[at])) break
         markers.push(at)
     }
     const prompt = turns[at]

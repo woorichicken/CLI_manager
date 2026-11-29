@@ -2,17 +2,18 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText, writeToTerminal } from './helpers'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 import type { ConversationTurn } from '../../src/shared/conversation'
-import { lastPersonTurnTs, returnedPromptTurns, settleReturnedDraft } from '../../src/renderer/src/components/ChatView/chatLib'
+import { lastPersonTurnTs, returnedPromptTurns, settleReturnedDraft, stoppedPromptTurns } from '../../src/renderer/src/components/ChatView/chatLib'
 
 /**
  * T202 — fb-1128 f49af50a: Stop before Claude answered. Claude Code puts the prompt back in its input box and Chat's
- * Stop takes it into the message box (682ea4de, T156) — so the prompt is no sent message any more. Its bubble folds
- * into one dim line («… went back to the message box», the words in the tooltip) instead of sitting above the same
- * words in the box. Both record shapes: with the «[Request interrupted by user]» marker (older Claude, chat-mock) and
- * without it (the reported 2.1.3xx screen — chat-mock --quiet-stop). A turn that was answered stays a bubble, and the
- * next message brings the folded one back as history.
+ * Stop takes it into the message box (682ea4de, T156) — so the prompt is no sent message any more. r2 (people 11-29:
+ * «창에 돌아와야할거 같고, 아예 숨겨야할듯 기존 안쓰는 말은»): its turn is not shown at all — no bubble, no line — and
+ * stays hidden after the words are sent again (read from the record: a prompt the next prompt followed with no answer
+ * between). Both record shapes: with the «[Request interrupted by user]» marker (older Claude, chat-mock) and without it
+ * (2.1.3xx — chat-mock --quiet-stop). A prompt over several rows comes back whole too (chat-mock --wrap-box: the box as
+ * 2.1.332 draws it, Ctrl+U clearing one row — measured 11-29). A turn that was answered stays a bubble.
  *
  * T202_SHOTS=<dir> (+ T202_LABEL) saves captures before the checks.
  */
@@ -64,6 +65,23 @@ test('T202 unit: which turns fold — the unanswered last prompt with the return
     expect(returnedPromptTurns([answer('ok'), stopped, user(MARKER), again], PROMPT, stopped.ts)).toBeNull()
 })
 
+test('T202 unit: which turns the record hides — a prompt the next prompt followed with no answer between', () => {
+    // stopped, then sent again: the first is hidden, with its marker
+    expect([...stoppedPromptTurns([user('first'), answer('ok'), user(PROMPT), user(MARKER), user(PROMPT), answer('done')])]).toEqual([2, 3])
+    // no marker (2.1.3xx): the same
+    expect([...stoppedPromptTurns([user(PROMPT), user(`${PROMPT} now`), answer('done')])]).toEqual([0])
+    // an answer came — even part of one: nothing hidden
+    expect([...stoppedPromptTurns([user(PROMPT), answer('half'), user(MARKER), user('next'), answer('ok')])]).toEqual([])
+    // the last prompt is not the record's to hide (it may still be working): Stop's latch covers it
+    expect([...stoppedPromptTurns([answer('ok'), user(PROMPT)])]).toEqual([])
+    expect([...stoppedPromptTurns([answer('ok'), user(PROMPT), user(MARKER)])]).toEqual([])
+    // a /command gets no model turn; a message the Control API typed is not the person's prompt
+    expect([...stoppedPromptTurns([user('/config'), user('next'), answer('ok')])]).toEqual([])
+    expect([...stoppedPromptTurns([{ ...user('from the lead'), via: { kind: 'api', from: 'Lead' } }, user('next'), answer('ok')])]).toEqual([])
+    // what follows must be a prompt: a notice or a compaction between is not one
+    expect([...stoppedPromptTurns([user(PROMPT), { role: 'user', ts: null, parts: [{ kind: 'compact', text: 'summary' }] }, user('next')])]).toEqual([])
+})
+
 test('T202 unit: a latch made before the record caught up — bound by the next person\'s turn, dropped by other words', () => {
     const before = [user('first'), answer('ok')]
     before[0] = { ...before[0], ts: '2026-11-28T01:00:00.000Z' }
@@ -82,28 +100,32 @@ test('T202 unit: a latch made before the record caught up — bound by the next 
     expect(settleReturnedDraft([...before, stopped], bound!)).toBe(bound)
 })
 
+async function launch(home: string, flags: string): Promise<{ page: Page; transcript: string }> {
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project)
+    const claudeDir = path.join(home, 'claude')
+    const transcript = path.join(claudeDir, 'projects', claudeProjectSlug(project), `${CLAUDE_ID}.jsonl`)
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcript)
+    result = await launchAppWithWorkspaces(
+        [{ id: 'w-t202', name: 'T202 project', path: project, sessions: [
+            { id: ID, name: 'T202 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --restore-on-esc ${flags} --work-ms 8000` }
+        ] }],
+        { env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
+    )
+    const { app, page } = result
+    await resizeMainWindow(app, 1280, 800)
+    await waitForBufferText(page, ID, 'Claude Code (mock)', 20_000)
+    await page.getByText('T202 Claude', { exact: true }).first().click()
+    await page.getByTestId('view-toggle-chat').click()
+    return { page, transcript }
+}
+
 for (const shape of ['marker', 'quiet'] as const) {
-    test(`T202 f49af50a (${shape}): the prompt Stop sent back folds into one line, the words in the box below`, async () => {
+    test(`T202 f49af50a (${shape}): the prompt Stop sent back leaves the chat — and stays out once sent again`, async () => {
         test.setTimeout(120_000)
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t202-'))
-        const project = path.join(home, 'project')
-        fs.mkdirSync(project)
-        const claudeDir = path.join(home, 'claude')
-        const transcript = path.join(claudeDir, 'projects', claudeProjectSlug(project), `${CLAUDE_ID}.jsonl`)
-        fs.mkdirSync(path.dirname(transcript), { recursive: true })
-        fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcript)
-        const quiet = shape === 'quiet' ? ' --quiet-stop' : ''
-        result = await launchAppWithWorkspaces(
-            [{ id: 'w-t202', name: 'T202 project', path: project, sessions: [
-                { id: ID, name: 'T202 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --restore-on-esc${quiet} --work-ms 8000` }
-            ] }],
-            { env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
-        )
-        const { app, page } = result
-        await resizeMainWindow(app, 1280, 800)
-        await waitForBufferText(page, ID, 'Claude Code (mock)', 20_000)
-        await page.getByText('T202 Claude', { exact: true }).first().click()
-        await page.getByTestId('view-toggle-chat').click()
+        const { page } = await launch(home, shape === 'quiet' ? '--quiet-stop' : '')
         const chat = page.locator('[data-testid="chat-view"][data-session-id]:visible')
         const composer = chat.getByTestId('chat-composer')
         const userBubbles = chat.locator('[data-testid="chat-turn"][data-role="user"]')
@@ -121,26 +143,50 @@ for (const shape of ['marker', 'quiet'] as const) {
         // the words are back in the message box (T156) …
         await expect(composer).toHaveValue(PROMPT, { timeout: 6000 })
         await shot(page, `t202-${shape}-after-stop`)
-        // … and the record's prompt is one dim line, not a sent bubble over the same words (before: the bubble stayed)
-        const folded = chat.getByTestId('chat-returned-prompt')
-        await expect(folded).toHaveCount(1, { timeout: 5000 })
-        await expect(folded).toHaveAttribute('title', PROMPT)
-        await expect(userBubbles.filter({ hasText: PROMPT })).toHaveCount(0)
+        // … and the stopped prompt is not in the chat at all: no bubble, no folded line (r1 had the line), no marker
+        await expect(userBubbles.filter({ hasText: PROMPT })).toHaveCount(0, { timeout: 5000 })
+        await expect(chat.getByTestId('chat-returned-prompt')).toHaveCount(0)
         await expect(chat.getByTestId('chat-stopped')).toHaveCount(0)
         await expect(userBubbles).toHaveCount(answered)
 
-        // the same words sent again from the terminal (not this Chat's send) are a new turn: a bubble, not folded
-        await writeToTerminal(page, ID, `${PROMPT}\r`)
+        // sent again as it came back: one bubble — the new turn; the stopped one stays out (the record rule)
+        await composer.press('Enter')
         await waitForBufferText(page, ID, `ANSWER[2]: ${PROMPT}`, 10_000)
-        await expect(userBubbles.filter({ hasText: PROMPT }).last()).toBeVisible({ timeout: 10_000 })
-        await expect(folded).toHaveCount(0)
         await waitForBufferText(page, ID, `Echo: ${PROMPT}`, 20_000)
+        await expect(chat.getByTestId('chat-answer').filter({ hasText: `Echo: ${PROMPT}` })).toHaveCount(1, { timeout: 10_000 })
+        await expect(userBubbles.filter({ hasText: PROMPT })).toHaveCount(1)
+        await shot(page, `t202-${shape}-sent-again`)
 
-        // a new message: the folded line goes back to being history, the new words are a bubble
+        // a next message: still one — a remount-free history read keeps the stopped turn out
         await composer.fill('just list them')
         await composer.press('Enter')
         await waitForBufferText(page, ID, 'ANSWER[3]: just list them', 10_000)
         await expect(userBubbles.filter({ hasText: 'just list them' })).toHaveCount(1, { timeout: 10_000 })
-        await expect(folded).toHaveCount(0)
+        await expect(userBubbles.filter({ hasText: PROMPT })).toHaveCount(1)
+        await expect(userBubbles).toHaveCount(answered + 2)
     })
 }
+
+test('T202 f49af50a r2: a prompt over several rows comes back whole, and the box is empty for the next send', async () => {
+    test.setTimeout(120_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t202-wrap-'))
+    const { page } = await launch(home, '--quiet-stop --wrap-box')
+    const chat = page.locator('[data-testid="chat-view"][data-session-id]:visible')
+    const composer = chat.getByTestId('chat-composer')
+    const userBubbles = chat.locator('[data-testid="chat-turn"][data-role="user"]')
+    await expect(composer).toBeVisible({ timeout: 15_000 })
+    // longer than the terminal is wide, and with a line break: three rows or more in the box
+    const LONG = `${'please read the release notes and tell me which of these changes a person would notice first, '.repeat(2).trim()}\nthen list them`
+    await composer.fill(LONG)
+    await composer.press('Enter')
+    await waitForBufferText(page, ID, 'ANSWER[1]: lines=2', 10_000)
+    await chat.getByTestId('chat-stop').click({ timeout: 10_000 })
+    await waitForBufferText(page, ID, 'INTERRUPTED', 10_000)
+    // before r2 the rows stayed in the terminal and the message box stayed empty
+    await expect(composer).toHaveValue(LONG, { timeout: 6000 })
+    await expect(userBubbles.filter({ hasText: 'then list them' })).toHaveCount(0)
+    await shot(page, 't202-wrap-after-stop')
+    // the terminal's box was emptied row by row: the next send is not refused as «text in the input line»
+    await composer.press('Enter')
+    await waitForBufferText(page, ID, 'ANSWER[2]: lines=2', 10_000)
+})
