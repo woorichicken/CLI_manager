@@ -40,6 +40,12 @@ interface Placement {
     depth: number
 }
 
+/** What a session has saved of its agent conversation (config.json). */
+export interface StoredLink {
+    cliToolName?: string
+    cliSessionId?: string
+}
+
 export interface ClaudeSessionSyncDeps {
     /** Where Claude Code keeps its state (CLAUDE_CONFIG_DIR or ~/.claude). */
     configDir: () => string
@@ -47,6 +53,15 @@ export interface ClaudeSessionSyncDeps {
     ptyPids: () => Map<number, string>
     /** The conversation running in `terminalId` is `sessionId`. Called only on change. */
     onConversation: (terminalId: string, sessionId: string) => void
+    /**
+     * The link each terminal's session has saved (`cliToolName` · `cliSessionId`), read at most once a pass.
+     * The same conversation found again is told again when the saved link no longer names it and either the link
+     * is empty (cleared when an agent exited) or another process holds it now — so another tool or a cleared
+     * link in between does not hide the way back (rel-1390). Still the same process under a link another tool
+     * took: not told again, or two tools alive in one terminal (one suspended) would take the link from each
+     * other every pass. Without it, or for a terminal it does not list, the last report alone decides.
+     */
+    storedLinks?: () => ReadonlyMap<string, StoredLink>
     intervalMs?: number
 }
 
@@ -60,6 +75,8 @@ export class ClaudeSessionSync {
     private readonly placements = new Map<string, Placement | null>()
     /** Last id reported per terminal, so a steady state reports nothing. */
     private readonly reported = new Map<string, string>()
+    /** the process (`pid:startedAt`) each last report came from */
+    private readonly reportedFrom = new Map<string, string>()
 
     constructor(private readonly deps: ClaudeSessionSyncDeps) {}
 
@@ -77,6 +94,7 @@ export class ClaudeSessionSync {
     /** A manual link must not suppress the next registry correction. */
     forget(terminalId: string): void {
         this.reported.delete(terminalId)
+        this.reportedFrom.delete(terminalId)
     }
 
     async tick(): Promise<void> {
@@ -114,23 +132,33 @@ export class ClaudeSessionSync {
         }
 
         const terminals = new Set(ptyPids.values())
-        const best = new Map<string, { sessionId: string; depth: number; tied: boolean }>()
+        const best = new Map<string, { sessionId: string; depth: number; tied: boolean; process: string }>()
         for (const entry of live) {
             const placement = this.placements.get(placementKey(entry))
             if (!placement || !terminals.has(placement.terminalId)) continue
             const current = best.get(placement.terminalId)
             if (!current || placement.depth < current.depth) {
-                best.set(placement.terminalId, { sessionId: entry.sessionId, depth: placement.depth, tied: false })
+                best.set(placement.terminalId, { sessionId: entry.sessionId, depth: placement.depth, tied: false, process: placementKey(entry) })
             } else if (placement.depth === current.depth && entry.sessionId !== current.sessionId) {
                 current.tied = true
             }
         }
 
+        // the saved links, read once and only when a repeat is about to be skipped
+        let links: ReadonlyMap<string, StoredLink> | undefined | null = null
+        const repeat = (terminalId: string, id: string, process: string): boolean => {
+            if (this.reported.get(terminalId) !== id) return false
+            if (links === null) links = this.deps.storedLinks?.()
+            const link = links?.get(terminalId)
+            if (!link || (link.cliSessionId === id)) return true
+            return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
+        }
         for (const [terminalId, choice] of best) {
             // Two Claude processes side by side in one shell: no way to tell which is "the" session.
             if (choice.tied) continue
-            if (this.reported.get(terminalId) === choice.sessionId) continue
+            if (repeat(terminalId, choice.sessionId, choice.process)) continue
             this.reported.set(terminalId, choice.sessionId)
+            this.reportedFrom.set(terminalId, choice.process)
             this.deps.onConversation(terminalId, choice.sessionId)
         }
     }
