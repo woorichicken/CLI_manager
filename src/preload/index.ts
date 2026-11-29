@@ -6,6 +6,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { PluginActionResult, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -474,7 +475,27 @@ const api = {
         return () => ipcRenderer.removeListener('dictation-event', listener)
     },
     answerPrompt: (sessionId: string, answer: PromptAnswer): Promise<PromptAnswerResult> =>
-        ipcRenderer.invoke('prompt-answer', sessionId, answer)
+        ipcRenderer.invoke('prompt-answer', sessionId, answer),
+    // Plugins (decision 0016): src/main/plugins/pluginsSetup.ts
+    pluginsOverview: (): Promise<PluginsOverview> => ipcRenderer.invoke('plugins-overview'),
+    setPluginsEnabled: (enabled: boolean): Promise<void> => ipcRenderer.invoke('plugins-set-global', enabled),
+    setPluginEnabled: (id: string, enabled: boolean): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-set-enabled', id, enabled),
+    restartPlugin: (id: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-restart', id),
+    removePlugin: (id: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-remove', id),
+    choosePluginFolder: (): Promise<string | null> => ipcRenderer.invoke('plugins-choose-folder'),
+    previewPluginFolder: (folder: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-preview-folder', folder),
+    previewPluginGithub: (spec: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-preview-github', spec),
+    checkPluginUpdate: (id: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-check-update', id),
+    approvePluginInstall: (token: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-approve', token),
+    cancelPluginInstall: (token: string): Promise<void> => ipcRenderer.invoke('plugins-cancel', token),
+    pluginMentions: (query: string, sessionId: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId),
+    openPluginPanel: (id: string): Promise<PluginPanelOpenResult> => ipcRenderer.invoke('plugins-open-panel', id),
+    callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),
+    onPluginsChanged: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on('plugins-changed', listener)
+        return () => ipcRenderer.removeListener('plugins-changed', listener)
+    }
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

@@ -77,6 +77,7 @@ import { BUILTIN_AGENT_TEMPLATES } from '../shared/gettingStarted'
 import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
+import { setupPlugins } from './plugins/pluginsSetup'
 
 // Set app name for development mode
 app.setName('CLI Manager')
@@ -1538,6 +1539,14 @@ app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
     setupDocPreview()
+    // plugins (decision 0016): nothing runs unless Settings › Plugins is on
+    setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
+        for (const ws of store.get('workspaces') as Workspace[]) {
+            const session = ws.sessions.find((entry) => entry.id === id)
+            if (session) return { name: session.name, cwd: session.cwd || ws.path }
+        }
+        return null
+    })
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {

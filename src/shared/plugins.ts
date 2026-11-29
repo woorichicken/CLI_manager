@@ -1,0 +1,143 @@
+/**
+ * Plugins (decision 0016): a folder with `climanager-plugin.json`, an optional server process beside the app, an
+ * optional panel drawn in an isolated frame, and an optional group in the Chat `@` menu.
+ *
+ * Shared between main and the renderer: the shapes, the scheme's name, and the bridge's message names.
+ */
+
+export const PLUGIN_MANIFEST_FILE = 'climanager-plugin.json'
+
+export const PLUGIN_SCHEME = 'climanager-plugin'
+export const PLUGIN_HOST = 'plugin'
+export const PLUGIN_ORIGIN = `${PLUGIN_SCHEME}://${PLUGIN_HOST}`
+
+/** The panel frame's flags: a report's (0013) — never `allow-same-origin`. */
+export const PLUGIN_PANEL_SANDBOX = 'allow-scripts allow-forms allow-modals'
+
+/** Bridge messages: the frame asks (`call`), the window answers (`result`). Anything else is ignored. */
+export const PLUGIN_CALL_MESSAGE = 'clim-plugin-call'
+export const PLUGIN_RESULT_MESSAGE = 'clim-plugin-result'
+
+/** How long the `@` menu waits for one plugin's answer before it is skipped for that keystroke. */
+export const PLUGIN_MENTION_TIMEOUT_MS = 1_500
+/** A panel's call to its server. */
+export const PLUGIN_CALL_TIMEOUT_MS = 15_000
+/** Restarts kept in one window before the plugin is turned off. */
+export const PLUGIN_RESTARTS_PER_WINDOW = 3
+export const PLUGIN_RESTART_WINDOW_MS = 60_000
+
+/** `@` menu rows from one plugin, and the inserted text's cap (one line). */
+export const PLUGIN_MENTIONS_MAX = 8
+export const PLUGIN_MENTION_TEXT_MAX = 300
+
+export interface PluginManifest {
+    id: string
+    name: string
+    version: string
+    description: string
+    /** a range of app versions (`>=1.40.0`, `^1.40.0`, `1.40.0`); absent: any */
+    requiresApp: string | null
+    /** relative path of the server's entry (`.js` `.mjs` `.cjs` `.ts`), or null for a plugin without one */
+    server: string | null
+    /** relative path of the panel's page and its title, or null */
+    panel: { title: string; entry: string } | null
+    /** a group in the Chat `@` menu, answered by the server's `mentions.search` */
+    mentions: { title: string } | null
+    /** origins the plugin says its data goes to (shown before install; the panel's `connect-src`) */
+    network: string[]
+}
+
+export type PluginSource =
+    | { kind: 'folder'; path: string }
+    | { kind: 'github'; repo: string; commit: string }
+
+/** Kept in the store, one per installed plugin, in install order. */
+export interface PluginRecord {
+    id: string
+    source: PluginSource
+    /** where its files are: the folder itself, or the app's copy of the commit */
+    dir: string
+    enabled: boolean
+    installedAt: number
+}
+
+export type PluginState =
+    /** global switch or its own switch off */
+    | 'off'
+    | 'running'
+    /** no server in the manifest: nothing to run, the panel still opens */
+    | 'ready'
+    /** exited more often than the restart budget allows; turned off */
+    | 'crashed'
+    /** `requires.climanager` is not met */
+    | 'incompatible'
+    /** the manifest is missing or unreadable now */
+    | 'broken'
+
+export interface PluginStatus {
+    id: string
+    name: string
+    version: string
+    description: string
+    source: PluginSource
+    enabled: boolean
+    state: PluginState
+    /** why it is crashed, incompatible or broken */
+    reason: string | null
+    /** the last lines the server printed (stderr, and stdout that is not a reply) */
+    log: string[]
+    panel: { title: string } | null
+    mentions: { title: string } | null
+    network: string[]
+}
+
+export interface PluginsOverview {
+    enabled: boolean
+    plugins: PluginStatus[]
+}
+
+export interface PluginMentionItem {
+    id: string
+    label: string
+    detail: string | null
+    /** what picking it puts in the message box: one line */
+    text: string
+}
+
+export interface PluginMentionGroup {
+    pluginId: string
+    title: string
+    items: PluginMentionItem[]
+}
+
+export interface PluginInstallFile {
+    path: string
+    size: number
+}
+
+/** What the person sees before a plugin is kept: approve with the token, or cancel it. */
+export interface PluginInstallPreview {
+    token: string
+    kind: 'install' | 'update'
+    manifest: PluginManifest
+    source: PluginSource
+    files: PluginInstallFile[]
+    totalBytes: number
+    /** on an update from GitHub: the commit kept now, and the diff to the new one (cut when long) */
+    previousCommit: string | null
+    diff: string | null
+    diffTruncated: boolean
+    /** what to read before approving: the network list, a server process, a folder used in place */
+    warnings: string[]
+}
+
+export type PluginPreviewResult =
+    | { status: 'ok'; preview: PluginInstallPreview }
+    | { status: 'up_to_date'; commit: string }
+    | { status: 'refused'; message: string }
+
+export type PluginActionResult = { status: 'ok' } | { status: 'refused'; message: string }
+
+export type PluginPanelOpenResult = { status: 'ok'; url: string; title: string } | { status: 'refused'; message: string }
+
+export type PluginCallResult = { ok: true; result: unknown } | { ok: false; error: string }
