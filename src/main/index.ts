@@ -60,7 +60,7 @@ import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
-import type { ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, PromptAnswer } from '../shared/conversation'
+import type { ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
 import { MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
@@ -492,6 +492,9 @@ const controlApiService = new ControlApiService({
     inbox,
     checklists,
     conversations: () => agentConversations,
+    loops: () => loopManager.getState(),
+    usage: () => usageTracker.getSnapshot(),
+    conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {

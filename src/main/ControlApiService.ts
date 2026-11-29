@@ -2,7 +2,8 @@ import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import type { LoopTypeResult } from './CronService'
-import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult } from '../shared/conversation'
+import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
+import { appUsageForPhone } from './phone/phoneUsage'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
@@ -12,6 +13,8 @@ import {
     Checklist,
     ControlApiMasters,
     InboxRequest,
+    LoopState,
+    UsageSnapshot,
     ControlApiSessionEvent,
     DEFAULT_CONTROL_API,
     OrchestratorInfo,
@@ -252,6 +255,53 @@ export interface ApiOutput {
     suggestion: string | null
 }
 
+/** One Loop-window project (`GET /v1/loops`). `id` is what an attach cron's `loopProjectId` takes. */
+export interface ApiLoop {
+    id: string
+    name: string
+    cwd: string
+    /** a loop terminal is alive for this project: an attach cron can type into it now */
+    running: boolean
+    /** the loop's own status (`running`·`ready`·`stopped`), null when no loop session exists */
+    status: string | null
+    loopCount: number
+    /** ISO time of the last counted iteration, null when none */
+    lastLoopAt: string | null
+}
+
+export interface ApiUsageWindow {
+    usedPercent: number
+    /** ISO time the window resets, null when unknown */
+    resetsAt: string | null
+}
+
+/** The app's own usage reading, as the phone's usage view shows it (no agent-swap accounts). */
+export interface ApiUsage {
+    claude: { fiveHour?: ApiUsageWindow; sevenDay?: ApiUsageWindow; updatedAt: string } | null
+    codex: { weekly?: ApiUsageWindow; updatedAt: string } | null
+    /** the newer of the two readings (ISO), null when the app has read neither */
+    updatedAt: string | null
+}
+
+export const TURNS_DEFAULT_LIMIT = 20
+export const TURNS_MAX_LIMIT = 200
+
+/** The last turns of a session's agent conversation (`GET /v1/sessions/:id/turns`). */
+export interface ApiTurns {
+    session: ApiSession
+    agent: 'claude' | 'codex' | 'agy' | 'opencode'
+    /** the agent's own conversation id (the session's stored `cliSessionId`) */
+    conversationId: string
+    /** turns the conversation holds in all, not only the ones returned */
+    total: number
+    /** the file was too big to read whole: the first turns are missing */
+    truncated: boolean
+    /** the agent's screen shows a turn in progress */
+    working: boolean
+    /** the last `limit` turns, oldest first */
+    turns: ConversationTurn[]
+}
+
 export interface ApiWaitResult extends ApiOutput {
     timedOut: boolean
     waitedMs: number
@@ -434,6 +484,12 @@ export interface ControlApiDeps {
      * typeForChat (Chat, phone, inbox Reply) never calls it.
      */
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
+    /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
+    loops?: () => LoopState
+    /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
+    usage?: () => UsageSnapshot
+    /** The Chat's conversation read (ConversationService.getConversation) — `GET /v1/sessions/:id/turns`. Absent: 503. */
+    conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
 }
 
 export interface ForkSessionInput {
@@ -565,6 +621,71 @@ export class ControlApiService {
             lines: screen,
             suggestion: box && !box.typed && box.suggestion ? box.suggestion : null
         }
+    }
+
+    /**
+     * The last turns of the session's conversation, read the way the phone's Chat reads them
+     * (ConversationService.getConversation) — the person's own transcript, as the Chat shows it.
+     * Like reading the screen it marks the session as AI-touched but records no relation (decision 0006).
+     */
+    async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string } = {}): Promise<ApiTurns> {
+        const read = this.deps.conversationSnapshot
+        if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
+        const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
+        if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
+        const { workspace, session } = this.connect(sessionId, options.client, options.caller, 'none')
+        const limit = Math.min(requested, TURNS_MAX_LIMIT)
+        const snapshot = await read(sessionId, limit)
+        if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
+            throw new ControlApiError(404, 'no_conversation', 'This session has no agent conversation to read (not a Claude/Codex/agy/opencode session, or none linked yet).')
+        }
+        if (snapshot.unavailable === 'not-found') {
+            throw new ControlApiError(404, 'conversation_not_found', 'The agent has not written its conversation file yet — it appears with the first message.')
+        }
+        if (snapshot.unavailable === 'read-failed') {
+            throw new ControlApiError(500, 'read_failed', 'The conversation file could not be read.')
+        }
+        return {
+            session: this.describe(workspace, session),
+            agent: snapshot.agent,
+            conversationId: session.cliSessionId ?? '',
+            total: snapshot.totalTurns,
+            truncated: snapshot.truncated,
+            working: snapshot.working,
+            turns: snapshot.turns
+        }
+    }
+
+    /** The Loop window's projects, for an attach cron's `loopProjectId`. Read only. */
+    listLoops(): { projects: ApiLoop[] } {
+        if (!this.deps.loops) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
+        const state = this.deps.loops()
+        return {
+            projects: state.projects.map((project) => {
+                const loop = state.sessions.find((s) => s.loopProjectId === project.id)
+                return {
+                    id: project.id,
+                    name: project.name,
+                    cwd: project.path,
+                    running: !!loop && this.deps.terminals.hasTerminal(loop.terminalId),
+                    status: loop?.status ?? null,
+                    loopCount: loop?.loopCount ?? 0,
+                    lastLoopAt: loop?.lastLoopAt ? new Date(loop.lastLoopAt).toISOString() : null
+                }
+            })
+        }
+    }
+
+    /** The app's own Claude/Codex usage windows (UsageTracker). Never runs agent-swap. */
+    getUsage(): ApiUsage {
+        if (!this.deps.usage) throw new ControlApiError(503, 'unavailable', 'Usage is unavailable.')
+        // the phone's conversion, so both views read the same numbers
+        const app = appUsageForPhone(this.deps.usage())
+        const iso = (ms: number): string => new Date(ms).toISOString()
+        const claude = app.claude ? { ...app.claude, updatedAt: iso(app.claude.updatedAt) } : null
+        const codex = app.codex ? { ...app.codex, updatedAt: iso(app.codex.updatedAt) } : null
+        const newest = Math.max(app.claude?.updatedAt ?? 0, app.codex?.updatedAt ?? 0)
+        return { claude, codex, updatedAt: newest > 0 ? iso(newest) : null }
     }
 
     // ------------------------------------------------------------------
