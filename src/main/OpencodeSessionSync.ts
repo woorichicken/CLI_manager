@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'fs'
 import path from 'path'
 import { OPENCODE_SESSION_ID, opencodeTitleStart } from './transcript/opencodeTranscript'
 import { hasSession, sessionsIn, sessionsTitled } from './transcript/opencodeStore'
+import type { StoredLink } from './ClaudeSessionSync'
 
 /**
  * Finds the OpenCode session each terminal shows, so the chat can read it and a restart can resume it
@@ -46,6 +47,15 @@ export interface OpencodeSessionSyncDeps {
     title: (terminalId: string) => string | null
     /** A terminal's OpenCode shows another session than last reported. `command` starts it again, resumed. */
     onSession: (terminalId: string, sessionId: string, command: string) => void
+    /**
+     * The link each terminal's session has saved (`cliToolName` · `cliSessionId`), read at most once a pass.
+     * The same session found again is told again when the saved link no longer names it and either the link
+     * is empty (cleared when an agent exited) or another process holds it now — so another tool or a cleared
+     * link in between does not hide the way back (rel-1390). Still the same process under a link another tool
+     * took: not told again, or two tools alive in one terminal (one suspended) would take the link from each
+     * other every pass. Without it, or for a terminal it does not list, the last report alone decides.
+     */
+    storedLinks?: () => ReadonlyMap<string, StoredLink>
     intervalMs?: number
     fullScanMs?: number
     /** the process table; `ps` by default */
@@ -77,6 +87,8 @@ export class OpencodeSessionSync {
     private titles = ''
     private scannedAt = 0
     private readonly reported = new Map<string, string>()
+    /** the process each last report came from */
+    private readonly reportedFrom = new Map<string, string>()
 
     constructor(private readonly deps: OpencodeSessionSyncDeps) {}
 
@@ -94,6 +106,7 @@ export class OpencodeSessionSync {
     /** A manual link must not suppress the next correction. */
     forget(terminalId: string): void {
         this.reported.delete(terminalId)
+        this.reportedFrom.delete(terminalId)
     }
 
     async tick(now = Date.now()): Promise<void> {
@@ -137,7 +150,7 @@ export class OpencodeSessionSync {
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // a session bound to one terminal is no candidate for another in this pass
         const taken = new Set<string>()
-        const found: { terminalId: string; id: string; args: string }[] = []
+        const found: { terminalId: string; id: string; args: string; pid: number }[] = []
         for (const row of rows) {
             if (!isInteractiveOpencode(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
@@ -145,11 +158,25 @@ export class OpencodeSessionSync {
             const id = await this.sessionOf(row, terminalId, store, now, taken)
             if (!id) continue
             taken.add(id)
-            found.push({ terminalId, id, args: row.args })
+            found.push({ terminalId, id, args: row.args, pid: row.pid })
         }
-        for (const { terminalId, id, args } of found) {
-            if (this.reported.get(terminalId) === id) continue
+        // the saved links, read once and only when a repeat is about to be skipped
+        let links: ReadonlyMap<string, StoredLink> | undefined | null = null
+        const repeat = (terminalId: string, id: string, process: string): boolean => {
+            if (this.reported.get(terminalId) !== id) return false
+            if (links === null) links = this.deps.storedLinks?.()
+            const link = links?.get(terminalId)
+            if (!link || (link.cliToolName === 'opencode' && link.cliSessionId === id)) {
+                // a restarted process on the same id is the one later passes compare against (Codex re-review)
+                this.reportedFrom.set(terminalId, process)
+                return true
+            }
+            return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
+        }
+        for (const { terminalId, id, args, pid } of found) {
+            if (repeat(terminalId, id, String(pid))) continue
             this.reported.set(terminalId, id)
+            this.reportedFrom.set(terminalId, String(pid))
             this.deps.onSession(terminalId, id, resumableCommand(args))
         }
     }

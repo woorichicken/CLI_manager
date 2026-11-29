@@ -1860,9 +1860,14 @@ app.whenReady().then(async () => {
         loopManager.noteCliSession(info)
     }
 
+    // The saved link of every session, so a sync tells again a conversation it reported before when the
+    // saved link has moved on since (another tool in between, or cleared on exit — rel-1390).
+    const storedLinks = (): Map<string, TerminalSession> =>
+        new Map(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).map((s) => [s.id, s]))
     // Follow the conversation Claude is actually on (it changes on /resume),
     // so a restart resumes that one rather than the id injected at start.
     const claudeSessionSync = new ClaudeSessionSync({
+        storedLinks,
         configDir: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
         ptyPids: () => terminalManager.listPtyPids(),
         intervalMs: Number(process.env.CLIMANAGER_CLAUDE_SYNC_MS) || undefined,
@@ -1885,6 +1890,7 @@ app.whenReady().then(async () => {
     })
     // The Antigravity CLI conversation each terminal shows (the lock its agy holds), the same way.
     const agySessionSync = new AgySessionSync({
+        storedLinks,
         dataDir: agyHome,
         ptyPids: () => terminalManager.listPtyPids(),
         intervalMs: Number(process.env.CLIMANAGER_AGY_SYNC_MS) || undefined,
@@ -1898,6 +1904,7 @@ app.whenReady().then(async () => {
     })
     // The OpenCode session each terminal shows (its command line, or its folder and terminal title), the same way.
     const opencodeSessionSync = new OpencodeSessionSync({
+        storedLinks,
         defaultStore: opencodeStore,
         ptyPids: () => terminalManager.listPtyPids(),
         title: (terminalId) => terminalMirror.title(terminalId),

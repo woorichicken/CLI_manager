@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { realpathSync, statSync } from 'fs'
 import path from 'path'
+import type { StoredLink } from './ClaudeSessionSync'
 
 /**
  * Finds the Antigravity CLI (`agy`) conversation each terminal runs, so the chat can read it and a
@@ -30,6 +31,15 @@ export interface AgySessionSyncDeps {
     ptyPids: () => Map<number, string>
     /** A terminal's agy shows another conversation than last reported. `command` starts it again, resumed. */
     onConversation: (terminalId: string, conversationId: string, command: string) => void
+    /**
+     * The link each terminal's session has saved (`cliToolName` · `cliSessionId`), read at most once a pass.
+     * The same conversation found again is told again when the saved link no longer names it and either the link
+     * is empty (cleared when an agent exited) or another process holds it now — so another tool or a cleared
+     * link in between does not hide the way back (rel-1390). Still the same process under a link another tool
+     * took: not told again, or two tools alive in one terminal (one suspended) would take the link from each
+     * other every pass. Without it, or for a terminal it does not list, the last report alone decides.
+     */
+    storedLinks?: () => ReadonlyMap<string, StoredLink>
     intervalMs?: number
     fullScanMs?: number
     /** the process table; `ps` by default */
@@ -55,6 +65,8 @@ export class AgySessionSync {
     private folderMark: string | null = null
     private scannedAt = 0
     private readonly reported = new Map<string, string>()
+    /** the process each last report came from */
+    private readonly reportedFrom = new Map<string, string>()
 
     constructor(private readonly deps: AgySessionSyncDeps) {}
 
@@ -72,6 +84,7 @@ export class AgySessionSync {
     /** A manual link must not suppress the next correction. */
     forget(terminalId: string): void {
         this.reported.delete(terminalId)
+        this.reportedFrom.delete(terminalId)
     }
 
     async tick(now = Date.now()): Promise<void> {
@@ -106,13 +119,27 @@ export class AgySessionSync {
         this.folderMark = mark
         this.scannedAt = now
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
+        // the saved links, read once and only when a repeat is about to be skipped
+        let links: ReadonlyMap<string, StoredLink> | undefined | null = null
+        const repeat = (terminalId: string, id: string, process: string): boolean => {
+            if (this.reported.get(terminalId) !== id) return false
+            if (links === null) links = this.deps.storedLinks?.()
+            const link = links?.get(terminalId)
+            if (!link || (link.cliToolName === 'agy' && link.cliSessionId === id)) {
+                // a restarted process on the same id is the one later passes compare against (Codex re-review)
+                this.reportedFrom.set(terminalId, process)
+                return true
+            }
+            return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
+        }
         for (const row of rows) {
             if (!isInteractiveAgy(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
             if (!terminalId) continue
             const id = lockedConversation(await (this.deps.openFiles ?? readOpenFiles)(row.pid), folders)
-            if (!id || this.reported.get(terminalId) === id) continue
+            if (!id || repeat(terminalId, id, String(row.pid))) continue
             this.reported.set(terminalId, id)
+            this.reportedFrom.set(terminalId, String(row.pid))
             this.deps.onConversation(terminalId, id, resumableCommand(row.args))
         }
     }
