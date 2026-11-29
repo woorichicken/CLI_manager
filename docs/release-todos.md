@@ -29,6 +29,13 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim turns` · `loops` · `usage` need the release to be 1.40.0 or later** (PR #224 282b2bc, cli-gap-1129)
+  - **Waits for**: the release with `GET /v1/sessions/:id/turns`, `GET /v1/loops`, `GET /v1/usage` — check: `clim loops`
+    prints projects instead of 「CLI Manager 1.40.0+ 에서 됩니다」.
+  - **Do**: release it as a **minor** (1.40.0) — `clim` (skill 959f52e) refuses those three commands below 1.40.0 by
+    `GET /v1/health`. If it ships as a patch, change `TURNS_MIN_APP` in `climanager-session/scripts/clim.mjs` to that
+    version and the 「앱 1.40+」 notes in its `--help`, `SKILL.md` and `references/app.md`.
+  - **Not before**: an older app has no such routes (404 `no_route`).
 - **The sidebar has no "Disconnect AI" item any more** (fb-1128 2ea599ad, branch `fix/fb-1128-sidebar`).
   - **Waits for**: the release that carries it — the installed app's session right-click menu has no
     "Disconnect AI" (Control API answers do not change: `409 disconnected` still comes from `release`).
