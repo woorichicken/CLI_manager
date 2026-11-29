@@ -55,6 +55,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     { category: 'chat', title: 'Chat view', keywords: 'chat' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },
     { category: 'chat', title: 'Collapse work', keywords: 'collapse fold tools work' },
+    { category: 'chat', title: 'Messages from other sessions', keywords: 'other session api control autocron dim hide from mine' },
     { category: 'chat', title: 'Keep my last message on top', keywords: 'pin last message top' },
     { category: 'chat', title: 'Open files in the app', keywords: 'file files preview open' },
     { category: 'chat', title: 'Quick replies', keywords: 'quick reply replies chip chips phrase colour color' },

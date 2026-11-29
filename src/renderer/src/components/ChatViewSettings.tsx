@@ -16,6 +16,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const pinLast = chat.pinLastMessage === true
     const openInApp = chat.openFilesInApp !== false
     const foldWork = chat.foldWork !== false
+    const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
 
     const update = (patch: Partial<NonNullable<UserSettings['chat']>>): void => setSettings((prev) => ({ ...prev, chat: { ...prev.chat, ...patch } }))
@@ -51,6 +52,27 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         <p className="text-xs text-gray-400 mt-0.5">On: tool calls stay folded under one line, even while the agent works, until you open them. A question still opens its block. Off: the running block opens.</p>
                     </div>
                     {toggle(foldWork, () => update({ foldWork: !foldWork }), 'chat-setting-fold-work')}
+                </div>
+                <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
+                    <div>
+                        <p className="text-sm text-white">Messages from other sessions</p>
+                        <p className="text-xs text-gray-400 mt-0.5">What another session, Autocron or an outside AI typed through the Control API, and the agent&apos;s answers to it. Dim: shown faded under «From &lt;session&gt;». Hide: left out of the chat. «Mine» leaves them out either way.</p>
+                    </div>
+                    <div className="flex shrink-0 rounded-md border border-white/15 overflow-hidden" role="radiogroup" aria-label="Messages from other sessions">
+                        {(['dim', 'hide'] as const).map((value) => (
+                            <button
+                                key={value}
+                                type="button"
+                                role="radio"
+                                aria-checked={otherSessions === value}
+                                data-testid={`chat-setting-other-sessions-${value}`}
+                                onClick={() => update({ otherSessionMessages: value })}
+                                className={`px-3 py-1 text-xs ${otherSessions === value ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-white/10'}`}
+                            >
+                                {value === 'dim' ? 'Dim' : 'Hide'}
+                            </button>
+                        ))}
+                    </div>
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>

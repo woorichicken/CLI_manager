@@ -15,7 +15,7 @@ import type {
     PromptAnswerResult,
     PromptMenu
 } from '../../shared/conversation'
-import { MAX_ATTACH_BYTES } from '../../shared/conversation'
+import { MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
 import { PHONE_API, type PhoneEndResponse, type PhoneMemoResponse, type PhoneRenameResponse, type PhoneUsageResponse } from '../../shared/phone'
 import type { PhoneAccess } from './phoneAccess'
@@ -42,7 +42,7 @@ export interface PhoneConversation {
      */
     send(sessionId: string, text: string, from?: ChatSender, options?: ChatSendOptions): Promise<ChatSendResult>
     placeDraftInTerminal(sessionId: string, text: string, from?: ChatSender): Promise<DraftToTerminalResult>
-    takeTerminalDraft(sessionId: string, from?: ChatSender): Promise<DraftFromTerminalResult>
+    takeTerminalDraft(sessionId: string, from?: ChatSender, returned?: string): Promise<DraftFromTerminalResult>
     cancelQueued(sessionId: string): void
     discardQueued(sessionId: string, id: string): boolean
     sendQueuedNow(sessionId: string, id: string, from?: ChatSender): Promise<ChatSendResult>
@@ -105,6 +105,8 @@ function refuseRevoked(res: http.ServerResponse): void {
     send(res, 401, { status: 'rejected', reason: 'revoked', error: 'revoked', message: 'This device was disconnected from the Mac.' })
 }
 
+/** Stop's returned prompt is a message the chat sent: no longer than one */
+const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
 const DRIVE_ONLY = new Set(['send', 'draft-to-terminal', 'draft-from-terminal', 'cancel-queued', 'discard-queued', 'send-queued-now', 'interrupt', 'answer', 'attach', 'fork'])
 
 export async function handlePhoneApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: PhoneApiDeps): Promise<void> {
@@ -325,7 +327,8 @@ async function handleChat(
             return
         }
         case 'draft-from-terminal': {
-            const result = await c.takeTerminalDraft(sessionId, sender)
+            const returned = typeof body.returned === 'string' && body.returned.length <= MAX_RETURNED_DRAFT ? body.returned : undefined
+            const result = await c.takeTerminalDraft(sessionId, sender, returned)
             if (result.status === 'moved') deps.recordPhoneInput(sessionId, 'terminal draft moved to the chat')
             send(res, 200, result)
             return

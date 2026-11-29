@@ -105,8 +105,8 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
         // a failed request moves nothing: the text stays where it was
         placeDraftInTerminal: (sessionId, text) =>
             postJson<DraftToTerminalResult>(chatPath(sessionId, 'draft-to-terminal'), { text }).catch((): DraftToTerminalResult => ({ status: 'refused', reason: 'not_running' })),
-        takeTerminalDraft: (sessionId) =>
-            postJson<DraftFromTerminalResult>(chatPath(sessionId, 'draft-from-terminal'), {}).catch((): DraftFromTerminalResult => ({ status: 'empty' })),
+        takeTerminalDraft: (sessionId, returned) =>
+            postJson<DraftFromTerminalResult>(chatPath(sessionId, 'draft-from-terminal'), returned ? { returned } : {}).catch((): DraftFromTerminalResult => ({ status: 'empty' })),
         interrupt: (sessionId) =>
             postJson<InterruptResult>(chatPath(sessionId, 'interrupt'), {}).catch((error) => ({
                 status: 'rejected' as const,
