@@ -440,6 +440,11 @@ export class ControlApiServer {
                 }
                 return service.readOutput(params.id, { mode, lines: optionalNumber(query.get('lines'), 'lines'), client, caller })
             }),
+            route('GET', '/v1/sessions/:id/turns', ({ params, query, client, caller }) =>
+                service.readTurns(params.id, { limit: optionalNumber(query.get('limit'), 'limit'), client, caller })
+            ),
+            route('GET', '/v1/loops', () => service.listLoops()),
+            route('GET', '/v1/usage', () => service.getUsage()),
             route('POST', '/v1/sessions/:id/input', ({ params, body, client, caller }) => {
                 const keys = body.keys
                 if (keys !== undefined && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string'))) {
