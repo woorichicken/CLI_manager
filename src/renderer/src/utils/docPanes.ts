@@ -19,6 +19,8 @@ export interface DocPane {
     source: boolean
     /** the session whose Chat named it: Browser hands it to Artifact Dock with the page (CLAUDE.md dockOpen) */
     sessionId?: string
+    /** a plugin's panel instead of a document (decision 0016): the pane draws that plugin's page; `path` is unused */
+    plugin?: { id: string; title: string }
 }
 
 /** Why a document cannot be put beside: the split holds MAX_LINKED_SESSIONS panes. */

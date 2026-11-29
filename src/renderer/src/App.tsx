@@ -56,6 +56,9 @@ import { closeSessionTab, stepSessionTab } from '../../shared/sessionTabs'
 import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
 import { SplitDividers } from './components/SplitDividers'
 import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
+import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
+import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
+import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
@@ -163,6 +166,8 @@ function App() {
     // a document pane (`doc:`) is not a session
     const viewedSessionId = viewedPaneId && !isDocPaneId(viewedPaneId) ? viewedPaneId : null
     const docPanes = useDocPanes({ splitLayout, setSplitLayout, activeSplitIndex, setActiveSplitIndex, activeSession, setActiveSession })
+    // plugins (decision 0016): their panels open beside the session as one more pane
+    const { overview: pluginsOverview } = usePlugins()
     // Width of the terminal area, so a split pane wide enough can carry the single-view header (report 08343040).
     const [splitAreaWidth, setSplitAreaWidth] = useState(0)
     const splitAreaObserver = useRef<ResizeObserver | null>(null)
@@ -1946,6 +1951,15 @@ function App() {
                             viewedSessionId={viewedSessionId}
                             onShowSession={id => showSessions([id])}
                         />
+                        {/* Plugin panels (decision 0016) are not a session's either: in split view this is how another opens */}
+                        {showHeaderButton('plugins') && (
+                            <PluginsHeaderButton
+                                overview={pluginsOverview}
+                                compact={Boolean(splitLayout)}
+                                blockedReason={docPanes.blockedReason}
+                                onOpenPanel={(pluginId, title) => docPanes.placeBeside({ path: '', plugin: { id: pluginId, title } })}
+                            />
+                        )}
                         {/* Single view buttons - hidden in split view (each pane has its own) */}
                         {!splitLayout && (
                             <>
@@ -2114,6 +2128,21 @@ function App() {
                             }`}>
                                 {splitLayout.sessionIds.map((sessionId, index) => {
                                     const docPane = isDocPaneId(sessionId) ? docPanes.panes.get(sessionId) : undefined
+                                    if (docPane?.plugin) {
+                                        return (
+                                            <PluginSplitPane
+                                                key={sessionId}
+                                                paneId={sessionId}
+                                                pluginId={docPane.plugin.id}
+                                                title={docPane.plugin.title}
+                                                isActive={index === activeSplitIndex}
+                                                wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
+                                                className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
+                                                onActivate={() => setActiveSplitIndex(index)}
+                                                onClose={() => handleRemoveFromSplit(sessionId)}
+                                            />
+                                        )
+                                    }
                                     if (docPane) {
                                         return (
                                             <DocSplitPane

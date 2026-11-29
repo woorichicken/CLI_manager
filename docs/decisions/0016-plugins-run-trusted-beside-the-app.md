@@ -53,8 +53,9 @@ those do not is three accidents, not a new trust boundary:
   Before it is kept the person sees the manifest, the warnings, and the files (on an update, the diff from the commit they have);
   nothing is kept unless they approve, and a failed install throws the candidate away and leaves the old commit. No
   `npm install`, no build, no lifecycle script runs on install — a plugin ships what it runs.
-- **Overlap is decided as Paseo does.** Ids are unique (a second install of the same id is refused). The app's own `@` groups
-  (Sessions, Files) come first; plugins' groups follow in install order. A plugin's answer that takes longer than 1.5 s, throws,
+- **Overlap is decided as Paseo does.** Ids are unique (a second install of the same id is refused). Rows never compete for a
+  name, so the `@` menu's order is about sight: the app's Sessions first, then plugins' groups in install order, then Files (a
+  folder search lists up to 30, which would push a plugin's rows out of view). A plugin's answer that takes longer than 1.5 s, throws,
   or is not the documented shape is skipped for that keystroke; the menu never waits for it. A `requires.climanager` range the
   app does not meet keeps the plugin off, with the reason shown.
 - **Mac only for now.** The phone (0009) does not show plugin groups or panels; that is a separate decision, kept in the backlog.

@@ -1351,6 +1351,7 @@ export const HEADER_BUTTONS = [
     { id: 'sourceControl', label: 'Source Control' },
     { id: 'reviewDiff', label: 'Review Diff' },
     { id: 'loop', label: 'Loop Dashboard' },
+    { id: 'plugins', label: 'Plugin panels' },
     { id: 'systemMonitor', label: 'System Monitor' }
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']

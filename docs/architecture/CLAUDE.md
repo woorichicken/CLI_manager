@@ -469,6 +469,13 @@ User Action (Renderer)
   `phone-state-changed` (main → renderer, 0.1초 묶음)
 - 코드: `src/main/phone/`(`phoneSetup.ts` 배선·IPC) · 렌더러 `components/PhoneSettings.tsx` · `PhoneBadge.tsx` · `hooks/usePhoneState.ts`
 
+#### Plugins (decision 0016, [`plugins.md`](plugins.md))
+- `plugins-overview` → `PluginsOverview`(전역 스위치 + 설치 순서대로 상태·이유·로그 끝 200줄) · `plugins-changed`(main → renderer, 상태가 바뀔 때)
+- `plugins-set-global(boolean)` · `plugins-set-enabled(id, boolean)` · `plugins-restart(id)` · `plugins-remove(id)`(폴더 플러그인은 폴더를 안 지움) → `PluginActionResult`
+- 설치: `plugins-choose-folder` → 경로 | null · `plugins-preview-folder(path)` · `plugins-preview-github(spec)` · `plugins-check-update(id)` → `PluginPreviewResult`(`ok` + 토큰·경고·파일·diff | `up_to_date` | `refused`) · `plugins-approve(token)` · `plugins-cancel(token)`. 승인 전에는 아무것도 저장하지 않는다
+- `plugins-mentions(query, sessionId)` → `PluginMentionGroup[]`(설치 순서, 플러그인마다 1.5초) · `plugins-open-panel(id)` → 칸 주소(토큰) · `plugins-call(id, method, params)` → `PluginCallResult` — 칸을 만든 창이 id 를 정한다(칸의 메시지는 id 를 못 고른다)
+- 저장: `plugins: { enabled, list: PluginRecord[] }`(electron-store). 스킴 `climanager-plugin://plugin/<token>/<file>` 은 `docPreviewProtocol.ts` 의 같은 `registerSchemesAsPrivileged` 에서 등록, 창 CSP `frame-src` 에 더함
+
 #### Communication Patterns
 - **Invoke/Handle**: 비동기 요청-응답 패턴 (워크스페이스 CRUD, Git 작업)
 - **Send/On**: 단방향 이벤트 스트림 (터미널 입력, 포트 업데이트)

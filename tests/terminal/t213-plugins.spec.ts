@@ -1,0 +1,269 @@
+import { test, expect, type Page } from '@playwright/test'
+import { execFileSync } from 'child_process'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
+
+/**
+ * T213 — plugins in the app (decision 0016), end to end:
+ *
+ *  - off by default: Settings › Plugins shows the switch off, no plugin process, no header button, no `@` group
+ *  - install from a folder: the folder picker (main's dialog, replaced) → the approval dialog with its warnings → kept;
+ *    still no process until the global switch is on, then exactly one
+ *  - Chat `@`: the plugin's group sits between Sessions and Files; picking a row puts its text in the box, sends nothing
+ *  - the panel: header button → split pane → the page lists the todos through the bridge; it cannot reach `window.api`
+ *    and its origin is opaque
+ *  - GitHub: `owner/repo` from a local repository (test mode only) → pinned commit, copy without `.git`; a new commit
+ *    → Check for update shows the diff → Update moves the pin
+ *  - a crash: restarted three times, the fourth exit inside a minute turns it off with the reason and the log
+ *  - off again: no process, no header button
+ *
+ * T213_SHOTS=<dir> saves captures (settings, dialog, menu, panel).
+ */
+
+const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
+const FIXTURE = path.join(REPO_ROOT, 'tests/fixtures/plugins/hello-todos')
+const SESSION = '213a0001-0000-4000-8000-000000000001'
+
+let result: LaunchResult | null = null
+test.afterEach(async () => {
+    if (result) {
+        const done = result
+        const closed = await Promise.race([closeApp(done).then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20_000))])
+        if (!closed) {
+            done.app.process().kill('SIGKILL')
+            fs.rmSync(done.userDataDir, { recursive: true, force: true })
+        }
+    }
+    result = null
+})
+
+async function shot(page: Page, name: string): Promise<void> {
+    const dir = process.env.T213_SHOTS
+    if (!dir) return
+    fs.mkdirSync(dir, { recursive: true })
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: path.join(dir, `${name}.png`) })
+}
+
+const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' })
+
+/** Plugin server processes whose entry is under `root` — the count main really started. */
+function serverProcesses(root: string): number {
+    const out = execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
+    return out.split('\n').filter((line) => line.includes(root) && line.includes('server.js')).length
+}
+
+const readStore = (userDataDir: string): { enabled: boolean; list: { id: string; enabled: boolean; dir: string; source: { kind: string; commit?: string } }[] } =>
+    JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8')).plugins
+
+test('T213 plugins: off by default, folder and GitHub installs with approval, @ group, panel through the bridge, crash budget', async () => {
+    test.setTimeout(240_000)
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t213-')))
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project, { recursive: true })
+    fs.writeFileSync(path.join(project, 'review-notes.txt'), 'x')
+    const folderPlugin = path.join(home, 'my-plugins', 'hello-todos')
+    fs.cpSync(FIXTURE, folderPlugin, { recursive: true })
+    // the GitHub one: a local repository under <remotes>/acme/gh-todos, another id
+    const remotes = path.join(home, 'remotes')
+    const repo = path.join(remotes, 'acme', 'gh-todos')
+    fs.cpSync(FIXTURE, repo, { recursive: true })
+    const manifestFile = path.join(repo, 'climanager-plugin.json')
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+    Object.assign(manifest, { id: 'gh-todos', name: 'GH Todos', mentions: { title: 'GH Todos' }, panel: null, network: ['api.todoist.com'] })
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'first')
+    const first = git(repo, 'rev-parse', 'HEAD').trim()
+
+    const claudeDir = path.join(home, 'claude')
+    const transcript = path.join(claudeDir, 'projects', 'x', '00000000-0000-4000-8000-0000000d2130.jsonl')
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.writeFileSync(transcript, '')
+    result = await launchAppWithWorkspaces(
+        [
+            {
+                id: 'w-t213',
+                name: 'T213 project',
+                path: project,
+                sessions: [{ id: SESSION, name: 'T213 Claude', cliSessionId: '00000000-0000-4000-8000-0000000d2130', cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` }]
+            }
+        ],
+        { env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_TEST_PLUGIN_GIT_BASE: remotes } }
+    )
+    const { app, page, userDataDir } = result
+    await resizeMainWindow(app, 1400, 900)
+    await waitForBufferText(page, SESSION, 'Claude Code (mock)', 20_000)
+    await page.getByText('T213 Claude', { exact: true }).first().click()
+
+    // ---- off by default -----------------------------------------------------------------
+    await page.locator('button[title^="Settings"]').first().click()
+    const modal = page.locator('.w-\\[800px\\]')
+    await modal.getByTestId('settings-category-plugins').click()
+    await expect(modal.getByTestId('plugin-settings')).toBeVisible()
+    await expect(modal.getByTestId('plugins-global')).toHaveAttribute('aria-checked', 'false')
+    await expect(modal.getByTestId('plugins-empty')).toBeVisible()
+
+    // ---- install from a folder ----------------------------------------------------------
+    await app.evaluate(({ dialog }, folder) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [folder] })) as unknown as typeof dialog.showOpenDialog
+    }, folderPlugin)
+    await modal.getByTestId('plugin-install-folder').click()
+    const dialog = page.getByTestId('plugin-install-dialog')
+    await expect(dialog).toBeVisible()
+    const warnings = dialog.getByTestId('plugin-install-warnings')
+    await expect(warnings).toContainText('Runs server.js as a program')
+    await expect(warnings).toContainText('Used where it is')
+    await expect(dialog.getByTestId('plugin-install-files')).toContainText('panel/index.html')
+    await shot(page, 't213-1-install-dialog')
+    // Cancel keeps nothing
+    await dialog.getByTestId('plugin-install-cancel').click()
+    await expect(dialog).toHaveCount(0)
+    await expect(modal.getByTestId('plugins-empty')).toBeVisible()
+    await modal.getByTestId('plugin-install-folder').click()
+    await dialog.getByTestId('plugin-install-approve').click()
+    await expect(dialog).toHaveCount(0)
+    const row = modal.locator('[data-plugin-row="hello-todos"]')
+    await expect(row).toHaveAttribute('data-state', 'off')
+    expect(readStore(userDataDir)).toMatchObject({ enabled: false, list: [{ id: 'hello-todos', enabled: true, dir: folderPlugin, source: { kind: 'folder' } }] })
+    // installed but the global switch is off: nothing runs
+    await page.waitForTimeout(800)
+    expect(serverProcesses(folderPlugin)).toBe(0)
+
+    // ---- turn plugins on: exactly one process ---------------------------------------------
+    await modal.getByTestId('plugins-global').click()
+    await expect(row).toHaveAttribute('data-state', 'running')
+    await expect.poll(() => serverProcesses(folderPlugin)).toBe(1)
+    await shot(page, 't213-2-settings-running')
+
+    // ---- GitHub: pinned commit, copy without .git ---------------------------------------
+    await modal.getByTestId('plugin-github-spec').fill('acme/gh-todos')
+    await modal.getByTestId('plugin-install-github').click()
+    await expect(dialog).toBeVisible()
+    await expect(warnings).toContainText(`Pinned to commit ${first.slice(0, 12)} of github.com/acme/gh-todos`)
+    await expect(warnings).toContainText('Says its data goes to: https://api.todoist.com')
+    await dialog.getByTestId('plugin-install-approve').click()
+    await expect(dialog).toHaveCount(0)
+    const ghRow = modal.locator('[data-plugin-row="gh-todos"]')
+    await expect(ghRow).toHaveAttribute('data-state', 'running')
+    const ghDir = path.join(userDataDir, 'plugins', 'gh-todos', first)
+    expect(readStore(userDataDir).list.map((record) => [record.id, record.source.commit ?? null, record.dir])).toEqual([
+        ['hello-todos', null, folderPlugin],
+        ['gh-todos', first, ghDir]
+    ])
+    expect(fs.existsSync(path.join(ghDir, 'server.js'))).toBe(true)
+    expect(fs.existsSync(path.join(ghDir, '.git'))).toBe(false)
+    expect(fs.readdirSync(path.join(userDataDir, 'plugin-staging'))).toEqual([])
+
+    // a new commit: the update shows its diff, then moves the pin
+    fs.appendFileSync(path.join(repo, 'server.js'), '\n// T213 second commit\n')
+    git(repo, 'commit', '-qam', 'second')
+    const second = git(repo, 'rev-parse', 'HEAD').trim()
+    await ghRow.getByTestId('plugin-check-update').click()
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByTestId('plugin-install-diff')).toContainText('+// T213 second commit')
+    await shot(page, 't213-3-update-diff')
+    await dialog.getByTestId('plugin-install-approve').click()
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(() => readStore(userDataDir).list.find((record) => record.id === 'gh-todos')?.source.commit).toBe(second)
+    await expect.poll(() => fs.readdirSync(path.join(userDataDir, 'plugins', 'gh-todos'))).toEqual([second])
+    await expect(ghRow).toHaveAttribute('data-state', 'running')
+    await ghRow.getByTestId('plugin-check-update').click()
+    await expect(ghRow).toContainText('Up to date')
+    // plugins apply at once: Cancel closes Settings without undoing them
+    await modal.getByRole('button', { name: 'Cancel', exact: true }).last().click()
+    await expect(modal).toHaveCount(0)
+
+    // ---- Chat @: Sessions, then the plugins' groups in install order, then Files ---------
+    await page.getByTestId('view-toggle-chat').click()
+    const chat = page.locator('[data-testid="chat-view"][data-session-id]:visible')
+    const composer = chat.getByTestId('chat-composer')
+    await expect(composer).toBeVisible({ timeout: 15_000 })
+    const menu = chat.getByTestId('chat-complete')
+    await composer.focus()
+    await page.keyboard.type('@re')
+    await expect(menu.locator('[data-kind="plugin"]').first()).toBeVisible({ timeout: 10_000 })
+    await expect(menu.locator('[data-kind="file"]').first()).toBeVisible({ timeout: 10_000 })
+    const rows = await menu.locator('[data-testid="chat-complete-row"]').evaluateAll((list) =>
+        list.map((item) => `${item.getAttribute('data-kind')}:${item.getAttribute('data-plugin-mention') ?? ''}`)
+    )
+    const firstPlugin = rows.findIndex((entry) => entry.startsWith('plugin:'))
+    const firstFile = rows.findIndex((entry) => entry.startsWith('file:'))
+    expect(firstPlugin).toBeGreaterThanOrEqual(0)
+    expect(firstPlugin).toBeLessThan(firstFile)
+    expect(rows.lastIndexOf('session:')).toBeLessThan(firstPlugin)
+    expect(rows.filter((entry) => entry.startsWith('plugin:')).map((entry) => entry.slice('plugin:'.length))).toEqual(['hello-todos', 'hello-todos', 'gh-todos', 'gh-todos'])
+    const groups = await menu.getByTestId('chat-complete-group').allTextContents()
+    expect(groups.indexOf('Todos')).toBeLessThan(groups.indexOf('GH Todos'))
+    expect(groups.indexOf('GH Todos')).toBeLessThan(groups.indexOf('Files'))
+    await shot(page, 't213-4-at-menu')
+    await menu.locator('[data-plugin-mention="hello-todos"]').filter({ hasText: 'Review the plugin PR' }).click()
+    await expect(composer).toHaveValue('[todo t2] Review the plugin PR ')
+    // nothing was sent
+    await page.waitForTimeout(800)
+    expect(fs.readFileSync(transcript, 'utf8')).not.toContain('Review the plugin PR')
+    await composer.fill('')
+
+    // ---- the panel: header button → split pane → its page through the bridge ------------
+    await page.getByTestId('plugins-header-button').click()
+    await expect(page.getByTestId('plugins-header-menu')).toBeVisible()
+    // gh-todos has no panel: only one entry
+    await expect(page.locator('[data-plugin-panel-open]')).toHaveCount(1)
+    await page.locator('[data-plugin-panel-open="hello-todos"]').click()
+    const pane = page.locator('[data-plugin-pane="hello-todos"]')
+    await expect(pane).toBeVisible()
+    // split view: the header button stays, like the checklists chip
+    await expect(page.getByTestId('plugins-header-button')).toBeVisible()
+    const frame = page.frameLocator('[data-plugin-frame="hello-todos"]')
+    await expect(frame.locator('body')).toHaveAttribute('data-loaded', '3', { timeout: 10_000 })
+    await expect(frame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
+    await expect(frame.locator('#probe')).toHaveText('api:blocked origin:null')
+    await expect(page.locator('[data-plugin-frame="hello-todos"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-modals')
+    await shot(page, 't213-5-panel')
+    // from inside the frame: its calls reach its own plugin, even when the message names another one
+    const inside = page.frames().find((candidate) => candidate.url().startsWith('climanager-plugin://'))
+    if (!inside) throw new Error('no plugin frame')
+    const answers = await inside.evaluate(async () => {
+        const own = await (window as unknown as { climanager: { call: (m: string) => Promise<{ id: string }> } }).climanager.call('whoami')
+        const forged = await new Promise<unknown>((resolve) => {
+            window.addEventListener('message', (event) => {
+                if (event.data && event.data.id === 9999) resolve(event.data)
+            })
+            parent.postMessage({ type: 'clim-plugin-call', id: 9999, method: 'whoami', params: null, pluginId: 'gh-todos', plugin: 'gh-todos' }, '*')
+        })
+        let storage = 'ok'
+        try {
+            localStorage.setItem('k', 'v')
+        } catch {
+            storage = 'threw'
+        }
+        return { own: own.id, forged: (forged as { result: { id: string } }).result.id, storage }
+    })
+    expect(answers).toEqual({ own: 'hello-todos', forged: 'hello-todos', storage: 'ok' })
+    await pane.getByTestId('plugin-pane-close').click()
+    await expect(pane).toHaveCount(0)
+
+    // ---- a crash: three restarts a minute, then off with the reason ---------------------
+    for (let crash = 1; crash <= 4; crash++) {
+        await expect.poll(async () => (await page.evaluate(() => window.api.callPlugin('hello-todos', 'echo', 1))).ok, { timeout: 10_000 }).toBe(true)
+        await page.evaluate(() => window.api.callPlugin('hello-todos', 'crash', null))
+    }
+    await page.locator('button[title^="Settings"]').first().click()
+    await modal.getByTestId('settings-category-plugins').click()
+    await expect(row).toHaveAttribute('data-state', 'crashed', { timeout: 10_000 })
+    await expect(row.getByTestId('plugin-reason')).toContainText('stopped 4 times within a minute')
+    await expect(row.getByTestId('plugin-log')).toContainText('[app] exited with code 3')
+    expect(readStore(userDataDir).list.find((record) => record.id === 'hello-todos')?.enabled).toBe(false)
+    await shot(page, 't213-6-crashed')
+
+    // ---- off again: no process, no header button -----------------------------------------
+    await modal.getByTestId('plugins-global').click()
+    await expect(modal.getByTestId('plugins-global')).toHaveAttribute('aria-checked', 'false')
+    await expect.poll(() => serverProcesses(home)).toBe(0)
+    await expect(page.getByTestId('plugins-header-button')).toHaveCount(0)
+    expect(readStore(userDataDir).enabled).toBe(false)
+})

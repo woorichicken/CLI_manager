@@ -74,6 +74,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
+### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016).
+- Evidence: `ChatTransport.listPluginMentions` 는 선택 메서드고 Mac 만 구현한다(`utils/electronChatTransport.ts`). `phone/phoneChatTransport.ts` 에 없어 폰 `@` 메뉴에 플러그인 묶음이 말없이 없다. 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.
+- Why deferred: 폰이 플러그인 서버를 부르게 하는 것은 0009(폰은 정해진 경로만) 를 넓히는 일이라 그 결정과 함께 정한다.
+- Trigger: 폰에서 플러그인 `@` 묶음·패널을 쓰고 싶다는 사람 요청.
+- Fix direction: `@` 묶음 먼저 — 폰 서버 `GET /api/phone/chat/<id>/plugin-mentions?q=`(drive·watch 둘 다 읽기만, main `PluginManager.mentions` 그대로). 패널은 0011 의 `/doc/` 처럼 토큰 경로 + 다리를 폰 서버에 — 0009 갱신이 먼저.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
 - Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · 메모 고치기(읽기만, `PhoneMemoPanel.tsx`) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).

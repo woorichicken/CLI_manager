@@ -20,6 +20,7 @@ export type SettingsCategory =
     | 'git'
     | 'github'
     | 'loop'
+    | 'plugins'
     | 'developer'
 
 export interface SettingsEntry {
@@ -65,6 +66,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
+    { category: 'plugins', title: 'Plugins', keywords: 'plugin plugins extension extensions addon add-on panel github install' },
     { category: 'git', title: 'Git Worktree Settings', keywords: 'worktree branch' },
     { category: 'git', title: 'Worktree Deletion Options', keywords: 'delete remove worktree' },
     { category: 'github', title: 'GitHub Configuration', keywords: 'github gh pull request pr auth' },

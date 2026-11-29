@@ -1,0 +1,90 @@
+---
+description: When writing a plugin for CLI Manager, or changing the plugin contract (manifest fields, the server's JSON lines, the panel bridge, install and update)
+authority: The plugin contract — manifest, server protocol, panel bridge, install and update rules
+status: active
+owner: maintainer
+last-reviewed: 2026-11-29
+---
+
+# Plugins
+
+Why it is built this way: [decision 0016](../decisions/0016-plugins-run-trusted-beside-the-app.md). Mac only for now; the phone does
+not show plugins (backlog 「폰 ↔ Mac 격차 — 플러그인」).
+
+A plugin is a folder with `climanager-plugin.json`. It can have three parts, each optional:
+
+| Part | What it does | Runs where |
+|---|---|---|
+| `server` | answers method calls (the `@` menu, the panel) | a process beside the app, the app's executable as Node 22 — your account's rights |
+| `panel` | a page beside a session in split view (header 🧩 button) | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
+| `mentions` | a group in the Chat `@` menu; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
+
+Nothing runs until Settings › Plugins is on (off by default) and the plugin's own switch is on.
+
+## Manifest
+
+```json
+{
+  "id": "todoist-todos",
+  "name": "Todoist",
+  "version": "0.1.0",
+  "description": "Today's tasks in the @ menu and a panel.",
+  "requires": { "climanager": ">=1.40.0" },
+  "server": "dist/server.js",
+  "panel": { "title": "Todos", "entry": "panel/index.html" },
+  "mentions": { "title": "Todos" },
+  "network": ["api.todoist.com"]
+}
+```
+
+| Field | Rule |
+|---|---|
+| `id` | 2–40 of `a-z 0-9 -`, starting with a letter or digit. Unique among installed plugins |
+| `requires.climanager` | `>=x.y.z`, `^x.y.z` or `x.y.z`. Not met: the plugin stays off and Settings says why |
+| `server` | `.js` `.mjs` `.cjs` (or type-strippable `.ts`) inside the folder, no dot folders. No `npm install` or build runs — ship bundled output |
+| `panel.entry` | an `.html` file inside the folder |
+| `mentions` | needs a `server` |
+| `network` | where the plugin's data goes: `host` (= https) or `https://host[:port]`, or `http://localhost` / `http://127.0.0.1[:port]`. Shown before install; the panel's `connect-src` |
+
+## Server: one JSON object per line
+
+The app writes `{"id":1,"method":"…","params":…}` to stdin; answer on stdout with `{"id":1,"result":…}` or
+`{"id":1,"error":{"message":"…"}}`. Anything else on stdout, and everything on stderr, is the plugin's log (last 200 lines,
+shown in Settings).
+
+| Method the app calls | Params | Answer |
+|---|---|---|
+| `mentions.search` | `{ query, session: { id, name, cwd } \| null }` | `[{ id?, label, detail?, text? }]` — at most 8 used, one line each, `text` defaults to `label` (300 chars) |
+| anything else | what the panel sent | what the panel gets |
+
+- `mentions.search` gets 1.5 s; a late, failing or misshapen answer leaves the group out for that keystroke.
+- A panel call gets 15 s.
+- Environment: `CLIMANAGER_PLUGIN_ID`, `CLIMANAGER_PLUGIN_DIR` (its folder), `CLIMANAGER_PLUGIN_DATA` (a folder for what it keeps,
+  `userData/plugin-data/<id>`), `CLIMANAGER_APP_VERSION`. The working directory is the plugin's folder.
+- Exits: restarted after 0.5 s, three times within a minute; the fourth exit turns the plugin off with the reason and the log.
+
+## Panel: `window.climanager.call`
+
+```js
+const todos = await window.climanager.call('todos.list', { project: 'inbox' })
+```
+
+The bridge is put in front of the page. It calls **this plugin's** server only — the window binds the frame to its plugin, the
+message cannot name another. `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
+navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
+works from the page; a call that needs a key belongs in the server.
+
+## Install and update
+
+| From | How | Kept at | Remove |
+|---|---|---|---|
+| a folder | Settings › Plugins › From a folder… | where it is (edits apply on Restart) | leaves the folder |
+| GitHub | `owner/repo`, `owner/repo@<commit or branch>` or a github.com address — cloned with the person's `git`, pinned to one commit | `userData/plugins/<id>/<commit>`, without `.git` | deletes the copy |
+
+Before anything is kept the approval dialog shows the warnings (the server's rights, `network`, the pin or the folder) and the
+file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
+the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
+
+Code: `src/main/plugins/` (manifest · server · install · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T212 (unit), T213 (app). Example plugin:
+`tests/fixtures/plugins/hello-todos`.

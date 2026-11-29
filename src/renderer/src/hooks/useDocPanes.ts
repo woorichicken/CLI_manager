@@ -50,7 +50,7 @@ export function useDocPanes({ splitLayout, setSplitLayout, activeSplitIndex, set
         const id = `${DOC_PANE_PREFIX}${nextId.current++}`
         const result = splitWithDoc(splitLayout?.sessionIds ?? null, activeSplitIndex, activeSession?.id ?? null, id)
         if (result.kind === 'full') return false
-        setPanes((current) => new Map(current).set(id, { path: pane.path, line: pane.line, source: pane.source ?? false, sessionId: pane.sessionId }))
+        setPanes((current) => new Map(current).set(id, { path: pane.path, line: pane.line, source: pane.source ?? false, sessionId: pane.sessionId, plugin: pane.plugin }))
         // sizes reset: the panes are laid out again for the new count
         setSplitLayout({ ...(splitLayout ?? {}), sessionIds: result.sessionIds, sizes: undefined })
         setActiveSplitIndex(result.activeIndex)
