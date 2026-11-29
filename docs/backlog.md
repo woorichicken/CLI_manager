@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 릴리즈 전체 스위트에서만 지는 시험 두 개 — T160:162 · T40 좁은 창 (부하 간헐)
+- Discovered: 2026-11-29 v1.39.0 `release.cjs --build`(78829b7, 37.1분).
+- Evidence: 전체 스위트 2005 통과 · 2 실패 — T160 `a failed Codex turn shows why …`(모의 Codex 화면에 「Approaching rate limits」가 안 뜬 채 시간 초과) · T40 `narrow window keeps rows readable`(`[data-related-last-line=…helper…]` 5초 안에 안 보임). 같은 커밋에서 둘만 `--workers=1 --repeat-each=3` → 18/18 통과. 그때 머신 부하 7~92(다른 세션 Electron·claude·tsc). 기록: `~/Downloads/_batches/rel-1390/full-suite-78829b7.log` · `rerun-main.log`.
+- Why deferred: 단독에서는 늘 통과해 결함이 아니라 시간 상한·대기 조건 문제로 보이고, 릴리즈가 먼저였다(이번엔 따로 돌린 결과로 `--skip-tests` 빌드).
+- Trigger: 다음 릴리즈 빌드에서 둘 중 하나가 또 지면.
+- Fix direction: T160 은 모의 화면 문구를 기다리는 시간 상한을 부하에 맞게(또는 화면 대신 모의 출력 파일로 판정), T40 은 Related 창 열림을 먼저 기다린 뒤 마지막 줄을 본다.
+- Owner: 없음
+
 ### Getting started 「Connect an AI agent」 — 리뷰 nit 3건(#208, 머지 ddd4e34)
 - Discovered: 2026-11-28 PR #208 독립 리뷰(서브에이전트, head 1c85200 — important 0 · nit 4, ship-bar independent-verify).
 - Evidence: ① 스킬 감지(`skillInstallPaths`, `src/shared/gettingStarted.ts` · `src/main/index.ts` `isSkillInstalled()`)가 `homedir()` 아래 `.claude|.agents|.codex/skills` 만 본다 — 앱의 다른 곳은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME` 을 따르므로, 그걸 쓰고 `~/.agents` 에 스킬이 없는 사람은 4번째 칸이 영영 안 체크된다 ② `GettingStartedCard.tsx` 의 시작 실패 문구(`controlApiError`)가 App 상태에 남아, Settings 에서 API 를 켰다 끈 뒤 옛 오류가 다시 보일 수 있다 ③ `src/main/GettingStarted.ts` `check()` 주석은 「그 칸이 열려 있을 때만 읽는다」인데 실제로는 `ai` 가 미완료인 동안 다른 칸이 열려 있어도 3초마다 플래그 1개 + `existsSync` 3번(비용은 무시할 만함, 주석만 어긋남). (리뷰의 넷째 — 다시 보기 직후 한 확인 동안 「API: Off」 깜빡임 — 은 다음 확인이 고쳐서 뺐다.)
