@@ -150,7 +150,11 @@ export class ClaudeSessionSync {
             if (this.reported.get(terminalId) !== id) return false
             if (links === null) links = this.deps.storedLinks?.()
             const link = links?.get(terminalId)
-            if (!link || (link.cliSessionId === id)) return true
+            if (!link || (link.cliSessionId === id)) {
+                // a restarted process on the same id is the one later passes compare against (Codex re-review)
+                this.reportedFrom.set(terminalId, process)
+                return true
+            }
             return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
         }
         for (const [terminalId, choice] of best) {

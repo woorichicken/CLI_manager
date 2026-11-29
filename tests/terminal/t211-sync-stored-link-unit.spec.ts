@@ -121,6 +121,21 @@ test.describe('T211 OpenCode', () => {
         expect(h.saved.get(TERMINAL)?.cliToolName).toBe('claude')
     })
 
+    test('A restarted under its own link, then suspended while Claude B takes the link: B stays (Codex re-review)', async () => {
+        const h = harness()
+        await h.sync.tick(1_000)
+        // OpenCode exits without clearing the link; `opencode --session A` again — a new process under link A
+        h.restart()
+        await h.sync.tick(2_000)
+        expect(h.calls).toEqual([SESSION])
+        // that OpenCode is suspended (Ctrl+Z) and Claude B takes the link
+        const b = { cliToolName: 'claude', cliSessionId: '21121121-0000-4000-8000-00000000000b' }
+        h.saved.set(TERMINAL, b)
+        for (let t = 3; t <= 6; t++) await h.sync.tick(t * 1_000)
+        expect(h.calls).toEqual([SESSION])
+        expect(h.saved.get(TERMINAL)).toEqual(b)
+    })
+
     test('a terminal the saved links do not list, or no saved links at all: reported once, as before', async () => {
         const unknown = harness()
         unknown.saved.clear()
@@ -194,6 +209,19 @@ test.describe('T211 agy', () => {
         await h.sync.tick(2_000)
         expect(h.calls).toEqual([CONVERSATION, CONVERSATION])
         expect(h.saved.get(TERMINAL)?.cliToolName).toBe('agy')
+    })
+
+    test('A restarted under its own link, then suspended while another tool takes the link: that link stays', async () => {
+        const h = harness()
+        await h.sync.tick(1_000)
+        h.restart()
+        await h.sync.tick(2_000)
+        expect(h.calls).toEqual([CONVERSATION])
+        const other = { cliToolName: 'opencode', cliSessionId: 'ses_other' }
+        h.saved.set(TERMINAL, other)
+        for (let t = 3; t <= 6; t++) await h.sync.tick(t * 1_000)
+        expect(h.calls).toEqual([CONVERSATION])
+        expect(h.saved.get(TERMINAL)).toEqual(other)
     })
 
     test('the link taken by another tool while the same agy runs on: not taken back', async () => {
@@ -325,5 +353,41 @@ test.describe('T211 Claude', () => {
         for (let i = 0; i < 3; i++) await sync.tick()
         expect(s.calls).toHaveLength(3)
         expect(s.persists()).toBe(3)
+        process.kill(second.child, 'SIGKILL')
+        fs.rmSync(path.join(dir, `${second.child}.json`))
+    })
+
+    test('B restarted under its own link, then suspended while another tool takes the link: that link stays', async () => {
+        const OTHER = '21121121-0000-4000-8000-0000000000c2'
+        const dir = path.join(config, 'sessions')
+        fs.mkdirSync(dir, { recursive: true })
+        const register = (pid: number) => fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, sessionId: OTHER, startedAt: Date.now(), kind: 'interactive' }))
+        const first = await shellWithChild()
+        let terminalShell = first.shell
+        register(first.child)
+        const s = savedLinks((link, id) => link.cliSessionId === id, 'claude')
+        const sync = new ClaudeSessionSync({
+            configDir: () => config,
+            ptyPids: () => new Map([[terminalShell, TERMINAL]]),
+            onConversation: (terminalId, id) => s.report(terminalId, id),
+            storedLinks: s.storedLinks
+        })
+        await sync.tick()
+        expect(s.calls).toEqual([OTHER])
+        // Claude exits without the link being cleared; `claude --resume B` — a new process under link B
+        process.kill(first.child, 'SIGKILL')
+        fs.rmSync(path.join(dir, `${first.child}.json`))
+        await sync.tick()
+        const second = await shellWithChild()
+        terminalShell = second.shell
+        register(second.child)
+        await sync.tick()
+        expect(s.calls).toEqual([OTHER])
+        // that Claude is suspended and OpenCode A takes the link
+        const taken = { cliToolName: 'opencode', cliSessionId: 'ses_other' }
+        s.saved.set(TERMINAL, taken)
+        for (let i = 0; i < 3; i++) await sync.tick()
+        expect(s.calls).toEqual([OTHER])
+        expect(s.saved.get(TERMINAL)).toEqual(taken)
     })
 })
