@@ -28,14 +28,36 @@ export interface GithubSpec {
     ref: string | null
 }
 
-/** `owner/repo`, `owner/repo@ref`, `github:owner/repo`, or a github.com address. */
+/** The part after `github.com/` of a link copied from the browser, the clone box or SSH — `null` when it is not GitHub. */
+function githubPathOf(raw: string): string | null {
+    const ssh = /^(?:ssh:\/\/)?git@github\.com[:/](.+)$/i.exec(raw)
+    if (ssh) return ssh[1]
+    const web = /^(?:(?:https?|git):\/\/)?(?:www\.)?github\.com\/(.+)$/i.exec(raw)
+    return web ? web[1] : null
+}
+
+/**
+ * `owner/repo`, `owner/repo@ref`, `github:owner/repo`, or any github.com link a person copies: the repository page,
+ * `…/tree/<branch>`, `…/commit/<sha>`, `…/releases/tag/<tag>`, `…/blob/<ref>/<file>`, the clone address (`.git`,
+ * `git@github.com:…`), with `?tab=…` or `#readme` on the end. Any other page of the repository means the repository.
+ */
 export function parseGithubSpec(value: unknown): GithubSpec | null {
     if (typeof value !== 'string') return null
     let raw = value.trim().replace(/^github:/i, '')
-    const web = /^https?:\/\/(?:www\.)?github\.com\/(.+)$/i.exec(raw)
-    if (web) raw = web[1].replace(/\/+$/, '').replace(/\.git(?=@|$)/, '').replace(/\/(?:tree|commit)\/([^/]+)$/, '@$1')
+    const linked = githubPathOf(raw)
+    if (linked !== null) {
+        const parts = linked.replace(/[?#].*$/, '').split('/').filter(Boolean)
+        if (parts.length < 2) return null
+        const [owner, name, page, ...rest] = parts
+        const ref =
+            (page === 'tree' || page === 'commit') && rest.length ? rest.join('/')
+            : page === 'blob' && rest.length ? rest[0]
+            : page === 'releases' && rest[0] === 'tag' && rest[1] ? rest[1]
+            : null
+        raw = `${owner}/${name.replace(/\.git$/i, '')}${ref ? `@${ref}` : ''}`
+    }
     const at = raw.indexOf('@')
-    const repo = (at < 0 ? raw : raw.slice(0, at)).replace(/\.git$/, '')
+    const repo = (at < 0 ? raw : raw.slice(0, at)).replace(/\.git$/i, '')
     const ref = at < 0 ? null : raw.slice(at + 1)
     const match = REPO.exec(repo)
     if (!match || match[2] === '.' || match[2] === '..') return null
@@ -178,7 +200,7 @@ export class PluginInstaller {
     async previewGithub(specText: unknown, installed: readonly PluginRecord[], update: PluginRecord | null = null): Promise<PluginPreviewResult> {
         this.sweep()
         const spec = update && update.source.kind === 'github' ? { repo: update.source.repo, ref: null } : parseGithubSpec(specText)
-        if (!spec) return refused('Write it as owner/repo or owner/repo@commit')
+        if (!spec) return refused('Paste a github.com link, or write owner/repo or owner/repo@commit')
         await mkdir(this.options.stagingRoot, { recursive: true })
         const staging = path.join(this.options.stagingRoot, randomBytes(8).toString('hex'))
         const discard = async (message: string): Promise<PluginPreviewResult> => {

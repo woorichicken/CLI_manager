@@ -74,6 +74,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
+### 플러그인 자동 업데이트 — 지금은 사람이 Check for update 로만 옮긴다
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-3 사람 코멘트 「자동 업데이트는 백로그로 해줘 일단 좋아」.
+- Evidence: GitHub 플러그인은 커밋 하나에 고정되고(`userData/plugins/<id>/<commit>`), 판을 옮기는 길은 Settings › Plugins 줄의 Check for update → diff → Update 하나뿐이다(`PluginInstaller.previewGithub(update)`, T213). 주기적으로 새 커밋을 확인하는 코드는 없다.
+- Why deferred: 1차는 남의 코드가 사람 모르게 바뀌지 않는 것을 우선했다(결정 0016) — 자동으로 옮기면 diff 를 본 사람이 없는 코드가 돈다.
+- Trigger: 설치한 GitHub 플러그인이 여럿이 되어 손으로 확인하기 번거롭다는 요청, 또는 플러그인 쪽 보안 수정이 늦게 반영된 사례.
+- Fix direction: 먼저 「새 판 있음」 표시만(하루 한 번 `git ls-remote`, 받지 않음 — 줄에 점·Check for update 강조). 자동 적용은 그다음, 플러그인마다 켜는 스위치 + `network`·`server` 가 바뀐 판은 자동 적용하지 않고 묻기. 0016 「Consequences」를 함께 고친다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016).
 - Evidence: `ChatTransport.listPluginMentions` 는 선택 메서드고 Mac 만 구현한다(`utils/electronChatTransport.ts`). `phone/phoneChatTransport.ts` 에 없어 폰 `@` 메뉴에 플러그인 묶음이 말없이 없다. 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.

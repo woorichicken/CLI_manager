@@ -138,6 +138,24 @@ test.describe('T212 manifest', () => {
         expect(parseGithubSpec('github:acme/tool@v1.2.0')).toEqual({ repo: 'acme/tool', ref: 'v1.2.0' })
         expect(parseGithubSpec('https://github.com/acme/tool.git')).toEqual({ repo: 'acme/tool', ref: null })
         expect(parseGithubSpec('https://github.com/acme/tool/tree/dev')).toEqual({ repo: 'acme/tool', ref: 'dev' })
+        // review 11-29 P-2: any GitHub link a person copies
+        const links: Array<[string, { repo: string; ref: string | null }]> = [
+            ['https://github.com/acme/tool', { repo: 'acme/tool', ref: null }],
+            ['https://github.com/acme/tool/', { repo: 'acme/tool', ref: null }],
+            ['github.com/acme/tool', { repo: 'acme/tool', ref: null }],
+            ['www.github.com/acme/tool?tab=readme-ov-file#install', { repo: 'acme/tool', ref: null }],
+            ['  https://github.com/acme/tool.git  ', { repo: 'acme/tool', ref: null }],
+            ['git@github.com:acme/tool.git', { repo: 'acme/tool', ref: null }],
+            ['ssh://git@github.com/acme/tool.git', { repo: 'acme/tool', ref: null }],
+            ['https://github.com/acme/tool/tree/feature/panel', { repo: 'acme/tool', ref: 'feature/panel' }],
+            ['https://github.com/acme/tool/commit/0f3c1d2e9a', { repo: 'acme/tool', ref: '0f3c1d2e9a' }],
+            ['https://github.com/acme/tool/releases/tag/v1.2.0', { repo: 'acme/tool', ref: 'v1.2.0' }],
+            ['https://github.com/acme/tool/blob/main/README.md', { repo: 'acme/tool', ref: 'main' }],
+            ['https://github.com/acme/tool/issues/12', { repo: 'acme/tool', ref: null }],
+            ['https://github.com/acme/tool/pulls', { repo: 'acme/tool', ref: null }]
+        ]
+        for (const [link, spec] of links) expect(parseGithubSpec(link), link).toEqual(spec)
+        for (const bad of ['https://github.com/acme', 'https://github.com/', 'https://gitlab.com/acme/tool', 'https://github.com.evil.io/acme/tool', 'git@evil.com:acme/tool.git']) expect(parseGithubSpec(bad), bad).toBeNull()
         for (const bad of ['acme', 'acme/../x', '../acme/x', 'acme/x@-rf', 'acme/x@a..b', 'acme/x y', 'https://evil.com/acme/x', 7]) expect(parseGithubSpec(bad)).toBeNull()
     })
 })

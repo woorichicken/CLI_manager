@@ -146,11 +146,18 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     const dialog = page.getByTestId('plugin-install-dialog')
     await expect(dialog).toBeVisible()
     const warnings = dialog.getByTestId('plugin-install-warnings')
+    // review 11-29 P-1: the warnings sit folded under one line that counts them; opening it shows them
+    const warningsToggle = dialog.getByTestId('plugin-install-warnings-toggle')
+    await expect(warningsToggle.locator('summary')).toHaveText('4 warnings — read before you install')
+    await expect(warnings).toBeHidden()
+    await shot(page, 't213-1-install-dialog')
+    await warningsToggle.locator('summary').click()
+    await expect(warnings).toBeVisible()
     await expect(warnings).toContainText('Runs server.js as a program')
     await expect(warnings).toContainText('Used where it is')
     await expect(warnings).toContainText('Ships node_modules/ — not listed below.')
     await expect(dialog.getByTestId('plugin-install-files')).toContainText('panel/index.html')
-    await shot(page, 't213-1-install-dialog')
+    await shot(page, 't213-1b-install-dialog-open')
     // Cancel keeps nothing
     await dialog.getByTestId('plugin-install-cancel').click()
     await expect(dialog).toHaveCount(0)
@@ -172,9 +179,12 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await shot(page, 't213-2-settings-running')
 
     // ---- GitHub: pinned commit, copy without .git ---------------------------------------
-    await modal.getByTestId('plugin-github-spec').fill('acme/gh-todos')
+    // review 11-29 P-2: a link copied from the browser works as well as owner/repo
+    await modal.getByTestId('plugin-github-spec').fill('https://github.com/acme/gh-todos?tab=readme-ov-file')
+    await shot(page, 't213-2b-github-link')
     await modal.getByTestId('plugin-install-github').click()
     await expect(dialog).toBeVisible()
+    await dialog.getByTestId('plugin-install-warnings-toggle').locator('summary').click()
     await expect(warnings).toContainText(`Pinned to commit ${first.slice(0, 12)} of github.com/acme/gh-todos`)
     await expect(warnings).toContainText('Says its data goes to: https://api.todoist.com')
     await dialog.getByTestId('plugin-install-approve').click()

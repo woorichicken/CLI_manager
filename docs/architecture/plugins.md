@@ -19,7 +19,8 @@ A plugin is a folder with `climanager-plugin.json`. It can have three parts, eac
 | `panel` | a page beside a session in split view (header 🧩 button) | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
 | `mentions` | a group in the Chat `@` menu; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
 
-Nothing runs until Settings › Plugins is on (off by default) and the plugin's own switch is on.
+The plugin decides which parts it has: leave out `mentions` and it has no `@` group, leave out `panel` and there is no
+panel. Nothing runs until Settings › Plugins is on (off by default) and the plugin's own switch is on.
 
 ## Manifest
 
@@ -83,10 +84,10 @@ works from the page; a call that needs a key belongs in the server.
 | From | How | Kept at | Remove |
 |---|---|---|---|
 | a folder | Settings › Plugins › From a folder… | where it is (edits apply on Restart) | leaves the folder |
-| GitHub | `owner/repo`, `owner/repo@<commit or branch>` or a github.com address — cloned with the person's `git`, pinned to one commit | `userData/plugins/<id>/<commit>`, without `.git` | deletes the copy |
+| GitHub | `owner/repo`, `owner/repo@<commit or branch>` or any github.com link (the repository page, `…/tree/<branch>`, `…/commit/<sha>`, `…/releases/tag/<tag>`, the clone address) — cloned with the person's `git`, pinned to one commit | `userData/plugins/<id>/<commit>`, without `.git` | deletes the copy |
 
-Before anything is kept the approval dialog shows the warnings (the server's rights, `network`, the pin or the folder) and the
-file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
+Before anything is kept the approval dialog shows the warnings (the server's rights, `network`, the pin or the folder —
+folded under one line that counts them) and the file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
 the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
 
 Code: `src/main/plugins/` (manifest · server · install · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer

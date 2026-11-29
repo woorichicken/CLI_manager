@@ -1,4 +1,4 @@
-import { AlertTriangle, FileCode2, Puzzle } from 'lucide-react'
+import { AlertTriangle, ChevronRight, FileCode2, Puzzle } from 'lucide-react'
 import type { PluginInstallPreview } from '../../../../shared/plugins'
 
 interface PluginInstallDialogProps {
@@ -15,7 +15,8 @@ const sourceLine = (preview: PluginInstallPreview): string =>
     preview.source.kind === 'folder' ? preview.source.path : `github.com/${preview.source.repo} @ ${preview.source.commit.slice(0, 12)}`
 
 /**
- * What a plugin is before it is kept (decision 0016): the manifest, the warnings first, the files — and on an update,
+ * What a plugin is before it is kept (decision 0016): the manifest, the warnings first (folded under one line that
+ * counts them — review 11-29), the files — and on an update,
  * the diff from the commit the person has. Nothing is kept until Install / Update.
  */
 export function PluginInstallDialog({ preview, busy, error, onApprove, onCancel }: PluginInstallDialogProps) {
@@ -47,14 +48,24 @@ export function PluginInstallDialog({ preview, busy, error, onApprove, onCancel 
                     {manifest.description && <p className="mt-2 text-xs text-gray-300">{manifest.description}</p>}
                 </div>
                 <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3">
-                    <ul className="space-y-1.5" data-testid="plugin-install-warnings">
-                        {preview.warnings.map((warning) => (
-                            <li key={warning} className="flex gap-2 text-xs text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1.5">
-                                <AlertTriangle size={13} className="shrink-0 mt-0.5 text-amber-400" />
-                                <span>{warning}</span>
-                            </li>
-                        ))}
-                    </ul>
+                    {/* review 11-29 P-1: one line that says how many warnings there are; opening it shows them */}
+                    <details className="group rounded border border-amber-500/30 bg-amber-500/10" data-testid="plugin-install-warnings-toggle">
+                        <summary className="flex items-center gap-2 px-2.5 py-2 cursor-pointer select-none list-none text-xs text-amber-200 [&::-webkit-details-marker]:hidden">
+                            <AlertTriangle size={13} className="shrink-0 text-amber-400" />
+                            <span className="font-medium">
+                                {preview.warnings.length} {preview.warnings.length === 1 ? 'warning' : 'warnings'} — read before you {update ? 'update' : 'install'}
+                            </span>
+                            <ChevronRight size={13} className="ml-auto shrink-0 text-amber-300/80 transition-transform group-open:rotate-90" />
+                        </summary>
+                        <ul className="space-y-1.5 px-2.5 pb-2.5" data-testid="plugin-install-warnings">
+                            {preview.warnings.map((warning) => (
+                                <li key={warning} className="flex gap-2 text-xs text-amber-200/90 bg-black/20 border border-amber-500/20 rounded px-2.5 py-1.5">
+                                    <AlertTriangle size={13} className="shrink-0 mt-0.5 text-amber-400" />
+                                    <span>{warning}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </details>
                     <div className="text-xs text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
                         <span>Server: {manifest.server ?? 'none'}</span>
                         <span>Panel: {manifest.panel ? manifest.panel.title : 'none'}</span>
