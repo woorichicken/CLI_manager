@@ -29,21 +29,6 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Getting started 4th step «Connect an AI agent»** (onboarding-1127, PR #208)
-  - **Waits for**: the release with that PR — check: after Settings › General «Show Again» the card shows 0/4, or
-    `gettingStarted` in `config.json` has `withAiStep`.
-  - **Do**: **Skill (original)** — push this batch's local `climanager-session` commits (list:
-    `~/Downloads/_batches/onboarding-1127/reports/multi-skill.md`); other sessions' unpushed commits sit on the same local
-    `main`, so stop and report if `git log --oneline origin/main..HEAD` holds more than yours. **Public edition** — in a clone
-    of `woorichicken/climanager-session`, `git am ~/Downloads/_batches/onboarding-1127/public-multi-skill.patch` (three
-    commits: onboarding, the move to `skills/<name>/` with `climanager-team`, then onboarding as its own
-    `climanager-onboarding` skill), replace «next release» in the feature map with the shipped version, run
-    `verify-release.mjs` once per skill (`climanager-session`, `climanager-onboarding`, `climanager-team`), check on a
-    temporary public branch — before `main` — that an old install picks up the new layout with `npx skills update -g`, then
-    merge to public `main` (procedure: skill `references/release.md`; never `sync-release`). The card installs only
-    `climanager-session` (required); the other skills stay optional (person 11-28).
-  - **Not before**: the onboarding tells people to press the card's **Turn on AI Control API** button; an app without the
-    card has only Settings › Agents. The public repo must not describe a card its users cannot find.
 - **The sidebar has no "Disconnect AI" item any more** (fb-1128 2ea599ad, branch `fix/fb-1128-sidebar`).
   - **Waits for**: the release that carries it — the installed app's session right-click menu has no
     "Disconnect AI" (Control API answers do not change: `409 disconnected` still comes from `release`).
