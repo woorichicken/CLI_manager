@@ -101,6 +101,22 @@ export type ConversationAgent = 'claude' | 'codex'
  */
 export type ChatAgent = ConversationAgent | 'agy' | 'opencode'
 
+/** Display names for every agent whose conversation the chat reads. */
+export const CHAT_AGENT_NAMES: Record<ChatAgent, string> = {
+    claude: 'Claude',
+    codex: 'Codex',
+    agy: 'Antigravity',
+    opencode: 'OpenCode'
+}
+
+/**
+ * The chat agent for a session's stored `cliToolName`, or null when the session has no Chat view.
+ * Single source of truth shared by main (ConversationService, phoneSetup) and the renderer (isAgentSession).
+ */
+export function chatAgentOf(cliToolName: string | null | undefined): ChatAgent | null {
+    return cliToolName === 'claude' || cliToolName === 'codex' || cliToolName === 'agy' || cliToolName === 'opencode' ? cliToolName : null
+}
+
 /** The agents the chat drives (see ChatAgent). */
 export function drivesChat(agent: ChatAgent | null): agent is ConversationAgent {
     return agent === 'claude' || agent === 'codex'

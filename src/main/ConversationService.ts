@@ -18,7 +18,7 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import { CHAT_TURN_LIMIT, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
+import { CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
@@ -1490,8 +1490,7 @@ function clearableDraft(box: { typed: string; clipped?: boolean; typedRows?: num
 }
 
 function agentOf(info: ConversationSessionInfo | null): ChatAgent | null {
-    if (!info?.cliToolName) return null
-    return info.cliToolName === 'codex' || info.cliToolName === 'claude' || info.cliToolName === 'agy' || info.cliToolName === 'opencode' ? info.cliToolName : null
+    return chatAgentOf(info?.cliToolName)
 }
 
 /** An agent the chat reads and sends to, with no card for its dialogs (answered in the terminal). */
