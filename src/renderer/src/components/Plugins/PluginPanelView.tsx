@@ -39,13 +39,13 @@ export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPan
             const data = event.data as { type?: unknown; id?: unknown; method?: unknown; params?: unknown } | null
             if (!data || data.type !== PLUGIN_CALL_MESSAGE || typeof data.id !== 'number') return
             const id = data.id
-            void window.api.callPlugin(pluginId, typeof data.method === 'string' ? data.method : '', data.params ?? null).then((answer) => {
-                // the frame's origin is opaque: '*' is the only target a sandboxed frame accepts
-                frame.current?.contentWindow?.postMessage(
-                    answer.ok ? { type: PLUGIN_RESULT_MESSAGE, id, ok: true, result: answer.result } : { type: PLUGIN_RESULT_MESSAGE, id, ok: false, error: answer.error },
-                    '*'
-                )
-            })
+            // the frame's origin is opaque: '*' is the only target a sandboxed frame accepts
+            const reply = (message: Record<string, unknown>): void => frame.current?.contentWindow?.postMessage({ type: PLUGIN_RESULT_MESSAGE, id, ...message }, '*')
+            void window.api
+                .callPlugin(pluginId, typeof data.method === 'string' ? data.method : '', data.params ?? null)
+                .then((answer) => reply(answer.ok ? { ok: true, result: answer.result } : { ok: false, error: answer.error }))
+                // an IPC failure still settles the page's promise
+                .catch((error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : 'call failed' }))
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)

@@ -152,7 +152,8 @@ export class PluginManager {
         if (!record) return { status: 'refused', message: 'No such plugin' }
         this.update(id, { enabled })
         if (enabled) {
-            this.live.get(id)?.budget.reset()
+            // a running server is stopped first: a fresh Live would leave the old process out of reach of stopAll
+            this.stopPlugin(id)
             this.live.delete(id)
             if (this.stored.enabled) await this.startPlugin(this.record(id)!)
         } else {
@@ -190,6 +191,22 @@ export class PluginManager {
     }
 
     async approve(token: unknown): Promise<PluginActionResult> {
+        // refuse before the installer copies anything: a refusal after the copy would leave it on disk
+        const pending = this.options.installer.peek(token)
+        if (pending) {
+            const refusal =
+                pending.kind === 'update'
+                    ? this.record(pending.manifest.id)
+                        ? null
+                        : 'The plugin was removed meanwhile'
+                    : this.record(pending.manifest.id)
+                      ? `A plugin with the id "${pending.manifest.id}" is already installed`
+                      : null
+            if (refusal) {
+                await this.options.installer.cancel(token)
+                return { status: 'refused', message: refusal }
+            }
+        }
         const approved = await this.options.installer.approve(token)
         if ('error' in approved) return { status: 'refused', message: approved.error }
         const { record, kind } = approved
@@ -268,7 +285,9 @@ export class PluginManager {
     async openPanel(id: string): Promise<PluginPanelOpenResult> {
         const record = this.record(id)
         if (!this.stored.enabled || !record?.enabled) return { status: 'refused', message: 'The plugin is off' }
-        const manifest = this.live.get(id)?.manifest ?? null
+        const live = this.live.get(id)
+        if (live?.problem) return { status: 'refused', message: live.problem.reason }
+        const manifest = live?.manifest ?? null
         if (!manifest?.panel) return { status: 'refused', message: 'This plugin has no panel' }
         let root: string
         try {
@@ -343,6 +362,8 @@ export class PluginManager {
         }
         const data = path.join(this.options.dataRoot, record.id)
         await mkdir(data, { recursive: true }).catch(() => undefined)
+        // while this awaited, the switch may have gone off, the plugin removed or replaced, or another start won
+        if (!this.stored.enabled || !this.record(record.id)?.enabled || this.live.get(record.id) !== live || live.server?.running) return
         const env: NodeJS.ProcessEnv = {
             ...process.env,
             CLIMANAGER_PLUGIN_ID: record.id,
@@ -367,7 +388,8 @@ export class PluginManager {
             this.options.onChange()
             return
         }
-        // the budget is spent: off, with the reason and the log kept for Settings
+        // the budget is spent: off, with the reason and the log kept for Settings; its open panels stop loading
+        this.panels.forget(id)
         live.problem = { state: 'crashed', reason: `Turned off: its server stopped ${PLUGIN_RESTARTS_PER_WINDOW + 1} times within a minute (last: ${why})` }
         this.update(id, { enabled: false })
         this.options.onChange()

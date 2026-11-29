@@ -264,6 +264,11 @@ export class PluginInstaller {
         }
     }
 
+    /** What a token would install, without spending it — so the caller can refuse before anything is copied. */
+    peek(token: unknown): PluginInstallPreview | null {
+        return typeof token === 'string' ? (this.candidates.get(token)?.preview ?? null) : null
+    }
+
     async cancel(token: unknown): Promise<void> {
         const candidate = typeof token === 'string' ? this.candidates.get(token) : undefined
         if (!candidate) return

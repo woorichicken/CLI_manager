@@ -409,6 +409,75 @@ test.describe('T212 manager', () => {
         m.stopAll()
     })
 
+    // review findings (independent review 11-29): process lifecycle races and a refused approve
+    const processesOf = (root: string): number =>
+        execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
+            .split('\n')
+            .filter((line) => line.includes(path.join(root, 'server.js'))).length
+
+    test('turning an already-running plugin on again leaves one process, not two', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        await m.start()
+        const folder = fs.realpathSync(copyPlugin(path.join(root, 'a')))
+        await installFolder(m, folder)
+        await m.setGlobal(true)
+        await until(async () => (await m.call('hello-todos', 'echo', 1)).ok)
+        await m.setEnabled('hello-todos', true)
+        await m.setEnabled('hello-todos', true)
+        await until(async () => (await m.call('hello-todos', 'echo', 1)).ok)
+        await until(() => processesOf(folder) === 1, 4000)
+        m.stopAll(true)
+        await until(() => processesOf(folder) === 0, 4000)
+    })
+
+    test('switching off while switching on starts nothing', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        await m.start()
+        const folders = ['a', 'b', 'c'].map((name) => fs.realpathSync(copyPlugin(path.join(root, name), (manifest) => (manifest.id = `race-${name}`))))
+        for (const folder of folders) await installFolder(m, folder)
+        const on = m.setGlobal(true)
+        const off = m.setGlobal(false)
+        await Promise.all([on, off])
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        expect(folders.map(processesOf)).toEqual([0, 0, 0])
+        expect((await m.overview()).enabled).toBe(false)
+    })
+
+    test('an approve the manager refuses copies nothing', async () => {
+        const root = tmp()
+        const remotes = path.join(root, 'remotes')
+        const { dir: repo } = makeRepo(remotes)
+        const store = new MemoryStore()
+        const installer = new PluginInstaller({ pluginsRoot: path.join(root, 'plugins'), stagingRoot: path.join(root, 'staging'), cloneUrl: (name) => path.join(remotes, name) })
+        const m = new PluginManager({ store, installer, appVersion: '1.40.0', dataRoot: path.join(root, 'data'), onChange: () => undefined })
+        await m.start()
+        // two candidates for the same id: the second approve is refused before its copy is made
+        const first = await m.previewGithub('acme/hello-todos')
+        // the second candidate is another commit, so a copy made before the refusal would be a new folder
+        fs.appendFileSync(path.join(repo, 'server.js'), '\n// another commit\n')
+        git(repo, 'commit', '-qam', 'another')
+        const second = await m.previewGithub('acme/hello-todos')
+        if (first.status !== 'ok' || second.status !== 'ok') throw new Error('preview failed')
+        expect(await m.approve(first.preview.token)).toEqual({ status: 'ok' })
+        const kept = fs.readdirSync(path.join(root, 'plugins', 'hello-todos'))
+        expect(await m.approve(second.preview.token)).toEqual({ status: 'refused', message: 'A plugin with the id "hello-todos" is already installed' })
+        expect(fs.readdirSync(path.join(root, 'plugins', 'hello-todos'))).toEqual(kept)
+        expect(fs.readdirSync(path.join(root, 'staging'))).toEqual([])
+        m.stopAll(true)
+    })
+
+    test('an incompatible plugin\'s panel does not open', async () => {
+        const root = tmp()
+        const { m } = manager(root)
+        await m.start()
+        await installFolder(m, copyPlugin(path.join(root, 'a'), (manifest) => (manifest.requires = { climanager: '>=9.0.0' })))
+        await m.setGlobal(true)
+        expect(await m.openPanel('hello-todos')).toEqual({ status: 'refused', message: 'Needs CLI Manager >=9.0.0; this is 1.40.0' })
+        m.stopAll(true)
+    })
+
     test('readMentionItems keeps labelled rows, one line, at most eight', () => {
         expect(readMentionItems('nope')).toEqual([])
         expect(readMentionItems({ items: [{ label: 'a\nb', text: 'x\ny' }, { nolabel: 1 }, null] })).toEqual([{ id: '0', label: 'a b', detail: null, text: 'x y' }])
