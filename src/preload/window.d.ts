@@ -341,6 +341,8 @@ declare global {
             cancelPluginInstall: (token: string) => Promise<void>
             pluginMentions: (query: string, sessionId: string) => Promise<PluginMentionGroup[]>
             openPluginPanel: (id: string) => Promise<PluginPanelOpenResult>
+            openPluginWindow: (id: string) => Promise<PluginActionResult>
+            parsePluginGithub: (spec: string) => Promise<{ repo: string; ref: string | null } | null>
             callPlugin: (id: string, method: string, params: unknown) => Promise<PluginCallResult>
             onPluginsChanged: (callback: () => void) => () => void
         }

@@ -16,7 +16,7 @@ A plugin is a folder with `climanager-plugin.json`. It can have three parts, eac
 | Part | What it does | Runs where |
 |---|---|---|
 | `server` | answers method calls (the `@` menu, the panel) | a process beside the app, the app's executable as Node 22 — your account's rights |
-| `panel` | a page beside a session in split view (header 🧩 button) | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
+| `panel` | a page beside a session in split view, or in a window of its own (header 🧩 menu — the row, or its window button; the split pane's window button). The window goes full screen like any other | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
 | `mentions` | a group in the Chat `@` menu; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
 
 The plugin decides which parts it has: leave out `mentions` and it has no `@` group, leave out `panel` and there is no
@@ -74,7 +74,8 @@ shown in Settings).
 const todos = await window.climanager.call('todos.list', { project: 'inbox' })
 ```
 
-The bridge is put in front of the page. It calls **this plugin's** server only — the window binds the frame to its plugin, the
+The bridge is put in front of the page — in the split pane and in the plugin's window alike (one window per plugin; main closes it when
+the plugin or the global switch goes off). It calls **this plugin's** server only — the window binds the frame to its plugin, the
 message cannot name another. `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.
@@ -86,7 +87,8 @@ works from the page; a call that needs a key belongs in the server.
 | a folder | Settings › Plugins › From a folder… | where it is (edits apply on Restart) | leaves the folder |
 | GitHub | `owner/repo`, `owner/repo@<commit or branch>` or any github.com link (the repository page, `…/tree/<branch>`, `…/commit/<sha>`, `…/releases/tag/<tag>`, the clone address) — cloned with the person's `git`, pinned to one commit | `userData/plugins/<id>/<commit>`, without `.git` | deletes the copy |
 
-Before anything is kept the approval dialog shows the warnings (the server's rights, `network`, the pin or the folder —
+The GitHub field says under itself what the text would install (`github.com/<repo> · <ref or default branch>`, or the refusal) —
+read by the install's own parser, nothing fetched while typing. Before anything is kept the approval dialog shows the warnings (the server's rights, `network`, the pin or the folder —
 folded under one line that counts them) and the file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
 the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
 

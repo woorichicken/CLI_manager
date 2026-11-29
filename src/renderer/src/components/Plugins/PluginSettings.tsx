@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { FolderOpen, Github, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import type { PluginInstallPreview, PluginPreviewResult, PluginStatus } from '../../../../shared/plugins'
 import { usePlugins } from '../../hooks/usePlugins'
+import { GithubSpecPreview } from './GithubSpecPreview'
 import { PluginInstallDialog } from './PluginInstallDialog'
 
 /**
@@ -214,6 +215,7 @@ export function PluginSettings() {
                         <Github size={13} /> {loading ? 'Reading…' : 'From GitHub'}
                     </button>
                 </form>
+                <GithubSpecPreview spec={spec} />
                 {message && <p className="text-xs text-gray-300" data-testid="plugin-install-message">{message}</p>}
                 <p className="text-[11px] text-gray-500">
                     A GitHub plugin is cloned with your own git and pinned to one commit; it never updates by itself. Nothing is installed or built for it —

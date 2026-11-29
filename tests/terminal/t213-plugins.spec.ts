@@ -18,6 +18,8 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *    and its origin is opaque
  *  - GitHub: `owner/repo` from a local repository (test mode only) → pinned commit, copy without `.git`; a new commit
  *    → Check for update shows the diff → Update moves the pin
+ *  - the panel in its own window (review 11-29): from the split pane's button, the same page and bridge; the frame guard holds
+ *    there; one window per plugin; turning the plugin off closes it. The GitHub field's preview line (repo · ref / refusal)
  *  - a crash: restarted three times, the fourth exit inside a minute turns it off with the reason and the log
  *  - off again: no process, no header button
  *
@@ -180,7 +182,22 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
 
     // ---- GitHub: pinned commit, copy without .git ---------------------------------------
     // review 11-29 P-2: a link copied from the browser works as well as owner/repo
-    await modal.getByTestId('plugin-github-spec').fill('https://github.com/acme/gh-todos?tab=readme-ov-file')
+    // review 11-29 P-2 r2: the line under the field says what the text would install, by the install's own parser
+    const specField = modal.getByTestId('plugin-github-spec')
+    const specPreview = modal.getByTestId('plugin-github-preview')
+    await expect(specPreview).toHaveCount(0)
+    await specField.fill('github.com.evil.io/acme/gh-todos')
+    await expect(specPreview).toHaveAttribute('data-state', 'refused')
+    await expect(specPreview).toHaveText('Paste a github.com link, or write owner/repo or owner/repo@commit')
+    await shot(page, 't213-2c-github-refused')
+    await specField.fill('https://github.com/acme/gh-todos/tree/feature/panel')
+    await expect(modal.getByTestId('plugin-github-preview-ref')).toHaveText('feature/panel')
+    await specField.fill('')
+    await expect(specPreview).toHaveCount(0)
+    await specField.fill('https://github.com/acme/gh-todos?tab=readme-ov-file')
+    await expect(specPreview).toHaveAttribute('data-state', 'repo')
+    await expect(modal.getByTestId('plugin-github-preview-repo')).toHaveText('github.com/acme/gh-todos')
+    await expect(modal.getByTestId('plugin-github-preview-ref')).toHaveText('default branch')
     await shot(page, 't213-2b-github-link')
     await modal.getByTestId('plugin-install-github').click()
     await expect(dialog).toBeVisible()
@@ -291,8 +308,73 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
         return { own: own.id, forged: (forged as { result: { id: string } }).result.id, storage }
     })
     expect(answers).toEqual({ own: 'hello-todos', forged: 'hello-todos', storage: 'ok' })
+
+    // ---- review 11-29 P-4/P-5: the same panel in a window of its own (full screen from there) ----
+    await page.getByTestId('plugins-header-button').click()
+    await expect(page.locator('[data-plugin-window-open="hello-todos"]')).toBeVisible()
+    // the menu is above the split panes (review 11-29: it sat under them and could not be pressed in split view)
+    const onTop = await page.evaluate(() => {
+        const el = document.querySelector('[data-plugin-window-open="hello-todos"]') as HTMLElement
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+    expect(onTop).toBe(true)
+    await shot(page, 't213-5b-header-menu')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('plugins-header-menu')).toHaveCount(0)
+    const windowsBefore = app.windows().length
+    const [pluginPage] = await Promise.all([app.waitForEvent('window'), pane.getByTestId('plugin-pane-window').click()])
+    await expect(pluginPage.locator('[data-plugin-window="hello-todos"]')).toBeVisible({ timeout: 10_000 })
+    await expect(pluginPage.getByTestId('plugin-window-title')).toHaveText('Todos')
+    const windowFrame = pluginPage.frameLocator('[data-plugin-frame="hello-todos"]')
+    await expect(windowFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await expect(windowFrame.locator('#probe')).toHaveText('api:blocked origin:null')
+    await expect(pluginPage.locator('[data-plugin-frame="hello-todos"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-modals')
+    // the split pane keeps its page: two frames, two tokens, the same server
+    await expect(frame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
+    // the frame guard is on this window too: a scheme the window's frame-src allows is still refused to a plugin's frame,
+    // and the web is refused by frame-src (the frame shows an error page, never the site)
+    const frameIn = (): ReturnType<Page['frames']>[number] => {
+        const found = pluginPage.frames().find((candidate) => candidate.url().startsWith('climanager-plugin://'))
+        if (!found) throw new Error('no plugin frame in the window')
+        return found
+    }
+    const tryLeave = async (url: string): Promise<void> => {
+        await frameIn().evaluate((target) => {
+            window.location.href = target
+        }, url).catch(() => undefined)
+        await pluginPage.waitForTimeout(800)
+    }
+    await tryLeave('climanager-doc://doc/none/x.html')
+    expect(pluginPage.frames().filter((candidate) => candidate.url().startsWith('climanager-doc:'))).toEqual([])
+    await expect(windowFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
+    await tryLeave('https://example.invalid/')
+    expect(pluginPage.frames().filter((candidate) => candidate.url().startsWith('https:'))).toEqual([])
+    // Reload brings the page back
+    await pluginPage.getByTestId('plugin-window-reload').click()
+    await expect(windowFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    if (process.env.T213_SHOTS) {
+        await pluginPage.waitForTimeout(300)
+        await pluginPage.screenshot({ path: path.join(process.env.T213_SHOTS, 't213-7-plugin-window.png') })
+    }
+    // the header menu's window button brings the same window back, not a second one
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-window-open="hello-todos"]').click()
+    await page.waitForTimeout(500)
+    expect(app.windows().length).toBe(windowsBefore + 1)
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(windowsBefore + 1)
+    // the plugin switched off: main closes its window (and the pane shows the refusal on its next load)
     await pane.getByTestId('plugin-pane-close').click()
     await expect(pane).toHaveCount(0)
+    await page.locator('button[title^="Settings"]').first().click()
+    await modal.getByTestId('settings-category-plugins').click()
+    await row.getByTestId('plugin-toggle').click()
+    await expect.poll(() => pluginPage.isClosed(), { timeout: 10_000 }).toBe(true)
+    expect(await page.evaluate(() => window.api.openPluginWindow('hello-todos'))).toEqual({ status: 'refused', message: 'The plugin is off or has no panel' })
+    await row.getByTestId('plugin-toggle').click()
+    await expect(row).toHaveAttribute('data-state', 'running')
+    await modal.getByRole('button', { name: 'Cancel', exact: true }).last().click()
+    await expect(modal).toHaveCount(0)
 
     // ---- a crash: three restarts a minute, then off with the reason ---------------------
     for (let crash = 1; crash <= 4; crash++) {

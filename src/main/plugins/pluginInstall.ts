@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto'
 import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'fs/promises'
 import path from 'path'
 import type { PluginInstallFile, PluginInstallPreview, PluginManifest, PluginPreviewResult, PluginRecord, PluginSource } from '../../shared/plugins'
-import { PLUGIN_MANIFEST_FILE } from '../../shared/plugins'
+import { PLUGIN_GITHUB_SPEC_HINT, PLUGIN_MANIFEST_FILE } from '../../shared/plugins'
 import { parsePluginManifest } from './pluginManifest'
 
 /**
@@ -200,7 +200,7 @@ export class PluginInstaller {
     async previewGithub(specText: unknown, installed: readonly PluginRecord[], update: PluginRecord | null = null): Promise<PluginPreviewResult> {
         this.sweep()
         const spec = update && update.source.kind === 'github' ? { repo: update.source.repo, ref: null } : parseGithubSpec(specText)
-        if (!spec) return refused('Paste a github.com link, or write owner/repo or owner/repo@commit')
+        if (!spec) return refused(PLUGIN_GITHUB_SPEC_HINT)
         await mkdir(this.options.stagingRoot, { recursive: true })
         const staging = path.join(this.options.stagingRoot, randomBytes(8).toString('hex'))
         const discard = async (message: string): Promise<PluginPreviewResult> => {

@@ -74,6 +74,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
+### 플러그인 확장 자리 더 — 지금은 서버 · 칸(분할·따로 창) · Chat `@` 셋뿐
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-4 사람 코멘트 「chat 말고도 플러그인으로 사용할수 있는게, 어떤게 있고」.
+- Evidence: 계약(`docs/architecture/plugins.md`)의 부분은 `server`·`panel`·`mentions` 셋. Paseo 에 있고 여기 없는 자리(배치 노트 §2): 세션 수명주기 훅(열림·턴 끝·질문 대기), 테마, 사이드바 칸, 명령 팔레트·`/` 명령, 상태·사용량 칸, 에이전트 열 때 env·MCP 얹기.
+- Why deferred: 1차는 남의 코드가 닿는 곳을 셋으로 좁혔다(결정 0016) — 자리마다 신뢰 표면이 늘어난다.
+- Trigger: 실제 플러그인이 그 자리를 원하는 요청(예: 턴 끝에 알림을 보내는 플러그인).
+- Fix direction: 훅은 읽기 전용 알림(서버 메서드 `events.*`)부터 — 앱 동작을 막거나 바꾸지 않는다. 테마는 코드 없는 데이터 파일로. 자리마다 0016 「Consequences」를 함께 고친다.
+- Owner: 없음
+
 ### 플러그인 자동 업데이트 — 지금은 사람이 Check for update 로만 옮긴다
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-3 사람 코멘트 「자동 업데이트는 백로그로 해줘 일단 좋아」.
 - Evidence: GitHub 플러그인은 커밋 하나에 고정되고(`userData/plugins/<id>/<commit>`), 판을 옮기는 길은 Settings › Plugins 줄의 Check for update → diff → Update 하나뿐이다(`PluginInstaller.previewGithub(update)`, T213). 주기적으로 새 커밋을 확인하는 코드는 없다.

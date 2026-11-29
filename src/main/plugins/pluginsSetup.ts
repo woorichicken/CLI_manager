@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol } from 'electron'
 import path from 'path'
-import { PLUGIN_SCHEME } from '../../shared/plugins'
-import { PluginInstaller } from './pluginInstall'
+import { PLUGIN_SCHEME, type PluginActionResult, type PluginsOverview } from '../../shared/plugins'
+import { parseGithubSpec, PluginInstaller } from './pluginInstall'
 import { PluginManager, type PluginStore } from './PluginManager'
 import { servePluginPanel } from './pluginPanel'
+import { PluginWindows, type PluginWindowOptions } from './pluginWindow'
 
 /**
  * Wiring for plugins (decision 0016): the panel scheme's answers, the renderer's IPC, start and quit. The scheme itself
@@ -16,7 +17,19 @@ const sessionInfoOf = (lookup: (id: string) => { name: string; cwd: string } | n
     return found ? { id, ...found } : null
 }
 
-export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => { name: string; cwd: string } | null): PluginManager {
+/** A plugin may show a panel (in a split pane or its own window) only while it runs with the global switch on. */
+const panelTitleIn = (overview: PluginsOverview, pluginId: string): string | null => {
+    if (!overview.enabled) return null
+    const plugin = overview.plugins.find((entry) => entry.id === pluginId)
+    if (!plugin?.panel || (plugin.state !== 'running' && plugin.state !== 'ready')) return null
+    return plugin.panel.title
+}
+
+export function setupPlugins(
+    store: PluginStore,
+    sessionLookup: (id: string) => { name: string; cwd: string } | null,
+    windowOptions: PluginWindowOptions
+): PluginManager {
     const userData = app.getPath('userData')
     // tests clone from a local repository instead of github.com (never outside the test mode)
     const testGitBase = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_PLUGIN_GIT_BASE : undefined
@@ -25,8 +38,13 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
         stagingRoot: path.join(userData, 'plugin-staging'),
         cloneUrl: testGitBase ? (repo) => path.join(testGitBase, repo) : undefined
     })
+    const windows = new PluginWindows(windowOptions)
     const broadcast = (): void => {
         for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('plugins-changed')
+        // a window whose plugin went off (or the global switch) closes — it would only show a refusal
+        if (windows.openIds().length > 0) {
+            void manager.overview().then((overview) => windows.closeWhere((pluginId) => panelTitleIn(overview, pluginId) === null))
+        }
     }
     const manager = new PluginManager({
         store,
@@ -51,6 +69,8 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
         return picked.canceled ? null : (picked.filePaths[0] ?? null)
     })
     ipcMain.handle('plugins-preview-folder', (_event, folder: unknown) => manager.previewFolder(folder))
+    // the Settings field's line under the box: what the text would install, read by the one parser the install uses
+    ipcMain.handle('plugins-parse-github', (_event, spec: unknown) => parseGithubSpec(spec))
     ipcMain.handle('plugins-preview-github', (_event, spec: unknown) => manager.previewGithub(spec))
     ipcMain.handle('plugins-check-update', (_event, pluginId: unknown) => manager.checkUpdate(id(pluginId)))
     ipcMain.handle('plugins-approve', (_event, token: unknown) => manager.approve(token))
@@ -58,6 +78,12 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     ipcMain.handle('plugins-mentions', (_event, query: unknown, sessionId: unknown) =>
         manager.mentions(typeof query === 'string' ? query : '', sessionInfoOf(sessionLookup, sessionId))
     )
+    ipcMain.handle('plugins-open-window', async (_event, pluginId: unknown): Promise<PluginActionResult> => {
+        const title = panelTitleIn(await manager.overview(), id(pluginId))
+        if (title === null) return { status: 'refused', message: 'The plugin is off or has no panel' }
+        windows.open(id(pluginId), title)
+        return { status: 'ok' }
+    })
     ipcMain.handle('plugins-open-panel', (_event, pluginId: unknown) => manager.openPanel(id(pluginId)))
     // the window's frame host says which plugin a frame belongs to — it made the frame from openPanel's answer
     ipcMain.handle('plugins-call', (_event, pluginId: unknown, method: unknown, params: unknown) => manager.call(id(pluginId), method, params))

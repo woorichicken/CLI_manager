@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Puzzle, RotateCw, X } from 'lucide-react'
+import { AppWindow, Puzzle, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
 
 interface PluginSplitPaneProps {
@@ -35,6 +35,18 @@ export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, class
                     <Puzzle size={12} className="shrink-0 text-violet-300" />
                     <span className="truncate text-gray-200">{title}</span>
                 </div>
+                <button
+                    type="button"
+                    data-testid="plugin-pane-window"
+                    onClick={(event) => {
+                        event.stopPropagation()
+                        void window.api.openPluginWindow(pluginId)
+                    }}
+                    className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white"
+                    title="Open in window"
+                >
+                    <AppWindow size={wide ? 15 : 13} />
+                </button>
                 <button
                     type="button"
                     data-testid="plugin-pane-reload"

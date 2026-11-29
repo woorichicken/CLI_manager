@@ -18,6 +18,9 @@ export const PLUGIN_PANEL_SANDBOX = 'allow-scripts allow-forms allow-modals'
 export const PLUGIN_CALL_MESSAGE = 'clim-plugin-call'
 export const PLUGIN_RESULT_MESSAGE = 'clim-plugin-result'
 
+/** The GitHub field's refusal — the install's and the field's preview line say the same thing. */
+export const PLUGIN_GITHUB_SPEC_HINT = 'Paste a github.com link, or write owner/repo or owner/repo@commit'
+
 /** How long the `@` menu waits for one plugin's answer before it is skipped for that keystroke. */
 export const PLUGIN_MENTION_TIMEOUT_MS = 1_500
 /** A panel's call to its server. */

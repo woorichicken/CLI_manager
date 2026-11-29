@@ -490,6 +490,8 @@ const api = {
     cancelPluginInstall: (token: string): Promise<void> => ipcRenderer.invoke('plugins-cancel', token),
     pluginMentions: (query: string, sessionId: string): Promise<PluginMentionGroup[]> => ipcRenderer.invoke('plugins-mentions', query, sessionId),
     openPluginPanel: (id: string): Promise<PluginPanelOpenResult> => ipcRenderer.invoke('plugins-open-panel', id),
+    openPluginWindow: (id: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-open-window', id),
+    parsePluginGithub: (spec: string): Promise<{ repo: string; ref: string | null } | null> => ipcRenderer.invoke('plugins-parse-github', spec),
     callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),
     onPluginsChanged: (callback: () => void) => {
         const listener = () => callback()

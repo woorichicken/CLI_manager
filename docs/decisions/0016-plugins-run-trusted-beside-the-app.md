@@ -44,6 +44,8 @@ those do not is three accidents, not a new trust boundary:
   folder. It reaches the app only through a bridge the frame's host keeps: a message from that frame's window may call **its own
   plugin's** server methods, nothing else. The plugin id comes from the frame the host made, never from the message. No terminal
   input, no session list, no `window.api`.
+  The same frame may also fill a window of its own (review 11-29: "full screen", "a screen like Loop"): the window loads
+  our renderer, keeps the same frame guard as the main window, and main closes it when the plugin can no longer show a panel.
 - **Network is warned, not walled.** A manifest lists where its data goes (`network`: origins). The install and update screens
   show them first, in a warning the person must accept; the panel's `connect-src` allows exactly those (https, or http on
   `localhost`/`127.0.0.1`). The server is not limited — it is a Node process — so the list is a disclosure the person reads, as in
