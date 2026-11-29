@@ -5,9 +5,12 @@ import { promisify } from 'util'
 import os from 'os'
 import { existsSync } from 'fs'
 import Store from 'electron-store'
-import { MAC_DATA_VOLUME, diskCommand, parseDiskUsage } from './systemMonitorInfo'
+import { MAC_DATA_VOLUME, cpuUsageBetween, describeCores, diskCommand, parseDiskUsage, parsePerfLevels } from './systemMonitorInfo'
 
 const execAsync = promisify(exec)
+
+/** How long the two CPU readings are apart: long enough for a real average, short enough that the popover opens at once. */
+const CPU_SAMPLE_MS = 500
 
 /**
  * SystemMonitor - On-demand system information collector
@@ -57,36 +60,40 @@ export class SystemMonitor {
     }
 
     /**
-     * CPU usage via macOS `top` command
-     * Returns real-time percentage (user/sys/idle)
+     * CPU use from two `os.cpus()` readings CPU_SAMPLE_MS apart — whole and per core (fb-1129 2eef9f1a). `top -l 1`,
+     * which this used before, is a single short sample and swung between runs on an idle Mac.
      */
     private async getCPUUsage(): Promise<SystemInfo['cpu']> {
-        const cpus = os.cpus()
+        const first = os.cpus()
         const defaultCpu: SystemInfo['cpu'] = {
-            model: cpus[0]?.model || 'Unknown',
-            count: cpus.length,
+            model: first[0]?.model || 'Unknown',
+            count: first.length,
             usage: { user: 0, sys: 0, idle: 100, total: 0 }
         }
-
-        try {
-            // top -l 1 -n 0: single snapshot, no process list (faster)
-            const { stdout } = await execAsync('top -l 1 -n 0', { timeout: 5000 })
-            const cpuMatch = stdout.match(/CPU usage: ([\d.]+)%\s+user,\s+([\d.]+)%\s+sys,\s+([\d.]+)%\s+idle/)
-
-            if (cpuMatch) {
-                const user = parseFloat(cpuMatch[1])
-                const sys = parseFloat(cpuMatch[2])
-                const idle = parseFloat(cpuMatch[3])
-                return {
-                    ...defaultCpu,
-                    usage: { user, sys, idle, total: Math.round((user + sys) * 10) / 10 }
-                }
-            }
-        } catch (error) {
-            console.error('[SystemMonitor] Failed to get CPU usage:', error)
+        const [levels] = await Promise.all([
+            this.getPerfLevels(),
+            new Promise<void>((resolve) => setTimeout(resolve, CPU_SAMPLE_MS))
+        ])
+        const second = os.cpus()
+        const usage = cpuUsageBetween(first.map((cpu) => cpu.times), second.map((cpu) => cpu.times))
+        const { perCore, ...totals } = usage ?? { ...defaultCpu.usage, perCore: [] as number[] }
+        return {
+            ...defaultCpu,
+            count: second.length || first.length,
+            usage: totals,
+            perCore,
+            coreSummary: describeCores(second.length || first.length, levels)
         }
+    }
 
-        return defaultCpu
+    /** Performance / efficiency core counts on Apple Silicon; null on Intel or when sysctl fails. */
+    private async getPerfLevels(): Promise<{ performance: number; efficiency: number } | null> {
+        try {
+            const { stdout } = await execAsync('sysctl -n hw.perflevel0.logicalcpu hw.perflevel1.logicalcpu', { timeout: 2000 })
+            return parsePerfLevels(stdout)
+        } catch {
+            return null
+        }
     }
 
     /**

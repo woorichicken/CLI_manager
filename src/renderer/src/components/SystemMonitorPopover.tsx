@@ -128,12 +128,15 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                     <>
                         {/* CPU */}
                         <MonitorRow
+                            testId="cpu"
                             icon={<Cpu size={13} />}
                             label="CPU"
                             value={`${info.cpu.usage.total}%`}
                             percent={info.cpu.usage.total}
-                            detail={`${info.cpu.count} cores`}
-                        />
+                            detail={info.cpu.coreSummary ?? `${info.cpu.count} cores`}
+                        >
+                            {info.cpu.perCore && info.cpu.perCore.length > 0 && <CoreBars values={info.cpu.perCore} />}
+                        </MonitorRow>
 
                         {/* RAM */}
                         <MonitorRow
@@ -226,9 +229,23 @@ interface MonitorRowProps {
     detail?: string
     color?: string
     testId?: string
+    children?: React.ReactNode
 }
 
-function MonitorRow({ icon, label, value, percent, detail, color, testId }: MonitorRowProps) {
+/** One thin bar per core, tallest = busiest, so a single pegged core shows even when the total looks calm (fb-1129 2eef9f1a). */
+function CoreBars({ values }: { values: number[] }) {
+    return (
+        <div className="flex items-end gap-0.5 h-5 pl-5" data-system-monitor-cores={values.length} title={values.map((value, index) => `Core ${index + 1}: ${value}%`).join('\n')}>
+            {values.map((value, index) => (
+                <div key={index} className="flex-1 h-full bg-white/5 rounded-sm flex items-end overflow-hidden" data-system-monitor-core={index}>
+                    <div className={`w-full ${getBarColor(value)}`} style={{ height: `${Math.max(Math.min(value, 100), 4)}%` }} data-core-percent={value} />
+                </div>
+            ))}
+        </div>
+    )
+}
+
+function MonitorRow({ icon, label, value, percent, detail, color, testId, children }: MonitorRowProps) {
     const barColor = color || getBarColor(percent)
 
     return (
@@ -245,6 +262,7 @@ function MonitorRow({ icon, label, value, percent, detail, color, testId }: Moni
                     style={{ width: `${Math.min(percent, 100)}%` }}
                 />
             </div>
+            {children}
             {detail && (
                 <div className="text-[10px] text-gray-600 pl-5" data-system-monitor-detail>{detail}</div>
             )}

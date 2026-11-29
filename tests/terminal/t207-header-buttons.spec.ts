@@ -24,7 +24,8 @@ const CLAUDE_ID = '00000000-0000-4000-8000-0000000c2071'
 test.describe('T207 unit', () => {
     test('headerButtonShown / withHeaderButton', () => {
         const none: { hiddenHeaderButtons?: string[]; showSourceControl?: boolean } = {}
-        for (const button of HEADER_BUTTONS) expect(headerButtonShown({}, button.id), button.id).toBe(true)
+        // every button starts shown, except the AI mark (fb-1129 ba3e72b1 — covered by T215)
+        for (const button of HEADER_BUTTONS.filter((item) => item.id !== 'aiBadge')) expect(headerButtonShown({}, button.id), button.id).toBe(true)
         expect(HEADER_BUTTONS.map((button) => button.label)).not.toContain('Settings')
         const off = withHeaderButton(none, 'related', false)
         expect(off.hiddenHeaderButtons).toEqual(['related'])
@@ -109,7 +110,9 @@ test('T207 app: icon-only toggle; Related and Checklists turned off leave the he
     await card.scrollIntoViewIfNeeded()
     const switches = card.locator('[data-header-button]')
     expect(await switches.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-header-button')))).toEqual(HEADER_BUTTONS.map((button) => button.id))
-    expect(await switches.evaluateAll((rows) => rows.every((row) => row.getAttribute('aria-checked') === 'true'))).toBe(true)
+    // all on, but the AI mark (off by default — fb-1129 ba3e72b1)
+    expect(await switches.evaluateAll((rows) => rows.filter((row) => row.getAttribute('data-header-button') !== 'aiBadge').every((row) => row.getAttribute('aria-checked') === 'true'))).toBe(true)
+    await expect(card.locator('[data-header-button="aiBadge"]')).toHaveAttribute('aria-checked', 'false')
     await expect(card.getByText('Settings', { exact: true })).toHaveCount(0)
     if (process.env.T207_SHOTS) {
         fs.mkdirSync(process.env.T207_SHOTS, { recursive: true })

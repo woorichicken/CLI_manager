@@ -74,6 +74,8 @@ export function findMatchingSessions(entries: SessionEntry[], query: string): Se
 }
 
 interface SidebarSearchInputProps {
+    /** Bumps when the search is asked for again while it is open (⌘⇧S): the cursor goes back into the box. */
+    focusTick?: number
     query: string
     onQueryChange: (query: string) => void
     /** Enter: open the top result. */
@@ -84,12 +86,13 @@ interface SidebarSearchInputProps {
 /**
  * Search row under the sidebar header. Escape clears and closes it.
  */
-export function SidebarSearchInput({ query, onQueryChange, onSubmit, onClose }: SidebarSearchInputProps) {
+export function SidebarSearchInput({ focusTick = 0, query, onQueryChange, onSubmit, onClose }: SidebarSearchInputProps) {
     const inputRef = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
         inputRef.current?.focus()
-    }, [])
+        inputRef.current?.select()
+    }, [focusTick])
 
     return (
         <div className="px-2 pt-2">

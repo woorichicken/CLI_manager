@@ -70,7 +70,8 @@ test.describe('T15 AI Control API', () => {
         ctx = await launchAppWithWorkspaces(
             [{ id: 'ws-user', name: 'T15USER', path: userFolder, sessions: [{ id: USER_SESSION_ID, name: 'T15USERSESS' }] }],
             {
-                settings: { controlApi: { enabled: true, port: 0 } },
+                // the header robot is opt-in since fb-1129 ba3e72b1 (the badge assertions below read it)
+                settings: { controlApi: { enabled: true, port: 0 }, showAiBadge: true },
                 customTemplates: [TEMPLATE],
                 env: { CLIMANAGER_HOME: climanagerHome }
             }

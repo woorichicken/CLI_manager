@@ -671,10 +671,14 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
                         {snapshot === null ? (
                             <ReadingConversation />
                         ) : embedded && (snapshot.unavailable === 'not-found' || snapshot.unavailable === 'no-conversation' || (!snapshot.unavailable && snapshot.turns.length === 0)) ? (
+                            snapshot.unavailable ? (
+                                <ThreadStarting earlierThreadReplies={earlierThreadReplies} onShowEarlier={showEarlier} />
+                            ) : (
                             <div className="chat-empty" data-testid="chat-thread-empty">
                                 No replies yet — write below.
                                 {earlierThreadReplies && <button type="button" className="chat-link-button" data-testid="chat-show-earlier" onClick={showEarlier}>Show earlier replies</button>}
                             </div>
+                            )
                         ) : snapshot.unavailable === 'not-found' && snapshot.agent !== null ? (
                             // a new Claude session writes its file with the first message: nothing is wrong yet
                             <NoTurnsYet missingFile onOpenTerminal={() => onOpenTerminal()} />
@@ -819,6 +823,37 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
                 )}
             </div>
         </ChatActionsContext.Provider>
+    )
+}
+
+/**
+ * How long a thread's panel says «starting» while its conversation is not there (2dcbc1c9). The forked agent writes
+ * its conversation file once it is up; past this the panel falls back to the plain empty state, because an agent
+ * that is ready but has not been written to may not have a file either.
+ */
+const THREAD_STARTING_MS = 20_000
+
+/**
+ * A thread whose session's agent has no conversation yet (`unavailable`: not linked or not found) — what a reply
+ * thread looks like right after «Reply in thread», before the child agent is up. A spinner instead of «No replies
+ * yet — write below», which reads as a ready, empty thread.
+ */
+function ThreadStarting({ earlierThreadReplies, onShowEarlier }: { earlierThreadReplies: boolean; onShowEarlier: () => void }) {
+    const [settled, setSettled] = useState(false)
+    useEffect(() => {
+        const timer = window.setTimeout(() => setSettled(true), THREAD_STARTING_MS)
+        return () => window.clearTimeout(timer)
+    }, [])
+    return (
+        <div className="chat-empty" data-testid={settled ? 'chat-thread-empty' : 'chat-thread-starting'}>
+            {settled ? (
+                <>No replies yet — write below.</>
+            ) : (
+                <><span><Loader2 size={16} className="animate-spin" style={{ display: 'inline', verticalAlign: '-3px', marginRight: 6 }} aria-hidden="true" />Starting the session…</span>
+                <p className="chat-reading-slow">The thread opens when its agent is up; you can write below meanwhile.</p></>
+            )}
+            {earlierThreadReplies && <button type="button" className="chat-link-button" data-testid="chat-show-earlier" onClick={onShowEarlier}>Show earlier replies</button>}
+        </div>
     )
 }
 

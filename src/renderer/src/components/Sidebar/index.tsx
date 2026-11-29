@@ -23,6 +23,7 @@ import { useDragAutoScroll } from '../../utils/dragAutoScroll'
 import { SidebarHeaderStart } from './SidebarTitle'
 import { CopyNotice, useCopyWithNotice } from './CopyNotice'
 import { useShortcutHint } from '../../utils/shortcutHints'
+import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
 import { AllSessionsToolbar, type AllSessionsLayout } from './AllSessionsToolbar'
@@ -485,6 +486,20 @@ export function Sidebar({
             window.removeEventListener('mouseup', stopResizingVertical)
         }
     }, [resizeVertical, stopResizingVertical])
+
+    // ⌘⇧S (5dec4dad): open the search, or put the cursor back in it when it is already open. A request made while
+    // the sidebar was closed is waiting for this mount.
+    const [searchFocusTick, setSearchFocusTick] = useState(0)
+    useEffect(() => {
+        const handle = (): void => {
+            if (!takeSidebarSearchRequest()) return
+            setSearchOpen(true)
+            setSearchFocusTick(tick => tick + 1)
+        }
+        handle()
+        window.addEventListener(SIDEBAR_SEARCH_REQUEST_EVENT, handle)
+        return () => window.removeEventListener(SIDEBAR_SEARCH_REQUEST_EVENT, handle)
+    }, [])
 
     // Listen for rename session request from keyboard shortcut
     useEffect(() => {
@@ -1292,7 +1307,7 @@ export function Sidebar({
                             data-testid="sidebar-search-toggle"
                             onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
                             className={`p-1 hover:bg-white/10 rounded transition-colors ${searchOpen ? 'bg-white/10' : ''}`}
-                            title="Search projects and sessions"
+                            title={hint('Search projects and sessions', 'searchSessions', false)}
                         >
                             <Search size={14} className={searchOpen ? 'text-blue-400' : 'text-gray-400'} />
                         </button>
@@ -1356,6 +1371,7 @@ export function Sidebar({
 
                 {searchOpen && (
                     <SidebarSearchInput
+                        focusTick={searchFocusTick}
                         query={searchQuery}
                         onQueryChange={setSearchQuery}
                         onSubmit={openTopSearchResult}

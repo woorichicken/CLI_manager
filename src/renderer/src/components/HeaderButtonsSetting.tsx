@@ -2,7 +2,7 @@ import { HEADER_BUTTONS, headerButtonShown, withHeaderButton, type UserSettings 
 
 /**
  * Settings › Sidebar › Header buttons (d5efaf86): a switch for each button on the right of the main header.
- * All on by default. Settings itself has no switch — it is the way back here. A hidden button that has a
+ * All on by default except the AI mark (the robot, an indicator the sidebar row repeats). Settings itself has no switch — it is the way back here. A hidden button that has a
  * shortcut still works by it (Loop, Review Diff, System Monitor and Parent session have none). Source Control keeps its old test id (T36 · T158 click it).
  */
 export function HeaderButtonsSetting({ settings, onChange }: { settings: UserSettings; onChange: (update: (prev: UserSettings) => UserSettings) => void }) {
@@ -20,6 +20,7 @@ export function HeaderButtonsSetting({ settings, onChange }: { settings: UserSet
                             <span className="text-sm text-gray-300">
                                 {button.label}
                                 {button.id === 'sourceControl' && <span className="text-xs text-gray-500"> — also the split panes' Git button</span>}
+                                {button.id === 'aiBadge' && <span className="text-xs text-gray-500"> — off by default; the sidebar row keeps its mark</span>}
                             </span>
                             <button
                                 type="button"

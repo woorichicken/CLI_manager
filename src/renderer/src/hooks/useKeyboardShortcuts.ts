@@ -33,6 +33,8 @@ interface UseKeyboardShortcutsConfig {
     onSetFileSearchOpen: (open: boolean) => void
     onSetFileSearchMode: (mode: 'files' | 'content') => void
     onToggleSidebar: () => void
+    /** ⌘⇧S: the sidebar's search box (opens the sidebar when it is closed). */
+    onSearchSessions: () => void
     onToggleSettings: () => void
     onToggleRelated: () => void
     /** The checklist panel in the main header — not tied to a session. */
@@ -136,6 +138,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onSetFileSearchOpen,
         onSetFileSearchMode,
         onToggleSidebar,
+        onSearchSessions,
         onToggleSettings,
         onToggleRelated,
         onToggleChecklists,
@@ -437,6 +440,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 nextSplitPane: () => navigateSplitPane(1),
                 prevSplitPane: () => navigateSplitPane(-1),
                 toggleSidebar: () => onToggleSidebar(),
+                searchSessions: () => onSearchSessions(),
                 toggleRelated: () => onToggleRelated(),
                 fileSearch: () => {
                     if (activeWorkspace) {
@@ -519,6 +523,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         navigateSplitPane,
         onStepTab,
         onToggleSidebar,
+        onSearchSessions,
         onToggleSettings,
         onToggleRelated,
         onToggleChecklists,

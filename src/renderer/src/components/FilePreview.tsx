@@ -6,6 +6,7 @@ import { BROWSER_PAGE_EXTENSIONS, IMAGE_EXTENSIONS, fileExtension } from '../../
 import { Markdown } from './ChatView/markdown/Markdown'
 import { HtmlDocView, type DocLeaveGuard } from './HtmlDoc/HtmlDocView'
 import './ChatView/chat.css'
+import { PreviewResizeHandles, useResizablePreview } from './FilePreviewResize'
 
 /** Files drawn as their words with `renderMarkdown` (the phone file panel's list, PhoneFilePanel MARKDOWN_NAME). */
 const MARKDOWN_NAME = /\.(?:md|mdx|markdown)$/i
@@ -114,6 +115,9 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
     useEffect(() => setSource(!drawable || line !== undefined), [filePath, line, drawable])
     // typed and not copied in the page: whatever closes this window asks first (ec4c1682)
     const leaveGuard: DocLeaveGuard = useRef(null)
+    // the window can be dragged to another size (fb-1129 5c8154fd)
+    const windowRef = useRef<HTMLDivElement>(null)
+    const resizable = useResizablePreview(windowRef)
     const guardedClose = useCallback(() => {
         if (leaveGuard.current) leaveGuard.current(onClose)
         else onClose()
@@ -219,18 +223,24 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
     return (
         <div
             className="fixed inset-0 z-[60] flex items-center justify-center p-8"
-            onClick={guardedClose}
+            // a drag that lets go over the backdrop ends in a click on it: that is no wish to close
+            onClick={() => { if (!resizable.justResized.current) guardedClose() }}
         >
             {/* Backdrop */}
             <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
 
             {/* Modal - Smaller size like macOS Quick Look */}
             <div
+                ref={windowRef}
                 className={`relative w-full ${webPage ? 'max-w-6xl h-[88vh]' : 'max-w-2xl max-h-[60vh]'} bg-[#1e1e1e] rounded-lg shadow-2xl border border-white/20 flex flex-col overflow-hidden`}
+                style={resizable.style}
                 data-testid="file-preview-window"
+                data-resized={resizable.size ? 'true' : undefined}
+                data-dragging={resizable.dragging ? 'true' : undefined}
                 data-doc-zoom-scope
                 onClick={e => e.stopPropagation()}
             >
+                <PreviewResizeHandles onStart={resizable.startDrag} onReset={resizable.reset} />
                 {/* Header */}
                 <div className="flex items-center justify-between px-3 py-2 border-b border-white/10 bg-[#252526]">
                     <div className="flex items-center gap-2 min-w-0">

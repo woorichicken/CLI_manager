@@ -322,6 +322,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                 {/* Toggle button - always visible at top-right */}
                 <button
                     onClick={handleToggle}
+                    data-session-memo-toggle={sessionId}
                     className={`absolute top-2 right-14 z-[46] w-7 h-7 flex items-center justify-center rounded-md transition-all duration-200 ${
                         isOpen
                             ? 'bg-yellow-500/30 text-yellow-300'
