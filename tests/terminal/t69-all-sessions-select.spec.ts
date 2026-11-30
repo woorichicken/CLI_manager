@@ -100,7 +100,7 @@ test.describe('T69 All sessions select', () => {
 
             // Esc in a rename box cancels the rename, not the pick.
             await row(page, S[0]).click({ button: 'right' })
-            await page.getByRole('button', { name: 'Rename', exact: true }).click()
+            await page.getByRole('button', { name: /^Rename\b/ }).click()
             await page.keyboard.press('Escape')
             await expect(page.getByTestId('session-selection-count')).toHaveText('5 selected')
 
