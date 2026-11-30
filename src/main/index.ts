@@ -1331,7 +1331,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             // 렌더러로 IPC 전송 (터미널 폰트 크기 조정)
             mainWindow?.webContents.send('terminal-zoom', input.key)
         }
-        if (isModifier && input.type === 'keyDown' && input.key.toLowerCase() === 'w' && !input.shift && !input.alt && mainWindow && pluginFrameFocused(mainWindow.webContents)) {
+        // the key by its place (KeyW): with a Korean input source the letter is 'ㅈ'. Option is not checked — a real ⌘W
+        // from System Events arrived with alt set (11-30 hand check), and ⌥⌘W has no other use in a plugin frame
+        if (isModifier && input.type === 'keyDown' && (input.code === 'KeyW' || input.key.toLowerCase() === 'w') && !input.shift && mainWindow && pluginFrameFocused(mainWindow.webContents)) {
             event.preventDefault()
             sendPluginFrameClose(mainWindow.webContents, 'key')
         }
