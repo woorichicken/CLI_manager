@@ -1,0 +1,358 @@
+import { execFile } from 'child_process'
+import { randomBytes } from 'crypto'
+import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'fs/promises'
+import path from 'path'
+import type { PluginInstallFile, PluginInstallPreview, PluginManifest, PluginPreviewResult, PluginRecord, PluginSource } from '../../shared/plugins'
+import { PLUGIN_GITHUB_SPEC_HINT, PLUGIN_MANIFEST_FILE } from '../../shared/plugins'
+import { parsePluginManifest } from './pluginManifest'
+
+/**
+ * Installing a plugin (decision 0016): a folder used where it is, or `owner/repo@ref` cloned with the person's own
+ * `git` and pinned to one commit. Nothing is kept before the person approves what they were shown; a failed or
+ * cancelled install throws its candidate away and leaves what was there. No `npm install`, no build, no script.
+ *
+ * No Electron here: the unit test runs it on Node against local Git repositories.
+ */
+
+const MAX_FILES = 5_000
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024
+const MAX_DIFF_CHARS = 200_000
+const PREVIEW_TTL_MS = 15 * 60_000
+const GIT_TIMEOUT_MS = 120_000
+
+const REPO = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/
+const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/
+
+export interface GithubSpec {
+    repo: string
+    ref: string | null
+}
+
+/** The part after `github.com/` of a link copied from the browser, the clone box or SSH — `null` when it is not GitHub. */
+function githubPathOf(raw: string): string | null {
+    const ssh = /^(?:ssh:\/\/)?git@github\.com[:/](.+)$/i.exec(raw)
+    if (ssh) return ssh[1]
+    const web = /^(?:(?:https?|git):\/\/)?(?:www\.)?github\.com\/(.+)$/i.exec(raw)
+    return web ? web[1] : null
+}
+
+/**
+ * `owner/repo`, `owner/repo@ref`, `github:owner/repo`, or any github.com link a person copies: the repository page,
+ * `…/tree/<branch>`, `…/commit/<sha>`, `…/releases/tag/<tag>`, `…/blob/<ref>/<file>`, the clone address (`.git`,
+ * `git@github.com:…`), with `?tab=…` or `#readme` on the end. Any other page of the repository means the repository.
+ */
+export function parseGithubSpec(value: unknown): GithubSpec | null {
+    if (typeof value !== 'string') return null
+    let raw = value.trim().replace(/^github:/i, '')
+    const linked = githubPathOf(raw)
+    if (linked !== null) {
+        const parts = linked.replace(/[?#].*$/, '').split('/').filter(Boolean)
+        if (parts.length < 2) return null
+        const [owner, name, page, ...rest] = parts
+        const ref =
+            (page === 'tree' || page === 'commit') && rest.length ? rest.join('/')
+            : page === 'blob' && rest.length ? rest[0]
+            : page === 'releases' && rest[0] === 'tag' && rest[1] ? rest[1]
+            : null
+        raw = `${owner}/${name.replace(/\.git$/i, '')}${ref ? `@${ref}` : ''}`
+    }
+    const at = raw.indexOf('@')
+    const repo = (at < 0 ? raw : raw.slice(0, at)).replace(/\.git$/i, '')
+    const ref = at < 0 ? null : raw.slice(at + 1)
+    const match = REPO.exec(repo)
+    if (!match || match[2] === '.' || match[2] === '..') return null
+    if (ref !== null && (!REF.test(ref) || ref.includes('..') || ref.endsWith('/') || ref.endsWith('.lock'))) return null
+    return { repo, ref }
+}
+
+export type GitRunner = (args: string[], cwd: string) => Promise<string>
+
+/** The person's own `git`, with the places a Finder launch's PATH lacks; never asks for a password. */
+export const runGit: GitRunner = (args, cwd) =>
+    new Promise((resolve, reject) => {
+        const env = {
+            ...process.env,
+            PATH: [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':'),
+            GIT_TERMINAL_PROMPT: '0'
+        }
+        // a hook of the person's own config does not run on a plugin's checkout
+        execFile('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env, timeout: GIT_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+            if (error) reject(new Error((stderr || error.message).trim().split('\n').slice(-3).join(' ').slice(0, 400)))
+            else resolve(stdout)
+        })
+    })
+
+export interface InstallPaths {
+    /** where approved GitHub plugins live: `<root>/<id>/<commit>` */
+    pluginsRoot: string
+    /** where candidates wait for approval */
+    stagingRoot: string
+}
+
+export interface InstallOptions extends InstallPaths {
+    git?: GitRunner
+    /** the clone address for a repo; a test points it at a local repository */
+    cloneUrl?: (repo: string) => string
+    now?: () => number
+}
+
+interface Candidate {
+    preview: PluginInstallPreview
+    /** the folder whose files become the plugin: the person's folder, or a clone in staging */
+    dir: string
+    staging: string | null
+    expires: number
+}
+
+export async function readManifestIn(dir: string): Promise<{ manifest: PluginManifest } | { error: string }> {
+    let raw: string
+    try {
+        raw = await readFile(path.join(dir, PLUGIN_MANIFEST_FILE), 'utf8')
+    } catch {
+        return { error: `No ${PLUGIN_MANIFEST_FILE} in this folder` }
+    }
+    return parsePluginManifest(raw)
+}
+
+/** Folders listed by name only: `.git` is never kept, and a bundler's `node_modules` would pass the caps by itself. */
+const NOT_LISTED = new Set(['.git', 'node_modules'])
+
+/** The files a plugin holds, without `.git` and `node_modules`. Refused past the caps: a plugin is not a home folder. */
+export async function listPluginFiles(dir: string): Promise<{ files: PluginInstallFile[]; totalBytes: number; unlisted: string[] } | { error: string }> {
+    const files: PluginInstallFile[] = []
+    const unlisted: string[] = []
+    let totalBytes = 0
+    const walk = async (relative: string): Promise<string | null> => {
+        const entries = await readdir(path.join(dir, relative), { withFileTypes: true })
+        entries.sort((a, b) => a.name.localeCompare(b.name))
+        for (const entry of entries) {
+            const child = relative ? `${relative}/${entry.name}` : entry.name
+            if (NOT_LISTED.has(entry.name) && entry.isDirectory()) {
+                if (entry.name !== '.git') unlisted.push(`${child}/`)
+                continue
+            }
+            if (entry.isDirectory()) {
+                const problem = await walk(child)
+                if (problem) return problem
+            } else if (entry.isFile() || entry.isSymbolicLink()) {
+                const info = await lstat(path.join(dir, child))
+                files.push({ path: child, size: info.size })
+                totalBytes += info.size
+                if (files.length > MAX_FILES) return `More than ${MAX_FILES} files`
+                if (totalBytes > MAX_TOTAL_BYTES) return `Larger than ${MAX_TOTAL_BYTES / 1024 / 1024} MB`
+            }
+        }
+        return null
+    }
+    try {
+        const problem = await walk('')
+        return problem ? { error: problem } : { files, totalBytes, unlisted }
+    } catch (error) {
+        return { error: `Could not read the folder (${(error as Error).message.slice(0, 120)})` }
+    }
+}
+
+/** What the person reads before approving. */
+export function installWarnings(manifest: PluginManifest, source: PluginSource): string[] {
+    const warnings: string[] = []
+    if (manifest.server) {
+        warnings.push(`Runs ${manifest.server} as a program with your account's rights — it can read your files, start programs and use the network.`)
+    }
+    if (manifest.network.length > 0) warnings.push(`Says its data goes to: ${manifest.network.join(', ')}. Its panel may connect there.`)
+    else if (manifest.server) warnings.push("Lists no network use. Its server is not limited by that list — only its author's word.")
+    if (source.kind === 'folder') warnings.push(`Used where it is (${source.path}). Changes to that folder take effect when the plugin restarts; removing the plugin keeps the folder.`)
+    else warnings.push(`Pinned to commit ${source.commit.slice(0, 12)} of github.com/${source.repo}. It does not update by itself.`)
+    return warnings
+}
+
+export class PluginInstaller {
+    private readonly candidates = new Map<string, Candidate>()
+    private readonly git: GitRunner
+    private readonly cloneUrl: (repo: string) => string
+    private readonly now: () => number
+
+    constructor(private readonly options: InstallOptions) {
+        this.git = options.git ?? runGit
+        this.cloneUrl = options.cloneUrl ?? ((repo) => `https://github.com/${repo}.git`)
+        this.now = options.now ?? Date.now
+    }
+
+    async previewFolder(folder: unknown, installed: readonly PluginRecord[]): Promise<PluginPreviewResult> {
+        if (typeof folder !== 'string' || !path.isAbsolute(folder)) return refused('Choose a folder')
+        let real: string
+        try {
+            real = await realpath(folder)
+            if (!(await stat(real)).isDirectory()) return refused('Not a folder')
+        } catch {
+            return refused('Folder not found')
+        }
+        const read = await readManifestIn(real)
+        if ('error' in read) return refused(read.error)
+        if (installed.some((record) => record.id === read.manifest.id)) return refused(`A plugin with the id "${read.manifest.id}" is already installed`)
+        const listed = await listPluginFiles(real)
+        if ('error' in listed) return refused(listed.error)
+        const source: PluginSource = { kind: 'folder', path: real }
+        const { unlisted, ...counted } = listed
+        return this.keep({ kind: 'install', manifest: read.manifest, source, ...counted, previousCommit: null, diff: null, diffTruncated: false }, real, null, unlisted)
+    }
+
+    /** A new plugin from GitHub (`update` null), or a newer commit of one installed from there. */
+    async previewGithub(specText: unknown, installed: readonly PluginRecord[], update: PluginRecord | null = null): Promise<PluginPreviewResult> {
+        this.sweep()
+        const spec = update && update.source.kind === 'github' ? { repo: update.source.repo, ref: null } : parseGithubSpec(specText)
+        if (!spec) return refused(PLUGIN_GITHUB_SPEC_HINT)
+        await mkdir(this.options.stagingRoot, { recursive: true })
+        const staging = path.join(this.options.stagingRoot, randomBytes(8).toString('hex'))
+        const discard = async (message: string): Promise<PluginPreviewResult> => {
+            await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+            return refused(message)
+        }
+        try {
+            await this.git(['clone', '--quiet', '--no-checkout', '--', this.cloneUrl(spec.repo), staging], this.options.stagingRoot)
+        } catch (error) {
+            return discard(`Could not clone ${spec.repo}: ${(error as Error).message}`)
+        }
+        let commit: string
+        try {
+            commit = await this.resolve(staging, spec.ref)
+            await this.git(['checkout', '--quiet', '--detach', commit], staging)
+        } catch (error) {
+            return discard(spec.ref ? `No commit or branch "${spec.ref}" in ${spec.repo}` : `Could not read ${spec.repo}: ${(error as Error).message}`)
+        }
+        const read = await readManifestIn(staging)
+        if ('error' in read) return discard(read.error)
+        const { manifest } = read
+        let previousCommit: string | null = null
+        let diff: string | null = null
+        let diffTruncated = false
+        if (update) {
+            if (update.source.kind !== 'github') return discard('Only a plugin installed from GitHub updates')
+            if (manifest.id !== update.id) return discard(`The new commit's id is "${manifest.id}", not "${update.id}"`)
+            previousCommit = update.source.commit
+            if (previousCommit === commit) {
+                await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+                return { status: 'up_to_date', commit }
+            }
+            try {
+                await this.git(['cat-file', '-e', `${previousCommit}^{commit}`], staging)
+                const full = await this.git(['diff', '--no-color', '--no-ext-diff', previousCommit, commit], staging)
+                diffTruncated = full.length > MAX_DIFF_CHARS
+                diff = diffTruncated ? full.slice(0, MAX_DIFF_CHARS) : full
+            } catch {
+                diff = null
+            }
+        } else if (installed.some((record) => record.id === manifest.id)) {
+            return discard(`A plugin with the id "${manifest.id}" is already installed`)
+        }
+        const listed = await listPluginFiles(staging)
+        if ('error' in listed) return discard(listed.error)
+        const source: PluginSource = { kind: 'github', repo: spec.repo, commit }
+        const { unlisted, ...counted } = listed
+        const result = this.keep({ kind: update ? 'update' : 'install', manifest, source, ...counted, previousCommit, diff, diffTruncated }, staging, staging, unlisted)
+        if (update && previousCommit && diff === null) {
+            result.preview.warnings.unshift(`The commit you have (${previousCommit.slice(0, 12)}) is no longer in the repository, so there is no diff — read the files.`)
+        }
+        return result
+    }
+
+    /**
+     * Approve: the record to keep. A GitHub candidate is copied, without `.git`, to `<pluginsRoot>/<id>/<commit>`.
+     * The caller saves the record and then calls `removeRevisions` for the old copy.
+     */
+    async approve(token: unknown): Promise<{ record: PluginRecord; manifest: PluginManifest; kind: 'install' | 'update' } | { error: string }> {
+        this.sweep()
+        const candidate = typeof token === 'string' ? this.candidates.get(token) : undefined
+        if (!candidate) return { error: 'This install expired — start it again' }
+        this.candidates.delete(token as string)
+        const { preview } = candidate
+        let dir = candidate.dir
+        if (preview.source.kind === 'github') {
+            dir = path.join(this.options.pluginsRoot, preview.manifest.id, preview.source.commit)
+            try {
+                await rm(dir, { recursive: true, force: true })
+                await mkdir(path.dirname(dir), { recursive: true })
+                await cp(candidate.dir, dir, { recursive: true, verbatimSymlinks: true, filter: (from) => path.basename(from) !== '.git' })
+            } catch (error) {
+                await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+                await this.drop(candidate)
+                return { error: `Could not copy the plugin (${(error as Error).message.slice(0, 120)})` }
+            }
+        }
+        await this.drop(candidate)
+        return {
+            record: { id: preview.manifest.id, source: preview.source, dir, enabled: true, installedAt: this.now() },
+            manifest: preview.manifest,
+            kind: preview.kind
+        }
+    }
+
+    /** What a token would install, without spending it — so the caller can refuse before anything is copied. */
+    peek(token: unknown): PluginInstallPreview | null {
+        return typeof token === 'string' ? (this.candidates.get(token)?.preview ?? null) : null
+    }
+
+    async cancel(token: unknown): Promise<void> {
+        const candidate = typeof token === 'string' ? this.candidates.get(token) : undefined
+        if (!candidate) return
+        this.candidates.delete(token as string)
+        await this.drop(candidate)
+    }
+
+    /** Old copies of a GitHub plugin, everything but `keep` (null: all of them, on remove). Never a person's folder. */
+    async removeRevisions(id: string, keep: string | null): Promise<void> {
+        const root = path.join(this.options.pluginsRoot, id)
+        const names = await readdir(root).catch(() => [] as string[])
+        for (const name of names) {
+            const dir = path.join(root, name)
+            if (dir !== keep) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+        }
+        if (keep === null) await rm(root, { recursive: true, force: true }).catch(() => undefined)
+    }
+
+    /** Candidates left by a crash: staging is never kept across a start. */
+    async clearStaging(): Promise<void> {
+        await rm(this.options.stagingRoot, { recursive: true, force: true }).catch(() => undefined)
+    }
+
+    private async resolve(staging: string, ref: string | null): Promise<string> {
+        const tries = ref === null ? ['HEAD'] : [`origin/${ref}`, ref]
+        for (const candidate of tries) {
+            try {
+                const sha = (await this.git(['rev-parse', '--verify', '--quiet', `${candidate}^{commit}`], staging)).trim()
+                if (/^[0-9a-f]{40,64}$/.test(sha)) return sha
+            } catch {
+                // the next form
+            }
+        }
+        throw new Error('not found')
+    }
+
+    private keep(
+        fields: Omit<PluginInstallPreview, 'token' | 'warnings'>,
+        dir: string,
+        staging: string | null,
+        unlisted: string[]
+    ): { status: 'ok'; preview: PluginInstallPreview } {
+        const token = randomBytes(16).toString('hex')
+        const warnings = installWarnings(fields.manifest, fields.source)
+        if (unlisted.length > 0) warnings.push(`Ships ${unlisted.slice(0, 3).join(', ')}${unlisted.length > 3 ? ` and ${unlisted.length - 3} more` : ''} — not listed below.`)
+        const preview: PluginInstallPreview = { ...fields, token, warnings }
+        this.candidates.set(token, { preview, dir, staging, expires: this.now() + PREVIEW_TTL_MS })
+        return { status: 'ok', preview }
+    }
+
+    private sweep(): void {
+        const now = this.now()
+        for (const [token, candidate] of this.candidates) {
+            if (candidate.expires > now) continue
+            this.candidates.delete(token)
+            void this.drop(candidate)
+        }
+    }
+
+    private async drop(candidate: Candidate): Promise<void> {
+        if (candidate.staging) await rm(candidate.staging, { recursive: true, force: true }).catch(() => undefined)
+    }
+}
+
+const refused = (message: string): PluginPreviewResult => ({ status: 'refused', message })

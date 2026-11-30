@@ -1,0 +1,11 @@
+{
+  "id": "hello-todos",
+  "name": "Hello Todos",
+  "version": "0.1.0",
+  "description": "A test plugin: three todos in the @ menu and a panel that lists them.",
+  "requires": { "climanager": ">=1.0.0" },
+  "server": "server.js",
+  "panel": { "title": "Todos", "entry": "panel/index.html" },
+  "mentions": { "title": "Todos" },
+  "network": []
+}

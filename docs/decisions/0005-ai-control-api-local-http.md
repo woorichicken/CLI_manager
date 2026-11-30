@@ -3,7 +3,7 @@ description: When changing how an external AI drives sessions (Control API), or 
 authority: Rationale for the AI Control API's transport, access rule, and busy/idle detection
 status: active
 owner: maintainer
-last-reviewed: 2026-09-22
+last-reviewed: 2026-11-29
 ---
 
 # 0005. An AI drives sessions through an opt-in local HTTP API
@@ -57,7 +57,8 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
   picks a port inside its filter range (the default 47821 is outside 3000–9000).
 - The token sits in `config.json` (userData) and in `~/.climanager/control-api.json` (mode 600,
   removed on quit). Any process running as the user can read both — the same trust boundary as the
-  user's shell history. Regenerate invalidates every client.
+  user's shell history. Regenerate invalidates every client. A plugin's server (0016) is such a process: the
+  app does not hand it the token, but it runs as the user and could read the discovery file. The API keeps one way in.
 - Busy/idle and question detection read English UI strings of external CLIs. A vendor UI change
   can make `wait_for_idle` return early or miss a dialog; `integrations/CLAUDE.md` records the
   strings and the date they were checked.

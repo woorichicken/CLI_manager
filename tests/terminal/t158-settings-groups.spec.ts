@@ -17,7 +17,7 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 const GROUPS: [string, string[]][] = [
     ['App', ['general', 'keyboard', 'sidebar']],
     ['Sessions', ['terminal', 'chat', 'templates', 'agents']],
-    ['Connections', ['phone', 'git', 'github', 'port-monitoring', 'loop']],
+    ['Connections', ['phone', 'git', 'github', 'port-monitoring', 'loop', 'plugins']],
     ['Editor', ['editor']],
 ]
 

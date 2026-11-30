@@ -14,6 +14,8 @@
  * that file is here.
  */
 
+import type { PluginMentionGroup } from './plugins'
+
 import type { ChatDictation } from './dictation'
 
 /** Evidence of skill activity, not a claim that the skill's workflow completed. */
@@ -597,6 +599,11 @@ export interface ChatTransport {
      * know the app's sessions (the phone for now): the menu then lists files only.
      */
     listSessionMentions?(sessionId: string, query: string): Promise<SessionMention[]>
+    /**
+     * Plugins' `@` groups (decision 0016), in install order. Absent on the phone for now (backlog): the menu then has no
+     * plugin rows. Each plugin answers within PLUGIN_MENTION_TIMEOUT_MS or is left out for that keystroke.
+     */
+    listPluginMentions?(sessionId: string, query: string): Promise<PluginMentionGroup[]>
     /**
      * Shows a file the chat names (absolute, or relative to the session's folder), at a line when given.
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.

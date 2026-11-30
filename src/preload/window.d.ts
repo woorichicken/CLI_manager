@@ -5,6 +5,7 @@ import type { PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { PluginActionResult, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
@@ -326,6 +327,24 @@ declare global {
             deleteDictationLog: () => Promise<void>
             onDictationEvent: (callback: (event: DictationEvent) => void) => () => void
             answerPrompt: (sessionId: string, answer: PromptAnswer) => Promise<PromptAnswerResult>
+            // Plugins (decision 0016)
+            pluginsOverview: () => Promise<PluginsOverview>
+            setPluginsEnabled: (enabled: boolean) => Promise<void>
+            setPluginEnabled: (id: string, enabled: boolean) => Promise<PluginActionResult>
+            restartPlugin: (id: string) => Promise<PluginActionResult>
+            removePlugin: (id: string) => Promise<PluginActionResult>
+            choosePluginFolder: () => Promise<string | null>
+            previewPluginFolder: (folder: string) => Promise<PluginPreviewResult>
+            previewPluginGithub: (spec: string) => Promise<PluginPreviewResult>
+            checkPluginUpdate: (id: string) => Promise<PluginPreviewResult>
+            approvePluginInstall: (token: string) => Promise<PluginActionResult>
+            cancelPluginInstall: (token: string) => Promise<void>
+            pluginMentions: (query: string, sessionId: string) => Promise<PluginMentionGroup[]>
+            openPluginPanel: (id: string) => Promise<PluginPanelOpenResult>
+            parsePluginGithub: (spec: string) => Promise<{ repo: string; ref: string | null } | null>
+            callPlugin: (id: string, method: string, params: unknown) => Promise<PluginCallResult>
+            onPluginsChanged: (callback: () => void) => () => void
+            onPluginFrameCloseKey: (callback: () => void) => () => void
         }
     }
 }

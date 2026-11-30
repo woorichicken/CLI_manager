@@ -10,6 +10,8 @@ dist/
 *.js.map
 # hand-written files Vite copies as they are (the phone's service worker): not build output
 !src/renderer/public/**/*.js
+# test plugins ship plain JavaScript, as a real plugin does (decision 0016)
+!tests/fixtures/plugins/**/*.js
 
 # Terminal pipeline tests (Playwright + mock CLI)
 test-results/

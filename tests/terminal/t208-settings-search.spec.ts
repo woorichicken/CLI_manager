@@ -128,7 +128,7 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await search.press('Escape')
     await expect(search).toHaveValue('')
     await expect(modal.locator('[data-settings-group]')).toHaveCount(4)
-    expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'phone', 'git', 'github', 'port-monitoring', 'loop', 'editor'])
+    expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'phone', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor'])
     await expect(modal).toBeVisible()
 
     // the index stays true: every title is drawn in its tab

@@ -1365,6 +1365,7 @@ export const HEADER_BUTTONS = [
     { id: 'sourceControl', label: 'Source Control' },
     { id: 'reviewDiff', label: 'Review Diff' },
     { id: 'loop', label: 'Loop Dashboard' },
+    { id: 'plugins', label: 'Plugin panels' },
     { id: 'systemMonitor', label: 'System Monitor' }
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']
@@ -1374,6 +1375,22 @@ export function headerButtonShown(settings: Pick<UserSettings, 'hiddenHeaderButt
     // the one button that starts hidden: an indicator, not a control (fb-1129 ba3e72b1)
     if (id === 'aiBadge') return settings.showAiBadge === true
     return !(Array.isArray(settings.hiddenHeaderButtons) && settings.hiddenHeaderButtons.includes(id))
+}
+
+/**
+ * A plugin's own header button (review 11-30: the header's buttons are the person's to pick, and a plugin's page is one
+ * of them). Each plugin with a page gets one, kept with the built-ins' switches as `plugin:<id>` — shown unless turned off.
+ */
+export const pluginHeaderButtonKey = (pluginId: string): string => `plugin:${pluginId}`
+
+export function pluginHeaderButtonShown(settings: Pick<UserSettings, 'hiddenHeaderButtons'>, pluginId: string): boolean {
+    return !(Array.isArray(settings.hiddenHeaderButtons) && settings.hiddenHeaderButtons.includes(pluginHeaderButtonKey(pluginId)))
+}
+
+export function withPluginHeaderButton<T extends Pick<UserSettings, 'hiddenHeaderButtons'>>(settings: T, pluginId: string, shown: boolean): T {
+    const key = pluginHeaderButtonKey(pluginId)
+    const hidden = (Array.isArray(settings.hiddenHeaderButtons) ? settings.hiddenHeaderButtons : []).filter((item) => item !== key)
+    return { ...settings, hiddenHeaderButtons: shown ? hidden : [...hidden, key] }
 }
 
 /** The settings with `id` shown or hidden. */

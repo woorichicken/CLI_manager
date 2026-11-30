@@ -78,6 +78,27 @@ import { BUILTIN_AGENT_TEMPLATES } from '../shared/gettingStarted'
 import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
+import { setupPlugins } from './plugins/pluginsSetup'
+import { PLUGIN_SCHEME } from '../shared/plugins'
+
+/**
+ * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
+ * main sees the key in `before-input-event` and asks the renderer to close the plugin's tab (or split pane); the Window
+ * menu's Close, which macOS also hands the key to, must then not close the window nor ask twice.
+ */
+const PLUGIN_FRAME_CLOSE_DEDUPE_MS = 1000
+/** when the key last asked — the menu's Close for that same key press stays quiet */
+let pluginFrameCloseKeyAt = 0
+function pluginFrameFocused(contents: Electron.WebContents): boolean {
+    const frame = contents.focusedFrame
+    return Boolean(frame && frame !== contents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`))
+}
+function sendPluginFrameClose(contents: Electron.WebContents, from: 'key' | 'menu'): void {
+    if (from === 'menu' && Date.now() - pluginFrameCloseKeyAt < PLUGIN_FRAME_CLOSE_DEDUPE_MS) return
+    if (from === 'key') pluginFrameCloseKeyAt = Date.now()
+    console.log(`[plugin-frame-close] ${from}: closing the plugin's tab or pane instead of the window`)
+    contents.send('plugin-frame-close-key')
+}
 
 // Set app name for development mode
 app.setName('CLI Manager')
@@ -1310,6 +1331,12 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             // 렌더러로 IPC 전송 (터미널 폰트 크기 조정)
             mainWindow?.webContents.send('terminal-zoom', input.key)
         }
+        // the key by its place (KeyW): with a Korean input source the letter is 'ㅈ'. Option is not checked — a real ⌘W
+        // from System Events arrived with alt set (11-30 hand check), and ⌥⌘W has no other use in a plugin frame
+        if (isModifier && input.type === 'keyDown' && (input.code === 'KeyW' || input.key.toLowerCase() === 'w') && !input.shift && mainWindow && pluginFrameFocused(mainWindow.webContents)) {
+            event.preventDefault()
+            sendPluginFrameClose(mainWindow.webContents, 'key')
+        }
     })
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -1551,6 +1578,14 @@ app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
     setupDocPreview()
+    // plugins (decision 0016): nothing runs unless Settings › Plugins is on
+    setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
+        for (const ws of store.get('workspaces') as Workspace[]) {
+            const session = ws.sessions.find((entry) => entry.id === id)
+            if (session) return { name: session.name, cwd: session.cwd || ws.path }
+        }
+        return null
+    })
 
     // Headless test mode: keep the app out of the macOS dock
     if (isTestHeadless && process.platform === 'darwin') {
@@ -1603,7 +1638,41 @@ app.whenReady().then(async () => {
             label: 'Window',
             submenu: [
                 { role: 'minimize' },
-                { role: 'close' },
+                // Close (⌘W) as our own item, not `role: 'close'`: with the keys inside a plugin's frame the renderer never
+                // sees ⌘W (the frame is another process) and macOS hands it to this menu — `before-input-event`'s
+                // preventDefault does not stop that (team-lead hand check 11-30: the window closed 4 ms later). So the menu
+                // asks the renderer to close the plugin's tab instead; anywhere else it closes the window as before.
+                {
+                    id: 'window-close',
+                    label: 'Close Window',
+                    accelerator: 'CmdOrCtrl+W',
+                    click: (_item, focusedWindow) => {
+                        const kind = focusedWindow instanceof BrowserWindow ? 'browser' : focusedWindow ? 'other' : 'none'
+                        const frameUrl = focusedWindow instanceof BrowserWindow && !focusedWindow.isDestroyed() ? (focusedWindow.webContents.focusedFrame?.url ?? '-') : '-'
+                        console.log(`[window-close] menu click · window ${kind} · focused frame ${frameUrl.slice(0, 40)}`)
+                        if (!focusedWindow) {
+                            // no focused window by Electron's count (seen with the keys in a frame): the main window's
+                            // plugin frame still asks for its tab; anything else is what role 'close' did — macOS closes
+                            // the key window
+                            if (mainWindow && !mainWindow.isDestroyed() && pluginFrameFocused(mainWindow.webContents)) {
+                                sendPluginFrameClose(mainWindow.webContents, 'menu')
+                                return
+                            }
+                            if (process.platform === 'darwin') Menu.sendActionToFirstResponder('performClose:')
+                            return
+                        }
+                        if (!(focusedWindow instanceof BrowserWindow) || focusedWindow.isDestroyed()) {
+                            focusedWindow.close()
+                            return
+                        }
+                        if (pluginFrameFocused(focusedWindow.webContents)) {
+                            // the key already asked (before-input-event); the menu bar's Close with the mouse asks here
+                            sendPluginFrameClose(focusedWindow.webContents, 'menu')
+                            return
+                        }
+                        focusedWindow.close()
+                    }
+                },
                 { role: 'togglefullscreen' }
             ]
         }

@@ -20,6 +20,7 @@ export type SettingsCategory =
     | 'git'
     | 'github'
     | 'loop'
+    | 'plugins'
     | 'developer'
 
 export interface SettingsEntry {
@@ -44,7 +45,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     { category: 'sidebar', title: 'Show Session Tabs', keywords: 'tabs tab row' },
     { category: 'sidebar', title: 'Open Sessions as Preview Tabs', keywords: 'preview italic tab' },
     { category: 'sidebar', title: 'Show Session Tree', keywords: 'tree layout parent child' },
-    { category: 'sidebar', title: 'Header buttons', keywords: 'header toolbar icons related checklist checklists loop monitor search diff source control git terminal chat hide' },
+    { category: 'sidebar', title: 'Header buttons', keywords: 'header toolbar icons related checklist checklists loop monitor search diff source control git terminal chat hide plugin plugins' },
     { category: 'sidebar', title: 'Show Session Status', keywords: 'status dot working waiting' },
     { category: 'editor', title: 'Default Editor', keywords: 'editor vscode cursor code open ide' },
     { category: 'terminal', title: 'Terminal Configuration', keywords: 'font shell scrollback cursor' },
@@ -66,6 +67,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
+    { category: 'plugins', title: 'Plugins', keywords: 'plugin plugins extension extensions addon add-on panel github install' },
     { category: 'git', title: 'Git Worktree Settings', keywords: 'worktree branch' },
     { category: 'git', title: 'Worktree Deletion Options', keywords: 'delete remove worktree' },
     { category: 'github', title: 'GitHub Configuration', keywords: 'github gh pull request pr auth' },

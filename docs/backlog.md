@@ -82,6 +82,38 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
+### Loop 등 따로 창 → 메인 탭 줄의 탭으로
+- Discovered: 2026-11-30 talk-paseo-plugins-1124 사람 피드백 「Loop 등 별도 화면은 완전 없애고, 탭으로 들어오게 할 예정 · 위에 루프 등을 전부 설정으로(활성화 & 비활성화)」.
+- Evidence: Loop 는 아직 따로 창(`?mode=loop`, 헤더 버튼 → `openLoopWindow`). 헤더 버튼 켜고 끄기는 이미 있다(Settings › Sidebar › Header buttons — `HEADER_BUTTONS` 의 `loop`·`plugins`, d5efaf86). 플러그인은 이번에 탭으로 들어왔다(`hooks/usePluginTabs.ts` · `SessionTabs/PageTab.tsx` · `Plugins/PluginTabPage.tsx` — 세션 탭 저장값과 따로, 저장 안 함, 세션 영역을 덮고 터미널은 크기 그대로, ⌘W 는 탭만).
+- Why deferred: 사람이 직접 할 계획이라고 했다. Loop 창의 Chat·Autocron·피드백 위젯·창 크기 기억이 함께 옮겨가야 한다.
+- Trigger: Loop 를 탭으로 옮기는 작업을 시작할 때.
+- Fix direction: 플러그인 탭과 같은 자리 — `PageTab` 을 쓰고 `usePluginTabs` 를 「앱 페이지 탭」으로 넓힌다(플러그인·Loop 를 한 목록으로). 저장할지(재시작 뒤 복원)는 그때 정한다.
+- Owner: 사람
+
+### 플러그인 확장 자리 더 — 지금은 서버 · 칸(탭·분할) · Chat `@` 셋뿐
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-4 사람 코멘트 「chat 말고도 플러그인으로 사용할수 있는게, 어떤게 있고」.
+- Evidence: 계약(`docs/architecture/plugins.md`)의 부분은 `server`·`panel`·`mentions` 셋. Paseo 에 있고 여기 없는 자리(배치 노트 §2): 세션 수명주기 훅(열림·턴 끝·질문 대기), 테마, 사이드바 칸, 명령 팔레트·`/` 명령, 상태·사용량 칸, 에이전트 열 때 env·MCP 얹기.
+- Why deferred: 1차는 남의 코드가 닿는 곳을 셋으로 좁혔다(결정 0016) — 자리마다 신뢰 표면이 늘어난다.
+- Trigger: 실제 플러그인이 그 자리를 원하는 요청(예: 턴 끝에 알림을 보내는 플러그인).
+- Fix direction: 훅은 읽기 전용 알림(서버 메서드 `events.*`)부터 — 앱 동작을 막거나 바꾸지 않는다. 테마는 코드 없는 데이터 파일로. 자리마다 0016 「Consequences」를 함께 고친다.
+- Owner: 없음
+
+### 플러그인 자동 업데이트 — 지금은 사람이 Check for update 로만 옮긴다
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-3 사람 코멘트 「자동 업데이트는 백로그로 해줘 일단 좋아」.
+- Evidence: GitHub 플러그인은 커밋 하나에 고정되고(`userData/plugins/<id>/<commit>`), 판을 옮기는 길은 Settings › Plugins 줄의 Check for update → diff → Update 하나뿐이다(`PluginInstaller.previewGithub(update)`, T219). 주기적으로 새 커밋을 확인하는 코드는 없다.
+- Why deferred: 1차는 남의 코드가 사람 모르게 바뀌지 않는 것을 우선했다(결정 0016) — 자동으로 옮기면 diff 를 본 사람이 없는 코드가 돈다.
+- Trigger: 설치한 GitHub 플러그인이 여럿이 되어 손으로 확인하기 번거롭다는 요청, 또는 플러그인 쪽 보안 수정이 늦게 반영된 사례.
+- Fix direction: 먼저 「새 판 있음」 표시만(하루 한 번 `git ls-remote`, 받지 않음 — 줄에 점·Check for update 강조). 자동 적용은 그다음, 플러그인마다 켜는 스위치 + `network`·`server` 가 바뀐 판은 자동 적용하지 않고 묻기. 0016 「Consequences」를 함께 고친다.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
+- Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016).
+- Evidence: `ChatTransport.listPluginMentions` 는 선택 메서드고 Mac 만 구현한다(`utils/electronChatTransport.ts`). `phone/phoneChatTransport.ts` 에 없어 폰 `@` 메뉴에 플러그인 묶음이 말없이 없다. 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.
+- Why deferred: 폰이 플러그인 서버를 부르게 하는 것은 0009(폰은 정해진 경로만) 를 넓히는 일이라 그 결정과 함께 정한다.
+- Trigger: 폰에서 플러그인 `@` 묶음·패널을 쓰고 싶다는 사람 요청.
+- Fix direction: `@` 묶음 먼저 — 폰 서버 `GET /api/phone/chat/<id>/plugin-mentions?q=`(drive·watch 둘 다 읽기만, main `PluginManager.mentions` 그대로). 패널은 0011 의 `/doc/` 처럼 토큰 경로 + 다리를 폰 서버에 — 0009 갱신이 먼저.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
 - Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · 메모 고치기(읽기만, `PhoneMemoPanel.tsx`) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).

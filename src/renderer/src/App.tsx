@@ -11,7 +11,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, type HeaderButtonId } from '../../shared/types'
+import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
@@ -57,6 +57,12 @@ import { closeSessionTab, stepSessionTab } from '../../shared/sessionTabs'
 import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
 import { SplitDividers } from './components/SplitDividers'
 import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
+import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
+import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
+import { PluginTabPage } from './components/Plugins/PluginTabPage'
+import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
+import { usePluginTabs } from './hooks/usePluginTabs'
+import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
@@ -164,6 +170,10 @@ function App() {
     // a document pane (`doc:`) is not a session
     const viewedSessionId = viewedPaneId && !isDocPaneId(viewedPaneId) ? viewedPaneId : null
     const docPanes = useDocPanes({ splitLayout, setSplitLayout, activeSplitIndex, setActiveSplitIndex, activeSession, setActiveSession })
+    // plugins (decision 0016): their panels open beside the session as one more pane
+    const { overview: pluginsOverview } = usePlugins()
+    // …or as a tab of their own, in front of the sessions (review 11-30)
+    const pluginTabs = usePluginTabs(pluginsOverview)
     // Width of the terminal area, so a split pane wide enough can carry the single-view header (report 08343040).
     const [splitAreaWidth, setSplitAreaWidth] = useState(0)
     const splitAreaObserver = useRef<ResizeObserver | null>(null)
@@ -309,6 +319,19 @@ function App() {
         return owners
     }, [workspaces])
     const sessionIdsKey = useMemo(() => [...sessionOwnerById.keys()].join(','), [sessionOwnerById])
+    // A session coming on screen by any path (a new session, a link, a split) sends a plugin page to the back. Session ids
+    // only: moving a split pane's plugin into a tab leaves the sessions as they were, so the new tab stays in front.
+    const onScreenSessionKey = (splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []).join(',')
+    useEffect(() => {
+        pluginTabs.hide()
+    }, [onScreenSessionKey, pluginTabs.hide])
+    // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
+    // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
+    const pluginFrameCloseRef = useRef<() => void>(() => {})
+    useEffect(() => window.api.onPluginFrameCloseKey(() => {
+        console.log('[plugin-frame-close] received')
+        pluginFrameCloseRef.current()
+    }), [])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,
@@ -628,6 +651,8 @@ function App() {
     }
 
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
+        // a session shown (sidebar, tab, link, ⌘[ ]) comes in front of a plugin page
+        pluginTabs.hide()
         // If in split view, replace the active pane's session
         if (splitLayout && splitLayout.sessionIds.length > 0) {
             const sessionIds = [...splitLayout.sessionIds]
@@ -935,6 +960,15 @@ function App() {
     }
 
     // Handle removing a session (or a document pane) from split view
+    pluginFrameCloseRef.current = (): void => {
+        if (pluginTabs.activeId) {
+            pluginTabs.close(pluginTabs.activeId)
+            return
+        }
+        const paneId = splitLayout?.sessionIds[activeSplitIndex]
+        if (paneId && isDocPaneId(paneId) && docPanes.panes.get(paneId)?.plugin) handleRemoveFromSplit(paneId)
+    }
+
     const handleRemoveFromSplit = (sessionId: string) => {
         if (!splitLayout) return
         const result = splitAfterRemove(splitLayout.sessionIds, activeSplitIndex, sessionId, docPanes.returnTo())
@@ -1497,8 +1531,15 @@ function App() {
         onAddSession: (workspaceId, template) => {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
         },
-        onCloseSession: handleCloseSession,
-        onClearSession: handleClearSession,
+        // ⌘W on a plugin page closes its tab — never the session hidden underneath
+        onCloseSession: (workspaceId, sessionId) => {
+            if (pluginTabs.activeId) pluginTabs.close(pluginTabs.activeId)
+            else void handleCloseSession(workspaceId, sessionId)
+        },
+        // ⌘K on a plugin page would clear the hidden session's scrollback — it does nothing there
+        onClearSession: (sessionId: string) => {
+            if (!pluginTabs.activeId) handleClearSession(sessionId)
+        },
         onRenameSession: (sessionId: string) => {
             // Dispatch custom event to Sidebar
             window.dispatchEvent(new CustomEvent('rename-session-request', { detail: { sessionId } }))
@@ -1952,6 +1993,24 @@ function App() {
                             viewedSessionId={viewedSessionId}
                             onShowSession={id => showSessions([id])}
                         />
+                        {/* Each plugin's own button (review 11-30): its page as a tab — kept or hidden in Settings like the rest */}
+                        <PluginHeaderButtons
+                            overview={pluginsOverview}
+                            shown={(pluginId) => pluginHeaderButtonShown(settings, pluginId)}
+                            activeId={pluginTabs.activeId}
+                            onOpen={pluginTabs.open}
+                            compact={Boolean(splitLayout)}
+                        />
+                        {/* Plugin panels (decision 0016) are not a session's either: in split view this is how another opens */}
+                        {showHeaderButton('plugins') && (
+                            <PluginsHeaderButton
+                                overview={pluginsOverview}
+                                compact={Boolean(splitLayout)}
+                                blockedReason={docPanes.blockedReason}
+                                onOpenTab={pluginTabs.open}
+                                onOpenPanel={(pluginId, title) => docPanes.placeBeside({ path: '', plugin: { id: pluginId, title } })}
+                            />
+                        )}
                         {/* Single view buttons - hidden in split view (each pane has its own) */}
                         {!splitLayout && (
                             <>
@@ -2045,10 +2104,10 @@ function App() {
                 </div>
                 {/* Tab row: the sessions the person opened, apart from the sidebar. Below the header (review
                     2026-11-17): the header keeps its line with the sidebar header, the tabs sit over the terminals. */}
-                {sessionTabsEnabled && sessionTabEntries.length > 0 && (
+                {sessionTabsEnabled && (sessionTabEntries.length > 0 || pluginTabs.tabs.length > 0) && (
                     <SessionTabBar
                         tabs={sessionTabEntries}
-                        activeId={viewedSessionId}
+                        activeId={pluginTabs.activeId ? null : viewedSessionId}
                         visibleIds={splitLayout ? sessionPaneIds(splitLayout.sessionIds) : []}
                         onSelect={handleSelectTab}
                         onClose={handleCloseTab}
@@ -2057,12 +2116,19 @@ function App() {
                         compact={Boolean(splitLayout)}
                         // a renamed tab is one the person means to keep
                         onRename={(id, name) => { sessionTabs.keepTab(id); return renameSessionById(id, name) }}
+                        pages={pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, title: tab.title }))}
+                        activePageId={pluginTabs.activeId}
+                        onSelectPage={(pluginId) => {
+                            const tab = pluginTabs.tabs.find((entry) => entry.pluginId === pluginId)
+                            if (tab) pluginTabs.open(tab.pluginId, tab.title)
+                        }}
+                        onClosePage={pluginTabs.close}
                     />
                 )}
                 {/* With no tab yet the row's height stays reserved. Hidden terminals take their pty size from this
                     box when they start; if the first tab then pushed the terminals down two rows, each hidden session
                     would be resized (SIGWINCH, full Claude redraw) the first time it is shown — T41. */}
-                {sessionTabsEnabled && sessionTabEntries.length === 0 && (
+                {sessionTabsEnabled && sessionTabEntries.length === 0 && pluginTabs.tabs.length === 0 && (
                     <div className={`${splitLayout ? 'h-6' : 'h-9'} shrink-0`} data-session-tab-spacer aria-hidden />
                 )}
                 <div className="flex-1 pt-4 px-4 pb-0 flex flex-col overflow-hidden min-h-0">
@@ -2110,6 +2176,21 @@ function App() {
                             </div>
                         )}
 
+                        {/* Plugin pages as tabs (decision 0016) — over the terminals, which keep their size underneath */}
+                        {pluginTabs.tabs.map((tab) => (
+                            <PluginTabPage
+                                key={tab.pluginId}
+                                pluginId={tab.pluginId}
+                                title={tab.title}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                onOpenBeside={docPanes.blockedReason ? null : () => {
+                                    if (docPanes.placeBeside({ path: '', plugin: { id: tab.pluginId, title: tab.title } })) pluginTabs.close(tab.pluginId)
+                                }}
+                                besideBlockedReason={docPanes.blockedReason}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                            />
+                        ))}
+
                         {/* Split View Headers Only - z-20 to be above terminals */}
                         {splitLayout && splitLayout.sessionIds.length > 0 && (
                             <div data-split-grid className={`absolute inset-0 z-20 grid gap-px pointer-events-none ${
@@ -2120,6 +2201,25 @@ function App() {
                             }`}>
                                 {splitLayout.sessionIds.map((sessionId, index) => {
                                     const docPane = isDocPaneId(sessionId) ? docPanes.panes.get(sessionId) : undefined
+                                    if (docPane?.plugin) {
+                                        return (
+                                            <PluginSplitPane
+                                                key={sessionId}
+                                                paneId={sessionId}
+                                                pluginId={docPane.plugin.id}
+                                                title={docPane.plugin.title}
+                                                isActive={index === activeSplitIndex}
+                                                wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
+                                                className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
+                                                onActivate={() => setActiveSplitIndex(index)}
+                                                onClose={() => handleRemoveFromSplit(sessionId)}
+                                                onOpenAsTab={() => {
+                                                    handleRemoveFromSplit(sessionId)
+                                                    pluginTabs.open(docPane.plugin!.id, docPane.plugin!.title)
+                                                }}
+                                            />
+                                        )
+                                    }
                                     if (docPane) {
                                         return (
                                             <DocSplitPane

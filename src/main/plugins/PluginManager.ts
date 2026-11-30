@@ -1,0 +1,438 @@
+import { mkdir, realpath } from 'fs/promises'
+import path from 'path'
+import type {
+    PluginActionResult,
+    PluginCallResult,
+    PluginManifest,
+    PluginMentionGroup,
+    PluginMentionItem,
+    PluginPanelOpenResult,
+    PluginPreviewResult,
+    PluginRecord,
+    PluginState,
+    PluginStatus,
+    PluginsOverview
+} from '../../shared/plugins'
+import {
+    PLUGIN_CALL_TIMEOUT_MS,
+    PLUGIN_MENTION_TEXT_MAX,
+    PLUGIN_MENTION_TIMEOUT_MS,
+    PLUGIN_MENTIONS_MAX,
+    PLUGIN_RESTART_WINDOW_MS,
+    PLUGIN_RESTARTS_PER_WINDOW
+} from '../../shared/plugins'
+import { PluginInstaller, readManifestIn } from './pluginInstall'
+import { versionSatisfies } from './pluginManifest'
+import { PluginPanelTokens, pluginPanelUrl } from './pluginPanel'
+import { PluginServer, RestartBudget, type Spawner } from './PluginServer'
+
+/**
+ * Plugins in the main process (decision 0016): the installed list, each plugin's server process and its restart
+ * budget, the `@` menu groups, the panel's calls. With the global switch off nothing here runs — no process, no timer.
+ *
+ * No Electron here (the store and the broadcast are passed in), so the unit test drives it on Node.
+ */
+
+export const PLUGINS_STORE_KEY = 'plugins'
+const RESTART_DELAY_MS = 500
+const METHOD = /^[A-Za-z][A-Za-z0-9._-]{0,79}$/
+
+interface StoredPlugins {
+    enabled: boolean
+    list: PluginRecord[]
+}
+
+export interface PluginStore {
+    get(key: string): unknown
+    set(key: string, value: unknown): void
+}
+
+export interface PluginManagerOptions {
+    store: PluginStore
+    installer: PluginInstaller
+    appVersion: string
+    /** `<dataRoot>/<id>`: a plugin's own folder for what it keeps (CLIMANAGER_PLUGIN_DATA) */
+    dataRoot: string
+    onChange: () => void
+    spawner?: Spawner
+    now?: () => number
+}
+
+interface Live {
+    server: PluginServer | null
+    budget: RestartBudget
+    manifest: PluginManifest | null
+    problem: { state: PluginState; reason: string } | null
+    restartTimer: ReturnType<typeof setTimeout> | null
+}
+
+const oneLine = (value: unknown, max: number): string | null => {
+    if (typeof value !== 'string') return null
+    const line = value.replace(/\s+/g, ' ').trim()
+    return line ? line.slice(0, max) : null
+}
+
+/** A plugin's `mentions.search` answer, read defensively: an array of rows (or `{ items }`), each with a label. */
+export function readMentionItems(answer: unknown): PluginMentionItem[] {
+    const rows = Array.isArray(answer) ? answer : answer && typeof answer === 'object' && Array.isArray((answer as { items?: unknown }).items) ? (answer as { items: unknown[] }).items : []
+    const items: PluginMentionItem[] = []
+    for (const row of rows) {
+        if (!row || typeof row !== 'object') continue
+        const r = row as Record<string, unknown>
+        const label = oneLine(r.label, 120)
+        if (!label) continue
+        items.push({
+            id: oneLine(r.id, 120) ?? `${items.length}`,
+            label,
+            detail: oneLine(r.detail, 120),
+            text: oneLine(r.text, PLUGIN_MENTION_TEXT_MAX) ?? label
+        })
+        if (items.length >= PLUGIN_MENTIONS_MAX) break
+    }
+    return items
+}
+
+const readStored = (raw: unknown): StoredPlugins => {
+    const obj = raw && typeof raw === 'object' ? (raw as Partial<StoredPlugins>) : {}
+    const list = Array.isArray(obj.list)
+        ? obj.list.filter(
+              (record): record is PluginRecord =>
+                  !!record && typeof record === 'object' && typeof record.id === 'string' && typeof record.dir === 'string' && !!record.source && typeof record.source === 'object'
+          )
+        : []
+    return { enabled: obj.enabled === true, list }
+}
+
+export class PluginManager {
+    private stored: StoredPlugins
+    private readonly live = new Map<string, Live>()
+    private readonly panels = new PluginPanelTokens()
+
+    constructor(private readonly options: PluginManagerOptions) {
+        this.stored = readStored(options.store.get(PLUGINS_STORE_KEY))
+    }
+
+    get panelTokens(): PluginPanelTokens {
+        return this.panels
+    }
+
+    /** At start: staging left by a crash goes; the enabled plugins start when the global switch is on. */
+    async start(): Promise<void> {
+        await this.options.installer.clearStaging()
+        if (this.stored.enabled) for (const record of this.stored.list) if (record.enabled) await this.startPlugin(record)
+        this.options.onChange()
+    }
+
+    /** Every server stops; `now` on quit (SIGKILL at once — nothing outlives the app). */
+    stopAll(now = false): void {
+        for (const id of [...this.live.keys()]) this.stopPlugin(id, now)
+    }
+
+    async overview(): Promise<PluginsOverview> {
+        const plugins: PluginStatus[] = []
+        for (const record of this.stored.list) plugins.push(await this.statusOf(record))
+        return { enabled: this.stored.enabled, plugins }
+    }
+
+    async setGlobal(enabled: boolean): Promise<void> {
+        if (this.stored.enabled === enabled) return
+        this.stored = { ...this.stored, enabled }
+        this.save()
+        if (enabled) {
+            for (const record of this.stored.list) if (record.enabled) await this.startPlugin(record)
+        } else {
+            this.stopAll()
+            this.live.clear()
+        }
+        this.options.onChange()
+    }
+
+    async setEnabled(id: string, enabled: boolean): Promise<PluginActionResult> {
+        const record = this.record(id)
+        if (!record) return { status: 'refused', message: 'No such plugin' }
+        this.update(id, { enabled })
+        if (enabled) {
+            // a running server is stopped first: a fresh Live would leave the old process out of reach of stopAll
+            this.stopPlugin(id)
+            this.live.delete(id)
+            if (this.stored.enabled) await this.startPlugin(this.record(id)!)
+        } else {
+            this.stopPlugin(id)
+            this.live.delete(id)
+        }
+        this.options.onChange()
+        return { status: 'ok' }
+    }
+
+    /** Stops and starts it again: a folder plugin picks up its edits. */
+    async restart(id: string): Promise<PluginActionResult> {
+        const record = this.record(id)
+        if (!record) return { status: 'refused', message: 'No such plugin' }
+        this.stopPlugin(id)
+        this.live.delete(id)
+        if (this.stored.enabled && record.enabled) await this.startPlugin(record)
+        this.options.onChange()
+        return { status: 'ok' }
+    }
+
+    previewFolder(folder: unknown): Promise<PluginPreviewResult> {
+        return this.options.installer.previewFolder(folder, this.stored.list)
+    }
+
+    previewGithub(spec: unknown): Promise<PluginPreviewResult> {
+        return this.options.installer.previewGithub(spec, this.stored.list)
+    }
+
+    async checkUpdate(id: string): Promise<PluginPreviewResult> {
+        const record = this.record(id)
+        if (!record) return { status: 'refused', message: 'No such plugin' }
+        if (record.source.kind !== 'github') return { status: 'refused', message: 'A folder plugin is used where it is — restart it to pick up changes' }
+        return this.options.installer.previewGithub(null, this.stored.list, record)
+    }
+
+    async approve(token: unknown): Promise<PluginActionResult> {
+        // refuse before the installer copies anything: a refusal after the copy would leave it on disk
+        const pending = this.options.installer.peek(token)
+        if (pending) {
+            const refusal =
+                pending.kind === 'update'
+                    ? this.record(pending.manifest.id)
+                        ? null
+                        : 'The plugin was removed meanwhile'
+                    : this.record(pending.manifest.id)
+                      ? `A plugin with the id "${pending.manifest.id}" is already installed`
+                      : null
+            if (refusal) {
+                await this.options.installer.cancel(token)
+                return { status: 'refused', message: refusal }
+            }
+        }
+        const approved = await this.options.installer.approve(token)
+        if ('error' in approved) return { status: 'refused', message: approved.error }
+        const { record, kind } = approved
+        if (kind === 'update') {
+            const old = this.record(record.id)
+            if (!old) return { status: 'refused', message: 'The plugin was removed meanwhile' }
+            this.stopPlugin(record.id)
+            this.live.delete(record.id)
+            this.panels.forget(record.id)
+            // the place in the list and the switch stay; only the commit and its copy change
+            this.update(record.id, { source: record.source, dir: record.dir })
+            await this.options.installer.removeRevisions(record.id, record.dir)
+            const kept = this.record(record.id)!
+            if (this.stored.enabled && kept.enabled) await this.startPlugin(kept)
+        } else {
+            if (this.record(record.id)) return { status: 'refused', message: `A plugin with the id "${record.id}" is already installed` }
+            this.stored = { ...this.stored, list: [...this.stored.list, record] }
+            this.save()
+            if (this.stored.enabled) await this.startPlugin(record)
+        }
+        this.options.onChange()
+        return { status: 'ok' }
+    }
+
+    cancel(token: unknown): Promise<void> {
+        return this.options.installer.cancel(token)
+    }
+
+    /** Removes it from the list. A GitHub copy is deleted; a person's folder never is. */
+    async remove(id: string): Promise<PluginActionResult> {
+        const record = this.record(id)
+        if (!record) return { status: 'refused', message: 'No such plugin' }
+        this.stopPlugin(id)
+        this.live.delete(id)
+        this.panels.forget(id)
+        this.stored = { ...this.stored, list: this.stored.list.filter((entry) => entry.id !== id) }
+        this.save()
+        if (record.source.kind === 'github') await this.options.installer.removeRevisions(id, null)
+        this.options.onChange()
+        return { status: 'ok' }
+    }
+
+    /**
+     * The `@` menu groups, in install order, after the app's own. Each plugin gets `PLUGIN_MENTION_TIMEOUT_MS`; one that is
+     * slow, throws or answers in another shape is skipped for this keystroke.
+     */
+    async mentions(query: string, session: { id: string; name: string; cwd: string } | null): Promise<PluginMentionGroup[]> {
+        if (!this.stored.enabled) return []
+        const asks = this.stored.list.map(async (record): Promise<PluginMentionGroup | null> => {
+            const live = this.live.get(record.id)
+            const title = live?.manifest?.mentions?.title
+            if (!title || !live?.server?.running) return null
+            try {
+                const answer = await live.server.call('mentions.search', { query: query.slice(0, 200), session }, PLUGIN_MENTION_TIMEOUT_MS)
+                const items = readMentionItems(answer)
+                return items.length > 0 ? { pluginId: record.id, title, items } : null
+            } catch {
+                return null
+            }
+        })
+        return (await Promise.all(asks)).filter((group): group is PluginMentionGroup => group !== null)
+    }
+
+    /** A panel's `window.climanager.call`: only to the plugin the frame belongs to (the caller says which, from the frame). */
+    async call(id: string, method: unknown, params: unknown): Promise<PluginCallResult> {
+        if (typeof method !== 'string' || !METHOD.test(method)) return { ok: false, error: 'method must be a plain name' }
+        const live = this.stored.enabled ? this.live.get(id) : undefined
+        if (!live?.server?.running) return { ok: false, error: "the plugin's server is not running" }
+        try {
+            return { ok: true, result: await live.server.call(method, params, PLUGIN_CALL_TIMEOUT_MS) }
+        } catch (error) {
+            return { ok: false, error: (error as Error).message }
+        }
+    }
+
+    async openPanel(id: string): Promise<PluginPanelOpenResult> {
+        const record = this.record(id)
+        if (!this.stored.enabled || !record?.enabled) return { status: 'refused', message: 'The plugin is off' }
+        const live = this.live.get(id)
+        if (live?.problem) return { status: 'refused', message: live.problem.reason }
+        const manifest = live?.manifest ?? null
+        if (!manifest?.panel) return { status: 'refused', message: 'This plugin has no panel' }
+        let root: string
+        try {
+            root = await realpath(record.dir)
+        } catch {
+            return { status: 'refused', message: "The plugin's folder is gone" }
+        }
+        const token = this.panels.mint({ pluginId: id, root, entry: manifest.panel.entry, network: manifest.network })
+        return { status: 'ok', url: pluginPanelUrl(token), title: manifest.panel.title }
+    }
+
+    // ---- inside ---------------------------------------------------------------------------
+
+    private record(id: string): PluginRecord | undefined {
+        return this.stored.list.find((entry) => entry.id === id)
+    }
+
+    private update(id: string, fields: Partial<PluginRecord>): void {
+        this.stored = { ...this.stored, list: this.stored.list.map((entry) => (entry.id === id ? { ...entry, ...fields } : entry)) }
+        this.save()
+    }
+
+    private save(): void {
+        this.options.store.set(PLUGINS_STORE_KEY, this.stored)
+    }
+
+    private liveFor(id: string): Live {
+        let live = this.live.get(id)
+        if (!live) {
+            live = {
+                server: null,
+                budget: new RestartBudget(PLUGIN_RESTARTS_PER_WINDOW, PLUGIN_RESTART_WINDOW_MS, this.options.now),
+                manifest: null,
+                problem: null,
+                restartTimer: null
+            }
+            this.live.set(id, live)
+        }
+        return live
+    }
+
+    private async startPlugin(record: PluginRecord): Promise<void> {
+        const live = this.liveFor(record.id)
+        if (live.server?.running) return
+        live.problem = null
+        const read = await readManifestIn(record.dir)
+        if ('error' in read) {
+            live.manifest = null
+            live.problem = { state: 'broken', reason: read.error }
+            return
+        }
+        const { manifest } = read
+        live.manifest = manifest
+        if (manifest.id !== record.id) {
+            live.problem = { state: 'broken', reason: `The folder's id is now "${manifest.id}", not "${record.id}" — remove it and install again` }
+            return
+        }
+        if (manifest.requiresApp && !versionSatisfies(this.options.appVersion, manifest.requiresApp)) {
+            live.problem = { state: 'incompatible', reason: `Needs CLI Manager ${manifest.requiresApp}; this is ${this.options.appVersion}` }
+            return
+        }
+        if (!manifest.server) return
+        let entry: string
+        let root: string
+        try {
+            root = await realpath(record.dir)
+            entry = await realpath(path.join(root, manifest.server))
+            if (!entry.startsWith(`${root}/`)) throw new Error('outside')
+        } catch {
+            live.problem = { state: 'broken', reason: `${manifest.server} is not in the plugin's folder` }
+            return
+        }
+        const data = path.join(this.options.dataRoot, record.id)
+        await mkdir(data, { recursive: true }).catch(() => undefined)
+        // while this awaited, the switch may have gone off, the plugin removed or replaced, or another start won
+        if (!this.stored.enabled || !this.record(record.id)?.enabled || this.live.get(record.id) !== live || live.server?.running) return
+        const env: NodeJS.ProcessEnv = {
+            ...process.env,
+            CLIMANAGER_PLUGIN_ID: record.id,
+            CLIMANAGER_PLUGIN_DIR: root,
+            CLIMANAGER_PLUGIN_DATA: data,
+            CLIMANAGER_APP_VERSION: this.options.appVersion
+        }
+        const server = new PluginServer(entry, root, env, (why) => this.onServerExit(record.id, server, why), this.options.spawner)
+        live.server = server
+        server.start()
+    }
+
+    private onServerExit(id: string, server: PluginServer, why: string): void {
+        const live = this.live.get(id)
+        if (!live || live.server !== server) return
+        if (live.budget.allowRestart()) {
+            live.restartTimer = setTimeout(() => {
+                live.restartTimer = null
+                if (live.server === server && this.stored.enabled && this.record(id)?.enabled) server.start()
+                this.options.onChange()
+            }, RESTART_DELAY_MS)
+            this.options.onChange()
+            return
+        }
+        // the budget is spent: off, with the reason and the log kept for Settings; its open panels stop loading
+        this.panels.forget(id)
+        live.problem = { state: 'crashed', reason: `Turned off: its server stopped ${PLUGIN_RESTARTS_PER_WINDOW + 1} times within a minute (last: ${why})` }
+        this.update(id, { enabled: false })
+        this.options.onChange()
+    }
+
+    private stopPlugin(id: string, now = false): void {
+        const live = this.live.get(id)
+        if (!live) return
+        if (live.restartTimer) clearTimeout(live.restartTimer)
+        live.restartTimer = null
+        live.server?.stop(now)
+        this.panels.forget(id)
+    }
+
+    private async statusOf(record: PluginRecord): Promise<PluginStatus> {
+        const live = this.live.get(record.id)
+        let manifest = live?.manifest ?? null
+        let reason: string | null = live?.problem?.reason ?? null
+        if (!manifest) {
+            const read = await readManifestIn(record.dir)
+            if ('manifest' in read) manifest = read.manifest
+            else reason = reason ?? read.error
+        }
+        let state: PluginState
+        if (live?.problem?.state === 'crashed') state = 'crashed'
+        else if (!this.stored.enabled || !record.enabled) state = 'off'
+        else if (live?.problem) state = live.problem.state
+        else if (!manifest) state = 'broken'
+        else if (!manifest.server) state = 'ready'
+        else state = 'running'
+        return {
+            id: record.id,
+            name: manifest?.name ?? record.id,
+            version: manifest?.version ?? '',
+            description: manifest?.description ?? '',
+            source: record.source,
+            enabled: record.enabled,
+            state,
+            reason: state === 'off' ? null : reason,
+            log: live?.server?.log ?? [],
+            panel: manifest?.panel ? { title: manifest.panel.title } : null,
+            mentions: manifest?.mentions ?? null,
+            network: manifest?.network ?? []
+        }
+    }
+}

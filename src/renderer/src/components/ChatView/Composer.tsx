@@ -1,5 +1,5 @@
 import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, FileText, Loader2, Plus, Square, SquareTerminal, X } from 'lucide-react'
+import { AlertTriangle, ArrowUp, FileText, Loader2, Plus, Puzzle, Square, SquareTerminal, X } from 'lucide-react'
 import type { ChatCommand, ChatPreferences, ChatSendOptions, ChatSendResult, ChatTransport, SessionMention } from '../../../../shared/conversation'
 import { InputBusyNote } from './InputBusyNote'
 import { ComposerSuggestion } from './ComposerSuggestion'
@@ -10,6 +10,8 @@ import { appendDraft, onDraftReplaced, readDraft, saveDraft } from './draftStore
 import { DictationButton } from './DictationButton'
 import { useDictation } from './useDictation'
 import { mentionNameFor, sessionMentionText } from '../../utils/sessionMentions'
+import { isPluginChoice, menuGroupOf, pluginChoices, type MenuChoice } from './pluginChoices'
+import type { PluginMentionGroup } from '../../../../shared/plugins'
 
 export { appendDraft } from './draftStore'
 
@@ -71,11 +73,11 @@ const SOURCE_LABEL: Record<ChatCommand['source'], string> = {
 }
 
 /** A `@` menu row for a session, not a command (a ChatCommand has no `workspace`). */
-function isSessionMention(choice: ChatCommand | string | SessionMention): choice is SessionMention {
+function isSessionMention(choice: MenuChoice): choice is SessionMention {
     return typeof choice !== 'string' && 'workspace' in choice
 }
-function isCommandChoice(choice: ChatCommand | string | SessionMention): choice is ChatCommand {
-    return typeof choice !== 'string' && !isSessionMention(choice)
+function isCommandChoice(choice: MenuChoice): choice is ChatCommand {
+    return typeof choice !== 'string' && !isSessionMention(choice) && !isPluginChoice(choice)
 }
 
 export interface ComposerHandle {
@@ -159,6 +161,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const [files, setFiles] = useState<string[]>([])
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
+    const [pluginMentions, setPluginMentions] = useState<{ query: string; groups: PluginMentionGroup[] }>({ query: '', groups: [] })
     const [menuIndex, setMenuIndex] = useState(0)
     const [menuDismissed, setMenuDismissed] = useState(false)
     const [dragging, setDragging] = useState(false)
@@ -362,10 +365,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
     }, [fileQuery, sessionId, transport])
 
+    // plugins' groups (decision 0016): asked after a short pause, each plugin cut off by main if it is slow
+    useEffect(() => {
+        if (fileQuery === null || !transport.listPluginMentions) return
+        let live = true
+        const timer = window.setTimeout(() => {
+            void transport
+                .listPluginMentions!(sessionId, fileQuery)
+                .then((groups) => live && setPluginMentions({ query: fileQuery, groups }))
+                .catch(() => live && setPluginMentions({ query: fileQuery, groups: [] }))
+        }, FILE_SEARCH_DELAY_MS)
+        return () => {
+            live = false
+            window.clearTimeout(timer)
+        }
+    }, [fileQuery, sessionId, transport])
+
     const usage = useMemo(readUsage, [trigger?.kind])
     const commandChoices = trigger?.kind === 'slash' && commands ? rankCommands(commands, trigger, usage) : []
     const shownSessions = trigger?.kind === 'file' && sessionMentions.query === trigger.query ? sessionMentions.rows : []
-    const choices: (ChatCommand | string | SessionMention)[] = trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...files] : []
+    const shownPlugins = trigger?.kind === 'file' && pluginMentions.query === trigger.query ? pluginChoices(pluginMentions.groups) : []
+    const choices: MenuChoice[] = trigger?.kind === 'slash' ? commandChoices : trigger?.kind === 'file' ? [...shownSessions, ...shownPlugins, ...files] : []
     // Only the command reads light blue, wherever it stands (85259f8e · 1fcd9008 · e833d0b9), and a session picked
     // with `@` (a9ed0f1c). A textarea has one colour, so its words go transparent and a copy underneath paints them.
     const pieces = useMemo(
@@ -383,11 +403,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (menuOpen) document.getElementById(`chat-menu-${sessionId}-${selected}`)?.scrollIntoView({ block: 'nearest' })
     }, [menuOpen, selected, sessionId])
 
-    const choose = (choice: ChatCommand | string | SessionMention): void => {
+    const choose = (choice: MenuChoice): void => {
         if (!trigger) return
         const caretAt = Math.min(caret, text.length)
         const inserted =
-            typeof choice === 'string' ? `${fileMention(choice)} ` : isSessionMention(choice) ? `${sessionMentionText(choice)} ` : `${choice.trigger ?? '/'}${choice.name} `
+            typeof choice === 'string'
+                ? `${fileMention(choice)} `
+                : isSessionMention(choice)
+                  ? `${sessionMentionText(choice)} `
+                  : isPluginChoice(choice)
+                    ? `${choice.item.text} `
+                    : `${choice.trigger ?? '/'}${choice.name} `
         if (isCommandChoice(choice)) bumpUsage(choice.name)
         const next = `${text.slice(0, trigger.start)}${inserted}${text.slice(caretAt)}`
         setDraft(next, trigger.start + inserted.length)
@@ -693,13 +719,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </p>
             )}
             {menuOpen && trigger && (
-                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : 'Sessions and files'} data-testid="chat-complete">
+                <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : 'Sessions, plugins and files'} data-testid="chat-complete">
                     {choices.map((choice, index) => {
                         const isSession = isSessionMention(choice)
                         const isCommand = isCommandChoice(choice)
-                        const groupTitle = index === 0 && isSession ? 'Sessions' : index === shownSessions.length && typeof choice === 'string' && shownSessions.length > 0 ? 'Files' : null
+                        const group = menuGroupOf(choice, isSession, isCommand)
+                        const previous = index > 0 ? choices[index - 1] : null
+                        const previousGroup = previous === null ? null : menuGroupOf(previous, isSessionMention(previous), isCommandChoice(previous))
+                        // a heading where the group changes; Files alone (no session, no plugin) has none, as before
+                        const groupTitle =
+                            group === null || group === previousGroup || (group === 'Files' && index === 0) ? null : isPluginChoice(choice) ? choice.group : group
+                        const plugin = isPluginChoice(choice) ? choice : null
                         return (
-                            <Fragment key={isSessionMention(choice) ? `session:${choice.id}` : isCommandChoice(choice) ? `${choice.trigger ?? '/'}${choice.name}` : choice}>
+                            <Fragment
+                                key={isSessionMention(choice) ? `session:${choice.id}` : plugin ? `plugin:${plugin.plugin}:${plugin.item.id}` : isCommandChoice(choice) ? `${choice.trigger ?? '/'}${choice.name}` : (choice as string)}
+                            >
                                 {groupTitle && (
                                     <div className="chat-complete-group" data-testid="chat-complete-group">
                                         {groupTitle}
@@ -712,8 +746,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                     aria-selected={index === selected}
                                     className={`chat-complete-row${index === selected ? ' is-selected' : ''}`}
                                     data-testid="chat-complete-row"
-                                    data-kind={isSession ? 'session' : isCommand ? 'command' : 'file'}
+                                    data-kind={isSession ? 'session' : plugin ? 'plugin' : isCommand ? 'command' : 'file'}
                                     {...(isSessionMention(choice) ? { 'data-session-mention': choice.id } : {})}
+                                    {...(plugin ? { 'data-plugin-mention': plugin.plugin } : {})}
                                     onMouseDown={(event) => event.preventDefault()}
                                     onMouseEnter={() => setMenuIndex(index)}
                                     onClick={() => choose(choice)}
@@ -729,6 +764,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                                 </span>
                                             )}
                                         </>
+                                    ) : plugin ? (
+                                        <>
+                                            <Puzzle size={12} aria-hidden="true" />
+                                            <span className="chat-complete-name">{plugin.item.label}</span>
+                                            {plugin.item.detail && <span className="chat-complete-description">{plugin.item.detail}</span>}
+                                        </>
                                     ) : isCommandChoice(choice) ? (
                                         <>
                                             <span className="chat-complete-name">
@@ -741,7 +782,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                     ) : (
                                         <>
                                             <FileText size={12} aria-hidden="true" />
-                                            <span className="chat-complete-name">{choice}</span>
+                                            <span className="chat-complete-name">{choice as string}</span>
                                         </>
                                     )}
                                 </button>
