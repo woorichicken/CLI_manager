@@ -11,6 +11,10 @@ last-reviewed: 2026-11-29
 Why it is built this way: [decision 0016](../decisions/0016-plugins-run-trusted-beside-the-app.md). Mac only for now; the phone does
 not show plugins (backlog 「폰 ↔ Mac 격차 — 플러그인」).
 
+For people writing a plugin: the public guide is [climanager.solhun.com/docs/plugins](https://climanager.solhun.com/docs/plugins), and the
+`climanager-plugin` skill (public: `npx skills add woorichicken/climanager-session@climanager-plugin -g`) scaffolds a folder and checks it
+with this file's manifest rules (its `manifest.test.mjs` compares its copy with `src/main/plugins/pluginManifest.ts` — change both together).
+
 A plugin is a folder with `climanager-plugin.json`. It can have three parts, each optional:
 
 | Part | What it does | Runs where |
@@ -74,8 +78,8 @@ shown in Settings).
 const todos = await window.climanager.call('todos.list', { project: 'inbox' })
 ```
 
-The bridge is put in front of the page — in the split pane and in the plugin's window alike (one window per plugin; main closes it when
-the plugin or the global switch goes off). It calls **this plugin's** server only — the window binds the frame to its plugin, the
+The bridge is put in front of the page — in the tab and in the split pane alike (the separate plugin window was removed 11-30,
+decision 0016). It calls **this plugin's** server only — the app binds the frame to its plugin, the
 message cannot name another. `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.
