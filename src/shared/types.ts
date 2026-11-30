@@ -1377,6 +1377,22 @@ export function headerButtonShown(settings: Pick<UserSettings, 'hiddenHeaderButt
     return !(Array.isArray(settings.hiddenHeaderButtons) && settings.hiddenHeaderButtons.includes(id))
 }
 
+/**
+ * A plugin's own header button (review 11-30: the header's buttons are the person's to pick, and a plugin's page is one
+ * of them). Each plugin with a page gets one, kept with the built-ins' switches as `plugin:<id>` — shown unless turned off.
+ */
+export const pluginHeaderButtonKey = (pluginId: string): string => `plugin:${pluginId}`
+
+export function pluginHeaderButtonShown(settings: Pick<UserSettings, 'hiddenHeaderButtons'>, pluginId: string): boolean {
+    return !(Array.isArray(settings.hiddenHeaderButtons) && settings.hiddenHeaderButtons.includes(pluginHeaderButtonKey(pluginId)))
+}
+
+export function withPluginHeaderButton<T extends Pick<UserSettings, 'hiddenHeaderButtons'>>(settings: T, pluginId: string, shown: boolean): T {
+    const key = pluginHeaderButtonKey(pluginId)
+    const hidden = (Array.isArray(settings.hiddenHeaderButtons) ? settings.hiddenHeaderButtons : []).filter((item) => item !== key)
+    return { ...settings, hiddenHeaderButtons: shown ? hidden : [...hidden, key] }
+}
+
 /** The settings with `id` shown or hidden. */
 export function withHeaderButton<T extends Pick<UserSettings, 'hiddenHeaderButtons' | 'showSourceControl' | 'showAiBadge'>>(settings: T, id: HeaderButtonId, shown: boolean): T {
     if (id === 'sourceControl') return { ...settings, showSourceControl: shown }

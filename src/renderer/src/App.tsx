@@ -11,7 +11,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, type HeaderButtonId } from '../../shared/types'
+import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
@@ -60,6 +60,7 @@ import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
 import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
+import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { usePluginTabs } from './hooks/usePluginTabs'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
@@ -1979,6 +1980,14 @@ function App() {
                             activeWorkspaceId={activeWorkspace?.id}
                             viewedSessionId={viewedSessionId}
                             onShowSession={id => showSessions([id])}
+                        />
+                        {/* Each plugin's own button (review 11-30): its page as a tab — kept or hidden in Settings like the rest */}
+                        <PluginHeaderButtons
+                            overview={pluginsOverview}
+                            shown={(pluginId) => pluginHeaderButtonShown(settings, pluginId)}
+                            activeId={pluginTabs.activeId}
+                            onOpen={pluginTabs.open}
+                            compact={Boolean(splitLayout)}
                         />
                         {/* Plugin panels (decision 0016) are not a session's either: in split view this is how another opens */}
                         {showHeaderButton('plugins') && (

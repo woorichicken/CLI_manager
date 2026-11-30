@@ -73,6 +73,8 @@ async function countingServer(): Promise<{ origin: string; hits: () => number; c
     return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits: () => hits, close: () => server.close() }
 }
 
+const readSettings = (dir: string): { hiddenHeaderButtons?: string[] } =>
+    JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).settings ?? {}
 const readStore = (userDataDir: string): { enabled: boolean; list: { id: string; enabled: boolean; dir: string; source: { kind: string; commit?: string } }[] } =>
     JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8')).plugins
 
@@ -435,6 +437,35 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(newForm).toHaveCount(0)
     await expect(pageTab).not.toHaveAttribute('data-active', 'true')
     await expect(tabPage).toBeHidden()
+    // review 11-30: the plugin's own header button (the header's buttons are the person's to pick) — a page-less
+    // plugin has none; pressing it opens the tab; Settings › Sidebar › Header buttons hides it like a built-in one
+    const ownButton = page.locator('[data-plugin-header-button="hello-todos"]')
+    await expect(ownButton).toBeVisible()
+    await expect(page.locator('[data-plugin-header-button="gh-todos"]')).toHaveCount(0)
+    await ownButton.click()
+    await expect(pageTab).toHaveAttribute('data-active', 'true')
+    await expect(ownButton).toHaveAttribute('data-active', 'true')
+    await shot(page, 't219-8-plugin-header-button')
+    await page.locator('button[title^="Settings"]').first().click()
+    await page.getByTestId('settings-category-sidebar').click()
+    const buttonsCard = page.getByTestId('settings-header-buttons')
+    const ownSwitch = buttonsCard.locator('[data-plugin-header-switch="hello-todos"]')
+    await ownSwitch.scrollIntoViewIfNeeded()
+    await expect(ownSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(buttonsCard.locator('[data-plugin-header-switch="gh-todos"]')).toHaveCount(0)
+    if (process.env.T219_SHOTS) await buttonsCard.screenshot({ path: path.join(process.env.T219_SHOTS, 't219-8b-header-buttons-setting.png') })
+    await ownSwitch.click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(ownButton).toHaveCount(0, { timeout: 15_000 })
+    await expect.poll(() => readSettings(userDataDir).hiddenHeaderButtons ?? []).toContain('plugin:hello-todos')
+    // the tab is still there, and the 🧩 menu still opens it
+    await expect(pageTab).toHaveCount(1)
+    await page.locator('button[title^="Settings"]').first().click()
+    await page.getByTestId('settings-category-sidebar').click()
+    await page.getByTestId('settings-header-buttons').locator('[data-plugin-header-switch="hello-todos"]').click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(ownButton).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => readSettings(userDataDir).hiddenHeaderButtons ?? []).not.toContain('plugin:hello-todos')
     // the plugin switched off: its tab closes
     await page.getByTestId('plugins-header-button').click()
     await page.locator('[data-plugin-tab-open="hello-todos"]').click()

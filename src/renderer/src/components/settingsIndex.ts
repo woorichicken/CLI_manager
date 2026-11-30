@@ -45,7 +45,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     { category: 'sidebar', title: 'Show Session Tabs', keywords: 'tabs tab row' },
     { category: 'sidebar', title: 'Open Sessions as Preview Tabs', keywords: 'preview italic tab' },
     { category: 'sidebar', title: 'Show Session Tree', keywords: 'tree layout parent child' },
-    { category: 'sidebar', title: 'Header buttons', keywords: 'header toolbar icons related checklist checklists loop monitor search diff source control git terminal chat hide' },
+    { category: 'sidebar', title: 'Header buttons', keywords: 'header toolbar icons related checklist checklists loop monitor search diff source control git terminal chat hide plugin plugins' },
     { category: 'sidebar', title: 'Show Session Status', keywords: 'status dot working waiting' },
     { category: 'editor', title: 'Default Editor', keywords: 'editor vscode cursor code open ide' },
     { category: 'terminal', title: 'Terminal Configuration', keywords: 'font shell scrollback cursor' },
