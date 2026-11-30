@@ -318,6 +318,19 @@ function App() {
         return owners
     }, [workspaces])
     const sessionIdsKey = useMemo(() => [...sessionOwnerById.keys()].join(','), [sessionOwnerById])
+    // A session coming on screen by any path (a new session, a link, a split) sends a plugin page to the back. Session ids
+    // only: moving a split pane's plugin into a tab leaves the sessions as they were, so the new tab stays in front.
+    const onScreenSessionKey = (splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []).join(',')
+    useEffect(() => {
+        pluginTabs.hide()
+    }, [onScreenSessionKey, pluginTabs.hide])
+    // ⌘W inside a plugin's frame reaches main only (another process); main sends it here instead of closing the window
+    const pluginTabsRef = useRef(pluginTabs)
+    pluginTabsRef.current = pluginTabs
+    useEffect(() => window.api.onPluginFrameCloseKey(() => {
+        const { activeId, close } = pluginTabsRef.current
+        if (activeId) close(activeId)
+    }), [])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,

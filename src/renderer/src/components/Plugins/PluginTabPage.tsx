@@ -21,9 +21,19 @@ interface PluginTabPageProps {
 export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlockedReason, onClose }: PluginTabPageProps) {
     const [reloadKey, setReloadKey] = useState(0)
     const root = useRef<HTMLDivElement>(null)
-    // the terminal under the page must not keep the keyboard
+    // the terminal under the page must not keep the keyboard — nor get it back (a dialog closing, a shortcut) while the
+    // page is in front: focus that lands in the session area outside the page comes back to the page
     useEffect(() => {
-        if (active) root.current?.focus()
+        if (!active) return
+        const page = root.current
+        page?.focus()
+        const onFocusIn = (event: FocusEvent): void => {
+            const target = event.target as Node | null
+            if (!page || !target || page.contains(target) || !page.parentElement?.contains(target)) return
+            page.focus()
+        }
+        document.addEventListener('focusin', onFocusIn)
+        return () => document.removeEventListener('focusin', onFocusIn)
     }, [active])
 
     return (

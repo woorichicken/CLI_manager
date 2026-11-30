@@ -344,6 +344,7 @@ declare global {
             parsePluginGithub: (spec: string) => Promise<{ repo: string; ref: string | null } | null>
             callPlugin: (id: string, method: string, params: unknown) => Promise<PluginCallResult>
             onPluginsChanged: (callback: () => void) => () => void
+            onPluginFrameCloseKey: (callback: () => void) => () => void
         }
     }
 }

@@ -79,6 +79,7 @@ import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import { PLUGIN_SCHEME } from '../shared/plugins'
 
 // Set app name for development mode
 app.setName('CLI Manager')
@@ -1310,6 +1311,15 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             event.preventDefault()
             // 렌더러로 IPC 전송 (터미널 폰트 크기 조정)
             mainWindow?.webContents.send('terminal-zoom', input.key)
+        }
+        // ⌘W with the keys inside a plugin's frame (a tab page or a split pane): the renderer never sees the key — the
+        // frame is another process — and the Window menu's Close would close the app's window. The renderer closes the tab.
+        if (isModifier && input.type === 'keyDown' && input.key.toLowerCase() === 'w' && !input.shift && !input.alt) {
+            const frame = mainWindow?.webContents.focusedFrame
+            if (frame && frame !== mainWindow?.webContents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`)) {
+                event.preventDefault()
+                mainWindow?.webContents.send('plugin-frame-close-key')
+            }
         }
     })
 

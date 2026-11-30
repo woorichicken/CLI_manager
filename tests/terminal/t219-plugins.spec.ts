@@ -389,12 +389,52 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(page.locator('[data-page-tab]')).toHaveCount(1)
     await expect(pageTab).toHaveAttribute('data-active', 'true')
     await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
-    // ⌘W on the page closes its tab, never the session underneath
+    // the keyboard stays off the hidden session: the app putting focus back in its terminal or Chat box (a dialog
+    // closing, ⌘⇧I) while the page is in front lands on the page instead
+    const focusLanded = await page.evaluate((id) => {
+        const box = document.querySelector<HTMLElement>(`[data-session-id="${id}"] textarea`)
+        box?.focus()
+        const active = document.activeElement
+        return { tried: Boolean(box), inSession: Boolean(active?.closest(`[data-session-id="${id}"]`)), onPage: Boolean(active?.closest('[data-plugin-tab-page]')) }
+    }, SESSION)
+    expect(focusLanded).toEqual({ tried: true, inSession: false, onPage: true })
+    // ⌘W on the page closes its tab, never the session underneath (the key in the app's own page)
     await tabPage.getByTestId('plugin-tab-title').click()
     await page.keyboard.press('Meta+w')
     await expect(pageTab).toHaveCount(0)
     await expect(page.locator(`[data-session-tab="${SESSION}"]`)).toHaveAttribute('data-active', 'true')
     expect(app.windows().length).toBe(windowsBefore)
+    // …and from the native input path with the plugin's frame focused: the tab closes, the window stays. (Headless,
+    // sendInputEvent reaches the app's page even then, so this does not prove main's catch for a key typed inside the
+    // frame — a build without that catch passes too. That catch needs a hand check in the real app.)
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-tab-open="hello-todos"]').click()
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await tabFrame.locator('[data-todo="t1"]').click()
+    await frameIn().evaluate(() => { document.body.tabIndex = -1; document.body.focus() })
+    expect(await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        return win.webContents.focusedFrame?.url ?? ''
+    })).toMatch(/^climanager-plugin:/)
+    await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: ['meta'] })
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'W', modifiers: ['meta'] })
+    })
+    await expect(pageTab).toHaveCount(0)
+    expect(app.windows().length).toBe(windowsBefore)
+    // a new session coming on screen (not a sidebar click) sends the page to the back too
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-tab-open="hello-todos"]').click()
+    await expect(pageTab).toHaveAttribute('data-active', 'true')
+    await page.getByTestId('all-sessions-new-session').click()
+    const newForm = page.locator('[data-new-session-dialog="all-sessions"] [data-related-new-form]')
+    await expect(newForm).toBeVisible()
+    await page.keyboard.type('T219 new')
+    await page.keyboard.press('Enter')
+    await expect(newForm).toHaveCount(0)
+    await expect(pageTab).not.toHaveAttribute('data-active', 'true')
+    await expect(tabPage).toBeHidden()
     // the plugin switched off: its tab closes
     await page.getByTestId('plugins-header-button').click()
     await page.locator('[data-plugin-tab-open="hello-todos"]').click()

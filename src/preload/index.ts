@@ -496,6 +496,12 @@ const api = {
         const listener = () => callback()
         ipcRenderer.on('plugins-changed', listener)
         return () => ipcRenderer.removeListener('plugins-changed', listener)
+    },
+    /** ⌘W pressed inside a plugin's frame — main kept it from closing the window */
+    onPluginFrameCloseKey: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on('plugin-frame-close-key', listener)
+        return () => ipcRenderer.removeListener('plugin-frame-close-key', listener)
     }
 }
 
