@@ -16,7 +16,7 @@ A plugin is a folder with `climanager-plugin.json`. It can have three parts, eac
 | Part | What it does | Runs where |
 |---|---|---|
 | `server` | answers method calls (the `@` menu, the panel) | a process beside the app, the app's executable as Node 22 — your account's rights |
-| `panel` | a page beside a session in split view, or in a window of its own (header 🧩 menu — the row, or its window button; the split pane's window button). The window goes full screen like any other | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
+| `panel` | a page as a tab in the main tab row (header 🧩 menu's row; the split pane's tab button) or beside a session in split view (the row's side button). The tab covers the session area — the terminals keep their size underneath; it is not saved across a restart, and closes when the plugin goes off | a sandboxed frame on `climanager-plugin://` — opaque origin, no `window.api` |
 | `mentions` | a group in the Chat `@` menu; picking a row puts its `text` in the message box | answered by the server's `mentions.search` |
 
 The plugin decides which parts it has: leave out `mentions` and it has no `@` group, leave out `panel` and there is no
@@ -93,5 +93,5 @@ folded under one line that counts them) and the file list. Check for update comp
 the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
 
 Code: `src/main/plugins/` (manifest · server · install · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
-`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T212 (unit), T213 (app). Example plugin:
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app). Example plugin:
 `tests/fixtures/plugins/hello-todos`.

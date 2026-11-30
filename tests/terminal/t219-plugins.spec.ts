@@ -8,7 +8,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 
 /**
- * T213 — plugins in the app (decision 0016), end to end:
+ * T219 — plugins in the app (decision 0016), end to end:
  *
  *  - off by default: Settings › Plugins shows the switch off, no plugin process, no header button, no `@` group
  *  - install from a folder: the folder picker (main's dialog, replaced) → the approval dialog with its warnings → kept;
@@ -18,12 +18,13 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *    and its origin is opaque
  *  - GitHub: `owner/repo` from a local repository (test mode only) → pinned commit, copy without `.git`; a new commit
  *    → Check for update shows the diff → Update moves the pin
- *  - the panel in its own window (review 11-29): from the split pane's button, the same page and bridge; the frame guard holds
- *    there; one window per plugin; turning the plugin off closes it. The GitHub field's preview line (repo · ref / refusal)
+ *  - the panel as a tab (review 11-30): the header menu's row or the split pane's button; the same page and bridge, the
+ *    frame guard holds there; one tab per plugin; the session underneath keeps its size; ⌘W closes the tab, not the session;
+ *    turning the plugin off closes it. The GitHub field's preview line (repo · ref / refusal)
  *  - a crash: restarted three times, the fourth exit inside a minute turns it off with the reason and the log
  *  - off again: no process, no header button
  *
- * T213_SHOTS=<dir> saves captures (settings, dialog, menu, panel).
+ * T219_SHOTS=<dir> saves captures (settings, dialog, menu, panel).
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
@@ -44,7 +45,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T213_SHOTS
+    const dir = process.env.T219_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(300)
@@ -75,7 +76,7 @@ async function countingServer(): Promise<{ origin: string; hits: () => number; c
 const readStore = (userDataDir: string): { enabled: boolean; list: { id: string; enabled: boolean; dir: string; source: { kind: string; commit?: string } }[] } =>
     JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8')).plugins
 
-test('T213 plugins: off by default, folder and GitHub installs with approval, @ group, panel through the bridge, crash budget', async () => {
+test('T219 plugins: off by default, folder and GitHub installs with approval, @ group, panel through the bridge, crash budget', async () => {
     test.setTimeout(240_000)
     const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t213-')))
     const project = path.join(home, 'project')
@@ -120,9 +121,9 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
         [
             {
                 id: 'w-t213',
-                name: 'T213 project',
+                name: 'T219 project',
                 path: project,
-                sessions: [{ id: SESSION, name: 'T213 Claude', cliSessionId: '00000000-0000-4000-8000-0000000d2130', cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` }]
+                sessions: [{ id: SESSION, name: 'T219 Claude', cliSessionId: '00000000-0000-4000-8000-0000000d2130', cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` }]
             }
         ],
         { env: { CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_TEST_PLUGIN_GIT_BASE: remotes } }
@@ -130,7 +131,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     const { app, page, userDataDir } = result
     await resizeMainWindow(app, 1400, 900)
     await waitForBufferText(page, SESSION, 'Claude Code (mock)', 20_000)
-    await page.getByText('T213 Claude', { exact: true }).first().click()
+    await page.getByText('T219 Claude', { exact: true }).first().click()
 
     // ---- off by default -----------------------------------------------------------------
     await page.locator('button[title^="Settings"]').first().click()
@@ -152,14 +153,14 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     const warningsToggle = dialog.getByTestId('plugin-install-warnings-toggle')
     await expect(warningsToggle.locator('summary')).toHaveText('4 warnings — read before you install')
     await expect(warnings).toBeHidden()
-    await shot(page, 't213-1-install-dialog')
+    await shot(page, 't219-1-install-dialog')
     await warningsToggle.locator('summary').click()
     await expect(warnings).toBeVisible()
     await expect(warnings).toContainText('Runs server.js as a program')
     await expect(warnings).toContainText('Used where it is')
     await expect(warnings).toContainText('Ships node_modules/ — not listed below.')
     await expect(dialog.getByTestId('plugin-install-files')).toContainText('panel/index.html')
-    await shot(page, 't213-1b-install-dialog-open')
+    await shot(page, 't219-1b-install-dialog-open')
     // Cancel keeps nothing
     await dialog.getByTestId('plugin-install-cancel').click()
     await expect(dialog).toHaveCount(0)
@@ -178,7 +179,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await modal.getByTestId('plugins-global').click()
     await expect(row).toHaveAttribute('data-state', 'running')
     await expect.poll(() => serverProcesses(folderPlugin)).toBe(1)
-    await shot(page, 't213-2-settings-running')
+    await shot(page, 't219-2-settings-running')
 
     // ---- GitHub: pinned commit, copy without .git ---------------------------------------
     // review 11-29 P-2: a link copied from the browser works as well as owner/repo
@@ -189,7 +190,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await specField.fill('github.com.evil.io/acme/gh-todos')
     await expect(specPreview).toHaveAttribute('data-state', 'refused')
     await expect(specPreview).toHaveText('Paste a github.com link, or write owner/repo or owner/repo@commit')
-    await shot(page, 't213-2c-github-refused')
+    await shot(page, 't219-2c-github-refused')
     await specField.fill('https://github.com/acme/gh-todos/tree/feature/panel')
     await expect(modal.getByTestId('plugin-github-preview-ref')).toHaveText('feature/panel')
     await specField.fill('')
@@ -198,7 +199,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(specPreview).toHaveAttribute('data-state', 'repo')
     await expect(modal.getByTestId('plugin-github-preview-repo')).toHaveText('github.com/acme/gh-todos')
     await expect(modal.getByTestId('plugin-github-preview-ref')).toHaveText('default branch')
-    await shot(page, 't213-2b-github-link')
+    await shot(page, 't219-2b-github-link')
     await modal.getByTestId('plugin-install-github').click()
     await expect(dialog).toBeVisible()
     await dialog.getByTestId('plugin-install-warnings-toggle').locator('summary').click()
@@ -219,13 +220,13 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     expect(fs.readdirSync(path.join(userDataDir, 'plugin-staging'))).toEqual([])
 
     // a new commit: the update shows its diff, then moves the pin
-    fs.appendFileSync(path.join(repo, 'server.ts'), '\n// T213 second commit\n')
+    fs.appendFileSync(path.join(repo, 'server.ts'), '\n// T219 second commit\n')
     git(repo, 'commit', '-qam', 'second')
     const second = git(repo, 'rev-parse', 'HEAD').trim()
     await ghRow.getByTestId('plugin-check-update').click()
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByTestId('plugin-install-diff')).toContainText('+// T213 second commit')
-    await shot(page, 't213-3-update-diff')
+    await expect(dialog.getByTestId('plugin-install-diff')).toContainText('+// T219 second commit')
+    await shot(page, 't219-3-update-diff')
     await dialog.getByTestId('plugin-install-approve').click()
     await expect(dialog).toHaveCount(0)
     await expect.poll(() => readStore(userDataDir).list.find((record) => record.id === 'gh-todos')?.source.commit).toBe(second)
@@ -259,7 +260,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     const groups = await menu.getByTestId('chat-complete-group').allTextContents()
     expect(groups.indexOf('Todos')).toBeLessThan(groups.indexOf('GH Todos'))
     expect(groups.indexOf('GH Todos')).toBeLessThan(groups.indexOf('Files'))
-    await shot(page, 't213-4-at-menu')
+    await shot(page, 't219-4-at-menu')
     await menu.locator('[data-plugin-mention="hello-todos"]').filter({ hasText: 'Review the plugin PR' }).click()
     await expect(composer).toHaveValue('[todo t2] Review the plugin PR ')
     // nothing was sent
@@ -287,7 +288,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     declared.close()
     undeclared.close()
     await expect(page.locator('[data-plugin-frame="hello-todos"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-modals')
-    await shot(page, 't213-5-panel')
+    await shot(page, 't219-5-panel')
     // from inside the frame: its calls reach its own plugin, even when the message names another one
     const inside = page.frames().find((candidate) => candidate.url().startsWith('climanager-plugin://'))
     if (!inside) throw new Error('no plugin frame')
@@ -309,68 +310,100 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     })
     expect(answers).toEqual({ own: 'hello-todos', forged: 'hello-todos', storage: 'ok' })
 
-    // ---- review 11-29 P-4/P-5: the same panel in a window of its own (full screen from there) ----
+    // ---- review 11-30: the panel as a tab (header button → tab screen; no window of its own) ----
     await page.getByTestId('plugins-header-button').click()
-    await expect(page.locator('[data-plugin-window-open="hello-todos"]')).toBeVisible()
+    await expect(page.locator('[data-plugin-tab-open="hello-todos"]')).toBeVisible()
     // the menu is above the split panes (review 11-29: it sat under them and could not be pressed in split view)
     const onTop = await page.evaluate(() => {
-        const el = document.querySelector('[data-plugin-window-open="hello-todos"]') as HTMLElement
+        const el = document.querySelector('[data-plugin-tab-open="hello-todos"]') as HTMLElement
         const r = el.getBoundingClientRect()
         return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
     })
     expect(onTop).toBe(true)
-    await shot(page, 't213-5b-header-menu')
+    await shot(page, 't219-5b-header-menu')
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('plugins-header-menu')).toHaveCount(0)
     const windowsBefore = app.windows().length
-    const [pluginPage] = await Promise.all([app.waitForEvent('window'), pane.getByTestId('plugin-pane-window').click()])
-    await expect(pluginPage.locator('[data-plugin-window="hello-todos"]')).toBeVisible({ timeout: 10_000 })
-    await expect(pluginPage.getByTestId('plugin-window-title')).toHaveText('Todos')
-    const windowFrame = pluginPage.frameLocator('[data-plugin-frame="hello-todos"]')
-    await expect(windowFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
-    await expect(windowFrame.locator('#probe')).toHaveText('api:blocked origin:null')
-    await expect(pluginPage.locator('[data-plugin-frame="hello-todos"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-modals')
-    // the split pane keeps its page: two frames, two tokens, the same server
-    await expect(frame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
-    // the frame guard is on this window too: a scheme the window's frame-src allows is still refused to a plugin's frame,
+    // the split pane's button moves the panel out of the split into a tab
+    await pane.getByTestId('plugin-pane-tab').click()
+    await expect(pane).toHaveCount(0)
+    const pageTab = page.locator('[data-page-tab="hello-todos"]')
+    const tabPage = page.locator('[data-plugin-tab-page="hello-todos"]')
+    await expect(pageTab).toHaveAttribute('data-active', 'true')
+    await expect(page.locator('[data-session-tab][data-active="true"]')).toHaveCount(0)
+    await expect(tabPage).toBeVisible()
+    await expect(tabPage.getByTestId('plugin-tab-title')).toHaveText('Todos')
+    // the page covers the session area: what is in the middle of it is the page
+    const pageInFront = await page.evaluate(() => {
+        const el = document.querySelector('[data-plugin-tab-page="hello-todos"]') as HTMLElement
+        const r = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        return el.contains(hit) ? true : `${hit?.tagName}.${(hit as HTMLElement | null)?.className} ${JSON.stringify(r)}`
+    })
+    expect(pageInFront).toBe(true)
+    const tabFrame = page.frameLocator('[data-plugin-tab-page="hello-todos"] [data-plugin-frame="hello-todos"]')
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await expect(tabFrame.locator('#probe')).toHaveText('api:blocked origin:null')
+    await expect(tabPage.locator('[data-plugin-frame="hello-todos"]')).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-modals')
+    // no window was made for it
+    expect(app.windows().length).toBe(windowsBefore)
+    // the frame guard holds in the tab: a scheme the window's frame-src allows is still refused to a plugin's frame,
     // and the web is refused by frame-src (the frame shows an error page, never the site)
     const frameIn = (): ReturnType<Page['frames']>[number] => {
-        const found = pluginPage.frames().find((candidate) => candidate.url().startsWith('climanager-plugin://'))
-        if (!found) throw new Error('no plugin frame in the window')
+        const found = page.frames().find((candidate) => candidate.url().startsWith('climanager-plugin://'))
+        if (!found) throw new Error('no plugin frame in the tab')
         return found
     }
     const tryLeave = async (url: string): Promise<void> => {
         await frameIn().evaluate((target) => {
             window.location.href = target
         }, url).catch(() => undefined)
-        await pluginPage.waitForTimeout(800)
+        await page.waitForTimeout(800)
     }
     await tryLeave('climanager-doc://doc/none/x.html')
-    expect(pluginPage.frames().filter((candidate) => candidate.url().startsWith('climanager-doc:'))).toEqual([])
-    await expect(windowFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
+    expect(page.frames().filter((candidate) => candidate.url().startsWith('climanager-doc:'))).toEqual([])
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
     await tryLeave('https://example.invalid/')
-    expect(pluginPage.frames().filter((candidate) => candidate.url().startsWith('https:'))).toEqual([])
+    expect(page.frames().filter((candidate) => candidate.url().startsWith('https:'))).toEqual([])
     // Reload brings the page back
-    await pluginPage.getByTestId('plugin-window-reload').click()
-    await expect(windowFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
-    if (process.env.T213_SHOTS) {
-        await pluginPage.waitForTimeout(300)
-        await pluginPage.screenshot({ path: path.join(process.env.T213_SHOTS, 't213-7-plugin-window.png') })
-    }
-    // the header menu's window button brings the same window back, not a second one
+    await tabPage.getByTestId('plugin-tab-reload').click()
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await shot(page, 't219-7-plugin-tab')
+    // the session underneath keeps its size: its terminal box is the same in front of and behind the page
+    const terminalBox = (): Promise<{ w: number; h: number } | null> => page.evaluate((id) => {
+        const el = document.querySelector(`[data-session-id="${id}"] .xterm`) as HTMLElement | null
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { w: Math.round(r.width), h: Math.round(r.height) }
+    }, SESSION)
+    const behind = await terminalBox()
+    // the session's tab brings the session in front; the page stays loaded behind
+    await page.locator(`[data-session-tab="${SESSION}"]`).click()
+    await expect(pageTab).not.toHaveAttribute('data-active', 'true')
+    await expect(tabPage).toBeHidden()
+    await expect(page.locator(`[data-session-tab="${SESSION}"]`)).toHaveAttribute('data-active', 'true')
+    expect(await terminalBox()).toEqual(behind)
+    // the header menu again: the same tab comes in front, not a second one
     await page.getByTestId('plugins-header-button').click()
-    await page.locator('[data-plugin-window-open="hello-todos"]').click()
-    await page.waitForTimeout(500)
-    expect(app.windows().length).toBe(windowsBefore + 1)
-    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(windowsBefore + 1)
-    // the plugin switched off: main closes its window (and the pane shows the refusal on its next load)
-    await pane.getByTestId('plugin-pane-close').click()
-    await expect(pane).toHaveCount(0)
+    await page.locator('[data-plugin-tab-open="hello-todos"]').click()
+    await expect(page.locator('[data-page-tab]')).toHaveCount(1)
+    await expect(pageTab).toHaveAttribute('data-active', 'true')
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes')
+    // ⌘W on the page closes its tab, never the session underneath
+    await tabPage.getByTestId('plugin-tab-title').click()
+    await page.keyboard.press('Meta+w')
+    await expect(pageTab).toHaveCount(0)
+    await expect(page.locator(`[data-session-tab="${SESSION}"]`)).toHaveAttribute('data-active', 'true')
+    expect(app.windows().length).toBe(windowsBefore)
+    // the plugin switched off: its tab closes
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-tab-open="hello-todos"]').click()
+    await expect(pageTab).toHaveAttribute('data-active', 'true')
     await page.locator('button[title^="Settings"]').first().click()
     await modal.getByTestId('settings-category-plugins').click()
     await row.getByTestId('plugin-toggle').click()
-    await expect.poll(() => pluginPage.isClosed(), { timeout: 10_000 }).toBe(true)
-    expect(await page.evaluate(() => window.api.openPluginWindow('hello-todos'))).toEqual({ status: 'refused', message: 'The plugin is off or has no panel' })
+    await expect(pageTab).toHaveCount(0, { timeout: 10_000 })
+    await expect(tabPage).toHaveCount(0)
     await row.getByTestId('plugin-toggle').click()
     await expect(row).toHaveAttribute('data-state', 'running')
     await modal.getByRole('button', { name: 'Cancel', exact: true }).last().click()
@@ -387,7 +420,7 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(row.getByTestId('plugin-reason')).toContainText('stopped 4 times within a minute')
     await expect(row.getByTestId('plugin-log')).toContainText('[app] exited with code 3')
     expect(readStore(userDataDir).list.find((record) => record.id === 'hello-todos')?.enabled).toBe(false)
-    await shot(page, 't213-6-crashed')
+    await shot(page, 't219-6-crashed')
 
     // ---- off again: no process, no header button -----------------------------------------
     await modal.getByTestId('plugins-global').click()
@@ -398,18 +431,18 @@ test('T213 plugins: off by default, folder and GitHub installs with approval, @ 
     expect(readStore(userDataDir).enabled).toBe(false)
 })
 
-test('T213 quitting leaves no plugin process, even one that ignores SIGTERM; a saved switch starts it at launch', async () => {
+test('T219 quitting leaves no plugin process, even one that ignores SIGTERM; a saved switch starts it at launch', async () => {
     test.setTimeout(120_000)
     const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t213q-')))
     const plugin = path.join(home, 'stubborn')
     fs.cpSync(FIXTURE, plugin, { recursive: true })
     fs.appendFileSync(path.join(plugin, 'server.js'), "\nprocess.on('SIGTERM', () => console.error('ignoring SIGTERM'))\nsetInterval(() => undefined, 1000)\n")
-    result = await launchAppWithWorkspaces([{ id: 'w-t213q', name: 'T213 quit', path: home, sessions: [{ id: '213b0001-0000-4000-8000-000000000001', name: 'T213 shell' }] }], {
+    result = await launchAppWithWorkspaces([{ id: 'w-t213q', name: 'T219 quit', path: home, sessions: [{ id: '213b0001-0000-4000-8000-000000000001', name: 'T219 shell' }] }], {
         config: { plugins: { enabled: true, list: [{ id: 'hello-todos', source: { kind: 'folder', path: plugin }, dir: plugin, enabled: true, installedAt: 1 }] } }
     })
     await expect.poll(() => serverProcesses(plugin), { timeout: 15_000 }).toBe(1)
     const rss = Number(execFileSync('sh', ['-c', `ps -A -o rss=,command= | grep '${plugin}/server.js' | grep -v grep | awk '{print $1}' | head -1`], { encoding: 'utf8' }).trim())
-    console.log(`T213 plugin server RSS ${Math.round(rss / 1024)} MB`)
+    console.log(`T219 plugin server RSS ${Math.round(rss / 1024)} MB`)
     const done = result
     result = null
     await closeApp(done)

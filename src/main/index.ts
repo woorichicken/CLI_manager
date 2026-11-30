@@ -1559,13 +1559,6 @@ app.whenReady().then(async () => {
             if (session) return { name: session.name, cwd: session.cwd || ws.path }
         }
         return null
-    }, {
-        preload: join(__dirname, '../preload/index.js'),
-        icon,
-        headless: isTestHeadless,
-        rendererUrl: is.dev && process.env['ELECTRON_RENDERER_URL'] ? process.env['ELECTRON_RENDERER_URL'] : null,
-        rendererFile: join(__dirname, '../renderer/index.html'),
-        guardFrames: guardDocPreviewFrames
     })
 
     // Headless test mode: keep the app out of the macOS dock

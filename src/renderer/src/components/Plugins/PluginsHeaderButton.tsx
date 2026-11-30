@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AppWindow, Puzzle } from 'lucide-react'
+import { Columns2, Puzzle } from 'lucide-react'
 import type { PluginsOverview } from '../../../../shared/plugins'
 
 interface PluginsHeaderButtonProps {
     overview: PluginsOverview
+    /** opens that plugin's page as a tab in the tab row */
+    onOpenTab: (pluginId: string, title: string) => void
     /** puts that plugin's panel beside the session on screen; false when the split is full */
     onOpenPanel: (pluginId: string, title: string) => boolean
     blockedReason: string | null
@@ -13,11 +15,12 @@ interface PluginsHeaderButtonProps {
 }
 
 /**
- * The header's way to a plugin's panel (decision 0016): a row puts it beside the session, the row's window button opens
- * it in a window of its own (`pluginWindow.ts` — full screen from there). Only there while plugins are on and one that runs has a panel —
- * with nothing to open, the header keeps its old buttons.
+ * The header's way to a plugin's page (decision 0016): a row opens it as a tab (review 11-30 — the page in the tab
+ * row, no window of its own), the row's side button puts it beside the session. Only there while plugins are on and
+ * one that runs has a panel — with nothing to open, the header keeps its old buttons. Settings › Sidebar › Header
+ * buttons hides it like the others.
  */
-export function PluginsHeaderButton({ overview, onOpenPanel, blockedReason, compact = false }: PluginsHeaderButtonProps) {
+export function PluginsHeaderButton({ overview, onOpenTab, onOpenPanel, blockedReason, compact = false }: PluginsHeaderButtonProps) {
     const [open, setOpen] = useState(false)
     const root = useRef<HTMLDivElement>(null)
     const menuRef = useRef<HTMLDivElement>(null)
@@ -70,19 +73,18 @@ export function PluginsHeaderButton({ overview, onOpenPanel, blockedReason, comp
                     role="menu"
                     data-testid="plugins-header-menu"
                 >
-                    {blockedReason && <p className="px-3 py-1.5 text-[11px] text-amber-300/90">{blockedReason}</p>}
                     {panels.map((plugin) => (
                         <div key={plugin.id} className="flex items-center pr-1 hover:bg-white/5">
                             <button
                                 type="button"
                                 role="menuitem"
-                                data-plugin-panel-open={plugin.id}
-                                disabled={blockedReason !== null}
+                                data-plugin-tab-open={plugin.id}
                                 onClick={() => {
-                                    if (onOpenPanel(plugin.id, plugin.panel!.title)) setOpen(false)
+                                    setOpen(false)
+                                    onOpenTab(plugin.id, plugin.panel!.title)
                                 }}
-                                className="flex-1 min-w-0 text-left px-3 py-1.5 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent flex items-center gap-2"
-                                title="Open beside the session"
+                                className="flex-1 min-w-0 text-left px-3 py-1.5 text-sm text-gray-200 hover:bg-white/10 flex items-center gap-2"
+                                title="Open as a tab"
                             >
                                 <Puzzle size={13} className="text-violet-300 shrink-0" />
                                 <span className="truncate">{plugin.panel!.title}</span>
@@ -91,16 +93,16 @@ export function PluginsHeaderButton({ overview, onOpenPanel, blockedReason, comp
                             <button
                                 type="button"
                                 role="menuitem"
-                                data-plugin-window-open={plugin.id}
+                                data-plugin-panel-open={plugin.id}
+                                disabled={blockedReason !== null}
                                 onClick={() => {
-                                    setOpen(false)
-                                    void window.api.openPluginWindow(plugin.id)
+                                    if (onOpenPanel(plugin.id, plugin.panel!.title)) setOpen(false)
                                 }}
-                                className="p-1.5 shrink-0 rounded text-gray-400 hover:text-white hover:bg-white/10"
-                                title="Open in window"
-                                aria-label={`Open ${plugin.panel!.title} in window`}
+                                className="p-1.5 shrink-0 rounded text-gray-400 hover:text-white hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
+                                title={blockedReason ?? 'Open beside the session'}
+                                aria-label={`Open ${plugin.panel!.title} beside the session`}
                             >
-                                <AppWindow size={14} />
+                                <Columns2 size={14} />
                             </button>
                         </div>
                     ))}

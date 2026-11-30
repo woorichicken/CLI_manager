@@ -11,7 +11,7 @@ import { PluginServer, RestartBudget } from '../../src/main/plugins/PluginServer
 import { PLUGIN_MENTION_TIMEOUT_MS, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX } from '../../src/shared/plugins'
 
 /**
- * T212 — plugins in main (decision 0016), Electron-free:
+ * T218 — plugins in main (decision 0016), Electron-free:
  *
  *  - the manifest: what runs and what the panel may reach is refused when it could leave the folder or not fit a CSP
  *  - the app version range, the GitHub spec
@@ -25,7 +25,7 @@ import { PLUGIN_MENTION_TIMEOUT_MS, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX } from '
 
 const FIXTURE = path.resolve(__dirname, '../fixtures/plugins/hello-todos')
 
-const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 't212-'))
+const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 't218-'))
 
 function copyPlugin(to: string, edit?: (manifest: Record<string, unknown>) => void): string {
     fs.cpSync(FIXTURE, to, { recursive: true })
@@ -71,7 +71,7 @@ async function until(check: () => boolean | Promise<boolean>, timeoutMs = 8000):
     throw new Error('timed out')
 }
 
-test.describe('T212 manifest', () => {
+test.describe('T218 manifest', () => {
     test('a whole manifest reads into its fields', () => {
         const read = parsePluginManifest(fs.readFileSync(path.join(FIXTURE, 'climanager-plugin.json'), 'utf8'))
         expect(read).toEqual({
@@ -160,7 +160,7 @@ test.describe('T212 manifest', () => {
     })
 })
 
-test.describe('T212 server process', () => {
+test.describe('T218 server process', () => {
     test('calls answer, errors come back as errors, a slow call times out, stderr is the log', async () => {
         const exits: string[] = []
         const server = new PluginServer(path.join(FIXTURE, 'server.js'), FIXTURE, { ...process.env, CLIMANAGER_PLUGIN_ID: 'hello-todos' }, (why) => exits.push(why))
@@ -218,7 +218,7 @@ test.describe('T212 server process', () => {
     })
 })
 
-test.describe('T212 install', () => {
+test.describe('T218 install', () => {
     test('a folder: shown first, kept in place on approve, its warnings', async () => {
         const root = tmp()
         const folder = copyPlugin(path.join(root, 'mine'))
@@ -316,7 +316,7 @@ test.describe('T212 install', () => {
     })
 })
 
-test.describe('T212 manager', () => {
+test.describe('T218 manager', () => {
     function manager(root: string, store = new MemoryStore()) {
         const changes: number[] = []
         const installer = new PluginInstaller({ pluginsRoot: path.join(root, 'plugins'), stagingRoot: path.join(root, 'staging') })
@@ -503,7 +503,7 @@ test.describe('T212 manager', () => {
     })
 })
 
-test.describe('T212 panel scheme', () => {
+test.describe('T218 panel scheme', () => {
     test('the policy: sandboxed, its folder, its declared origins only', () => {
         const base = pluginPanelBase('tok')
         expect(base).toBe(`${PLUGIN_ORIGIN}/tok/`)

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AppWindow, Puzzle, RotateCw, X } from 'lucide-react'
+import { PanelTop, Puzzle, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
 
 interface PluginSplitPaneProps {
@@ -11,10 +11,12 @@ interface PluginSplitPaneProps {
     className?: string
     onActivate: () => void
     onClose: () => void
+    /** moves the panel out of the split into a tab of its own */
+    onOpenAsTab: () => void
 }
 
 /** A plugin's panel in split view: the same header place as a document's pane, and its page below (decision 0016). */
-export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose }: PluginSplitPaneProps) {
+export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose, onOpenAsTab }: PluginSplitPaneProps) {
     const [reloadKey, setReloadKey] = useState(0)
     return (
         <div
@@ -37,15 +39,15 @@ export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, class
                 </div>
                 <button
                     type="button"
-                    data-testid="plugin-pane-window"
+                    data-testid="plugin-pane-tab"
                     onClick={(event) => {
                         event.stopPropagation()
-                        void window.api.openPluginWindow(pluginId)
+                        onOpenAsTab()
                     }}
                     className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white"
-                    title="Open in window"
+                    title="Open as a tab"
                 >
-                    <AppWindow size={wide ? 15 : 13} />
+                    <PanelTop size={wide ? 15 : 13} />
                 </button>
                 <button
                     type="button"

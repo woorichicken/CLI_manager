@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from 'react'
+import { Columns2, Puzzle, RotateCw, X } from 'lucide-react'
+import { PluginPanelView } from './PluginPanelView'
+
+interface PluginTabPageProps {
+    pluginId: string
+    title: string
+    /** in front of the sessions; a page behind stays loaded (its frame keeps its state) but hidden */
+    active: boolean
+    /** null when the split is full — the button is then off and says why */
+    onOpenBeside: (() => void) | null
+    besideBlockedReason: string | null
+    onClose: () => void
+}
+
+/**
+ * A plugin's page as a tab (decision 0016): it covers the session area, the terminals stay underneath at their size.
+ * z-60: above the Chat view (chat.css, z 45 in the same stacking context) and the split headers.
+ * Its own header carries the way out (×), so it works with the tab row turned off too.
+ */
+export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlockedReason, onClose }: PluginTabPageProps) {
+    const [reloadKey, setReloadKey] = useState(0)
+    const root = useRef<HTMLDivElement>(null)
+    // the terminal under the page must not keep the keyboard
+    useEffect(() => {
+        if (active) root.current?.focus()
+    }, [active])
+
+    return (
+        <div
+            ref={root}
+            tabIndex={-1}
+            data-plugin-tab-page={pluginId}
+            data-active={active ? 'true' : undefined}
+            aria-hidden={!active}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+        >
+            <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs" title={`${title} — a plugin's page`}>
+                    <Puzzle size={12} className="shrink-0 text-violet-300" />
+                    <span className="truncate text-gray-200" data-testid="plugin-tab-title">{title}</span>
+                </div>
+                <button
+                    type="button"
+                    data-testid="plugin-tab-beside"
+                    disabled={!onOpenBeside}
+                    onClick={() => onOpenBeside?.()}
+                    className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent"
+                    title={besideBlockedReason ?? 'Open beside the session'}
+                >
+                    <Columns2 size={14} />
+                </button>
+                <button
+                    type="button"
+                    data-testid="plugin-tab-reload"
+                    onClick={() => setReloadKey((value) => value + 1)}
+                    className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white"
+                    title="Reload panel"
+                >
+                    <RotateCw size={14} />
+                </button>
+                <button
+                    type="button"
+                    data-testid="plugin-tab-close"
+                    onClick={onClose}
+                    className="p-1 shrink-0 hover:bg-red-500/20 rounded transition-colors text-gray-400 hover:text-red-400"
+                    title="Close tab (the plugin keeps running)"
+                >
+                    <X size={14} />
+                </button>
+            </div>
+            <div className="flex-1 min-h-0">
+                <PluginPanelView pluginId={pluginId} reloadKey={reloadKey} />
+            </div>
+        </div>
+    )
+}

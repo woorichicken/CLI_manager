@@ -82,7 +82,15 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
-### 플러그인 확장 자리 더 — 지금은 서버 · 칸(분할·따로 창) · Chat `@` 셋뿐
+### Loop 등 따로 창 → 메인 탭 줄의 탭으로
+- Discovered: 2026-11-30 talk-paseo-plugins-1124 사람 피드백 「Loop 등 별도 화면은 완전 없애고, 탭으로 들어오게 할 예정 · 위에 루프 등을 전부 설정으로(활성화 & 비활성화)」.
+- Evidence: Loop 는 아직 따로 창(`?mode=loop`, 헤더 버튼 → `openLoopWindow`). 헤더 버튼 켜고 끄기는 이미 있다(Settings › Sidebar › Header buttons — `HEADER_BUTTONS` 의 `loop`·`plugins`, d5efaf86). 플러그인은 이번에 탭으로 들어왔다(`hooks/usePluginTabs.ts` · `SessionTabs/PageTab.tsx` · `Plugins/PluginTabPage.tsx` — 세션 탭 저장값과 따로, 저장 안 함, 세션 영역을 덮고 터미널은 크기 그대로, ⌘W 는 탭만).
+- Why deferred: 사람이 직접 할 계획이라고 했다. Loop 창의 Chat·Autocron·피드백 위젯·창 크기 기억이 함께 옮겨가야 한다.
+- Trigger: Loop 를 탭으로 옮기는 작업을 시작할 때.
+- Fix direction: 플러그인 탭과 같은 자리 — `PageTab` 을 쓰고 `usePluginTabs` 를 「앱 페이지 탭」으로 넓힌다(플러그인·Loop 를 한 목록으로). 저장할지(재시작 뒤 복원)는 그때 정한다.
+- Owner: 사람
+
+### 플러그인 확장 자리 더 — 지금은 서버 · 칸(탭·분할) · Chat `@` 셋뿐
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-4 사람 코멘트 「chat 말고도 플러그인으로 사용할수 있는게, 어떤게 있고」.
 - Evidence: 계약(`docs/architecture/plugins.md`)의 부분은 `server`·`panel`·`mentions` 셋. Paseo 에 있고 여기 없는 자리(배치 노트 §2): 세션 수명주기 훅(열림·턴 끝·질문 대기), 테마, 사이드바 칸, 명령 팔레트·`/` 명령, 상태·사용량 칸, 에이전트 열 때 env·MCP 얹기.
 - Why deferred: 1차는 남의 코드가 닿는 곳을 셋으로 좁혔다(결정 0016) — 자리마다 신뢰 표면이 늘어난다.
@@ -92,7 +100,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 플러그인 자동 업데이트 — 지금은 사람이 Check for update 로만 옮긴다
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-3 사람 코멘트 「자동 업데이트는 백로그로 해줘 일단 좋아」.
-- Evidence: GitHub 플러그인은 커밋 하나에 고정되고(`userData/plugins/<id>/<commit>`), 판을 옮기는 길은 Settings › Plugins 줄의 Check for update → diff → Update 하나뿐이다(`PluginInstaller.previewGithub(update)`, T213). 주기적으로 새 커밋을 확인하는 코드는 없다.
+- Evidence: GitHub 플러그인은 커밋 하나에 고정되고(`userData/plugins/<id>/<commit>`), 판을 옮기는 길은 Settings › Plugins 줄의 Check for update → diff → Update 하나뿐이다(`PluginInstaller.previewGithub(update)`, T219). 주기적으로 새 커밋을 확인하는 코드는 없다.
 - Why deferred: 1차는 남의 코드가 사람 모르게 바뀌지 않는 것을 우선했다(결정 0016) — 자동으로 옮기면 diff 를 본 사람이 없는 코드가 돈다.
 - Trigger: 설치한 GitHub 플러그인이 여럿이 되어 손으로 확인하기 번거롭다는 요청, 또는 플러그인 쪽 보안 수정이 늦게 반영된 사례.
 - Fix direction: 먼저 「새 판 있음」 표시만(하루 한 번 `git ls-remote`, 받지 않음 — 줄에 점·Check for update 강조). 자동 적용은 그다음, 플러그인마다 켜는 스위치 + `network`·`server` 가 바뀐 판은 자동 적용하지 않고 묻기. 0016 「Consequences」를 함께 고친다.

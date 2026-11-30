@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from '../Sidebar/SessionItem'
 import { SessionTabMenu, type SessionTabMenuActions } from './SessionTabMenu'
+import { PageTab } from './PageTab'
 
 export interface SessionTabEntry {
     id: string
@@ -28,6 +29,12 @@ interface SessionTabBarProps {
     compact?: boolean
     /** Rename a tab's session in place: right-click › Rename, or a double-click (13968765). */
     onRename?: (id: string, name: string) => Promise<boolean>
+    /** App pages that are not sessions (a plugin's panel, decision 0016), after the session tabs. */
+    pages?: { id: string; title: string }[]
+    /** The page in front of the sessions — then no session tab is the active one. */
+    activePageId?: string | null
+    onSelectPage?: (id: string) => void
+    onClosePage?: (id: string) => void
 }
 
 /**
@@ -46,7 +53,7 @@ export const RENAME_FOCUS_GRACE_MS = 600
  * 200px); when they do not fit the row scrolls sideways (wheel, trackpad) and the tab on screen is
  * scrolled into view.
  */
-export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename }: SessionTabBarProps): React.ReactElement | null {
+export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage }: SessionTabBarProps): React.ReactElement | null {
     const rowRef = useRef<HTMLDivElement>(null)
     const [dropIndex, setDropIndexState] = useState<number | null>(null)
     // The drop reads the ref: dragover and drop can come before a render in between.
@@ -134,6 +141,9 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
                         if (menu) setMenuAt({ id: tab.id, x: event.clientX, y: event.clientY })
                     }}
                 />
+            ))}
+            {onSelectPage && onClosePage && pages.map((page) => (
+                <PageTab key={page.id} id={page.id} title={page.title} active={page.id === activePageId} onSelect={onSelectPage} onClose={onClosePage} />
             ))}
             {/* Tabs take what they need; the rest of the row stays empty. */}
             <div className="flex-1 min-w-4" />

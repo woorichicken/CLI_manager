@@ -44,8 +44,10 @@ those do not is three accidents, not a new trust boundary:
   folder. It reaches the app only through a bridge the frame's host keeps: a message from that frame's window may call **its own
   plugin's** server methods, nothing else. The plugin id comes from the frame the host made, never from the message. No terminal
   input, no session list, no `window.api`.
-  The same frame may also fill a window of its own (review 11-29: "full screen", "a screen like Loop"): the window loads
-  our renderer, keeps the same frame guard as the main window, and main closes it when the plugin can no longer show a panel.
+  The same frame may also fill the session area as a tab in the main tab row (review 11-30: "a header button and a tab
+  screen" — the person is taking Loop and the other separate windows into tabs, so a plugin gets no window of its own; the
+  window tried on 11-29 was removed). It stays in the main window, under its frame guard; the tab closes when the plugin can
+  no longer show a panel.
 - **Network is warned, not walled.** A manifest lists where its data goes (`network`: origins). The install and update screens
   show them first, in a warning the person must accept; the panel's `connect-src` allows exactly those (https, or http on
   `localhost`/`127.0.0.1`). The server is not limited — it is a Node process — so the list is a disclosure the person reads, as in
@@ -69,7 +71,7 @@ those do not is three accidents, not a new trust boundary:
   Control API's discovery file).
 - A plugin's panel calling a web API directly depends on that API answering the `null` origin (CORS). Calls that need a key
   belong in the server, which holds the key where the panel cannot read it.
-- Each enabled plugin with a server is one more process (an Electron binary as Node: 56 MB resident for the test plugin, T213).
+- Each enabled plugin with a server is one more process (an Electron binary as Node: 56 MB resident for the test plugin, T219).
   Quitting kills them at once (SIGKILL); a server must also end when its stdin closes, which is what it sees if the app dies.
 - A plugin needs no build step from the app, so a TypeScript plugin with imports must ship its bundled output in the commit.
 - Updates are by hand: Check for update compares the default branch's head with the pinned commit and shows the diff.
