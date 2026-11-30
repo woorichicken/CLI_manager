@@ -102,3 +102,75 @@ export function countSessionActivity(
     }
     return { working, waiting }
 }
+
+/** The per-core counters `os.cpus()` reports (milliseconds since boot). */
+export interface CpuTimes {
+    user: number
+    nice: number
+    sys: number
+    idle: number
+    irq: number
+}
+
+const round1 = (value: number): number => Math.round(value * 10) / 10
+
+/**
+ * CPU use between two `os.cpus()` readings, as a whole and per core (fb-1129 2eef9f1a).
+ *
+ * The popover used to run `top -l 1`: one sample, so its percentages come from a very short window and jump
+ * from run to run (three back-to-back runs on an Apple M5 printed 45 %, 67 % and 35 % busy while the Mac sat
+ * idle). The counters from two readings half a second apart are an average over a real window, and they give
+ * each core's own figure. user = user + nice, sys = sys + irq, idle = idle; total = user + sys.
+ * A core whose counters did not move (or went backwards) reads 0 %, and a pair of readings with a different
+ * number of cores — a core went offline between them — gives null.
+ */
+export function cpuUsageBetween(
+    before: readonly CpuTimes[],
+    after: readonly CpuTimes[]
+): { user: number; sys: number; idle: number; total: number; perCore: number[] } | null {
+    if (before.length === 0 || before.length !== after.length) return null
+    let user = 0
+    let sys = 0
+    let idle = 0
+    const perCore: number[] = []
+    after.forEach((now, index) => {
+        const then = before[index]
+        const dUser = Math.max(0, now.user + now.nice - (then.user + then.nice))
+        const dSys = Math.max(0, now.sys + now.irq - (then.sys + then.irq))
+        const dIdle = Math.max(0, now.idle - then.idle)
+        const dTotal = dUser + dSys + dIdle
+        user += dUser
+        sys += dSys
+        idle += dIdle
+        perCore.push(dTotal > 0 ? round1(((dUser + dSys) / dTotal) * 100) : 0)
+    })
+    const total = user + sys + idle
+    if (total <= 0) return { user: 0, sys: 0, idle: 100, total: 0, perCore }
+    return {
+        user: round1((user / total) * 100),
+        sys: round1((sys / total) * 100),
+        idle: round1((idle / total) * 100),
+        total: round1(((user + sys) / total) * 100),
+        perCore
+    }
+}
+
+/**
+ * Apple Silicon splits its cores into performance and efficiency levels: `sysctl -n hw.perflevel0.logicalcpu
+ * hw.perflevel1.logicalcpu` prints one number per line (level 0 is the fast one). Anything else — an Intel Mac
+ * prints an error for these keys, an old output has one line — gives null and the popover shows the plain count.
+ */
+export function parsePerfLevels(sysctlOutput: string): { performance: number; efficiency: number } | null {
+    const lines = sysctlOutput.trim().split('\n').map((line) => line.trim())
+    if (lines.length !== 2 || !lines.every((line) => /^\d+$/.test(line))) return null
+    const [performance, efficiency] = lines.map(Number)
+    if (performance <= 0) return null
+    return { performance, efficiency }
+}
+
+/** «10 cores», or «10 cores (4 P + 6 E)» when the split is known. */
+export function describeCores(count: number, levels: { performance: number; efficiency: number } | null): string {
+    const base = `${count} cores`
+    if (!levels || levels.performance + levels.efficiency !== count) return base
+    return levels.efficiency > 0 ? `${base} (${levels.performance} P + ${levels.efficiency} E)` : `${base} (${levels.performance} P)`
+}

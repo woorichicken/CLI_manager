@@ -11,7 +11,7 @@ import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { DEFAULT_PHONE } from '../../shared/types'
-import { DEFAULT_QUICK_REPLIES, keepQuickReplyColors } from '../../shared/conversation'
+import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
@@ -89,7 +89,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const findSession = (id: string): { name: string; agent: boolean } | null => {
         for (const workspace of workspaces()) {
             const session = workspace.sessions?.find((s) => s.id === id)
-            if (session) return { name: session.name, agent: session.cliToolName === 'claude' || session.cliToolName === 'codex' }
+            if (session) return { name: session.name, agent: chatAgentOf(session.cliToolName) !== null }
         }
         return null
     }
@@ -164,7 +164,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             else if (dot?.state === 'waiting') state = 'waiting'
             else if (dot?.state === 'working') state = 'working'
             else if (dot?.state === 'error') state = 'error'
-            const agent = session.cliToolName === 'claude' ? 'claude' : session.cliToolName === 'codex' ? 'codex' : null
+            const agent = chatAgentOf(session.cliToolName)
             const folderId = session.sessionFolderId && sessionFolders.some((f) => f.id === session.sessionFolderId) ? session.sessionFolderId : undefined
             const logo = session.templateId ? logoOf.get(session.templateId) : undefined
             let icon: PhoneSession['icon']

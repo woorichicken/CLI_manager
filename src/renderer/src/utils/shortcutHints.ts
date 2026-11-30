@@ -78,3 +78,12 @@ export function useShortcutHint(): (label: string, action: ShortcutAction, descr
         [shortcuts]
     )
 }
+
+/**
+ * The keys an action has now, as key caps («⌘⇧S»), or '' when it has none (unbound) — for a menu item that shows its
+ * shortcut at the right (fb-1129 9b88d500). Follows Settings › Keyboard like `useShortcutHint`.
+ */
+export function useShortcutKeys(): (action: ShortcutAction) => string {
+    const shortcuts = useSyncExternalStore(subscribe, () => activeShortcuts)
+    return useCallback((action: ShortcutAction) => (shortcuts[action]?.code ? formatBinding(shortcuts[action]) : ''), [shortcuts])
+}

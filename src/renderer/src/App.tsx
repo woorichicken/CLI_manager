@@ -13,6 +13,7 @@ import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
 import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, type HeaderButtonId } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
+import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -1486,6 +1487,11 @@ function App() {
         onSetFileSearchOpen: setFileSearchOpen,
         onSetFileSearchMode: setFileSearchMode,
         onToggleSidebar: () => setIsSidebarOpen(prev => !prev),
+        // the request waits for the sidebar to mount when it was closed (utils/sidebarSearchRequest)
+        onSearchSessions: () => {
+            setIsSidebarOpen(true)
+            requestSidebarSearch()
+        },
         onToggleSettings: () => setSettingsOpen(prev => !prev),
         onToggleRelated: () => {
             // The dialog belongs to one session: the focused split pane, else the active tab.
@@ -1920,7 +1926,7 @@ function App() {
                             </span>
                         ))}
                         {/* Read the live session, not activeSession: that object is not refreshed when the AI flag changes */}
-                        {!splitLayout && activeAiControl && activeSession && (
+                        {!splitLayout && activeAiControl && activeSession && showHeaderButton('aiBadge') && (
                             <span
                                 className="flex items-center justify-center w-6 h-6 shrink-0 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300"
                                 title={`AI connected — driven by ${activeAiControl.client}. Turn the AI Control API off in Settings to end its access.`}

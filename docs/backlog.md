@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 에이전트 카드(A2UI, PR #207) — Chat 에만 그리기 · 테마 다듬기 · 더 넣을 부품 (사람 결정 대기)
+- Discovered: 2026-11-28 a2ui-gui-1127 UI 검사(`~/Downloads/_batches/a2ui-1127/review/eli5-agent-card-ui-audit.html` · 테마 전후 목업 `theme-review.html`).
+- Evidence: 카드가 어색한 이유 8개를 실측 — 6개는 앱 테마가 `--a2ui-*` 를 일부만 넣은 탓(본문이 14px 로 남음: `--a2ui-font-size-m: 12px` 는 본문에 안 먹음 · 라벨 12px/700 · 설명 글 `<em>` 기울임 · 체크박스·버튼만 8px 안쪽 · 버튼 38/40px · 모서리 4/8 섞임), 1개는 허용 목록이 제목(h1~h5)을 막음, 1개는 위험 버튼 변형이 없음. 목업(캡처 때 CSS 만 씌움)에서 왼쪽 끝 x=369 한 줄 · 버튼 28/28 · 모서리 6 으로 맞음. 기울임과 파란 버튼 테두리는 변수로 못 바꿔 CSS 덮어쓰기가 필요하다(`Button.js` 의 `border: none`).
+- Why deferred: PR #207 이 사람 확인 대기(머지 안 함) — 어디에 그릴지부터 사람이 정한다(11-28 「일단 chat 에서만 쓰고 싶고」).
+- Trigger: PR #207 을 이어서 손볼 때.
+- Fix direction: ① 저장은 인박스(`InboxRequest.ui`)를 그대로 두고 그리는 자리만 Chat 입력칸 위(질문 카드 자리)로 — `ChatTransport` 에 카드 읽기·누르기 메서드, 폰 transport 도 같이(없으면 말없이 숨음 — `.claude/rules/phone-parity-checklist.md`), 인박스에는 「Chat에서 답하기」 한 줄만(추천) ② `AgentUiCard.tsx` `CARD_THEME` 에 본문 12px·라벨 11/400·여백 0·`--a2ui-button-padding: 4px 12px`·모서리 6 + 기울임·primary 테두리 CSS ③ 허용 목록에 Text h4 만 열기 ④ 더 넣을 부품 후보: 세션 링크 칩·문서 링크(앱 전용) > `DateTimeInput` > `Slider` > `Tabs` · `List`(반복 틀 — 막아 둔 이유 0016) · `Image`(16KB 한도로 사실상 불가). 캡처 스펙은 워크트리의 `tests/terminal/_capture-a2ui-usecases.spec.ts`(커밋 안 함, `UC_THEME_MOCK=1`).
+- Owner: 없음
+
 ### 릴리즈 전체 스위트에서만 지는 시험 두 개 — T160:162 · T40 좁은 창 (부하 간헐)
 - Discovered: 2026-11-29 v1.39.0 `release.cjs --build`(78829b7, 37.1분).
 - Evidence: 전체 스위트 2005 통과 · 2 실패 — T160 `a failed Codex turn shows why …`(모의 Codex 화면에 「Approaching rate limits」가 안 뜬 채 시간 초과) · T40 `narrow window keeps rows readable`(`[data-related-last-line=…helper…]` 5초 안에 안 보임). 같은 커밋에서 둘만 `--workers=1 --repeat-each=3` → 18/18 통과. 그때 머신 부하 7~92(다른 세션 Electron·claude·tsc). 기록: `~/Downloads/_batches/rel-1390/full-suite-78829b7.log` · `rerun-main.log`.
@@ -106,9 +114,18 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
   - **고정(Pin)·세션 폴더로 옮기기** — 폰의 새 쓰기라 결정 0009 고침(이름·끝내기처럼)이 먼저. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
   - **인박스 요청 → 폰 알림·목록 점** — `PhonePush.onStatus` 는 질문·턴 끝만. 아래 「폰에서 Mac 인박스 보기·바로 답」(사람 11-06 「일단 백로그로」)에 함께 묶는다.
   - **헤더 ‹ › 뒤로·앞으로 · 상위 세션 바로가기 · Search Files · System Monitor(줄 관리)** — 폰은 한 화면이라 ‹ › 는 브라우저 뒤로 가기와 겹친다. Search Files 는 0010(대화가 이름 댄 파일만), 줄 관리는 0014 범위라 결정이 먼저.
+  - **세션 목록 전체 접기·펼치기 · View ▾** — 제보 9b9d55d0(11-29, 폰): 「여기도 폴더 전체 접기 / view 정리 등 가능했으면」. 폰은 폴더 하나씩 접기(T173)와 List·Tree 만 있고, Mac 사이드바의 전체 접기/펼치기·`View ▾` 가 없다. 폰 쓰기 아님(localStorage) — 결정 없이 된다.
 - Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. `@` 파일은 결정 0010(대화가 이름 댄 파일만)의 범위를 넓히는 일이라 결정이 먼저다.
 - Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
 - Fix direction: 하나씩 이 항목에서 떼어 제 항목으로 옮긴다. 새 기능 PR 은 `.claude/rules/phone-parity-checklist.md` 의 「폰:」 한 줄을 적는다.
+- Owner: 없음
+
+### clim 에 질문 카드 읽기·답하기(B2) — Control API 경로가 없다
+- Discovered: 2026-11-29 cli-gap-1129 조사(`~/Downloads/_batches/cli-gap-1129/reports/cli-gap.md` B2 — 진행 추천·상위 5 의 다섯째). 같은 회차에 B1·B3·B6 은 #224 로 넣고 B2 는 크기(M) 때문에 뺐다.
+- Evidence: 앱은 `promptScreen.readPrompt` 로 질문 메뉴를 카드로 읽고 `prompt-answer` IPC 가 서명을 다시 확인한 뒤 키를 보낸다(Chat 카드). Control API 에는 이 둘이 없어 AI 는 `clim read` 로 화면을 보고 `--keys down,enter` 로 키 순서를 짐작한다 — 메뉴가 바뀐 뒤에 답할 수 있다.
+- Why deferred: 이번 회차 범위(S 크기 먼저) 밖. 키 순서·서명은 Chat 카드 경로를 그대로 써야 해서 T73·T112 수준의 시험이 같이 필요하다.
+- Trigger: AI 가 질문 메뉴에 잘못 답한 사례가 나오거나, 팀장 세션이 질문 대기 세션에 자동으로 답해야 할 때.
+- Fix direction: `GET /v1/sessions/:id/prompt` → `ConversationService` 의 카드(보기·강조·서명) · `POST /v1/sessions/:id/prompt` `{ signature, choice | text }` → `prompt-answer` 와 같은 서명 확인(바뀌었으면 409 `prompt_changed`). MCP 도구 둘 · `clim prompt` · 폰 아님(0009).
 - Owner: 없음
 
 ### `check:publish` 의 「unpushed release commit」이 `docs(release-todos)` 커밋을 릴리즈로 읽는다

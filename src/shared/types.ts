@@ -252,10 +252,16 @@ export interface UserSettings {
     showSourceControl?: boolean
     /**
      * Main-header buttons the person turned off (d5efaf86) — ids from HEADER_BUTTONS. Absent (an older store):
-     * every button shows. Source Control is not here: it keeps its own `showSourceControl`. A hidden button's
+     * every button shows. Source Control and the AI mark are not here: each keeps its own flag (`showSourceControl`, `showAiBadge`). A hidden button's
      * shortcut still works.
      */
     hiddenHeaderButtons?: string[]
+    /**
+     * The green robot left of Terminal / Chat in the main header (fb-1129 ba3e72b1) — default: false. It only says
+     * «an AI drives this session»; the sidebar row carries the same mark, and the mark is not a control. Opt-in, so
+     * existing stores lose it too; the split panes' own mark and the sidebar's are not affected.
+     */
+    showAiBadge?: boolean
     /** Offer the Tree layout (sessions under the session that opened them) in the sidebar's All sessions view (default: true). Off shows the list only. */
     showSessionTree?: boolean
     /**
@@ -406,6 +412,10 @@ export interface SystemInfo {
             idle: number
             total: number
         }
+        /** Each core's busy percentage over the same window, in `os.cpus()` order (fb-1129 2eef9f1a) */
+        perCore?: number[]
+        /** «10 cores (4 P + 6 E)» on Apple Silicon, «8 cores» elsewhere */
+        coreSummary?: string
     }
     memory: {
         totalGB: string
@@ -463,7 +473,7 @@ export type ShortcutAction =
     | 'nextWorkspace' | 'prevWorkspace'
     | 'nextSplitPane' | 'prevSplitPane'
     | 'toggleSidebar' | 'toggleSettings'
-    | 'fileSearch' | 'contentSearch'
+    | 'fileSearch' | 'contentSearch' | 'searchSessions'
     | 'newSession' | 'closeSession' | 'clearSession' | 'renameSession'
     | 'toggleMemo' | 'toggleRelated' | 'toggleChecklists'
     | 'revealInFinder' | 'openInEditor'
@@ -495,6 +505,8 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     toggleSettings:  { key: ',', modifiers: ['mod'], code: ',' },
     fileSearch:      { key: 'P', modifiers: ['mod'], code: 'p' },
     contentSearch:   { key: 'F', modifiers: ['mod', 'shift'], code: 'f' },
+    // S for sessions: opens (or refocuses) the sidebar's «Search projects and sessions» box. Free in the app and macOS; ⌘⇧ chords never reach the terminal.
+    searchSessions:  { key: 'S', modifiers: ['mod', 'shift'], code: 's' },
     newSession:      { key: 'T', modifiers: ['mod'], code: 't' },
     closeSession:    { key: 'W', modifiers: ['mod'], code: 'w' },
     clearSession:    { key: 'K', modifiers: ['mod'], code: 'k' },
@@ -560,6 +572,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     toggleSettings:  { label: 'Toggle Settings',     description: 'Open or close settings',                   group: 'ui' },
     fileSearch:      { label: 'File Search',         description: 'Search files by name',                     group: 'search' },
     contentSearch:   { label: 'Content Search',      description: 'Search inside file contents',              group: 'search' },
+    searchSessions:  { label: 'Search Sessions',     description: 'Search projects and sessions in the sidebar', group: 'search' },
     newSession:      { label: 'New Tab',             description: 'Create a new terminal tab',                group: 'actions' },
     closeSession:    { label: 'Close Session',       description: 'End the current session and go to the tab beside it', group: 'actions' },
     clearSession:    { label: 'Clear Terminal',      description: 'Clear terminal scrollback buffer',         group: 'actions' },
@@ -1343,6 +1356,7 @@ export interface PhoneState {
  * it had before (it also hides the split panes' Git button).
  */
 export const HEADER_BUTTONS = [
+    { id: 'aiBadge', label: 'AI mark' },
     { id: 'viewToggle', label: 'Terminal / Chat' },
     { id: 'checklists', label: 'Checklists' },
     { id: 'parentSession', label: 'Parent session' },
@@ -1356,14 +1370,17 @@ export const HEADER_BUTTONS = [
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']
 
-export function headerButtonShown(settings: Pick<UserSettings, 'hiddenHeaderButtons' | 'showSourceControl'>, id: HeaderButtonId): boolean {
+export function headerButtonShown(settings: Pick<UserSettings, 'hiddenHeaderButtons' | 'showSourceControl' | 'showAiBadge'>, id: HeaderButtonId): boolean {
     if (id === 'sourceControl') return settings.showSourceControl ?? true
+    // the one button that starts hidden: an indicator, not a control (fb-1129 ba3e72b1)
+    if (id === 'aiBadge') return settings.showAiBadge === true
     return !(Array.isArray(settings.hiddenHeaderButtons) && settings.hiddenHeaderButtons.includes(id))
 }
 
 /** The settings with `id` shown or hidden. */
-export function withHeaderButton<T extends Pick<UserSettings, 'hiddenHeaderButtons' | 'showSourceControl'>>(settings: T, id: HeaderButtonId, shown: boolean): T {
+export function withHeaderButton<T extends Pick<UserSettings, 'hiddenHeaderButtons' | 'showSourceControl' | 'showAiBadge'>>(settings: T, id: HeaderButtonId, shown: boolean): T {
     if (id === 'sourceControl') return { ...settings, showSourceControl: shown }
+    if (id === 'aiBadge') return { ...settings, showAiBadge: shown }
     const hidden = (Array.isArray(settings.hiddenHeaderButtons) ? settings.hiddenHeaderButtons : []).filter((item) => item !== id)
     return { ...settings, hiddenHeaderButtons: shown ? hidden : [...hidden, id] }
 }
