@@ -325,13 +325,10 @@ function App() {
     useEffect(() => {
         pluginTabs.hide()
     }, [onScreenSessionKey, pluginTabs.hide])
-    // ⌘W inside a plugin's frame reaches main only (another process); main sends it here instead of closing the window
-    const pluginTabsRef = useRef(pluginTabs)
-    pluginTabsRef.current = pluginTabs
-    useEffect(() => window.api.onPluginFrameCloseKey(() => {
-        const { activeId, close } = pluginTabsRef.current
-        if (activeId) close(activeId)
-    }), [])
+    // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
+    // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
+    const pluginFrameCloseRef = useRef<() => void>(() => {})
+    useEffect(() => window.api.onPluginFrameCloseKey(() => pluginFrameCloseRef.current()), [])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,
@@ -960,6 +957,15 @@ function App() {
     }
 
     // Handle removing a session (or a document pane) from split view
+    pluginFrameCloseRef.current = (): void => {
+        if (pluginTabs.activeId) {
+            pluginTabs.close(pluginTabs.activeId)
+            return
+        }
+        const paneId = splitLayout?.sessionIds[activeSplitIndex]
+        if (paneId && isDocPaneId(paneId) && docPanes.panes.get(paneId)?.plugin) handleRemoveFromSplit(paneId)
+    }
+
     const handleRemoveFromSplit = (sessionId: string) => {
         if (!splitLayout) return
         const result = splitAfterRemove(splitLayout.sessionIds, activeSplitIndex, sessionId, docPanes.returnTo())
@@ -1527,7 +1533,10 @@ function App() {
             if (pluginTabs.activeId) pluginTabs.close(pluginTabs.activeId)
             else void handleCloseSession(workspaceId, sessionId)
         },
-        onClearSession: handleClearSession,
+        // ⌘K on a plugin page would clear the hidden session's scrollback — it does nothing there
+        onClearSession: (sessionId: string) => {
+            if (!pluginTabs.activeId) handleClearSession(sessionId)
+        },
         onRenameSession: (sessionId: string) => {
             // Dispatch custom event to Sidebar
             window.dispatchEvent(new CustomEvent('rename-session-request', { detail: { sessionId } }))

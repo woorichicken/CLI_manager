@@ -5,7 +5,7 @@ import type { AddressInfo } from 'net'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
 
 /**
  * T219 — plugins in the app (decision 0016), end to end:
@@ -406,25 +406,49 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(pageTab).toHaveCount(0)
     await expect(page.locator(`[data-session-tab="${SESSION}"]`)).toHaveAttribute('data-active', 'true')
     expect(app.windows().length).toBe(windowsBefore)
-    // …and from the native input path with the plugin's frame focused: the tab closes, the window stays. (Headless,
-    // sendInputEvent reaches the app's page even then, so this does not prove main's catch for a key typed inside the
-    // frame — a build without that catch passes too. That catch needs a hand check in the real app.)
+    // …and with the keys inside the plugin's frame: the renderer never sees ⌘W there (another process) and macOS hands it
+    // to the Window menu's Close — a real OS ⌘W closed the window before (team-lead hand check 11-30, `role: 'close'`
+    // with before-input-event's preventDefault). The menu item is ours now: called the way the menu calls it, with the
+    // frame focused, it closes the tab and the window stays; a build with `role: 'close'` back closes the window.
+    const menuClose = (): Promise<void> => app.evaluate(({ BrowserWindow, Menu }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        const item = Menu.getApplicationMenu()?.getMenuItemById('window-close')
+        if (!item) throw new Error('no window-close menu item')
+        item.click(undefined, win, win.webContents)
+    })
+    const focusPluginFrame = async (): Promise<void> => {
+        await frameIn().evaluate(() => { document.body.tabIndex = -1; document.body.focus() })
+        expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.focusedFrame?.url ?? '')).toMatch(/^climanager-plugin:/)
+    }
+    const liveWindows = (): Promise<number> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length)
     await page.getByTestId('plugins-header-button').click()
     await page.locator('[data-plugin-tab-open="hello-todos"]').click()
     await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    // ⌘K on the page does not clear the hidden session's scrollback
+    const scrollbackBefore = await termText(page, SESSION)
+    expect(scrollbackBefore.trim().length).toBeGreaterThan(0)
+    await tabPage.getByTestId('plugin-tab-title').click()
+    await page.keyboard.press('Meta+k')
+    await page.waitForTimeout(500)
+    expect(await termText(page, SESSION)).toBe(scrollbackBefore)
     await tabFrame.locator('[data-todo="t1"]').click()
-    await frameIn().evaluate(() => { document.body.tabIndex = -1; document.body.focus() })
-    expect(await app.evaluate(({ BrowserWindow }) => {
-        const win = BrowserWindow.getAllWindows()[0]
-        return win.webContents.focusedFrame?.url ?? ''
-    })).toMatch(/^climanager-plugin:/)
-    await app.evaluate(({ BrowserWindow }) => {
-        const win = BrowserWindow.getAllWindows()[0]
-        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: ['meta'] })
-        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'W', modifiers: ['meta'] })
-    })
+    await focusPluginFrame()
+    await menuClose()
     await expect(pageTab).toHaveCount(0)
-    expect(app.windows().length).toBe(windowsBefore)
+    await page.waitForTimeout(300)
+    expect(await liveWindows()).toBe(windowsBefore)
+    // the same from a plugin's split pane: the pane leaves the split, the window stays
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-panel-open="hello-todos"]').click()
+    const splitPane = page.locator('[data-plugin-pane="hello-todos"]')
+    await expect(splitPane).toBeVisible()
+    await expect(page.frameLocator('[data-plugin-pane="hello-todos"] [data-plugin-frame="hello-todos"]').locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await page.frameLocator('[data-plugin-pane="hello-todos"] [data-plugin-frame="hello-todos"]').locator('[data-todo="t1"]').click()
+    await focusPluginFrame()
+    await menuClose()
+    await expect(splitPane).toHaveCount(0)
+    await page.waitForTimeout(300)
+    expect(await liveWindows()).toBe(windowsBefore)
     // a new session coming on screen (not a sidebar click) sends the page to the back too
     await page.getByTestId('plugins-header-button').click()
     await page.locator('[data-plugin-tab-open="hello-todos"]').click()

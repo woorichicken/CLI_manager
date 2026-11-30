@@ -1312,15 +1312,6 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             // 렌더러로 IPC 전송 (터미널 폰트 크기 조정)
             mainWindow?.webContents.send('terminal-zoom', input.key)
         }
-        // ⌘W with the keys inside a plugin's frame (a tab page or a split pane): the renderer never sees the key — the
-        // frame is another process — and the Window menu's Close would close the app's window. The renderer closes the tab.
-        if (isModifier && input.type === 'keyDown' && input.key.toLowerCase() === 'w' && !input.shift && !input.alt) {
-            const frame = mainWindow?.webContents.focusedFrame
-            if (frame && frame !== mainWindow?.webContents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`)) {
-                event.preventDefault()
-                mainWindow?.webContents.send('plugin-frame-close-key')
-            }
-        }
     })
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -1622,7 +1613,28 @@ app.whenReady().then(async () => {
             label: 'Window',
             submenu: [
                 { role: 'minimize' },
-                { role: 'close' },
+                // Close (⌘W) as our own item, not `role: 'close'`: with the keys inside a plugin's frame the renderer never
+                // sees ⌘W (the frame is another process) and macOS hands it to this menu — `before-input-event`'s
+                // preventDefault does not stop that (team-lead hand check 11-30: the window closed 4 ms later). So the menu
+                // asks the renderer to close the plugin's tab instead; anywhere else it closes the window as before.
+                {
+                    id: 'window-close',
+                    label: 'Close Window',
+                    accelerator: 'CmdOrCtrl+W',
+                    click: (_item, focusedWindow) => {
+                        if (!(focusedWindow instanceof BrowserWindow) || focusedWindow.isDestroyed()) {
+                            focusedWindow?.close()
+                            return
+                        }
+                        const contents = focusedWindow.webContents
+                        const frame = contents.focusedFrame
+                        if (frame && frame !== contents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`)) {
+                            contents.send('plugin-frame-close-key')
+                            return
+                        }
+                        focusedWindow.close()
+                    }
+                },
                 { role: 'togglefullscreen' }
             ]
         }
