@@ -437,6 +437,21 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     await expect(pageTab).toHaveCount(0)
     await page.waitForTimeout(300)
     expect(await liveWindows()).toBe(windowsBefore)
+    // …also when the menu is called with no focused window (Electron's count can be none with the keys in a frame):
+    // the main window's plugin frame still gets its tab closed, the window stays
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-tab-open="hello-todos"]').click()
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await tabFrame.locator('[data-todo="t1"]').click()
+    await focusPluginFrame()
+    await app.evaluate(({ Menu }) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById('window-close')
+        if (!item) throw new Error('no window-close menu item')
+        item.click(undefined, undefined, undefined)
+    })
+    await expect(pageTab).toHaveCount(0)
+    await page.waitForTimeout(300)
+    expect(await liveWindows()).toBe(windowsBefore)
     // the same from a plugin's split pane: the pane leaves the split, the window stays
     await page.getByTestId('plugins-header-button').click()
     await page.locator('[data-plugin-panel-open="hello-todos"]').click()

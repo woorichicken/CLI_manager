@@ -328,7 +328,10 @@ function App() {
     // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
     // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
     const pluginFrameCloseRef = useRef<() => void>(() => {})
-    useEffect(() => window.api.onPluginFrameCloseKey(() => pluginFrameCloseRef.current()), [])
+    useEffect(() => window.api.onPluginFrameCloseKey(() => {
+        console.log('[plugin-frame-close] received')
+        pluginFrameCloseRef.current()
+    }), [])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,
