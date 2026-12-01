@@ -9,10 +9,9 @@ import type { StoredLink } from './ClaudeSessionSync'
  * Finds the OpenCode session each terminal shows, so the chat can read it and a restart can resume it
  * (`opencode --session <id>`).
  *
- * OpenCode 1.18.15 (measured 2026-11-27) holds no file per session — every session of every project is in
- * one SQLite store, which every running OpenCode keeps open — and herdr learns the id from a plugin it
- * installs into the person's OpenCode config, which this app does not do (decision 0002). What a terminal
- * does show of it:
+ * OpenCode keeps every session in one SQLite store. The 1.18.15 TUI holds that store open. The 2.4.3 TUI
+ * talks to a shared background service, or to its own `serve --stdio` child with `--standalone`. What a
+ * terminal shows of its session:
  *
  * 1. The top-level sessions of the process's folder whose title the terminal title OpenCode sets
  *    stands for — `OC | <session title>`, once the first answer named it (ovis paneSession, MIT); several
@@ -23,10 +22,11 @@ import type { StoredLink } from './ClaudeSessionSync'
  *
  * Bound only when exactly one session is left. Two OpenCodes in one folder whose sessions share a title, or
  * a title not written to the store yet, stay unbound until it is clear — a wrong session in the chat is worse
- * than none. The store is the one the process holds open (lsof), so `OPENCODE_DB`/`XDG_DATA_HOME` are followed.
+ * than none. Prefer the store open in the TUI or its private server; the shared service uses the default.
  *
  * Cost: a stat of the default store and its WAL per tick, and the terminal titles. The process table and lsof
- * run only when either changed, or at most every FULL_SCAN_MS. No store on this Mac: nothing runs.
+ * run only when either changed, or at most every FULL_SCAN_MS. With no default store, a title from OpenCode
+ * can still indicate a private store to look for.
  */
 
 export interface OpencodeProcess {
@@ -72,10 +72,10 @@ const MAX_DEPTH = 4
 const START_SLACK_MS = 2_000
 /** lsof must not hold a tick forever (a network volume): the tick gives up, the next tries again. */
 const LSOF_TIMEOUT_MS = 10_000
-/** OpenCode's subcommands (`opencode --help`, 1.18.15): no TUI session of their own on screen. */
-const NOT_INTERACTIVE = new Set(['acp', 'agent', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'mcp', 'models', 'plugin', 'pr', 'providers', 'run', 'serve', 'session', 'stats', 'uninstall', 'upgrade', 'web', '-h', '--help', '-v', '--version'])
+/** OpenCode 1.x/2.x subcommands outside the full-screen TUI, and CLI-only global switches. */
+const NOT_INTERACTIVE = new Set(['acp', 'agent', 'api', 'attach', 'auth', 'completion', 'db', 'debug', 'export', 'github', 'import', 'machine', 'mcp', 'mini', 'models', 'pair', 'plugin', 'pr', 'providers', 'reload', 'run', 'serve', 'service', 'session', 'stats', 'uninstall', 'update', 'upgrade', 'web', '-h', '--help', '-v', '--version', '--wizard', '--completions'])
 /** Its options that take a value, so the value stays with its option. */
-const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors'])
+const VALUE_FLAGS = new Set(['-m', '--model', '--agent', '--port', '--hostname', '--log-level', '--mdns-domain', '--cors', '--server'])
 /** Options that name the session or the first prompt: dropped from a restart command (`--session <id>` is added). */
 const SESSION_FLAGS = new Set(['-s', '--session', '--prompt'])
 const SESSION_SWITCHES = new Set(['-c', '--continue', '--fork'])
@@ -123,24 +123,27 @@ export class OpencodeSessionSync {
 
     private async sync(now: number): Promise<void> {
         const store = this.deps.defaultStore()
-        let mark: string
+        let mark = ''
         try {
             const db = store ? statSync(store) : null
-            if (!db) return // OpenCode never ran here
-            let wal = ''
-            try {
-                const stat = statSync(`${store}-wal`)
-                wal = `${stat.size}:${stat.mtimeMs}`
-            } catch {
-                // no WAL: OpenCode is not running, or checkpointed on exit
+            if (db) {
+                let wal = ''
+                try {
+                    const stat = statSync(`${store}-wal`)
+                    wal = `${stat.size}:${stat.mtimeMs}`
+                } catch {
+                    // no WAL: OpenCode is not running, or checkpointed on exit
+                }
+                mark = `${db.ino}:${db.mtimeMs}:${wal}`
             }
-            mark = `${db.ino}:${db.mtimeMs}:${wal}`
         } catch {
-            return
+            // A standalone server can use a different data folder.
         }
         const ptyPids = this.deps.ptyPids()
         if (ptyPids.size === 0) return
-        const titles = [...ptyPids.values()].map((id) => `${id}=${this.deps.title(id) ?? ''}`).join('\n')
+        const titled = [...ptyPids.values()].map((id) => ({ id, title: this.deps.title(id) ?? '' }))
+        if (!mark && !titled.some(({ title }) => title === 'OpenCode' || opencodeTitleStart(title) !== null)) return
+        const titles = titled.map(({ id, title }) => `${id}=${title}`).join('\n')
         if (mark === this.mark && titles === this.titles && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
         const rows = await (this.deps.processes ?? readProcesses)()
         if (rows.length === 0) return // ps failed: next tick tries again
@@ -155,7 +158,7 @@ export class OpencodeSessionSync {
             if (!isInteractiveOpencode(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
             if (!terminalId) continue
-            const id = await this.sessionOf(row, terminalId, store, now, taken)
+            const id = await this.sessionOf(row, terminalId, store, rows, now, taken)
             if (!id) continue
             taken.add(id)
             found.push({ terminalId, id, args: row.args, pid: row.pid })
@@ -181,10 +184,19 @@ export class OpencodeSessionSync {
         }
     }
 
-    private async sessionOf(row: OpencodeProcess, terminalId: string, fallbackStore: string | null, now: number, taken: Set<string>): Promise<string | null> {
-        const open = await (this.deps.openFiles ?? readOpenFiles)(row.pid)
-        const stores = open.files.filter((file) => file.endsWith('.db'))
-        const store = stores.find((file) => path.basename(path.dirname(file)) === 'opencode') ?? stores[0] ?? fallbackStore
+    private async sessionOf(row: OpencodeProcess, terminalId: string, fallbackStore: string | null, rows: OpencodeProcess[], now: number, taken: Set<string>): Promise<string | null> {
+        const openFiles = this.deps.openFiles ?? readOpenFiles
+        const open = await openFiles(row.pid)
+        const args = opencodeArguments(row.args) ?? []
+        let store = storeFromFiles(open.files)
+        if (!store && args.includes('--standalone')) {
+            const server = rows.find((process) => process.ppid === row.pid && isPrivateServer(process.args))
+            if (server) store = storeFromFiles((await openFiles(server.pid)).files)
+        } else if (!store && !args.some((word) => word === '--server' || word.startsWith('--server='))) {
+            // A client pointed at an explicit URL may be showing sessions from another machine/store.
+            store = fallbackStore ?? undefined
+        }
+        if (!store) return null
         const fromTitle = this.titled(row, terminalId, open.cwd, store, now, taken)
         if (fromTitle !== undefined) return fromTitle
         // no session title on screen yet: the one the command line opened
@@ -235,6 +247,17 @@ function opencodeArguments(args: string): string[] | null {
     if (program === 'opencode' || program === 'opencode.exe') return all.slice(1)
     if ((program === 'node' || program === 'bun') && all[1] && path.basename(all[1]) === 'opencode') return all.slice(2)
     return null
+}
+
+/** 2.4.3 puts the standalone TUI's SQLite connection in this direct child. */
+function isPrivateServer(args: string): boolean {
+    const rest = opencodeArguments(args)
+    return rest?.[0] === 'serve' && rest.includes('--stdio')
+}
+
+function storeFromFiles(files: string[]): string | undefined {
+    const stores = files.filter((file) => file.endsWith('.db'))
+    return stores.find((file) => path.basename(path.dirname(file)) === 'opencode') ?? stores[0]
 }
 
 /** An opencode that shows a session in its TUI: not a subcommand (`run`, `serve`, `session list` …). */
@@ -293,6 +316,8 @@ export function opencodeStartCommand(stored: string | undefined): string {
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
     let current = pid
+    const ownTerminal = ptyPids.get(current)
+    if (ownTerminal) return ownTerminal // e.g. `exec opencode` replaces the shell
     for (let depth = 1; depth <= MAX_DEPTH; depth++) {
         const parent = parents.get(current)
         if (parent === undefined || parent <= 1) return null

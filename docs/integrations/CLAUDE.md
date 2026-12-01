@@ -76,7 +76,7 @@ invariants live in the root [`CLAUDE.md`](../../CLAUDE.md).
 - `agy --conversation <id>` clears its own resume command from the scrollback.
 - Re-verify with `REAL_AGY=1 REAL_AGY_CWD=<trusted folder>` (T179) whenever agy updates.
 
-### OpenCode `opencode` (verified 2026-11-27, v1.18.15)
+### OpenCode `opencode` (v1.18.15, 2026-11-27 and v2.4.3, 2026-12-01)
 
 - No hooks are installed: herdr learns the session from plugins it adds to the person's OpenCode config,
   which decision 0002 rules out. Status comes from the screen: working = the row under the composer
@@ -85,25 +85,27 @@ invariants live in the root [`CLAUDE.md`](../../CLAUDE.md).
   `↑↓ select  enter submit  esc dismiss`; permission: `△ Permission required` (herdr
   `manifests/opencode.toml`, Apache-2.0 — the permission screen was not recorded here).
 - Stop takes **two** Esc: the first only changes the row to `esc again to interrupt`. The step ends with
-  `error.name` `MessageAbortedError` — not a failure in the chat.
+  `error.name` `MessageAbortedError` in 1.x. In 2.4.3 an early stop restored the draft and set
+  `session_v2.idle_outcome` to `interrupted` without keeping the prompt or printing an interruption line.
 - The composer is rows behind `┃` closed by `╹▀▀▀…`; its last row is the agent · model row. An empty one
-  shows `Ask anything... "…"` in the muted colour the model row draws `·` in. A toast is boxed in `┃` too,
-  but never closed by `╹▀`.
+  shows `Ask anything... "…"` in 1.x and `Ask anything… "…"` in 2.x. In 2.4.3 the model row's muted
+  colour can animate independently of the hint. A toast is boxed in `┃` too, but has no `╹▀` edge.
 - Store: one SQLite file for every session of every project — `OPENCODE_DB` (relative to the data folder)
   or `<XDG_DATA_HOME or ~/.local/share>/opencode/opencode.db`, also on macOS. 1.x tables `session` ·
-  `message` · `part` (2.x moves to `session_v2`, not read: the chat keeps the terminal). Rows are rewritten
-  in place while a step streams: read the session whole when `count`/`max(time_updated)` move. Read with
-  Node's built-in `node:sqlite` (`DatabaseSync`, read-only); largest session here (3,103 parts, 4.1MB) 100ms.
+  `message` · `part`. In 2.x, `session_v2` · `session_message` (`type` and `seq`). Assistant blocks are
+  inline in older rows and in `session_part` by `ordinal` in fresh 2.4.3 rows. The schemas can coexist
+  with the same session IDs. Rows can change in place while a step streams.
 - No file per session (lsof: only the store, its WAL and SHM). The session is named by `--session <id>` on
   the command line, else by the terminal title OpenCode sets, `OC | <session title>` (cut to 40), within the
   process's folder (`session.directory`, a realpath). The title appears with the first answer; the home
-  screen and an unnamed session are titled `OpenCode`.
+  screen and an unnamed session are titled `OpenCode`. In 2.4.3 the TUI uses a shared service by
+  default. With `--standalone`, a direct child (`opencode serve --stdio --port 0`) holds the SQLite handle.
 - `text` parts with `synthetic: true` are OpenCode's own (an @file's read, «Continue if you have next steps»
   after a compaction); a compaction is a user message with a `compaction` part and an assistant step with
   `summary: true`.
 - Recording without touching the person's store: `XDG_DATA_HOME`/`XDG_STATE_HOME` → a temp folder, with
-  `auth.json` copied in (0600, removed after). `-m <model>` is ignored when the model is not in `opencode
-  models`; the free models hit a usage limit (`Free usage exceeded … retrying`) — try another free one.
+  `auth.json` copied in (0600, removed after). The v2 full-screen TUI accepts `--session` and
+  `--standalone`. Set its model with `OPENCODE_CONFIG_CONTENT`; the v1 TUI takes `-m <model>`.
 - Re-verify with `REAL_OPENCODE=1 [REAL_OPENCODE_MODEL=opencode/<free model>]` (T196) whenever OpenCode updates.
 
 ### Claude Code as a driven TUI — AI Control API (verified 2026-09-22, v2.1.278)
