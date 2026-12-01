@@ -256,6 +256,29 @@ test.describe('T26 session navigation', () => {
         await expect.poll(() => visibleSession(page)).toBe('s-1')
     })
 
+    // fb-1201 r2: Close Tab's default is ⌘⇧W — a W key, so it is claimed before the text-field and modal checks too
+    test('Cmd+Shift+W (Close Tab) never reaches the menu: in the rename field it closes the tab, with Settings open nothing', async () => {
+        const page = await launchThree()
+        await activateSession(page, 'T26TWO')
+        await expect(page.locator('[data-session-tab="s-2"]')).toHaveCount(1)
+        await watchCmdW(page)
+        await page.keyboard.press('Meta+r')
+        await expect(page.locator('[data-session-item="s-2"] input')).toBeFocused()
+        await page.keyboard.press('Meta+Shift+KeyW')
+        await expect.poll(() => cmdWSwallowed(page), { message: 'Cmd+Shift+W must not reach the menu' }).toEqual([true])
+        // the tab goes, the session stays
+        await expect(page.locator('[data-session-tab="s-2"]')).toHaveCount(0)
+        await expect(page.locator('[data-session-item="s-2"]')).toHaveCount(1)
+
+        await page.locator('button[title^="Settings"]').first().click()
+        await expect(page.getByTestId('settings-search')).toBeVisible()
+        const rows = await page.locator('[data-session-item]').count()
+        await page.keyboard.press('Meta+Shift+KeyW')
+        await expect.poll(() => cmdWSwallowed(page)).toEqual([true, true])
+        await expect(page.getByTestId('settings-search')).toBeVisible()
+        expect(await page.locator('[data-session-item]').count()).toBe(rows)
+    })
+
     test('Cmd+W right after Cmd+T does not reach the menu', async () => {
         const page = await launchThree()
         await activateSession(page, 'T26TWO')
