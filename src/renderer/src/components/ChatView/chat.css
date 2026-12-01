@@ -635,11 +635,12 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 /* the first read is slow: why it waits (fb-1112) */
 .chat-reading-slow { margin: 0; font-size: 0.85em; color: var(--chat-dim); }
 
-/* Find in this chat (⌘F — fb-1201 69b80649): a bar over the chat's top right; matches painted, the text untouched */
+/* Find in this chat (⌘F — fb-1201 69b80649): a bar over the chat's top right, left of the session memo's button
+   (SessionMemo: right-14, 28px); matches painted, the text untouched */
 .chat-find {
-    position: absolute; top: 8px; right: 18px; z-index: 6; display: flex; align-items: center; gap: 4px;
+    position: absolute; top: 8px; right: 96px; z-index: 6; display: flex; align-items: center; gap: 4px;
     padding: 4px 6px; border-radius: 8px; background: var(--chat-bg); border: 1px solid var(--chat-line);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 36px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 112px);
 }
 .chat-find-icon { color: var(--chat-faint); flex-shrink: 0; }
 .chat-find input { width: 200px; min-width: 0; background: transparent; border: 0; outline: none; color: var(--chat-fg); font-size: 12px; }
