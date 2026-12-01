@@ -37,9 +37,26 @@ export function onOpenThreadChange(parentId: string, listener: Listener): () => 
  * parent, taken by the view that shows it.
  */
 const revealRequests = new Map<string, string>()
+const revealListeners = new Map<string, Set<() => void>>()
 
 export function requestThreadReveal(parentId: string, childId: string): void {
     revealRequests.set(parentId, childId)
+    // a parent's Chat already showing that thread changes nothing else: it hears the request here
+    for (const listener of revealListeners.get(parentId) ?? []) listener()
+}
+
+/** A mounted Chat view hears a reveal asked for while its panel already shows that thread. */
+export function onThreadRevealRequest(parentId: string, listener: () => void): () => void {
+    let set = revealListeners.get(parentId)
+    if (!set) {
+        set = new Set()
+        revealListeners.set(parentId, set)
+    }
+    set.add(listener)
+    return () => {
+        set!.delete(listener)
+        if (set!.size === 0) revealListeners.delete(parentId)
+    }
 }
 
 /** The child whose reply the parent's Chat should show, without taking it (the view takes it once it scrolled). */

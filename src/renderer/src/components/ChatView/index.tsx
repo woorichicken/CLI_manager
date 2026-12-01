@@ -18,7 +18,7 @@ import { ForkDialog, ForkNotice, type ForkProgress, type ForkTarget } from './Fo
 import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadGroups'
 import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
-import { clearThreadReveal, onOpenThreadChange, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
+import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
@@ -228,6 +228,8 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
     // The sidebar's Threads list opens a panel in a view that is already on screen.
     useEffect(() => embedded || touch ? undefined : onOpenThreadChange(sessionId, setSelectedThreadId), [sessionId, embedded, touch])
     const closeThread = useCallback((): void => {
+        // a reveal still waiting for this panel goes with it — it must not move the chat later
+        clearThreadReveal(sessionId)
         setOpenThread(sessionId, null)
         setSelectedThreadId(null)
         window.setTimeout(() => composer.current?.focus(), 0)
@@ -673,7 +675,10 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
         setOnlyMine(false)
         revealTurn(Number(turn.dataset.turnIndex))
     }
-    // a thread opened from the sidebar's Threads list: its parent reply, shown and lit (fb-1201 9f8c6615)
+    // a thread opened from the sidebar's Threads list: its parent reply, shown and lit (fb-1201 9f8c6615). The
+    // phone has no Threads list (touch), a thread's own pane none either (embedded).
+    const [revealAsked, setRevealAsked] = useState(0)
+    useEffect(() => (embedded || touch ? undefined : onThreadRevealRequest(sessionId, () => setRevealAsked((n) => n + 1))), [sessionId, embedded, touch])
     useEffect(() => {
         if (embedded || touch || !selectedThread || !sourceSnapshot) return
         if (pendingThreadReveal(sessionId) !== selectedThread.childId) return
@@ -693,7 +698,7 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
         const wanted = selectedThread.turnIndex !== undefined ? sourceSnapshot.totalTurns - selectedThread.turnIndex + 1 : loaded + moreTurns
         setLimit((current) => Math.max(current, Math.min(sourceSnapshot.totalTurns, wanted)))
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedThread, sourceSnapshot, sessionId, embedded, touch])
+    }, [selectedThread, sourceSnapshot, sessionId, embedded, touch, revealAsked])
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)

@@ -16,7 +16,7 @@ export function findInTurns(root: HTMLElement, query: string): Range[] {
     const wanted = query.trim().toLowerCase()
     if (!wanted) return []
     const ranges: Range[] = []
-    for (const turn of Array.from(root.querySelectorAll<HTMLElement>('[data-testid="chat-turn"]'))) {
+    for (const turn of Array.from(root.querySelectorAll<HTMLElement>('.chat-turn'))) {
         const walker = document.createTreeWalker(turn, NodeFilter.SHOW_TEXT, {
             acceptNode: (node) => ((node.parentElement?.closest('button[data-testid="chat-copy-mine"], .chat-turn-foot') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT))
         })
@@ -63,6 +63,9 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
     const [matches, setMatches] = useState<Range[]>([])
     const [current, setCurrent] = useState(0)
     const input = useRef<HTMLInputElement>(null)
+    /** the view moves to the current match only when the person asked (new words, a step) — not when a working
+     *  agent's new turns make the matches read again, or the chat would be pulled back while they scroll away */
+    const scrollWanted = useRef(false)
 
     useEffect(() => {
         input.current?.focus()
@@ -77,7 +80,10 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
         setCurrent((at) => (next.length === 0 ? 0 : Math.min(at, next.length - 1)))
     }, [query, version, scroller])
     // a new query starts at the first match
-    useEffect(() => setCurrent(0), [query])
+    useEffect(() => {
+        setCurrent(0)
+        scrollWanted.current = true
+    }, [query])
 
     // paint them; the current one in view
     useLayoutEffect(() => {
@@ -91,7 +97,8 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
         }
         const range = matches[current]
         const root = scroller.current
-        if (range && root) {
+        if (range && root && scrollWanted.current) {
+            scrollWanted.current = false
             const box = range.getBoundingClientRect()
             const view = root.getBoundingClientRect()
             if (box.top < view.top + 40 || box.bottom > view.bottom - 40) root.scrollTop += box.top - view.top - root.clientHeight / 3
@@ -104,6 +111,7 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
 
     const step = (by: 1 | -1): void => {
         if (matches.length === 0) return
+        scrollWanted.current = true
         setCurrent((at) => (at + by + matches.length) % matches.length)
     }
 
