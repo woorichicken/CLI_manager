@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 import { SETTINGS_INDEX, searchSettings } from '../../src/renderer/src/components/settingsIndex'
+import { SHORTCUT_LABELS } from '../../src/shared/types'
 
 /**
  * T208 — a search over the Settings list, like Apple's System Settings (74c893e6).
@@ -50,6 +51,19 @@ test.describe('T208 unit', () => {
         expect(tabs('zzzz')).toEqual([])
         // a tab's own name finds its settings
         expect(tabs('loop')).toContain('loop')
+    })
+
+    test('fb-1201 16b8be39: every shortcut is found in Keyboard — by name, description and group', () => {
+        const order = ORDER.map((item) => ({ ...item }))
+        const keyboard = (query: string): string[] =>
+            searchSettings(query, order)?.find((group) => group.category === 'keyboard')?.matches.map((entry) => entry.title) ?? []
+        // one row per shortcut, each under its own title
+        for (const info of Object.values(SHORTCUT_LABELS)) expect(keyboard(info.label), info.label).toContain(info.label)
+        expect(keyboard('scroll down')).toEqual(['Scroll Down a Page'])
+        // the description: «Reveal in Finder» says «Finder»; «Clear Terminal» says «scrollback»
+        expect(keyboard('scrollback')).toEqual(['Clear Terminal'])
+        // the group: «Memo» holds six
+        expect(keyboard('memo').length).toBeGreaterThanOrEqual(6)
     })
 })
 
@@ -130,6 +144,27 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await expect(modal.locator('[data-settings-group]')).toHaveCount(4)
     expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'phone', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor'])
     await expect(modal).toBeVisible()
+
+    // a shortcut, by its description (fb-1201 16b8be39): Keyboard, opened at its row
+    await search.fill('finder')
+    await expect.poll(listed).toEqual(['keyboard'])
+    await expect(modal.getByTestId('settings-search-match').first()).toHaveText('Reveal in Finder')
+    await page.keyboard.press('Enter')
+    await expect(modal.getByTestId('settings-category-keyboard')).toHaveClass(/bg-blue-600/)
+    await expect(content.locator('[data-settings-found="true"]')).toContainText('Reveal in Finder', { timeout: 5_000 })
+    await shot(page, modal, 'shortcut-found')
+    // many shortcuts match «memo»: «+N more» lists them all, and the last one is reachable
+    await search.fill('memo')
+    const more = modal.locator('[data-testid="settings-search-more"][data-category="keyboard"]')
+    await expect(more).toBeVisible()
+    await shot(page, modal, 'shortcut-more')
+    await more.click()
+    await expect(more).toHaveCount(0)
+    const keyboardMatches = modal.locator('[data-testid="settings-search-match"][data-category="keyboard"]')
+    expect(await keyboardMatches.count()).toBeGreaterThanOrEqual(6)
+    await keyboardMatches.filter({ hasText: 'Copy Memo Page' }).click()
+    await expect(content.locator('[data-settings-found="true"]').filter({ hasText: 'Copy Memo Page' })).toHaveCount(1, { timeout: 5_000 })
+    await search.fill('')
 
     // the index stays true: every title is drawn in its tab
     const missing: string[] = []

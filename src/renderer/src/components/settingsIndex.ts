@@ -6,6 +6,8 @@
  * that shows only while another switch is on would not be found to scroll to).
  */
 
+import { SHORTCUT_GROUP_NAMES, SHORTCUT_LABELS } from '../../../shared/types'
+
 export type SettingsCategory =
     | 'general'
     | 'sidebar'
@@ -31,7 +33,7 @@ export interface SettingsEntry {
     keywords?: string
 }
 
-export const SETTINGS_INDEX: SettingsEntry[] = [
+const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'general', title: 'Appearance', keywords: 'theme light dark colour color' },
     { category: 'general', title: 'Feedback Mode', keywords: 'feedback report widget bug' },
     { category: 'general', title: 'Show Welcome Screen', keywords: 'onboarding welcome tutorial getting started' },
@@ -77,6 +79,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     { category: 'port-monitoring', title: 'Action Logs', keywords: 'log logs kill' },
     { category: 'loop', title: 'Loop Detection', keywords: 'loop repeat autocron' }
 ]
+
+/**
+ * Every shortcut is a row of the Keyboard tab (fb-1201 16b8be39 — «each shortcut searchable too»): found by its name,
+ * its description and its group, and opened there at its row. Read from the same table the tab draws, so a new
+ * shortcut is searchable without touching this file.
+ */
+const SHORTCUT_ROWS: SettingsEntry[] = Object.values(SHORTCUT_LABELS).map((info) => ({
+    category: 'keyboard',
+    title: info.label,
+    keywords: `${info.description} ${SHORTCUT_GROUP_NAMES[info.group]} shortcut key`
+}))
+
+export const SETTINGS_INDEX: SettingsEntry[] = [...SETTINGS_ROWS, ...SHORTCUT_ROWS]
 
 /** Lower-case words (letters and digits); a query word matches the start of one of them. */
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)

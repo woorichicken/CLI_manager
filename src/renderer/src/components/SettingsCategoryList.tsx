@@ -14,6 +14,9 @@ export interface SettingsCategoryGroup {
 /** The key that focuses the search box while Settings is open (the handler below); the box shows it (fb-1129 cbbb5d7d). Fixed — not one of the remappable shortcuts. */
 const SETTINGS_SEARCH_KEY: KeyBinding = { key: 'F', modifiers: ['mod'], code: 'f' }
 
+/** Matches listed under a tab before its «+N more». */
+const MATCHES_SHOWN = 2
+
 /** How long a found setting stays lit after the search scrolls to it. */
 const HIGHLIGHT_MS = 1600
 
@@ -56,6 +59,9 @@ export function SettingsCategoryList({
     const input = useRef<HTMLInputElement>(null)
     const order = groups.flatMap((group) => group.items)
     const results = searchSettings(query, order)
+    /** the tabs whose «+N more» was pressed: all their matches listed (a search for «memo» finds six shortcuts) */
+    const [expanded, setExpanded] = useState<ReadonlySet<SettingsCategory>>(new Set())
+    useEffect(() => setExpanded(new Set()), [query])
 
     // ⌘F (Ctrl+F off macOS — on a Mac Ctrl+F is a text box's own key) while Settings is open: the search box
     useEffect(() => {
@@ -87,7 +93,7 @@ export function SettingsCategoryList({
             </button>
             {matches && (
                 <div className="pl-9 pr-2 pb-1" data-testid="settings-search-matches">
-                    {matches.slice(0, 2).map((entry) => (
+                    {(expanded.has(category.id) ? matches : matches.slice(0, MATCHES_SHOWN)).map((entry) => (
                         <button
                             key={entry.title}
                             type="button"
@@ -100,7 +106,17 @@ export function SettingsCategoryList({
                             {entry.title}
                         </button>
                     ))}
-                    {matches.length > 2 && <span className="block text-[10px] text-gray-600">+{matches.length - 2} more</span>}
+                    {matches.length > MATCHES_SHOWN && !expanded.has(category.id) && (
+                        <button
+                            type="button"
+                            data-testid="settings-search-more"
+                            data-category={category.id}
+                            onClick={() => setExpanded((current) => new Set(current).add(category.id))}
+                            className="block text-[10px] text-gray-600 hover:text-gray-300"
+                        >
+                            +{matches.length - MATCHES_SHOWN} more
+                        </button>
+                    )}
                 </div>
             )}
         </div>
