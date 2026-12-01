@@ -395,7 +395,8 @@ test.describe('T149 session tabs', () => {
         // the kept tab on screen has it; a preview tab does not
         await openMenu('s-2')
         await shot(page, 'make-preview-menu-1280')
-        await expect(page.locator(menuItem)).toHaveText('Unpin')
+        // the item's name (its keys follow it — fb-1201 r2)
+        await expect(page.locator(`${menuItem} .truncate`)).toHaveText('Unpin')
         await page.locator(menuItem).click()
         await expect.poll(() => previewTabs(page)).toEqual(['s-2'])
         await openMenu('s-2')
@@ -564,5 +565,84 @@ test.describe('T149 session tabs', () => {
         await item('close-all').click()
         await expect(page.getByTestId('session-tab-bar')).toHaveCount(0)
         await expect(sidebarRow(page, 's-1')).toBeVisible()
+    })
+    // fb-1201 r2: the tab menu's actions by keyboard, on the tab on screen (the focused pane in split view)
+    test('tab shortcuts: ⌘⇧P keeps and unpins, ⌘⇧W closes the tab and keeps the session, Close Others on its own key; split view takes the focused pane; the menu shows the keys', async () => {
+        const closeOthers = { key: 'Y', modifiers: ['mod', 'shift'], code: 'y' }
+        const page = await launchThree({ keyboard: { scrollShortcuts: true, showScrollButtons: true, shortcuts: { closeOtherTabs: closeOthers } } })
+        const openMenu = async (id: string): Promise<void> => {
+            await page.locator(`[data-session-tab="${id}"]`).click({ button: 'right' })
+            await expect(page.locator(`[data-session-tab-menu="${id}"]`)).toBeVisible()
+        }
+        const menuKeys = (item: string) => page.locator(`[data-tab-menu-item="${item}"] [data-menu-shortcut]`)
+        const heldKey = (key: string): Promise<void> => page.evaluate((k) => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: `Key${k}`, metaKey: true, shiftKey: true, repeat: true, bubbles: true, cancelable: true }))
+        }, key)
+
+        await sidebarRow(page, 's-1').click()
+        await expect.poll(() => visibleSession(page)).toBe('s-1')
+        await expect.poll(() => previewTabs(page)).toEqual(['s-1'])
+        // the menu shows each item's keys: the defaults, the person's own, nothing when unbound
+        await openMenu('s-1')
+        await shot(page, 'r2-tab-menu-keys-1280')
+        await expect(menuKeys('keep-open')).toHaveText('⌘⇧P')
+        await expect(menuKeys('close')).toHaveText('⌘⇧W')
+        await expect(menuKeys('close-others')).toHaveText('⌘⇧Y')
+        await expect(menuKeys('close-right')).toHaveCount(0)
+        await expect(menuKeys('close-all')).toHaveCount(0)
+        await page.keyboard.press('Escape')
+
+        // ⌘⇧P keeps the preview; on a kept tab on screen it is Unpin (the menu's own rule)
+        await page.keyboard.press('Meta+Shift+KeyP')
+        await expect.poll(() => previewTabs(page)).toEqual([])
+        await openMenu('s-1')
+        await expect(menuKeys('make-preview')).toHaveText('⌘⇧P')
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Meta+Shift+KeyP')
+        await expect.poll(() => previewTabs(page)).toEqual(['s-1'])
+        await page.keyboard.press('Meta+Shift+KeyP')
+        await expect.poll(() => previewTabs(page)).toEqual([])
+        // a held key's repeats are not presses: the tab does not flicker back to a preview
+        await heldKey('P')
+        await page.waitForTimeout(300)
+        expect(await previewTabs(page)).toEqual([])
+
+        for (const id of ['s-2', 's-3']) {
+            await sidebarRow(page, id).click()
+            await expect.poll(() => visibleSession(page)).toBe(id)
+            await page.keyboard.press('Meta+Shift+KeyP')
+        }
+        await expect.poll(() => tabOrder(page)).toEqual(['s-1', 's-2', 's-3'])
+        await expect.poll(() => previewTabs(page)).toEqual([])
+
+        await heldKey('W')
+        await page.waitForTimeout(300)
+        expect(await tabOrder(page)).toEqual(['s-1', 's-2', 's-3'])
+        // ⌘⇧W closes the tab on screen; the session keeps running and the tab beside it comes on screen
+        await page.keyboard.press('Meta+Shift+KeyW')
+        await expect.poll(() => tabOrder(page)).toEqual(['s-1', 's-2'])
+        await expect.poll(() => visibleSession(page)).toBe('s-2')
+        await expect(sidebarRow(page, 's-3')).toBeVisible()
+        expect(storedSessionIds(ctx!.userDataDir)).toContain('s-3')
+
+        // Close Other Tabs on the person's key: the tab on screen alone; every session still there
+        await page.locator('[data-session-tab="s-1"]').click()
+        await expect.poll(() => visibleSession(page)).toBe('s-1')
+        await page.keyboard.press('Meta+Shift+KeyY')
+        await expect.poll(() => tabOrder(page)).toEqual(['s-1'])
+        expect(await visibleSession(page)).toBe('s-1')
+        for (const id of ['s-2', 's-3']) await expect(sidebarRow(page, id)).toBeVisible()
+        expect(storedSessionIds(ctx!.userDataDir)).toEqual(expect.arrayContaining(['s-1', 's-2', 's-3', 's-b']))
+
+        // split view: ⌘⇧W closes the focused pane's tab — that pane leaves, its session stays
+        await dropIntoSplit(page, 's-2')
+        await expect.poll(() => visibleSession(page)).toBe('s-1,s-2')
+        const focused = await activeTab(page)
+        expect(['s-1', 's-2']).toContain(focused)
+        const other = focused === 's-1' ? 's-2' : 's-1'
+        await page.keyboard.press('Meta+Shift+KeyW')
+        await expect.poll(() => visibleSession(page)).toBe(other)
+        await expect.poll(() => tabOrder(page)).toEqual([other])
+        await expect(sidebarRow(page, focused!)).toBeVisible()
     })
 })

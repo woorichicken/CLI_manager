@@ -61,6 +61,15 @@ function serverProcesses(root: string): number {
     return out.split('\n').filter((line) => line.includes(root) && /server\.(js|ts)\b/.test(line)).length
 }
 
+/** Their process ids — a restart is a new one. */
+function serverPids(root: string): number[] {
+    const out = execFileSync('ps', ['-A', '-o', 'pid=,command='], { encoding: 'utf8' })
+    return out
+        .split('\n')
+        .filter((line) => line.includes(root) && /server\.(js|ts)\b/.test(line))
+        .map((line) => Number(line.trim().split(/\s+/)[0]))
+}
+
 /** A local web server that answers the `null` origin and counts what reached it. */
 async function countingServer(): Promise<{ origin: string; hits: () => number; close: () => void }> {
     let hits = 0
@@ -370,6 +379,23 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     // Reload brings the page back
     await tabPage.getByTestId('plugin-tab-reload').click()
     await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    // Restart (fb-1201 1b25118b): a folder plugin's edited server runs — Reload alone keeps the old process
+    const serverFile = path.join(folderPlugin, 'server.js')
+    const serverSource = fs.readFileSync(serverFile, 'utf8')
+    fs.writeFileSync(serverFile, serverSource.replace("'Write the release notes'", "'Write the release notes (edited)'"))
+    const pidBefore = serverPids(folderPlugin)
+    expect(pidBefore).toHaveLength(1)
+    await tabPage.getByTestId('plugin-tab-reload').click()
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    await tabPage.getByTestId('plugin-tab-restart').click()
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes (edited)', { timeout: 10_000 })
+    await expect.poll(() => serverPids(folderPlugin)).toHaveLength(1)
+    expect(serverPids(folderPlugin)[0]).not.toBe(pidBefore[0])
+    await expect(tabPage.getByTestId('plugin-tab-restart')).not.toHaveAttribute('data-state', /.+/)
+    await shot(page, 't219-7b-plugin-restart')
+    fs.writeFileSync(serverFile, serverSource)
+    await tabPage.getByTestId('plugin-tab-restart').click()
+    await expect(tabFrame.locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
     await shot(page, 't219-7-plugin-tab')
     // the session underneath keeps its size: its terminal box is the same in front of and behind the page
     const terminalBox = (): Promise<{ w: number; h: number } | null> => page.evaluate((id) => {
@@ -457,6 +483,11 @@ test('T219 plugins: off by default, folder and GitHub installs with approval, @ 
     await page.locator('[data-plugin-panel-open="hello-todos"]').click()
     const splitPane = page.locator('[data-plugin-pane="hello-todos"]')
     await expect(splitPane).toBeVisible()
+    await expect(page.frameLocator('[data-plugin-pane="hello-todos"] [data-plugin-frame="hello-todos"]').locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
+    // the split pane's Restart too (fb-1201 1b25118b): a new server process, the page back
+    const panePid = serverPids(folderPlugin)
+    await splitPane.getByTestId('plugin-pane-restart').click()
+    await expect.poll(() => serverPids(folderPlugin)[0]).not.toBe(panePid[0])
     await expect(page.frameLocator('[data-plugin-pane="hello-todos"] [data-plugin-frame="hello-todos"]').locator('[data-todo="t1"]')).toHaveText('Write the release notes', { timeout: 10_000 })
     await page.frameLocator('[data-plugin-pane="hello-todos"] [data-plugin-frame="hello-todos"]').locator('[data-todo="t1"]').click()
     await focusPluginFrame()

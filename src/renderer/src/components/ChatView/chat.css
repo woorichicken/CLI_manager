@@ -634,3 +634,26 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 
 /* the first read is slow: why it waits (fb-1112) */
 .chat-reading-slow { margin: 0; font-size: 0.85em; color: var(--chat-dim); }
+
+/* Find in this chat (⌘F — fb-1201 69b80649): a bar over the chat's top right, left of the session memo's button
+   (SessionMemo: right-14, 28px); matches painted, the text untouched */
+.chat-find {
+    position: absolute; top: 8px; right: 96px; z-index: 6; display: flex; align-items: center; gap: 4px;
+    padding: 4px 6px; border-radius: 8px; background: var(--chat-bg); border: 1px solid var(--chat-line);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 112px);
+}
+.chat-find-icon { color: var(--chat-faint); flex-shrink: 0; }
+.chat-find input { width: 200px; min-width: 0; background: transparent; border: 0; outline: none; color: var(--chat-fg); font-size: 12px; }
+.chat-find-count { color: var(--chat-dim); white-space: nowrap; min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.chat-find-note { color: var(--chat-faint); white-space: nowrap; font-size: 11px; }
+.chat-find-button { padding: 2px; border-radius: 4px; color: var(--chat-dim); }
+.chat-find-button:hover:not(:disabled) { color: var(--chat-fg); background: var(--chat-soft); }
+.chat-find-button:disabled { opacity: 0.4; }
+::highlight(chat-find) { background-color: rgba(250, 204, 21, 0.28); }
+::highlight(chat-find-current) { background-color: rgba(250, 204, 21, 0.75); color: #111; }
+/* «Mine»: a message is a way back into the whole conversation (fb-1201 23e5f21f) */
+.chat-scroll[data-only-mine] .chat-turn-user .chat-user-bubble { cursor: pointer; }
+.chat-scroll[data-only-mine] .chat-turn-user .chat-user-bubble:hover { outline: 1px solid var(--chat-dim); }
+/* a turn shown from elsewhere (Mine, a thread's reply), lit a moment */
+.chat-turn-found { animation: chat-turn-found 1.6s ease-out; border-radius: 10px; }
+@keyframes chat-turn-found { 0%, 40% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.85); } 100% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0); } }

@@ -18,7 +18,8 @@ import { ForkDialog, ForkNotice, type ForkProgress, type ForkTarget } from './Fo
 import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadGroups'
 import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
-import { onOpenThreadChange, openThreadOf, setOpenThread } from './threadSelection'
+import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
+import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
 import './chat.css'
@@ -86,6 +87,8 @@ export interface ChatViewProps {
 const STOP_DRAFT_LOOKS = [400, 800, 1500]
 /** A thread «Show» waits this long for the new thread to reach the list before it opens the session instead. */
 const SHOW_THREAD_WAIT_MS = 4_000
+/** How long a turn shown from elsewhere (Mine, a thread's reply) stays lit. */
+const FOUND_LIGHT_MS = 1_600
 
 /** Within this many pixels of the end, new turns keep the view pinned to the bottom. */
 const STICK_PX = 80
@@ -183,8 +186,13 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
     const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() => openThreadOf(sessionId))
     /** «Mine»: only the person's own messages on screen (96d478ed) — per view, off again in another session */
     const [onlyMine, setOnlyMine] = useState(false)
+    /** ⌘F: the find bar over this chat (fb-1201 69b80649); its number bumps to give the box the keyboard again */
+    const [find, setFind] = useState<{ open: boolean; focus: number }>({ open: false, focus: 0 })
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
-    useEffect(() => setOnlyMine(false), [sessionId])
+    useEffect(() => {
+        setOnlyMine(false)
+        setFind({ open: false, focus: 0 })
+    }, [sessionId])
     const refreshThreads = useRef<(() => void) | null>(null)
     const forkReturnFocus = useRef<HTMLElement | null>(null)
     useEffect(() => {
@@ -220,6 +228,8 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
     // The sidebar's Threads list opens a panel in a view that is already on screen.
     useEffect(() => embedded || touch ? undefined : onOpenThreadChange(sessionId, setSelectedThreadId), [sessionId, embedded, touch])
     const closeThread = useCallback((): void => {
+        // a reveal still waiting for this panel goes with it — it must not move the chat later
+        clearThreadReveal(sessionId)
         setOpenThread(sessionId, null)
         setSelectedThreadId(null)
         window.setTimeout(() => composer.current?.focus(), 0)
@@ -336,6 +346,14 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
         pinned.current = true
         setShowJump(false)
     }
+    /** ⌘↑: the first turn shown — ⌘↓ is the latest (fb-1201 ffe11819, as the terminal's ⌘↑ ⌘↓) */
+    const jumpToTop = (): void => {
+        const element = scroller.current
+        if (!element) return
+        pinned.current = false
+        element.scrollTop = 0
+        onScroll()
+    }
 
     /** One page, keeping one line of the last page in view (ovis pageScrollDistance). */
     const page = useCallback((direction: 1 | -1): void => {
@@ -353,6 +371,7 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
             return onChatCommand(sessionId, (command) => {
                 if (command === 'focus') composer.current?.focus()
                 else if (command === 'dictation') composer.current?.toggleDictation()
+                else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
                 else page(command === 'pageUp' ? -1 : 1)
             })
         },
@@ -615,12 +634,71 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
     lastSaidIndex.current = lastSaid?.index ?? null
     // runs after the scroll position above is settled (useLayoutEffect, in order)
     useLayoutEffect(measureLastSaid, [measureLastSaid, snapshot, sessionId, lastSaid?.index])
-    const jumpTo = (index: number): void => {
+    const jumpTo = (index: number): boolean => {
         const target = scroller.current?.querySelector(`[data-turn-index="${index}"]`)
-        if (!target) return
+        if (!target) return false
         pinned.current = false
         target.scrollIntoView({ block: 'start' })
+        return true
     }
+    /** a turn shown and lit a moment — after the next render, when it is one the view has to draw first */
+    const revealAt = useRef<number | null>(null)
+    const revealTurn = (index: number): void => {
+        revealAt.current = index
+        setRevealTick((tick) => tick + 1)
+    }
+    const [revealTick, setRevealTick] = useState(0)
+    useLayoutEffect(() => {
+        const index = revealAt.current
+        if (index === null) return
+        revealAt.current = null
+        if (!jumpTo(index)) return
+        const turn = scroller.current?.querySelector<HTMLElement>(`[data-turn-index="${index}"]`)
+        if (!turn) return
+        turn.classList.remove('chat-turn-found')
+        void turn.offsetWidth
+        turn.classList.add('chat-turn-found')
+        window.setTimeout(() => turn.classList.remove('chat-turn-found'), FOUND_LIGHT_MS)
+        onScroll()
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [revealTick, onlyMine])
+    /**
+     * «Mine» (fb-1201 23e5f21f): a press on one of the person's messages shows it in the whole conversation. Not a
+     * press that ends a text selection, nor one on its copy button or a link inside it.
+     */
+    const showMineInPlace = (event: { target: EventTarget }): void => {
+        if (!onlyMine) return
+        const target = event.target as HTMLElement
+        const turn = target.closest<HTMLElement>('.chat-turn-user[data-turn-index]')
+        if (!turn || target.closest('button, a, input, textarea, [role="button"]')) return
+        if (window.getSelection()?.toString()) return
+        setOnlyMine(false)
+        revealTurn(Number(turn.dataset.turnIndex))
+    }
+    // a thread opened from the sidebar's Threads list: its parent reply, shown and lit (fb-1201 9f8c6615). The
+    // phone has no Threads list (touch), a thread's own pane none either (embedded).
+    const [revealAsked, setRevealAsked] = useState(0)
+    useEffect(() => (embedded || touch ? undefined : onThreadRevealRequest(sessionId, () => setRevealAsked((n) => n + 1))), [sessionId, embedded, touch])
+    useEffect(() => {
+        if (embedded || touch || !selectedThread || !sourceSnapshot) return
+        if (pendingThreadReveal(sessionId) !== selectedThread.childId) return
+        const reply = replyForThread(sourceSnapshot, selectedThread)
+        if (reply) {
+            clearThreadReveal(sessionId)
+            setOnlyMine(false)
+            revealTurn(sourceSnapshot.turns.indexOf(reply))
+            return
+        }
+        // not among the turns loaded: load further back (bounded by the conversation's length), then look again
+        const loaded = sourceSnapshot.turns.length
+        if (loaded >= sourceSnapshot.totalTurns || sourceSnapshot.truncated) {
+            clearThreadReveal(sessionId)
+            return
+        }
+        const wanted = selectedThread.turnIndex !== undefined ? sourceSnapshot.totalTurns - selectedThread.turnIndex + 1 : loaded + moreTurns
+        setLimit((current) => Math.max(current, Math.min(sourceSnapshot.totalTurns, wanted)))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedThread, sourceSnapshot, sessionId, embedded, touch, revealAsked])
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)
@@ -644,6 +722,18 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
                         event.preventDefault()
                         page(event.key === 'PageUp' ? -1 : 1)
                     }
+                    // ⌘↓ the latest message, ⌘↑ the first one shown (fb-1201 ffe11819) — the terminal's ⌘↑ ⌘↓. In a box
+                    // with words past the caret the key is the box's own (its caret to the end or start)
+                    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey && !event.shiftKey) {
+                        const box = event.target
+                        if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
+                            const rest = event.key === 'ArrowDown' ? box.value.slice(box.selectionEnd ?? box.value.length) : box.value.slice(0, box.selectionStart ?? 0)
+                            if (rest.length > 0) return
+                        }
+                        event.preventDefault()
+                        if (event.key === 'ArrowDown') jumpToEnd()
+                        else jumpToTop()
+                    }
                 }}
                 onDragOver={(event) => {
                     if (event.dataTransfer.types.includes('Files')) event.preventDefault()
@@ -665,7 +755,19 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
                 )}
                 {/* a thread, or a chat with its thread open, does without it (66e5ad19) */}
                 {!embedded && !selectedThread && lastSaid && lastAbove && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
-                <div className="chat-scroll" ref={scroller} onScroll={onScroll} data-testid="chat-scroll">
+                {find.open && (
+                    <ChatFind
+                        scroller={scroller}
+                        version={`${snapshot?.turns.length ?? 0}:${snapshot?.revision ?? ''}:${onlyMine}`}
+                        focusKey={find.focus}
+                        partial={Boolean(snapshot && (snapshot.truncated || snapshot.totalTurns > snapshot.turns.length))}
+                        onClose={() => {
+                            setFind((current) => ({ open: false, focus: current.focus }))
+                            window.setTimeout(() => composer.current?.focus(), 0)
+                        }}
+                    />
+                )}
+                <div className="chat-scroll" ref={scroller} onScroll={onScroll} onClick={showMineInPlace} data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}>
                     <div className="chat-column" ref={column}>
                         {lead}
                         {snapshot === null ? (
@@ -726,7 +828,7 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
                     </div>
                 </div>
                 {showJump && (
-                    <button type="button" className="chat-jump" onClick={jumpToEnd} aria-label="Jump to the latest message">
+                    <button type="button" className="chat-jump" data-testid="chat-jump" onClick={jumpToEnd} aria-label="Jump to the latest message" title={touch ? 'Jump to the latest message' : `Jump to the latest message (${isMac ? '⌘↓' : 'Ctrl+↓'})`}>
                         <ArrowDown size={14} />
                     </button>
                 )}

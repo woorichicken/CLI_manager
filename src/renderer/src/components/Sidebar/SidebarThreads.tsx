@@ -118,7 +118,8 @@ export function SidebarThreads({ threads, selectedChildId, activeSessionId, onOp
                         data-status={thread.status}
                         data-selected={selected ? 'true' : undefined}
                         aria-current={selected ? 'true' : undefined}
-                        onClick={() => onOpen(thread)}
+                        // the quote is the reply the thread hangs from: it opens there, beside the parent (fb-1201 9f8c6615)
+                        onClick={(event) => ((event.target as HTMLElement).closest('[data-testid="sidebar-thread-quote"]') ? onOpenBeside(thread) : onOpen(thread))}
                         onDoubleClick={onStartRename ? () => onStartRename(thread.childId) : undefined}
                         onContextMenu={onThreadContextMenu ? (event) => onThreadContextMenu(event, thread.childId) : undefined}
                         className={`w-full min-w-0 text-left px-2 py-1.5 rounded-md transition-colors ${
@@ -147,8 +148,9 @@ export function SidebarThreads({ threads, selectedChildId, activeSessionId, onOp
                         <span className="block truncate text-[11px] text-gray-500 mt-0.5 ml-[15px]" data-testid="sidebar-thread-parent" title={where}>in {where}</span>
                         {thread.quote && (
                             <span
-                                className="block ml-[15px] mt-1 pl-2 border-l-2 border-white/10 text-[11.5px] leading-snug text-gray-400 line-clamp-2 break-words"
+                                className="block ml-[15px] mt-1 pl-2 border-l-2 border-white/10 text-[11.5px] leading-snug text-gray-400 line-clamp-2 break-words hover:text-gray-200 hover:border-white/30"
                                 data-testid="sidebar-thread-quote"
+                                title={`Show this reply in «${thread.parentName}», the thread beside it`}
                             >
                                 {thread.quote}
                             </span>

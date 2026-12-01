@@ -3,7 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
-import { SETTINGS_INDEX, searchSettings } from '../../src/renderer/src/components/settingsIndex'
+import { SETTINGS_INDEX, searchSettings, searchShortcuts } from '../../src/renderer/src/components/settingsIndex'
+import { SHORTCUT_LABELS } from '../../src/shared/types'
 
 /**
  * T208 — a search over the Settings list, like Apple's System Settings (74c893e6).
@@ -51,6 +52,30 @@ test.describe('T208 unit', () => {
         // a tab's own name finds its settings
         expect(tabs('loop')).toContain('loop')
     })
+
+    test('fb-1201 16b8be39 r2: shortcuts are their own group — found by name, description and group, never as Keyboard settings', () => {
+        const order = ORDER.map((item) => ({ ...item }))
+        const shortcuts = (query: string): string[] => searchShortcuts(query)?.map((entry) => entry.title) ?? []
+        // one row per shortcut, each under its own title and carrying its action (for the keys it shows)
+        for (const [action, info] of Object.entries(SHORTCUT_LABELS)) {
+            const found = searchShortcuts(info.label) ?? []
+            expect(found.map((entry) => entry.title), info.label).toContain(info.label)
+            expect(found.find((entry) => entry.title === info.label)?.action, info.label).toBe(action)
+        }
+        expect(searchShortcuts('')).toBeNull()
+        expect(shortcuts('scroll down')).toEqual(['Scroll Down a Page'])
+        // the description: «Clear Terminal» says «scrollback»
+        expect(shortcuts('scrollback')).toEqual(['Clear Terminal'])
+        // the group: «Memo» holds six
+        expect(shortcuts('memo').length).toBeGreaterThanOrEqual(6)
+        // the tab shortcuts have a group of their own, with the tab row's ⌘⇧. ⌘⇧, moved into it
+        expect(shortcuts('tabs')).toEqual(expect.arrayContaining(['Next Tab', 'Previous Tab', 'Keep Tab Open / Unpin', 'Close Tab', 'Close Other Tabs', 'Close Tabs to the Right', 'Close All Tabs']))
+        // a shortcut is not a Keyboard setting any more: «memo» and «finder» leave no settings tab at all
+        expect(searchSettings('memo', order)).toEqual([])
+        expect(searchSettings('finder', order)).toEqual([])
+        expect(searchSettings('shortcuts', order)!.map((group) => group.category)).toEqual(['keyboard'])
+        expect(searchSettings('shortcuts', order)![0].matches.map((entry) => entry.title)).toEqual(['Keyboard Shortcuts'])
+    })
 })
 
 let result: LaunchResult | null = null
@@ -72,7 +97,11 @@ async function shot(page: Page, modal: Locator, name: string): Promise<void> {
 test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match; Esc; ⌘F; every indexed title is drawn', async () => {
     test.setTimeout(180_000)
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t208-'))
-    result = await launchAppWithWorkspaces([{ id: 'ws-a', name: 'T208WS', path: dir, sessions: [{ id: 's-a', name: 'T208SESS' }] }])
+    // one shortcut remapped: the Shortcuts group shows the person's key, not the default (fb-1201 16b8be39 r2)
+    const remapped = { key: 'U', modifiers: ['mod', 'shift'] as ('mod' | 'shift')[], code: 'u' }
+    result = await launchAppWithWorkspaces([{ id: 'ws-a', name: 'T208WS', path: dir, sessions: [{ id: 's-a', name: 'T208SESS' }] }], {
+        settings: { keyboard: { scrollShortcuts: true, showScrollButtons: true, shortcuts: { memoCopyPage: remapped } } }
+    })
     const { page } = result
     await page.setViewportSize({ width: 1500, height: 950 })
     await expect(page.getByText('T208WS', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
@@ -130,6 +159,58 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await expect(modal.locator('[data-settings-group]')).toHaveCount(4)
     expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'phone', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor'])
     await expect(modal).toBeVisible()
+
+    // shortcuts are a group of their own after the settings tabs (fb-1201 16b8be39 r2): «finder» leaves no tab, one shortcut with its keys
+    await search.fill('finder')
+    const shortcutsGroup = modal.getByTestId('settings-search-shortcuts')
+    await expect(shortcutsGroup).toBeVisible()
+    expect(await listed()).toEqual([])
+    await expect(modal.getByTestId('settings-search-empty')).toHaveCount(0)
+    await expect(shortcutsGroup.getByTestId('settings-search-shortcuts-title')).toHaveText('Shortcuts')
+    const shortcutRows = shortcutsGroup.locator('[data-testid="settings-search-shortcut"]')
+    const shortcutRow = (title: string): Locator => shortcutRows.filter({ has: page.locator('[data-shortcut-title]', { hasText: new RegExp(`^${title}$`) }) })
+    const keysOf = (title: string): Locator => shortcutRow(title).locator('[data-shortcut-keys]')
+    await expect(shortcutRows.first().locator('[data-shortcut-title]')).toHaveText('Reveal in Finder')
+    await expect(keysOf('Reveal in Finder')).toHaveText('⌘⇧O')
+    // Enter (no settings tab matched): Keyboard, opened at the shortcut's row (its tab button is not in the results)
+    await page.keyboard.press('Enter')
+    await expect(content.locator('[data-settings-found="true"]')).toContainText('Reveal in Finder', { timeout: 5_000 })
+    await shot(page, modal, 'shortcut-found')
+
+    // many shortcuts match «memo»: «+N more» lists them all; each shows the key it has now — the remapped one too
+    await search.fill('memo')
+    expect(await listed()).toEqual([])
+    const more = modal.locator('[data-testid="settings-search-more"][data-category="shortcuts"]')
+    await expect(more).toBeVisible()
+    await shot(page, modal, 'shortcut-more')
+    await more.click()
+    await expect(more).toHaveCount(0)
+    expect(await shortcutRows.count()).toBeGreaterThanOrEqual(6)
+    await expect(keysOf('Toggle Memo')).toHaveText('⌘J')
+    await expect(keysOf('Copy Memo Page')).toHaveText('⌘⇧U')
+    await shortcutRow('Copy Memo Page').click()
+    await expect(content.locator('[data-settings-found="true"]').filter({ hasText: 'Copy Memo Page' })).toHaveCount(1, { timeout: 5_000 })
+
+    // settings and shortcuts in one search: the settings tabs first, then Shortcuts; Enter takes the first setting
+    await search.fill('tab')
+    await expect(shortcutsGroup).toBeVisible()
+    expect(await listed()).toEqual(['sidebar'])
+    expect(await modal.getByTestId('settings-search-results').evaluate((el) =>
+        Array.from(el.children).map((child) => child.querySelector('[data-testid^="settings-category-"]') ? 'tab' : child.getAttribute('data-testid')))).toEqual(['tab', 'settings-search-shortcuts'])
+    await page.keyboard.press('Enter')
+    await expect(modal.getByTestId('settings-category-sidebar')).toHaveClass(/bg-blue-600/)
+
+    // unbound: «Not set»; a key just recorded in Keyboard (not saved yet) is the one the search shows
+    await search.fill('close other')
+    await expect(keysOf('Close Other Tabs')).toHaveText('Not set')
+    await shortcutRow('Close Other Tabs').click()
+    await expect(content.locator('[data-settings-found="true"]')).toContainText('Close Other Tabs', { timeout: 5_000 })
+    await content.locator('.py-2', { has: page.getByText('Close Other Tabs', { exact: true }) }).locator('button').click()
+    await page.keyboard.press('Meta+Shift+KeyY')
+    await expect(content.locator('.py-2', { has: page.getByText('Close Other Tabs', { exact: true }) }).locator('button')).toHaveText('⌘⇧Y')
+    await search.fill('close other')
+    await expect(keysOf('Close Other Tabs')).toHaveText('⌘⇧Y')
+    await search.fill('')
 
     // the index stays true: every title is drawn in its tab
     const missing: string[] = []

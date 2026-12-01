@@ -104,6 +104,7 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
                     >
                         <Pin size={12} className="text-gray-400 shrink-0" />
                         <span className="truncate">Keep Open</span>
+                        <MenuKeys keys={keys('toggleTabPin')} />
                     </button>
                     <div className="border-t border-white/10 my-0.5" />
                 </>
@@ -118,6 +119,7 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
                     >
                         <PinOff size={12} className="text-gray-400 shrink-0" />
                         <span className="truncate">Unpin</span>
+                        <MenuKeys keys={keys('toggleTabPin')} />
                     </button>
                     <div className="border-t border-white/10 my-0.5" />
                 </>
@@ -125,18 +127,22 @@ export function SessionTabMenu({ x, y, tabId, tabIds, actions, onCloseTab, onRen
             <button className={ITEM} data-tab-menu-item="close" title="Close the tab — the session keeps running" onClick={run(() => onCloseTab(tabId))}>
                 <X size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Close Tab</span>
+                <MenuKeys keys={keys('closeTab')} />
             </button>
             <button className={ITEM} data-tab-menu-item="close-others" disabled={others === 0} onClick={run(() => closeScope('others'))}>
                 <SquareX size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Close Other Tabs</span>
+                <MenuKeys keys={keys('closeOtherTabs')} />
             </button>
             <button className={ITEM} data-tab-menu-item="close-right" disabled={right === 0} onClick={run(() => closeScope('right'))}>
                 <SquareX size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Close Tabs to the Right</span>
+                <MenuKeys keys={keys('closeTabsToRight')} />
             </button>
             <button className={ITEM} data-tab-menu-item="close-all" onClick={run(() => closeScope('all'))}>
                 <SquareX size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Close All Tabs</span>
+                <MenuKeys keys={keys('closeAllTabs')} />
             </button>
             <div className="border-t border-white/10 my-0.5" />
             <button

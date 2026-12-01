@@ -172,7 +172,9 @@ export class PluginManager {
         this.live.delete(id)
         if (this.stored.enabled && record.enabled) await this.startPlugin(record)
         this.options.onChange()
-        return { status: 'ok' }
+        // a start that left it broken or incompatible is not a restart: the header button shows why (fb-1201 r3)
+        const problem = this.live.get(id)?.problem
+        return problem ? { status: 'refused', message: problem.reason } : { status: 'ok' }
     }
 
     previewFolder(folder: unknown): Promise<PluginPreviewResult> {

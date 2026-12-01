@@ -470,6 +470,7 @@ export interface FullscreenTerminalLayout {
 export type ShortcutAction =
     | 'nextSession' | 'prevSession'
     | 'nextTab' | 'prevTab'
+    | 'toggleTabPin' | 'closeTab' | 'closeOtherTabs' | 'closeTabsToRight' | 'closeAllTabs'
     | 'nextWorkspace' | 'prevWorkspace'
     | 'nextSplitPane' | 'prevSplitPane'
     | 'toggleSidebar' | 'toggleSettings'
@@ -478,7 +479,10 @@ export type ShortcutAction =
     | 'toggleMemo' | 'toggleRelated' | 'toggleChecklists'
     | 'revealInFinder' | 'openInEditor'
     | 'memoNewPage' | 'memoPrevPage' | 'memoNextPage' | 'memoDeletePage' | 'memoCopyPage'
-    | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation'
+    | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation' | 'findInChat'
+
+/** The tab menu's actions a shortcut runs on the tab on screen (the focused pane in split view) — fb-1201 r2. */
+export type TabShortcutAction = Extract<ShortcutAction, 'toggleTabPin' | 'closeTab' | 'closeOtherTabs' | 'closeTabsToRight' | 'closeAllTabs'>
 
 /** The memo actions a shortcut runs on the active session's memo (its header buttons). */
 export type MemoShortcutAction = Extract<ShortcutAction, `memo${string}`>
@@ -497,6 +501,14 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     // ⌘> / ⌘<: Shift+. and Shift+, — matched on the unshifted key (`keyFromCode`), so any layout works.
     nextTab:         { key: '>', modifiers: ['mod', 'shift'], code: '.' },
     prevTab:         { key: '<', modifiers: ['mod', 'shift'], code: ',' },
+    // The tab menu by keyboard (fb-1201 r2). ⌘⇧P (P for pin) and ⌘⇧W (W for close, ⇧ = the lighter one: ⌘W ends the
+    // session, this closes only its tab) are free in the app, its menu (Close Window is ⌘W exactly) and macOS, and are
+    // not keys the chat's message box edits with. ⌘⇧ chords never reach the terminal. The rarer three start unbound.
+    toggleTabPin:    { key: 'P', modifiers: ['mod', 'shift'], code: 'p' },
+    closeTab:        { key: 'W', modifiers: ['mod', 'shift'], code: 'w' },
+    closeOtherTabs:  { key: '', modifiers: [], code: '' },
+    closeTabsToRight: { key: '', modifiers: [], code: '' },
+    closeAllTabs:    { key: '', modifiers: [], code: '' },
     nextWorkspace:   { key: ']', modifiers: ['mod', 'shift'], code: ']' },
     prevWorkspace:   { key: '[', modifiers: ['mod', 'shift'], code: '[' },
     nextSplitPane:   { key: '`', modifiers: ['mod'], code: '`' },
@@ -530,6 +542,8 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     scrollPaneDown:  { key: 'PageDown', modifiers: ['mod', 'shift'], code: 'PageDown' },
     // D for dictate. Chat view on macOS only (the mic button); elsewhere the key does nothing.
     toggleDictation: { key: 'D', modifiers: ['mod', 'shift'], code: 'd' },
+    // F for find, as in every app: the Chat view's find bar (fb-1201 69b80649). Settings keeps its own ⌘F while open.
+    findInChat:      { key: 'F', modifiers: ['mod'], code: 'f' },
 }
 
 /**
@@ -551,7 +565,7 @@ export function effectiveShortcuts(overrides?: Partial<KeyboardShortcutMap>): Ke
     return result
 }
 
-export type ShortcutGroup = 'navigation' | 'splitView' | 'search' | 'ui' | 'actions' | 'memo' | 'chat'
+export type ShortcutGroup = 'navigation' | 'tabs' | 'splitView' | 'search' | 'ui' | 'actions' | 'memo' | 'chat'
 
 export interface ShortcutInfo {
     label: string
@@ -562,8 +576,13 @@ export interface ShortcutInfo {
 export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     nextSession:     { label: 'Next Session',        description: 'Switch to the next session in sidebar order', group: 'navigation' },
     prevSession:     { label: 'Previous Session',    description: 'Switch to the previous session in sidebar order', group: 'navigation' },
-    nextTab:         { label: 'Next Tab',            description: 'Switch to the next tab in the tab row',    group: 'navigation' },
-    prevTab:         { label: 'Previous Tab',        description: 'Switch to the previous tab in the tab row', group: 'navigation' },
+    nextTab:         { label: 'Next Tab',            description: 'Switch to the next tab in the tab row',    group: 'tabs' },
+    prevTab:         { label: 'Previous Tab',        description: 'Switch to the previous tab in the tab row', group: 'tabs' },
+    toggleTabPin:    { label: 'Keep Tab Open / Unpin', description: 'Keep the preview tab on screen, or make a kept one a preview again', group: 'tabs' },
+    closeTab:        { label: 'Close Tab',           description: 'Close the tab on screen — its session keeps running', group: 'tabs' },
+    closeOtherTabs:  { label: 'Close Other Tabs',    description: 'Close every tab but the one on screen',    group: 'tabs' },
+    closeTabsToRight: { label: 'Close Tabs to the Right', description: 'Close the tabs right of the one on screen', group: 'tabs' },
+    closeAllTabs:    { label: 'Close All Tabs',      description: 'Close every tab — the sessions keep running', group: 'tabs' },
     nextWorkspace:   { label: 'Next Workspace',      description: 'Switch to the next workspace',             group: 'navigation' },
     prevWorkspace:   { label: 'Previous Workspace',  description: 'Switch to the previous workspace',         group: 'navigation' },
     nextSplitPane:   { label: 'Next Split Pane',     description: 'Focus next pane in split view',            group: 'splitView' },
@@ -592,10 +611,12 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     scrollPaneUp:    { label: 'Scroll Up a Page',    description: 'Scroll the chat (or the terminal) up a page, keeping one line', group: 'chat' },
     scrollPaneDown:  { label: 'Scroll Down a Page',  description: 'Scroll the chat (or the terminal) down a page, keeping one line', group: 'chat' },
     toggleDictation: { label: 'Dictate',             description: "Start or stop speech to text in the chat's message box (macOS). It types; you send", group: 'chat' },
+    findInChat:      { label: 'Find in Chat',        description: 'Find words in the chat on screen — Enter for the next match, Esc to close', group: 'chat' },
 }
 
 export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
     navigation: 'Navigation',
+    tabs: 'Tabs',
     splitView: 'Split View',
     search: 'Search',
     ui: 'UI',

@@ -33,7 +33,7 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
     return effectiveShortcuts(settings.keyboard?.shortcuts)
 }
 
-const GROUP_ORDER: ShortcutGroup[] = ['navigation', 'splitView', 'search', 'ui', 'actions', 'chat', 'memo']
+const GROUP_ORDER: ShortcutGroup[] = ['navigation', 'tabs', 'splitView', 'search', 'ui', 'actions', 'chat', 'memo']
 
 function ShortcutRow({
     action,
@@ -196,6 +196,7 @@ export function KeyboardSettings({ settings, setSettings }: KeyboardSettingsProp
                                     <kbd className="px-1.5 py-0.5 bg-white/10 rounded text-[10px] text-gray-400">⌘↑</kbd>
                                     <kbd className="px-1.5 py-0.5 bg-white/10 rounded text-[10px] text-gray-400">⌘↓</kbd>
                                 </div>
+                                <p className="text-xs text-gray-500">Top or bottom of the terminal. In Chat they always go to the first or the latest message</p>
                             </div>
                         </div>
                         <button
