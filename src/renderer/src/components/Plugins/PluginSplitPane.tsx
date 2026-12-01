@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PanelTop, Puzzle, RotateCw, X } from 'lucide-react'
+import { PanelTop, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
 
 interface PluginSplitPaneProps {
@@ -18,6 +18,18 @@ interface PluginSplitPaneProps {
 /** A plugin's panel in split view: the same header place as a document's pane, and its page below (decision 0016). */
 export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose, onOpenAsTab }: PluginSplitPaneProps) {
     const [reloadKey, setReloadKey] = useState(0)
+    /** «Restart» (fb-1201 1b25118b) — as the tab page's: the server again, then the page */
+    const [restart, setRestart] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
+    const restartPlugin = (): void => {
+        setRestart({ busy: true, error: null })
+        void window.api
+            .restartPlugin(pluginId)
+            .then((result) => {
+                setRestart({ busy: false, error: result.status === 'ok' ? null : result.message })
+                if (result.status === 'ok') setReloadKey((value) => value + 1)
+            })
+            .catch((error: unknown) => setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' }))
+    }
     return (
         <div
             className={`flex flex-col overflow-hidden pointer-events-auto bg-[#121216] outline-none ${className}`}
@@ -57,9 +69,23 @@ export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, class
                         setReloadKey((value) => value + 1)
                     }}
                     className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white"
-                    title="Reload panel"
+                    title="Reload panel (the page only — the plugin keeps running)"
                 >
                     <RotateCw size={wide ? 15 : 13} />
+                </button>
+                <button
+                    type="button"
+                    data-testid="plugin-pane-restart"
+                    data-state={restart.busy ? 'restarting' : restart.error ? 'failed' : undefined}
+                    disabled={restart.busy}
+                    onClick={(event) => {
+                        event.stopPropagation()
+                        restartPlugin()
+                    }}
+                    className={`p-1 shrink-0 hover:bg-white/10 rounded transition-colors disabled:opacity-40 ${restart.error ? 'text-red-400' : 'text-gray-400 hover:text-white'}`}
+                    title={restart.error ? `Restart failed: ${restart.error}` : 'Restart plugin — stop its server, start it again (a folder plugin picks up its edits) and reload the panel'}
+                >
+                    <RefreshCcwDot size={wide ? 15 : 13} className={restart.busy ? 'animate-spin' : undefined} />
                 </button>
                 <button
                     type="button"

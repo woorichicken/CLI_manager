@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Columns2, Puzzle, RotateCw, X } from 'lucide-react'
+import { Columns2, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
 
 interface PluginTabPageProps {
@@ -20,6 +20,19 @@ interface PluginTabPageProps {
  */
 export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlockedReason, onClose }: PluginTabPageProps) {
     const [reloadKey, setReloadKey] = useState(0)
+    /** «Restart» (fb-1201 1b25118b): the plugin's server stopped and started again, then the page reloaded — what a
+     *  plugin author needs after editing a folder plugin. Reload alone only loads the page again. */
+    const [restart, setRestart] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
+    const restartPlugin = (): void => {
+        setRestart({ busy: true, error: null })
+        void window.api
+            .restartPlugin(pluginId)
+            .then((result) => {
+                setRestart({ busy: false, error: result.status === 'ok' ? null : result.message })
+                if (result.status === 'ok') setReloadKey((value) => value + 1)
+            })
+            .catch((error: unknown) => setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' }))
+    }
     const root = useRef<HTMLDivElement>(null)
     // the terminal under the page must not keep the keyboard — nor get it back (a dialog closing, a shortcut) while the
     // page is in front: focus that lands in the session area outside the page comes back to the page
@@ -65,9 +78,20 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
                     data-testid="plugin-tab-reload"
                     onClick={() => setReloadKey((value) => value + 1)}
                     className="p-1 shrink-0 hover:bg-white/10 rounded transition-colors text-gray-400 hover:text-white"
-                    title="Reload panel"
+                    title="Reload panel (the page only — the plugin keeps running)"
                 >
                     <RotateCw size={14} />
+                </button>
+                <button
+                    type="button"
+                    data-testid="plugin-tab-restart"
+                    data-state={restart.busy ? 'restarting' : restart.error ? 'failed' : undefined}
+                    disabled={restart.busy}
+                    onClick={restartPlugin}
+                    className={`p-1 shrink-0 hover:bg-white/10 rounded transition-colors disabled:opacity-40 ${restart.error ? 'text-red-400' : 'text-gray-400 hover:text-white'}`}
+                    title={restart.error ? `Restart failed: ${restart.error}` : 'Restart plugin — stop its server, start it again (a folder plugin picks up its edits) and reload the panel'}
+                >
+                    <RefreshCcwDot size={14} className={restart.busy ? 'animate-spin' : undefined} />
                 </button>
                 <button
                     type="button"
