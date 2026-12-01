@@ -12,6 +12,8 @@ export function openThreadOf(parentId: string): string | null {
 }
 
 export function setOpenThread(parentId: string, childId: string | null): void {
+    // a reveal still waiting for another thread is stale now: it would scroll to a reply the panel no longer shows (fb-1201 r3)
+    if (revealRequests.has(parentId) && revealRequests.get(parentId) !== childId) revealRequests.delete(parentId)
     if (childId === null) openThreadBySession.delete(parentId)
     else openThreadBySession.set(parentId, childId)
     for (const listener of listeners.get(parentId) ?? []) listener(childId)

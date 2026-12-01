@@ -418,9 +418,12 @@ test.describe('T218 manager', () => {
         await m.setGlobal(true)
         const status = (await m.overview()).plugins[0]
         expect([status.state, status.reason]).toEqual(['incompatible', 'Needs CLI Manager >=9.0.0; this is 1.40.0'])
+        // Restart says why it is still off (fb-1201 r3: it said «ok» and the header button showed nothing)
+        expect(await m.restart('hello-todos')).toEqual({ status: 'refused', message: 'Needs CLI Manager >=9.0.0; this is 1.40.0' })
         fs.rmSync(path.join(folder, 'climanager-plugin.json'))
-        await m.restart('hello-todos')
+        const broken = await m.restart('hello-todos')
         expect((await m.overview()).plugins[0].state).toBe('broken')
+        expect(broken.status).toBe('refused')
         expect(await m.remove('hello-todos')).toEqual({ status: 'ok' })
         expect(fs.existsSync(path.join(folder, 'server.js'))).toBe(true)
         expect((await m.overview()).plugins).toEqual([])

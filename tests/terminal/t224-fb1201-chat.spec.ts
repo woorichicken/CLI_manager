@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { paintFindMatches } from '../../src/renderer/src/components/ChatView/ChatFind'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 
 /**
@@ -60,6 +61,37 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 let result: LaunchResult | null = null
+// fb-1201 r3: two Chats side by side, each with its find bar — they share the page's two highlight names
+test('T224 unit: find bars paint together; one closing keeps the other\'s matches lit', () => {
+    const g = globalThis as unknown as { CSS?: unknown; Highlight?: unknown }
+    const saved = { CSS: g.CSS, Highlight: g.Highlight }
+    const registry = new Map<string, { ranges: unknown[] }>()
+    g.CSS = { highlights: registry }
+    g.Highlight = class { ranges: unknown[]; constructor(...ranges: unknown[]) { this.ranges = ranges } }
+    try {
+        const left = Symbol('left'), right = Symbol('right')
+        const [a1, a2, b1] = [{ id: 'a1' }, { id: 'a2' }, { id: 'b1' }] as unknown as Range[]
+        paintFindMatches(left, [a1, a2], a1)
+        paintFindMatches(right, [b1], b1)
+        expect(registry.get('chat-find')?.ranges).toEqual([a1, a2, b1])
+        expect(registry.get('chat-find-current')?.ranges).toEqual([a1, b1])
+        // the left bar types words with no match: the right one stays lit
+        paintFindMatches(left, [], null)
+        expect(registry.get('chat-find')?.ranges).toEqual([b1])
+        expect(registry.get('chat-find-current')?.ranges).toEqual([b1])
+        // the right bar closes: the left one's are back alone
+        paintFindMatches(left, [a2], a2)
+        paintFindMatches(right, null)
+        expect(registry.get('chat-find')?.ranges).toEqual([a2])
+        paintFindMatches(left, null)
+        expect(registry.has('chat-find')).toBe(false)
+        expect(registry.has('chat-find-current')).toBe(false)
+    } finally {
+        g.CSS = saved.CSS
+        g.Highlight = saved.Highlight
+    }
+})
+
 test.afterEach(async () => {
     if (result) await closeApp(result)
     result = null
@@ -153,6 +185,10 @@ test('T224 23e5f21f · ffe11819 · 69b80649: Mine to a message, ⌘↓ ⌘↑, �
     await expect(chat.getByTestId('chat-find-count')).toHaveText('2 / 2')
     await page.keyboard.press('Shift+Enter')
     await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 2')
+    // ⌘↓ in the bar is the Chat's (to the latest message), not a step to the next match (fb-1201 r3)
+    await page.keyboard.press('Meta+ArrowDown')
+    await page.waitForTimeout(300)
+    await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 2')
     // the bar open while the agent writes new turns: the person scrolled away, the matches are read again, the view stays
     await scroll.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
     await page.evaluate((id) => window.api.writeTerminal(id, 'fresh words from the terminal\r'), PARENT)
@@ -162,9 +198,25 @@ test('T224 23e5f21f · ffe11819 · 69b80649: Mine to a message, ⌘↓ ⌘↑, �
     await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 2')
     await chat.getByTestId('chat-find-input').fill('zzqx')
     await expect(chat.getByTestId('chat-find-count')).toHaveText('No match')
+    // no match is not a scroll left waiting: a later turn that has the words does not pull the chat to it (fb-1201 r3)
+    await scroll.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
+    await page.evaluate((id) => window.api.writeTerminal(id, 'zzqx arrives later\r'), PARENT)
+    await expect(chat.locator('[data-testid="chat-turn"][data-role="user"]').filter({ hasText: 'zzqx arrives later' })).toHaveCount(1, { timeout: 15_000 })
+    await expect(chat.getByTestId('chat-find-count')).not.toHaveText('No match')
+    await page.waitForTimeout(600)
+    expect(await scroll.evaluate((el) => el.scrollTop), 'a match that came later does not pull the chat').toBeLessThan(50)
     await page.keyboard.press('Escape')
     await expect(find).toHaveCount(0)
     await expect(box).toBeFocused()
+    // ⌘F from another text field (the sidebar's search) is that field's: no find bar (fb-1201 r3)
+    await page.keyboard.press('Meta+Shift+KeyS')
+    const sidebarSearch = page.locator('input[placeholder*="Search"]:focus')
+    await expect(sidebarSearch).toHaveCount(1)
+    await page.keyboard.press('Meta+f')
+    await page.waitForTimeout(300)
+    await expect(find).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await box.click()
     expect(await page.evaluate(() => (CSS as unknown as { highlights: Map<string, unknown> }).highlights.has('chat-find'))).toBe(false)
 
     // --- 23e5f21f: Mine → a message → the whole conversation, there ------------------------------------------

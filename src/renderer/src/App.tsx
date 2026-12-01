@@ -1608,6 +1608,8 @@ function App() {
         },
         // the find bar lives over the Chat view: in Terminal view the key does nothing
         onFindInChat: (sessionId) => {
+            // a plugin page in front covers the Chat: the key is not for the session hidden under it (fb-1201 r3)
+            if (pluginTabs.activeId) return
             if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, 'find')
         },
     })

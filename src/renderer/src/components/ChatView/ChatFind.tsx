@@ -45,6 +45,29 @@ const makeHighlight = (ranges: Range[]): unknown => {
 }
 
 /**
+ * Every open find bar's matches, by bar (fb-1201 r3): the two highlight names are one per page (chat.css paints them),
+ * so two Chats side by side each with a bar open share them. Each bar keeps its own ranges here and the highlights are
+ * painted from all of them — one bar's typing or closing no longer wipes the other's.
+ */
+const paintedByBar = new Map<symbol, { all: Range[]; current: Range | null }>()
+
+export function paintFindMatches(bar: symbol, all: Range[] | null, current: Range | null = null): void {
+    if (all) paintedByBar.set(bar, { all, current })
+    else paintedByBar.delete(bar)
+    const registry = highlights()
+    if (!registry) return
+    const every = Array.from(paintedByBar.values())
+    const lit = every.flatMap((entry) => entry.all)
+    const now = every.flatMap((entry) => (entry.current ? [entry.current] : []))
+    const allHighlight = lit.length ? makeHighlight(lit) : null
+    const nowHighlight = now.length ? makeHighlight(now) : null
+    if (allHighlight) registry.set(ALL_HIGHLIGHT, allHighlight)
+    else registry.delete(ALL_HIGHLIGHT)
+    if (nowHighlight) registry.set(CURRENT_HIGHLIGHT, nowHighlight)
+    else registry.delete(CURRENT_HIGHLIGHT)
+}
+
+/**
  * The find bar over a chat (⌘F): type, and every match on screen is lit, the current one brighter and scrolled into
  * view; Enter / ↓ next, ⇧Enter / ↑ previous, Esc closes and gives the keyboard back to the message box. The page's
  * text is never rewritten — the matches are painted with the Custom Highlight API, so React's turns stay as they are.
@@ -66,6 +89,8 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
     /** the view moves to the current match only when the person asked (new words, a step) — not when a working
      *  agent's new turns make the matches read again, or the chat would be pulled back while they scroll away */
     const scrollWanted = useRef(false)
+    /** this bar's own key among the bars painting the page's highlights */
+    const bar = useRef(Symbol('chat-find')).current
 
     useEffect(() => {
         input.current?.focus()
@@ -87,27 +112,19 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
 
     // paint them; the current one in view
     useLayoutEffect(() => {
-        const registry = highlights()
-        if (registry) {
-            const all = makeHighlight(matches)
-            const now = matches[current] ? makeHighlight([matches[current]]) : null
-            if (all) registry.set(ALL_HIGHLIGHT, all)
-            if (now) registry.set(CURRENT_HIGHLIGHT, now)
-            else registry.delete(CURRENT_HIGHLIGHT)
-        }
+        paintFindMatches(bar, matches, matches[current] ?? null)
         const range = matches[current]
         const root = scroller.current
-        if (range && root && scrollWanted.current) {
-            scrollWanted.current = false
-            const box = range.getBoundingClientRect()
-            const view = root.getBoundingClientRect()
-            if (box.top < view.top + 40 || box.bottom > view.bottom - 40) root.scrollTop += box.top - view.top - root.clientHeight / 3
-        }
-    }, [matches, current, scroller])
-    useEffect(() => () => {
-        highlights()?.delete(ALL_HIGHLIGHT)
-        highlights()?.delete(CURRENT_HIGHLIGHT)
-    }, [])
+        if (!scrollWanted.current) return
+        // asked once: no match now (or one not drawn — a folded block) is not a request left for a later turn to answer
+        scrollWanted.current = false
+        if (!range || !root) return
+        const box = range.getBoundingClientRect()
+        if (box.width === 0 && box.height === 0) return
+        const view = root.getBoundingClientRect()
+        if (box.top < view.top + 40 || box.bottom > view.bottom - 40) root.scrollTop += box.top - view.top - root.clientHeight / 3
+    }, [matches, current, scroller, bar])
+    useEffect(() => () => paintFindMatches(bar, null), [bar])
 
     const step = (by: 1 | -1): void => {
         if (matches.length === 0) return
@@ -134,6 +151,8 @@ export function ChatFind({ scroller, version, focusKey, partial, onClose }: {
                         onClose()
                     } else if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                         if (event.nativeEvent.isComposing) return
+                        // ⌘↑ / ⌘↓ are the Chat's (top / bottom of the conversation), not a step through the matches
+                        if (event.key !== 'Enter' && (event.metaKey || event.ctrlKey)) return
                         event.preventDefault()
                         step(event.key === 'ArrowUp' || (event.key === 'Enter' && event.shiftKey) ? -1 : 1)
                     }

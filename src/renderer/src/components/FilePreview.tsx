@@ -223,6 +223,7 @@ export function FilePreview({ isOpen, onClose, filePath, relativePath, line, onO
     return (
         <div
             className="fixed inset-0 z-[60] flex items-center justify-center p-8"
+            data-file-preview
             // a drag that lets go over the backdrop ends in a click on it: that is no wish to close
             onClick={() => { if (!resizable.justResized.current) guardedClose() }}
         >

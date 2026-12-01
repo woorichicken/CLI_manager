@@ -127,6 +127,17 @@ export function editsText(e: Pick<KeyboardEvent, 'key' | 'code'>): boolean {
 }
 const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
 
+/**
+ * ⌘F opens the Chat's find bar only from the chat or the terminal (fb-1201 r3): not while another text field has the
+ * caret (a rename, the memo, a checklist, the sidebar's search), nor under a dialog (Related, a file preview, any
+ * aria-modal). There the key is left alone.
+ */
+function findInChatBlocked(): boolean {
+    const el = document.activeElement as HTMLElement | null
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) && !el.closest('.xterm, .chat-view')) return true
+    return document.querySelector('[data-related-modal], [data-file-preview], [aria-modal="true"]') !== null
+}
+
 /** A real text field has the caret — not xterm's hidden textarea, nor the chat's message box for a key it does not edit with. */
 function typingInField(e: KeyboardEvent): boolean {
     const el = document.activeElement as HTMLElement | null
@@ -372,6 +383,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 ]
                 for (const [action, run] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
+                    if (action === 'findInChat' && findInChatBlocked()) return
                     const sessionId = activeSessionId()
                     if (!sessionId) return
                     e.preventDefault()
