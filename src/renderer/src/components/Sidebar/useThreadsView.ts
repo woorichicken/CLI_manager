@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { ChatThreadEntry } from '../../../../shared/conversation'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { useAllChatThreads } from '../../hooks/useAllChatThreads'
-import { setOpenThread } from '../ChatView/threadSelection'
+import { requestThreadReveal, setOpenThread } from '../ChatView/threadSelection'
 import { switchSessionView } from '../../utils/sessionViewSwitch'
 
 // A per-machine view choice, like the List / Tree layout beside it.
@@ -52,10 +52,14 @@ export function useThreadsView({ inAllSessions, workspaces, onSelect }: {
         onSelect(child.workspace, child.session)
     }, [find, onSelect])
 
-    /** The row's small split icon: the parent's Chat with that thread's panel beside it. */
+    /**
+     * The row's small split icon, and its quote: the parent's Chat with that thread's panel beside it, scrolled to the
+     * reply the thread branched from (fb-1201 9f8c6615 — closed in the main view, a thread could not be found again).
+     */
     const openThreadBeside = useCallback((thread: ChatThreadEntry) => {
         const parent = find(thread.parentId)
         if (!parent) return
+        requestThreadReveal(thread.parentId, thread.childId)
         // The panel choice first: a parent Chat view mounting now reads it, one on screen follows it.
         setOpenThread(thread.parentId, thread.childId)
         switchSessionView(thread.parentId, 'chat')

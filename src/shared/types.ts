@@ -478,7 +478,7 @@ export type ShortcutAction =
     | 'toggleMemo' | 'toggleRelated' | 'toggleChecklists'
     | 'revealInFinder' | 'openInEditor'
     | 'memoNewPage' | 'memoPrevPage' | 'memoNextPage' | 'memoDeletePage' | 'memoCopyPage'
-    | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation'
+    | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation' | 'findInChat'
 
 /** The memo actions a shortcut runs on the active session's memo (its header buttons). */
 export type MemoShortcutAction = Extract<ShortcutAction, `memo${string}`>
@@ -530,6 +530,8 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     scrollPaneDown:  { key: 'PageDown', modifiers: ['mod', 'shift'], code: 'PageDown' },
     // D for dictate. Chat view on macOS only (the mic button); elsewhere the key does nothing.
     toggleDictation: { key: 'D', modifiers: ['mod', 'shift'], code: 'd' },
+    // F for find, as in every app: the Chat view's find bar (fb-1201 69b80649). Settings keeps its own ⌘F while open.
+    findInChat:      { key: 'F', modifiers: ['mod'], code: 'f' },
 }
 
 /**
@@ -592,6 +594,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     scrollPaneUp:    { label: 'Scroll Up a Page',    description: 'Scroll the chat (or the terminal) up a page, keeping one line', group: 'chat' },
     scrollPaneDown:  { label: 'Scroll Down a Page',  description: 'Scroll the chat (or the terminal) down a page, keeping one line', group: 'chat' },
     toggleDictation: { label: 'Dictate',             description: "Start or stop speech to text in the chat's message box (macOS). It types; you send", group: 'chat' },
+    findInChat:      { label: 'Find in Chat',        description: 'Find words in the chat on screen — Enter for the next match, Esc to close', group: 'chat' },
 }
 
 export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {

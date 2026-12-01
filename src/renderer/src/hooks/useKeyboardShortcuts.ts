@@ -56,6 +56,8 @@ interface UseKeyboardShortcutsConfig {
     onScrollPane: (sessionId: string, direction: 1 | -1) => void
     /** Chat view: the mic in the message box (macOS) — starts or stops dictation. */
     onToggleDictation: (sessionId: string) => void
+    /** Chat view: the find bar over the chat (fb-1201 69b80649). */
+    onFindInChat: (sessionId: string) => void
 }
 
 function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
@@ -153,6 +155,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onFocusChatInput,
         onScrollPane,
         onToggleDictation,
+        onFindInChat,
     } = config
 
     // Chord mode state (for Cmd+T → number sequences)
@@ -351,6 +354,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     ['scrollPaneUp', (sessionId) => onScrollPane(sessionId, -1)],
                     ['scrollPaneDown', (sessionId) => onScrollPane(sessionId, 1)],
                     ['toggleDictation', onToggleDictation],
+                    ['findInChat', onFindInChat],
                 ]
                 for (const [action, run] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
@@ -540,6 +544,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onFocusChatInput,
         onScrollPane,
         onToggleDictation,
+        onFindInChat,
         cancelChordMode,
         createSessionWithTemplateIndex,
     ])

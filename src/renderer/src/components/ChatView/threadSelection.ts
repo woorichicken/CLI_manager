@@ -30,3 +30,23 @@ export function onOpenThreadChange(parentId: string, listener: Listener): () => 
         if (set!.size === 0) listeners.delete(parentId)
     }
 }
+
+/**
+ * A thread opened from the sidebar's Threads list asks its parent's Chat to show the reply it branched from
+ * (fb-1201 9f8c6615 — «open it where the thread is»): the parent scrolls there and lights it once. One request per
+ * parent, taken by the view that shows it.
+ */
+const revealRequests = new Map<string, string>()
+
+export function requestThreadReveal(parentId: string, childId: string): void {
+    revealRequests.set(parentId, childId)
+}
+
+/** The child whose reply the parent's Chat should show, without taking it (the view takes it once it scrolled). */
+export function pendingThreadReveal(parentId: string): string | null {
+    return revealRequests.get(parentId) ?? null
+}
+
+export function clearThreadReveal(parentId: string): void {
+    revealRequests.delete(parentId)
+}

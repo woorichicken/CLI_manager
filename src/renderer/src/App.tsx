@@ -1580,6 +1580,10 @@ function App() {
         onToggleDictation: (sessionId) => {
             if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, 'dictation')
         },
+        // the find bar lives over the Chat view: in Terminal view the key does nothing
+        onFindInChat: (sessionId) => {
+            if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, 'find')
+        },
     })
 
     const handleAddWorktreeWorkspace = async (parentWorkspaceId: string, branchName: string) => {
