@@ -19,6 +19,27 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
+- Discovered: 2026-12-01 fb-1201 트리아지.
+- Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
+- Why deferred: 새 저장·새 화면이 드는 기능 요청이라 모양을 사람이 정해야 한다.
+- Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
+- Owner: 없음
+
+### 세션 삭제 10~20초 되돌리기 (fb-1201 5b9c8949, 기능 요청)
+- Discovered: 2026-12-01 fb-1201 트리아지.
+- Evidence: 제보 5b9c8949 — 지운 세션(특히 ⌘W)을 아래 알림에서 10~20초 안에 되돌리기. PTY 종료를 늦춰야 해서 세션 수명·탭·관계 정리·Control API close·히스토리 파일 삭제 시점이 함께 바뀐다.
+- Why deferred: 방식(종료를 늦춤 vs resume 으로 다시 열기)이 사람 결정.
+- Trigger: 사람이 방식을 고를 때.
+- Owner: 없음
+
+### 폰 Chat 찾기 버튼 — Mac ⌘F 찾기(v1.41.0)의 폰 짝 (fb-1201 69b80649)
+- Discovered: 2026-12-01 fb-1201 폰 짝 판정.
+- Evidence: 폰엔 ⌘F 가 없어 `ChatFind` 막대를 열 길이 없다. 헤더 🔍 하나면 같은 `ChatFind` 를 쓴다.
+- Why deferred: 이번 회차는 Mac 만.
+- Trigger: 폰 ↔ Mac 격차 항목을 묶어 처리할 때.
+- Owner: 없음
+
 ### 에이전트 카드(A2UI, PR #207) — Chat 에만 그리기 · 테마 다듬기 · 더 넣을 부품 (사람 결정 대기)
 - Discovered: 2026-11-28 a2ui-gui-1127 UI 검사(`~/Downloads/_batches/a2ui-1127/review/eli5-agent-card-ui-audit.html` · 테마 전후 목업 `theme-review.html`).
 - Evidence: 카드가 어색한 이유 8개를 실측 — 6개는 앱 테마가 `--a2ui-*` 를 일부만 넣은 탓(본문이 14px 로 남음: `--a2ui-font-size-m: 12px` 는 본문에 안 먹음 · 라벨 12px/700 · 설명 글 `<em>` 기울임 · 체크박스·버튼만 8px 안쪽 · 버튼 38/40px · 모서리 4/8 섞임), 1개는 허용 목록이 제목(h1~h5)을 막음, 1개는 위험 버튼 변형이 없음. 목업(캡처 때 CSS 만 씌움)에서 왼쪽 끝 x=369 한 줄 · 버튼 28/28 · 모서리 6 으로 맞음. 기울임과 파란 버튼 테두리는 변수로 못 바꿔 CSS 덮어쓰기가 필요하다(`Button.js` 의 `border: none`).
