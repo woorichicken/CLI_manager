@@ -8,6 +8,7 @@ import {
     KeyboardShortcutMap,
     ShortcutAction,
     MemoShortcutAction,
+    TabShortcutAction,
     DEFAULT_SHORTCUTS,
     effectiveShortcuts,
     TerminalTemplate,
@@ -29,6 +30,8 @@ interface UseKeyboardShortcutsConfig {
     onSelectSession: (workspace: Workspace, session: TerminalSession) => void
     /** ⌘> / ⌘<: the next or previous tab in the tab row at the top (wraps round). */
     onStepTab: (direction: 1 | -1) => void
+    /** The tab menu by keyboard (⌘⇧P keep / unpin, ⌘⇧W close the tab, close others / to the right / all) on the tab on screen. */
+    onTabAction: (action: TabShortcutAction) => void
     onSetActiveSplitIndex: (index: number) => void
     onSetFileSearchOpen: (open: boolean) => void
     onSetFileSearchMode: (mode: 'files' | 'content') => void
@@ -68,6 +71,7 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
 // the key types — '}' for Shift+], 'ㅅ' for T under a Korean input source — so a
 // binding stored as ']' or 't' would never match those presses on its own.
 const MEMO_ACTIONS: MemoShortcutAction[] = ['memoNewPage', 'memoPrevPage', 'memoNextPage', 'memoDeletePage', 'memoCopyPage']
+const TAB_ACTIONS: TabShortcutAction[] = ['toggleTabPin', 'closeTab', 'closeOtherTabs', 'closeTabsToRight', 'closeAllTabs']
 
 const PUNCTUATION_BY_CODE: Record<string, string> = {
     BracketLeft: '[', BracketRight: ']', Backquote: '`', Comma: ',', Period: '.',
@@ -123,6 +127,15 @@ export function editsText(e: Pick<KeyboardEvent, 'key' | 'code'>): boolean {
 }
 const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
 
+/** A real text field has the caret — not xterm's hidden textarea, nor the chat's message box for a key it does not edit with. */
+function typingInField(e: KeyboardEvent): boolean {
+    const el = document.activeElement as HTMLElement | null
+    if (!el) return false
+    const tag = el.tagName.toLowerCase()
+    if (tag === 'input') return true
+    return tag === 'textarea' && !el.closest('.xterm') && !(el.dataset.appShortcuts === 'true' && !editsText(e))
+}
+
 export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
     const {
         settings,
@@ -136,6 +149,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         templates,
         onSelectSession,
         onStepTab,
+        onTabAction,
         onSetActiveSplitIndex,
         onSetFileSearchOpen,
         onSetFileSearchMode,
@@ -397,14 +411,24 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
+            // The tab menu's actions (fb-1201 r2), claimed here like ⌘W: Close Tab's default is a W key, and a W key
+            // let through can reach the app menu's Close Window. A held key's repeats are not presses — a held ⌘⇧W
+            // would close tab after tab, a held ⌘⇧P flicker the tab between kept and preview.
+            for (const action of TAB_ACTIONS) {
+                if (!matchShortcut(e, shortcuts[action])) continue
+                e.preventDefault()
+                e.stopPropagation()
+                if (e.repeat || settingsOpen || fileSearchOpen) return
+                // Close Tab works from a text field as ⌘W does; the others are left to the field
+                if (action !== 'closeTab' && typingInField(e)) return
+                console.log(`[Shortcuts] matched: ${action}`)
+                onTabAction(action)
+                return
+            }
+
             // Skip when typing in real input fields, but NOT xterm's hidden textarea, nor the chat's
             // message box for keys the box does not edit with (800cf922: ⌘[ ⌘R ⌘B did nothing from Chat)
-            const el = document.activeElement as HTMLElement | null
-            if (el) {
-                const tag = el.tagName.toLowerCase()
-                if (tag === 'input') return
-                if (tag === 'textarea' && !el.closest('.xterm') && !(el.dataset.appShortcuts === 'true' && !editsText(e))) return
-            }
+            if (typingInField(e)) return
 
             // Skip when modals are open (except toggleSettings handled above)
             if (settingsOpen || fileSearchOpen) return
@@ -526,6 +550,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         navigateWorkspace,
         navigateSplitPane,
         onStepTab,
+        onTabAction,
         onToggleSidebar,
         onSearchSessions,
         onToggleSettings,

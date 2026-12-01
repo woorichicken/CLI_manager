@@ -33,7 +33,7 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
     return effectiveShortcuts(settings.keyboard?.shortcuts)
 }
 
-const GROUP_ORDER: ShortcutGroup[] = ['navigation', 'splitView', 'search', 'ui', 'actions', 'chat', 'memo']
+const GROUP_ORDER: ShortcutGroup[] = ['navigation', 'tabs', 'splitView', 'search', 'ui', 'actions', 'chat', 'memo']
 
 function ShortcutRow({
     action,

@@ -14,6 +14,7 @@ import {
     SESSION_TABS_KEY,
 } from '../../src/shared/sessionTabs'
 import { SessionTabs } from '../../src/main/SessionTabs'
+import { DEFAULT_SHORTCUTS, SHORTCUT_LABELS, effectiveShortcuts, type ShortcutAction } from '../../src/shared/types'
 
 /**
  * T149 unit — the tab row's rules (shared/sessionTabs.ts) and its storage in main,
@@ -207,5 +208,30 @@ test.describe('T149 session tabs unit', () => {
         expect(tabs.get()).toEqual({ ids: ['p', 'c'], activeId: 'p', previewIds: ['p'] })
         tabs.prune(new Set(['c']))
         expect(tabs.get()).toEqual({ ids: ['c'], activeId: null, previewIds: [] })
+    })
+    test('tab shortcuts (fb-1201 r2): a «Tabs» group; pin and close have free default keys, the other closes none', () => {
+        const tabActions: ShortcutAction[] = ['nextTab', 'prevTab', 'toggleTabPin', 'closeTab', 'closeOtherTabs', 'closeTabsToRight', 'closeAllTabs']
+        for (const action of tabActions) expect(SHORTCUT_LABELS[action].group, action).toBe('tabs')
+        expect(DEFAULT_SHORTCUTS.toggleTabPin).toMatchObject({ key: 'P', modifiers: ['mod', 'shift'], code: 'p' })
+        expect(DEFAULT_SHORTCUTS.closeTab).toMatchObject({ key: 'W', modifiers: ['mod', 'shift'], code: 'w' })
+        for (const action of ['closeOtherTabs', 'closeTabsToRight', 'closeAllTabs'] as ShortcutAction[]) expect(DEFAULT_SHORTCUTS[action].code, action).toBe('')
+        // no two default chords are the same
+        const chord = (action: ShortcutAction): string => {
+            const binding = DEFAULT_SHORTCUTS[action]
+            return binding.code ? `${[...binding.modifiers].sort().join('+')}+${binding.code.toLowerCase()}` : ''
+        }
+        const bound = (Object.keys(DEFAULT_SHORTCUTS) as ShortcutAction[]).filter((action) => chord(action))
+        expect(new Set(bound.map(chord)).size).toBe(bound.length)
+        // not a letter the chat's message box edits with (useKeyboardShortcuts TEXT_EDIT_KEYS — it would stay the box's there)
+        for (const action of ['toggleTabPin', 'closeTab'] as ShortcutAction[]) expect(['a', 'c', 'v', 'x', 'z', 'y', 'k'], action).not.toContain(DEFAULT_SHORTCUTS[action].code)
+        // labels are distinct, and no label is another shortcut's description (the search scrolls to the text)
+        const labels = Object.values(SHORTCUT_LABELS).map((info) => info.label)
+        expect(new Set(labels).size).toBe(labels.length)
+        const descriptions = new Set(Object.values(SHORTCUT_LABELS).map((info) => info.description))
+        for (const label of labels) expect(descriptions.has(label), label).toBe(false)
+        // a person who already gave ⌘⇧W to something else keeps it; Close Tab gives way
+        const taken = effectiveShortcuts({ toggleMemo: { key: 'W', modifiers: ['mod', 'shift'], code: 'w' } })
+        expect(taken.toggleMemo.code).toBe('w')
+        expect(taken.closeTab.code).toBe('')
     })
 })

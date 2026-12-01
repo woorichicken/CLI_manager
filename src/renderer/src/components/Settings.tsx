@@ -1,6 +1,6 @@
 import { ChatViewSettings } from './ChatViewSettings'
 import React, { useState, useEffect, useRef } from 'react'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE } from '../../../shared/types'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
 import { Smartphone, PanelLeft, MessageSquare, Puzzle } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
@@ -339,6 +339,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             <SettingsCategoryList
                                 groups={categoryGroups}
                                 activeCategory={activeCategory}
+                                shortcuts={effectiveShortcuts(settings.keyboard?.shortcuts)}
                                 onOpen={(category, entry) => {
                                     setActiveCategory(category)
                                     setRevealTitle(entry ? { title: entry.title, at: Date.now() } : null)

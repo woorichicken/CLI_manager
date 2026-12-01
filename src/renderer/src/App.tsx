@@ -11,7 +11,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId } from '../../shared/types'
+import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
@@ -53,7 +53,7 @@ import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
-import { closeSessionTab, stepSessionTab } from '../../shared/sessionTabs'
+import { closeSessionTab, stepSessionTab, tabsToClose } from '../../shared/sessionTabs'
 import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
 import { SplitDividers } from './components/SplitDividers'
 import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
@@ -811,6 +811,31 @@ function App() {
         if (target && target !== viewedSessionId) handleSelectTab(target)
     }
 
+    // The tab menu by keyboard (fb-1201 r2), on the tab on screen — the focused pane in split view, as ⌘⇧. steps from —
+    // with the menu's own rules: Keep Open on a preview, Unpin on a kept tab that can be one again, else nothing.
+    const handleTabShortcut = (action: TabShortcutAction): void => {
+        // a plugin page in front: Close Tab closes it, as ⌘W does there; the rest would act on the session hidden under it
+        if (pluginTabs.activeId) {
+            if (action === 'closeTab') pluginTabs.close(pluginTabs.activeId)
+            return
+        }
+        if (!sessionTabsEnabled) return
+        const id = viewedSessionId
+        // no tab on screen (a document pane, nothing shown): nothing — «others» would close every tab
+        if (!id || !sessionTabs.ids.includes(id)) return
+        if (action === 'toggleTabPin') {
+            if (tabMenu.isPreview?.(id)) tabMenu.onKeepOpen?.(id)
+            else if (tabMenu.canMakePreview?.(id)) tabMenu.onMakePreview?.(id)
+            return
+        }
+        if (action === 'closeTab') {
+            handleCloseTab(id)
+            return
+        }
+        const scope = action === 'closeOtherTabs' ? 'others' : action === 'closeTabsToRight' ? 'right' : 'all'
+        handleCloseTabs(tabsToClose(sessionTabs.ids, id, scope), scope === 'all' ? null : id)
+    }
+
     // After a restart: the tab that was on screen comes back, once, unless something else is already shown.
     useEffect(() => {
         if (!sessionsRestored || !sessionTabs.loaded || !sessionTabsEnabled || !isMainAppWindow) return
@@ -1512,6 +1537,7 @@ function App() {
         templates: customTemplates,
         onSelectSession: handleSelect,
         onStepTab: handleStepTab,
+        onTabAction: handleTabShortcut,
         onSetActiveSplitIndex: setActiveSplitIndex,
         onSetFileSearchOpen: setFileSearchOpen,
         onSetFileSearchMode: setFileSearchMode,

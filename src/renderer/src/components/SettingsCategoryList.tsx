@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Search, X } from 'lucide-react'
-import { searchSettings, type SettingsCategory, type SettingsEntry } from './settingsIndex'
+import { searchSettings, searchShortcuts, type SettingsCategory, type SettingsEntry } from './settingsIndex'
 import { hasPrimaryModifier } from '../utils/platform'
 import { keyFromCode } from '../hooks/useKeyboardShortcuts'
 import { formatBinding } from '../utils/shortcutHints'
-import type { KeyBinding } from '../../../shared/types'
+import { SHORTCUT_LABELS, type KeyBinding, type KeyboardShortcutMap } from '../../../shared/types'
 
 export interface SettingsCategoryGroup {
     label: string
@@ -16,6 +16,12 @@ const SETTINGS_SEARCH_KEY: KeyBinding = { key: 'F', modifiers: ['mod'], code: 'f
 
 /** Matches listed under a tab before its «+N more». */
 const MATCHES_SHOWN = 2
+
+/** Shortcuts listed under «Shortcuts» before its «+N more» — the group is its own heading, so a few more fit. */
+const SHORTCUTS_SHOWN = 3
+
+/** The «+N more» key of the Shortcuts group (the others are keyed by their tab). */
+const SHORTCUTS_GROUP = 'shortcuts'
 
 /** How long a found setting stays lit after the search scrolls to it. */
 const HIGHLIGHT_MS = 1600
@@ -44,23 +50,29 @@ export function revealSetting(container: HTMLElement | null, title: string): boo
 /**
  * The left column of Settings: a search box over the grouped tabs (74c893e6). Typing keeps only the tabs with
  * a setting that holds every word, each with one or two of those settings in faint text under it; Enter or a
- * click opens that tab at the setting. ⌘F focuses the box; Esc empties it (and only then leaves the box).
+ * click opens that tab at the setting. The shortcuts that match follow under «Shortcuts», each with its keys
+ * (fb-1201 16b8be39 r2); a click opens Keyboard at its row. ⌘F focuses the box; Esc empties it (and only then
+ * leaves the box).
  */
 export function SettingsCategoryList({
     groups,
     activeCategory,
+    shortcuts,
     onOpen
 }: {
     groups: SettingsCategoryGroup[]
     activeCategory: SettingsCategory
+    /** the bindings as Settings holds them now — a key just recorded in Keyboard shows before Save */
+    shortcuts: KeyboardShortcutMap
     onOpen: (category: SettingsCategory, entry?: SettingsEntry) => void
 }) {
     const [query, setQuery] = useState('')
     const input = useRef<HTMLInputElement>(null)
     const order = groups.flatMap((group) => group.items)
     const results = searchSettings(query, order)
-    /** the tabs whose «+N more» was pressed: all their matches listed (a search for «memo» finds six shortcuts) */
-    const [expanded, setExpanded] = useState<ReadonlySet<SettingsCategory>>(new Set())
+    const shortcutMatches = searchShortcuts(query) ?? []
+    /** the groups whose «+N more» was pressed: all their matches listed (a search for «memo» finds six shortcuts) */
+    const [expanded, setExpanded] = useState<ReadonlySet<SettingsCategory | typeof SHORTCUTS_GROUP>>(new Set())
     useEffect(() => setExpanded(new Set()), [query])
 
     // ⌘F (Ctrl+F off macOS — on a Mac Ctrl+F is a text box's own key) while Settings is open: the search box
@@ -122,6 +134,44 @@ export function SettingsCategoryList({
         </div>
     )
 
+    const shortcutsOpen = expanded.has(SHORTCUTS_GROUP)
+    const shortcutGroup = (
+        <div data-testid="settings-search-shortcuts" className={results && results.length > 0 ? 'mt-2' : ''}>
+            <div data-testid="settings-search-shortcuts-title" className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500 select-none">
+                Shortcuts
+            </div>
+            {(shortcutsOpen ? shortcutMatches : shortcutMatches.slice(0, SHORTCUTS_SHOWN)).map((entry) => {
+                const binding = entry.action ? shortcuts[entry.action] : undefined
+                const keys = binding?.code ? formatBinding(binding) : 'Not set'
+                return (
+                    <button
+                        key={entry.title}
+                        type="button"
+                        data-testid="settings-search-shortcut"
+                        data-action={entry.action}
+                        onClick={() => onOpen('keyboard', entry)}
+                        className="w-full flex items-center gap-2 pl-3 pr-2 py-1 rounded text-left text-[11px] leading-4 text-gray-400 hover:bg-white/5 hover:text-white"
+                        title={`${entry.title} (${keys})${entry.action ? `\n${SHORTCUT_LABELS[entry.action].description}` : ''}`}
+                    >
+                        <span data-shortcut-title className="flex-1 min-w-0 truncate">{entry.title}</span>
+                        <span data-shortcut-keys className={`shrink-0 text-[10px] ${binding?.code ? 'text-gray-400' : 'text-gray-600 italic'}`}>{keys}</span>
+                    </button>
+                )
+            })}
+            {shortcutMatches.length > SHORTCUTS_SHOWN && !shortcutsOpen && (
+                <button
+                    type="button"
+                    data-testid="settings-search-more"
+                    data-category={SHORTCUTS_GROUP}
+                    onClick={() => setExpanded((current) => new Set(current).add(SHORTCUTS_GROUP))}
+                    className="block pl-3 text-[10px] text-gray-600 hover:text-gray-300"
+                >
+                    +{shortcutMatches.length - SHORTCUTS_SHOWN} more
+                </button>
+            )}
+        </div>
+    )
+
     return (
         <>
             <div className="p-2 pb-0">
@@ -145,6 +195,10 @@ export function SettingsCategoryList({
                             } else if (event.key === 'Enter' && results && results.length > 0) {
                                 event.preventDefault()
                                 onOpen(results[0].category, results[0].matches[0])
+                            } else if (event.key === 'Enter' && shortcutMatches.length > 0) {
+                                // no setting matched: the first shortcut, at its row in Keyboard
+                                event.preventDefault()
+                                onOpen('keyboard', shortcutMatches[0])
                             }
                         }}
                         className="w-full bg-black/30 border border-white/10 rounded pl-6 pr-6 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500"
@@ -164,13 +218,14 @@ export function SettingsCategoryList({
                             {group.items.map((category) => button(category))}
                         </div>
                     ))
-                ) : results.length === 0 ? (
+                ) : results.length === 0 && shortcutMatches.length === 0 ? (
                     <p className="px-3 py-4 text-xs text-gray-500" data-testid="settings-search-empty">
                         No settings match
                     </p>
                 ) : (
                     <div data-testid="settings-search-results">
                         {results.map((result) => button(order.find((item) => item.id === result.category)!, result.matches))}
+                        {shortcutMatches.length > 0 && shortcutGroup}
                     </div>
                 )}
             </div>

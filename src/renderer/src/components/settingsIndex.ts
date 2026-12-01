@@ -6,7 +6,7 @@
  * that shows only while another switch is on would not be found to scroll to).
  */
 
-import { SHORTCUT_GROUP_NAMES, SHORTCUT_LABELS } from '../../../shared/types'
+import { SHORTCUT_GROUP_NAMES, SHORTCUT_LABELS, type ShortcutAction } from '../../../shared/types'
 
 export type SettingsCategory =
     | 'general'
@@ -31,6 +31,8 @@ export interface SettingsEntry {
     title: string
     /** more words to find it by */
     keywords?: string
+    /** a shortcut's row of the Keyboard tab: the search lists it under «Shortcuts», with its keys, not as a setting */
+    action?: ShortcutAction
 }
 
 const SETTINGS_ROWS: SettingsEntry[] = [
@@ -83,12 +85,14 @@ const SETTINGS_ROWS: SettingsEntry[] = [
 /**
  * Every shortcut is a row of the Keyboard tab (fb-1201 16b8be39 — «each shortcut searchable too»): found by its name,
  * its description and its group, and opened there at its row. Read from the same table the tab draws, so a new
- * shortcut is searchable without touching this file.
+ * shortcut is searchable without touching this file. The search lists them apart, under «Shortcuts» with the keys
+ * each has now (r2 — «in Keyboard I can't tell it is a shortcut»).
  */
-const SHORTCUT_ROWS: SettingsEntry[] = Object.values(SHORTCUT_LABELS).map((info) => ({
+const SHORTCUT_ROWS: SettingsEntry[] = (Object.entries(SHORTCUT_LABELS) as [ShortcutAction, (typeof SHORTCUT_LABELS)[ShortcutAction]][]).map(([action, info]) => ({
     category: 'keyboard',
     title: info.label,
-    keywords: `${info.description} ${SHORTCUT_GROUP_NAMES[info.group]} shortcut key`
+    keywords: `${info.description} ${SHORTCUT_GROUP_NAMES[info.group]} shortcut shortcuts key keys keyboard`,
+    action
 }))
 
 export const SETTINGS_INDEX: SettingsEntry[] = [...SETTINGS_ROWS, ...SHORTCUT_ROWS]
@@ -96,24 +100,34 @@ export const SETTINGS_INDEX: SettingsEntry[] = [...SETTINGS_ROWS, ...SHORTCUT_RO
 /** Lower-case words (letters and digits); a query word matches the start of one of them. */
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 
+/** The entries of `index` that hold every word of `query`, or null when it has none. */
+function matching(query: string, index: SettingsEntry[], label: Map<SettingsCategory, string>): SettingsEntry[] | null {
+    const wanted = wordsOf(query)
+    if (wanted.length === 0) return null
+    return index.filter((entry) => {
+        const words = wordsOf(`${entry.title} ${entry.keywords ?? ''} ${label.get(entry.category) ?? ''}`)
+        return wanted.every((part) => words.some((word) => word.startsWith(part)))
+    })
+}
+
 /**
  * The tabs with settings that hold every word of `query` (any case, each at the start of a word — «tree» is
  * Show Session Tree, not Worktrees), in `order`, each with its matching settings in the index's order.
- * Empty `query`: null (the plain list).
+ * Shortcuts are not among them (`searchShortcuts`). Empty `query`: null (the plain list).
  */
 export function searchSettings(
     query: string,
     order: { id: SettingsCategory; label: string }[],
     index: SettingsEntry[] = SETTINGS_INDEX
 ): { category: SettingsCategory; matches: SettingsEntry[] }[] | null {
-    const wanted = wordsOf(query)
-    if (wanted.length === 0) return null
-    const label = new Map(order.map((item) => [item.id, item.label]))
-    const hits = index.filter((entry) => {
-        const words = wordsOf(`${entry.title} ${entry.keywords ?? ''} ${label.get(entry.category) ?? ''}`)
-        return wanted.every((part) => words.some((word) => word.startsWith(part)))
-    })
+    const hits = matching(query, index.filter((entry) => !entry.action), new Map(order.map((item) => [item.id, item.label])))
+    if (!hits) return null
     return order
         .map((item) => ({ category: item.id, matches: hits.filter((entry) => entry.category === item.id) }))
         .filter((group) => group.matches.length > 0)
+}
+
+/** The shortcuts that hold every word of `query`, in Keyboard's table order (fb-1201 16b8be39 r2). Empty `query`: null. */
+export function searchShortcuts(query: string, index: SettingsEntry[] = SETTINGS_INDEX): SettingsEntry[] | null {
+    return matching(query, index.filter((entry) => entry.action), new Map())
 }
