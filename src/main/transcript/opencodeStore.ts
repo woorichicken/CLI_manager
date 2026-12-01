@@ -2,13 +2,13 @@
 // Source: server/opencode.ts (withStore, storeFlavor, loadSession1, sessionView1, MAX_V1_ROWS,
 // opencodeSessionsTitled, the 1.x tool-output and image lookups). bun:sqlite → Node's built-in node:sqlite.
 //
-// Reads OpenCode 1.x's store read-only, one session at a time. The file holds every conversation of every
+// Reads OpenCode's store read-only, one session at a time. The file holds every conversation of every
 // project on this Mac: nothing here lists or returns another session's rows, except the ids `sessionsIn`
 // names for binding a terminal to its session.
 import { existsSync } from 'fs'
 import { createRequire } from 'module'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
-import { OPENCODE_IMAGE_REF, OPENCODE_SESSION_ID, OPENCODE_TOOL_REF, opencodeImages, opencodeTerminalTitle, opencodeTitleStart, opencodeToolText, type OpencodeMessage } from './opencodeTranscript'
+import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_SESSION_ID, OPENCODE_TOOL_REF, opencodeImages, opencodeTerminalTitle, opencodeTitleStart, opencodeToolText, type OpencodeMessage } from './opencodeTranscript'
 
 type Row = Record<string, unknown>
 
@@ -43,19 +43,41 @@ function database(path: string): DatabaseSyncType {
     return db
 }
 
-/** Runs `use` on the store at `path`, read-only; null when there is no store or it has no 1.x tables. */
-export function withStore<T>(path: string | null, use: (db: DatabaseSyncType) => T): T | null {
-    // opening a path that is not there would create it
+interface StoreSchema {
+    v1: boolean
+    v2: boolean
+    v2Parts: boolean
+}
+
+/** Read related rows from one snapshot while OpenCode can keep writing in WAL mode. */
+function withStore<T>(path: string | null, use: (db: DatabaseSyncType, schema: StoreSchema) => T): T | null {
     if (path === null || !existsSync(path)) return null
     const db = database(path)
     try {
-        // 2.x moved conversations to `session_v2`: that store is not read here, the chat keeps the terminal
-        const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session', 'message', 'part', 'session_v2')").all() as { name: string }[]).map((row) => row.name))
-        if (tables.has('session_v2') || !tables.has('session') || !tables.has('message') || !tables.has('part')) return null
-        return use(db)
+        db.exec('BEGIN')
+        const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session', 'message', 'part', 'session_v2', 'session_message', 'session_part')").all() as { name: string }[]).map((row) => row.name))
+        const v1 = tables.has('session') && tables.has('message') && tables.has('part')
+        const v2 = tables.has('session_v2') && tables.has('session_message')
+        if ((!v1 && !v2) || (tables.has('session_v2') && !v2)) return null
+        return use(db, { v1, v2, v2Parts: v2 && tables.has('session_part') })
     } finally {
         db.close()
     }
+}
+
+function sessionVersion(db: DatabaseSyncType, schema: StoreSchema, id: string): 1 | 2 | null {
+    if (schema.v2 && db.prepare('SELECT 1 FROM session_v2 WHERE id = ?').get(id)) return 2
+    if (schema.v1 && db.prepare('SELECT 1 FROM session WHERE id = ?').get(id)) return 1
+    return null
+}
+
+/** After migration, v1 rows can still exist under the same id with an out-of-date title or directory. */
+function sessionRows(schema: StoreSchema): string {
+    const fields = 'id, title, directory, parent_id, time_updated'
+    if (!schema.v2) return `SELECT ${fields} FROM session`
+    const v2 = `SELECT ${fields} FROM session_v2`
+    if (!schema.v1) return v2
+    return `${v2} UNION ALL SELECT ${fields} FROM session WHERE id NOT IN (SELECT id FROM session_v2)`
 }
 
 function parse(data: unknown): Row {
@@ -86,7 +108,7 @@ function view(db: DatabaseSyncType, sessionId: string): { end: number; rows: num
             end = (db.prepare('SELECT count(*) AS n FROM message WHERE session_id = ? AND (time_created < ? OR (time_created = ? AND id < ?))').get(sessionId, row.time_created, row.time_created, boundary) as { n: number }).n
         }
     }
-    return { end, rows: stats.messages + stats.parts, signature: `${end}:${stats.messages}:${stats.updated}:${stats.parts}:${stats.partUpdated}` }
+    return { end, rows: stats.messages + stats.parts, signature: `1:${end}:${stats.messages}:${stats.updated}:${stats.parts}:${stats.partUpdated}` }
 }
 
 /** The session's messages with their parts, in OpenCode's own order: (time_created, id) — ids do not sort by time. */
@@ -101,13 +123,58 @@ function load(db: DatabaseSyncType, sessionId: string): OpencodeMessage[] {
     return rows.map((row) => ({ id: row.id, data: parse(row.data), parts: parts.get(row.id) ?? [] }))
 }
 
-/**
- * The session, read whole — or `unchanged` when its signature is `known`. `missing`: no store, no 1.x store,
- * or no such session. `too_large`: past MAX_SESSION_ROWS / MAX_SESSION_BYTES.
- */
+interface V2MessageRow {
+    id: string
+    type: string
+    seq: number
+    data: string
+    time_created: number
+}
+
+function v2Boundary(db: DatabaseSyncType, id: string): number | null {
+    const session = db.prepare('SELECT revert FROM session_v2 WHERE id = ?').get(id)
+    const messageId = parse(session?.revert).messageID
+    if (typeof messageId !== 'string') return null
+    const row = db.prepare('SELECT seq FROM session_message WHERE session_id = ? AND id = ?').get(id, messageId)
+    return typeof row?.seq === 'number' ? row.seq : null
+}
+
+function readV2(db: DatabaseSyncType, schema: StoreSchema, id: string, known?: string): SessionRead {
+    const boundary = v2Boundary(db, id)
+    const stats = db.prepare('SELECT count(*) AS n, max(time_updated) AS updated, max(seq) AS seq FROM session_message WHERE session_id = ?').get(id) as { n: number; updated: number | null; seq: number | null }
+    const parts = schema.v2Parts
+        ? db.prepare('SELECT count(*) AS n, max(time_updated) AS updated FROM session_part WHERE session_id = ?').get(id) as { n: number; updated: number | null }
+        : { n: 0, updated: null }
+    const signature = `2:${boundary}:${stats.n}:${stats.updated}:${stats.seq}:${parts.n}:${parts.updated}`
+    if (signature === known) return { kind: 'unchanged', signature }
+    if (stats.n + parts.n > MAX_SESSION_ROWS) return { kind: 'too_large' }
+    const bytes = db.prepare('SELECT coalesce(sum(length(CAST(data AS BLOB))), 0) AS n FROM session_message WHERE session_id = ?').get(id) as { n: number }
+    const partBytes = parts.n > 0
+        ? (db.prepare('SELECT coalesce(sum(length(CAST(data AS BLOB))), 0) AS n FROM session_part WHERE session_id = ?').get(id) as { n: number }).n
+        : 0
+    if (bytes.n + partBytes > MAX_SESSION_BYTES) return { kind: 'too_large' }
+
+    const rows = db.prepare('SELECT id, type, seq, data, time_created FROM session_message WHERE session_id = ? ORDER BY seq').all(id) as unknown as V2MessageRow[]
+    const splitParts = new Map<string, Row[]>()
+    if (parts.n > 0) {
+        for (const part of db.prepare('SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal').all(id) as { message_id: string; data: string }[]) {
+            const list = splitParts.get(part.message_id) ?? []
+            list.push(parse(part.data))
+            splitParts.set(part.message_id, list)
+        }
+    }
+    const messages = rows.filter((row) => boundary === null || row.seq < boundary)
+        .map((row) => adaptOpencodeV2Message(row.id, row.type, parse(row.data), row.time_created, splitParts.get(row.id)))
+    return { kind: 'session', messages, end: messages.length, signature }
+}
+
+/** The session read whole, or a cached signature when its rows have not changed. */
 export function readSession(path: string | null, sessionId: string, known?: string): SessionRead {
     if (!OPENCODE_SESSION_ID.test(sessionId)) return { kind: 'missing' }
-    const read = withStore(path, (db): SessionRead => {
+    const read = withStore(path, (db, schema): SessionRead => {
+        const version = sessionVersion(db, schema, sessionId)
+        if (version === 2) return readV2(db, schema, sessionId, known)
+        if (version === null) return { kind: 'missing' }
         const shape = view(db, sessionId)
         if (shape === null) return { kind: 'missing' }
         if (shape.signature === known) return { kind: 'unchanged', signature: shape.signature }
@@ -121,8 +188,22 @@ export function readSession(path: string | null, sessionId: string, known?: stri
     return read ?? { kind: 'missing' }
 }
 
+function liveV2Message(db: DatabaseSyncType, schema: StoreSchema, sessionId: string, messageId: string): OpencodeMessage | null {
+    const row = db.prepare('SELECT id, type, seq, data, time_created FROM session_message WHERE session_id = ? AND id = ?').get(sessionId, messageId) as V2MessageRow | undefined
+    if (!row) return null
+    const boundary = v2Boundary(db, sessionId)
+    if (boundary !== null && row.seq >= boundary) return null
+    const parts = schema.v2Parts
+        ? db.prepare('SELECT data FROM session_part WHERE session_id = ? AND message_id = ? ORDER BY ordinal').all(sessionId, messageId).map((part) => parse(part.data))
+        : []
+    return adaptOpencodeV2Message(row.id, row.type, parse(row.data), row.time_created, parts.length > 0 ? parts : undefined)
+}
+
 /** A message of the session not taken back by a /undo, with its parts; null otherwise. */
-function liveMessage(db: DatabaseSyncType, sessionId: string, messageId: string): OpencodeMessage | null {
+function liveMessage(db: DatabaseSyncType, schema: StoreSchema, sessionId: string, messageId: string): OpencodeMessage | null {
+    const version = sessionVersion(db, schema, sessionId)
+    if (version === 2) return liveV2Message(db, schema, sessionId, messageId)
+    if (version === null) return null
     const shape = view(db, sessionId)
     if (shape === null) return null
     const row = db.prepare('SELECT id, data, time_created FROM message WHERE id = ? AND session_id = ?').get(messageId, sessionId) as { id: string; data: string; time_created: number } | undefined
@@ -137,8 +218,8 @@ function liveMessage(db: DatabaseSyncType, sessionId: string, messageId: string)
 export function toolOutput(path: string | null, sessionId: string, ref: string): string | null {
     const match = OPENCODE_TOOL_REF.exec(ref)
     if (!match || !OPENCODE_SESSION_ID.test(sessionId)) return null
-    return withStore(path, (db) => {
-        const message = liveMessage(db, sessionId, match[1])
+    return withStore(path, (db, schema) => {
+        const message = liveMessage(db, schema, sessionId, match[1])
         const block = message?.parts[Number(match[2])]
         return block && block.type === 'tool' ? opencodeToolText(block) : null
     })
@@ -148,8 +229,8 @@ export function toolOutput(path: string | null, sessionId: string, ref: string):
 export function image(path: string | null, sessionId: string, ref: string): { mediaType: string; data: string } | null {
     const match = OPENCODE_IMAGE_REF.exec(ref)
     if (!match || !OPENCODE_SESSION_ID.test(sessionId)) return null
-    return withStore(path, (db) => {
-        const message = liveMessage(db, sessionId, match[1])
+    return withStore(path, (db, schema) => {
+        const message = liveMessage(db, schema, sessionId, match[1])
         const found = message ? opencodeImages(message)[Number(match[2])] : undefined
         return found ? { mediaType: found.media_type, data: found.data } : null
     })
@@ -158,7 +239,7 @@ export function image(path: string | null, sessionId: string, ref: string): { me
 /** Whether the store holds this session. */
 export function hasSession(path: string | null, sessionId: string): boolean {
     if (!OPENCODE_SESSION_ID.test(sessionId)) return false
-    return withStore(path, (db) => db.prepare('SELECT 1 FROM session WHERE id = ?').get(sessionId) !== undefined) ?? false
+    return withStore(path, (db, schema) => sessionVersion(db, schema, sessionId) !== null) ?? false
 }
 
 /** Every session whose terminal title OpenCode would make `terminalTitle` (a cut title stands for several). */
@@ -166,8 +247,8 @@ export function sessionsTitled(path: string | null, terminalTitle: string): stri
     const start = opencodeTitleStart(terminalTitle)
     if (start === null) return []
     return (
-        withStore(path, (db) =>
-            (db.prepare('SELECT id, title FROM session WHERE substr(title, 1, length(?)) = ?').all(start, start) as { id: string; title: unknown }[]).flatMap((row) =>
+        withStore(path, (db, schema) =>
+            (db.prepare(`SELECT id, title FROM (${sessionRows(schema)}) WHERE substr(title, 1, length(?)) = ?`).all(start, start) as { id: string; title: unknown }[]).flatMap((row) =>
                 typeof row.title === 'string' && opencodeTerminalTitle(row.title) === terminalTitle ? [row.id] : []
             )
         ) ?? []
@@ -190,8 +271,8 @@ export function sessionsIn(path: string | null, folders: readonly string[], ids:
     const inFolders = folders.map(() => '?').join(', ')
     const inIds = ids.map(() => '?').join(', ')
     return (
-        withStore(path, (db) =>
-            (db.prepare(`SELECT id, title, time_updated FROM session WHERE parent_id IS NULL AND directory IN (${inFolders}) AND id IN (${inIds}) ORDER BY time_updated DESC`).all(...folders, ...ids) as { id: string; title: unknown; time_updated: number }[]).map((row) => ({
+        withStore(path, (db, schema) =>
+            (db.prepare(`SELECT id, title, time_updated FROM (${sessionRows(schema)}) WHERE parent_id IS NULL AND directory IN (${inFolders}) AND id IN (${inIds}) ORDER BY time_updated DESC`).all(...folders, ...ids) as { id: string; title: unknown; time_updated: number }[]).map((row) => ({
                 id: row.id,
                 title: typeof row.title === 'string' ? row.title : '',
                 updated: row.time_updated

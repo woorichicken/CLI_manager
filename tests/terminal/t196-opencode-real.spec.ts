@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
+import { DatabaseSync } from 'node:sqlite'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, termText, waitForBufferText, writeToTerminal } from './helpers'
@@ -11,13 +13,12 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, termText, waitForBuffe
  * restart. What T195's mock stands in for, checked against OpenCode itself when it changes version.
  *
  * OpenCode's store is a temporary data folder (XDG_DATA_HOME), with the sign-in file copied in (0600, removed
- * after): the person's own conversations are never written. HOME is the real one (OpenCode's config).
+ * after). v2 runs its own standalone server with the selected model in temporary inline config.
  */
 
 const REAL = process.env.REAL_OPENCODE === '1'
 const MODEL = process.env.REAL_OPENCODE_MODEL
 const SHOTS = process.env.T196_SHOTS
-const COMMAND = MODEL ? `opencode -m ${MODEL}` : 'opencode'
 
 const chat = (page: Page) => page.locator(`[data-testid="chat-view"][data-session-id]:visible`)
 
@@ -51,6 +52,10 @@ test.afterEach(async ({}, testInfo) => {
 
 test('T196 real opencode: found, read, sent to, stopped, resumed', async () => {
     test.setTimeout(420_000)
+    const v2 = /(?:^|\bv)2\./.test(execFileSync('opencode', ['--version'], { encoding: 'utf8' }).trim())
+    const model = MODEL ?? 'opencode/big-pickle'
+    if (!/^[a-zA-Z0-9_./-]+$/.test(model)) throw new Error('REAL_OPENCODE_MODEL must be a provider/model id')
+    const command = v2 ? 'opencode --standalone' : `opencode -m ${model}`
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't196-')))
     const project = path.join(root, 'project')
     const data = path.join(root, 'xdg-data')
@@ -58,23 +63,55 @@ test('T196 real opencode: found, read, sent to, stopped, resumed', async () => {
     fs.mkdirSync(path.join(data, 'opencode'), { recursive: true })
     fs.writeFileSync(path.join(project, 'notes.txt'), 'alpha\n')
     const signIn = path.join(os.homedir(), '.local', 'share', 'opencode', 'auth.json')
-    if (fs.existsSync(signIn)) fs.copyFileSync(signIn, path.join(data, 'opencode', 'auth.json'))
+    const authCopy = path.join(data, 'opencode', 'auth.json')
+    if (fs.existsSync(signIn)) {
+        fs.copyFileSync(signIn, authCopy)
+        fs.chmodSync(authCopy, 0o600)
+    }
     fs.chmodSync(path.join(data, 'opencode'), 0o700)
-    const env = { XDG_DATA_HOME: data, XDG_STATE_HOME: path.join(root, 'xdg-state'), OPENCODE_DISABLE_AUTOUPDATE: '1', CLIMANAGER_OPENCODE_SYNC_MS: '500' }
+    const database = path.join(data, 'opencode', 'opencode.db')
+    const env = {
+        XDG_DATA_HOME: data,
+        XDG_STATE_HOME: path.join(root, 'xdg-state'),
+        XDG_CONFIG_HOME: path.join(root, 'xdg-config'),
+        XDG_CACHE_HOME: path.join(root, 'xdg-cache'),
+        OPENCODE_DB: database,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({ model, agent: { build: { model }, plan: { model } } }),
+        OPENCODE_DISABLE_AUTOUPDATE: '1',
+        CLIMANAGER_OPENCODE_SYNC_MS: '500'
+    }
     const workspace = { id: 'w-t196', name: 'T196 real opencode', path: project }
-    result = await launchAppWithWorkspaces([{ ...workspace, sessions: [{ id: 't196', name: 'T196 opencode', initialCommand: COMMAND }] }], { env })
+    result = await launchAppWithWorkspaces([{ ...workspace, sessions: [{ id: 't196', name: 'T196 opencode', initialCommand: command }] }], { env })
     let { page, userDataDir } = result
     await page.getByText('T196 opencode', { exact: true }).first().click()
     await waitForBufferText(page, 't196', 'ctrl+p commands', 90_000)
 
     // the first answer names the session (`OC | <title>`): bound then, with its folder
-    await writeToTerminal(page, 't196', 'Reply with exactly one word: hi')
-    await page.waitForTimeout(800)
+    const greeting = 'Reply with exactly one word: hi'
+    await writeToTerminal(page, 't196', greeting)
+    await waitForBufferText(page, 't196', greeting, 10_000)
+    const greetingInComposer = (screen: string): boolean => {
+        const rows = screen.split('\n')
+        const composer = rows.findIndex((row) => /^\s*╹▀{8,}/.test(row))
+        if (composer < 0) return false
+        const draftRows = []
+        for (let row = composer - 1; row >= 0 && /^\s*┃/.test(rows[row]); row--) draftRows.push(rows[row])
+        return draftRows.some((row) => row.includes(greeting))
+    }
     await writeToTerminal(page, 't196', '\r')
+    if (v2) {
+        // A redraw can swallow Enter. Retry only while the original draft is still in the composer.
+        for (const key of ['\r', '\x1b[13u']) {
+            await page.waitForTimeout(800)
+            if (!greetingInComposer(await termText(page, 't196'))) break
+            await writeToTerminal(page, 't196', key)
+        }
+        await expect.poll(async () => greetingInComposer(await termText(page, 't196')), { timeout: 5_000 }).toBe(false)
+    }
     await expect.poll(() => sessionIn(userDataDir, 't196')?.cliToolName, { timeout: 120_000 }).toBe('opencode')
     const id = sessionIn(userDataDir, 't196')?.cliSessionId as string
     expect(id).toMatch(/^ses_[A-Za-z0-9]+$/)
-    expect(sessionIn(userDataDir, 't196')?.cliCommand).toBe(COMMAND)
+    expect(sessionIn(userDataDir, 't196')?.cliCommand).toBe(command)
 
     await page.getByTestId('view-toggle-chat').click()
     const view = chat(page)
@@ -95,15 +132,28 @@ test('T196 real opencode: found, read, sent to, stopped, resumed', async () => {
     await composer.press('Enter')
     await expect(view.getByTestId('chat-working')).toBeVisible({ timeout: 60_000 })
     await view.getByTestId('chat-stop').click()
-    await waitForBufferText(page, 't196', 'interrupted', 30_000)
+    if (v2) {
+        // The v2 TUI can restore the interrupted draft without printing an "interrupted" line.
+        await expect.poll(() => {
+            const db = new DatabaseSync(database, { readOnly: true })
+            try {
+                return db.prepare('SELECT idle_outcome FROM session_v2 WHERE id = ?').get(id)?.idle_outcome
+            } finally {
+                db.close()
+            }
+        }, { timeout: 30_000 }).toBe('interrupted')
+    } else {
+        await waitForBufferText(page, 't196', 'interrupted', 30_000)
+    }
     await expect(view.getByTestId('chat-working')).toHaveCount(0, { timeout: 30_000 })
 
     // a restart resumes the same session with the same command
     await closeApp(result)
-    result = await launchAppWithWorkspaces([{ ...workspace, sessions: [{ id: 't196', name: 'T196 opencode', cliToolName: 'opencode', cliSessionId: id, cliCommand: COMMAND }] }], { env })
+    result = await launchAppWithWorkspaces([{ ...workspace, sessions: [{ id: 't196', name: 'T196 opencode', cliToolName: 'opencode', cliSessionId: id, cliCommand: command }] }], { env })
     ;({ page, userDataDir } = result)
     await page.getByText('T196 opencode', { exact: true }).first().click()
     await waitForBufferText(page, 't196', 'ctrl+p commands', 90_000)
+    await waitForBufferText(page, 't196', 'pong', 30_000)
     await page.getByTestId('view-toggle-chat').click()
     await expect(chat(page).locator('[data-testid="chat-answer"]', { hasText: /pong/i })).toBeVisible({ timeout: 30_000 })
     await shot(page, 'resumed')

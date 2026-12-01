@@ -515,10 +515,10 @@ export class TerminalMirror {
     }
 
     /**
-     * OpenCode's composer (opencode 1.18.15, recorded 2026-11-27): rows behind a `┃` closed by `╹▀▀▀…`, the last
+     * OpenCode's composer (recorded on 1.18.15 and 2.4.3): rows behind a `┃` closed by `╹▀▀▀…`, the last
      * of them its agent · model row (`Build · Big Pickle OpenCode`). The rows above that hold the draft. An empty
-     * composer shows a hint (`Ask anything... "Fix broken tests"`) in the muted colour its model row draws `·`
-     * and `OpenCode` in — read as typed, it would refuse every Chat send to an idle OpenCode (agy did, 11-25).
+     * composer shows a hint (`Ask anything… "Fix broken tests"`). It is muted like the model row’s `·`
+     * and `OpenCode`, though v2 animates the model row on its home screen and the colours can differ.
      * A toast or dialog draws `┃` rows too, but none is closed by `╹▀`. Null when no composer is on screen
      * (a question or permission panel takes its place).
      */
@@ -562,16 +562,26 @@ export class TerminalMirror {
         for (const row of rows) {
             const line = buffer.getLine(buffer.viewportY + row)
             if (!line) continue
+            line.getCell(edge + 1, cell)
+            const paddingColour = colour()
+            let firstTextColour: string | undefined
             let text = ''
             for (let col = edge + 1; col < line.length; col++) {
                 line.getCell(col, cell)
                 if (cell.getWidth() === 0) continue
                 const chars = cell.getChars()
-                text += chars.trim() === '' || cell.isDim() || muted.has(colour()) ? ' ' : chars
+                if (!chars.trim() || cell.isDim() || muted.has(colour())) {
+                    text += ' '
+                } else {
+                    firstTextColour ??= colour()
+                    text += chars
+                }
             }
             const collapsed = collapseSpaces(text)
-            // the hint's words count only where colour cannot tell: typed `Ask anything... "…"` in plain colour is typed
-            if (collapsed && !(!byColour && OPENCODE_EMPTY_HINT.test(collapsed))) typed.push(collapsed)
+            // V2 animates the model row independently on its home screen. The hint still has a
+            // different foreground from the composer padding, which has the colour of a typed draft.
+            const hint = OPENCODE_EMPTY_HINT.test(collapsed) && (!byColour || firstTextColour !== paddingColour)
+            if (collapsed && !hint) typed.push(collapsed)
         }
         return { typed: typed.join(' '), typedRows: typed.length, suggestion: '' }
     }
@@ -735,7 +745,7 @@ const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
 const OPENCODE_COMPOSER_END = /^\s*╹▀{8,}\s*$/
 /** OpenCode's empty-composer hint, in case its colour is not the model row's muted one (a theme). */
-const OPENCODE_EMPTY_HINT = /^Ask anything\.\.\. ".*"$/
+const OPENCODE_EMPTY_HINT = /^Ask anything(?:\.\.\.|…) ".*"$/
 
 /** A prompt line inside an input box: "❯ " with whatever was typed, never a numbered option. */
 const PROMPT_LINE = /^[❯>](?!\s*\d+\.\s)/

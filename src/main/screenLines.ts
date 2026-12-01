@@ -39,7 +39,8 @@ const CLAUDE_SPINNER_ROW = /^\s*[·✢✳✶✻✽*]\s+[^\s()…][^()…]*…\s*
  * OpenCode's row under its input box while a turn runs: its progress bar (`⬝■■■■■■⬝`), then `esc interrupt` —
  * `esc again to interrupt` after one Esc — and, while a request is retried, the reason between the two
  * (`⬝⬝⬝⬝ Free usage exceeded … [retrying in 10h 58m attempt #1]   esc interrupt`). Idle, the row is its
- * folder and key hints (opencode 1.18.15, recorded 2026-11-27; herdr manifests/opencode.toml, Apache-2.0).
+ * folder and key hints. OpenCode 1.18.15 and 2.4.3 both draw this footer under the composer (recorded).
+ * The v2 footer can also show a background shell count, e.g. `↓ 1 shell`.
  * No «to» in `esc interrupt`, so ESC_TO_INTERRUPT misses it. Only as the screen's last row: the same bar quoted
  * in an answer (another agent's, or OpenCode's own scrollback) is no work.
  */

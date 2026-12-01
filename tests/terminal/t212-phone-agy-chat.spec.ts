@@ -157,20 +157,15 @@ function seedOpencodeStore(xdgData: string, project: string, id: string): void {
     const db = new DatabaseSync(path.join(xdgData, 'opencode', 'opencode.db'))
     db.exec('PRAGMA journal_mode = WAL')
     db.exec(`
-CREATE TABLE session (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL, directory text NOT NULL,
-  title text NOT NULL, version text NOT NULL, revert text, model text, time_created integer NOT NULL, time_updated integer NOT NULL);
-CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
-CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);`)
+CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL, directory text NOT NULL,
+  title text, version text NOT NULL, revert text, model text, time_created integer NOT NULL, time_updated integer NOT NULL);
+CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL,
+  time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL, UNIQUE(session_id, seq));`)
     const t = Date.parse('2026-11-28T03:00:00Z')
-    db.prepare("INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES (?, 'global', 's', ?, 'Listing the files', '1.18.15', ?, ?)").run(id, project, t, t + 9)
-    const message = (msgId: string, at: number, data: object) => db.prepare('INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)').run(msgId, id, at, at, JSON.stringify(data))
-    const part = (partId: string, messageId: string, at: number, data: object) => db.prepare('INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)').run(partId, messageId, id, at, at, JSON.stringify(data))
-    message('msg_t212a', t + 1, { role: 'user', time: { created: t + 1 }, agent: 'build' })
-    part('prt_t212a', 'msg_t212a', t + 1, { type: 'text', text: 'List the files here' })
-    message('msg_t212b', t + 2, { role: 'assistant', time: { created: t + 2, completed: t + 3 }, modelID: 'mock-model', providerID: 'mock', finish: 'tool-calls' })
-    part('prt_t212b', 'msg_t212b', t + 2, { type: 'tool', tool: 'bash', callID: 'c1', state: { status: 'completed', input: { command: 'ls -la' }, output: 'notes.txt\n', metadata: { exit: 0 } } })
-    message('msg_t212c', t + 4, { role: 'assistant', time: { created: t + 4, completed: t + 5 }, modelID: 'mock-model', providerID: 'mock', finish: 'stop', tokens: { input: 900, output: 40, reasoning: 0, cache: { read: 0, write: 0 } } })
-    part('prt_t212c', 'msg_t212c', t + 4, { type: 'text', text: 'There is one file, notes.txt.' })
+    db.prepare("INSERT INTO session_v2 (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES (?, 'global', 's', ?, 'Listing the files', '2.4.3', ?, ?)").run(id, project, t, t + 9)
+    const message = (msgId: string, type: string, seq: number, data: object) => db.prepare('INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)').run(msgId, id, type, seq, t + seq, t + seq, JSON.stringify(data))
+    message('msg_t212a', 'user', 1, { text: 'List the files here', time: { created: t + 1 } })
+    message('msg_t212b', 'assistant', 2, { finish: 'stop', model: { id: 'mock-model', providerID: 'mock' }, content: [{ type: 'text', text: 'There is one file, notes.txt.' }] })
     db.close()
 }
 
@@ -188,7 +183,7 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
                 path: box.project,
                 sessions: [
                     { id: AGY_SESSION_ID, name: 'T212 agy', cliSessionId: RESUMED_AGY_ID, cliToolName: 'agy', cliCommand: 'agy --model gemini-3.8-flash-low' },
-                    { id: OC_SESSION_ID, name: 'T212 opencode', cliSessionId: RESUMED_OC_ID, cliToolName: 'opencode', cliCommand: 'opencode -m mock/mock-model' }
+                    { id: OC_SESSION_ID, name: 'T212 opencode', cliSessionId: RESUMED_OC_ID, cliToolName: 'opencode', cliCommand: 'opencode --standalone' }
                 ]
             }
         ],
@@ -203,6 +198,7 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
                 XDG_DATA_HOME: box.xdgData,
                 AGY_MOCK_WORK_MS: '400',
                 OPENCODE_MOCK_WORK_MS: '400',
+                OPENCODE_MOCK_VERSION: '2',
                 CLIMANAGER_AGY_SYNC_MS: '300',
                 CLIMANAGER_OPENCODE_SYNC_MS: '300',
                 CLIMANAGER_PHONE_TAILSCALE_STATUS: box.statusFile,
@@ -295,7 +291,7 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
     const ocComposer = ocChat.getByTestId('chat-composer')
     await ocComposer.fill('hello from phone oc')
     await tap(cdp, phone, '[data-testid="chat-send"]')
-    await waitForBufferText(page, OC_SESSION_ID, 'ANSWER[3]: hello from phone oc', 15_000)
-    await expect(ocChat.locator('[data-testid="chat-answer"]', { hasText: 'ANSWER[3]: hello from phone oc' })).toBeVisible({ timeout: 15_000 })
+    await waitForBufferText(page, OC_SESSION_ID, 'ANSWER[2]: hello from phone oc', 15_000)
+    await expect(ocChat.locator('[data-testid="chat-answer"]', { hasText: 'ANSWER[2]: hello from phone oc' })).toBeVisible({ timeout: 15_000 })
     await expect(ocChat.getByTestId('chat-fork')).toHaveCount(0)
 })

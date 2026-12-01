@@ -1,14 +1,9 @@
 // After ovis (https://github.com/devswha/ovis, 175d24c) — MIT, Copyright (c) 2026 devswha. Modified.
 // Source: server/opencode.ts (opencodeDatabasePath, adaptMessage1, opencodeRecord, opencodeTurns,
-// sessionMetadata1, opencodeTerminalTitle) and server/skill-invocations/opencode.ts. Only OpenCode 1.x's
-// store (`session` · `message` · `part`) is read: 2.x's `session_v2` store and its background service are
-// not ported (this Mac runs 1.18.15, measured 2026-11-27).
-//
-// OpenCode keeps every conversation of every project in one SQLite file. A prompt is a `message` row
-// (`data.role` user) whose text is in its `part` rows; every model step is another `message` row (role
-// assistant, with `modelID`, `tokens`, `finish`, `error`) whose `text` · `reasoning` · `tool` blocks are
-// `part` rows. Rows are rewritten in place while a step streams, so the chat reads the whole session
-// again when it changed — never appends.
+// sessionMetadata1, opencodeTerminalTitle) and server/skill-invocations/opencode.ts. OpenCode 1.x joins
+// message rows with their parts. 2.x keeps typed messages in sequence order and stores answer blocks
+// inline in older rows, or by ordinal in session_part. Both adapt to the same turn format.
+// Rows can be rewritten as a step streams, so the chat rereads a changed session.
 //
 // Ours, not ovis's (decided from this Mac's 1.18.15 rows, 2026-11-27): a `synthetic` text part (what
 // OpenCode itself put next to a prompt — «Called the Read tool …» for an @file, «Continue if you have next
@@ -34,6 +29,34 @@ export interface OpencodeMessage {
     id: string
     data: Row
     parts: Row[]
+}
+
+/** Normalize v2 content, which uses name for tools and URI for file blocks. */
+function v2Part(value: unknown): Row {
+    const part = record(value)
+    if (part.type === 'file') return { ...part, url: part.uri }
+    if (part.type !== 'tool') return part
+    const state = record(part.state)
+    const content = Array.isArray(state.content) ? state.content.map(v2Part) : []
+    const output = content.filter((block) => block.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n')
+    return { ...part, tool: part.name, state: { ...state, output, attachments: content.filter((block) => block.type === 'file') } }
+}
+
+export function adaptOpencodeV2Message(id: string, type: string, data: Row, created: number, splitParts?: Row[]): OpencodeMessage {
+    const time = { created, ...record(data.time) }
+    if (type === 'user') {
+        const files = Array.isArray(data.files) ? data.files.map((file) => v2Part({ ...record(file), type: 'file' })) : []
+        return { id, data: { role: 'user', time }, parts: [{ type: 'text', text: data.text }, ...files] }
+    }
+    if (type === 'assistant') {
+        const parts = splitParts ?? (Array.isArray(data.content) ? data.content : [])
+        return { id, data: { ...data, role: 'assistant', time, modelID: record(data.model).id }, parts: parts.map(v2Part) }
+    }
+    if (type === 'compaction' && data.status === 'completed') {
+        return { id, data: { role: 'assistant', time, summary: true }, parts: [{ type: 'text', text: data.summary }] }
+    }
+    // idle, synthetic and system events carry runtime state or instructions outside the visible chat.
+    return { id, data: {}, parts: [] }
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim().length > 0 ? value : null)
@@ -168,10 +191,10 @@ function stepParts(message: OpencodeMessage): ConversationPart[] {
         }
     })
     const error = record(message.data.error)
-    const name = typeof error.name === 'string' ? error.name : ''
+    const name = text(error.name) ?? text(error.type) ?? ''
     const said = text(record(error.data).message) ?? text(error.message)
     // Esc ends a step as `MessageAbortedError`: the TUI says it was interrupted, not that anything failed
-    if (!/abort/i.test(name) && said !== null) parts.push({ kind: 'text', text: `Error: ${said}` })
+    if (!/abort|interrupt/i.test(name) && said !== null) parts.push({ kind: 'text', text: `Error: ${said}` })
     return parts
 }
 
