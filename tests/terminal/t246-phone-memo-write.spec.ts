@@ -5,7 +5,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 
 /**
- * T241 — the phone writes the memo (decision 0009 amendment 2026-12-02), in the app: a 390×844 touch phone
+ * T246 — the phone writes the memo (decision 0009 amendment 2026-12-02), in the app: a 390×844 touch phone
  * (CDP, scale 3) let in as the Mac's owner, and the Mac's own memo pad open beside it.
  *
  *  - typed on the phone → «Saved» → the Mac's open pad shows it without a click, and config.json holds it;
@@ -16,20 +16,20 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow 
  *  - the head names the session; with the keyboard up (416 high) the pad and its buttons stay on screen
  *  - a view-only device reads only, and gets no 📝 where there is no memo
  *
- * T241_SHOTS=<dir> + T241_LABEL save captures; T241_BEFORE=1 only takes the «before» captures (the old build).
+ * T246_SHOTS=<dir> + T246_LABEL save captures; T246_BEFORE=1 only takes the «before» captures (the old build).
  */
 
-const BEFORE = process.env.T241_BEFORE === '1'
-const LABEL = process.env.T241_LABEL ?? 'run'
-const OWNER = 'owner-t241@example.com'
+const BEFORE = process.env.T246_BEFORE === '1'
+const LABEL = process.env.T246_LABEL ?? 'run'
+const OWNER = 'owner-t246@example.com'
 const PORT = 47937
-const WS = 'w-t241'
-const NOTES = 't241-notes-4000-8000-000000000001'
-const EMPTY = 't241-empty-4000-8000-000000000002'
-const KEYPAGE = 't241-secret-4000-8000-000000000003'
-const BARE = 't241-bare-00-4000-8000-000000000004'
+const WS = 'w-t246'
+const NOTES = 't246-notes-4000-8000-000000000001'
+const EMPTY = 't246-empty-4000-8000-000000000002'
+const KEYPAGE = 't246-secret-4000-8000-000000000003'
+const BARE = 't246-bare-00-4000-8000-000000000004'
 // built at run time: the secret scan reads test files too
-const KEY = ['sk', 'ant', 'api03', 'T241memoKEYabcdefghijklmnopqrstuvwxyz0123456789'].join('-')
+const KEY = ['sk', 'ant', 'api03', 'T246memoKEYabcdefghijklmnopqrstuvwxyz0123456789'].join('-')
 const SECRET_LINE = `ANTHROPIC_API_KEY=${KEY}`
 
 let result: LaunchResult | null = null
@@ -48,7 +48,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T241_SHOTS
+    const dir = process.env.T246_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(400)
@@ -90,7 +90,7 @@ async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void>
 }
 
 async function launch(): Promise<{ app: ElectronApplication; page: Page; base: string; userDataDir: string }> {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t241-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t246-'))
     tempDirs.push(home)
     const project = path.join(home, 'project')
     fs.mkdirSync(project, { recursive: true })
@@ -99,13 +99,13 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page; base: s
     result = await launchAppWithWorkspaces(
         [{
             id: WS,
-            name: 'T241 project',
+            name: 'T246 project',
             path: project,
             sessions: [
-                { id: NOTES, name: 'T241 메모 세션', memo: 'Plan for today\nhttps://example.com/docs/guide' },
-                { id: EMPTY, name: 'T241 empty' },
-                { id: KEYPAGE, name: 'T241 secret', memo: 'Page one notes', memoPages: [`Keys\n${SECRET_LINE}`] },
-                { id: BARE, name: 'T241 bare' }
+                { id: NOTES, name: 'T246 메모 세션', memo: 'Plan for today\nhttps://example.com/docs/guide' },
+                { id: EMPTY, name: 'T246 empty' },
+                { id: KEYPAGE, name: 'T246 secret', memo: 'Page one notes', memoPages: [`Keys\n${SECRET_LINE}`] },
+                { id: BARE, name: 'T246 bare' }
             ]
         }],
         {
@@ -158,7 +158,7 @@ async function phoneType(phone: Page, text: string): Promise<void> {
     await input.fill(text)
 }
 
-test('T241 phone memo: written on the phone, the Mac follows; a Mac edit meanwhile asks first', async () => {
+test('T246 phone memo: written on the phone, the Mac follows; a Mac edit meanwhile asks first', async () => {
     test.setTimeout(180_000)
     const { app, page, base, userDataDir } = await launch()
     const macPad = await openMacPad(page, NOTES)
@@ -166,7 +166,7 @@ test('T241 phone memo: written on the phone, the Mac follows; a Mac edit meanwhi
     // the Mac's pad blurred so it shows the reading view, as a person leaves it
     await page.locator(`[data-session-item="${NOTES}"]`).first().click()
 
-    const { phone, cdp } = await openPhone(app, `${base}/?session=${NOTES}`, 't241-drive')
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${NOTES}`, 't246-drive')
     await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     const panel = phone.getByTestId('phone-memo-panel')
@@ -176,7 +176,7 @@ test('T241 phone memo: written on the phone, the Mac follows; a Mac edit meanwhi
     if (BEFORE) return
 
     // the head names the session
-    await expect(phone.getByTestId('phone-memo-session')).toContainText('T241 메모 세션')
+    await expect(phone.getByTestId('phone-memo-session')).toContainText('T246 메모 세션')
     // a link is short in the reading view, as before
     await expect(phone.getByTestId('phone-memo-link')).toHaveAttribute('href', 'https://example.com/docs/guide')
     // every control is a finger's size
@@ -251,10 +251,10 @@ test('T241 phone memo: written on the phone, the Mac follows; a Mac edit meanwhi
 
 })
 
-test('T241 phone memo: a first memo on an empty session, a secret page read-only, a watcher reads only', async () => {
+test('T246 phone memo: a first memo on an empty session, a secret page read-only, a watcher reads only', async () => {
     test.setTimeout(180_000)
     const { app, page, base, userDataDir } = await launch()
-    const { phone, cdp } = await openPhone(app, `${base}/?session=${EMPTY}`, 't241-drive2')
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${EMPTY}`, 't246-drive2')
     await expect(phone.getByTestId('phone-session')).toBeVisible({ timeout: 15_000 })
     await shot(phone, 'E-empty-session-390')
     if (BEFORE) {
@@ -271,7 +271,7 @@ test('T241 phone memo: a first memo on an empty session, a secret page read-only
     await expect(phone.getByTestId('phone-memo-button')).toBeVisible()
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     await expect(phone.getByTestId('phone-memo-input')).toBeVisible()
-    await expect(phone.getByTestId('phone-memo-session')).toContainText('T241 empty')
+    await expect(phone.getByTestId('phone-memo-session')).toContainText('T246 empty')
     await phoneType(phone, 'first memo, from the phone')
     await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
     // a new page, typed, then deleted (a page with text asks twice)
@@ -300,7 +300,7 @@ test('T241 phone memo: a first memo on an empty session, a secret page read-only
     await expect(phone.locator(more)).toBeVisible({ timeout: 15_000 })
     await tap(cdp, phone, more)
     await tap(cdp, phone, '[data-testid="phone-row-menu-memo"]')
-    await expect(phone.getByTestId('phone-memo-session')).toContainText('T241 bare')
+    await expect(phone.getByTestId('phone-memo-session')).toContainText('T246 bare')
     await expect(phone.getByTestId('phone-memo-input')).toBeVisible()
     await shot(phone, 'F2-list-memo-390')
     await tap(cdp, phone, '[data-testid="phone-memo-close"]')
@@ -328,7 +328,7 @@ test('T241 phone memo: a first memo on an empty session, a secret page read-only
     await page.getByTestId('settings-category-phone').click()
     await page.getByTestId('phone-pair-watch').click()
     const watchCode = (await page.getByTestId('phone-pair-code-mac').textContent())!.replace(/\D/g, '')
-    const watcher = await openPhone(app, `${base}/`, 't241-watch', false)
+    const watcher = await openPhone(app, `${base}/`, 't246-watch', false)
     await watcher.phone.getByTestId('phone-pair-code').fill(watchCode)
     await watcher.phone.getByTestId('phone-pair-submit').click()
     await expect(watcher.phone.locator('[data-testid="phone-session-row"]').first()).toBeVisible({ timeout: 15_000 })
