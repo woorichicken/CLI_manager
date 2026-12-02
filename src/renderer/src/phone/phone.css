@@ -1077,7 +1077,7 @@ body.phone-body #root {
     bottom: auto;
 }
 
-/* --- memo pad, read-only (84188aa0): over the chat or terminal, under the header --- */
+/* --- memo pad (84188aa0; written from a drive device, decision 0009 amendment 2026-12-02): over the chat or terminal, under the header --- */
 .phone-memo {
     position: absolute;
     inset: 0;
@@ -1097,9 +1097,103 @@ body.phone-body #root {
 }
 .phone-memo-title {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 13px;
     font-weight: 600;
     color: var(--text-white);
+}
+/* whose memo it is: the list's ⋯ opens it over the drawer, where nothing else says so */
+.phone-memo-session {
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+/* a finger's size (44px) for every control on the pad */
+.phone-memo .phone-icon-button {
+    width: 44px;
+    height: 44px;
+}
+.phone-memo .phone-icon-button:disabled {
+    opacity: 0.35;
+}
+.phone-memo .phone-icon-button.is-danger {
+    color: rgb(248, 113, 113);
+    background: rgba(239, 68, 68, 0.15);
+}
+.phone-memo-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding: 0 6px;
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-memo-status {
+    flex: 1;
+    min-width: 0;
+    padding-left: 4px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.phone-memo-status[data-state='failed'] {
+    color: rgb(248, 113, 113);
+}
+.phone-memo-retry,
+.phone-memo-conflict-actions button {
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--text-white);
+    background: rgba(255, 255, 255, 0.08);
+}
+.phone-memo-conflict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+    color: rgb(253, 230, 138);
+    background: rgba(245, 158, 11, 0.12);
+    border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+}
+.phone-memo-conflict-actions {
+    display: flex;
+    gap: 8px;
+}
+.phone-memo-hidden {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-memo-input {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    resize: none;
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--text-white);
+    background: transparent;
+    border: 0;
+    outline: none;
+}
+.phone-memo-body.is-writable {
+    cursor: text;
 }
 .phone-memo-page {
     font-size: 12px;

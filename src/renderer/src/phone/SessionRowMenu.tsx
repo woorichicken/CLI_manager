@@ -8,7 +8,7 @@ const COPIED_MS = 900
 
 /**
  * The ⋯ at the end of a session row and its small menu (f683eafe): what a held press used to hide,
- * in plain sight — Rename, Memo when the session has one, and End session (f683eafe r2, the person
+ * in plain sight — Rename, Memo (always since the phone writes it, decision 0009 amendment 2026-12-02), and End session (f683eafe r2, the person
  * on 11-23: 「나는 넣었으면 좋겠고」 — decision 0009). Only for a device that may type; the held press
  * still renames. End asks first (PhoneEndSheet); the phone still never makes a session.
  * Copy Session ID is the Mac row's own (CopyNotice) — the full id, for a chat or an agent; it leaves the phone
@@ -95,12 +95,11 @@ export function SessionRowMenu({
                         <Copy size={14} aria-hidden="true" />
                         {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Could not copy' : 'Copy Session ID'}
                     </button>
-                    {session.memoPages !== undefined && (
-                        <button type="button" role="menuitem" data-testid="phone-row-menu-memo" onClick={onMemo}>
-                            <StickyNote size={14} aria-hidden="true" />
-                            Memo
-                        </button>
-                    )}
+                    {/* always: the menu is a drive device's, and an empty session's first memo starts here */}
+                    <button type="button" role="menuitem" data-testid="phone-row-menu-memo" onClick={onMemo}>
+                        <StickyNote size={14} aria-hidden="true" />
+                        Memo
+                    </button>
                     {/* last and red: the one item that changes more than a label */}
                     <button type="button" role="menuitem" className="is-danger" data-testid="phone-row-menu-end" onClick={onEnd}>
                         <Power size={14} aria-hidden="true" />

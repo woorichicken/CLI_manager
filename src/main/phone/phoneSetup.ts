@@ -50,6 +50,8 @@ export interface PhoneSetupDeps {
     agentSwapRun?: AgentSwapRun
     /** the Control API's rename: the sidebar follows at once. Returns the name kept, null for no such session */
     renameSession?(sessionId: string, name: string): string | null
+    /** the memo written from the phone (ControlApiService.setSessionMemo): false for no such session */
+    writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
     hookStatus(id: string): AgentStatusUpdate | null
@@ -263,6 +265,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         usage,
         readMemo,
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
+        ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         dock,
         conversation: deps.conversation,

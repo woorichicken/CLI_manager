@@ -4485,6 +4485,8 @@ app.whenReady().then(async () => {
                 throw error
             }
         },
+        // decision 0009 amendment 2026-12-02: the phone writes the memo the Mac's pad keeps
+        writeMemo: (id, pages) => controlApiService.setSessionMemo(id, pages),
         // f683eafe r2: the phone's End session is the Control API's close — the sidebar's row, the
         // store, the relations and the inbox go the same way; nothing is handed over
         endSession: (id, by) => {
