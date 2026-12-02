@@ -49,6 +49,7 @@ import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
 import { parentSessionsOf, relatedCounts, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
 import { setSessionCatalog } from './utils/sessionMentions'
+import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
@@ -270,6 +271,12 @@ function App() {
             }
         }
     })
+    // what a status dot shows (Settings › Sidebar, under Show Session Status): read by every row from a module store
+    useEffect(() => setScreenStatusOptions({
+        markUnseenDone: settings.markUnseenDone ?? true,
+        statusSummary: settings.statusSummary ?? true,
+        summarizeBranches: settings.summarizeCollapsedBranches ?? true
+    }), [settings.markUnseenDone, settings.statusSummary, settings.summarizeCollapsedBranches])
     const [confirmationModal, setConfirmationModal] = useState<{
         isOpen: boolean
         title: string

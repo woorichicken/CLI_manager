@@ -27,6 +27,8 @@ import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../ut
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
 import { AllSessionsToolbar, type AllSessionsLayout } from './AllSessionsToolbar'
+import { SidebarStatusSummary, type StatusFilter } from './SidebarStatusSummary'
+import { useScreenStatusCounts, useScreenStatusOptions, useSessionIdsInState } from '../../hooks/useSessionScreenStatus'
 import type { SidebarView } from './SidebarViewMenu'
 import { SidebarThreads } from './SidebarThreads'
 import { useThreadsView } from './useThreadsView'
@@ -81,6 +83,9 @@ function ReorderableRow<T>({ value, title, children, onDragStart, onDragEnd }: R
 }
 
 type SidebarViewMode = 'folders' | 'all'
+/** Asking the status store for no session's counts: only whether the dots are on. */
+const NO_SESSIONS: readonly string[] = []
+
 const VIEW_MODE_STORAGE_KEY = 'sidebar-view-mode'
 /** How long "Go to Folder" marks the row it lands on, and how many frames it waits for that row. */
 const REVEAL_MARK_MS = 1600
@@ -855,9 +860,20 @@ export function Sidebar({
     const labelFilter = useSessionLabelFilter()
     const knownTags = useMemo(() => tagsInUse(workspaces.flatMap(w => w.sessions)), [workspaces])
     const anyLabels = knownTags.length > 0 || workspaces.some(w => w.sessions.some(s => s.role))
-    const shownSessionEntries = labelFilter.active
+    const labelledSessionEntries = labelFilter.active
         ? allSessionEntries.filter(entry => matchesSessionLabels(entry.session, labelFilter.filter))
         : allSessionEntries
+    // The status summary (agent visualisation ②) counts what the list shows and filters it to one state. Like the
+    // label filter it narrows All sessions only; it lets go when the summary is gone (view, setting, dots off).
+    const [statusFilter, setStatusFilter] = useState<StatusFilter | null>(null)
+    const statusOptions = useScreenStatusOptions()
+    const dotsOn = useScreenStatusCounts(NO_SESSIONS).enabled
+    const labelledIdsKey = labelledSessionEntries.map(entry => entry.session.id).join('\n')
+    const labelledIds = useMemo(() => (labelledIdsKey ? labelledIdsKey.split('\n') : []), [labelledIdsKey])
+    const statusIds = useSessionIdsInState(statusFilter, labelledIds)
+    const shownSessionEntries = statusIds
+        ? labelledSessionEntries.filter(entry => statusIds.has(entry.session.id))
+        : labelledSessionEntries
     // All sessions' "New session" (c63a93c0) offers the projects the sidebar shows, in its order.
     const [newSessionOpen, setNewSessionOpen] = useState(false)
     // Opened from a session folder's right-click menu: the new session is filed there (b9038a0e).
@@ -872,11 +888,12 @@ export function Sidebar({
         () => allSessionsLayout === 'tree'
             ? sessionForestFor(sessionRelations, orderForAllSessions(
                 sessionsInSidebarOrder(listedWorkspaces, folders, showWorktrees, showPlayground)
-                    .filter(entry => !labelFilter.active || matchesSessionLabels(entry.session, labelFilter.filter)),
+                    .filter(entry => !labelFilter.active || matchesSessionLabels(entry.session, labelFilter.filter))
+                    .filter(entry => !statusIds || statusIds.has(entry.session.id)),
                 []
             ))
             : null,
-        [allSessionsLayout, sessionRelations, listedWorkspaces, folders, showWorktrees, showPlayground, labelFilter.active, labelFilter.filter]
+        [allSessionsLayout, sessionRelations, listedWorkspaces, folders, showWorktrees, showPlayground, labelFilter.active, labelFilter.filter, statusIds]
     )
     const sessionResults = isSearching ? findMatchingSessions(sessionsInSidebarOrder(workspaces, folders, showWorktrees, showPlayground), searchQuery) : []
     const isAllSessionsView = viewMode === 'all'
@@ -903,6 +920,10 @@ export function Sidebar({
 
     // All sessions › Threads (its own icon beside List / Tree): every thread in the app.
     const threadsView = useThreadsView({ inAllSessions: isAllSessionsView, workspaces, onSelect })
+    const statusSummaryShown = isAllSessionsView && !threadsView.threadsOpen && !isSearching && dotsOn && statusOptions.statusSummary
+    useEffect(() => {
+        if (!statusSummaryShown || (statusFilter === 'done' && !statusOptions.markUnseenDone)) setStatusFilter(null)
+    }, [statusSummaryShown, statusFilter, statusOptions.markUnseenDone])
     // ⌘R while the Threads list is shown names a row there; a session with no row is left alone — else
     // its sidebar row would open in rename mode later, unasked
     useEffect(() => {
@@ -915,7 +936,10 @@ export function Sidebar({
         const target = e.target as HTMLElement
         const typing = target instanceof HTMLTextAreaElement
             || (target instanceof HTMLInputElement && target.type !== 'checkbox')
-        if (e.key === 'Escape' && !typing && selectedSessionIds.length > 0) clearSessionSelection()
+        if (e.key !== 'Escape' || typing) return
+        // the pick first, then the status summary's filter
+        if (selectedSessionIds.length > 0) clearSessionSelection()
+        else if (statusFilter) setStatusFilter(null)
     }
 
     // View ▾ (view-filter-1127): Folders is the view mode; List and Tree are All sessions in that layout.
@@ -1407,6 +1431,9 @@ export function Sidebar({
                                 />
                             )}
                         />
+                        {statusSummaryShown && (
+                            <SidebarStatusSummary sessionIds={labelledIds} filter={statusFilter} onFilter={setStatusFilter} />
+                        )}
                     </div>
                 )}
 
@@ -1503,7 +1530,7 @@ export function Sidebar({
                         ) : shownSessionEntries.length === 0 ? (
                             <div className="px-2 py-3 text-xs text-gray-500" data-testid="all-sessions-filter-empty">
                                 No session matches the filter.{' '}
-                                <button className="text-blue-300 hover:underline" onClick={() => labelFilter.setFilter({ role: null, tag: null })}>Clear filter</button>
+                                <button className="text-blue-300 hover:underline" onClick={() => { labelFilter.setFilter({ role: null, tag: null }); setStatusFilter(null) }}>Clear filter</button>
                             </div>
                         ) : sessionForest ? (
                             <SidebarSessionTree forest={sessionForest} listProps={allSessionsListProps} />
@@ -1511,7 +1538,7 @@ export function Sidebar({
                             <SidebarAllSessions
                                 entries={orderForAllSessions(shownSessionEntries, recentIds)}
                                 // While filtering, a folder with no matching session is not drawn as an empty "(0)".
-                                sessionFolders={labelFilter.active
+                                sessionFolders={labelFilter.active || statusIds
                                     ? sessionFolders.filter(folder => shownSessionEntries.some(entry => entry.session.sessionFolderId === folder.id))
                                     : sessionFolders}
                                 folderActions={sessionFolderActions}

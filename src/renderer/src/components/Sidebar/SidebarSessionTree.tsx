@@ -47,6 +47,7 @@ function foldRows(rows: Row[], collapsed: Set<string>, activeSessionId: string |
                 ? {
                     collapsed: folded,
                     hiddenCount,
+                    hiddenIds: folded ? rows.slice(i + 1, end).map(below => below.session.id) : undefined,
                     holdsActive: folded && rows.slice(i + 1, end).some(below => below.session.id === activeSessionId),
                     onToggle: () => onToggle(row.session.id)
                 }

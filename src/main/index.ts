@@ -889,14 +889,22 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
-// "Finished — not viewed yet": seen = the main window is focused and the session is on its screen.
-// Test windows are never shown, so they can never be focused: tests set the focus by hand (main only, test builds).
+/**
+ * Away from the Mac after this long without input: the screen may be locked or the person gone, so a turn that
+ * ends then was not seen even if the window is in front. The same rule as the phone's `macInUse`
+ * (src/main/phone/phoneSetup.ts:105, AT_MAC_IDLE_SECONDS) — kept apart on purpose so this change stays out of the
+ * phone path; joining the two is in docs/backlog.md.
+ */
+const AT_DESK_IDLE_SECONDS = 120
+// "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac, and the session is on
+// its screen. Test windows are never shown, so they can never be focused: tests set both by hand (main only, test
+// builds) — `__mainWindowFocused`, and `__atDesk` (default true) for the idle clock.
 const unseenDone = new UnseenDone(() => {
-    if (process.env.CLIMANGER_TEST_USERDATA) {
-        const override = (globalThis as { __mainWindowFocused?: boolean }).__mainWindowFocused
-        if (override !== undefined) return override
-    }
-    return mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isFocused()
+    const test = process.env.CLIMANGER_TEST_USERDATA ? globalThis as { __mainWindowFocused?: boolean; __atDesk?: boolean } : null
+    const focused = test?.__mainWindowFocused ?? (mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isFocused())
+    if (!focused) return false
+    // tests do not follow the real idle clock of the machine running them: at the desk unless a test says not
+    return test ? (test.__atDesk ?? true) : powerMonitor.getSystemIdleTime() < AT_DESK_IDLE_SECONDS
 })
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,

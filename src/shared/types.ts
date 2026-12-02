@@ -281,6 +281,12 @@ export interface UserSettings {
      * Independent of Settings > Agents > Session Monitoring (the renderer heuristic) and of agent hooks.
      */
     showSessionStatus?: boolean
+    /** Under Show Session Status (agent visualisation ②, default on): the green "Finished — not viewed yet" dot. */
+    markUnseenDone?: boolean
+    /** Under Show Session Status (default on): waiting · error · done counts above All sessions — click one to filter. */
+    statusSummary?: boolean
+    /** Under Show Session Status (default on): a folded Tree row says what is inside, `+4 · 1 waiting`. */
+    summarizeCollapsedBranches?: boolean
     hasCompletedOnboarding?: boolean
     // Home Workspace 설정
     showHomeWorkspace?: boolean  // 홈 워크스페이스 표시 여부 (기본값: true)

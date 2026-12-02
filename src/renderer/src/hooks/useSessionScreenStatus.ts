@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react'
-import { SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
+import { useMemo, useSyncExternalStore } from 'react'
+import { SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
 
 /**
  * Sidebar status dots judged in main from each screen (Settings > Sidebar
@@ -20,6 +20,16 @@ const DISABLED: RowScreenStatus = { enabled: false, status: null }
 const IDLE: RowScreenStatus = { enabled: true, status: null }
 
 let enabled = false
+/** Settings › Sidebar, under Show Session Status (agent visualisation ②) — each on unless turned off. */
+export interface ScreenStatusOptions {
+    /** "Mark finished sessions you have not seen": off, a `done` row shows as idle. */
+    markUnseenDone: boolean
+    /** "Status summary": the counts line above All sessions. */
+    statusSummary: boolean
+    /** "Summarize collapsed branches": a folded Tree row's `+4 · 1 waiting`. */
+    summarizeBranches: boolean
+}
+let options: ScreenStatusOptions = { markUnseenDone: true, statusSummary: true, summarizeBranches: true }
 const rows = new Map<string, RowScreenStatus>()
 const listeners = new Set<() => void>()
 let unsubscribeIpc: (() => void) | null = null
@@ -31,7 +41,35 @@ function apply(message: SessionScreenStatusMessage): void {
         if (change.state === 'idle') rows.delete(change.sessionId)
         else rows.set(change.sessionId, { enabled: true, status: change })
     }
+    notify()
+}
+
+function notify(): void {
     for (const listener of listeners) listener()
+}
+
+/** The Sidebar settings that change what rows and the summary show; App sets them when settings load or change. */
+export function setScreenStatusOptions(next: ScreenStatusOptions): void {
+    if (next.markUnseenDone === options.markUnseenDone && next.statusSummary === options.statusSummary && next.summarizeBranches === options.summarizeBranches) return
+    options = { ...next }
+    notify()
+}
+
+/** The options, for the summary line and folded rows. The object keeps its identity until one changes. */
+export function useScreenStatusOptions(): ScreenStatusOptions {
+    return useSyncExternalStore(subscribe, () => options)
+}
+
+/** A row as shown: `done` drops out while the setting for it is off. */
+function shownRow(sessionId: string): RowScreenStatus {
+    if (!enabled) return DISABLED
+    const row = rows.get(sessionId)
+    if (!row) return IDLE
+    return row.status?.state === 'done' && !options.markUnseenDone ? IDLE : row
+}
+
+function shownState(sessionId: string): SessionScreenState {
+    return shownRow(sessionId).status?.state ?? 'idle'
 }
 
 function subscribe(listener: () => void): () => void {
@@ -51,5 +89,50 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function useSessionScreenStatus(sessionId: string): RowScreenStatus {
-    return useSyncExternalStore(subscribe, () => (enabled ? rows.get(sessionId) ?? IDLE : DISABLED))
+    return useSyncExternalStore(subscribe, () => shownRow(sessionId))
+}
+
+/** How many of these sessions are in each state (idle is not counted). Pure, for tests. */
+export function countScreenStates(sessionIds: readonly string[], stateOf: (id: string) => SessionScreenState): Omit<ScreenStatusCounts, 'enabled'> {
+    const counts = { waiting: 0, error: 0, done: 0, working: 0 }
+    for (const id of sessionIds) {
+        const state = stateOf(id)
+        if (state !== 'idle') counts[state]++
+    }
+    return counts
+}
+
+/** How many of these sessions show each state; `enabled` false while the dots are off. */
+export interface ScreenStatusCounts {
+    enabled: boolean
+    waiting: number
+    error: number
+    done: number
+    working: number
+}
+
+/**
+ * Counts for a set of sessions (the status summary above the list, a folded Tree row's summary). The snapshot is a
+ * short string, so a component re-renders only when its own counts change — not on every dot in the app.
+ */
+export function useScreenStatusCounts(sessionIds: readonly string[]): ScreenStatusCounts {
+    const key = useSyncExternalStore(subscribe, () => {
+        if (!enabled) return 'off'
+        const c = countScreenStates(sessionIds, shownState)
+        return `${c.waiting},${c.error},${c.done},${c.working}`
+    })
+    return useMemo(() => {
+        if (key === 'off') return { enabled: false, waiting: 0, error: 0, done: 0, working: 0 }
+        const [waiting, error, done, working] = key.split(',').map(Number)
+        return { enabled: true, waiting, error, done, working }
+    }, [key])
+}
+
+/**
+ * The sessions (of these) that show `state` now, for the summary's filter; null while no filter is on. Re-renders
+ * its caller only when that set changes.
+ */
+export function useSessionIdsInState(state: SessionScreenState | null, sessionIds: readonly string[]): Set<string> | null {
+    const key = useSyncExternalStore(subscribe, () => (state === null ? '' : sessionIds.filter((id) => shownState(id) === state).join('\n')))
+    return useMemo(() => (state === null ? null : new Set(key ? key.split('\n') : [])), [state, key])
 }

@@ -14,6 +14,7 @@ import { CHANGELOG_URL } from '../constants/links'
 import { FeedbackModeSetting } from './Feedback/FeedbackModeSetting'
 import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
 import { StatusCommandSetting } from './StatusCommandSetting'
+import { SessionStatusOptions } from './SessionStatusOptions'
 import { HeaderButtonsSetting } from './HeaderButtonsSetting'
 import { SettingsCategoryList, revealSetting } from './SettingsCategoryList'
 import type { SettingsCategory } from './settingsIndex'
@@ -851,6 +852,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     }`} />
                                                 </button>
                                             </div>
+                                            {/* What the dots add: unseen-done green, the summary above the list, folded-branch counts */}
+                                            <SessionStatusOptions settings={settings} onChange={setSettings} />
 
                                             {/* Custom Path */}
                                             {(settings.showHomeWorkspace ?? true) && (
