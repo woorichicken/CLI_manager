@@ -19,6 +19,16 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 에이전트 시각화 — 안 본 끝남 · 사이드바 요약 · Board 탭 · Map 탭(Related 합침) · View ▾ 진입 (2026-12-02 사람 결정, 진행 중)
+- Discovered: 2026-12-02 스탠드업 메모 「todo - 에이전트 시각화」 대화 세션(talk-agent-viz). 목업 5회차 리뷰를 사람이 확인했고 「/ship-bar 기준으로 진행 · 기준 통과하면 머지 승인」이라고 했다.
+- Evidence: 리뷰 페이지 `~/Downloads/_batches/standup-1201/review-agent-viz/data.html`(목업 원본 `mock.html` · `data.json` 같은 폴더, 7항목). 세션 32개 재현에서 지금 Tree 는 접힌 가지 안 질문을 못 보이고, 「끝났는데 안 봄」 상태가 없다(아래 두 항목).
+- 사람이 정한 것: (1) 사이드바 Tree 강화 — Settings › Sidebar 「Show Session Status」 아래 스위치 셋(안 본 끝남 초록 점 · 상태 요약 띠(누르면 그 상태만 거름) · 접힌 가지 요약 「+4 · 1 waiting」). (2) Board 탭 — 팀장 칸 / 상태 칸 전환, 카드는 multica 처럼(상태 아이콘 · 마지막 줄 · 하위 진행 · 시각 · 에이전트 로고), 무엇을 보일지는 눈 아이콘 메뉴로 고름. (3) Map 탭 — 전체 숲(누르면 그 세션 · ⌥ 나란히 · 더블클릭 가운데로)과 한 세션 둘레(Above·Beside·Below). **Related 창(모달)은 없어지고** 세션 헤더 Related·⌘⇧L 은 Map 탭의 「Around 이 세션」을 연다 — 탭 안 List | Map 중 List 가 지금 Related 창 내용. (4) 들어가는 길 — 사이드바 View ▾ 구분선 아래 「Board →」「Map →」(→ = 탭으로 열림, 사이드바 보기는 그대로).
+- 네이티브 / 플러그인: 전부 네이티브. Map 을 플러그인으로 두려 했지만 Related 창을 합치기로 해서 앱 안이어야 한다. 근거 — 플러그인은 세션 데이터를 Control API(기본 꺼짐)로만 읽고, `/focus` 는 AI 표시를 붙인다(`ControlApiService.focusSession` → `connect`). 그래프 라이브러리는 먼저 없이(SVG) 해 보고, 필요하면 라이선스를 보고 들인다(dagre MIT · d3-hierarchy ISC · elkjs 는 EPL-2.0).
+- 참고 오픈소스: herdr `pane_agent_status(state, seen)`(Done) · Whosup 보드(정렬·「다음 볼 칸」) · multica(이슈 보드 — 상태 칸·하위 이슈·맡은 에이전트) · React Flow 류 노드 지도. 코드를 옮기면 라이선스와 출처를 그 파일에 적는다.
+- 순서(PR 하나씩, ship-bar `check --base origin/main --run` GO 면 T1·T2 는 세션이 머지, T3 는 PR 까지): ① 「끝났는데 안 봄」 상태(아래 항목) → ② 사이드바 스위치 셋 → ③ View ▾ 진입 + Board 탭 → ④ Map 탭 + Related 창 합침(결정 기록 0017 을 같은 PR 에). 각 PR 본문에 폰 한 줄(`.claude/rules/phone-parity-checklist.md`) — 폰 Board 는 백로그 항목으로.
+- 정하지 않은 것: 스위치 셋의 첫 값 — 기본 켬으로 두고(상태 점이 꺼져 있으면 셋 다 안 보임) 리뷰에서 바꾼다.
+- Owner: 팀장 세션 agent-viz (standup-1201 대화 세션이 엶)
+
 ### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
 - Discovered: 2026-12-01 fb-1201 트리아지.
 - Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
@@ -420,7 +430,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 우리 상태는 `SessionStatus` = `idle | running | ready | error` 와 `awaitingInput` 뿐이다(`src/shared/types.ts:9`, `Sidebar/SessionItem.tsx`). 일이 끝난 세션은 사람이 봤든 안 봤든 같은 `ready` 라, 세션이 20~30개면 끝난 뒤 방치된 칸이 「쉬는 중」에 섞인다. herdr(`herdrdev/herdr` ee5bfb5)는 `app/api_helpers.rs` `pane_agent_status(state, seen)` 에서 Idle 이면서 `seen=false` 면 `Done`, 봤으면 `Idle` 로 나눈다(API `AgentStatus` = Idle·Working·Blocked·Done·Unknown).
 - Trigger: 여러 세션을 돌리다 끝난 세션을 놓쳤다는 말이 나올 때, 또는 아래 「보드 보기」를 시작할 때(그 전제다).
 - Fix direction: `running → ready` 전이 때 세션에 `unseenSince` 를 찍고, 그 세션을 선택(포커스)하면 지운다. 사이드바 점·Control API `state` 에 `done` 을 더한다. 재시작 뒤 유지 여부는 따로 정한다.
-- Owner: 없음
+- Owner: 위 「에이전트 시각화」 ① (2026-12-02 시작)
 
 ### 세션 상태 판정 — 화면 규칙을 에이전트별 파일로 빼고 앱 배포 없이 갱신(herdr manifest)
 - Discovered: 2026-11-14 같은 탐구 세션.
@@ -435,7 +445,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: Whosup 은 herdr 상태를 3초마다 모아 카드 보드로 보여 주고, 「다음 볼 칸」 한 줄 · 오래 기다린 순 정렬 · 15분 재알림(최대 4회) · 「봤음」 30분 숨김 · 재부팅 뒤 `--resume` · 누르면 그 칸으로 이동(`pane.focus`)을 한다. 우리는 사이드바 목록과 인박스뿐이다.
 - Trigger: 위 「끝났는데 아직 안 봄」이 들어간 뒤, 또는 세션 20개 이상을 한 화면에서 보고 싶다는 말이 나올 때.
 - Fix direction: 새 창 대신 메인 창의 보기 하나로. 정렬 기준은 `awaitingInput` > 안 본 끝남 > 일하는 중, 같은 칸 안에서는 기다린 시간 순.
-- Owner: 없음
+- Owner: 위 「에이전트 시각화」 ③ (2026-12-02 시작)
 
 ### 데스크톱 터미널 — 글꼴 크기만 바뀌면 xterm 스크롤 영역이 옛 줄 높이로 남을 수 있다
 - Discovered: 2026-11-14 fb-1114 세션 C. 폰에서 번들 글꼴이 스냅샷보다 늦게 오면 xterm 6.0.0 Viewport 가 스크롤 영역(줄 높이 × 줄 수)을 다시 재지 않아 끌기·`scrollLines` 가 안 먹었다(셸이 다시 출력할 때까지). 폰은 `src/renderer/src/phone/xtermViewportSync.ts`(렌더러 dimension 변경 → `_viewport.queueSync()`)로 고쳤다(PR #127).
