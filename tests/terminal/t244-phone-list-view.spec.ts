@@ -5,25 +5,25 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 
 /**
- * T238 — phone-gap-1202: the phone's session list head, as the Mac sidebar's toolbar (T192 · 09aa3d01).
+ * T244 — phone-gap-1202: the phone's session list head, as the Mac sidebar's toolbar (T192 · 09aa3d01).
  * - `View ▾`: one chip and a menu instead of the List · Tree buttons — the current view ✓, a tap outside closes,
  *   Tree only while the Mac shows its Tree (the saved choice stays), kept as `phone-session-layout`.
  * - Fold every session folder at once (and «No folder»), back the same way: List only, hidden while searching,
  *   kept in `phone-session-folders-collapsed` (T173's key).
  * App (CDP touch 390×844, scale 3, let in as the Mac's owner). Finger-sized targets, nothing past the drawer's edge.
  *
- * T238_SHOTS=<dir> + T238_LABEL save captures — the first ones before any new selector, so the old code gives its «before».
+ * T244_SHOTS=<dir> + T244_LABEL save captures — the first ones before any new selector, so the old code gives its «before».
  */
 
-const LABEL = process.env.T238_LABEL ?? 'run'
-const OWNER = 'owner-t238@example.com'
+const LABEL = process.env.T244_LABEL ?? 'run'
+const OWNER = 'owner-t244@example.com'
 const PORT = 47938
-const CHIEF = 't238-chief-0000-4000-8000-000000000001'
-const LEAD = 't238-lead0-0000-4000-8000-000000000002'
-const WORKER = 't238-work0-0000-4000-8000-000000000003'
-const BETA = 't238-beta0-0000-4000-8000-000000000004'
-const LOOSE = 't238-loose-0000-4000-8000-000000000005'
-const LOOSE2 = 't238-loos2-0000-4000-8000-000000000006'
+const CHIEF = 't244-chief-0000-4000-8000-000000000001'
+const LEAD = 't244-lead0-0000-4000-8000-000000000002'
+const WORKER = 't244-work0-0000-4000-8000-000000000003'
+const BETA = 't244-beta0-0000-4000-8000-000000000004'
+const LOOSE = 't244-loose-0000-4000-8000-000000000005'
+const LOOSE2 = 't244-loos2-0000-4000-8000-000000000006'
 
 let result: LaunchResult | null = null
 const tempDirs: string[] = []
@@ -41,7 +41,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T238_SHOTS
+    const dir = process.env.T244_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(400)
@@ -90,9 +90,9 @@ async function fingerSized(page: Page, selector: string): Promise<void> {
     }), `${selector} is what a press there hits`).toBe(true)
 }
 
-test('T238 phone list: View ▾ menu, fold every folder at once, kept over a reload, nothing past the edge', async () => {
+test('T244 phone list: View ▾ menu, fold every folder at once, kept over a reload, nothing past the edge', async () => {
     test.setTimeout(240_000)
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t238-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t244-'))
     tempDirs.push(home)
     const dir = path.join(home, 'ws')
     fs.mkdirSync(dir, { recursive: true })
@@ -100,12 +100,12 @@ test('T238 phone list: View ▾ menu, fold every folder at once, kept over a rel
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
     result = await launchAppWithWorkspaces(
         [{ id: 'ws-1', name: 'lab238', path: dir, sessions: [
-            { id: CHIEF, name: 'T238 chief', sessionFolderId: 'sf-a' },
-            { id: LEAD, name: 'T238 lead', sessionFolderId: 'sf-a' },
-            { id: WORKER, name: 'T238 worker', sessionFolderId: 'sf-a' },
-            { id: BETA, name: 'T238 beta', sessionFolderId: 'sf-b' },
-            { id: LOOSE, name: 'T238 loose one' },
-            { id: LOOSE2, name: 'T238 loose two' }
+            { id: CHIEF, name: 'T244 chief', sessionFolderId: 'sf-a' },
+            { id: LEAD, name: 'T244 lead', sessionFolderId: 'sf-a' },
+            { id: WORKER, name: 'T244 worker', sessionFolderId: 'sf-a' },
+            { id: BETA, name: 'T244 beta', sessionFolderId: 'sf-b' },
+            { id: LOOSE, name: 'T244 loose one' },
+            { id: LOOSE2, name: 'T244 loose two' }
         ] }],
         {
             settings: { phone: { enabled: true, port: PORT }, showHomeWorkspace: false },
@@ -123,7 +123,7 @@ test('T238 phone list: View ▾ menu, fold every folder at once, kept over a rel
     await resizeMainWindow(app, 1280, 800)
     const state = await page.evaluate(() => window.api.getPhoneState())
     expect(state.running).toBe(true)
-    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${state.port}/`, 't238')
+    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${state.port}/`, 't244')
     const rows = () => phone.locator('[data-testid="phone-session-row"]')
     await expect(rows()).toHaveCount(6, { timeout: 15_000 })
     await shot(phone, 'head-390')
@@ -270,7 +270,7 @@ test('T238 phone list: View ▾ menu, fold every folder at once, kept over a rel
 
     // with a session open the list is the drawer (86vw): the head still fits, a long «waiting» count and all
     await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${LOOSE}"]`)
-    await expect(phone.getByTestId('phone-session-title')).toHaveText('T238 loose one')
+    await expect(phone.getByTestId('phone-session-title')).toHaveText('T244 loose one')
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
     await expect(phone.getByTestId('phone-list-collapse-all')).toBeVisible()
     await phone.evaluate(() => {
