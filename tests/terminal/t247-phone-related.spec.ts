@@ -1,5 +1,6 @@
 import { test, expect, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
+import net from 'net'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, openMapAround, resizeMainWindow } from './helpers'
@@ -16,6 +17,11 @@ import type { SessionRelation } from '../../src/shared/types'
  *  row; a row's dot is the list's state. The sheet is over the chat, inside 390, its rows a finger tall; the header
  *  with memo, Related and Chat | Terminal still fits. A row tap closes the sheet and shows that session; the
  *  phone's Back closes a sheet and leaves the session where it was; a session with no relation says so.
+ *
+ * Codex review (r3-pr4): on a wide screen the list stays tappable beside the sheet, so Board, Dock and Usage can be
+ *  opened over it — each takes the sheet's history entry (only the last one is drawn, on top; one entry; ✕ goes back
+ *  to the session), and a list row takes it too. Opened from the keyboard, focus goes into the sheet, Tab walks its
+ *  buttons round, and Escape closes the sheet alone (nothing under it hears the key) and gives focus back.
  *
  * T247_SHOTS=<dir> + T247_LABEL save captures before the checks; T247_BEFORE=1 only takes the session screen (the
  * old build: the review's «before»).
@@ -107,7 +113,7 @@ async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void>
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
 }
 
-async function launch(): Promise<{ app: ElectronApplication; page: Page; base: string }> {
+async function launch(dockSocket?: string): Promise<{ app: ElectronApplication; page: Page; base: string }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t247-'))
     tempDirs.push(home)
     const chief = path.join(home, 'chief')
@@ -130,7 +136,7 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page; base: s
         {
             settings: { phone: { enabled: true, port: PORT }, showHomeWorkspace: false },
             config: { sessionRelations: RELATIONS },
-            env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager') }
+            env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager'), ...(dockSocket ? { ARTIFACT_DOCK_SOCKET: dockSocket } : {}) }
         }
     )
     const { app, page } = result
@@ -327,4 +333,135 @@ test('T247 a view-only device: the sheet opens and a row goes to that session, w
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible()
     await expect(phone.getByTestId('phone-related-sheet')).toHaveCount(0)
     await expect(phone.getByTestId('phone-session-rename')).toHaveCount(0)
+})
+
+/** an Artifact Dock that answers with an empty list (T245's), so the Dock row shows */
+async function startDock(file: string): Promise<net.Server> {
+    fs.rmSync(file, { force: true })
+    const reply = `${JSON.stringify({ id: 'x', ok: true, protocol: 1, extVersion: '0.7.0', missingSupported: true, open: [], closed: [] })}\n`
+    const server = net.createServer((socket) => {
+        socket.on('error', () => undefined)
+        socket.on('data', () => socket.write(reply))
+    })
+    await new Promise<void>((resolve) => server.listen(file, resolve))
+    return server
+}
+
+const PANELS = { related: 'phone-related-sheet', board: 'phone-board-panel', dock: 'phone-dock-panel', usage: 'phone-usage-panel' } as const
+const ENTRIES = { related: 'phone-related-button', board: 'phone-board-entry', dock: 'phone-dock-entry', usage: 'phone-usage-entry' } as const
+const CLOSES = { related: 'phone-related-close', board: 'phone-board-close', dock: 'phone-dock-close', usage: 'phone-usage-close' } as const
+type Panel = keyof typeof PANELS
+
+test('T247 wide: Board, Dock or Usage opened over the sheet take its place — only the last is drawn, one entry, ✕ goes back clean', async () => {
+    test.setTimeout(240_000)
+    const file = path.join('/tmp', `t247-${process.pid}.sock`)
+    const dock = await startDock(file)
+    try {
+        const { app, base } = await launch(file)
+        const { phone, cdp } = await openPhone(app, `${base}/?session=${LEAD_A}&view=terminal`, 't247-panels')
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false })
+        const leadA = phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)
+        await expect(leadA).toBeVisible({ timeout: 15_000 })
+        await expect(phone.getByTestId('phone-dock-entry')).toBeVisible({ timeout: 15_000 })
+        const depth = await phone.evaluate(() => window.history.length)
+        const onTop = (testId: string): Promise<boolean> =>
+            phone.evaluate((id) => {
+                const el = document.querySelector(`[data-testid="${id}"]`)
+                if (!el) return false
+                const r = el.getBoundingClientRect()
+                return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(`[data-testid="${id}"]`) !== null
+            }, testId)
+
+        // the Related button is under an open panel, so the sheet comes first; the panels follow it in any order
+        const orders: Panel[][] = [
+            ['related', 'board'],
+            ['related', 'dock'],
+            ['related', 'usage'],
+            ['related', 'board', 'dock'],
+            ['related', 'usage', 'board'],
+            ['related', 'dock', 'usage']
+        ]
+        for (const order of orders) {
+            const name = order.join(' → ')
+            for (const step of order) {
+                await tap(cdp, phone, `[data-testid="${ENTRIES[step]}"]`)
+                await expect(phone.getByTestId(PANELS[step]), name).toBeVisible()
+                for (const other of Object.keys(PANELS) as Panel[]) {
+                    if (other !== step) await expect(phone.getByTestId(PANELS[other]), `${name}: ${other} at ${step}`).toHaveCount(0)
+                }
+                expect(await onTop(PANELS[step]), `${name}: ${step} on top`).toBe(true)
+                expect(new URL(phone.url()).searchParams.get('panel'), `${name}: address at ${step}`).toBe(step === 'dock' ? 'dock' : null)
+                expect(await phone.evaluate(() => window.history.length), `${name}: entries at ${step}`).toBe(depth + 1)
+            }
+            if (order === orders[0]) await shot(phone, 'G-related-then-board-1024')
+            // one ✕ and the session is back, no panel, no entry of ours
+            await tap(cdp, phone, `[data-testid="${CLOSES[order[order.length - 1]]}"]`)
+            for (const panel of Object.values(PANELS)) await expect(phone.getByTestId(panel), `${name} ✕`).toHaveCount(0)
+            await expect(leadA).toBeVisible()
+            await expect.poll(() => phone.evaluate(() => window.history.state), `${name}: state after ✕`).toBeNull()
+            // the sheet opens again, and its ✕ closes it in one press
+            await tap(cdp, phone, '[data-testid="phone-related-button"]')
+            await expect(phone.getByTestId('phone-related-sheet'), `${name}: reopened`).toBeVisible()
+            await tap(cdp, phone, '[data-testid="phone-related-close"]')
+            await expect(phone.getByTestId('phone-related-sheet'), `${name}: reopened ✕`).toHaveCount(0)
+            await expect.poll(() => phone.evaluate(() => window.history.state), `${name}: state after the second ✕`).toBeNull()
+            await expect(leadA).toBeVisible()
+        }
+
+        // a list row tapped beside the sheet takes the sheet's entry too: Back then leaves the session the sheet was over
+        await tap(cdp, phone, '[data-testid="phone-related-button"]')
+        await expect(phone.getByTestId('phone-related-sheet')).toBeVisible()
+        await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${CHIEF}"]`)
+        await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${CHIEF}"]`)).toBeVisible()
+        await expect(phone.getByTestId('phone-related-sheet')).toHaveCount(0)
+        expect(await phone.evaluate(() => window.history.length), 'a row over the sheet: one entry').toBe(depth + 1)
+        await phone.goBack()
+        await expect(leadA).toBeVisible()
+        await expect(phone.getByTestId('phone-related-sheet'), 'Back does not bring the sheet back').toHaveCount(0)
+    } finally {
+        await new Promise<void>((resolve) => dock.close(() => resolve()))
+        fs.rmSync(file, { force: true })
+    }
+})
+
+test('T247 keyboard: focus goes into the sheet, Tab stays in it, Escape closes the sheet alone and gives focus back', async () => {
+    test.setTimeout(180_000)
+    const { app, base } = await launch()
+    const { phone } = await openPhone(app, `${base}/?session=${LEAD_A}&view=terminal`, 't247-keys')
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
+    const inSheet = (): Promise<boolean> => phone.evaluate(() => document.activeElement?.closest('[data-testid="phone-related-sheet"]') !== null)
+
+    await phone.getByTestId('phone-related-button').focus()
+    await phone.keyboard.press('Enter')
+    const sheet = phone.getByTestId('phone-related-sheet')
+    await expect(sheet).toBeVisible()
+    expect(await inSheet(), 'focus moves into the sheet when it opens').toBe(true)
+    await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
+    // every button of the sheet once round, and past it: focus never leaves for the page under it
+    const buttons = await sheet.locator('button').count()
+    for (let i = 0; i < buttons + 2; i++) {
+        await phone.keyboard.press('Tab')
+        expect(await inSheet(), `Tab ${i + 1}`).toBe(true)
+    }
+    for (let i = 0; i < 3; i++) {
+        await phone.keyboard.press('Shift+Tab')
+        expect(await inSheet(), `Shift+Tab ${i + 1}`).toBe(true)
+    }
+    await shot(phone, 'H-related-keyboard-390')
+
+    // Escape is the sheet's: nothing under it (the composer's Stop, a page listener) hears it
+    await phone.evaluate(() => {
+        const w = window as unknown as { escHeard: number }
+        w.escHeard = 0
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') w.escHeard++
+        })
+    })
+    await phone.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+    expect(await phone.evaluate(() => (window as unknown as { escHeard: number }).escHeard), 'Escape reached the page under the sheet').toBe(0)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
+    await expect.poll(() => phone.evaluate(() => window.history.state)).toBeNull()
+    // focus back where the sheet was opened from
+    await expect.poll(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('phone-related-button')
 })

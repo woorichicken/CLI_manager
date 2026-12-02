@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Network, X } from 'lucide-react'
 import { PHONE_API, type PhoneRelatedResponse, type PhoneRelatedRow, type PhoneSessionState } from '../../../shared/phone'
@@ -67,12 +67,41 @@ export function PhoneRelatedSheet({
         }
     }, [sessionId])
 
+    // a keyboard (a tablet's): focus goes into the sheet and stays there, as PhoneEndSheet's does, and comes back to
+    // where the sheet was opened from. On a wide screen the list beside it is not covered: focus there is left alone.
+    const sheet = useRef<HTMLElement>(null)
+    const close = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        close.current?.focus()
+        return () => {
+            if (opener?.isConnected) opener.focus()
+        }
+    }, [])
     useEffect(() => {
         const key = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') onClose()
+            const at = document.activeElement
+            if (at instanceof Element && at.closest('.phone-sidebar')) return
+            if (event.key === 'Escape') {
+                // the sheet's alone: the composer under it would take Escape for Stop (Codex review, r3-pr4)
+                event.preventDefault()
+                event.stopPropagation()
+                onClose()
+                return
+            }
+            if (event.key === 'Tab' && sheet.current) {
+                // read each time: the rows come after the sheet opens
+                const buttons = Array.from(sheet.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+                if (buttons.length === 0) return
+                const index = buttons.indexOf(at as HTMLButtonElement)
+                const next = event.shiftKey ? (index <= 0 ? buttons.length - 1 : index - 1) : index < 0 || index === buttons.length - 1 ? 0 : index + 1
+                event.preventDefault()
+                buttons[next].focus()
+            }
         }
-        document.addEventListener('keydown', key)
-        return () => document.removeEventListener('keydown', key)
+        // capture: before the composer's own keydown (it stops Escape from going further while an agent works)
+        document.addEventListener('keydown', key, true)
+        return () => document.removeEventListener('keydown', key, true)
     }, [onClose])
 
     const row = (entry: PhoneRelatedRow) => {
@@ -110,13 +139,13 @@ export function PhoneRelatedSheet({
     return createPortal(
         <div className="phone-related-layer">
             <div className="phone-related-scrim" aria-hidden="true" onClick={onClose} />
-            <section className="phone-related-sheet" role="dialog" aria-modal="true" aria-labelledby="phone-related-title" data-testid="phone-related-sheet" data-related-around={sessionId}>
+            <section ref={sheet} className="phone-related-sheet" role="dialog" aria-modal="true" aria-labelledby="phone-related-title" data-testid="phone-related-sheet" data-related-around={sessionId}>
                 <header className="phone-related-head">
                     <Network size={15} aria-hidden="true" />
                     <h2 id="phone-related-title" className="phone-related-title">
                         Related · <span data-testid="phone-related-owner">{body?.name ?? name}</span>
                     </h2>
-                    <button type="button" className="phone-icon-button" aria-label="Close related sessions" data-testid="phone-related-close" onClick={onClose}>
+                    <button ref={close} type="button" className="phone-icon-button" aria-label="Close related sessions" data-testid="phone-related-close" onClick={onClose}>
                         <X size={17} />
                     </button>
                 </header>

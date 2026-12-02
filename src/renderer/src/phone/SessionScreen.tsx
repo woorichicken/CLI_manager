@@ -54,7 +54,10 @@ export function SessionScreen({
     chatPreferences,
     onSessionLink,
     stateOf,
-    onOpenSession
+    onOpenSession,
+    relatedOpen = false,
+    onOpenRelated,
+    onCloseRelated
 }: {
     session: PhoneSession
     lens: SessionLens
@@ -76,6 +79,10 @@ export function SessionScreen({
     stateOf?: (id: string) => PhoneSessionState | undefined
     /** show another session by its id (the Related sheet's rows) */
     onOpenSession?: (id: string) => void
+    /** the Related sheet: its history entry is PhoneApp's, beside the panels a wide screen can open over it */
+    relatedOpen?: boolean
+    onOpenRelated?: () => void
+    onCloseRelated?: () => void
 }) {
     const [file, setFile] = useState<PhoneFileTarget | null>(null)
     // the phone's Back closes the panel. The entry holds the same address: a file's path stays out of the
@@ -102,21 +109,8 @@ export function SessionScreen({
     // the memo pad (84188aa0): over the view, closed when the page moves to another session
     const [memoOpen, setMemoOpen] = useState(false)
     useEffect(() => setMemoOpen(false), [session.id])
-    // the Related sheet (Map › Around › List on the Mac): its own history entry, so the phone's Back closes it
-    const [relatedOpen, setRelatedOpen] = useState(false)
-    const openRelated = useCallback(() => {
-        window.history.pushState(window.history.state, '', window.location.href)
-        setRelatedOpen(true)
-    }, [])
-    const closeRelated = useCallback(() => window.history.back(), [])
-    useEffect(() => {
-        if (!relatedOpen) return
-        const pop = (): void => setRelatedOpen(false)
-        window.addEventListener('popstate', pop)
-        return () => window.removeEventListener('popstate', pop)
-    }, [relatedOpen])
-    // an alert or a session link moved the page on: the sheet was about the other session (as the file panel above)
-    useEffect(() => setRelatedOpen(false), [session.id])
+    // the Related sheet (Map › Around › List on the Mac): PhoneApp keeps its history entry, so Back closes it
+    const closeRelated = onCloseRelated ?? (() => undefined)
     // renaming (0a4bdfff, drive devices): the name the Mac kept shows until the list brings it
     const [renaming, setRenaming] = useState(false)
     const [keptName, setKeptName] = useState<string | null>(null)
@@ -196,7 +190,7 @@ export function SessionScreen({
                     aria-label="Related sessions"
                     aria-pressed={relatedOpen}
                     data-testid="phone-related-button"
-                    onClick={openRelated}
+                    onClick={onOpenRelated}
                 >
                     <Network size={16} />
                 </button>
