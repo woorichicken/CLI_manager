@@ -1,0 +1,37 @@
+/* The Board panel (agent visualisation r3): the Dock panel's frame (phone-dock.css), the list's row text and dots (phone.css). */
+
+.phone-board-group {
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-board-group-title {
+    padding: 12px 12px 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+/* the Mac's empty column keeps its heading with 0: here dim, with nothing under it */
+.phone-board-group[data-empty='true'] .phone-board-group-title {
+    color: var(--text-muted);
+    font-weight: 500;
+    padding-bottom: 10px;
+}
+
+.phone-board-row {
+    width: 100%;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 44px;
+    padding: 9px 12px;
+    text-align: left;
+    color: var(--text-primary);
+}
+.phone-board-row:active {
+    background: var(--button-hover-bg);
+}
+
+.phone-board-note {
+    padding: 24px 16px;
+    font-size: 13px;
+    color: var(--text-tertiary);
+}
