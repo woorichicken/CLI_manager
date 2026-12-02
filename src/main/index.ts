@@ -564,6 +564,18 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
+/**
+ * A conversation a stored remote session holds, before this run's first sync has copied it: its copy's
+ * path (missing until then — the Chat shows nothing yet). Never the same id's file on this Mac (review:
+ * after a restart the Chat read a local transcript of that id instead of the host's).
+ */
+function storedRemoteCopy(conversationId: string): string | undefined {
+    const session = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+        .flatMap((w) => w.sessions ?? [])
+        .find((s) => s.remote?.conversation?.id === conversationId)
+    return session ? remoteTranscripts.copyPath(session.id) : undefined
+}
+
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     store,
@@ -580,7 +592,7 @@ const controlApiService = new ControlApiService({
     usage: () => usageTracker.getSnapshot(),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
-    remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId),
+    remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -797,12 +809,13 @@ const conversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
+    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) ?? storedRemoteCopy(id) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
+    inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
     type: (id, text, allowed) => controlApiService.typeForChat(id, text, allowed),
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
@@ -878,6 +891,8 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
     for (const ws of workspaces) {
         const session = ws.sessions.find((s) => s.id === info.terminalId)
         if (!session) continue
+        // `claude` typed into a remote session runs on the host: its conversation is found there (remote.conversation)
+        if (session.remote) return
         session.cliSessionId = info.cliSessionId
         session.cliToolName = info.cliToolName
         if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
@@ -1975,7 +1990,7 @@ app.whenReady().then(async () => {
         const workspaces = store.get('workspaces') as Workspace[]
         const owner = workspaces.find((w) => w.sessions.some((s: TerminalSession) => s.id === terminalId))
         const session = owner?.sessions.find((s: TerminalSession) => s.id === terminalId)
-        if (!owner || !session) return
+        if (!owner || !session || session.remote) return
         stopCodexCapture(terminalId)
         const shellPid = [...terminalManager.listPtyPids()].find(([, id]) => id === terminalId)?.[0]
         const stop = codexSessionLocator.watch(session.cwd || owner.path, Date.now(), (cliSessionId) => {
@@ -2140,7 +2155,8 @@ app.whenReady().then(async () => {
         const ws = workspaces.find((w: Workspace) => w.id === workspaceId)
         if (!ws) return false
         const session = ws.sessions.find((s: TerminalSession) => s.id === sessionId)
-        if (!session) return false
+        // a remote session's conversation is found on its host (decision 0018), never resumed here
+        if (!session || session.remote) return false
         session.cliSessionId = cliSessionId
         session.cliToolName = cliToolName
         if (cliCommand) session.cliCommand = cliCommand

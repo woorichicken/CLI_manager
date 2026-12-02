@@ -4,7 +4,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
-import { REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+import { REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
 /** One tmux session running on a host, offered to attach to (New session › Where › a host, ④). */
 export interface RemoteTmuxSession extends RemoteTmuxRef {
@@ -64,6 +64,7 @@ export class RemoteSessions {
     launchCommand(sessionId: string, target: RemoteTarget): string {
         // The target was checked when it was stored, but config.json can be edited by hand.
         if (!isValidRemoteHost(target.host)) throw new Error('Not a valid ssh host')
+        if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
         mkdirSync(this.dir, { recursive: true, mode: 0o700 })
         chmodSync(this.dir, 0o700)
         const path = this.scriptPath(sessionId)
@@ -79,13 +80,17 @@ export class RemoteSessions {
      * nothing about now). The launcher and the host's script print the state as it changes.
      */
     noteOutput(sessionId: string, data: string): void {
-        const entry = this.live.get(sessionId)
-        if (!entry) return
+        const found = this.live.get(sessionId)
+        if (!found) return
+        let entry: LiveRemote = found
+        // each marker moves on from the one before it in the same chunk (review: a connect then a drop
+        // in one chunk was compared with the state before both, and ended as connected)
         for (const marker of entry.scanner.feed(data)) {
             const everConnected = entry.everConnected || marker === 'connected'
             const state = nextRemoteState(entry.state, marker, entry.everConnected)
             if (state === entry.state && everConnected === entry.everConnected) continue
-            this.setState(sessionId, { ...entry, state, everConnected })
+            entry = { ...entry, state, everConnected }
+            this.setState(sessionId, entry)
         }
     }
 
@@ -110,9 +115,11 @@ export class RemoteSessions {
      * run on this Mac: while the connection is not up, what the launcher's shell or its sleep would
      * read is this Mac's (the 0.5 s before a relaunch, a wait, a host that never answered).
      */
-    inputRefusal(sessionId: string): string | null {
+    inputRefusal(sessionId: string, stored = false): string | null {
         const entry = this.live.get(sessionId)
-        if (!entry) return null
+        // `stored`: the session is a remote one in the store. Before its launcher runs (the first half
+        // second of a new terminal) or when writing it failed, the terminal is a plain shell on this Mac.
+        if (!entry) return stored ? 'The session is still connecting to its host.' : null
         if (entry.state === 'connected') return null
         if (entry.state === 'waiting') return 'The connection to the host dropped; CLI Manager is reconnecting. The session keeps running there — try again once it is back.'
         if (entry.state === 'failing') return 'CLI Manager cannot reach the host (ssh fails to connect). Check the host in the terminal.'

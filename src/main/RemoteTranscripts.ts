@@ -104,7 +104,7 @@ export function remoteSyncCommand(script: string): string {
  * profile's; a frame whose bytes are cut short (the connection dropped mid-answer) is left out,
  * and so is anything after it.
  */
-export function parseRemoteSync(output: Buffer, sentinel: string): RemoteSyncFrame[] {
+export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: ReadonlySet<string>): RemoteSyncFrame[] {
     const marker = Buffer.from(`${sentinel}\n`)
     const start = output.indexOf(marker)
     if (start < 0) return []
@@ -120,8 +120,12 @@ export function parseRemoteSync(output: Buffer, sentinel: string): RemoteSyncFra
         if (end > output.length) break
         const conversation = header[2] === '-' ? null : header[2]
         if (conversation !== null && !UUID.test(conversation)) break
-        frames.push({ sessionId: header[1], conversation, size: Number(header[3]), offset: Number(header[4]), bytes: output.subarray(newline + 1, end) })
         at = end
+        // `wanted`: the sessions asked about. A host's other frames are skipped without being kept, and
+        // a session answers once — a flood of frames cannot grow this list (review)
+        if (wanted && (!wanted.has(header[1]) || frames.some((frame) => frame.sessionId === header[1]))) continue
+        frames.push({ sessionId: header[1], conversation, size: Number(header[3]), offset: Number(header[4]), bytes: output.subarray(newline + 1, end) })
+        if (wanted && frames.length === wanted.size) break
     }
     return frames
 }
@@ -211,9 +215,7 @@ export class RemoteTranscripts {
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
             const output = await this.run(host, remoteSyncScript(rows, sentinel))
             if (!output) return
-            for (const frame of parseRemoteSync(output, sentinel)) {
-                if (rows.some((row) => row.sessionId === frame.sessionId)) this.apply(frame)
-            }
+            for (const frame of parseRemoteSync(output, sentinel, new Set(rows.map((row) => row.sessionId)))) this.apply(frame)
         } finally {
             this.busyHosts.delete(host)
         }
@@ -250,7 +252,8 @@ export class RemoteTranscripts {
         chmodSync(path, 0o600)
     }
 
-    private copyPath(sessionId: string): string {
+    /** Where the copy of this session's remote conversation is kept (whether or not it is there yet). */
+    copyPath(sessionId: string): string {
         return join(this.deps.dir, `${sessionId.replace(/[^0-9a-zA-Z-]/g, '')}.jsonl`)
     }
 

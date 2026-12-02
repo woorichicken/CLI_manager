@@ -243,6 +243,11 @@ function remoteAttachScript(ref: RemoteTmuxRef): string {
 }
 
 /** What ssh asks the host to run: the host user's login shell, given the inner script. */
+/** Session ids the app makes (UUIDs) and the tests use: letters, digits and dashes only. */
+export function isValidRemoteSessionId(sessionId: string): boolean {
+    return /^[A-Za-z0-9-]{1,64}$/.test(sessionId)
+}
+
 export function remoteSshCommand(target: RemoteTarget, sessionId: string): string {
     return `exec "$SHELL" -lc ${shQuote(remoteInnerScript(target, sessionId))}`
 }
@@ -254,10 +259,12 @@ export function remoteSshCommand(target: RemoteTarget, sessionId: string): strin
  * that would still carry the host's mark.
  */
 export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh'): string {
+    // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
+    if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
     const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in ${RECONNECT_DELAY_SECONDS}s (Ctrl-C stops).`
     return [
         '#!/bin/sh',
-        `# CLI Manager remote session ${sessionId} on ${target.host}. Rewritten each time the terminal starts.`,
+        '# CLI Manager remote session. Rewritten each time the terminal starts.',
         'while :; do',
         `  ${stateMarkerPrintf('connecting')}`,
         `  ${sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary)} -t -o ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS} -o ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT} ${shQuote(target.host)} ${shQuote(remoteSshCommand(target, sessionId))}`,

@@ -1073,6 +1073,10 @@ export class ControlApiService {
     }
 
     private write(sessionId: string, data: string): void {
+        // asked again before every write, not only at the start: a send waits between its text, its Enter and
+        // its keys, and a connection dropped in between would take the rest to this Mac's launcher (review)
+        const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
+        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
         this.deps.terminals.writeInput(sessionId, data)
         if (data === ESCAPE) this.lastEscapeAt.set(sessionId, Date.now())
     }

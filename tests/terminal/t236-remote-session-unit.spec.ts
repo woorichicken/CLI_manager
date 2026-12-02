@@ -283,6 +283,46 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             rmSync(box.root, { recursive: true, force: true })
         }
     })
+
+    test('review: two markers in one chunk end at the last one — a drop right after a reconnect is not read as connected', () => {
+        const box = sandbox()
+        try {
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            remote.noteOutput(SESSION_ID, MARK('connected') + MARK('waiting'))
+            expect(remote.state(SESSION_ID)).toBe('waiting')
+            remote.noteOutput(SESSION_ID, MARK('connected') + 'prompt' + MARK('waiting'))
+            expect(remote.state(SESSION_ID)).toBe('waiting')
+            expect(remote.inputRefusal(SESSION_ID)).toMatch(/reconnecting/)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('review: a stored remote session with no launcher yet (or a failed launch) refuses input', () => {
+        const box = sandbox()
+        try {
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            expect(remote.inputRefusal(SESSION_ID, true)).toMatch(/still connecting/)
+            expect(remote.inputRefusal(SESSION_ID, false)).toBeNull()
+            expect(remote.inputRefusal(SESSION_ID)).toBeNull()
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('review: a session id that is not a plain id is refused before any launcher is written', () => {
+        const box = sandbox()
+        try {
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            expect(() => remote.launchCommand('x\nprintf INJECTED\n#', { host: 'macmini' })).toThrow(/session id/)
+            expect(existsSync(join(box.root, 'remote'))).toBe(false)
+            expect(() => remoteLauncherScript({ host: 'macmini' }, 'a b')).toThrow(/session id/)
+            expect(remoteLauncherScript({ host: 'macmini' }, SESSION_ID)).not.toContain(SESSION_ID + ' on')
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
 })
 
 /** Starts a fake tmux session on the sandbox host, as if someone had left it running there. */
@@ -366,6 +406,14 @@ test.describe('T236 remote sessions — the Chat\'s copy of a host transcript (2
         expect(parseRemoteSync(Buffer.from('no sentinel\n'), '__S__')).toEqual([])
         // a conversation id that is not one is not trusted (it names a file here)
         expect(parseRemoteSync(Buffer.from(`__S__\n${head(SESSION_ID, '../x', 0, 0, 0)}`), '__S__')).toEqual([])
+    })
+
+    test('review: frames for sessions we did not ask about are skipped, not collected, and a flood stops at what was asked', () => {
+        const head = (id: string, conv: string, size: number, offset: number, n: number): string => `@@ ${id} ${conv} ${size} ${offset} ${n}\n`
+        const flood = head('x', '-', 0, 0, 0).repeat(100_000)
+        const body = Buffer.from(`__S__\n${flood}${head(SESSION_ID, CONV, 1, 0, 1)}a${head(SESSION_ID, CONV, 1, 0, 1)}b`)
+        const frames = parseRemoteSync(body, '__S__', new Set([SESSION_ID]))
+        expect(frames.map((f) => [f.sessionId, f.bytes.toString()])).toEqual([[SESSION_ID, 'a']])
     })
 
     test('the copy follows the host: the pane\'s conversation, its growth, a rewrite, a new conversation, none', async () => {

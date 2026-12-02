@@ -177,6 +177,11 @@ export interface ConversationServiceDeps {
     hasTerminal(id: string): boolean
     writeInput(id: string, data: string): void
     /**
+     * Why keys must not go to this terminal now, or null — a remote session (decision 0018) whose
+     * connection is not up: what is typed then reaches this Mac's launcher, not the host (review).
+     */
+    inputRefusal?(id: string): string | null
+    /**
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
      * before the text and before each Enter; false throws `revoked` (F02).
      */
@@ -904,6 +909,11 @@ export class ConversationService {
         const opencode = agentOf(this.deps.session(sessionId)) === 'opencode'
         // OpenCode already took one Esc (its row says `esc again to interrupt`): this one interrupts — no second
         const armed = opencode && opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))
+        const refusal = this.refusal(sessionId)
+        if (refusal) {
+            this.dropIfIdle(sessionId, entry)
+            return { status: 'rejected', reason: 'not_running', message: refusal }
+        }
         this.deps.writeInput(sessionId, INTERRUPT_KEY)
         if (opencode && !armed) await this.secondEsc(sessionId, sender)
         this.bump(sessionId, entry)
@@ -922,10 +932,14 @@ export class ConversationService {
             await sleep(OPENCODE_SECOND_ESC_POLL_MS)
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
-            if (sender && !sender.allowed()) return
+            if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
             this.deps.writeInput(sessionId, INTERRUPT_KEY)
             return
         }
+    }
+
+    private refusal(sessionId: string): string | null {
+        return this.deps.inputRefusal?.(sessionId) ?? null
     }
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
@@ -1091,6 +1105,9 @@ export class ConversationService {
                     confirmed = true
                     if (sender && !sender.allowed()) return REVOKED
                 }
+                // checked before every key: a drop between two keys must not send the rest to this Mac
+                const refusal = this.refusal(sessionId)
+                if (refusal) return { status: 'rejected', reason: 'not_running', message: refusal }
                 this.deps.writeInput(sessionId, 'key' in step ? step.key : step.text)
             }
         } finally {
@@ -1177,6 +1194,7 @@ export class ConversationService {
      */
     private async emptyBox(sessionId: string, rounds = 1): Promise<boolean> {
         for (let round = 0; round < rounds; round++) {
+            if (this.refusal(sessionId)) return false
             if (round > 0) {
                 await this.deps.mirror.flush(sessionId)
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
@@ -1215,6 +1233,7 @@ export class ConversationService {
             if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
             if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
             if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
+            if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
             const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
             this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
             return { status: 'placed' }

@@ -223,6 +223,16 @@ test.describe('T237 remote sessions', () => {
         await expect(mark).toHaveAttribute('data-remote-state', 'connected', { timeout: 15_000 })
         expect((await api('POST', `/v1/sessions/${id}/input`, { text: 'echo BEFORE-DROP' })).status).toBe(200)
 
+        // review: right after the open, before the launcher is typed into the new terminal (its first half
+        // second), that terminal is a shell on this Mac — input sent then is refused, nothing runs here
+        const gapFile = path.join(folder, 'GAP-RAN-ON-THIS-MAC')
+        const early = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', name: 'T237 early' })).json.session.id as string
+        const gap = await api('POST', `/v1/sessions/${early}/input`, { text: `touch ${gapFile}` })
+        expect(gap.status).toBe(409)
+        expect(gap.json.error.code).toBe('remote_disconnected')
+        await page.waitForTimeout(1_500)
+        expect(fs.existsSync(gapFile)).toBe(false)
+
         // The connection drops (ssh ends with 255) and the host does not answer yet: 대기.
         fs.writeFileSync(path.join(box.root, 'ssh-hold'), '')
         await api('POST', `/v1/sessions/${id}/input`, { text: 'exit 255' })

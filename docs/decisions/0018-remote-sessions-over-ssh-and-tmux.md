@@ -59,7 +59,11 @@ needs ssh access and, to survive a dropped connection, tmux.
   from restored scrollback. ssh gets `ServerAliveInterval=15 ServerAliveCountMax=3`: a dead network ends ssh in ~45 s
   and the launcher reconnects. `waiting` before any successful connect is `failing` — a wrong alias or a refused key
   is also 255 and must not sit as 대기. While not `connected`, the Control API, Chat and phone typing path refuses
-  text and keys (409 `remote_disconnected`): what the launcher's shell or `sleep` would read is this Mac's.
+  text and keys (409 `remote_disconnected`): what the launcher's shell or `sleep` would read is this Mac's. A stored
+  remote session with no launcher yet (its terminal's first half second, or a failed launch) counts as not connected,
+  and the check is made again before every write of a send — its text, its Enter, each key, Stop's Esc, a question
+  card's keys, a draft moved into the box (independent review, 2026-12-02). Keys a person presses in a terminal view —
+  the Mac's or a phone's Terminal tab — are not checked: they are that person's, as in any terminal.
 - **Chat (2nd stage ②):** `RemoteTranscripts` asks each host, every 1.5 s while one of its sessions is connected, over
   one multiplexed ssh (`ControlMaster`, socket under `/tmp/climanager-ssh-<uid>` — a unix socket path is ≤ 104 bytes):
   which Claude conversation runs under the session's tmux pane (the pane's process tree → Claude's registry
@@ -96,6 +100,19 @@ needs ssh access and, to survive a dropped connection, tmux.
   keeps the full history on the host.
 - The daemon split stays deferred. It becomes worth it when hooks, Chat and resume on hosts are all wanted at once, or for
   hosts where a terminal-only view is not enough.
+
+## Reversal
+
+Reverting the merge removes the feature; nothing outside this machine's app data needs undoing. What stays behind:
+
+- `config.json` sessions keep their `remote` field. An app without this feature ignores it and opens a plain local
+  shell in its workspace's folder: no `initialCommand` and no `cliSessionId` are stored for a remote session, so nothing
+  is typed or resumed on this Mac. Deleting those sessions clears them.
+- `$CLIMANAGER_HOME/remote/*.sh` (launchers, 0700), `userData/remote-transcripts/*.jsonl` (copies of remote
+  conversations, 0600) and `/tmp/climanager-ssh-<uid>/` (ssh control sockets, gone within 120 s) — safe to delete.
+- On each host, tmux sessions on the `climanager` socket keep running until ended there
+  (`tmux -L climanager kill-server`). Sessions attached on the default socket are the person's own and are never
+  touched, before or after a reversal.
 
 ## Verification
 
