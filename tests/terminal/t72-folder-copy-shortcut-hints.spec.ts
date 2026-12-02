@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, toggleSidebarView, chooseSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, toggleSidebarView, chooseSidebarView, openMapAround } from './helpers'
 
 /**
  * T72 — two reports of fb-1031.
@@ -138,7 +138,7 @@ test.describe('T72 folder copy and shortcut hints (fb-1031)', () => {
 
             // The Related dialog's own button, same session: the same text.
             await app.evaluate(({ clipboard }) => clipboard.writeText('T72 before copy'))
-            await page.locator(`[data-related-button="${A1}"]`).click()
+            await openMapAround(page, A1)
             await page.getByRole('button', { name: 'Copy for agent' }).click()
             await expect.poll(readClipboard).not.toBe('T72 before copy')
             expect(await readClipboard()).toBe(fromMenu)
@@ -170,7 +170,9 @@ test.describe('T72 folder copy and shortcut hints (fb-1031)', () => {
         const titles = {
             settings: await titleOf('button[title^="Settings"]'),
             closeSidebar: await titleOf('button[title^="Close Sidebar"]'),
-            related: await titleOf('[data-related-button="s-hint"]'),
+            // a label that is already a sentence keeps one line (the header's Related button was this case until it left
+            // the header — decision 0017)
+            searchSessions: await titleOf('button[title^="Search projects and sessions"]'),
             memo: await titleOf('button[title^="Session Memo"]:visible'),
             memoNewPage: await page.getByTestId('session-memo-new-page').getAttribute('title'),
             memoCopy: await page.getByTestId('session-memo-copy').getAttribute('title')
@@ -182,7 +184,7 @@ test.describe('T72 folder copy and shortcut hints (fb-1031)', () => {
             // button with its own title text, in the page, for the before/after review only.
             await page.evaluate(() => {
                 const picks = [
-                    ...Array.from(document.querySelectorAll('button[title^="Settings"], [data-related-button], button[title^="Close Sidebar"]')),
+                    ...Array.from(document.querySelectorAll('button[title^="Settings"], button[title^="Search projects and sessions"], button[title^="Close Sidebar"]')),
                     ...Array.from(document.querySelectorAll('[data-testid="session-memo-new-page"], [data-testid="session-memo-copy"]'))
                 ] as HTMLElement[]
                 picks.filter(el => el.offsetParent).forEach((el, i) => {
@@ -205,7 +207,7 @@ test.describe('T72 folder copy and shortcut hints (fb-1031)', () => {
         // Second line: what the key does, as Settings › Keyboard says it (78a79526 — T161).
         expect(titles.settings).toBe('Settings (⌘,)\nOpen or close settings')
         expect(titles.closeSidebar).toBe('Close Sidebar (⌘B)\nShow or hide the sidebar')
-        expect(titles.related).toBe('Related sessions — none yet. Opens the Map around this session. (⌘⇧L)')
+        expect(titles.searchSessions).toBe('Search projects and sessions (⌘⇧S)')
         expect(titles.memo).toBe('Session Memo (⌘J)\nOpen or close session memo')
         // Remapped in Settings: the tooltip shows the new key, never the default ⌘⌥N.
         expect(titles.memoNewPage).toBe('New page (⌘⇧M)\nAdd a page to the memo (opens it if closed)')

@@ -2,11 +2,11 @@ import { test, expect, _electron as electron, ElectronApplication, Page } from '
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, REPO_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, REPO_ROOT, openMapAround } from './helpers'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
- * T35 — Related sessions in the session header.
+ * T35 — Related sessions (the Map tab's Around · List — decision 0017; the header button is gone).
  *
  * An agent in session LEAD opens a worker and starts typing into a talk
  * session through the Control API, saying who it is with X-Caller-Session.
@@ -16,8 +16,8 @@ import type { SessionRelation } from '../../src/shared/types'
  * removes one. An agent closing a session and the user
  * deleting one each take it off the list at once. The list survives a restart.
  *
- * Judged at the ends: the header buttons and dialog in the DOM, the split view
- * slots, and config.json on disk.
+ * Judged at the ends: the Map tab's list in the DOM, the split view slots, and
+ * config.json on disk (the pair counts the header button used to show).
  */
 
 const LEAD = 'rs-lead-0000-4000-8000-000000000001'
@@ -95,7 +95,18 @@ test.describe('T35 related sessions', () => {
         const relationsOnDisk = (userDataDir: string): SessionRelation[] =>
             JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).sessionRelations ?? []
 
-        const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
+        // How many sessions are related to `id` — what the header's Related button counted before it left the header
+        // (decision 0017, 2026-12-02): kept pairs whose two sessions are both still there.
+        const relatedOnDisk = (userDataDir: string, id: string): number => {
+            const config = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')) as {
+                workspaces?: { sessions?: { id: string }[] }[]
+                sessionRelations?: SessionRelation[]
+            }
+            const live = new Set((config.workspaces ?? []).flatMap(w => (w.sessions ?? []).map(s => s.id)))
+            return (config.sessionRelations ?? []).filter(r =>
+                !r.dismissed && r.from !== r.to && live.has(r.from) && live.has(r.to) && (r.from === id || r.to === id)
+            ).length
+        }
         const dialog = (p: Page) => p.locator('[data-related-list]')
         const row = (p: Page, id: string) => dialog(p).locator(`[data-related-row="${id}"]`)
         const inGroup = (p: Page, group: string, id: string) =>
@@ -103,8 +114,8 @@ test.describe('T35 related sessions', () => {
 
         // --- Nothing related yet: the button is there anyway, to add one ------
         await activateSession(page, LEAD_NAME)
-        await expect(button(page, LEAD)).toHaveAttribute('data-related-count', '0')
-        await button(page, LEAD).click()
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, LEAD)).toBe(0)
+        await openMapAround(page, LEAD)
         await expect(dialog(page).locator('[data-related-empty]')).toBeVisible()
         await page.screenshot({ path: path.join(shots, 'related-list-empty.png') })
         await page.keyboard.press('Escape')
@@ -135,11 +146,11 @@ test.describe('T35 related sessions', () => {
         await api('POST', `/v1/sessions/${TALK}/wait`, { timeoutMs: 20_000 }, LEAD)
         expect((await api('POST', `/v1/sessions/${TALK}/input`, { text: 'ASK' }, LEAD)).status).toBe(200)
 
-        await expect(button(page, LEAD)).toHaveAttribute('data-related-count', '2', { timeout: 10_000 })
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, LEAD), { timeout: 10_000 }).toBe(2)
         expect(relationsOnDisk(ctx.userDataDir).some(r => r.from === SHELL || r.to === SHELL)).toBe(false)
 
         // --- The dialog: groups, kinds, state, last line, memo, talk badge ----
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await expect(dialog(page).locator('[data-related-group="fromHere"] [data-related-row]')).toHaveCount(2)
         await expect(row(page, worker)).toHaveAttribute('data-related-kind', 'opened')
         await expect(row(page, TALK)).toHaveAttribute('data-related-kind', 'connected')
@@ -154,7 +165,7 @@ test.describe('T35 related sessions', () => {
         await dialog(page).locator('[data-related-add-input]').fill('solhun')
         await dialog(page).locator(`[data-related-candidate="${SITE}"]`).click()
         await expect(inGroup(page, 'fromHere', SITE)).toBeVisible()
-        await expect(button(page, LEAD)).toHaveAttribute('data-related-count', '3')
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, LEAD)).toBe(3)
         // A prompt longer than the terminal wraps; the line reads whole, not as its last fragment.
         await expect(row(page, SITE).locator('[data-related-last-line]')).toContainText(path.basename(folder), { timeout: 10_000 })
         await page.waitForTimeout(2500) // one refresh of state and last lines after the add
@@ -168,11 +179,11 @@ test.describe('T35 related sessions', () => {
         )
 
         // --- Click one: go there the way a sidebar click does; it sees LEAD ---
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await row(page, worker).locator('[data-related-open]').click()
         await expect(dialog(page)).toBeHidden()
-        await expect(button(page, worker)).toHaveAttribute('data-related-count', '1')
-        await button(page, worker).click()
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, worker)).toBe(1)
+        await openMapAround(page, worker)
         await expect(inGroup(page, 'toHere', LEAD)).toBeVisible()
         await page.waitForTimeout(500)
         await page.screenshot({ path: path.join(shots, 'related-list-opened-by.png') })
@@ -180,7 +191,7 @@ test.describe('T35 related sessions', () => {
 
         // --- Tick up to three: side by side, this session in the first pane ---
         await activateSession(page, LEAD_NAME)
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         // A fourth related session, so the cap of three picks has something to stop.
         await dialog(page).locator('[data-related-add-input]').fill('zsh')
         await dialog(page).locator(`[data-related-candidate="${SHELL}"]`).click()
@@ -195,21 +206,21 @@ test.describe('T35 related sessions', () => {
         await openSplit.click()
         const slots = () => page.locator('[data-terminal-slot]').evaluateAll(els => els.map(el => el.getAttribute('data-terminal-slot')))
         await expect.poll(slots).toEqual([LEAD, TALK, SITE, worker])
-        await expect(button(page, LEAD)).toHaveAttribute('data-related-count', '4')
-        await expect(button(page, TALK)).toHaveAttribute('data-related-count', '1')
-        await expect(button(page, SITE)).toHaveAttribute('data-related-count', '1')
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, LEAD)).toBe(4)
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, TALK)).toBe(1)
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, SITE)).toBe(1)
         await page.waitForTimeout(800)
         await page.screenshot({ path: path.join(shots, 'header-split-after.png') })
 
         // --- Removed by hand, and the agent's next call does not put it back --
-        await button(page, TALK).click()
+        await openMapAround(page, TALK)
         await expect(inGroup(page, 'toHere', LEAD)).toBeVisible()
         await dialog(page).locator(`[data-related-remove="${LEAD}"]`).click()
         await expect(row(page, LEAD)).toHaveCount(0)
         await page.keyboard.press('Escape')
         expect((await api('GET', `/v1/sessions/${TALK}/output`, undefined, LEAD)).status).toBe(200)
         await page.waitForTimeout(500)
-        await expect(button(page, TALK)).toHaveAttribute('data-related-count', '0')
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, TALK)).toBe(0)
 
         // --- An agent closes one: gone from the list and from disk ------------
         expect((await api('DELETE', `/v1/sessions/${worker}`)).status).toBe(200)
@@ -237,8 +248,8 @@ test.describe('T35 related sessions', () => {
         const page2 = await relaunched.firstWindow()
         await page2.locator(`[data-session-item="${LEAD}"]`).waitFor({ timeout: 30_000 })
         await activateSession(page2, LEAD_NAME)
-        await expect(button(page2, LEAD)).toHaveAttribute('data-related-count', '2', { timeout: 10_000 })
-        await button(page2, LEAD).click()
+        await expect.poll(() => relatedOnDisk(userDataDir, LEAD), { timeout: 10_000 }).toBe(2)
+        await openMapAround(page2, LEAD)
         await expect(inGroup(page2, 'fromHere', SITE)).toBeVisible()
         await expect(inGroup(page2, 'fromHere', SHELL)).toBeVisible()
         await page2.keyboard.press('Escape')
@@ -248,7 +259,7 @@ test.describe('T35 related sessions', () => {
         await siteRow.hover()
         await siteRow.getByTitle('Delete session').click()
         await expect(siteRow).toHaveCount(0)
-        await expect(button(page2, LEAD)).toHaveAttribute('data-related-count', '1')
+        await expect.poll(() => relatedOnDisk(userDataDir, LEAD)).toBe(1)
         await expect.poll(() => pairs(relationsOnDisk(userDataDir))).toEqual([`${LEAD}>${SHELL}:manual`])
     })
 })

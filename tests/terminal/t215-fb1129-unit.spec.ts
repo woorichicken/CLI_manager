@@ -97,7 +97,7 @@ test.describe('T215 header AI mark and ⌘⇧S', () => {
         expect(withHeaderButton({}, 'aiBadge', true)).toEqual({ showAiBadge: true })
         expect(withHeaderButton({ showAiBadge: true }, 'aiBadge', false)).toEqual({ showAiBadge: false })
         // it keeps its own key: hiding another button does not touch it
-        expect(withHeaderButton({ showAiBadge: true }, 'related', false).showAiBadge).toBe(true)
+        expect(withHeaderButton({ showAiBadge: true }, 'checklists', false).showAiBadge).toBe(true)
     })
 
     test('searchSessions is ⌘⇧S and no other action — default or stored — shares the chord', () => {

@@ -3,8 +3,7 @@ import { SessionRelations, SESSION_RELATIONS_KEY, RelationStore } from '../../sr
 import { lastMeaningfulLine, recapOf, screenSummary } from '../../src/main/screenLines'
 import {
     addableSessions,
-    isTalkSession,
-    relatedCounts
+    isTalkSession
 } from '../../src/renderer/src/utils/relatedSessions'
 import type { SessionRelation, TerminalSession, Workspace } from '../../src/shared/types'
 
@@ -199,7 +198,7 @@ test.describe('SessionRelations.inherit (main)', () => {
     })
 })
 
-test.describe('relatedCounts (renderer)', () => {
+test.describe('related list helpers (renderer)', () => {
     const WORKSPACES = [
         workspace('w1', [session('lead'), session('worker'), session('talk', '대화: 설계 논의', 'ask about the API')]),
         workspace('w2', [session('site'), session('boss')])
@@ -213,16 +212,6 @@ test.describe('relatedCounts (renderer)', () => {
         { from: 'lead', to: 'boss', kind: 'manual', at: 500, dismissed: true },
         { from: 'worker', to: 'talk', kind: 'opened', at: 600 }
     ]
-
-    test('counts each live, kept pair once on both sides; a closed or removed one is left out', () => {
-        // the values relatedSessionsFor gave before it was removed (fb-1114b): the counts matched it in this test
-        const counts = relatedCounts(RELATIONS, WORKSPACES)
-        const expected: Record<string, number> = { lead: 4, worker: 2, talk: 2, site: 1, boss: 1 }
-        for (const id of Object.keys(expected)) {
-            expect(counts.get(id) ?? 0, id).toBe(expected[id])
-        }
-        expect(counts.has('closed-session')).toBe(false)
-    })
 
     test('addable sessions leave out this one and the related ones, and filter by name', () => {
         const related = new Set(['worker', 'talk'])

@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, termText, waitForBufferText, LaunchResult, REPO_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, termText, waitForBufferText, LaunchResult, REPO_ROOT, openMapAround } from './helpers'
 
 /**
  * T234 — the Map tab (agent visualisation ④, mocks B · B', decision 0017) and the Related dialog moved into it.
@@ -136,12 +136,12 @@ test('T234 View ▾ › Map: every session in layers, the card, click / double-c
     if (BEFORE_ONLY) {
         // the build before this change: the header button and the Related dialog
         await shot(ctx, 'session', 1280)
-        await page.locator(`[data-related-button="${SHELL}"]`).click()
+        await openMapAround(page, SHELL)
         await page.locator('[data-related-modal]').waitFor()
         await shot(ctx, 'related-dialog', 1280)
         await page.keyboard.press('Escape')
         await showSession(page, L1)
-        await page.locator(`[data-related-button="${L1}"]`).click()
+        await openMapAround(page, L1)
         await page.locator('[data-related-modal]').waitFor()
         await shot(ctx, 'related-dialog-lead', 1280)
         await resizeMainWindow(app, 900, 800)
@@ -215,7 +215,7 @@ test('T234 header Related and ⌘⇧L: Around that session as a List; List and M
     if (BEFORE_ONLY) return
     await showSession(page, L1)
 
-    await page.locator(`[data-related-button="${L1}"]`).click()
+    await openMapAround(page, L1)
     await expect(mapTab(page)).toHaveAttribute('data-active', 'true')
     const list = page.locator(`[data-related-list="${L1}"]`)
     await expect(list).toBeVisible()

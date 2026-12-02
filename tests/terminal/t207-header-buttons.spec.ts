@@ -10,9 +10,9 @@ import { HEADER_BUTTONS, headerButtonShown, withHeaderButton } from '../../src/s
  *
  * Unit: headerButtonShown / withHeaderButton (an older store without the key shows everything; Source Control
  * reads its own `showSourceControl`). App: the toggle shows no words — its name and shortcut are in the tooltip
- * and aria-label; Settings › Sidebar › Header buttons lists every button but Settings; Related off → gone from the
- * header, config.json `hiddenHeaderButtons`, ⌘⇧L still opens the Related window; on again → back. Checklists
- * off → no chip, ⌘⇧J still opens the panel.
+ * and aria-label; Settings › Sidebar › Header buttons lists every button but Settings (and no Related — it left the
+ * header 2026-12-02, decision 0017); Search Files off → gone from the header, config.json `hiddenHeaderButtons`;
+ * on again → back. Checklists off → no chip, ⌘⇧J still opens the panel. ⌘⇧L opens the Map around the session either way.
  *
  * T207_SHOTS=<dir> + T207_LABEL save the header (1280) and the settings card.
  */
@@ -27,17 +27,29 @@ test.describe('T207 unit', () => {
         // every button starts shown, except the AI mark (fb-1129 ba3e72b1 — covered by T215)
         for (const button of HEADER_BUTTONS.filter((item) => item.id !== 'aiBadge')) expect(headerButtonShown({}, button.id), button.id).toBe(true)
         expect(HEADER_BUTTONS.map((button) => button.label)).not.toContain('Settings')
-        const off = withHeaderButton(none, 'related', false)
-        expect(off.hiddenHeaderButtons).toEqual(['related'])
-        expect(headerButtonShown(off, 'related')).toBe(false)
+        const off = withHeaderButton(none, 'checklists', false)
+        expect(off.hiddenHeaderButtons).toEqual(['checklists'])
+        expect(headerButtonShown(off, 'checklists')).toBe(false)
         expect(headerButtonShown(off, 'loop')).toBe(true)
-        expect(withHeaderButton(off, 'related', true).hiddenHeaderButtons).toEqual([])
-        expect(withHeaderButton(withHeaderButton(off, 'related', false), 'related', false).hiddenHeaderButtons, 'not twice').toEqual(['related'])
+        expect(withHeaderButton(off, 'checklists', true).hiddenHeaderButtons).toEqual([])
+        expect(withHeaderButton(withHeaderButton(off, 'checklists', false), 'checklists', false).hiddenHeaderButtons, 'not twice').toEqual(['checklists'])
         // Source Control keeps its old key
         expect(withHeaderButton(none, 'sourceControl', false)).toEqual({ showSourceControl: false })
         expect(headerButtonShown({ showSourceControl: false }, 'sourceControl')).toBe(false)
         // a broken stored value shows everything
-        expect(headerButtonShown({ hiddenHeaderButtons: 'related' as unknown as string[] }, 'related')).toBe(true)
+        expect(headerButtonShown({ hiddenHeaderButtons: 'checklists' as unknown as string[] }, 'checklists')).toBe(true)
+    })
+
+    test('the Related button is gone; a stored "related" from before is ignored (2026-12-02, decision 0017)', () => {
+        expect(HEADER_BUTTONS.map((button) => button.id as string)).not.toContain('related')
+        const stale = { hiddenHeaderButtons: ['related', 'loop'] }
+        for (const button of HEADER_BUTTONS.filter((item) => item.id !== 'aiBadge' && item.id !== 'loop')) {
+            expect(headerButtonShown(stale, button.id), button.id).toBe(true)
+        }
+        expect(headerButtonShown(stale, 'loop')).toBe(false)
+        // switching another button keeps working; the old value just rides along
+        expect(withHeaderButton(stale, 'checklists', false).hiddenHeaderButtons).toEqual(['related', 'loop', 'checklists'])
+        expect(withHeaderButton(stale, 'loop', true).hiddenHeaderButtons).toEqual(['related'])
     })
 })
 
@@ -64,7 +76,7 @@ async function shot(page: Page, name: string, clip?: { x: number; y: number; wid
 const readSettings = (dir: string): { hiddenHeaderButtons?: string[] } =>
     (JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')) as { settings: { hiddenHeaderButtons?: string[] } }).settings
 
-test('T207 app: icon-only toggle; Related and Checklists turned off leave the header, their shortcuts still open them', async () => {
+test('T207 app: icon-only toggle; Search Files and Checklists turned off leave the header, ⌘⇧J and ⌘⇧L still open theirs', async () => {
     test.setTimeout(180_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t207-'))
     const project = path.join(home, 'project')
@@ -114,24 +126,28 @@ test('T207 app: icon-only toggle; Related and Checklists turned off leave the he
     expect(await switches.evaluateAll((rows) => rows.filter((row) => row.getAttribute('data-header-button') !== 'aiBadge').every((row) => row.getAttribute('aria-checked') === 'true'))).toBe(true)
     await expect(card.locator('[data-header-button="aiBadge"]')).toHaveAttribute('aria-checked', 'false')
     await expect(card.getByText('Settings', { exact: true })).toHaveCount(0)
+    await expect(card.locator('[data-header-button="related"]'), 'no Related switch (decision 0017)').toHaveCount(0)
+    await expect(card.getByText('Related', { exact: true })).toHaveCount(0)
     if (process.env.T207_SHOTS) {
         fs.mkdirSync(process.env.T207_SHOTS, { recursive: true })
         await card.screenshot({ path: path.join(process.env.T207_SHOTS, `settings-${LABEL}.png`) })
     }
 
-    // Related and Checklists off → Save → gone from the header and kept in config.json
-    await card.locator('[data-header-button="related"]').click()
+    // Search Files and Checklists off → Save → gone from the header and kept in config.json
+    const searchFiles = page.locator('button[title^="Search Files"]')
+    await expect(searchFiles).toHaveCount(1)
+    await card.locator('[data-header-button="searchFiles"]').click()
     await card.locator('[data-header-button="checklists"]').click()
-    await expect(card.locator('[data-header-button="related"]')).toHaveAttribute('aria-checked', 'false')
+    await expect(card.locator('[data-header-button="searchFiles"]')).toHaveAttribute('aria-checked', 'false')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(page.locator('[data-related-button]')).toHaveCount(0, { timeout: 15_000 })
+    await expect(searchFiles).toHaveCount(0, { timeout: 15_000 })
     await expect(page.getByTestId('checklist-chip')).toBeHidden()
     await expect(page.locator('button[title^="Settings"]').first()).toBeVisible()
     await expect(page.locator('button[title="Review Diff"]')).toHaveCount(1)
     await shot(page, 'header-off', header)
-    await expect.poll(() => readSettings(userDataDir).hiddenHeaderButtons?.slice().sort()).toEqual(['checklists', 'related'])
+    await expect.poll(() => readSettings(userDataDir).hiddenHeaderButtons?.slice().sort()).toEqual(['checklists', 'searchFiles'])
 
-    // their shortcuts still work
+    // the Map around this session has no header button at all; ⌘⇧L opens it and closes it again
     await page.keyboard.press('Meta+Shift+L')
     await expect(page.locator('[data-related-list]')).toBeVisible({ timeout: 10_000 })
     await page.keyboard.press('Meta+Shift+L')
@@ -145,8 +161,8 @@ test('T207 app: icon-only toggle; Related and Checklists turned off leave the he
     // on again → back
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByTestId('settings-category-sidebar').click()
-    await page.getByTestId('settings-header-buttons').locator('[data-header-button="related"]').click()
+    await page.getByTestId('settings-header-buttons').locator('[data-header-button="searchFiles"]').click()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(page.locator('[data-related-button]')).toHaveCount(1, { timeout: 15_000 })
+    await expect(searchFiles).toHaveCount(1, { timeout: 15_000 })
     await expect.poll(() => readSettings(userDataDir).hiddenHeaderButtons).toEqual(['checklists'])
 })

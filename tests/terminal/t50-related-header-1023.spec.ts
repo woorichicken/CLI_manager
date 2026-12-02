@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, termText } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, termText, openMapAround } from './helpers'
 import type { SessionRelation, Workspace } from '../../src/shared/types'
 
 /**
@@ -98,7 +98,8 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         )
     }
 
-    const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
+    // the session on screen: its terminal is visible (the header's Related button that marked it left — decision 0017)
+    const onScreen = (p: Page, id: string) => p.locator(`[data-session-id="${id}"]:has(.xterm)`)
     const dialog = (p: Page) => p.locator('[data-related-list]')
     const downRows = (p: Page) => dialog(p).locator('[data-related-tree="down"] [data-related-row]')
     const shotsDir = (): string | undefined => {
@@ -121,7 +122,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         }
 
         await activateSession(page, NAMES[LEAD])
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
 
         // 9f4f923e — the recap whole, without its hint; nothing for a screen without one.
         const recapLine = dialog(page).locator(`[data-related-last-line="${RECAP}"]`)
@@ -145,7 +146,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         // Remembered: the next dialog opens with the same order.
         await page.keyboard.press('Escape')
         await expect(dialog(page)).toBeHidden()
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await expect(dialog(page).locator('[data-related-order]')).toHaveValue('oldest')
         expect(await ids()).toEqual([RECAP, NO_RECAP, ZULU, ALPHA])
     })
@@ -164,8 +165,8 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await expect(parent).toContainText(NAMES[CHIEF])
         if (shots) await page.screenshot({ path: path.join(shots, 'header-parent-history-1280.png') })
         await parent.click()
-        await expect(button(page, CHIEF)).toBeVisible()
-        await expect(button(page, LEAD)).not.toBeVisible()
+        await expect(onScreen(page, CHIEF)).toBeVisible()
+        await expect(onScreen(page, LEAD)).not.toBeVisible()
         await expect(parent).toHaveCount(0)
         await activateSession(page, NAMES[ALPHA])
         await expect(parent).toHaveCount(0)
@@ -173,19 +174,19 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         // 38121cd5 — history so far: LEAD → CHIEF (shortcut) → ALPHA.
         await expect(forward).toBeDisabled()
         await back.click()
-        await expect(button(page, CHIEF)).toBeVisible()
+        await expect(onScreen(page, CHIEF)).toBeVisible()
         await back.click()
-        await expect(button(page, LEAD)).toBeVisible()
+        await expect(onScreen(page, LEAD)).toBeVisible()
         await expect(forward).toBeEnabled()
         await forward.click()
-        await expect(button(page, CHIEF)).toBeVisible()
+        await expect(onScreen(page, CHIEF)).toBeVisible()
 
         // Any other switch starts a new branch: forward is gone.
         await activateSession(page, NAMES[ZULU])
-        await expect(button(page, ZULU)).toBeVisible()
+        await expect(onScreen(page, ZULU)).toBeVisible()
         await expect(forward).toBeDisabled()
         await back.click()
-        await expect(button(page, CHIEF)).toBeVisible()
+        await expect(onScreen(page, CHIEF)).toBeVisible()
     })
 
     test('T50 new session from the dialog', async () => {
@@ -194,7 +195,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         const shots = shotsDir()
 
         await activateSession(page, NAMES[LEAD])
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await dialog(page).locator('[data-related-new]').click()
         const form = page.locator('[data-related-new-form]')
         await expect(form).toBeVisible()
@@ -213,7 +214,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
             createdId = other?.sessions.find(s => s.name === 'T50 created')?.id ?? ''
             return createdId
         }, { timeout: 10_000 }).not.toBe('')
-        await expect(button(page, createdId)).toBeVisible()
+        await expect(onScreen(page, createdId)).toBeVisible()
         await expect.poll(() => termText(page, createdId), { timeout: 15_000 }).toContain('T50-TEMPLATE-RAN')
 
         // Listed with the session it was started from, both ways round.
@@ -221,7 +222,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
             .some(r => !r.dismissed && r.kind === 'manual' && [r.from, r.to].sort().join() === [LEAD, createdId].sort().join())
         , { timeout: 10_000 }).toBe(true)
         await activateSession(page, NAMES[LEAD])
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         // Started from LEAD, so it hangs below LEAD, marked as added by hand.
         await expect(dialog(page).locator(`[data-related-tree="down"] [data-related-row="${createdId}"] [data-related-by-hand]`)).toBeVisible()
     })
@@ -230,7 +231,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         ctx = await launch()
         const { page } = ctx
         await activateSession(page, NAMES[LEAD])
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await expect(dialog(page)).toBeVisible()
         await dialog(page).locator('[data-related-new]').click()
         const form = page.locator('[data-related-new-form]')
@@ -253,7 +254,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         ctx = await launch()
         const { page } = ctx
         await activateSession(page, NAMES[LEAD])
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await expect(dialog(page).locator('[data-related-help-panel]')).toHaveCount(0)
         const firstRow = dialog(page).locator('[data-related-row]').first()
         const rowBefore = await firstRow.boundingBox()
@@ -294,7 +295,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         // 390 with the sidebar open leaves the session area ~110px: the list lives in the Map tab now, not over the
         // window (decision 0017) — measured with the sidebar closed, the way a narrow window is used
         await page.locator('button[title^="Close Sidebar"]').first().click()
-        await button(page, LEAD).click()
+        await openMapAround(page, LEAD)
         await dialog(page).locator('[data-related-new]').click()
         const panel = await dialog(page).boundingBox()
         expect(panel).not.toBeNull()

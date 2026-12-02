@@ -195,11 +195,12 @@ test.describe('T37 split panes (fb-1114)', () => {
         const paneSearch = (await headerA.locator('button[title="Search Files"]').boundingBox())!
         expect(Math.abs(paneSearch.width - singleSearch.width)).toBeLessThanOrEqual(1)
         expect(Math.abs(paneSearch.height - singleSearch.height)).toBeLessThanOrEqual(1)
-        // Related with its label, and ‹ › on the active pane only — one history for the window.
-        await expect(headerA.locator('[data-related-button]')).toContainText('Related')
+        // No Related button in a pane header (decision 0017, 2026-12-02 — ⌘⇧L and the Map tab), and ‹ › on the
+        // active pane only — one history for the window.
+        await expect(headerA.locator('[data-related-button]')).toHaveCount(0)
         // (which pane is active right after the drop depends on terminal focus timing — count both)
         await expect(page.locator('[data-pane-header] [data-session-history]')).toHaveCount(1)
-        await expect(headerB.locator('[data-related-button]')).toContainText('Related')
+        await expect(headerB.locator('[data-related-button]')).toHaveCount(0)
         // The terminal starts right under its header: nothing hidden behind it, no gap.
         // Read both in one frame: the main header above animates its height when split view opens,
         // so two separate reads can straddle a frame of that animation.
@@ -342,11 +343,12 @@ test.describe('T37 header breadcrumb', () => {
         // The row must not overflow: the session name and the buttons on the right stay on screen.
         const row = await page.locator(header).evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth }))
         expect(row.scroll, 'header row overflows').toBeLessThanOrEqual(row.client)
-        const related = await page.locator('[data-related-button]').first().boundingBox()
+        // the first button on the right (Related was, until it left the header — decision 0017)
+        const firstButton = await page.locator(`${header} button[title^="Search Files"]`).boundingBox()
         const win = await page.evaluate(() => window.innerWidth)
-        expect(related!.x + related!.width).toBeLessThanOrEqual(win)
+        expect(firstButton!.x + firstButton!.width).toBeLessThanOrEqual(win)
         const sessionBox = await page.locator(`${header} [data-crumb="session"]`).boundingBox()
-        expect(sessionBox!.x + sessionBox!.width).toBeLessThanOrEqual(related!.x)
+        expect(sessionBox!.x + sessionBox!.width).toBeLessThanOrEqual(firstButton!.x)
     })
 
     test('the Home workspace shows a house and ~ with the full name in the tooltip (report 1fe246f5)', async () => {
