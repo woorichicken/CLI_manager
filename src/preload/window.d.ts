@@ -241,6 +241,7 @@ declare global {
             getControlApiMasters: () => Promise<ControlApiMasters>
             onControlApiMasters: (callback: (masters: ControlApiMasters) => void) => () => void
             getSessionScreenStatuses: () => Promise<SessionScreenStatusMessage>
+            setOnScreenSessions: (sessionIds: string[]) => void
             onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => () => void
 
             // Session header "Related sessions"

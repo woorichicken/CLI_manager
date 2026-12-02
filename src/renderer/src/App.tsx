@@ -325,6 +325,13 @@ function App() {
     useEffect(() => {
         pluginTabs.hide()
     }, [onScreenSessionKey, pluginTabs.hide])
+    // What the person can see, for the sidebar's "Finished — not viewed yet" dot: nothing while a plugin's tab covers
+    // the sessions. Sent only when it changes; main listens to the main window alone.
+    const seenSessionKey = pluginTabs.activeId ? '' : onScreenSessionKey
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        window.api.setOnScreenSessions(seenSessionKey ? seenSessionKey.split(',') : [])
+    }, [seenSessionKey, isMainAppWindow])
     // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
     // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
     const pluginFrameCloseRef = useRef<() => void>(() => {})

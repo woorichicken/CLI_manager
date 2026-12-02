@@ -793,7 +793,8 @@ export interface AgentStatusUpdate {
  * neither, so a busy shell does not light up.
  */
 /** `error`: the agent's last turn ended on an API error (a dropped connection — fb-1123 3239a243) and no turn came since. */
-export type SessionScreenState = 'working' | 'waiting' | 'error' | 'idle'
+/** `done`: the turn ended while the person was not looking at the session, and they have not looked since (main `UnseenDone`). */
+export type SessionScreenState = 'working' | 'waiting' | 'error' | 'done' | 'idle'
 
 export interface SessionScreenStatus {
     sessionId: string
@@ -802,6 +803,8 @@ export interface SessionScreenStatus {
     question?: string
     /** The error's words as the agent printed them (`API Error: Connection dropped (ECONNRESET). …`), when error. */
     error?: string
+    /** When the unseen turn ended (ms since epoch), when done. */
+    unseenSince?: number
 }
 
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
