@@ -1,0 +1,255 @@
+import { test, expect, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { closeApp, launchAppWithWorkspaces, type LaunchResult, openMapAround, resizeMainWindow } from './helpers'
+import type { SessionRelation } from '../../src/shared/types'
+
+/**
+ * T247 — the phone's Related sheet in the app (agent visualisation ④, phone gap). CDP touch 390×844, scale 3, let in
+ * as the Mac's owner (T153's way).
+ *
+ *  T246's seed (T40's chief → three leads, lead A → worker → helper, a pair added by hand, one that lost its place
+ *  to a hand-added parent, a removed pair and a reply thread). Lead A's session header → Related → a sheet whose
+ *  groups and rows, top to bottom, are the Mac's Map › Around lead A › List in its DOM — less the reply thread,
+ *  which the phone's list does not send as a row (the one documented difference). «by hand» marks the hand-added
+ *  row; a row's dot is the list's state. The sheet is over the chat, inside 390, its rows a finger tall; the header
+ *  with memo, Related and Chat | Terminal still fits. A row tap closes the sheet and shows that session; the
+ *  phone's Back closes a sheet and leaves the session where it was; a session with no relation says so.
+ *
+ * T247_SHOTS=<dir> + T247_LABEL save captures before the checks; T247_BEFORE=1 only takes the session screen (the
+ * old build: the review's «before»).
+ */
+
+const BEFORE = process.env.T247_BEFORE === '1'
+const LABEL = process.env.T247_LABEL ?? 'run'
+const OWNER = 'owner-t247@example.com'
+const PORT = 47947
+
+const CHIEF = 't247-chief-0-4000-8000-000000000001'
+const LEAD_A = 't247-lead-a-4000-8000-000000000002'
+const LEAD_B = 't247-lead-b-4000-8000-000000000003'
+const LEAD_C = 't247-lead-c-4000-8000-000000000004'
+const WORKER = 't247-worker-4000-8000-000000000005'
+const HELPER = 't247-helper-4000-8000-000000000006'
+const HAND = 't247-hand-00-4000-8000-000000000007'
+const MOVED = 't247-moved-0-4000-8000-000000000008'
+const GONE = 't247-gone-00-4000-8000-000000000009'
+const THREAD = 't247-thread-4000-8000-00000000000a'
+const SOLO = 't247-solo-00-4000-8000-00000000000b'
+
+const RELATIONS: SessionRelation[] = [
+    { from: CHIEF, to: LEAD_A, kind: 'opened', at: 1 },
+    { from: CHIEF, to: LEAD_B, kind: 'opened', at: 2 },
+    { from: CHIEF, to: LEAD_C, kind: 'opened', at: 3 },
+    { from: LEAD_A, to: WORKER, kind: 'opened', at: 4 },
+    { from: WORKER, to: HELPER, kind: 'connected', at: 5 },
+    { from: LEAD_A, to: HAND, kind: 'manual', at: 6 },
+    { from: LEAD_A, to: MOVED, kind: 'opened', at: 7 },
+    { from: LEAD_B, to: MOVED, kind: 'manual', at: 8 },
+    { from: LEAD_A, to: GONE, kind: 'opened', at: 9, dismissed: true },
+    { from: LEAD_A, to: THREAD, kind: 'opened', at: 10, anchor: { turnTs: '2026-12-02T10:00:00.000Z' } }
+]
+
+let result: LaunchResult | null = null
+const tempDirs: string[] = []
+test.afterEach(async () => {
+    if (result) {
+        const done = result
+        result = null
+        const closed = await Promise.race([closeApp(done).then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20_000))])
+        if (!closed) {
+            done.app.process().kill('SIGKILL')
+            fs.rmSync(done.userDataDir, { recursive: true, force: true })
+        }
+    }
+    for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+async function shot(page: Page, name: string): Promise<void> {
+    const dir = process.env.T247_SHOTS
+    if (!dir) return
+    fs.mkdirSync(dir, { recursive: true })
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: path.join(dir, `${name}-${LABEL}.png`) })
+}
+
+/** a 390×844 touch phone let in as `tailscale serve` does */
+async function openPhone(app: ElectronApplication, url: string, partition: string): Promise<{ phone: Page; cdp: CDPSession }> {
+    const opened = app.waitForEvent('window')
+    await app.evaluate(({ BrowserWindow, session }, o) => {
+        const jar = session.fromPartition(o.partition)
+        jar.webRequest.onBeforeSendHeaders((details, callback) => {
+            callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
+        })
+        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
+        void win.loadURL(o.url)
+    }, { url, partition, owner: OWNER })
+    const phone = await opened
+    await phone.waitForLoadState('domcontentloaded')
+    const cdp = await phone.context().newCDPSession(phone)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await phone.reload()
+    await phone.waitForLoadState('domcontentloaded')
+    return { phone, cdp }
+}
+
+/** a short CDP touch on the middle of the element — a finger, not a mouse */
+async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void> {
+    const box = await page.locator(selector).first().boundingBox()
+    expect(box, selector).not.toBeNull()
+    const at = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await page.waitForTimeout(60)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}
+
+async function launch(): Promise<{ app: ElectronApplication; page: Page; base: string }> {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t247-'))
+    tempDirs.push(home)
+    const chief = path.join(home, 'chief')
+    const lab = path.join(home, 'lab')
+    for (const dir of [chief, lab]) fs.mkdirSync(dir, { recursive: true })
+    const statusFile = path.join(home, 'tailscale-status.json')
+    fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    result = await launchAppWithWorkspaces(
+        [
+            { id: 'ws-chief', name: 'chief', path: chief, sessions: [
+                { id: CHIEF, name: 'T247 chief' }, { id: LEAD_C, name: 'T247 lead C' }, { id: GONE, name: 'T247 gone' }, { id: SOLO, name: 'T247 solo' }
+            ] },
+            { id: 'ws-lab', name: 'lab', path: lab, sessions: [
+                // memo + an agent name: the header carries every button it can (memo, Related, Chat | Terminal)
+                { id: LEAD_A, name: 'T247 lead A with a longer name', memo: 'T247 memo', cliToolName: 'claude' },
+                { id: LEAD_B, name: 'T247 lead B' }, { id: WORKER, name: 'T247 worker' }, { id: HELPER, name: 'T247 helper' },
+                { id: HAND, name: 'T247 hand' }, { id: MOVED, name: 'T247 moved' }, { id: THREAD, name: 'T247 lead A · thread' }
+            ] }
+        ],
+        {
+            settings: { phone: { enabled: true, port: PORT }, showHomeWorkspace: false },
+            config: { sessionRelations: RELATIONS },
+            env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager') }
+        }
+    )
+    const { app, page } = result
+    await resizeMainWindow(app, 1280, 800)
+    const state = await page.evaluate(() => window.api.getPhoneState())
+    expect(state.running).toBe(true)
+    return { app, page, base: `http://127.0.0.1:${state.port}` }
+}
+
+type Group = { tree: string | null; rows: Array<string | null> }
+
+/** the Mac's Map › Around › List: its groups and rows, top to bottom */
+const macGroups = (page: Page): Promise<Group[]> =>
+    page.locator('[data-map-page][data-active="true"] [data-related-list] [data-related-tree]').evaluateAll((groups) =>
+        groups.map((g) => ({ tree: g.getAttribute('data-related-tree'), rows: Array.from(g.querySelectorAll('[data-related-row]')).map((r) => r.getAttribute('data-related-row')) }))
+    )
+const phoneGroups = (phone: Page): Promise<Group[]> =>
+    phone.locator('[data-testid="phone-related-group"]').evaluateAll((groups) =>
+        groups.map((g) => ({ tree: g.getAttribute('data-related-tree'), rows: Array.from(g.querySelectorAll('[data-related-row]')).map((r) => r.getAttribute('data-related-row')) }))
+    )
+
+test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that session, Back closes it', async () => {
+    test.setTimeout(180_000)
+    const { app, page, base } = await launch()
+
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${LEAD_A}&view=terminal`, 't247-related')
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
+    await shot(phone, 'A-session-390')
+    if (BEFORE) {
+        // the Mac's list for the same session, for the review's comparison
+        await openMapAround(page, LEAD_A)
+        await shot(page, 'M-mac-around-list-1280')
+        return
+    }
+
+    // the header still fits: title, memo, Related and Chat | Terminal side by side, inside 390
+    const header = await phone.evaluate(() => {
+        const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect()
+        const title = box('[data-testid="phone-session-title"]')
+        const memo = box('[data-testid="phone-memo-button"]')
+        const related = box('[data-testid="phone-related-button"]')
+        const lens = box('.phone-lens')
+        return { titleWidth: title.width, memoRight: memo.right, relatedLeft: related.left, relatedRight: related.right, lensLeft: lens.left, lensRight: lens.right, width: window.innerWidth }
+    })
+    expect(header.titleWidth, 'the name keeps room').toBeGreaterThan(60)
+    expect(header.relatedLeft).toBeGreaterThanOrEqual(header.memoRight - 0.5)
+    expect(header.lensLeft).toBeGreaterThanOrEqual(header.relatedRight - 0.5)
+    expect(header.lensRight).toBeLessThanOrEqual(header.width)
+
+    // the Mac's list around lead A — Newest first, every group (the defaults)
+    await openMapAround(page, LEAD_A)
+    await expect.poll(async () => (await macGroups(page)).length).toBeGreaterThan(0)
+    const mac = await macGroups(page)
+    await shot(page, 'M-mac-around-list-1280')
+    // the reply thread is in the Mac's Below (its Around takes every session); the phone's list has no row for it
+    expect(mac.flatMap((g) => g.rows)).toContain(THREAD)
+    const macWithoutThread = mac.map((g) => ({ ...g, rows: g.rows.filter((id) => id !== THREAD) })).filter((g) => g.rows.length > 0)
+
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    const sheet = phone.getByTestId('phone-related-sheet')
+    await expect(sheet).toBeVisible()
+    await expect(phone.getByTestId('phone-related-owner')).toHaveText('T247 lead A with a longer name')
+    await expect.poll(() => phoneGroups(phone)).toEqual(macWithoutThread)
+    const shown = (await phoneGroups(phone)).flatMap((g) => g.rows)
+    expect(shown).not.toContain(GONE)
+    expect(shown).not.toContain(THREAD)
+    expect(new Set(shown)).toEqual(new Set([WORKER, HELPER, HAND, CHIEF, LEAD_B, LEAD_C, MOVED]))
+    // «this session» between Above and Beside, as on the Mac
+    await expect(phone.getByTestId('phone-related-self')).toContainText('(this session)')
+    // «by hand» on the hand-added row only
+    await expect(phone.locator(`[data-related-row="${HAND}"] [data-testid="phone-related-by-hand"]`)).toHaveCount(1)
+    await expect(phone.getByTestId('phone-related-by-hand')).toHaveCount(1)
+    // a row's dot is the list's state
+    const listed = await phone.evaluate(async () => (await (await fetch('/api/phone/sessions')).json()).sessions as Array<{ id: string; state: string }>)
+    const dot = await phone.locator(`[data-related-row="${WORKER}"] .phone-dot`).getAttribute('data-state')
+    expect(dot).toBe(listed.find((s) => s.id === WORKER)?.state)
+    await shot(phone, 'B-related-sheet-390')
+
+    // over the chat, inside 390, rows a finger tall
+    const geometry = await phone.evaluate(() => {
+        const el = document.querySelector('[data-testid="phone-related-sheet"]')!
+        const r = el.getBoundingClientRect()
+        const onTop = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-testid="phone-related-sheet"]') !== null
+        const rows = Array.from(document.querySelectorAll('[data-testid="phone-related-row"]')).map((row) => row.getBoundingClientRect().height)
+        return { onTop, left: r.left, right: r.right, top: r.top, width: window.innerWidth, minRow: Math.min(...rows), sideways: document.documentElement.scrollWidth > window.innerWidth }
+    })
+    expect(geometry.onTop, 'the sheet is over the session view').toBe(true)
+    expect(geometry.left).toBeGreaterThanOrEqual(0)
+    expect(geometry.right).toBeLessThanOrEqual(geometry.width)
+    expect(geometry.top).toBeGreaterThan(0)
+    expect(geometry.minRow, 'a finger').toBeGreaterThanOrEqual(44)
+    expect(geometry.sideways).toBe(false)
+
+    // a row tap: the sheet closes, that session shows
+    await tap(cdp, phone, `[data-related-row="${WORKER}"]`)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible()
+    await expect(sheet).toHaveCount(0)
+    await shot(phone, 'C-after-tap-390')
+    // the worker's own sheet; the phone's Back closes it and the worker stays
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await expect(sheet).toBeVisible()
+    await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows)).toContain(HELPER)
+    await phone.goBack()
+    await expect(sheet).toHaveCount(0)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible()
+    // Back once more is the move itself: back to lead A
+    await phone.goBack()
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
+
+    // ✕ closes it too
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await expect(sheet).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-related-close"]')
+    await expect(sheet).toHaveCount(0)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
+
+    // a session with no relation says so
+    await phone.goto(`${base}/?session=${SOLO}&view=terminal`)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${SOLO}"]`)).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await expect(phone.getByTestId('phone-related-empty')).toBeVisible()
+    await expect(phone.getByTestId('phone-related-group')).toHaveCount(0)
+    await shot(phone, 'D-related-empty-390')
+})
