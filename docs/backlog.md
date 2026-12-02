@@ -430,7 +430,8 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 우리 상태는 `SessionStatus` = `idle | running | ready | error` 와 `awaitingInput` 뿐이다(`src/shared/types.ts:9`, `Sidebar/SessionItem.tsx`). 일이 끝난 세션은 사람이 봤든 안 봤든 같은 `ready` 라, 세션이 20~30개면 끝난 뒤 방치된 칸이 「쉬는 중」에 섞인다. herdr(`herdrdev/herdr` ee5bfb5)는 `app/api_helpers.rs` `pane_agent_status(state, seen)` 에서 Idle 이면서 `seen=false` 면 `Done`, 봤으면 `Idle` 로 나눈다(API `AgentStatus` = Idle·Working·Blocked·Done·Unknown).
 - Trigger: 여러 세션을 돌리다 끝난 세션을 놓쳤다는 말이 나올 때, 또는 아래 「보드 보기」를 시작할 때(그 전제다).
 - Fix direction: `running → ready` 전이 때 세션에 `unseenSince` 를 찍고, 그 세션을 선택(포커스)하면 지운다. 사이드바 점·Control API `state` 에 `done` 을 더한다. 재시작 뒤 유지 여부는 따로 정한다.
-- Owner: 위 「에이전트 시각화」 ① (2026-12-02 시작)
+- 진행(2026-12-02, 에이전트 시각화 ① PR): 사이드바 점까지 했다 — `src/main/UnseenDone.ts`(메모리만) + 폴러 `done` 상태 + 초록 점(T225). **남은 것**: ⓐ Control API `state` 에 `done` 더하기(이번 범위 밖) ⓑ 폰 목록 점 — 폰은 자기 폴러를 따로 돌리고 「봄」이 Mac 창 기준이라 지금은 `done` 을 모른다(`phoneSetup.ts` `listSessions`) ⓒ Grid·Loop 창·스레드 칸·폰에서 본 것도 「봄」으로 칠지 ⓓ 재시작 뒤 유지 ⓔ 「Show Session Status」가 꺼지면 폴러가 안 돌아 `done` 도 없다 — Board·Map 이 쓰려면 폴러를 켜는 이유를 설정과 따로 두고, 메시지의 `enabled`(사이드바 옛 배지로 돌아갈지)와 나눠야 한다.
+- Owner: 위 「에이전트 시각화」 ① — 사이드바 점은 PR 로 끝, ⓐ~ⓔ 는 주인 없음
 
 ### 세션 상태 판정 — 화면 규칙을 에이전트별 파일로 빼고 앱 배포 없이 갱신(herdr manifest)
 - Discovered: 2026-11-14 같은 탐구 세션.
