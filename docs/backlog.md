@@ -190,14 +190,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: `@` 묶음 먼저 — 폰 서버 `GET /api/phone/chat/<id>/plugin-mentions?q=`(drive·watch 둘 다 읽기만, main `PluginManager.mentions` 그대로). 패널은 0011 의 `/doc/` 처럼 토큰 경로 + 다리를 폰 서버에 — 0009 갱신이 먼저.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — 사이드바 상태 요약 띠·접힌 가지 요약이 폰에 없다(에이전트 시각화 ②)
-- Discovered: 2026-12-02 에이전트 시각화 ② PR.
-- Evidence: 띠(`Sidebar/SidebarStatusSummary.tsx`)와 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`)은 렌더러 모듈 저장소(`hooks/useSessionScreenStatus.ts`)만 읽는다. 폰 목록(`phone/SessionList.tsx`)은 자기 점(`/api/phone/sessions` 의 상태)을 따로 그리고 접은 폴더 개수만 있다 — 요약 줄도, 상태로 거르기도 없다. `done`(안 본 끝남)은 r3 PR1 부터 목록 `state` 에 있어 알약 셋을 그대로 셀 수 있다.
-- Why deferred: ② 는 Mac 사이드바 범위로 정해졌다. 폰은 한 화면이라 띠를 목록 위에 둘지 검색 줄에 합칠지부터 정해야 한다.
-- Trigger: 폰에서 기다리는 세션만 보고 싶다는 요청, 또는 폰 Board(③ 의 폰 항목)를 시작할 때.
-- Fix direction: 폰 목록 위에 같은 세 알약(목록의 `state` 로 셈 — 서버 변경 없음) → 누르면 `listLines` 로 거름. 접힌 폴더 머리글에 `· k waiting`.
-- Owner: 없음
-
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
 - Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
