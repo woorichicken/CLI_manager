@@ -308,7 +308,7 @@ export interface SessionForest {
 
 /**
  * Every listed session as trees, for the sidebar's All sessions view. Each tree
- * is `sessionTreeFor` of its root, so the rules are the Related dialog's: the
+ * is `sessionTreeFor` of its root, so the rules are the Related list's: the
  * same parents (a hand-added one winning), the depth limit, removed pairs left out.
  *
  * The order does not follow what the user looks at, so a click never moves rows (report d44191ed):

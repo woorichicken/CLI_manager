@@ -31,7 +31,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
-import { RelatedSessionsModal } from './components/RelatedSessions/RelatedSessionsModal'
+import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPopover } from './components/SystemMonitorPopover'
 import { Onboarding } from './components/Onboarding'
@@ -62,7 +62,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, STATUS_TAB_NAMES } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
@@ -154,7 +154,9 @@ function App() {
     const [sessionLinkNotice, setSessionLinkNotice] = useState<string | null>(null)
 
     // Session header "Related sessions": whose dialog is open, and the counts on the buttons
-    const [relatedDialogSessionId, setRelatedDialogSessionId] = useState<string | null>(null)
+    // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. The header's
+    // Related button and ⌘⇧L open it around a session (decision 0017 — the Related dialog moved in there).
+    const [mapScope, setMapScope] = useState<MapScope>({ around: null, view: 'list' })
     const [checklistsOpen, setChecklistsOpen] = useState(false)
     const sessionRelations = useSessionRelations()
     const relatedCountBySession = useMemo(() => relatedCounts(sessionRelations, workspaces), [sessionRelations, workspaces])
@@ -721,7 +723,7 @@ function App() {
         })
     }
 
-    // Sessions picked by id — from a session link or the Related sessions dialog.
+    // Sessions picked by id — from a session link or the Related list (Map tab).
     // One is shown the way a sidebar click shows it; several open side by side in split view.
     const showSessions = (refs: string[]) => {
         const resolution = resolveSessionLink(refs.map(ref => ref.toLowerCase()), workspaces)
@@ -887,7 +889,21 @@ function App() {
         if (refs) showSessions(refs)
     }
 
-    const closeRelatedDialog = React.useCallback(() => setRelatedDialogSessionId(null), [])
+    // Map › Around <session> › List: where the Related dialog was. Brings the tab to the front, or opens it.
+    const openMapAround = (sessionId: string): void => {
+        setMapScope({ around: sessionId, view: 'list' })
+        pluginTabs.open(MAP_TAB_ID, 'Map')
+    }
+    // View ▾ › Map → starts on every session
+    useEffect(() => onAppPageTabRequest((id) => {
+        if (id === MAP_TAB_ID) setMapScope((scope) => ({ ...scope, around: null }))
+    }), [])
+    // ⌥ Click on the Map: beside what is on screen, as many as split view holds
+    const showBeside = (sessionId: string): void => {
+        const onScreen = splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []
+        showSessions([...onScreen.filter((id) => id !== sessionId), sessionId].slice(-MAX_LINKED_SESSIONS))
+        pluginTabs.hide()
+    }
 
     useEffect(() => {
         if (!sessionLinkNotice) return
@@ -1572,9 +1588,11 @@ function App() {
         },
         onToggleSettings: () => setSettingsOpen(prev => !prev),
         onToggleRelated: () => {
-            // The dialog belongs to one session: the focused split pane, else the active tab.
+            // Map › Around the session on screen (the focused split pane, else the active tab); pressed again while
+            // that is in front, back to the session tab — where closing the Related dialog used to leave you.
             const targetId = viewedSessionId
-            setRelatedDialogSessionId(current => (current || !targetId ? null : targetId))
+            if (pluginTabs.activeId === MAP_TAB_ID && mapScope.around && mapScope.around === targetId) pluginTabs.hide()
+            else if (targetId) openMapAround(targetId)
         },
         onToggleChecklists: () => setChecklistsOpen(open => !open),
         onAddSession: (workspaceId, template) => {
@@ -2074,7 +2092,7 @@ function App() {
                                     <RelatedSessionsButton
                                         sessionId={activeSession.id}
                                         count={relatedCountBySession.get(activeSession.id) ?? 0}
-                                        onOpen={setRelatedDialogSessionId}
+                                        onOpen={openMapAround}
                                     />
                                 )}
                                 {showHeaderButton('searchFiles') && (
@@ -2243,6 +2261,30 @@ function App() {
                                 onShowSession={(id) => showSessions([id])}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                             />
+                        ) : tab.pluginId === MAP_TAB_ID ? (
+                            <MapPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                scope={mapScope}
+                                onScope={setMapScope}
+                                workspaces={sortedWorkspaces}
+                                folders={folders}
+                                showWorktrees={settings.showWorktrees ?? true}
+                                showPlayground={settings.showPlayground ?? true}
+                                viewedSessionId={viewedSessionId}
+                                templates={customTemplates}
+                                onCreateSession={async (workspaceId, template, name) =>
+                                    (await handleAddSession(workspaceId, 'regular', undefined, template.command, name || template.name, template.id))?.id
+                                }
+                                onShowSessions={(ids) => {
+                                    showSessions(ids)
+                                    // a session already on screen changes nothing there: send the tab back by hand
+                                    pluginTabs.hide()
+                                }}
+                                onShowBeside={showBeside}
+                                onBack={pluginTabs.hide}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                            />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage
                                 key={tab.pluginId}
@@ -2344,7 +2386,7 @@ function App() {
                                                     onPaneClick={() => setActiveSplitIndex(index)}
                                                     onReorder={handleSplitReorder}
                                                     relatedCount={relatedCountBySession.get(sessionId) ?? 0}
-                                                    onOpenRelated={setRelatedDialogSessionId}
+                                                    onOpenRelated={openMapAround}
                                                     wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                     fontSize={settings.fontSize}
                                                     history={index === activeSplitIndex ? sessionHistory : undefined}
@@ -2647,20 +2689,6 @@ function App() {
                 />
             )}
 
-            {/* Related sessions — opened from a session header (single view or split pane) */}
-            {relatedDialogSessionId && (
-                <RelatedSessionsModal
-                    sessionId={relatedDialogSessionId}
-                    workspaces={workspaces}
-                    relations={sessionRelations}
-                    onClose={closeRelatedDialog}
-                    onShowSessions={showSessions}
-                    templates={customTemplates}
-                    onCreateSession={async (workspaceId, template, name) =>
-                        (await handleAddSession(workspaceId, 'regular', undefined, template.command, name || template.name, template.id))?.id
-                    }
-                />
-            )}
 
             {/* Confirmation Modal */}
             {confirmationModal.isOpen && (

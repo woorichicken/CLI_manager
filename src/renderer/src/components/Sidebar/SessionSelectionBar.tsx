@@ -45,7 +45,7 @@ interface SessionSelectionBarProps {
  * "N selected · Side by side · Copy IDs · ✕" under the All sessions list.
  * Copy IDs puts the full ids on the clipboard one per line, in the order they
  * were picked — ready for `clim read <id>` or a `for id in $(pbpaste)` loop.
- * Side by side is the Related dialog's "Open side by side": split view holds
+ * Side by side is the Related list's "Open side by side": split view holds
  * MAX_LINKED_SESSIONS, so it is off for more.
  */
 export function SessionSelectionBar({ selected, onShowSessions, onClear }: SessionSelectionBarProps) {

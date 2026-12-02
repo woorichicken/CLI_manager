@@ -22,7 +22,7 @@ interface NewSessionDialogProps {
     /** One line under the fields saying where the new session will show up. */
     note: string
     /**
-     * `parent` covers the positioned element it sits in (the Related dialog, which
+     * `parent` covers the positioned element it sits in (the Related list (Map tab), which
      * handles Esc itself so Esc closes this first). `window` covers the whole window
      * (All sessions in the sidebar) and closes on Esc on its own.
      */
@@ -33,7 +33,7 @@ interface NewSessionDialogProps {
 
 /**
  * Start a session: pick the project and what runs in it, the way the sidebar's
- * "New Terminal" menu does, and name it. Opened from the Related dialog and from
+ * "New Terminal" menu does, and name it. Opened from the Related list (Map tab) and from
  * the All sessions list (report c63a93c0), so both make sessions the same way.
  * The `data-related-new-*` hooks predate the second caller and are kept as they are.
  */

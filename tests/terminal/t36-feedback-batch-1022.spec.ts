@@ -9,7 +9,7 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, togg
  *
  * - The sidebar header and the main header draw their divider on the same line.
  * - "Show Playground" changes the sidebar, not just the stored value (same reasoning as T13).
- * - Cmd+Shift+L opens and closes the Related sessions dialog of the active tab.
+ * - Cmd+Shift+L opens the Map tab around the active tab (the Related list, decision 0017), and again goes back.
  * - fb-1117 0e6c4a0a: Settings › Sidebar "Show Source Control" off hides the header's Source Control
  *   button and the split panes' Git Panel buttons; Review Diff stays. `T36_SHOTS=<dir>` (+ T36_LABEL)
  *   leaves header and Settings captures. Fails on the code before it: there is no such switch.
@@ -128,16 +128,22 @@ test.describe('T36 feedback batch 1022', () => {
         await expect(paneButtons).toHaveCount(2, { timeout: 15_000 })
     })
 
-    test('Cmd+Shift+L toggles the Related sessions dialog', async () => {
+    test('Cmd+Shift+L opens the Map around the active tab, and again goes back to it (decision 0017)', async () => {
         const page = await launch()
         await page.getByText('T36SESS', { exact: true }).first().click()
 
-        const dialog = page.locator('[data-related-modal]')
+        // The Related dialog moved into the Map tab: «Around <session> › List»
+        const list = page.locator('[data-related-list]')
+        const map = page.locator('[data-map-page]')
         await page.keyboard.press('Meta+Shift+L')
-        await expect(dialog).toBeVisible({ timeout: 10_000 })
-        await expect(dialog).toHaveAttribute('data-related-modal', 's-a')
+        await expect(list).toBeVisible({ timeout: 10_000 })
+        await expect(list).toHaveAttribute('data-related-list', 's-a')
+        await expect(map).toHaveAttribute('data-active', 'true')
 
+        // again, with that session in the middle: back to the session tab (the Map stays in the row)
         await page.keyboard.press('Meta+Shift+L')
-        await expect(dialog).toHaveCount(0, { timeout: 10_000 })
+        await expect(list).toBeHidden({ timeout: 10_000 })
+        await expect(map).not.toHaveAttribute('data-active', 'true')
+        await expect(page.locator('[data-page-tab="app:map"]')).toHaveCount(1)
     })
 })

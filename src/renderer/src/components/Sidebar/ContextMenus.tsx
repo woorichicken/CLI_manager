@@ -677,7 +677,7 @@ interface SessionContextMenuProps {
     onTogglePin: () => void
     /** Writes to the clipboard and shows the sidebar's "Copied" notice. */
     onCopy: (text: string, label: string) => void
-    /** The Related dialog's "Copy for agent" text for this session (69f47a30). */
+    /** The Related list's "Copy for agent" text for this session (69f47a30). */
     onCopyForAgent?: () => void
     onRename: () => void
     onDelete: () => void
@@ -810,7 +810,7 @@ export function SessionContextMenu({
                         onCopyForAgent()
                         onClose()
                     }}
-                    title="This session, its ID, its related sessions and how an agent reaches them — the Related dialog's Copy for agent"
+                    title="This session, its ID, its related sessions and how an agent reaches them — the Related list's Copy for agent"
                 >
                     <Bot size={12} className="text-gray-400 shrink-0" />
                     <span className="truncate">Copy for agent</span>

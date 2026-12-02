@@ -1,0 +1,276 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { SessionScreenState, TerminalTemplate, Workspace, WorkspaceFolder } from '../../../../shared/types'
+import { chatAgentOf } from '../../../../shared/conversation'
+import { agentOfCommand } from '../../../../shared/gettingStarted'
+import { useSessionRelations } from '../../hooks/useSessionRelations'
+import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
+import { useBoardPeeks } from '../../hooks/useBoardPeeks'
+import { usePageTabFocus } from '../../hooks/usePageTabFocus'
+import { sessionForestFor, sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
+import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
+import { formatAgo } from '../../utils/board'
+import { aroundMapLayout, AROUND_NODE_HEIGHT, FOREST_NODE_HEIGHT, forestMapLayout } from '../../utils/sessionMap'
+import { storeRelationFilter, storedRelationFilter, storedRelatedOrder, storeRelatedOrder, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
+import { RelatedList } from '../RelatedSessions/RelatedList'
+import { MapCanvas } from './MapCanvas'
+import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
+import { MapToolbar, type MapView } from './MapToolbar'
+
+/** What the Map tab shows: every session, or one session in the middle as a list or a map. Kept by the App. */
+export interface MapScope {
+    /** null = All sessions */
+    around: string | null
+    view: MapView
+}
+
+interface MapPageProps {
+    /** in front of the sessions; behind, it stays mounted but reads nothing */
+    active: boolean
+    scope: MapScope
+    onScope: (scope: MapScope) => void
+    workspaces: Workspace[]
+    folders: WorkspaceFolder[]
+    showWorktrees: boolean
+    showPlayground: boolean
+    /** The session on screen under the tab — where «Around» starts from All sessions. */
+    viewedSessionId: string | null
+    templates: TerminalTemplate[]
+    onCreateSession: (workspaceId: string, template: TerminalTemplate, name: string) => Promise<string | undefined>
+    /** Shows sessions (one, or side by side) and sends the tab to the back. */
+    onShowSessions: (ids: string[]) => void
+    /** ⌥ Click: next to the session on screen. */
+    onShowBeside: (id: string) => void
+    /** Esc: back to the session tab (the Map stays in the row). */
+    onBack: () => void
+    onClose: () => void
+}
+
+/**
+ * The Map tab (agent visualisation ④, mocks B · B', decision 0017): who opened whom. «All sessions» draws the sidebar's
+ * session forest left to right; «Around <session>» puts one in the middle — List is what the Related sessions dialog
+ * was, Map draws one level each way. A page tab like the Board: it covers the session area, the terminals stay
+ * underneath at their size, and main's status poller runs while it is open (the pills' colours).
+ *
+ * Peeks (a session's last line) are read only for what is read: the hovered pill's card and the List's rows, while the
+ * page is in front — never every session every few seconds (③ measured one read of 41 sessions at 73 ms).
+ */
+export function MapPage(props: MapPageProps): React.ReactElement {
+    const { active, scope, onScope, workspaces, folders, showWorktrees, showPlayground, viewedSessionId } = props
+    const relations = useSessionRelations()
+    const { statuses } = useAllSessionScreenStatuses()
+    const [filter, setFilterState] = useState<RelationFilterKey>(storedRelationFilter)
+    const [order, setOrderState] = useState<RelatedOrder>(storedRelatedOrder)
+    const [recentIds, setRecentIds] = useState<string[]>([])
+    const [hoverId, setHoverId] = useState<string | null>(null)
+    const escapeRef = useRef<(() => boolean) | null>(null)
+    const root = useRef<HTMLDivElement>(null)
+    usePageTabFocus(root, active)
+
+    // The sidebar's sessions, in its order (pinned first, as its Tree), threads and background sessions left out — the
+    // Board's three lines (lead's call, 12-02: copied rather than a shared module).
+    const entries = useMemo(() => {
+        const unlisted = unlistedSessionIds(relations, workspaces)
+        const listed = withoutThreadSessions(workspaces, unlisted)
+        return orderForAllSessions(sessionsInSidebarOrder(listed, folders, showWorktrees, showPlayground), [])
+    }, [relations, workspaces, folders, showWorktrees, showPlayground])
+
+    const index = useMemo(() => {
+        const map = new Map<string, { session: Workspace['sessions'][number]; workspace: Workspace }>()
+        for (const workspace of workspaces) for (const session of workspace.sessions ?? []) map.set(session.id, { session, workspace })
+        return map
+    }, [workspaces])
+    const names = useMemo(() => new Map([...index].map(([id, { session }]) => [id, session.name])), [index])
+    const stateOf = useCallback((id: string): SessionScreenState => statuses.get(id)?.state ?? 'idle', [statuses])
+
+    // The session in the middle closed: back to every session rather than an empty page.
+    const around = scope.around && index.has(scope.around) ? scope.around : null
+    useEffect(() => {
+        if (scope.around && !index.has(scope.around)) onScope({ ...scope, around: null })
+    }, [scope, index, onScope])
+
+    useEffect(() => {
+        if (order !== 'viewed' || !around) return
+        let cancelled = false
+        window.api.getRecentSessions().then(ids => { if (!cancelled) setRecentIds(ids) }).catch(() => {})
+        return () => { cancelled = true }
+    }, [order, around])
+
+    const tree = useMemo(
+        () => (around ? sessionTreeFor(relations, around, workspaces, order, recentIds) : null),
+        [relations, around, workspaces, order, recentIds]
+    )
+    const counts = useMemo(() => ({
+        all: tree ? tree.ancestors.length + tree.siblings.length + tree.descendants.length + tree.other.length : 0,
+        above: tree?.ancestors.length ?? 0,
+        beside: tree?.siblings.length ?? 0,
+        below: tree?.descendants.length ?? 0
+    }), [tree])
+
+    const forest = useMemo(() => {
+        if (around) return null
+        const grown = sessionForestFor(relations, entries)
+        return forestMapLayout(
+            grown.rows.map(row => ({ id: row.session.id, depth: row.depth })),
+            grown.unlinked.map(entry => entry.session.id),
+            relations
+        )
+    }, [around, relations, entries])
+
+    // Around › Map fits the page's width: measured, not guessed
+    const bodyRef = useRef<HTMLDivElement>(null)
+    const [bodyWidth, setBodyWidth] = useState(1000)
+    useLayoutEffect(() => {
+        const body = bodyRef.current
+        if (!body) return
+        const measure = (): void => setBodyWidth(Math.max(320, body.clientWidth))
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(body)
+        return () => observer.disconnect()
+    }, [around, scope.view])
+    const aroundLayout = useMemo(
+        () => (around && tree && scope.view === 'map' ? aroundMapLayout(tree, around, filter, bodyWidth) : null),
+        [around, tree, scope.view, filter, bodyWidth]
+    )
+
+    const listIds = useMemo(
+        () => (tree && scope.view === 'list' ? [...tree.descendants, ...tree.ancestors, ...tree.siblings, ...tree.other].map(entry => entry.session.id) : []),
+        [tree, scope.view]
+    )
+    const listPeeks = useBoardPeeks(listIds, active && listIds.length > 0)
+    const hoverIds = useMemo(() => (hoverId ? [hoverId] : []), [hoverId])
+    const hoverPeeks = useBoardPeeks(hoverIds, active && hoverId !== null)
+
+    const setFilter = (next: RelationFilterKey): void => {
+        setFilterState(next)
+        storeRelationFilter(next)
+    }
+    const setOrder = (next: RelatedOrder): void => {
+        setOrderState(next)
+        storeRelatedOrder(next)
+    }
+    const center = useCallback((id: string) => {
+        setHoverId(null)
+        onScope({ around: id, view: 'map' })
+    }, [onScope])
+
+    const card = useMemo((): MapNodeCardModel | null => {
+        const found = hoverId ? index.get(hoverId) : undefined
+        if (!hoverId || !found) return null
+        const status = statuses.get(hoverId)
+        const state = status?.state ?? 'idle'
+        const peek = hoverPeeks.get(hoverId)
+        const line = state === 'waiting' && status?.question ? { line: status.question, lineKind: 'question' as const }
+            : state === 'error' && status?.error ? { line: status.error, lineKind: 'error' as const }
+            : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
+        const up = sessionTreeFor(relations, hoverId, workspaces, 'oldest').ancestors
+        return {
+            name: found.session.name,
+            state,
+            ...line,
+            // ancestors come farthest first; the card reads nearest first
+            path: [...up].reverse().map(entry => entry.session.name),
+            ago: formatAgo(peek?.lastOutputAt, Date.now()),
+            agent: chatAgentOf(found.session.cliToolName) ?? agentOfCommand(found.session.cliCommand ?? found.session.initialCommand),
+            templateId: found.session.templateId
+        }
+    }, [hoverId, index, statuses, hoverPeeks, relations, workspaces])
+
+    // Esc while the tab is in front: the list's layers first (New session box, help, name filter), then back to the
+    // session tab. On the window, not the page: a closed box or a removed row leaves the focus on the body. Only while
+    // in front — a tab behind must leave Esc to the terminal (an agent's Stop).
+    const onBackRef = useRef(props.onBack)
+    onBackRef.current = props.onBack
+    useEffect(() => {
+        if (!active) return
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return
+            const target = event.target as Node | null
+            const page = root.current
+            if (!page || (target && target !== document.body && !page.contains(target))) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (escapeRef.current?.()) return
+            onBackRef.current()
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [active])
+
+    const pickerSessions = useMemo(
+        () => entries.map(entry => ({ id: entry.session.id, name: entry.session.name, workspaceName: entry.workspace.name })),
+        [entries]
+    )
+    const canvasHandlers = {
+        names,
+        stateOf,
+        hoverId,
+        onHover: setHoverId,
+        onGo: (id: string) => props.onShowSessions([id]),
+        onBeside: props.onShowBeside,
+        onCenter: center,
+        card: card ? <MapNodeCard model={card} /> : undefined
+    }
+
+    return (
+        <div
+            ref={root}
+            tabIndex={-1}
+            data-map-page
+            data-active={active ? 'true' : undefined}
+            aria-hidden={!active}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+        >
+            <MapToolbar
+                aroundId={around}
+                aroundName={around ? names.get(around) ?? '' : ''}
+                total={entries.length}
+                view={scope.view}
+                onView={view => onScope({ ...scope, view })}
+                filter={filter}
+                counts={counts}
+                onFilter={setFilter}
+                onAll={() => onScope({ ...scope, around: null })}
+                onAround={id => onScope({ ...scope, around: id })}
+                fallbackAroundId={viewedSessionId}
+                sessions={pickerSessions}
+                onClose={props.onClose}
+            />
+            {around && tree && scope.view === 'list' ? (
+                <RelatedList
+                    sessionId={around}
+                    ownerName={names.get(around) ?? ''}
+                    workspaces={workspaces}
+                    tree={tree}
+                    filter={filter}
+                    order={order}
+                    onOrder={setOrder}
+                    peeks={listPeeks}
+                    onShowSessions={props.onShowSessions}
+                    templates={props.templates}
+                    onCreateSession={props.onCreateSession}
+                    escapeRef={escapeRef}
+                />
+            ) : (
+                <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll>
+                    {aroundLayout ? (
+                        <MapCanvas
+                            layout={aroundLayout}
+                            nodeHeight={AROUND_NODE_HEIGHT}
+                            centerId={around ?? undefined}
+                            notes={{ below: aroundLayout.belowNotes, above: aroundLayout.aboveNote }}
+                            {...canvasHandlers}
+                        />
+                    ) : forest && forest.nodes.length > 0 ? (
+                        <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop }} {...canvasHandlers} />
+                    ) : (
+                        <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
+                    )}
+                </div>
+            )}
+            <div className="shrink-0 px-4 py-1.5 border-t border-white/10 text-[11px] text-gray-500 truncate" data-map-status>
+                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Esc goes back to the session tab
+            </div>
+        </div>
+    )
+}

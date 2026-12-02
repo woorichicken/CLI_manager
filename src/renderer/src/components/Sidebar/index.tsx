@@ -372,7 +372,7 @@ export function Sidebar({
                     .catch(() => showDropNotice('Could not move the session'))
                 return
             }
-            // The same call as the Related dialog's "Add by hand": a pair removed there comes back.
+            // The same call as the Related list's "Add by hand": a pair removed there comes back.
             window.api.addSessionRelation(targetId, draggedId).then(added => {
                 showDropNotice(added ? `${dragged} is now under ${target}` : `Already related: ${dragged} ↔ ${target}`)
             }).catch(() => showDropNotice('Could not relate the sessions'))
@@ -1183,7 +1183,7 @@ export function Sidebar({
                         onTogglePin={() => onToggleSessionPin(sessionMenuOpen.workspaceId, sessionMenuOpen.sessionId)}
                         onCopy={copy}
                         onCopyForAgent={menuSession ? () => {
-                            // The Related dialog's text with its defaults (newest first, every related session),
+                            // The Related list's text with its defaults (newest first, every related session),
                             // states read once now instead of the dialog's polling.
                             const tree = sessionTreeFor(sessionRelations, menuSession.id, workspaces)
                             const ids = [...tree.descendants, ...tree.ancestors, ...tree.siblings, ...tree.other].map(entry => entry.session.id)
