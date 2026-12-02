@@ -1,13 +1,14 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Menu, MessageSquareText, StickyNote, TerminalSquare, X } from 'lucide-react'
-import type { PhoneRole, PhoneSession } from '../../../shared/phone'
+import { Menu, MessageSquareText, Network, StickyNote, TerminalSquare, X } from 'lucide-react'
+import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
 import { createPhoneChatTransport } from './phoneChatTransport'
 import { PhoneDocPanel } from './PhoneDocPanel'
 import { PhoneFilePanel, type PhoneFileTarget } from './PhoneFilePanel'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
+import { PhoneRelatedSheet } from './PhoneRelatedSheet'
 import { PhoneRenameBar } from './PhoneRenameBar'
 import { PhoneTerminal } from './PhoneTerminal'
 
@@ -51,7 +52,12 @@ export function SessionScreen({
     offline = false,
     refreshing = false,
     chatPreferences,
-    onSessionLink
+    onSessionLink,
+    stateOf,
+    onOpenSession,
+    relatedOpen = false,
+    onOpenRelated,
+    onCloseRelated
 }: {
     session: PhoneSession
     lens: SessionLens
@@ -69,6 +75,14 @@ export function SessionScreen({
     chatPreferences?: ChatPreferences
     /** a `climanager://session/…` link in the chat: open that session here (b2020233) */
     onSessionLink?: (uri: string) => void
+    /** the list's state of another session, for the Related sheet's dots */
+    stateOf?: (id: string) => PhoneSessionState | undefined
+    /** show another session by its id (the Related sheet's rows) */
+    onOpenSession?: (id: string) => void
+    /** the Related sheet: its history entry is PhoneApp's, beside the panels a wide screen can open over it */
+    relatedOpen?: boolean
+    onOpenRelated?: () => void
+    onCloseRelated?: () => void
 }) {
     const [file, setFile] = useState<PhoneFileTarget | null>(null)
     // the phone's Back closes the panel. The entry holds the same address: a file's path stays out of the
@@ -95,6 +109,8 @@ export function SessionScreen({
     // the memo pad (84188aa0): over the view, closed when the page moves to another session
     const [memoOpen, setMemoOpen] = useState(false)
     useEffect(() => setMemoOpen(false), [session.id])
+    // the Related sheet (Map › Around › List on the Mac): PhoneApp keeps its history entry, so Back closes it
+    const closeRelated = onCloseRelated ?? (() => undefined)
     // renaming (0a4bdfff, drive devices): the name the Mac kept shows until the list brings it
     const [renaming, setRenaming] = useState(false)
     const [keptName, setKeptName] = useState<string | null>(null)
@@ -168,13 +184,24 @@ export function SessionScreen({
                         <StickyNote size={16} />
                     </button>
                 )}
+                <button
+                    type="button"
+                    className="phone-icon-button phone-related-button"
+                    aria-label="Related sessions"
+                    aria-pressed={relatedOpen}
+                    data-testid="phone-related-button"
+                    onClick={onOpenRelated}
+                >
+                    <Network size={16} />
+                </button>
                 {chatAvailable && (
                     <div className="phone-seg phone-lens" role="group" aria-label="Chat or terminal">
-                        <button type="button" aria-pressed={view === 'chat'} data-testid="phone-lens-chat" onClick={() => switchLens('chat')}>
-                            <MessageSquareText size={14} /> Chat
+                        {/* icons only, as the Mac header (d5efaf86): the room goes to the name and finger-sized buttons */}
+                        <button type="button" aria-label="Chat" title="Chat" aria-pressed={view === 'chat'} data-testid="phone-lens-chat" onClick={() => switchLens('chat')}>
+                            <MessageSquareText size={17} />
                         </button>
-                        <button type="button" aria-pressed={view === 'terminal'} data-testid="phone-lens-terminal" onClick={() => switchLens('terminal')}>
-                            <TerminalSquare size={14} /> Terminal
+                        <button type="button" aria-label="Terminal" title="Terminal" aria-pressed={view === 'terminal'} data-testid="phone-lens-terminal" onClick={() => switchLens('terminal')}>
+                            <TerminalSquare size={17} />
                         </button>
                     </div>
                 )}
@@ -230,6 +257,20 @@ export function SessionScreen({
                     </>
                 )}
             </div>
+            {relatedOpen && (
+                <PhoneRelatedSheet
+                    key={session.id}
+                    sessionId={session.id}
+                    name={shownName}
+                    stateOf={stateOf ?? (() => undefined)}
+                    onClose={closeRelated}
+                    onOpen={(id) => {
+                        // after Back has landed: moving first, Back would undo the move
+                        afterHistoryBack(() => onOpenSession?.(id))
+                        closeRelated()
+                    }}
+                />
+            )}
             {file && file.sessionId === session.id && !opensAsDocument(file) && <PhoneFilePanel key={`${file.path}:${file.line ?? ''}`} target={file} onClose={closeFile} />}
             {file && file.sessionId === session.id && opensAsDocument(file) && (
                 <PhoneDocPanel

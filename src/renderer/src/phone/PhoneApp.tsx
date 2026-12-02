@@ -51,6 +51,14 @@ const USAGE_ENTRY = 'phone-usage'
  * current one: a row tapped pushes the session after it, and Back lands here again with the Board open.
  */
 const BOARD_ENTRY = 'phone-board'
+/**
+ * The entry the session's Related sheet pushed (same address). On a wide screen the list stays tappable beside the
+ * sheet, so Board, Dock, Usage or a row can be opened over it: each takes this entry's place, as they take one
+ * another's — only the last one is drawn and one ✕ goes back (Codex review, r3-pr4).
+ */
+const RELATED_ENTRY = 'phone-related'
+/** entries one of these views pushed: the next view opened takes its place instead of adding one */
+const isViewEntry = (state: unknown): boolean => state === USAGE_ENTRY || state === BOARD_ENTRY || state === DOCK_PANEL_ENTRY || state === RELATED_ENTRY
 
 function readRoute(): { sessionId: string | null; view: SessionLens | null; dockPanel: boolean } {
     const params = new URLSearchParams(window.location.search)
@@ -117,6 +125,7 @@ export function PhoneApp() {
     const [drawer, setDrawer] = useState(false)
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */
     const [usageOpen, setUsageOpen] = useState(false)
+    const [relatedOpen, setRelatedOpen] = useState(false)
     /** the Board (agent visualisation r3): open exactly while BOARD_ENTRY is the current history entry */
     const [boardOpen, setBoardOpen] = useState(() => window.history.state === BOARD_ENTRY)
     /** what a Dock row opened, over the panel: its document, or a file that document's link led to */
@@ -259,6 +268,7 @@ export function PhoneApp() {
         else window.history.pushState(null, '', url)
         setRoute({ sessionId, view, dockPanel: false })
         setBoardOpen(false)
+        setRelatedOpen(false)
     }, [])
 
     const openDockPanel = useCallback(() => {
@@ -267,8 +277,9 @@ export function PhoneApp() {
         if (readRoute().dockPanel) return
         setUsageOpen(false)
         setBoardOpen(false)
-        // over the usage view or the Board, the Dock takes its entry's place: ✕ then returns to where that was opened
-        if (window.history.state === USAGE_ENTRY || window.history.state === BOARD_ENTRY) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
+        setRelatedOpen(false)
+        // over the usage view, the Board or the Related sheet, the Dock takes its entry's place: ✕ then returns to where that was opened
+        if (isViewEntry(window.history.state)) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         else window.history.pushState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         setRoute(readRoute())
     }, [])
@@ -319,6 +330,7 @@ export function PhoneApp() {
                 window.history.pushState(null, '', message.url)
                 setRoute(readRoute())
                 setBoardOpen(false)
+                setRelatedOpen(false)
             }
         }
         navigator.serviceWorker?.addEventListener('message', fromWorker)
@@ -332,12 +344,13 @@ export function PhoneApp() {
         setDrawer(false)
         // on a wide screen the list stays tappable under the view: a second entry would make ✕ take two presses
         if (window.history.state === USAGE_ENTRY) return
-        // over the Board or the Dock, usage takes that entry's place, as the Dock does. The address drops `panel=dock`
-        // whichever way: left in, the route keeps the Dock drawn over usage (Codex review, r3-pr3)
-        if (window.history.state === BOARD_ENTRY || window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(USAGE_ENTRY, '', addressWithDockPanel(false))
+        // over the Board, the Dock or the Related sheet, usage takes that entry's place, as the Dock does. The address
+        // drops `panel=dock` whichever way: left in, the route keeps the Dock drawn over usage (Codex review, r3-pr3)
+        if (isViewEntry(window.history.state)) window.history.replaceState(USAGE_ENTRY, '', addressWithDockPanel(false))
         else window.history.pushState(USAGE_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setBoardOpen(false)
+        setRelatedOpen(false)
         setUsageOpen(true)
     }, [])
     const closeUsage = useCallback(() => {
@@ -363,9 +376,10 @@ export function PhoneApp() {
             return
         }
         setUsageOpen(false)
-        // over usage or the Dock, the Board takes that entry's place: ✕ then returns to where it was opened. The address
-        // never keeps `panel=dock` — the route would draw the Dock over the Board (Codex review, r3-pr3)
-        if (window.history.state === USAGE_ENTRY || window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(BOARD_ENTRY, '', addressWithDockPanel(false))
+        setRelatedOpen(false)
+        // over usage, the Dock or the Related sheet, the Board takes that entry's place: ✕ then returns to where it was
+        // opened. The address never keeps `panel=dock` — the route would draw the Dock over the Board (Codex review, r3-pr3)
+        if (isViewEntry(window.history.state)) window.history.replaceState(BOARD_ENTRY, '', addressWithDockPanel(false))
         else window.history.pushState(BOARD_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setBoardOpen(true)
@@ -375,6 +389,33 @@ export function PhoneApp() {
         // ✕ takes back the entry opening it pushed, so the next Back leaves the page where it was
         if (window.history.state === BOARD_ENTRY) window.history.back()
     }, [])
+
+    // the session's Related sheet: drawn by SessionScreen, its entry kept here with the panels' (see RELATED_ENTRY)
+    const openRelated = useCallback(() => {
+        if (window.history.state === RELATED_ENTRY) {
+            setRelatedOpen(true)
+            return
+        }
+        setUsageOpen(false)
+        setBoardOpen(false)
+        if (isViewEntry(window.history.state)) window.history.replaceState(RELATED_ENTRY, '', addressWithDockPanel(false))
+        else window.history.pushState(RELATED_ENTRY, '', addressWithDockPanel(false))
+        setRoute(readRoute())
+        setRelatedOpen(true)
+    }, [])
+    const closeRelated = useCallback(() => {
+        setRelatedOpen(false)
+        // ✕ takes back the entry opening it pushed — only that one, never a panel's that took its place
+        if (window.history.state === RELATED_ENTRY) window.history.back()
+    }, [])
+    useEffect(() => {
+        if (!relatedOpen) return
+        const pop = (): void => {
+            if (window.history.state !== RELATED_ENTRY) setRelatedOpen(false)
+        }
+        window.addEventListener('popstate', pop)
+        return () => window.removeEventListener('popstate', pop)
+    }, [relatedOpen])
 
     const closeDroplet = useCallback(() => setDroplet(null), [])
 
@@ -406,10 +447,11 @@ export function PhoneApp() {
     const lens: SessionLens = route.view ?? (session ? rememberedLens(session.id) : null) ?? 'chat'
     const open = (next: PhoneSession): void => {
         setDrawer(false)
-        // a session tapped under the usage view (wide screen): it replaces the view and its history entry
-        const overUsage = usageOpen && window.history.state === USAGE_ENTRY
+        // a session tapped under the usage view or beside the Related sheet (wide screen): it replaces the view and its
+        // history entry, so Back does not bring the sheet back over the session it was about
+        const overView = (usageOpen && window.history.state === USAGE_ENTRY) || (relatedOpen && window.history.state === RELATED_ENTRY)
         setUsageOpen(false)
-        navigate(next.id, next.agent ? rememberedLens(next.id) ?? 'chat' : 'terminal', overUsage)
+        navigate(next.id, next.agent ? rememberedLens(next.id) ?? 'chat' : 'terminal', overView)
     }
     // renamed from the list (ebf8dec6): the list and the open session's header show the Mac's name now, not at the next poll
     const renamedFromList = (id: string, name: string): void => {
@@ -459,7 +501,7 @@ export function PhoneApp() {
             data-drawer={drawer ? 'open' : 'closed'}
             onTouchStart={(event) => {
                 const touch = event.touches[0]
-                edge.current = !wide && session && !dockPanelOpen && !boardOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
+                edge.current = !wide && session && !dockPanelOpen && !boardOpen && !relatedOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
             }}
             onTouchMove={(event) => {
                 const start = edge.current
@@ -543,6 +585,14 @@ export function PhoneApp() {
                         refreshing={refreshing}
                         chatPreferences={chatPreferences}
                         onSessionLink={openSessionLink}
+                        stateOf={(id) => data?.sessions.find((s) => s.id === id)?.state}
+                        onOpenSession={(id) => {
+                            const target = data?.sessions.find((s) => s.id === id)
+                            if (target) open(target)
+                        }}
+                        relatedOpen={relatedOpen}
+                        onOpenRelated={openRelated}
+                        onCloseRelated={closeRelated}
                         onMenu={() => setDrawer(true)}
                         onLens={(next) => {
                             rememberLens(session.id, next)

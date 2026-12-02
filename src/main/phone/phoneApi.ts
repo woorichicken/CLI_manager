@@ -17,7 +17,7 @@ import type {
 } from '../../shared/conversation'
 import { MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
-import { PHONE_API, type PhoneEndResponse, type PhoneMemoResponse, type PhoneRenameResponse, type PhoneUsageResponse } from '../../shared/phone'
+import { PHONE_API, type PhoneEndResponse, type PhoneMemoResponse, type PhoneRelatedResponse, type PhoneRenameResponse, type PhoneUsageResponse } from '../../shared/phone'
 import type { PhoneAccess } from './phoneAccess'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
@@ -85,6 +85,8 @@ export interface PhoneApiDeps {
     usage?(): Promise<PhoneUsageResponse>
     /** the session's memo pages, first page first (at least one); null for no such session. Absent: no memo route */
     readMemo?(sessionId: string): string[] | null
+    /** the sessions around one session, as the Mac's Map tab lists them (phoneRelated.ts); null for no such session. Absent: no related route */
+    readRelated?(sessionId: string): PhoneRelatedResponse | null
     /**
      * The sidebar name, as the Control API renames (0a4bdfff): the name the Mac kept, or null for no
      * such session. Absent: no rename route.
@@ -180,6 +182,21 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             return
         }
         const body: PhoneMemoResponse = { pages: pages.map((page) => page.split('\n').map((line) => deps.maskLine(line)).join('\n')) }
+        send(res, 200, body)
+        return
+    }
+
+    // The sessions around one session, read-only (the Mac's Map › Around › List). A view-only device reads them too:
+    // its list already names every session, and nothing here changes the Mac.
+    const related = /^\/api\/phone\/related\/([^/]+)$/.exec(path)
+    if (related && method === 'GET' && deps.readRelated) {
+        const sessionId = decodedSegment(related[1])
+        const body = sessionId === null ? null : deps.readRelated(sessionId)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (!body) {
+            send(res, 404, { error: 'unknown_session' })
+            return
+        }
         send(res, 200, body)
         return
     }

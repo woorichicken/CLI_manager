@@ -117,6 +117,32 @@ export interface PhoneMemoResponse {
     pages: string[]
 }
 
+/** One row of the phone's Related sheet: a session around the one asked about. */
+export interface PhoneRelatedRow {
+    id: string
+    name: string
+    workspaceName: string
+    /** how the pair was recorded — `manual` is the Mac's «by hand» */
+    kind: 'opened' | 'connected' | 'manual'
+    /** steps in, as the Mac's Related list indents (RelationTree): below depth − 1, above farthest at 0 */
+    indent: number
+}
+
+/**
+ * GET /api/phone/related/<sessionId> — the sessions around one session, read-only: the Mac's Map tab
+ * «Around <session> › List» (RelationTree) with its default Sort (Newest first), groups in its order —
+ * Below, Above, Beside, Also related. Built in main with `sessionTreeFor` over the sessions the phone's
+ * list sends (threads and background sessions left out), so every row is a session the phone can open.
+ */
+export interface PhoneRelatedResponse {
+    /** the session asked about */
+    name: string
+    below: PhoneRelatedRow[]
+    above: PhoneRelatedRow[]
+    beside: PhoneRelatedRow[]
+    also: PhoneRelatedRow[]
+}
+
 /**
  * GET /api/phone/sessions — the Mac sidebar's «All sessions» (List), top to bottom.
  * main orders it with the sidebar's own functions (`sessionsInSidebarOrder` →
@@ -384,6 +410,8 @@ export const PHONE_API = {
     usage: '/api/phone/usage',
     /** GET `/api/phone/memo/<sessionId>`: the session's memo pages */
     memo: '/api/phone/memo',
+    /** GET `/api/phone/related/<sessionId>`: the sessions around it, read-only (PhoneRelatedResponse) */
+    related: '/api/phone/related',
     /** POST `/api/phone/rename/<sessionId>` `{ name }`: the sidebar name (drive devices) */
     rename: '/api/phone/rename',
     /** POST `/api/phone/end/<sessionId>`: close the session on the Mac (drive devices, f683eafe r2) */

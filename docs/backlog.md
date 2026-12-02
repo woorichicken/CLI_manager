@@ -118,12 +118,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — Map 탭·Related 목록이 폰에 없다(에이전트 시각화 ④)
+### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
 - Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
-- Evidence: Map 탭(`components/Map/MapPage.tsx`)과 그 안 Related 목록(`components/RelatedSessions/RelatedList.tsx`)은 렌더러 탭이라 폰 페이지(`phone.html`)에는 없다. 폰은 옛 Related 모달도 없었다 — 폰에서 「이 세션을 연 세션·연 세션」은 Tree 목록 들여쓰기(T153)로만 보인다.
-- Why deferred: ④ 범위가 Mac 탭까지(브리프 — 폰 Map 은 백로그로). 폰은 한 화면이라 지도보다 「Around 이 세션」 List 하나(위·옆·아래 묶음)가 맞는지부터 정해야 한다.
-- Trigger: 폰에서 세션 헤더로 관련 세션을 찾으려 한다는 말이 나올 때, 또는 폰 Board 를 할 때 같이.
-- Fix direction: 폰 서버가 이미 보내는 `tree`(사이드바와 같은 `sessionForestFor`)와 관계로 `utils/relatedSessions.ts` 의 `sessionTreeFor` 를 폰 렌더러에서 그대로 불러 세션 화면 ⋯ 에 「Related」 시트(묶음 셋, 누르면 그 세션). 지도 그리기(`utils/sessionMap.ts`)는 순수 함수라 필요하면 같이.
+- Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).
+- Why deferred: 폰은 한 화면이라 그린 지도보다 한 줄 목록이 읽힌다(사람 승인 2026-12-02 「폰 격차는 진행」 범위가 시트까지).
+- Trigger: 폰에서 세션 사이를 한눈에 보고 싶다(지도)는 말이 나올 때.
+- Fix direction: `utils/sessionMap.ts` 는 순수 함수라 폰 렌더러가 그대로 부를 수 있다 — 입력은 이미 있는 `/api/phone/sessions` 의 `tree` 와 관계(관계는 새 읽기 경로가 필요하다: 시트 경로는 한 세션 주위만 준다).
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 폰 Board 줄에 마지막 줄·시각이 없다
