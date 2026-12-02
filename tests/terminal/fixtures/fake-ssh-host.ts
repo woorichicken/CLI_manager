@@ -28,8 +28,6 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
     // sshd joins the arguments after the host with spaces and gives them to the user's shell with -c.
     writeFileSync(join(bin, 'ssh'), [
         '#!/bin/sh',
-        // like a connected ssh, SIGINT/SIGTERM end it with 255 (the remote side here is a child: ended with it, as main ends the tree)
-        "trap 'exit 255' INT TERM",
         `log=${shQuote(log)}`,
         `failures=${options.sshFailures ?? 0}`,
         `count_file=${shQuote(join(root, 'ssh-count'))}`,
@@ -44,8 +42,15 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         `while [ -f ${shQuote(join(root, 'ssh-hold'))} ]; do sleep 0.2; done`,
         `grep -qx "$host" ${shQuote(join(root, 'fail-hosts'))} 2>/dev/null && exit 255`,
         '[ "$n" -le "$failures" ] && exit 255',
-        // not exec'd: a connection "drops" when the drop file exists and the remote side dies — 255, as ssh says
-        `PATH=${shQuote(bin)}:/usr/bin:/bin HOME=${shQuote(home)} SHELL=${shQuote(join(bin, 'fakeshell'))} /bin/sh -c "$*"`,
+        // not exec'd: a connection "drops" when the drop file exists and the remote side dies — 255, as ssh says.
+        // The remote side runs as a child we wait for, so SIGINT/SIGTERM end this at once with 255, as they end a
+        // connected ssh (its interactive shell here ignores SIGINT; `wait` is interrupted, a foreground child is not).
+        // Its stdin is the terminal, kept on fd 3 — a background child's would otherwise be /dev/null.
+        'exec 3<&0',
+        `PATH=${shQuote(bin)}:/usr/bin:/bin HOME=${shQuote(home)} SHELL=${shQuote(join(bin, 'fakeshell'))} /bin/sh -c "$*" <&3 &`,
+        'child=$!',
+        "trap 'kill -KILL $child 2>/dev/null; exit 255' INT TERM",
+        'wait $child',
         'code=$?',
         `[ -f ${shQuote(join(root, 'ssh-drop'))} ] && { rm -f ${shQuote(join(root, 'ssh-drop'))}; exit 255; }`,
         'exit $code',
