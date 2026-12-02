@@ -193,12 +193,13 @@ test.describe('T226 sidebar status summary', () => {
         await expect.poll(async () => (await treeRows(page)).length).toBe(total)
         await expect(pill(page, 'waiting')).toHaveAttribute('aria-pressed', 'false')
 
-        // done only: opening the one finished session takes it out of the filter (it has been seen)
+        // done only: opening the one finished session takes it out of the filter (it has been seen) — and with none
+        // left the filter lets go by itself, rather than an empty list with only «Clear filter» (r3-pr5 ②)
         await pill(page, 'done').click()
         await expect.poll(async () => await treeRows(page)).toEqual([DONE])
         await page.locator(`[data-session-item="${DONE}"]`).click()
-        await expect(page.getByTestId('all-sessions-filter-empty')).toBeVisible({ timeout: 10_000 })
-        await page.getByTestId('all-sessions-filter-empty').getByRole('button', { name: 'Clear filter' }).click()
+        await expect(summary(page)).not.toHaveAttribute('data-filter', 'done', { timeout: 10_000 })
+        await expect(page.getByTestId('all-sessions-filter-empty')).toHaveCount(0)
         await expect.poll(async () => (await treeRows(page)).length).toBe(total)
 
         // the worst case written into the real line: no overflow, the last letter inside — 256, 340, 390
