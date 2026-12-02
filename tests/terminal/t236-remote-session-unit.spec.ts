@@ -278,7 +278,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         }
     })
 
-    test('main: retry now writes the flag only for a waiting or failing launcher, once per wake, and a stale connection is marked waiting first', () => {
+    test('main: retry now writes the flag only for a waiting or failing launcher, once per wake, and a stale connection is marked waiting first', async () => {
         const box = sandbox()
         try {
             const dir = join(box.root, 'remote')
@@ -297,16 +297,36 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             expect(existsSync(flag)).toBe(true)
             expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(false) // resume, unlock and online together: once
             expect(remote.retryNow(SESSION_ID, 1, 'person')).toBe(true) // the person's Retry now is never held back
-            remote.noteOutput(SESSION_ID, MARK('connecting') + MARK('connected'))
+            // review: during a try (connecting after the wait) no flag — it would outlive a connection that then works
+            rmSync(flag, { force: true })
+            remote.noteOutput(SESSION_ID, MARK('connecting'))
+            expect(remote.state(SESSION_ID)).toBe('waiting')
+            expect(remote.retryNow(SESSION_ID, 1, 'person')).toBe(false)
+            expect(existsSync(flag)).toBe(false)
+            writeFileSync(flag, '') // one left behind anyway: the connection removes it
+            remote.noteOutput(SESSION_ID, MARK('connected'))
+            expect(existsSync(flag)).toBe(false)
             expect(remote.infos()[SESSION_ID].retryAt).toBeUndefined()
             // a long sleep: no pid known → nothing asked; a pid → waiting before anything is ended
             const other = '1f4e7ae0-1e7a-4f54-b912-4050c488d8c9'
             remote.launchCommand(other, { host: 'macmini' })
             remote.noteOutput(other, MARK('connected'))
             expect(remote.retryNow(other, undefined, 'stale')).toBe(false)
-            expect(remote.retryNow(other, 999_999_999, 'stale')).toBe(true)
+            // review: no ssh under that process (gone, or a pid now someone else's) — nothing ended, no flag left
+            expect(remote.retryNow(other, 999_999_999, 'stale')).toBe(false)
+            expect(remote.state(other)).toBe('connected')
+            expect(existsSync(join(dir, `${other}.sh.retry`))).toBe(false)
+            // a launcher with its ssh: waiting first, then the ssh (here a sleep) is ended
+            const launcher = spawn('/bin/sh', ['-c', 'sleep 30; exit 0'], { stdio: 'ignore' })
+            const ended = new Promise<void>((resolve) => launcher.on('exit', () => resolve()))
+            const start = Date.now()
+            while (Date.now() - start < 2_000 && descendantsOf(launcher.pid!, spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout).length === 0) {
+                spawnSync('sleep', ['0.05'])
+            }
+            expect(remote.retryNow(other, launcher.pid!, 'stale')).toBe(true)
             expect(remote.state(other)).toBe('waiting')
             expect(remote.inputRefusal(other)).toMatch(/reconnecting/)
+            await ended
             remote.end(other, { host: 'macmini' })
             expect(existsSync(join(dir, `${other}.sh.retry`))).toBe(false)
         } finally {

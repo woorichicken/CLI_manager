@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -59,6 +59,12 @@ interface LiveRemote {
     retryAskedAt?: number
     /** a reconnect found the host's session gone and started it anew */
     restartedAt?: number
+    /**
+     * The launcher is in its wait between tries (its last marker was `waiting:<s>`, no `connecting` since) — the
+     * only time a retry-now flag may be left for it: one left during a try would outlive a connection that then
+     * succeeds and turn its normal end into a reconnect (review)
+     */
+    sleeping?: boolean
 }
 
 /**
@@ -122,8 +128,10 @@ export class RemoteSessions {
             const everConnected = entry.everConnected || marker.state === 'connected'
             const state = nextRemoteState(entry.state, marker.state, entry.everConnected)
             const retryAt = state === 'connected' ? undefined : marker.retryIn !== undefined ? Date.now() + marker.retryIn * 1000 : entry.retryAt
-            if (state === entry.state && everConnected === entry.everConnected && retryAt === entry.retryAt) continue
-            entry = { ...entry, state, everConnected, retryAt, since: state === entry.state ? entry.since : Date.now() }
+            const sleeping = marker.state === 'waiting' ? (marker.retryIn ?? 0) > 0 : false
+            if (marker.state === 'connected') rmSync(this.retryFlag(sessionId), { force: true })
+            if (state === entry.state && everConnected === entry.everConnected && retryAt === entry.retryAt && sleeping === Boolean(entry.sleeping)) continue
+            entry = { ...entry, state, everConnected, retryAt, sleeping, since: state === entry.state ? entry.since : Date.now() }
             this.setState(sessionId, entry)
         }
     }
@@ -152,10 +160,13 @@ export class RemoteSessions {
     /**
      * Retry now instead of waiting out the launcher's ladder (wake, network back, the person's Retry now).
      * `pid`: the terminal's process — the launcher, which replaced the shell (`exec /bin/sh …`).
-     *  - waiting / failing: the flag file ends the launcher's wait within a second.
+     *  - waiting / failing, while the launcher waits between tries: the flag file ends the wait within a second.
+     *    During a try it is left alone — it is already trying (and may sit at a password prompt).
      *  - connected, `stale` only: the state goes to waiting first — nothing may be typed into the launcher
-     *    while ssh is being ended — then the flag, then ssh (its direct child) is ended; ssh exits and the
-     *    launcher reconnects at once. A connection after a short sleep is left alone.
+     *    while ssh is being ended — then the flag, then ssh and what it started are ended, found and signalled
+     *    in one synchronous step (an asynchronous `ps` answered after the launcher had started the next ssh
+     *    and ended that one — review). ssh exits and the launcher reconnects at once. A connection after a
+     *    short sleep is left alone.
      *  - connecting: left alone — it may be a password or host key prompt.
      * Returns whether it asked.
      */
@@ -163,9 +174,10 @@ export class RemoteSessions {
         const entry = this.live.get(sessionId)
         if (!entry || entry.state === 'connecting') return false
         if (entry.state === 'connected' && reason !== 'stale') return false
+        if (entry.state !== 'connected' && !entry.sleeping) return false
         const now = Date.now()
         if (reason !== 'person' && entry.retryAskedAt !== undefined && now - entry.retryAskedAt < RETRY_NOW_COOLDOWN_MS) return false
-        const flag = `${this.scriptPath(sessionId)}.retry`
+        const flag = this.retryFlag(sessionId)
         try {
             writeFileSync(flag, '', { mode: 0o600 })
         } catch {
@@ -176,18 +188,26 @@ export class RemoteSessions {
                 rmSync(flag, { force: true })
                 return false
             }
-            this.setState(sessionId, { ...entry, state: 'waiting', since: now, retryAt: now, retryAskedAt: now })
-            // ssh and what it started (a ProxyCommand; the test host's fake remote side) — never the launcher
-            execFile('ps', ['-A', '-o', 'pid=,ppid='], (error, stdout) => {
-                if (error) return
-                for (const child of descendantsOf(pid, stdout)) {
-                    try {
-                        process.kill(child, 'SIGTERM')
-                    } catch {
-                        // already gone
-                    }
+            // ssh and what it started (a ProxyCommand; the test host's fake remote side) — never the launcher.
+            // Synchronous, once per wake (~30 ms): the tree read is the one signalled.
+            let children: number[] = []
+            try {
+                children = descendantsOf(pid, execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5_000 }))
+            } catch {
+                children = []
+            }
+            if (children.length === 0) {
+                rmSync(flag, { force: true })
+                return false
+            }
+            this.setState(sessionId, { ...entry, state: 'waiting', since: now, retryAt: now, retryAskedAt: now, sleeping: false })
+            for (const child of children) {
+                try {
+                    process.kill(child, 'SIGTERM')
+                } catch {
+                    // already gone
                 }
-            })
+            }
             return true
         }
         this.setState(sessionId, { ...entry, retryAt: now, retryAskedAt: now })
@@ -223,7 +243,7 @@ export class RemoteSessions {
      */
     end(sessionId: string, target: RemoteTarget): void {
         rmSync(this.scriptPath(sessionId), { force: true })
-        rmSync(`${this.scriptPath(sessionId)}.retry`, { force: true })
+        rmSync(this.retryFlag(sessionId), { force: true })
         this.noteExited(sessionId)
         if (!isValidRemoteHost(target.host)) return
         // attached to the person's own tmux: theirs to keep, it only detaches
@@ -293,6 +313,10 @@ export class RemoteSessions {
         } catch {
             return []
         }
+    }
+
+    private retryFlag(sessionId: string): string {
+        return `${this.scriptPath(sessionId)}.retry`
     }
 
     private scriptPath(sessionId: string): string {

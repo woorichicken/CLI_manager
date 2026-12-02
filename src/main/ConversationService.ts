@@ -1204,6 +1204,8 @@ export class ConversationService {
             if (round > 0) {
                 await this.deps.mirror.flush(sessionId)
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
+                // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
+                if (this.refusal(sessionId)) return false
                 this.deps.writeInput(sessionId, BACKSPACE)
             }
             for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)

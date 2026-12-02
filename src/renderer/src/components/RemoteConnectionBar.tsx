@@ -34,7 +34,8 @@ export function RemoteConnectionBar({ sessionId, host }: RemoteConnectionBarProp
     const down = info?.state === 'waiting' || info?.state === 'failing'
     const restarted = info?.state === 'connected' && info.restartedAt !== undefined && info.restartedAt !== closedRestart
         && now - info.restartedAt < RESTARTED_NOTICE_MS
-    const ticking = down || (info?.state === 'connected' && info.restartedAt !== undefined && info.restartedAt !== closedRestart)
+    // the clock runs while the bar shows — the notice stops it when it expires (review: it ticked on, hidden, forever)
+    const ticking = down || restarted
     useEffect(() => {
         if (!ticking) return
         setNow(Date.now())
