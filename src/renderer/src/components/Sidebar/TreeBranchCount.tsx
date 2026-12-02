@@ -16,8 +16,9 @@ const FRAME: Record<(typeof PARTS)[number]['state'], string> = {
 
 /**
  * A folded Tree row's `+N` (dca55fd6). With Settings › Sidebar "Summarize collapsed branches" on (agent
- * visualisation ②) it also says what inside needs a look — `+4 · 1 waiting · 1 error · 1 done`, each in the status
- * summary's colour and order — so a question or an error inside a folded lead is not missed. `done` only while
+ * visualisation ②) it also says what inside needs a look — `+4 · 1 waiting` for one kind; with two or more kinds
+ * only the numbers, `+4 · 1 · 1 · 1`, each in the status summary's colour and order (the words are in the tooltip):
+ * at the default 256px the three words left no room for the name at all. A 0 is left out; `done` only while
  * "Mark finished sessions you have not seen" is on (the store already drops it then). The badge does not shrink:
  * the name gives way first. Subscribes to the status store for its own sessions only.
  */
@@ -26,6 +27,8 @@ export function TreeBranchCount({ sessionId, hiddenIds }: { sessionId: string; h
     const counts = useScreenStatusCounts(options.summarizeBranches ? hiddenIds : [])
     const on = counts.enabled && options.summarizeBranches
     const parts = on ? PARTS.filter((part) => counts[part.state] > 0) : []
+    // one kind keeps its word; two or more say only numbers (colour and order as the summary's pills)
+    const worded = parts.length === 1
     const frame = parts.length > 0 ? `rounded-full border ${FRAME[parts[0].state]}` : 'rounded bg-white/5'
     return (
         <span
@@ -35,10 +38,11 @@ export function TreeBranchCount({ sessionId, hiddenIds }: { sessionId: string; h
             data-tree-done={on && counts.done > 0 ? counts.done : undefined}
             className={`shrink-0 whitespace-nowrap px-1 text-[10px] ${frame} ${parts[0]?.tone ?? 'text-gray-500'}`}
             title={[`${hiddenIds.length} folded below`, ...parts.map((part) => `${counts[part.state]} ${part.title}`)].join(' · ')}
+            aria-label={[`${hiddenIds.length} folded`, ...parts.map((part) => `${counts[part.state]} ${part.label}`)].join(', ')}
         >
             +{hiddenIds.length}
             {parts.map((part) => (
-                <span key={part.state} className={part.tone} data-tree-part={part.state}>{` · ${counts[part.state]} ${part.label}`}</span>
+                <span key={part.state} className={part.tone} data-tree-part={part.state}>{worded ? ` · ${counts[part.state]} ${part.label}` : ` · ${counts[part.state]}`}</span>
             ))}
         </span>
     )

@@ -155,6 +155,8 @@ const NAME_TAIL_CHARS = 12
 // …and the front keeps at least this many (in `ch`): a folded row's `+4 · 1 waiting` once left one letter of it,
 // «T… ded lead». Past that the tail gives way at its front instead.
 const NAME_HEAD_MIN_CHARS = 5
+// A front this short is never cut: a `ch` floor wider than its letters would open a gap before the tail («T251   home»).
+const NAME_HEAD_KEEP_WHOLE_CHARS = 8
 
 /**
  * A tree row's name and path. The path is cut at the front and yields to the name: it takes only the
@@ -166,6 +168,7 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
     const lastFolder = path.split(/[\\/]/).filter(Boolean).pop() ?? path
     const lineHeight = Math.round(fontSize * 1.5)
     const tailLength = Math.min(NAME_TAIL_CHARS, Math.floor(name.length / 2))
+    const headLength = name.length - tailLength
     return (
         <span
             data-testid="session-name-with-path"
@@ -178,9 +181,13 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
                 {/* the front gives way first (shrink 1000), down to a few letters; then the tail, cut at its front (rtl) */}
                 <span
                     className="truncate min-w-0"
-                    style={{ whiteSpace: 'pre', flexShrink: 1000, minWidth: `${Math.min(name.length - tailLength, NAME_HEAD_MIN_CHARS)}ch` }}
+                    style={
+                        headLength <= NAME_HEAD_KEEP_WHOLE_CHARS
+                            ? { whiteSpace: 'pre', flexShrink: 0 }
+                            : { whiteSpace: 'pre', flexShrink: 1000, minWidth: `${NAME_HEAD_MIN_CHARS}ch` }
+                    }
                 >
-                    {name.slice(0, name.length - tailLength)}
+                    {name.slice(0, headLength)}
                 </span>
                 <span data-session-name-tail className="min-w-0 overflow-hidden [direction:rtl]" style={{ whiteSpace: 'pre', flexShrink: 1 }}>
                     <bdi dir="ltr">{name.slice(name.length - tailLength)}</bdi>

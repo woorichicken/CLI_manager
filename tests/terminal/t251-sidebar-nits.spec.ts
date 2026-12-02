@@ -8,8 +8,10 @@ import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, c
  * (T226's setup, "Show Session Status" on):
  * - a fold made while the status summary filters the Tree no longer forgets the folds of the rows it hides;
  * - picked rows a filter hides stay picked — the bar says «· 1 hidden by filter» and they come back with the rows;
- * - a folded lead says what is inside in the summary's order and colours: `+4 · 1 waiting · 1 error · 1 done`, the
- *   badge inside its row at 256px and the name keeping its first letters (it was «T… ded lead»);
+ * - a folded lead says what is inside in the summary's order and colours — with two or more kinds only the numbers,
+ *   `+4 · 1 · 1 · 1` (the words are in the tooltip and aria-label) — the badge inside its row at 256px and the name
+ *   keeping its first letters on screen (it was «T… ded lead»; the three words once left no name at all);
+ * - a short name is drawn without a gap between its front and its end («T251   home»);
  * - Settings › Sidebar's three switches under Show Session Status do not show the defaults and slide into the saved
  *   values when Settings opens (the saved settings arrive late here: the IPC answer is held 1.5s).
  *
@@ -142,7 +144,8 @@ test.describe('T251 sidebar nits (②)', () => {
             return
         }
         const badge = page.locator(`[data-tree-hidden-count="${LEAD}"]`)
-        await expect(badge).toHaveText('+4 · 1 waiting · 1 error · 1 done')
+        await expect(badge).toHaveText('+4 · 1 · 1 · 1')
+        await expect(badge).toHaveAttribute('aria-label', '4 folded, 1 waiting, 1 error, 1 done')
         await expect(badge).toHaveAttribute('data-tree-error', '1')
         await expect(badge).toHaveAttribute('data-tree-done', '1')
         expect(await badge.locator('[data-tree-part]').evaluateAll(parts => parts.map(p => p.getAttribute('data-tree-part')))).toEqual(['waiting', 'error', 'done'])
@@ -157,6 +160,9 @@ test.describe('T251 sidebar nits (②)', () => {
             const count = item.querySelector(`[data-tree-hidden-count="${id}"]`) as HTMLElement
             const name = item.querySelector('[data-testid="session-name"]') as HTMLElement
             const head = name.firstElementChild as HTMLElement
+            // what is on screen of the front: the box around the name clips it (overflow hidden)
+            const clip = (item.querySelector('[data-testid="session-name-with-path"]') as HTMLElement).getBoundingClientRect()
+            const headBox = head.getBoundingClientRect()
             const sidebar = (item.closest('.glass-panel') as HTMLElement).getBoundingClientRect().width
             const em = parseFloat(getComputedStyle(head).fontSize)
             return {
@@ -164,7 +170,7 @@ test.describe('T251 sidebar nits (②)', () => {
                 countRight: count.getBoundingClientRect().right,
                 rowRight: row.right,
                 countCut: count.scrollWidth > count.clientWidth,
-                headWidth: head.getBoundingClientRect().width,
+                headWidth: Math.max(0, Math.min(headBox.right, clip.right) - Math.max(headBox.left, clip.left)),
                 em
             }
         }, LEAD)
@@ -173,6 +179,14 @@ test.describe('T251 sidebar nits (②)', () => {
         expect(fit.countRight).toBeLessThanOrEqual(fit.rowRight + 0.5)
         // «T…» was one letter and the ellipsis: at least about four letters now
         expect(fit.headWidth, JSON.stringify(fit)).toBeGreaterThanOrEqual(fit.em * 2)
+        // a short name: the front's box is as wide as its letters (no blank before the end)
+        const gap = await page.locator(`[data-session-item="${HOME}"] [data-testid="session-name"]`).evaluate((name) => {
+            const head = name.firstElementChild as HTMLElement
+            const range = document.createRange()
+            range.selectNodeContents(head)
+            return head.getBoundingClientRect().width - range.getBoundingClientRect().width
+        })
+        expect(gap).toBeLessThanOrEqual(1)
 
         // pick two rows, then filter to waiting: HOME hides but stays picked, and the bar says so
         for (const id of [HOME, ASK2]) {
