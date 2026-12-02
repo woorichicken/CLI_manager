@@ -1,5 +1,6 @@
 import { test, expect, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
+import net from 'net'
 import os from 'os'
 import path from 'path'
 import { chooseSidebarView, closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, setMainWindowSeen, termText, writeToTerminal } from './helpers'
@@ -17,6 +18,11 @@ import { chooseSidebarView, closeApp, launchAppWithWorkspaces, type LaunchResult
  * Fails on the code before this change: the drawer has no Board line.
  * `T245_SHOTS=<dir>` + `T245_LABEL` save the 390 drawer, the Board and the session a row opened;
  * `T245_BEFORE=1` only captures the drawer (for the old build).
+ *
+ * The wide test (1024, a fake Artifact Dock socket): Board, Dock and Usage opened over one another in each order —
+ * only the last one is drawn and on top, the address loses `panel=dock` once the Dock is not the one open, and ✕
+ * goes back to the session with no panel and no entry of ours left (Codex review: Dock → Usage → Board drew the Dock
+ * over the Board).
  */
 
 const SHOTS = process.env.T245_SHOTS
@@ -39,7 +45,7 @@ test.afterEach(async () => {
     for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-async function launch(): Promise<{ result: LaunchResult; port: number }> {
+async function launch(dockSocket?: string): Promise<{ result: LaunchResult; port: number }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t245-'))
     tempDirs.push(home)
     const statusFile = path.join(home, 'tailscale-status.json')
@@ -67,7 +73,7 @@ async function launch(): Promise<{ result: LaunchResult; port: number }> {
                 showHomeWorkspace: false,
                 phone: { enabled: true, port: 0 }
             },
-            env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager') }
+            env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager'), ...(dockSocket ? { ARTIFACT_DOCK_SOCKET: dockSocket } : {}) }
         }
     )
     const { app, page } = result
@@ -83,20 +89,20 @@ async function launch(): Promise<{ result: LaunchResult; port: number }> {
 }
 
 /** a 390×844 touch phone let in as `tailscale serve` lets the Mac's owner in */
-async function openPhone(app: ElectronApplication, url: string): Promise<{ phone: Page; cdp: CDPSession }> {
+async function openPhone(app: ElectronApplication, url: string, width = 390, height = 844): Promise<{ phone: Page; cdp: CDPSession }> {
     const opened = app.waitForEvent('window')
     await app.evaluate(({ BrowserWindow, session }, o) => {
         const jar = session.fromPartition(o.partition)
         jar.webRequest.onBeforeSendHeaders((details, callback) => {
             callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
         })
-        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
+        const win = new BrowserWindow({ width: o.width, height: o.height, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
         void win.loadURL(o.url)
-    }, { url, partition: 't245-phone', owner: OWNER })
+    }, { url, partition: `t245-phone-${width}`, owner: OWNER, width, height })
     const phone = await opened
     await phone.waitForLoadState('domcontentloaded')
     const cdp = await phone.context().newCDPSession(phone)
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 3, mobile: width < 768, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
     await phone.reload()
     await phone.waitForLoadState('domcontentloaded')
@@ -232,4 +238,73 @@ test('T245 app: with no session on the Mac the Board says so instead of four emp
     await phone.goBack()
     await expect(phone.getByTestId('phone-board-panel')).toHaveCount(0)
     await expect(phone.getByTestId('phone-board-entry')).toBeVisible()
+})
+
+/** a stand-in for the Artifact Dock extension's socket: an empty list, so /me says the Dock is there */
+async function startDock(file: string): Promise<net.Server> {
+    fs.rmSync(file, { force: true })
+    const reply = `${JSON.stringify({ id: 'x', ok: true, protocol: 1, extVersion: '0.7.0', missingSupported: true, open: [], closed: [] })}\n`
+    const server = net.createServer((socket) => {
+        socket.on('error', () => undefined)
+        socket.on('data', () => socket.write(reply))
+    })
+    await new Promise<void>((resolve) => server.listen(file, resolve))
+    return server
+}
+
+const PANELS = { board: 'phone-board-panel', dock: 'phone-dock-panel', usage: 'phone-usage-panel' } as const
+const ENTRIES = { board: 'phone-board-entry', dock: 'phone-dock-entry', usage: 'phone-usage-entry' } as const
+const CLOSES = { board: 'phone-board-close', dock: 'phone-dock-close', usage: 'phone-usage-close' } as const
+type Panel = keyof typeof PANELS
+
+test('T245 app wide: Board, Dock and Usage over one another in any order — only the last is drawn, on top; ✕ goes back clean', async () => {
+    test.setTimeout(180_000)
+    const file = path.join('/tmp', `t245-${process.pid}.sock`)
+    const dock = await startDock(file)
+    try {
+        const { result: ctx, port } = await launch(file)
+        const { phone, cdp } = await openPhone(ctx.app, `http://127.0.0.1:${port}/?session=${HOME}&view=terminal`, 1024, 768)
+        await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', HOME, { timeout: 15_000 })
+        await expect(phone.getByTestId('phone-dock-entry')).toBeVisible({ timeout: 15_000 })
+        const depth = await phone.evaluate(() => window.history.length)
+        const onTop = (testId: string): Promise<boolean> =>
+            phone.evaluate((id) => {
+                const el = document.querySelector(`[data-testid="${id}"]`)
+                if (!el) return false
+                const r = el.getBoundingClientRect()
+                return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(`[data-testid="${id}"]`) !== null
+            }, testId)
+
+        const orders: Panel[][] = [
+            ['dock', 'usage', 'board'],
+            ['board', 'usage', 'dock'],
+            ['usage', 'dock', 'board'],
+            ['dock', 'board', 'usage'],
+            ['board', 'dock', 'usage'],
+            ['usage', 'board', 'dock']
+        ]
+        for (const order of orders) {
+            for (const step of order) {
+                await tap(cdp, phone, `[data-testid="${ENTRIES[step]}"]`)
+                // only the panel opened last is drawn, and it is the one on top
+                await expect(phone.getByTestId(PANELS[step]), order.join(' → ')).toBeVisible()
+                for (const other of Object.keys(PANELS) as Panel[]) {
+                    if (other !== step) await expect(phone.getByTestId(PANELS[other]), `${order.join(' → ')}: ${other} at ${step}`).toHaveCount(0)
+                }
+                expect(await onTop(PANELS[step]), `${order.join(' → ')}: ${step} on top`).toBe(true)
+                // the address says the Dock only while the Dock is the panel open
+                expect(new URL(phone.url()).searchParams.get('panel'), `${order.join(' → ')}: address at ${step}`).toBe(step === 'dock' ? 'dock' : null)
+                // one entry of ours, however many panels took turns
+                expect(await phone.evaluate(() => window.history.length), `${order.join(' → ')}: entries at ${step}`).toBe(depth + 1)
+            }
+            await tap(cdp, phone, `[data-testid="${CLOSES[order[order.length - 1]]}"]`)
+            for (const panel of Object.values(PANELS)) await expect(phone.getByTestId(panel), `${order.join(' → ')} ✕`).toHaveCount(0)
+            await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', HOME)
+            await expect.poll(() => phone.evaluate(() => window.history.state)).toBeNull()
+            expect(new URL(phone.url()).searchParams.get('panel')).toBeNull()
+        }
+    } finally {
+        await new Promise<void>((resolve) => dock.close(() => resolve()))
+        fs.rmSync(file, { force: true })
+    }
 })

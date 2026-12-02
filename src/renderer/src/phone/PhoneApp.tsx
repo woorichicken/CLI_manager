@@ -332,9 +332,11 @@ export function PhoneApp() {
         setDrawer(false)
         // on a wide screen the list stays tappable under the view: a second entry would make ✕ take two presses
         if (window.history.state === USAGE_ENTRY) return
-        // over the Board, usage takes its entry's place, as the Dock does
-        if (window.history.state === BOARD_ENTRY) window.history.replaceState(USAGE_ENTRY, '', window.location.href)
-        else window.history.pushState(USAGE_ENTRY, '', window.location.href)
+        // over the Board or the Dock, usage takes that entry's place, as the Dock does. The address drops `panel=dock`
+        // whichever way: left in, the route keeps the Dock drawn over usage (Codex review, r3-pr3)
+        if (window.history.state === BOARD_ENTRY || window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(USAGE_ENTRY, '', addressWithDockPanel(false))
+        else window.history.pushState(USAGE_ENTRY, '', addressWithDockPanel(false))
+        setRoute(readRoute())
         setBoardOpen(false)
         setUsageOpen(true)
     }, [])
@@ -361,9 +363,9 @@ export function PhoneApp() {
             return
         }
         setUsageOpen(false)
-        // over usage or the Dock, the Board takes that entry's place: ✕ then returns to where it was opened
-        if (window.history.state === USAGE_ENTRY) window.history.replaceState(BOARD_ENTRY, '', window.location.href)
-        else if (window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(BOARD_ENTRY, '', addressWithDockPanel(false))
+        // over usage or the Dock, the Board takes that entry's place: ✕ then returns to where it was opened. The address
+        // never keeps `panel=dock` — the route would draw the Dock over the Board (Codex review, r3-pr3)
+        if (window.history.state === USAGE_ENTRY || window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(BOARD_ENTRY, '', addressWithDockPanel(false))
         else window.history.pushState(BOARD_ENTRY, '', addressWithDockPanel(false))
         setRoute(readRoute())
         setBoardOpen(true)
