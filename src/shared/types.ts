@@ -1406,7 +1406,6 @@ export const HEADER_BUTTONS = [
     { id: 'viewToggle', label: 'Terminal / Chat' },
     { id: 'checklists', label: 'Checklists' },
     { id: 'parentSession', label: 'Parent session' },
-    { id: 'related', label: 'Related' },
     { id: 'searchFiles', label: 'Search Files' },
     { id: 'sourceControl', label: 'Source Control' },
     { id: 'reviewDiff', label: 'Review Diff' },
