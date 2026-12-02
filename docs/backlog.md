@@ -60,7 +60,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
   - 로컬 resume 도 「명령이 뜨기 전 0.5초」 창이 있다(원격은 2단계 ①에서 연결 표시가 오기 전 입력을 409 `remote_disconnected` 로 막았다) — 「명령이 떴는지」를 보는 첫 프롬프트 규칙을 일반 입력에도.
   - 파일 링크·Finder/에디터 열기는 원격 경로를 이 맥에서 찾는다 — 원격 세션에서는 끄거나 ssh 로 받기.
   - Shift+Enter 같은 확장 키가 tmux 를 지나는지 확인 안 함(`set -s extended-keys on` 후보). `-f /dev/null` 이라 tmux 안 TERM 이 기본값 — 실제 Claude 의 색·키는 아직 본 적 없다(맥미니 Claude 로그인 만료로 1단계는 맨 셸까지만 실호스트 확인).
-  - 런처가 끝난 원격 세션(원격에서 exit·폴더 없음)은 다시 붙는 길이 없다 — 지우고 새로 만들어야 한다. 세션 메뉴 「Reconnect」 후보.
+  - 런처가 끝난 원격 세션(원격에서 exit·폴더 없음)은 다시 붙는 길이 없다 — 지우고 새로 만들어야 한다. 세션 메뉴 「Reconnect」 후보. (2단계 ④: 호스트의 tmux 가 살아 있으면 New session 「Session」에서 붙을 수 있다 — Control API `open` 에는 아직 붙기 인자가 없다.)
   - 인증 실패·호스트 키 오류도 ssh 종료코드가 255 라 3초마다 끝없이 다시 시도한다 — 2단계 ①부터 한 번도 안 붙었으면 빨간 「cannot connect」로 보인다. 연속 N번이면 멈추고 터미널에 이유를 보이기는 아직.
 - Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
 - Owner: 없음

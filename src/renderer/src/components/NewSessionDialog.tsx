@@ -18,7 +18,7 @@ interface NewSessionDialogProps {
     workspaces: Workspace[]
     templates: TerminalTemplate[]
     /** Resolves true once the session is made (the caller closes the dialog), false when it could not be. */
-    onCreate: (workspaceId: string, template: TerminalTemplate, name: string, remote?: { host: string; cwd?: string }) => Promise<boolean>
+    onCreate: (workspaceId: string, template: TerminalTemplate, name: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<boolean>
     onCancel: () => void
     /** One line under the fields saying where the new session will show up. */
     note: string
@@ -51,6 +51,9 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
     const [hosts, setHosts] = useState<string[]>([])
     const [host, setHost] = useState(THIS_MAC)
     const [remoteCwd, setRemoteCwd] = useState('')
+    // ④ attach: the host's running tmux sessions, and the one picked ('' = start a new one)
+    const [hostSessions, setHostSessions] = useState<{ host: string; sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number }>; error?: string } | null>(null)
+    const [attachTo, setAttachTo] = useState('')
     const [templateId, setTemplateId] = useState(PLAIN_TERMINAL.id)
     const [name, setName] = useState('')
     const [creating, setCreating] = useState(false)
@@ -65,6 +68,18 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
         void window.api.listSshHosts().then(list => { if (!cancelled) setHosts(list) }).catch(() => {})
         return () => { cancelled = true }
     }, [allowRemote])
+
+    useEffect(() => {
+        setAttachTo('')
+        setHostSessions(null)
+        if (host === THIS_MAC || !isValidRemoteHost(host)) return
+        let cancelled = false
+        void window.api.listRemoteTmuxSessions(host)
+            .then(found => { if (!cancelled) setHostSessions({ host, ...found }) })
+            .catch(() => { if (!cancelled) setHostSessions({ host, sessions: [], error: `Could not reach ${host}` }) })
+        return () => { cancelled = true }
+    }, [host])
+    const attachRef = attachTo ? hostSessions?.sessions.find(entry => `${entry.socket}:${entry.name}` === attachTo) : undefined
 
     const remoteValid = host === THIS_MAC || (isValidRemoteHost(host) && (remoteCwd === '' || isValidRemoteCwd(remoteCwd)))
 
@@ -83,8 +98,13 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
         setFailed(false)
         let created = false
         try {
-            const remote = host === THIS_MAC ? undefined : { host, ...(remoteCwd.trim() ? { cwd: remoteCwd.trim() } : {}) }
-            created = await onCreate(workspaceId, template, name.trim(), remote)
+            const remote = host === THIS_MAC
+                ? undefined
+                : attachRef
+                    ? { host, tmux: { socket: attachRef.socket, name: attachRef.name } }
+                    : { host, ...(remoteCwd.trim() ? { cwd: remoteCwd.trim() } : {}) }
+            // attaching runs nothing of ours: no template, and the tmux session's name unless one is typed
+            created = await onCreate(workspaceId, attachRef ? PLAIN_TERMINAL : template, name.trim() || (attachRef ? attachRef.name : ''), remote)
         } catch {
             created = false
         } finally {
@@ -133,6 +153,29 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                 )}
                 {host !== THIS_MAC && (
                     <>
+                        <label className="text-[11px] text-gray-500" htmlFor="new-session-attach">Session</label>
+                        <select
+                            id="new-session-attach"
+                            value={attachTo}
+                            onChange={e => setAttachTo(e.target.value)}
+                            className={selectClass}
+                            data-new-session-attach
+                            data-state={hostSessions === null ? 'loading' : hostSessions.error ? 'error' : 'ready'}
+                            title={hostSessions?.error ?? undefined}
+                        >
+                            <option value="" className="bg-gray-900">
+                                {hostSessions === null ? 'New session (looking for running ones…)' : 'New session'}
+                            </option>
+                            {(hostSessions?.sessions ?? []).map(entry => (
+                                <option key={`${entry.socket}:${entry.name}`} value={`${entry.socket}:${entry.name}`} className="bg-gray-900">
+                                    {`Attach: ${entry.name}${entry.socket === 'default' ? ' (your tmux)' : ' (left by CLI Manager)'}${entry.attached > 0 ? ' · in use there' : ''}`}
+                                </option>
+                            ))}
+                        </select>
+                    </>
+                )}
+                {host !== THIS_MAC && !attachRef && (
+                    <>
                         <label className="text-[11px] text-gray-500" htmlFor="new-session-remote-cwd">Folder on host</label>
                         <input
                             id="new-session-remote-cwd"
@@ -145,8 +188,8 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                         />
                     </>
                 )}
-                <label className="text-[11px] text-gray-500" htmlFor="related-new-template">Run</label>
-                <select
+                {!attachRef && <label className="text-[11px] text-gray-500" htmlFor="related-new-template">Run</label>}
+                {!attachRef && <select
                     id="related-new-template"
                     value={templateId}
                     onChange={e => setTemplateId(e.target.value)}
@@ -158,14 +201,14 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                             {choice.command ? `${choice.name} — ${choice.command}` : choice.name}
                         </option>
                     ))}
-                </select>
+                </select>}
                 <label className="text-[11px] text-gray-500" htmlFor="related-new-name">Name</label>
                 <input
                     id="related-new-name"
                     value={name}
                     onChange={e => setName(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter') void create() }}
-                    placeholder={template.name}
+                    placeholder={attachRef ? attachRef.name : template.name}
                     className={`${selectClass} placeholder-gray-600`}
                     data-related-new-name
                     autoFocus
@@ -174,7 +217,9 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
             <div className="flex items-center gap-2">
                 {failed
                     ? <span className="text-[11px] text-red-400" role="alert" data-new-session-error>Could not start the session. Try again.</span>
-                    : <span className="text-[11px] text-gray-500">{host === THIS_MAC ? note : `Runs on ${host} over ssh, inside tmux when the host has it.`}</span>}
+                    : <span className="text-[11px] text-gray-500">{host === THIS_MAC ? note : (attachRef
+                        ? `Shows ${attachRef.name} on ${host}. Ending this session ${attachRef.socket === 'default' ? 'only detaches — your tmux session keeps running' : 'stops it there'}.`
+                        : `Runs on ${host} over ssh, inside tmux when the host has it.`)}</span>}
                 <button
                     onClick={onCancel}
                     className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors"

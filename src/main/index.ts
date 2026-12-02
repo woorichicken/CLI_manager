@@ -84,7 +84,8 @@ import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
-import type { RemoteConversation } from '../shared/remoteSession'
+import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
+import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
 
 /**
@@ -537,6 +538,14 @@ const remoteTranscripts = new RemoteTranscripts({
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
 })
 remoteTranscripts.start()
+
+/** The tmux sessions on `host` that stored sessions show (their own, or the one they attached to). */
+function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
+    return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+        .flatMap((w) => w.sessions ?? [])
+        .filter((s) => s.remote?.host === host)
+        .map((s) => remoteTmuxSessionFor(s.remote!, s.id))
+}
 
 /** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
 function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
@@ -2020,6 +2029,8 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('list-ssh-hosts', (): string[] => remoteSessions.hosts())
     ipcMain.handle('get-remote-session-states', () => remoteSessions.states())
+    ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
+        typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
 
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()
@@ -2225,6 +2236,10 @@ app.whenReady().then(async () => {
         if (remoteRequest !== undefined && remoteRequest !== null) {
             const target = normalizeRemoteTarget({ ...(remoteRequest as object), command: initialCommand })
             if (!target) return { success: false, error: 'Not a valid ssh host or remote folder', errorType: 'UNKNOWN_ERROR' }
+            // attaching (④): never to a tmux session another stored session shows — two windows fight over its size
+            if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
+                return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
+            }
             remote = target
         }
 

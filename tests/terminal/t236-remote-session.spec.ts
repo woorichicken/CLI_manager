@@ -1,5 +1,5 @@
 import { test, expect, Page, _electron as electron, type ElectronApplication } from '@playwright/test'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -316,6 +316,72 @@ test.describe('T236 remote sessions', () => {
         await expect.poll(() => fs.existsSync(copyFile), { timeout: 10_000 }).toBe(false)
     })
 
+    test('attach (④): the host\'s running tmux sessions are offered, one already shown is not, ending leaves the person\'s own running', async () => {
+        test.setTimeout(90_000)
+        const box: Sandbox = sandbox()
+        temps.push(box.root)
+        const hostEnv = { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home }
+        const startHost = (args: string[]): number => {
+            const child = spawn(path.join(box.bin, 'tmux'), args, { env: hostEnv, stdio: 'ignore', detached: true })
+            child.unref()
+            cleanups.push(() => { try { process.kill(-child.pid!, 'SIGKILL') } catch { /* gone */ } })
+            return child.pid!
+        }
+        startHost(['new-session', '-d', '-s', 'work', 'sleep 120'])
+        startHost(['-L', 'climanager', 'new-session', '-d', '-s', 'clim-0ld0ld00', 'sleep 120'])
+        await expect.poll(() => fs.existsSync(path.join(box.home, '.fake-tmux', 'default', 'work')) && fs.existsSync(path.join(box.home, '.fake-tmux', 'climanager', 'clim-0ld0ld00'))).toBe(true)
+        const macHome = temp('climanager-t236-home-')
+        fs.mkdirSync(path.join(macHome, '.ssh'))
+        fs.writeFileSync(path.join(macHome, '.ssh', 'config'), 'Host fakehost\n  HostName 127.0.0.1\n')
+        const apiHome = temp('climanager-t236-api-')
+        const folder = temp('climanager-t236-ws-')
+        ctx = await launchAppWithWorkspaces(
+            [{ id: 'ws-t236a', name: 'T236 attach', path: folder, sessions: [] }],
+            {
+                settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+                env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+                noTerminals: true
+            }
+        )
+        const { page, userDataDir } = ctx
+        await chooseSidebarView(page, 'list')
+        const api = await controlApi(apiHome)
+
+        const openDialog = async (): Promise<void> => {
+            await page.getByTestId('all-sessions-new-session').click()
+            await page.locator('[data-new-session-host]').selectOption('fakehost')
+            await expect(page.locator('[data-new-session-attach]')).toHaveAttribute('data-state', 'ready', { timeout: 15_000 })
+        }
+        await openDialog()
+        const options = await page.locator('[data-new-session-attach] option').allTextContents()
+        expect(options).toEqual(['New session', 'Attach: clim-0ld0ld00 (left by CLI Manager)', 'Attach: work (your tmux)'])
+        await page.locator('[data-new-session-attach]').selectOption('default:work')
+        // nothing of ours runs there: no folder, no template
+        await expect(page.locator('[data-new-session-remote-cwd]')).toHaveCount(0)
+        await expect(page.locator('[data-related-new-template]')).toHaveCount(0)
+        await shot(page, 'attach-dialog')
+        await page.locator('[data-related-new-create]').click()
+        await expect(page.locator('[data-new-session-dialog]')).toHaveCount(0)
+
+        const id = await page.locator('[data-session-item]', { hasText: 'work' }).first().getAttribute('data-session-item')
+        expect(storedSession(userDataDir, id!)).toMatchObject({ name: 'work', remote: { host: 'fakehost', tmux: { socket: 'default', name: 'work' } } })
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 15_000 })
+            .toContain('ATTACHED work on default')
+        expect(fs.readFileSync(box.log, 'utf8')).not.toContain('tmux-arg set-option')
+
+        // shown now: no longer offered (two windows would fight over its size)
+        await openDialog()
+        expect(await page.locator('[data-new-session-attach] option').allTextContents()).toEqual(['New session', 'Attach: clim-0ld0ld00 (left by CLI Manager)'])
+        await page.keyboard.press('Escape')
+
+        // Ended here: the person's own tmux session keeps running there.
+        expect((await api('DELETE', `/v1/sessions/${id}`)).status).toBe(200)
+        await new Promise((r) => setTimeout(r, 1_500))
+        expect(fs.readFileSync(box.log, 'utf8')).not.toContain('killed work')
+        const workPid = Number(fs.readFileSync(path.join(box.home, '.fake-tmux', 'default', 'work'), 'utf8'))
+        expect(() => process.kill(workPid, 0)).not.toThrow()
+    })
+
     test('real host (REAL_REMOTE_HOST): a shell there, its tmux session survives a restart and goes when the session ends', async () => {
         test.skip(!REAL_HOST, 'set REAL_REMOTE_HOST=<ssh alias> to run against a real machine')
         test.setTimeout(180_000)
@@ -345,6 +411,15 @@ test.describe('T236 remote sessions', () => {
         // A failure below must not leave a shell running on the host.
         cleanups.push(() => { ssh(`tmux -L climanager kill-session -t ${tmuxName} 2>/dev/null`) })
         await expect.poll(() => ssh('tmux -L climanager ls 2>/dev/null'), { timeout: 30_000 }).toContain(tmuxName)
+        // ① the real host reports the connection
+        await expect(ctx.page.locator(`[data-session-item="${id}"] [data-session-host]`)).toHaveAttribute('data-remote-state', 'connected', { timeout: 20_000 })
+        // ④ an orphan on our socket is offered; this session's own is not (it is shown already)
+        ssh('tmux -L climanager new-session -d -s clim-t236orph "sleep 120"')
+        cleanups.push(() => { ssh('tmux -L climanager kill-session -t clim-t236orph 2>/dev/null') })
+        const listed = await ctx.page.evaluate((h) => window.api.listRemoteTmuxSessions(h), host)
+        expect(listed.error).toBeUndefined()
+        expect(listed.sessions.map((entry) => `${entry.socket}:${entry.name}`)).toContain('climanager:clim-t236orph')
+        expect(listed.sessions.map((entry) => entry.name)).not.toContain(tmuxName)
 
         await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: 'echo "CLIM-ON-$(hostname)"' })).status, { timeout: 20_000 }).toBe(200)
         await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=screen`)).json?.lines?.join('\n') ?? '', { timeout: 20_000 })

@@ -2,8 +2,20 @@ import { spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
-import type { RemoteConnectionState, RemoteTarget } from '../shared/remoteSession'
-import { RemoteStateScanner, isValidRemoteHost, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+import type { RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
+import { remoteSyncCommand } from './RemoteTranscripts'
+import { REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+
+/** One tmux session running on a host, offered to attach to (New session › Where › a host, ④). */
+export interface RemoteTmuxSession extends RemoteTmuxRef {
+    /** clients attached to it right now (someone at the host, another Mac) */
+    attached: number
+    /** when it was made, epoch seconds */
+    created: number
+}
+
+/** How long the list of a host's tmux sessions may take (the New session dialog waits for it). */
+const LIST_TIMEOUT_MS = 12_000
 
 /** How long the kill on a session's end may take before ssh gives up (it runs in the background). */
 const KILL_CONNECT_TIMEOUT_SECONDS = 5
@@ -137,6 +149,49 @@ export class RemoteSessions {
         } catch (error) {
             console.warn('[remote] could not stop the session on', target.host, error)
         }
+    }
+
+    /**
+     * The tmux sessions running on a host — ours (left by another Mac, or by a reset) and the person's own
+     * — minus those a stored session already shows (`held`): two windows on one tmux session fight over
+     * its size. Names that are not plain words are left out: they go into a script later.
+     */
+    listTmuxSessions(host: string, held: RemoteTmuxRef[]): Promise<{ sessions: RemoteTmuxSession[]; error?: string }> {
+        if (!isValidRemoteHost(host)) return Promise.resolve({ sessions: [], error: 'Not a valid ssh host' })
+        const sentinel = `__CLIM_TMUX_${Math.random().toString(36).slice(2)}__`
+        const format = "'#{session_name}\t#{session_attached}\t#{session_created}'"
+        const script = [
+            `printf '%s\n' '${sentinel}'`,
+            `tmux -L ${REMOTE_TMUX_SOCKET} ls -F ${format} 2>/dev/null | sed 's/^/climanager\t/'`,
+            `tmux ls -F ${format} 2>/dev/null | sed 's/^/default\t/'`,
+            'exit 0'
+        ].join('\n')
+        return new Promise((resolve) => {
+            let out = ''
+            const child = spawn(this.ssh, ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', host, remoteSyncCommand(script)], { stdio: ['ignore', 'pipe', 'ignore'] })
+            const timer = setTimeout(() => child.kill('SIGKILL'), LIST_TIMEOUT_MS)
+            child.stdout.on('data', (chunk: Buffer) => { if (out.length < 256 * 1024) out += chunk.toString('utf8') })
+            child.on('error', () => {
+                clearTimeout(timer)
+                resolve({ sessions: [], error: `Could not run ssh to ${host}` })
+            })
+            child.on('close', (code) => {
+                clearTimeout(timer)
+                const at = out.indexOf(`${sentinel}\n`)
+                if (code !== 0 || at < 0) {
+                    resolve({ sessions: [], error: `Could not reach ${host} (ssh ended with ${code ?? 'a signal'})` })
+                    return
+                }
+                const sessions: RemoteTmuxSession[] = []
+                for (const line of out.slice(at + sentinel.length + 1).split('\n')) {
+                    const [socket, name, attached, created] = line.split('\t')
+                    if ((socket !== 'climanager' && socket !== 'default') || !isValidTmuxName(name)) continue
+                    if (held.some((ref) => ref.socket === socket && ref.name === name)) continue
+                    sessions.push({ socket, name, attached: Number(attached) || 0, created: Number(created) || 0 })
+                }
+                resolve({ sessions })
+            })
+        })
     }
 
     /** Host aliases from the person's ssh config, for the New session picker. Empty when there is none. */

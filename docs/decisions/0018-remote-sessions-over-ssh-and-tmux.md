@@ -73,6 +73,12 @@ needs ssh access and, to survive a dropped connection, tmux.
 - **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the
   phone's row and session header show the same tag in the same colours. The phone's Chat is the same ChatView over the
   same ConversationService, so it reads and sends a remote conversation with the same things off (T237).
+- **Attach (2nd stage ④):** New session › Where › a host › Session lists the host's tmux sessions — ours no stored
+  session holds (left by another Mac, or a reset) and the person's own (default socket) — minus any a stored session
+  shows (two windows on one tmux session fight over its size; main refuses it too). The target keeps `tmux: { socket,
+  name }`; the host's script only attaches (`has-session` then `attach-session -t =name`), never sets our options, and
+  the end kills only a session on our socket — the person's own is detached from and keeps running. Names that are
+  not plain words are left out: they go into a script. Not in the Control API yet.
 - **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`) — teal connected, amber with a
   pulsing dot while it waits to reconnect (대기, the session keeps running there), red when ssh never got through. The Control API takes `host` /
   `remoteCwd` on open (MCP `host` / `remote_cwd`) and reports `remote` on every session.
