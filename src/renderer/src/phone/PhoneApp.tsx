@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Gauge, Layers, MessageSquareWarning } from 'lucide-react'
+import { ChevronRight, Gauge, Layers, LayoutGrid, MessageSquareWarning } from 'lucide-react'
 import type { PhoneDockItem, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
 import { AlertsMenu } from './AlertsMenu'
 import { DropletPill } from './DropletPill'
 import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } from './droplets'
 import { PairScreen } from './PairScreen'
+import { PhoneBoardPanel } from './PhoneBoardPanel'
 import { PhoneDockPanel } from './PhoneDockPanel'
 import { PhoneDocPanel } from './PhoneDocPanel'
 import { PhoneFilePanel, type PhoneDockDocTarget, type PhoneFileTarget } from './PhoneFilePanel'
@@ -45,6 +46,11 @@ const DOCK_PANEL_ENTRY = 'phone-dock-panel'
 const DOCK_DOC_ENTRY = 'phone-dock-doc'
 /** The entry opening the usage view pushed (same address): Back closes the view, as it closes the Dock and a file. */
 const USAGE_ENTRY = 'phone-usage'
+/**
+ * The entry opening the Board pushed (same address). Unlike Usage, the Board is open whenever this entry is the
+ * current one: a row tapped pushes the session after it, and Back lands here again with the Board open.
+ */
+const BOARD_ENTRY = 'phone-board'
 
 function readRoute(): { sessionId: string | null; view: SessionLens | null; dockPanel: boolean } {
     const params = new URLSearchParams(window.location.search)
@@ -111,6 +117,8 @@ export function PhoneApp() {
     const [drawer, setDrawer] = useState(false)
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */
     const [usageOpen, setUsageOpen] = useState(false)
+    /** the Board (agent visualisation r3): open exactly while BOARD_ENTRY is the current history entry */
+    const [boardOpen, setBoardOpen] = useState(() => window.history.state === BOARD_ENTRY)
     /** what a Dock row opened, over the panel: its document, or a file that document's link led to */
     const [dockFile, setDockFile] = useState<PhoneDockDocTarget | PhoneFileTarget | null>(null)
     const [offline, setOffline] = useState(false)
@@ -250,6 +258,7 @@ export function PhoneApp() {
         if (replace) window.history.replaceState(null, '', url)
         else window.history.pushState(null, '', url)
         setRoute({ sessionId, view, dockPanel: false })
+        setBoardOpen(false)
     }, [])
 
     const openDockPanel = useCallback(() => {
@@ -257,8 +266,9 @@ export function PhoneApp() {
         // on a wide screen the list stays tappable under an open panel: a second entry would make ✕ take two presses
         if (readRoute().dockPanel) return
         setUsageOpen(false)
-        // over the usage view, the Dock takes its entry's place: ✕ then returns to where usage was opened
-        if (window.history.state === USAGE_ENTRY) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
+        setBoardOpen(false)
+        // over the usage view or the Board, the Dock takes its entry's place: ✕ then returns to where that was opened
+        if (window.history.state === USAGE_ENTRY || window.history.state === BOARD_ENTRY) window.history.replaceState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         else window.history.pushState(DOCK_PANEL_ENTRY, '', addressWithDockPanel(true))
         setRoute(readRoute())
     }, [])
@@ -297,7 +307,10 @@ export function PhoneApp() {
     }, [route.dockPanel])
 
     useEffect(() => {
-        const pop = (): void => setRoute(readRoute())
+        const pop = (): void => {
+            setRoute(readRoute())
+            setBoardOpen(window.history.state === BOARD_ENTRY)
+        }
         window.addEventListener('popstate', pop)
         // an alert tapped while this page is open (sw.js posts where to go)
         const fromWorker = (event: MessageEvent): void => {
@@ -305,6 +318,7 @@ export function PhoneApp() {
             if (message?.type === 'open' && message.url?.startsWith('/')) {
                 window.history.pushState(null, '', message.url)
                 setRoute(readRoute())
+                setBoardOpen(false)
             }
         }
         navigator.serviceWorker?.addEventListener('message', fromWorker)
@@ -318,7 +332,12 @@ export function PhoneApp() {
         setDrawer(false)
         // on a wide screen the list stays tappable under the view: a second entry would make ✕ take two presses
         if (window.history.state === USAGE_ENTRY) return
-        window.history.pushState(USAGE_ENTRY, '', window.location.href)
+        // over the Board or the Dock, usage takes that entry's place, as the Dock does. The address drops `panel=dock`
+        // whichever way: left in, the route keeps the Dock drawn over usage (Codex review, r3-pr3)
+        if (window.history.state === BOARD_ENTRY || window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(USAGE_ENTRY, '', addressWithDockPanel(false))
+        else window.history.pushState(USAGE_ENTRY, '', addressWithDockPanel(false))
+        setRoute(readRoute())
+        setBoardOpen(false)
         setUsageOpen(true)
     }, [])
     const closeUsage = useCallback(() => {
@@ -335,6 +354,27 @@ export function PhoneApp() {
         window.addEventListener('popstate', pop)
         return () => window.removeEventListener('popstate', pop)
     }, [usageOpen])
+
+    const openBoard = useCallback(() => {
+        setDrawer(false)
+        // on a wide screen the list stays tappable under the Board: a second entry would make ✕ take two presses
+        if (window.history.state === BOARD_ENTRY) {
+            setBoardOpen(true)
+            return
+        }
+        setUsageOpen(false)
+        // over usage or the Dock, the Board takes that entry's place: ✕ then returns to where it was opened. The address
+        // never keeps `panel=dock` — the route would draw the Dock over the Board (Codex review, r3-pr3)
+        if (window.history.state === USAGE_ENTRY || window.history.state === DOCK_PANEL_ENTRY) window.history.replaceState(BOARD_ENTRY, '', addressWithDockPanel(false))
+        else window.history.pushState(BOARD_ENTRY, '', addressWithDockPanel(false))
+        setRoute(readRoute())
+        setBoardOpen(true)
+    }, [])
+    const closeBoard = useCallback(() => {
+        setBoardOpen(false)
+        // ✕ takes back the entry opening it pushed, so the next Back leaves the page where it was
+        if (window.history.state === BOARD_ENTRY) window.history.back()
+    }, [])
 
     const closeDroplet = useCallback(() => setDroplet(null), [])
 
@@ -419,7 +459,7 @@ export function PhoneApp() {
             data-drawer={drawer ? 'open' : 'closed'}
             onTouchStart={(event) => {
                 const touch = event.touches[0]
-                edge.current = !wide && session && !dockPanelOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
+                edge.current = !wide && session && !dockPanelOpen && !boardOpen && touch.clientX < EDGE_PX ? { x: touch.clientX, y: touch.clientY } : null
             }}
             onTouchMove={(event) => {
                 const start = edge.current
@@ -472,6 +512,11 @@ export function PhoneApp() {
                             <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
                         </button>
                     )}
+                    <button type="button" className="phone-dock-entry" data-testid="phone-board-entry" onClick={openBoard}>
+                        <LayoutGrid size={15} className="phone-dock-entry-icon" aria-hidden="true" />
+                        <span className="phone-dock-entry-label">Board</span>
+                        <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
+                    </button>
                     <button
                         type="button"
                         className="phone-dock-entry"
@@ -514,6 +559,8 @@ export function PhoneApp() {
             {wide && !session && <main className="phone-main phone-empty">Pick a session.</main>}
             {/* a view-only device gets the list alone (decision 0010): a row only shows its whole folder name */}
             {usageOpen && <PhoneUsagePanel onClose={closeUsage} />}
+            {/* a row pushes its session after the Board's entry (navigate closes the Board): Back opens it again */}
+            {boardOpen && <PhoneBoardPanel data={data} onClose={closeBoard} onOpen={open} />}
             {dockPanelOpen && <PhoneDockPanel onClose={closeDockPanel} onOpenSession={openDockSession} {...(me.role === 'drive' ? { onOpenDoc: openDockDoc } : {})} />}
             {dockPanelOpen && dockFile && me.role === 'drive' && ('dock' in dockFile || opensAsDocument(dockFile) ? (
                 <PhoneDocPanel

@@ -126,12 +126,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: `utils/sessionMap.ts` 는 순수 함수라 폰 렌더러가 그대로 부를 수 있다 — 입력은 이미 있는 `/api/phone/sessions` 의 `tree` 와 관계(관계는 새 읽기 경로가 필요하다: 시트 경로는 한 세션 주위만 준다).
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — Board 탭이 폰에 없다
-- Discovered: 2026-12-02 에이전트 시각화 ③ PR(Board 탭). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
-- Evidence: Board 는 렌더러 탭(`components/Board/BoardPage.tsx`)이라 폰 페이지(`phone.html`)에는 없다. 폰 목록은 상태 점만 있다(Mac 의 「끝났는데 안 봄」 `done` 은 r3 PR1 부터 초록 점으로 받는다 — `/api/phone/sessions` 의 `state`).
-- Why deferred: ③ 범위가 Mac 탭까지(사람 결정 — 폰 Board 는 백로그로). 폰은 한 화면이라 칸 여럿 대신 상태별 묶음 한 줄 목록이 맞는지부터 정해야 한다.
-- Trigger: ④ Map 탭이 들어간 뒤, 또는 폰에서 기다리는 세션을 못 찾는다는 말이 나올 때.
-- Fix direction: 폰 서버 `GET /api/phone/sessions` 응답에 이미 있는 상태로 「Needs you · Working · Idle」 묶음 목록을 폰 ☰ 에 — `utils/board.ts` 의 `statusBoard`·`leadBoard` 는 순수 함수라 폰 렌더러가 그대로 쓸 수 있다. `done` 은 이미 목록 `state` 에 있다(「Done, not seen」 칸에 그대로).
+### 폰 ↔ Mac 격차 — 폰 Board 줄에 마지막 줄·시각이 없다
+- Discovered: 2026-12-02 에이전트 시각화 r3 PR3(폰 Board — ☰ → Board, T244·T245). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
+- Evidence: 폰 Board(`src/renderer/src/phone/PhoneBoardPanel.tsx`)는 `/api/phone/sessions` 가 이미 주는 값(상태·이름·작업 영역·질문·오류)만 그린다. 목업 카드의 마지막 줄·시각·짧은 id 는 Mac Board 가 `peekSessions` 로 읽는 값이라 폰 응답에 없다. 팀장 칸(Group Lead)은 일부러 안 했다 — 폰은 한 화면이라 칸 여럿을 가로로 못 두고, 팀장별 묶음은 폰 목록의 Tree 가 이미 한다.
+- Why deferred: 이번 범위가 폰 렌더러만(서버 `src/main/phone/**` 변경 없음). 마지막 줄은 세션마다 화면을 읽는 비용이라 목록 폴링(3초)에 그대로 얹을지부터 재야 한다.
+- Trigger: 폰 Board 에서 「무엇을 하는지」가 안 보인다는 말이 나올 때.
+- Fix direction: Board 가 열려 있을 때만 부르는 따로 된 경로(`GET /api/phone/board` 등)로 Mac Board 의 peek 값(마지막 줄·`lastOutputAt`)을 가려서(`maskLine`) 준다 — 목록 응답은 그대로.
 - Owner: 없음
 
 ### Loop 등 따로 창 → 메인 탭 줄의 탭으로
