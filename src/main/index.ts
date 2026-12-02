@@ -2317,8 +2317,10 @@ app.whenReady().then(async () => {
             }
         }
 
-        store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
+        // Forget the sessions while they are still stored: a remote session's end (decision 0017) reads its
+        // target from the store, and after the filter below it is gone — its tmux session would keep running.
         for (const session of workspace.sessions ?? []) controlApiService.forgetSession(session.id)
+        store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
         checklists.forgetWorkspace(id)
         return true
     })

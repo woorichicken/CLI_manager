@@ -201,7 +201,9 @@ test.describe('T225 remote sessions — main side', () => {
             expect(existsSync(file)).toBe(false)
             await expect.poll(() => readFileSync(box.log, 'utf8'), { timeout: 5_000 }).toContain(`killed ${remoteTmuxSessionName(SESSION_ID)}`)
 
-            // A bad host stored by hand never reaches ssh.
+            // A bad host stored by hand never reaches ssh: no launcher is written, no kill is sent.
+            expect(() => remote.launchCommand(SESSION_ID, { host: '-oProxyCommand=touch x' })).toThrow()
+            expect(existsSync(file)).toBe(false)
             writeFileSync(box.log, '')
             remote.end(SESSION_ID, { host: '-oProxyCommand=touch x' })
             await new Promise((r) => setTimeout(r, 300))

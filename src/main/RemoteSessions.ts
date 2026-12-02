@@ -38,6 +38,8 @@ export class RemoteSessions {
      * fresh shell. `exec` replaces that shell, so when the launcher ends the terminal ends with it.
      */
     launchCommand(sessionId: string, target: RemoteTarget): string {
+        // The target was checked when it was stored, but config.json can be edited by hand.
+        if (!isValidRemoteHost(target.host)) throw new Error('Not a valid ssh host')
         mkdirSync(this.dir, { recursive: true, mode: 0o700 })
         chmodSync(this.dir, 0o700)
         const path = this.scriptPath(sessionId)

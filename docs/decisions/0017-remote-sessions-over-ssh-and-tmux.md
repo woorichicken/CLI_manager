@@ -48,6 +48,9 @@ needs ssh access and, to survive a dropped connection, tmux.
 - **Ending:** every way a session is ended passes `onSessionForgotten` while the session is still stored (sidebar, tab,
   ⌘W, the Control API, the phone's End, a workspace removed, Autocron's sweep). There, ssh runs `tmux kill-session` for it in
   the background. A dropped connection or the app quitting stops nothing on the host — that is what tmux is for.
+- **First prompt:** the Control API's `prompt` on a remote open waits for the agent's input box (or a question) on the
+  screen, not for the local «child running, 2 s quiet» rule: the child is ssh from the first moment and the host can be
+  silent for seconds, and an early Enter answers whatever the agent shows first (T226: `sleep 4; agent --claude-trust`).
 - **Host names:** an ssh destination from the person's config — letters, digits, `. _ - @`, not starting with `-` (a leading
   `-` would be an ssh option such as `-oProxyCommand`). Ports, users and keys belong in `~/.ssh/config`.
 - **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`). The Control API takes `host` /

@@ -29,6 +29,14 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim open --host` for remote sessions** (decision 0017, branch `feat/remote-sessions-1202`)
+  - **Waits for**: the release with `host` / `remoteCwd` on `POST /v1/sessions` — check: a session in `GET /v1/sessions`
+    has a `remote` field (null for local ones).
+  - **Do**: `climanager-session` — `scripts/clim.mjs` `open` passes `--host <ssh alias>` and `--remote-cwd <folder>` as
+    `host` / `remoteCwd`, shows `remote.host` in `sessions`, and `--help` / `SKILL.md` / `references/app.md` say which
+    app version (`앱 1.42+` or whatever ships it), that the host's tmux keeps it alive, and that Chat is not there yet.
+  - **Not before**: an older app ignores `host` and opens the session **on this Mac** — the command would run locally.
+
 - **`clim turns` · `loops` · `usage` need the release to be 1.40.0 or later** (PR #224 282b2bc, cli-gap-1129)
   - **Waits for**: the release with `GET /v1/sessions/:id/turns`, `GET /v1/loops`, `GET /v1/usage` — check: `clim loops`
     prints projects instead of 「CLI Manager 1.40.0+ 에서 됩니다」.

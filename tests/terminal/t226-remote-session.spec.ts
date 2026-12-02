@@ -56,6 +56,7 @@ test.describe('T226 remote sessions', () => {
     let ctx: LaunchResult | undefined
     let relaunched: ElectronApplication | null = null
     const temps: string[] = []
+    const cleanups: Array<() => void> = []
     const temp = (prefix: string): string => {
         const made = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
         temps.push(made)
@@ -66,6 +67,7 @@ test.describe('T226 remote sessions', () => {
         ctx = undefined
         if (relaunched) await relaunched.close().catch(() => undefined)
         relaunched = null
+        for (const cleanup of cleanups.splice(0)) cleanup()
         for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true })
     })
 
@@ -168,6 +170,29 @@ test.describe('T226 remote sessions', () => {
         await expect.poll(() => fs.readFileSync(box.log, 'utf8'), { timeout: 10_000 }).toContain(`killed ${remoteTmuxSessionName(remoteId!)}`)
         // The local session was never sent to the host.
         expect(fs.readFileSync(box.log, 'utf8')).not.toContain('killed clim-s-local')
+
+        // A first prompt waits for the agent on the host, even when the host is slow to start it
+        // (ssh, the login profile, tmux, the agent: silence the local "2 s quiet" rule would take
+        // for ready). Typed early, the Enter would answer the trust question — "No, exit".
+        const slow = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `sleep 4; ${agent}`, prompt: 'remote hello', name: 'T226 slow agent' })
+        expect(slow.json.promptSent, JSON.stringify(slow.json)).toBe(true)
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${slow.json.session.id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 10_000 })
+            .toContain('ANSWER[1]: remote hello')
+        const trusting = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `sleep 4; ${agent} --claude-trust`, prompt: 'never typed', name: 'T226 slow trust' })
+        expect(trusting.json.promptSent, JSON.stringify(trusting.json)).toBe(false)
+        expect(trusting.json.note).toContain('asking a question')
+        const trustScreen = (await api('GET', `/v1/sessions/${trusting.json.session.id}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
+        expect(trustScreen).toContain('No, exit')
+        expect(trustScreen).not.toContain('EXITED')
+        expect(trustScreen).not.toContain('never typed')
+
+        // Removing the workspace ends its sessions too: their tmux sessions on the host go with them.
+        const inWorkspace = [slow.json.session.id as string, trusting.json.session.id as string, working, asking]
+        const removed = await page.evaluate((id) => (window as unknown as { api: { removeWorkspace: (id: string) => Promise<boolean> } }).api.removeWorkspace(id), 'ws-t226')
+        expect(removed).toBe(true)
+        for (const id of inWorkspace) {
+            await expect.poll(() => fs.readFileSync(box.log, 'utf8'), { timeout: 10_000 }).toContain(`killed ${remoteTmuxSessionName(id)}`)
+        }
     })
 
     test('real host (REAL_REMOTE_HOST): a shell there, its tmux session survives a restart and goes when the session ends', async () => {
@@ -196,6 +221,8 @@ test.describe('T226 remote sessions', () => {
         expect(opened.status, 'opened (200: into a registered workspace)').toBe(200)
         const id = opened.json.session.id as string
         const tmuxName = remoteTmuxSessionName(id)
+        // A failure below must not leave a shell running on the host.
+        cleanups.push(() => { ssh(`tmux -L climanager kill-session -t ${tmuxName} 2>/dev/null`) })
         await expect.poll(() => ssh('tmux -L climanager ls 2>/dev/null'), { timeout: 30_000 }).toContain(tmuxName)
 
         await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: 'echo "CLIM-ON-$(hostname)"' })).status, { timeout: 20_000 }).toBe(200)

@@ -820,7 +820,7 @@ export class ControlApiService {
         }
 
         if (input.prompt?.trim()) {
-            const ready = await this.waitForStartup(session.id, command !== undefined)
+            const ready = await this.waitForStartup(session.id, command !== undefined, remote !== undefined)
             if (!ready) {
                 addNote(
                     'The program did not finish starting within a minute, so the prompt was not sent. ' +
@@ -2090,11 +2090,23 @@ export class ControlApiService {
      * With a command, "started" means the shell has a child process; the quiet
      * window is then measured from that moment, never from before it.
      */
-    private async waitForStartup(sessionId: string, expectCommand: boolean): Promise<boolean> {
+    private async waitForStartup(sessionId: string, expectCommand: boolean, remote = false): Promise<boolean> {
         await sleep(STARTUP_MIN_MS)
         const started = Date.now()
         let programSeenAt = 0
         while (Date.now() - started < STARTUP_TIMEOUT_MS) {
+            if (remote) {
+                // A remote session (decision 0017): the local child is ssh from the first moment, and the host
+                // can be silent for seconds (connecting, its login profile, tmux, the agent starting) — the quiet
+                // rule would type into that silence, where an early Enter answers whatever comes up first. Wait
+                // for what the agent draws instead: its input box, or a question (which the caller then reports).
+                await this.deps.mirror.flush(sessionId)
+                if (this.deps.mirror.showsAwaitingInput(sessionId)) return true
+                const composer = this.deps.mirror.inputBox(sessionId) ?? this.deps.mirror.codexInput(sessionId) ?? this.deps.mirror.opencodeInput(sessionId)
+                if (composer && Date.now() - this.deps.mirror.lastOutputAt(sessionId) >= STARTUP_QUIET_MS && !this.deps.mirror.showsBusy(sessionId)) return true
+                await sleep(WAIT_POLL_MS)
+                continue
+            }
             if (expectCommand) {
                 if (!(await this.deps.terminals.hasChildProcess(sessionId))) {
                     programSeenAt = 0
