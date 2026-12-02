@@ -109,7 +109,7 @@ async function setUp(ctx: LaunchResult): Promise<void> {
  * The summary line with three-digit counts written into its own elements (the app's CSS untouched): whether the
  * line overflows and where its last letter ends against the line's inner right edge.
  */
-async function worstCaseFit(page: Page): Promise<{ sidebar: number; scroll: number; client: number; lastRight: number; innerRight: number }> {
+async function worstCaseFit(page: Page): Promise<{ sidebar: number; scroll: number; client: number; lastRight: number; innerRight: number; numbersWhole: boolean }> {
     return summary(page).evaluate((line) => {
         line.querySelectorAll('[data-status-pill] b').forEach((b) => { b.textContent = '120' })
         const working = line.querySelector('[data-status-working]') as HTMLElement
@@ -121,12 +121,18 @@ async function worstCaseFit(page: Page): Promise<{ sidebar: number; scroll: numb
         const box = line.getBoundingClientRect()
         const style = getComputedStyle(line)
         const sidebar = (line.closest('.glass-panel') as HTMLElement | null)?.getBoundingClientRect().width ?? 0
+        // each number whole and inside its own pill (the words may give way, the numbers may not)
+        const numbersWhole = [...line.querySelectorAll('[data-status-pill]')].every((pill) => {
+            const b = pill.querySelector('b') as HTMLElement
+            return b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= pill.getBoundingClientRect().right + 0.5
+        })
         return {
             sidebar: Math.round(sidebar),
             scroll: line.scrollWidth,
             client: line.clientWidth,
             lastRight: Math.round(lastRight * 10) / 10,
-            innerRight: Math.round((box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)) * 10) / 10
+            innerRight: Math.round((box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight)) * 10) / 10,
+            numbersWhole
         }
     })
 }
@@ -209,6 +215,7 @@ test.describe('T226 sidebar status summary', () => {
         for (const [name, fit] of Object.entries(fits)) {
             expect(fit.scroll, `${name}: ${JSON.stringify(fit)}`).toBeLessThanOrEqual(fit.client)
             expect(fit.lastRight, `${name}: ${JSON.stringify(fit)}`).toBeLessThanOrEqual(fit.innerRight + 0.5)
+            expect(fit.numbersWhole, `${name}: ${JSON.stringify(fit)}`).toBe(true)
         }
         expect(fits['256'].sidebar).toBeLessThan(270)
         expect(fits['340'].sidebar).toBeGreaterThan(320)
