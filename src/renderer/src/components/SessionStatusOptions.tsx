@@ -4,7 +4,7 @@ type StatusOptionKey = 'markUnseenDone' | 'statusSummary' | 'summarizeCollapsedB
 
 /** The three switches under Show Session Status, in the words of the agent-visualisation mock (round 5). */
 export const SESSION_STATUS_OPTIONS: ReadonlyArray<{ key: StatusOptionKey; title: string; detail: string }> = [
-    { key: 'markUnseenDone', title: 'Mark finished sessions you have not seen', detail: 'A green dot until you open the session' },
+    { key: 'markUnseenDone', title: 'Mark finished sessions you have not seen', detail: 'A green dot in the sidebar until you open the session — the Board always shows it' },
     { key: 'statusSummary', title: 'Status summary', detail: 'Counts above the list: waiting · error · done — click one to filter' },
     { key: 'summarizeCollapsedBranches', title: 'Summarize collapsed branches', detail: 'A folded lead shows what is inside: +4 · 1 waiting' }
 ]
