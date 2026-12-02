@@ -83,7 +83,9 @@ export function PhoneListViewMenu({ view, treeOffered, onChoose }: { view: ListL
                             data-view-option={option}
                             onClick={() => {
                                 setOpen(false)
-                                onChoose(option)
+                                // the view shown is not always the one saved: with the Mac's Tree off a saved Tree shows as
+                                // List, and tapping List then must not overwrite it (independent review) — only a real switch is kept
+                                if (option !== view) onChoose(option)
                             }}
                         >
                             <span className="phone-list-view-option">

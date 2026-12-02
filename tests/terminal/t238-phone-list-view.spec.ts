@@ -261,6 +261,11 @@ test('T238 phone list: View ▾ menu, fold every folder at once, kept over a rel
     await expect(menu.locator('[data-view-option="list"]')).toHaveAttribute('aria-checked', 'true')
     expect(await phone.evaluate(() => localStorage.getItem('phone-session-layout'))).toBe('tree')
     await shot(phone, 'menu-no-tree-390')
+    // tapping the List shown there is no switch: the saved Tree stays for when the Mac turns it back on
+    await tap(cdp, phone, '[data-view-option="list"]')
+    await expect(menu).toHaveCount(0)
+    expect(await phone.evaluate(() => localStorage.getItem('phone-session-layout'))).toBe('tree')
+    await tap(cdp, phone, '[data-testid="phone-list-view"]')
     await tap(cdp, phone, '.phone-list-title')
 
     // with a session open the list is the drawer (86vw): the head still fits, a long «waiting» count and all
