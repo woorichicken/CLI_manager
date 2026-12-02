@@ -52,9 +52,11 @@ export interface PhoneFeedbackInfo {
 
 /**
  * The status dot of a session row, read from its screen like the sidebar's. `error`: the last turn ended on
- * an API error (a dropped connection — the sidebar's red dot, fb-1123 3239a243); the next turn clears it.
+ * an API error (a dropped connection — the sidebar's red dot, fb-1123 3239a243); the next turn clears it. `done`: the
+ * turn ended while the Mac was not looking at it — the sidebar's green "Finished — not viewed yet" dot; looking at it on
+ * the Mac clears it (opening it on the phone does not). For alerts it is an idle session (no new alert).
  */
-export type PhoneSessionState = 'working' | 'waiting' | 'error' | 'idle' | 'exited' | 'stopped'
+export type PhoneSessionState = 'working' | 'waiting' | 'error' | 'done' | 'idle' | 'exited' | 'stopped'
 
 export interface PhoneSession {
     id: string
