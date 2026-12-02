@@ -111,7 +111,10 @@ async function setUp(ctx: LaunchResult): Promise<void> {
     await writeToTerminal(page, WORK, 'go\r')
     await writeToTerminal(page, DONE, 'go\r')
     await expect.poll(() => termText(page, DONE), { timeout: 20_000 }).toContain('ANSWER[1]: go')
-    await expect(pill(page, 'waiting')).toHaveAttribute('data-count', '3', { timeout: 15_000 })
+    // each row's own dot first (a loaded machine is slow to settle), then the summary that counts them
+    const states = () => page.locator('[data-session-item]').evaluateAll(rows => Object.fromEntries(rows.map(r => [r.getAttribute('data-session-item'), r.querySelector('[data-session-status]')?.getAttribute('data-session-status') ?? null])))
+    await expect.poll(states, { timeout: 30_000 }).toMatchObject({ [ASK]: 'waiting', [ASK2]: 'waiting', [ASK3]: 'waiting', [DONE]: 'done', [WORK]: 'working' })
+    await expect(pill(page, 'waiting'), JSON.stringify(await states())).toHaveAttribute('data-count', '3', { timeout: 15_000 })
     await expect(pill(page, 'done')).toHaveAttribute('data-count', '1', { timeout: 15_000 })
     await sendError(ctx, ERR)
     await expect(pill(page, 'error')).toHaveAttribute('data-count', '1')
