@@ -8,6 +8,7 @@ import { SessionScreenStatusPoller } from '../SessionScreenStatus'
 import { personAtDesk } from '../atDesk'
 import type { UnseenDone } from '../UnseenDone'
 import { phoneSessionState } from './phoneSessionState'
+import { relatedForPhone } from './phoneRelated'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
@@ -127,6 +128,19 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         }
     })
 
+    // The sessions the sidebar draws, in its order (sessionsInSidebarOrder, or the renderer's own when it reported one)
+    const drawnSessions = (all: Workspace[], settings: UserSettings | undefined, folders: WorkspaceFolder[]): SessionEntry[] => {
+        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, settings?.showPlayground ?? true)
+        const reported = deps.sidebarSessionOrder()
+        if (!reported) return loadOrder
+        // The renderer's order wins (a workspace drag lives only there). Names, pins and folders are
+        // read fresh from the store; a session it has not reported yet follows in load order.
+        const byId = new Map(all.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, { workspace, session }] as const)))
+        const listed = reported.map((id) => byId.get(id)).filter((entry): entry is SessionEntry => entry !== undefined)
+        const seen = new Set(listed.map((entry) => entry.session.id))
+        return [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
+    }
+
     const listSessions = (): PhoneSessionsResponse => {
         const dots = new Map(poller.snapshot().changes.map((c) => [c.sessionId, c]))
         const settings = deps.store.get('settings') as UserSettings | undefined
@@ -136,17 +150,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         // draws sessions in (sessionsInSidebarOrder) → pinned first, then recently viewed
         // (orderForAllSessions) → session folders first (groupBySessionFolder).
         const all = workspaces()
-        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, settings?.showPlayground ?? true)
-        const reported = deps.sidebarSessionOrder()
-        let drawn: SessionEntry[] = loadOrder
-        if (reported) {
-            // The renderer's order wins (a workspace drag lives only there). Names, pins and folders are
-            // read fresh from the store; a session it has not reported yet follows in load order.
-            const byId = new Map(all.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, { workspace, session }] as const)))
-            const listed = reported.map((id) => byId.get(id)).filter((entry): entry is SessionEntry => entry !== undefined)
-            const seen = new Set(listed.map((entry) => entry.session.id))
-            drawn = [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
-        }
+        const drawn = drawnSessions(all, settings, folders)
         // Reply threads are sent flagged, not as rows (1b965ad1 — as the Mac sidebar): the phone's
         // search finds them, its List and Tree skip them, and the tree is built without them.
         const relations = deps.sessionRelations?.() ?? []
@@ -229,6 +233,16 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         }
         return null
     }
+    // the Related sheet (phoneRelated.ts): over the sessions the list sends as rows, so each one opens on the phone
+    const readRelated = (id: string) => {
+        const all = workspaces()
+        const settings = deps.store.get('settings') as UserSettings | undefined
+        const folders = (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
+        const relations = deps.sessionRelations?.() ?? []
+        const unlisted = unlistedSessionIds(relations, all)
+        const listed = drawnSessions(all, settings, folders).filter((entry) => !unlisted.has(entry.session.id))
+        return relatedForPhone(relations, listed, all, id)
+    }
     const filledMemoPages = (session: { memo?: string; memoPages?: string[] }): number =>
         [session.memo ?? '', ...(session.memoPages ?? [])].filter((page) => page.trim() !== '').length
 
@@ -265,6 +279,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         sessionExists,
         usage,
         readMemo,
+        readRelated,
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         dock,
