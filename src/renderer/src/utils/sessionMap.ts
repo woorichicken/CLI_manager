@@ -31,6 +31,8 @@ const AROUND_ROW_STEP = 44
 const AROUND_LEVEL_GAP = 110
 /** Under a node of the lower row: «+N below». */
 const AROUND_BELOW_NOTE = 22
+/** Above the upper row: «+N above», with room so it does not sit on the pills' edge (it was 9px from them, ④). */
+const AROUND_ABOVE_NOTE = 34
 
 export interface MapNode {
     id: string
@@ -135,6 +137,15 @@ export function forestMapLayout(
 
     const edges: MapEdge[] = []
     for (const [child, parent] of parentOf) edges.push({ from: parent, to: child, kind: edgeKindOf(treeKind.get(`${parent}>${child}`)) })
+    // A session with two openers sits under one of them; the other pair is still a line of the tree, drawn across
+    // (Around shows both parents, the whole map showed one — ④).
+    const drawn = new Set(edges.map(edge => `${edge.from}>${edge.to}`))
+    for (const relation of split.tree) {
+        const key = `${relation.from}>${relation.to}`
+        if (drawn.has(key) || drawn.has(`${relation.to}>${relation.from}`) || !depthOf.has(relation.from) || !depthOf.has(relation.to)) continue
+        drawn.add(key)
+        edges.push({ from: relation.from, to: relation.to, kind: edgeKindOf(relation.kind) })
+    }
     for (const relation of split.aside) {
         edges.push({ from: relation.from, to: relation.to, kind: relation.kind === 'manual' ? 'hand' : 'aside' })
     }
@@ -150,7 +161,7 @@ export function forestMapLayout(
 }
 
 /** Which part of the tree around a session to show — the Related list's filter, shared by List and Map. */
-export type AroundPart = 'all' | 'above' | 'beside' | 'below'
+export type AroundPart = 'all' | 'above' | 'beside' | 'below' | 'also'
 
 export interface AroundMapLayout extends MapLayout {
     centerId: string
@@ -190,7 +201,7 @@ export function aroundMapLayout(tree: SessionTree, centerId: string, part: Aroun
     const farther = show('above') ? tree.ancestors.filter(entry => entry.depth > 1).length : 0
     const children = show('below') ? tree.descendants.filter(entry => entry.depth === 1) : []
     const beside = show('beside') ? tree.siblings : []
-    const others = part === 'all' ? tree.other : []
+    const others = show('also') ? tree.other : []
 
     const nodes: MapNode[] = []
     const edges: MapEdge[] = []
@@ -199,7 +210,7 @@ export function aroundMapLayout(tree: SessionTree, centerId: string, part: Aroun
     let aboveNote: AroundMapLayout['aboveNote'] = null
     if (farther > 0) {
         aboveNote = { count: farther, x: centerX, y: top }
-        top += AROUND_BELOW_NOTE
+        top += AROUND_ABOVE_NOTE
     }
     const upper = spread(parents.length, AROUND_NODE_WIDTH, centerX, available)
     const upperRows = parents.length === 0 ? 0 : upper[upper.length - 1].row + 1

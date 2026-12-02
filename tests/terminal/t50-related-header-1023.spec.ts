@@ -149,6 +149,14 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await openMapAround(page, LEAD)
         await expect(dialog(page).locator('[data-related-order]')).toHaveValue('oldest')
         expect(await ids()).toEqual([RECAP, NO_RECAP, ZULU, ALPHA])
+
+        // ...and kept on disk, not only in the open tab's memory (r3-pr5 ④): a closed tab opened again reads it back.
+        expect(await page.evaluate(() => localStorage.getItem('climanager.related.order'))).toBe('oldest')
+        await page.locator('[data-page-tab-close="app:map"]').click()
+        await expect(page.locator('[data-map-page]')).toHaveCount(0)
+        await openMapAround(page, LEAD)
+        await expect(dialog(page).locator('[data-related-order]')).toHaveValue('oldest')
+        expect(await ids()).toEqual([RECAP, NO_RECAP, ZULU, ALPHA])
     })
 
     test('T50 parent shortcut and back/forward', async () => {

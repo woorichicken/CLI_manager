@@ -152,6 +152,9 @@ const TREE_CHEVRON_HALF_PX = 6
 const PATH_LABEL_MIN_CH = 16
 // A tree row's name is cut in the middle: this many last characters always stay.
 const NAME_TAIL_CHARS = 12
+// …and the front keeps at least this many (in `ch`): a folded row's `+4 · 1 waiting` once left one letter of it,
+// «T… ded lead». Past that the tail gives way at its front instead.
+const NAME_HEAD_MIN_CHARS = 5
 
 /**
  * A tree row's name and path. The path is cut at the front and yields to the name: it takes only the
@@ -172,8 +175,16 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
         >
             {/* Cut in the middle: the end is where batch names differ ("…CLI-Manager api" / "…CLI-Manager ui"). */}
             <span data-testid="session-name" className="flex min-w-0 max-w-full" style={{ fontSize: `${fontSize}px` }}>
-                <span className="truncate min-w-0" style={{ whiteSpace: 'pre' }}>{name.slice(0, name.length - tailLength)}</span>
-                <span className="shrink-0" style={{ whiteSpace: 'pre' }}>{name.slice(name.length - tailLength)}</span>
+                {/* the front gives way first (shrink 1000), down to a few letters; then the tail, cut at its front (rtl) */}
+                <span
+                    className="truncate min-w-0"
+                    style={{ whiteSpace: 'pre', flexShrink: 1000, minWidth: `${Math.min(name.length - tailLength, NAME_HEAD_MIN_CHARS)}ch` }}
+                >
+                    {name.slice(0, name.length - tailLength)}
+                </span>
+                <span data-session-name-tail className="min-w-0 overflow-hidden [direction:rtl]" style={{ whiteSpace: 'pre', flexShrink: 1 }}>
+                    <bdi dir="ltr">{name.slice(name.length - tailLength)}</bdi>
+                </span>
             </span>
             <span
                 data-testid="session-workspace-label"

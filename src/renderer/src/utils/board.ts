@@ -83,10 +83,19 @@ export interface LeadLane {
     members: string[]
 }
 
+/** A chief's own sessions that opened nothing: one group beside 「Not in a tree」, not an empty lane each. */
+export interface ChiefDirect {
+    chiefId: string
+    /** most urgent first */
+    ids: string[]
+}
+
 export interface LeadBoard {
     /** Roots shown in the strip above the lanes (the sessions that opened the leads). */
     chiefs: string[]
     lanes: LeadLane[]
+    /** Per chief, its sessions that opened nothing — drawn as cards after the lanes. */
+    direct: ChiefDirect[]
     /** Sessions in no tree, most urgent first. */
     loose: string[]
 }
@@ -103,28 +112,40 @@ function laneFor(lead: BoardNode, stateOf: StateOf): LeadLane {
     return { leadId: lead.id, cards, members: descendantIds(lead) }
 }
 
+function mostUrgentFirst(ids: readonly string[], stateOf: StateOf): string[] {
+    return ids
+        .map((id, index) => ({ id, index, rank: BOARD_STATE_ORDER[stateOf(id)] }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .map(entry => entry.id)
+}
+
 /**
  * Group: Lead. A root whose sessions opened sessions of their own is a chief: it goes in the strip and each session
- * it opened gets a lane. A root whose sessions opened nothing is a lead itself — one lane, its sessions as cards.
- * So a two-level tree (lead → workers) is one lane, not a row of empty lanes.
+ * it opened that opened sessions too gets a lane. A root whose sessions opened nothing is a lead itself — one lane,
+ * its sessions as cards. So a two-level tree (lead → workers) is one lane, not a row of empty lanes.
+ *
+ * A chief's own sessions that opened nothing (a worker straight under the chief, a lead with no workers yet) would be
+ * a lane of a header and no cards; they go together as cards in one group per chief, beside 「Not in a tree」.
  */
 export function leadBoard(rows: readonly BoardTreeRow[], unlinked: readonly string[], stateOf: StateOf): LeadBoard {
     const chiefs: string[] = []
     const lanes: LeadLane[] = []
+    const direct: ChiefDirect[] = []
     for (const root of treeFromRows(rows)) {
         const isChief = root.children.some(child => child.children.length > 0)
         if (isChief) {
             chiefs.push(root.id)
-            for (const lead of root.children) lanes.push(laneFor(lead, stateOf))
+            const leaves: string[] = []
+            for (const lead of root.children) {
+                if (lead.children.length > 0) lanes.push(laneFor(lead, stateOf))
+                else leaves.push(lead.id)
+            }
+            if (leaves.length > 0) direct.push({ chiefId: root.id, ids: mostUrgentFirst(leaves, stateOf) })
         } else {
             lanes.push(laneFor(root, stateOf))
         }
     }
-    const loose = unlinked
-        .map((id, index) => ({ id, index, rank: BOARD_STATE_ORDER[stateOf(id)] }))
-        .sort((a, b) => a.rank - b.rank || a.index - b.index)
-        .map(entry => entry.id)
-    return { chiefs, lanes, loose }
+    return { chiefs, lanes, direct, loose: mostUrgentFirst(unlinked, stateOf) }
 }
 
 export interface StatusColumn {
@@ -306,6 +327,9 @@ export function filterLeadBoard(board: LeadBoard, passes: (id: string) => boolea
         lanes: board.lanes
             .map(lane => ({ ...lane, cards: lane.cards.filter(card => passes(card.id)) }))
             .filter(lane => passes(lane.leadId) || lane.cards.length > 0),
+        direct: board.direct
+            .map(group => ({ ...group, ids: group.ids.filter(passes) }))
+            .filter(group => group.ids.length > 0),
         loose: board.loose.filter(passes)
     }
 }

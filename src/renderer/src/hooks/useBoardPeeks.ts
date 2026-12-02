@@ -29,7 +29,8 @@ export function useBoardPeeks(sessionIds: readonly string[], active: boolean): R
             inFlight = true
             window.api.peekSessions([...ids])
                 .then(list => {
-                    if (!cancelled) setPeeks(new Map(list.map(peek => [peek.sessionId, peek])))
+                    // the same answer as last time keeps the same map: no render for a quiet board (③)
+                    if (!cancelled) setPeeks(previous => (samePeeks(previous, list) ? previous : new Map(list.map(peek => [peek.sessionId, peek]))))
                 })
                 .catch(() => {})
                 .finally(() => { inFlight = false })
@@ -43,4 +44,14 @@ export function useBoardPeeks(sessionIds: readonly string[], active: boolean): R
     }, [active, key])
 
     return peeks
+}
+
+/** Every field a card or a list row reads, for the same sessions. */
+export function samePeeks(previous: ReadonlyMap<string, SessionPeek>, next: readonly SessionPeek[]): boolean {
+    if (previous.size !== next.length) return false
+    return next.every(peek => {
+        const before = previous.get(peek.sessionId)
+        return before !== undefined && before.state === peek.state && before.awaitingInput === peek.awaitingInput
+            && before.lastLine === peek.lastLine && before.lastLineIsRecap === peek.lastLineIsRecap && before.lastOutputAt === peek.lastOutputAt
+    })
 }

@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from 'react'
+import React, { memo, useCallback, useEffect, useRef } from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
 
 /** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
-const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
+export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
     opened: { stroke: '#3a3a46' },
     hand: { stroke: '#a78bfa', dash: '4 4', opacity: 0.85 },
     beside: { stroke: '#34343e', dash: '3 4' },
@@ -15,6 +15,11 @@ const HOT_EDGE = '#93c5fd'
 const BEND = 44
 /** A line drawn across the layers (a pair set aside) bulges out to the right of both pills. */
 const BULGE = 110
+/**
+ * Room the hover card takes below its pill. A card that would reach past the canvas's bottom opens upward instead:
+ * spilling over it grew the scroll area, the scroll bar took width and Around laid itself out again (④).
+ */
+const CARD_HEIGHT = 170
 
 export interface MapCanvasNotes {
     /** «+N below» under a lower node (Around). */
@@ -97,29 +102,36 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
         if (pendingClick.current && !byId.has(pendingClick.current.id)) cancelPending()
     })
 
-    const press = (event: React.MouseEvent, id: string): void => {
+    // The pills are memoised: their handlers stay the same functions and read the latest callbacks from here.
+    const latest = useRef({ onGo, onBeside, onCenter, onHover })
+    latest.current = { onGo, onBeside, onCenter, onHover }
+    const press = useCallback((event: React.MouseEvent, id: string): void => {
         if (event.altKey) {
             cancelPending()
-            onBeside(id)
+            // the second press of a quick ⌥ double-click: the first already opened it beside (④)
+            if (event.detail < 2) latest.current.onBeside(id)
             return
         }
         // a keyboard press (detail 0) has no second half to wait for
         if (event.detail === 0) {
-            onGo(id)
+            latest.current.onGo(id)
             return
         }
         cancelPending()
         if (event.detail >= 2) return
         const timer = window.setTimeout(() => {
             pendingClick.current = null
-            onGo(id)
+            latest.current.onGo(id)
         }, MAP_CLICK_DELAY_MS)
         pendingClick.current = { timer, id }
-    }
-    const doublePress = (id: string): void => {
+    }, [])
+    const doublePress = useCallback((event: React.MouseEvent, id: string): void => {
         cancelPending()
-        onCenter(id)
-    }
+        // ⌥ held: a quick ⌥ click twice, not a request to re-centre
+        if (event.altKey) return
+        latest.current.onCenter(id)
+    }, [])
+    const hover = useCallback((id: string | null): void => latest.current.onHover(id), [])
 
     const hovered = hoverId ? byId.get(hoverId) : undefined
     const drawEdge = (edge: MapEdge, index: number): React.ReactNode => {
@@ -163,47 +175,33 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
                     +{note.count} below
                 </div>
             ))}
-            {layout.nodes.map(node => {
-                const state = stateOf(node.id)
-                const colour = BOARD_STATE_COLOURS[state]
-                const center = node.id === centerId
-                const name = names.get(node.id) ?? node.id
-                return (
-                    <button
-                        key={node.id}
-                        type="button"
-                        data-map-node={node.id}
-                        data-map-state={state}
-                        data-map-center={center ? 'true' : undefined}
-                        aria-label={`${name} — ${BOARD_STATE_LABELS[state]}`}
-                        onClick={event => press(event, node.id)}
-                        onDoubleClick={() => doublePress(node.id)}
-                        onMouseEnter={() => onHover(node.id)}
-                        onMouseLeave={() => onHover(null)}
-                        onFocus={() => onHover(node.id)}
-                        onBlur={() => onHover(null)}
-                        className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
-                            center ? 'bg-[#1d2433] font-semibold text-[12.5px]' : 'bg-[#17171d] hover:bg-[#1f1f27] text-[12px]'
-                        } text-gray-200`}
-                        style={{
-                            left: node.x,
-                            top: node.y - nodeHeight / 2,
-                            width: node.width,
-                            height: nodeHeight,
-                            border: `${center ? 2 : state === 'waiting' || state === 'error' || node.id === hoverId ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`
-                        }}
-                    >
-                        <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
-                        <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
-                    </button>
-                )
-            })}
+            {layout.nodes.map(node => (
+                <MapPill
+                    key={node.id}
+                    node={node}
+                    nodeHeight={nodeHeight}
+                    state={stateOf(node.id)}
+                    name={names.get(node.id) ?? node.id}
+                    center={node.id === centerId}
+                    hovered={node.id === hoverId}
+                    onPress={press}
+                    onDoublePress={doublePress}
+                    onHover={hover}
+                />
+            ))}
             {hovered && card && (
                 <div
                     className="absolute z-10 pointer-events-none"
-                    style={hovered.x + hovered.width + 280 > layout.width
-                        ? { right: layout.width - hovered.x + 10, top: hovered.y + 4 }
-                        : { left: hovered.x + hovered.width + 10, top: hovered.y + 4 }}
+                    data-map-card-place={hovered.y + 4 + CARD_HEIGHT > layout.height ? 'up' : 'down'}
+                    style={{
+                        ...(hovered.x + hovered.width + 280 > layout.width
+                            ? { right: layout.width - hovered.x + 10 }
+                            : { left: hovered.x + hovered.width + 10 }),
+                        // near the bottom it opens upward, never past the top
+                        ...(hovered.y + 4 + CARD_HEIGHT > layout.height
+                            ? { bottom: Math.max(0, Math.min(layout.height - hovered.y - 4, layout.height - CARD_HEIGHT)) }
+                            : { top: hovered.y + 4 })
+                    }}
                 >
                     {card}
                 </div>
@@ -211,3 +209,48 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
         </div>
     )
 }
+
+interface MapPillProps {
+    node: MapNode
+    nodeHeight: number
+    state: SessionScreenState
+    name: string
+    center: boolean
+    hovered: boolean
+    onPress: (event: React.MouseEvent, id: string) => void
+    onDoublePress: (event: React.MouseEvent, id: string) => void
+    onHover: (id: string | null) => void
+}
+
+/** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
+const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, hovered, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+    const colour = BOARD_STATE_COLOURS[state]
+    return (
+        <button
+            type="button"
+            data-map-node={node.id}
+            data-map-state={state}
+            data-map-center={center ? 'true' : undefined}
+            aria-label={`${name} — ${BOARD_STATE_LABELS[state]}`}
+            onClick={event => onPress(event, node.id)}
+            onDoubleClick={event => onDoublePress(event, node.id)}
+            onMouseEnter={() => onHover(node.id)}
+            onMouseLeave={() => onHover(null)}
+            onFocus={() => onHover(node.id)}
+            onBlur={() => onHover(null)}
+            className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
+                center ? 'bg-[#1d2433] font-semibold text-[12.5px]' : 'bg-[#17171d] hover:bg-[#1f1f27] text-[12px]'
+            } text-gray-200`}
+            style={{
+                left: node.x,
+                top: node.y - nodeHeight / 2,
+                width: node.width,
+                height: nodeHeight,
+                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`
+            }}
+        >
+            <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
+            <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
+        </button>
+    )
+})

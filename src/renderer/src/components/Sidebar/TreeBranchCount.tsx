@@ -1,27 +1,45 @@
 import { useScreenStatusCounts, useScreenStatusOptions } from '../../hooks/useSessionScreenStatus'
 
+/** What a folded row says about its branch, in the status summary's order and colours; a 0 is left out. */
+const PARTS = [
+    { state: 'waiting', label: 'waiting', tone: 'text-amber-300', title: 'waiting for you' },
+    { state: 'error', label: 'error', tone: 'text-red-300', title: 'ended on an error' },
+    { state: 'done', label: 'done', tone: 'text-emerald-300', title: 'finished, not viewed yet' }
+] as const
+
+/** The badge's frame takes the colour of the most urgent part, as the summary's pills are ordered. */
+const FRAME: Record<(typeof PARTS)[number]['state'], string> = {
+    waiting: 'border-amber-400/45 bg-amber-400/10',
+    error: 'border-red-500/45 bg-red-500/10',
+    done: 'border-emerald-400/40 bg-emerald-400/[0.08]'
+}
+
 /**
  * A folded Tree row's `+N` (dca55fd6). With Settings › Sidebar "Summarize collapsed branches" on (agent
- * visualisation ②) it also says how many of the folded sessions wait for you — `+4 · 1 waiting`, amber — so a
- * question inside a folded lead is not missed. Only waiting, as in the mock: it is the one that needs you now, and
- * the row has little room. Subscribes to the status store for its own sessions only.
+ * visualisation ②) it also says what inside needs a look — `+4 · 1 waiting · 1 error · 1 done`, each in the status
+ * summary's colour and order — so a question or an error inside a folded lead is not missed. `done` only while
+ * "Mark finished sessions you have not seen" is on (the store already drops it then). The badge does not shrink:
+ * the name gives way first. Subscribes to the status store for its own sessions only.
  */
 export function TreeBranchCount({ sessionId, hiddenIds }: { sessionId: string; hiddenIds: readonly string[] }) {
     const options = useScreenStatusOptions()
     const counts = useScreenStatusCounts(options.summarizeBranches ? hiddenIds : [])
-    const waiting = counts.enabled && options.summarizeBranches ? counts.waiting : 0
+    const on = counts.enabled && options.summarizeBranches
+    const parts = on ? PARTS.filter((part) => counts[part.state] > 0) : []
+    const frame = parts.length > 0 ? `rounded-full border ${FRAME[parts[0].state]}` : 'rounded bg-white/5'
     return (
         <span
             data-tree-hidden-count={sessionId}
-            data-tree-waiting={waiting > 0 ? waiting : undefined}
-            className={`shrink-0 whitespace-nowrap px-1 rounded text-[10px] ${waiting > 0
-                ? 'rounded-full border border-amber-400/45 bg-amber-400/10 text-amber-300'
-                : 'bg-white/5 text-gray-500'}`}
-            title={waiting > 0
-                ? `${hiddenIds.length} folded below · ${waiting} waiting for you`
-                : `${hiddenIds.length} folded below`}
+            data-tree-waiting={on && counts.waiting > 0 ? counts.waiting : undefined}
+            data-tree-error={on && counts.error > 0 ? counts.error : undefined}
+            data-tree-done={on && counts.done > 0 ? counts.done : undefined}
+            className={`shrink-0 whitespace-nowrap px-1 text-[10px] ${frame} ${parts[0]?.tone ?? 'text-gray-500'}`}
+            title={[`${hiddenIds.length} folded below`, ...parts.map((part) => `${counts[part.state]} ${part.title}`)].join(' · ')}
         >
-            +{hiddenIds.length}{waiting > 0 && ` · ${waiting} waiting`}
+            +{hiddenIds.length}
+            {parts.map((part) => (
+                <span key={part.state} className={part.tone} data-tree-part={part.state}>{` · ${counts[part.state]} ${part.label}`}</span>
+            ))}
         </span>
     )
 }

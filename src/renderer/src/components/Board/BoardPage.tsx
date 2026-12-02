@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
 import { agentOfCommand, AGENT_CLIS, type AgentCli } from '../../../../shared/gettingStarted'
@@ -32,6 +32,13 @@ import {
 import type { BoardCardModel } from './BoardCard'
 import { BoardList, LeadLanes, StatusColumns } from './BoardLanes'
 import { BoardToolbar } from './BoardToolbar'
+
+/**
+ * How often the cards' 「3m」 times are worked out again. They used to move with every peek; a peek that brings
+ * nothing new no longer re-renders (③), so a quiet board needs its own clock. Coarser than the times themselves
+ * (minutes) would let a 「now」 linger.
+ */
+const AGO_REFRESH_MS = 30_000
 
 const GROUP_KEY = 'board-group'
 const LAYOUT_KEY = 'board-layout'
@@ -75,7 +82,8 @@ interface BoardPageProps {
  */
 export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose }: BoardPageProps): React.ReactElement {
     const relations = useSessionRelations()
-    const { statuses } = useAllSessionScreenStatuses()
+    // behind the sessions it draws nothing: a status change there must not rebuild every card
+    const { statuses, running } = useAllSessionScreenStatuses(active)
 
     const [group, setGroupState] = useState<BoardGroup>(() => parseBoardGroup(readStorage(GROUP_KEY)))
     const [layout, setLayoutState] = useState<'board' | 'list'>(() => (readStorage(LAYOUT_KEY) === 'list' ? 'list' : 'board'))
@@ -121,6 +129,12 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const fullLead = useMemo(() => leadBoard(treeRows, forest.unlinked.map(entry => entry.session.id), stateOf), [treeRows, forest, stateOf])
     const leads = useMemo(() => leadIndex(fullLead), [fullLead])
 
+    const [clock, setClock] = useState(0)
+    useEffect(() => {
+        if (!active) return
+        const timer = setInterval(() => setClock(tick => tick + 1), AGO_REFRESH_MS)
+        return () => clearInterval(timer)
+    }, [active])
     const now = Date.now()
     // last render's cards: an unchanged card keeps its object, so its memoised component skips the render
     const previousCards = useRef<ReadonlyMap<string, BoardCardModel>>(new Map())
@@ -152,9 +166,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         }
         previousCards.current = map
         return map
-    // `now` moves with every peek; re-reading it alone would rebuild for nothing
+    // `now` is read again when the peeks or the clock move; read on every render it would rebuild for nothing
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [entries, sessionById, statuses, peeks, leads, nodes, stateOf])
+    }, [entries, sessionById, statuses, peeks, leads, nodes, stateOf, clock])
 
     const passes = useCallback((id: string): boolean => {
         const card = cards.get(id)
@@ -208,7 +222,12 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 agents={usedAgents}
                 onClose={onClose}
             />
-            {layout === 'list' ? (
+            {!running ? (
+                // Main starts its status reader when the tab opens; until its first answer every card would read idle.
+                <div className="flex-1 min-h-0 px-4 py-8 text-center text-xs text-gray-500" data-board-loading>
+                    Loading…
+                </div>
+            ) : layout === 'list' ? (
                 <BoardList ids={listIds} cards={cards} display={listDisplay} onShow={showSession} />
             ) : group === 'lead' ? (
                 <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
