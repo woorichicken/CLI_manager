@@ -17,7 +17,8 @@ import { keepLayout, PhoneListViewMenu, readLayout, type ListLayout } from './Ph
  * working (blue) or waiting for you (amber, with the question). A press held on a row renames it
  * (SessionRow, ebf8dec6), and its ⋯ shows the same and the memo (f683eafe); no create or delete.
  * Its head's `View ▾` picks List or Tree — Tree only where the Mac offers it, the same forest (7c4165af, phone-gap-1202) —
- * and in List one button folds or unfolds every session folder at once, as the Mac's (09aa3d01).
+ * and in List one button folds or unfolds every session folder at once, as the Mac's (09aa3d01). Under the head, the status
+ * line (agent visualisation ②): the Mac sidebar's order — View ▾, then the summary, then the list.
  */
 
 /**
@@ -106,7 +107,6 @@ export function SessionList({
     }, [])
     // the Mac's «Show Session Tree» off: no tree comes, and the list is List whatever was picked
     const treeShown = layout === 'tree' && !!data?.tree
-    const waiting = data?.sessions.filter((s) => s.state === 'waiting').length ?? 0
     // a search over the list (1b92a570): the head's magnifier opens a box; empty box = the whole list
     const [searching, setSearching] = useState(false)
     const [query, setQuery] = useState('')
@@ -125,6 +125,8 @@ export function SessionList({
     // the parts List heads now (session folders and «No folder»): what fold-all folds. Counted from the headings drawn,
     // not the saved set — that can hold a folder deleted since. None in Tree or without session folders.
     // searching (even with the box still empty) hides it: the result is flat, and the box is what the head is for now
+    // a status filter keeps it: it folds or unfolds the headings the filter left (the ones it shows), as the Mac's
+    // header button stays while a pill filters — the folders it hides keep their own state for when the filter lets go
     const parts = searching || treeShown ? [] : lines.flatMap((line) => (line.kind === 'folder' && line.collapsible ? [line.folderId ?? NO_FOLDER_PART] : []))
     const anyOpen = lines.some((line) => line.kind === 'folder' && line.collapsible && !line.collapsed)
     const list = useRef<HTMLElement>(null)
@@ -158,7 +160,8 @@ export function SessionList({
                         }}
                     />
                 )}
-                {waiting > 0 && <span className="phone-waiting-count" data-testid="phone-waiting-count">{waiting} waiting</span>}
+                {/* no «N waiting» here any more: the status line right under the head counts it, as a pill that filters
+                    (phone-gap-1202 r2 — the two said the same number one line apart) */}
                 {parts.length > 0 && (
                     <button
                         type="button"

@@ -159,7 +159,7 @@ test('T153 phone list: Tree is the Mac sidebar\'s tree, kept on this phone, gone
     if (BEFORE) return
 
     // List first (the phone's default), then Tree
-    // (phone-gap-1202: the List · Tree buttons became View ▾ — T244)
+    // (phone-gap-1202: the List · Tree buttons became View ▾ — T248)
     await expect(phone.getByTestId('phone-list-view')).toHaveAttribute('data-view', 'list')
     await tap(cdp, phone, '[data-testid="phone-list-view"]')
     await tap(cdp, phone, '[data-view-option="tree"]')
@@ -182,7 +182,7 @@ test('T153 phone list: Tree is the Mac sidebar\'s tree, kept on this phone, gone
     await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${WORKER}"]`)
     await expect(phone.getByTestId('phone-session-title')).toHaveText('T153 worker')
 
-    // the Mac's «Show Session Tree» off: no Tree on the phone (View ▾ offers List only — T244), the Mac's List order
+    // the Mac's «Show Session Tree» off: no Tree on the phone (View ▾ offers List only — T248), the Mac's List order
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByTestId('settings-category-sidebar').click()
     await page.getByTestId('settings-show-session-tree').click()

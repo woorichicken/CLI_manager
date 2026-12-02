@@ -5,25 +5,28 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
 
 /**
- * T244 — phone-gap-1202: the phone's session list head, as the Mac sidebar's toolbar (T192 · 09aa3d01).
+ * T248 — phone-gap-1202: the phone's session list head, as the Mac sidebar's toolbar (T192 · 09aa3d01).
  * - `View ▾`: one chip and a menu instead of the List · Tree buttons — the current view ✓, a tap outside closes,
  *   Tree only while the Mac shows its Tree (the saved choice stays), kept as `phone-session-layout`.
  * - Fold every session folder at once (and «No folder»), back the same way: List only, hidden while searching,
  *   kept in `phone-session-folders-collapsed` (T173's key).
+ * - r2 (with #247's status line): the head is «All sessions · n · View ▾ · fold-all · search», the status line right
+ *   under it (the Mac sidebar's order) — no «N waiting» in the head any more (the waiting pill counts it); the head's
+ *   44px targets end where the pills start; the View menu opens over the line and takes the taps there.
  * App (CDP touch 390×844, scale 3, let in as the Mac's owner). Finger-sized targets, nothing past the drawer's edge.
  *
- * T244_SHOTS=<dir> + T244_LABEL save captures — the first ones before any new selector, so the old code gives its «before».
+ * T248_SHOTS=<dir> + T248_LABEL save captures — the first ones before any new selector, so the old code gives its «before».
  */
 
-const LABEL = process.env.T244_LABEL ?? 'run'
-const OWNER = 'owner-t244@example.com'
+const LABEL = process.env.T248_LABEL ?? 'run'
+const OWNER = 'owner-t248@example.com'
 const PORT = 47938
-const CHIEF = 't244-chief-0000-4000-8000-000000000001'
-const LEAD = 't244-lead0-0000-4000-8000-000000000002'
-const WORKER = 't244-work0-0000-4000-8000-000000000003'
-const BETA = 't244-beta0-0000-4000-8000-000000000004'
-const LOOSE = 't244-loose-0000-4000-8000-000000000005'
-const LOOSE2 = 't244-loos2-0000-4000-8000-000000000006'
+const CHIEF = 't248-chief-0000-4000-8000-000000000001'
+const LEAD = 't248-lead0-0000-4000-8000-000000000002'
+const WORKER = 't248-work0-0000-4000-8000-000000000003'
+const BETA = 't248-beta0-0000-4000-8000-000000000004'
+const LOOSE = 't248-loose-0000-4000-8000-000000000005'
+const LOOSE2 = 't248-loos2-0000-4000-8000-000000000006'
 
 let result: LaunchResult | null = null
 const tempDirs: string[] = []
@@ -41,7 +44,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T244_SHOTS
+    const dir = process.env.T248_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(400)
@@ -90,9 +93,9 @@ async function fingerSized(page: Page, selector: string): Promise<void> {
     }), `${selector} is what a press there hits`).toBe(true)
 }
 
-test('T244 phone list: View ▾ menu, fold every folder at once, kept over a reload, nothing past the edge', async () => {
+test('T248 phone list: View ▾ menu, fold every folder at once, kept over a reload, nothing past the edge', async () => {
     test.setTimeout(240_000)
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t244-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t248-'))
     tempDirs.push(home)
     const dir = path.join(home, 'ws')
     fs.mkdirSync(dir, { recursive: true })
@@ -100,12 +103,12 @@ test('T244 phone list: View ▾ menu, fold every folder at once, kept over a rel
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
     result = await launchAppWithWorkspaces(
         [{ id: 'ws-1', name: 'lab238', path: dir, sessions: [
-            { id: CHIEF, name: 'T244 chief', sessionFolderId: 'sf-a' },
-            { id: LEAD, name: 'T244 lead', sessionFolderId: 'sf-a' },
-            { id: WORKER, name: 'T244 worker', sessionFolderId: 'sf-a' },
-            { id: BETA, name: 'T244 beta', sessionFolderId: 'sf-b' },
-            { id: LOOSE, name: 'T244 loose one' },
-            { id: LOOSE2, name: 'T244 loose two' }
+            { id: CHIEF, name: 'T248 chief', sessionFolderId: 'sf-a' },
+            { id: LEAD, name: 'T248 lead', sessionFolderId: 'sf-a' },
+            { id: WORKER, name: 'T248 worker', sessionFolderId: 'sf-a' },
+            { id: BETA, name: 'T248 beta', sessionFolderId: 'sf-b' },
+            { id: LOOSE, name: 'T248 loose one' },
+            { id: LOOSE2, name: 'T248 loose two' }
         ] }],
         {
             settings: { phone: { enabled: true, port: PORT }, showHomeWorkspace: false },
@@ -123,7 +126,7 @@ test('T244 phone list: View ▾ menu, fold every folder at once, kept over a rel
     await resizeMainWindow(app, 1280, 800)
     const state = await page.evaluate(() => window.api.getPhoneState())
     expect(state.running).toBe(true)
-    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${state.port}/`, 't244')
+    const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${state.port}/`, 't248')
     const rows = () => phone.locator('[data-testid="phone-session-row"]')
     await expect(rows()).toHaveCount(6, { timeout: 15_000 })
     await shot(phone, 'head-390')
@@ -148,6 +151,27 @@ test('T244 phone list: View ▾ menu, fold every folder at once, kept over a rel
     expect(menuBox.x, 'menu inside the screen').toBeGreaterThanOrEqual(0)
     expect(menuBox.x + menuBox.width, 'menu inside the screen').toBeLessThanOrEqual(width)
     await shot(phone, 'menu-open-390')
+    // r2: the status line sits right under the head; the menu opens over it — a press where a pill is under the menu
+    // lands on the menu, not the pill (the pills are drawn after the head)
+    const summary = phone.getByTestId('phone-status-summary')
+    await expect(summary).toBeVisible()
+    const overLine = await phone.evaluate(() => {
+        const menuEl = document.querySelector('[data-testid="phone-list-view-menu"]')!
+        const m = menuEl.getBoundingClientRect()
+        const covered = Array.from(document.querySelectorAll<HTMLElement>('[data-status-pill]')).filter((pill) => {
+            const r = pill.getBoundingClientRect()
+            return r.left + r.width / 2 > m.left && r.left + r.width / 2 < m.right && r.top + r.height / 2 > m.top && r.top + r.height / 2 < m.bottom
+        })
+        return {
+            covered: covered.length,
+            onMenu: covered.every((pill) => {
+                const r = pill.getBoundingClientRect()
+                return menuEl.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+            })
+        }
+    })
+    expect(overLine.covered, 'the menu opens over the status line').toBeGreaterThan(0)
+    expect(overLine.onMenu, 'presses there land on the menu').toBe(true)
     // a tap outside closes it and opens nothing
     await tap(cdp, phone, '.phone-list-title')
     await expect(menu).toHaveCount(0)
@@ -223,7 +247,22 @@ test('T244 phone list: View ▾ menu, fold every folder at once, kept over a rel
     await tap(cdp, phone, '[data-testid="phone-list-search-toggle"]')
     await expect(all).toBeVisible()
 
-    // the head fits the drawer, even with a long «waiting» count beside the chip and both buttons
+    // r2: the head and the status line, one after the other — no «N waiting» in the head, the line right under it,
+    // the head's 44px targets (View ▾, fold-all, search) ending where the pills' begin, left edges together
+    await expect(phone.getByTestId('phone-waiting-count')).toHaveCount(0)
+    const stack = () => phone.evaluate(() => {
+        const head = document.querySelector<HTMLElement>('.phone-list-head')!
+        const line = document.querySelector<HTMLElement>('[data-testid="phone-status-summary"]')!
+        const targets = Array.from(head.querySelectorAll<HTMLElement>('button')).map((b) => b.getBoundingClientRect())
+        const pills = Array.from(line.querySelectorAll<HTMLElement>('[data-status-pill]')).map((p) => p.getBoundingClientRect())
+        const overlap = targets.some((t) => pills.some((p) => t.left < p.right && p.left < t.right && t.top < p.bottom - 0.5 && p.top < t.bottom - 0.5))
+        const h = head.getBoundingClientRect()
+        const l = line.getBoundingClientRect()
+        return { lineBelowHead: l.top >= h.bottom - 0.5, overlap, leftEdge: Math.round(l.left - h.left), lineInside: l.right <= window.innerWidth }
+    })
+    expect(await stack()).toEqual({ lineBelowHead: true, overlap: false, leftEdge: 12, lineInside: true })
+    await shot(phone, 'head-and-line-390')
+    // the head fits the drawer, even with a three-digit session count beside the chip and both buttons
     const fits = () => phone.evaluate(() => {
         const head = document.querySelector<HTMLElement>('.phone-list-head')!
         // the icon buttons' 44px reach into the head's padding (negative margins) — but not past its edge
@@ -237,15 +276,10 @@ test('T244 phone list: View ▾ menu, fold every folder at once, kept over a rel
     })
     expect(await fits()).toEqual({ scroll: true, inside: true, page: true })
     await phone.evaluate(() => {
-        const head = document.querySelector<HTMLElement>('.phone-list-head')!
-        const count = document.createElement('span')
-        count.className = 'phone-waiting-count'
-        count.textContent = '12 waiting'
-        head.insertBefore(count, head.querySelector('[data-testid="phone-list-collapse-all"]'))
+        document.querySelector<HTMLElement>('.phone-list-head .phone-group-count')!.textContent = '120'
     })
     expect(await fits()).toEqual({ scroll: true, inside: true, page: true })
     await expect(phone.getByTestId('phone-list-view')).toBeVisible()
-    await phone.evaluate(() => document.querySelector('.phone-list-head .phone-waiting-count')?.remove())
 
     // the Mac's «Show Session Tree» off: the chip stays, its menu has List only; the saved Tree stays for later
     await tap(cdp, phone, '[data-testid="phone-list-view"]')
@@ -268,19 +302,16 @@ test('T244 phone list: View ▾ menu, fold every folder at once, kept over a rel
     await tap(cdp, phone, '[data-testid="phone-list-view"]')
     await tap(cdp, phone, '.phone-list-title')
 
-    // with a session open the list is the drawer (86vw): the head still fits, a long «waiting» count and all
+    // with a session open the list is the drawer (86vw): the head still fits, a three-digit count and all; the line too
     await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${LOOSE}"]`)
-    await expect(phone.getByTestId('phone-session-title')).toHaveText('T244 loose one')
+    await expect(phone.getByTestId('phone-session-title')).toHaveText('T248 loose one')
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
     await expect(phone.getByTestId('phone-list-collapse-all')).toBeVisible()
     await phone.evaluate(() => {
-        const head = document.querySelector<HTMLElement>('.phone-list-head')!
-        const count = document.createElement('span')
-        count.className = 'phone-waiting-count'
-        count.textContent = '12 waiting'
-        head.insertBefore(count, head.querySelector('[data-testid="phone-list-collapse-all"]'))
+        document.querySelector<HTMLElement>('.phone-list-head .phone-group-count')!.textContent = '120'
     })
     expect(await fits()).toEqual({ scroll: true, inside: true, page: true })
+    expect(await stack()).toEqual({ lineBelowHead: true, overlap: false, leftEdge: 12, lineInside: true })
     await fingerSized(phone, '[data-testid="phone-list-view"]')
     await fingerSized(phone, '[data-testid="phone-list-collapse-all"]')
     await shot(phone, 'drawer-390')

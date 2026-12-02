@@ -131,12 +131,6 @@ body.phone-body #root {
     gap: 8px;
     padding: 10px 12px 6px;
 }
-.phone-waiting-count {
-    font-size: 11px;
-    color: #fbbf24;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
 /* the head's icon buttons (fold-all, search): a finger's 44px, the head's height unchanged by the negative margins */
 .phone-list-head-button {
     width: 44px;
