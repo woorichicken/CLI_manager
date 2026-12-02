@@ -28,8 +28,8 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
     // sshd joins the arguments after the host with spaces and gives them to the user's shell with -c.
     writeFileSync(join(bin, 'ssh'), [
         '#!/bin/sh',
-        // like ssh, a SIGTERM ends it with 255 (the remote side here is a child: ended with it, as main ends the tree)
-        "trap 'exit 255' TERM",
+        // like a connected ssh, SIGINT/SIGTERM end it with 255 (the remote side here is a child: ended with it, as main ends the tree)
+        "trap 'exit 255' INT TERM",
         `log=${shQuote(log)}`,
         `failures=${options.sshFailures ?? 0}`,
         `count_file=${shQuote(join(root, 'ssh-count'))}`,

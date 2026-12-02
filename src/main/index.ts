@@ -82,7 +82,7 @@ import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
-import { RemoteSessions, STALE_AFTER_SLEEP_MS, type RemoteRetryReason } from './RemoteSessions'
+import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
@@ -549,7 +549,10 @@ function ptyPidOf(sessionId: string): number | undefined {
 
 /** Every live remote terminal asks to retry now (it decides per state, RemoteSessions.retryNow). */
 function retryRemoteSessions(reason: RemoteRetryReason): void {
-    for (const sessionId of Object.keys(remoteSessions.states())) remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), reason)
+    // one `ps` for the whole wake, read only if some connection is to be ended
+    let processes: string | null = null
+    const shared = (): string => (processes ??= listProcesses())
+    for (const sessionId of Object.keys(remoteSessions.states())) remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), reason, shared)
 }
 
 let suspendedAt: number | null = null

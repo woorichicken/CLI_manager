@@ -66,17 +66,22 @@ needs ssh access and, to survive a dropped connection, tmux.
   the Mac's or a phone's Terminal tab — are not checked: they are that person's, as in any terminal.
 - **Network changes (2nd stage, after a study of mosh, Eternal Terminal, VS Code, Zed, WezTerm, Blink, Paseo and
   Orca — 2026-12-02):** no host daemon, so no roaming like mosh's; instead the ssh loop reacts faster.
-  - The tries come on a ladder — 1, 2, 5, 5, 10, 10, 10, then every 30 s (Orca's) — and start again after a
-    connection that held 20 s or more. ssh gets `ConnectTimeout=10`, so a slow failure does not read as held. The
-    launcher's `waiting:<s>` marker carries the seconds to the next try.
-  - Main asks for a retry now with a file beside the launcher (`<script>.retry`), not a signal: what a killed child
-    exits with differs by OS and by ssh. The launcher's wait checks it every second. Asked on `powerMonitor`
-    `resume`/`unlock-screen`, the main window's `online` event, and the person's Retry now — once per session in
-    5 s. A launcher still `connecting` is left alone: it may be a password or host key prompt.
+  - The tries come on a ladder — 1, 2, 5, 5, 10, 10, 10, then every 30 s (Orca's) — and start again after an ssh
+    that ran 20 s or more. No `ConnectTimeout` of ours: on the command line it would beat the person's own in ssh
+    config (a slow bastion). The launcher's `waiting:<s>` marker carries the seconds to the next try.
+  - Main asks for a retry now with a file beside the launcher (`<script>.retry`). It only ends the launcher's wait
+    between tries (checked every second); whether to reconnect is ssh's exit code alone — a flag that also decided
+    that raced with main's later view of the launcher (two reviews). Asked on `powerMonitor` `resume`/`unlock-screen`,
+    the main window's `online` event, and the person's Retry now — only while the launcher waits between tries; during
+    a try (`connecting`) it is left alone: it may be a password or host key prompt.
   - After a sleep longer than ssh's keepalive window (45 s), a connection that still reads as up is dead: the state
-    goes to `waiting` first (nothing typed lands in the launcher), then ssh and what it started are ended and it
-    redials at once — not after the keepalive runs out. The Chat sync's ssh masters are closed too (`ssh -O exit`).
-    A shorter sleep leaves a live connection alone (Orca, Paseo do the same).
+    goes to `waiting` first (nothing typed lands in the launcher), then ssh and what it started get SIGINT (one `ps`
+    per wake) and it redials at once — not after the keepalive runs out. Measured on macOS: SIGINT ends a connected
+    ssh with 255 and a still-connecting one with 130, silently; SIGTERM gives 143 and `/bin/sh` prints «Terminated»
+    with the whole command. The launcher reconnects on 255 and 130. Once per session in 5 s; no marker within 3 s
+    (the ssh did not end) puts the state back to up. The Chat sync's ssh masters are closed too (`ssh -O exit`). A
+    shorter sleep leaves a live connection alone (Orca, Paseo do the same). A person's own `ControlMaster` for the
+    host is not ours to close: the next ssh may reuse a dead master until ssh's keepalive ends it (backlog).
   - The host's script says `fresh` before `connected` when this session's tmux session was not running there. After
     a connection held in this run, that means the host lost it (a restart): a notice says a new one started.
   - Over the terminal and the Chat, `RemoteConnectionBar` shows since when, the next try and Retry now (mosh's

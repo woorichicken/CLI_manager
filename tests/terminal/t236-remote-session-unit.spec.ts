@@ -202,7 +202,7 @@ test.describe('T236 remote sessions — main side', () => {
             expect(line).toBe(`exec /bin/sh ${shQuote(file)}`)
             expect(statSync(dir).mode & 0o777).toBe(0o700)
             expect(statSync(file).mode & 0o777).toBe(0o700)
-            expect(readFileSync(file, 'utf8')).toContain(`${shQuote(join(box.bin, 'ssh'))} -t -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 'macmini'`)
+            expect(readFileSync(file, 'utf8')).toContain(`${shQuote(join(box.bin, 'ssh'))} -t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 'macmini'`)
             expect(remote.hosts()).toEqual([])
 
             remote.end(SESSION_ID, { host: 'macmini' })
@@ -238,7 +238,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         }
     })
 
-    test('reconnect ladder: 1, 2, 5 s between failed tries, the seconds in each waiting marker; ssh gets a connect timeout', () => {
+    test('reconnect ladder: 1, 2, 5 s between failed tries, the seconds in each waiting marker; no connect timeout over the person\'s', () => {
         const box = sandbox({ sshFailures: 3 })
         try {
             const started = Date.now()
@@ -248,7 +248,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             expect(waits).toEqual([1, 2, 5])
             expect(stdout).toContain('Reconnecting in 5s')
             expect(Date.now() - started).toBeGreaterThanOrEqual(7_500)
-            expect(remoteLauncherScript({ host: 'macmini' }, SESSION_ID)).toContain('-o ConnectTimeout=10')
+            expect(remoteLauncherScript({ host: 'macmini' }, SESSION_ID)).not.toContain('ConnectTimeout')
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }
@@ -273,6 +273,41 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             // the try after it failed once more: the ladder started again (1 s), then the host answered
             expect(waits).toEqual([1, 2, 5, 1])
             expect(existsSync(`${script}.retry`)).toBe(false)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('review: an ssh ended by main\'s SIGINT while still connecting (130) reconnects too', () => {
+        const box = sandbox()
+        try {
+            // the first try ends with 130 (as a connecting ssh does on SIGINT, measured), the second ends normally
+            const once = '[ -f "$HOME/once" ] && exit 0; touch "$HOME/once"; exit 130'
+            const { status } = runLauncher(box, { host: 'macmini', command: once })
+            expect(status).toBe(0)
+            expect(readFileSync(box.log, 'utf8').match(/^ssh /gm)?.length).toBe(2)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('review: a stale connection that does not end (its ssh ignores SIGINT) shows as up again after 3 s', async () => {
+        const box = sandbox()
+        try {
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            remote.noteOutput(SESSION_ID, MARK('connected'))
+            const launcher = spawn('/bin/sh', ['-c', "trap '' INT; sleep 30"], { stdio: 'ignore' })
+            try {
+                await expect.poll(() => descendantsOf(launcher.pid!, spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout).length).toBeGreaterThan(0)
+                expect(remote.retryNow(SESSION_ID, launcher.pid!, 'stale')).toBe(true)
+                expect(remote.state(SESSION_ID)).toBe('waiting')
+                expect(remote.retryNow(SESSION_ID, launcher.pid!, 'stale')).toBe(false) // once per wake
+                await expect.poll(() => remote.state(SESSION_ID), { timeout: 5_000 }).toBe('connected')
+                expect(remote.inputRefusal(SESSION_ID)).toBeNull()
+            } finally {
+                launcher.kill('SIGKILL')
+            }
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }
@@ -309,8 +344,9 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             expect(info.retryAt! - Date.now()).toBeGreaterThan(8_000)
             expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(true)
             expect(existsSync(flag)).toBe(true)
-            expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(false) // resume, unlock and online together: once
-            expect(remote.retryNow(SESSION_ID, 1, 'person')).toBe(true) // the person's Retry now is never held back
+            // ending a wait is harmless twice: no cooldown (an `online` right after a wake still goes through — review)
+            expect(remote.retryNow(SESSION_ID, 1, 'online' as never)).toBe(true)
+            expect(remote.retryNow(SESSION_ID, 1, 'person')).toBe(true)
             // review: during a try (connecting after the wait) no flag — it would outlive a connection that then works
             rmSync(flag, { force: true })
             remote.noteOutput(SESSION_ID, MARK('connecting'))

@@ -8,6 +8,9 @@ const TICK_MS = 1_000
 /** How long the «started anew on the host» notice stays (it can be closed sooner). */
 const RESTARTED_NOTICE_MS = 120_000
 
+/** Notices closed by the person, by session: the bar unmounts when its session is hidden, the close must outlast it. */
+const closedNotices = new Map<string, number>()
+
 interface RemoteConnectionBarProps {
     sessionId: string
     host: string
@@ -30,7 +33,7 @@ export function RemoteConnectionBar({ sessionId, host }: RemoteConnectionBarProp
     const info = useRemoteConnectionInfo(sessionId)
     const [now, setNow] = useState(() => Date.now())
     const [asking, setAsking] = useState(false)
-    const [closedRestart, setClosedRestart] = useState<number | null>(null)
+    const [closedRestart, setClosedRestart] = useState<number | null>(() => closedNotices.get(sessionId) ?? null)
     const down = info?.state === 'waiting' || info?.state === 'failing'
     const restarted = info?.state === 'connected' && info.restartedAt !== undefined && info.restartedAt !== closedRestart
         && now - info.restartedAt < RESTARTED_NOTICE_MS
@@ -54,7 +57,10 @@ export function RemoteConnectionBar({ sessionId, host }: RemoteConnectionBarProp
                 <span className="truncate">
                     The session was not running on {remoteHostLabel(host)} any more (did it restart?) — a new one started there.
                 </span>
-                <button type="button" aria-label="Close" onClick={() => setClosedRestart(info.restartedAt ?? null)} className="shrink-0 rounded px-1 hover:bg-white/10">
+                <button type="button" aria-label="Close" onClick={() => {
+                    if (info.restartedAt !== undefined) closedNotices.set(sessionId, info.restartedAt)
+                    setClosedRestart(info.restartedAt ?? null)
+                }} className="shrink-0 rounded px-1 hover:bg-white/10">
                     ×
                 </button>
             </div>

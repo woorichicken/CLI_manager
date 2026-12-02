@@ -46,6 +46,13 @@ export const REMOTE_TMUX_SOCKET = 'climanager'
 export const SSH_CONNECTION_FAILED = 255
 
 /**
+ * ssh ended by main's SIGINT (RemoteSessions.retryNow) before its connection was up — measured on macOS:
+ * SIGINT ends an ssh that is still connecting with 130 and no line, a connected one with 255; SIGTERM gives
+ * 143 and makes /bin/sh print «Terminated» with the whole command. The launcher reconnects on both.
+ */
+export const SSH_INTERRUPTED = 130
+
+/**
  * Seconds before each reconnect attempt after the connection drops: quick at first, then every 30 s
  * (Orca's ladder, measured 2026-12-02: 1, 2, 5, 5, 10, 10, 10, 30 …). Back to the first step once a
  * connection held (`RECONNECT_HELD_SECONDS`), or when main asks for a retry now (wake, network back).
@@ -53,13 +60,11 @@ export const SSH_CONNECTION_FAILED = 255
 export const RECONNECT_DELAYS_SECONDS = [1, 2, 5, 5, 10, 10, 10, 30] as const
 
 /**
- * An ssh that ran this long before ending had connected: the next drop starts the ladder again. A failed
- * connect ends within `ssh -o ConnectTimeout` (10 s) unless a prompt waits for a person.
+ * An ssh that ran this long before ending had connected: the next drop starts the ladder again. A slow
+ * failure (a dead host's TCP timeout) also restarts it — harmless, its tries are already far apart. No
+ * `ConnectTimeout` of ours: on the command line it would beat the person's own (a slow bastion's) in ssh config.
  */
 export const RECONNECT_HELD_SECONDS = 20
-
-/** How long ssh may take to reach the host before the attempt counts as failed. */
-export const REMOTE_CONNECT_TIMEOUT_SECONDS = 10
 
 /**
  * ssh's own keepalive: a probe every 15 s, given up after 3 unanswered — a dead network (a sleeping
@@ -306,7 +311,6 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
     const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in %ss (Ctrl-C stops).`
     const ssh = [
         sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), '-t',
-        '-o', `ConnectTimeout=${REMOTE_CONNECT_TIMEOUT_SECONDS}`,
         '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
         shQuote(target.host), shQuote(remoteSshCommand(target, sessionId))
     ].join(' ')
@@ -325,7 +329,7 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
         '  start=$(date +%s)',
         `  ${ssh}`,
         '  code=$?',
-        `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && exit "$code"`,
+        `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && [ "$code" -ne ${SSH_INTERRUPTED} ] && exit "$code"`,
         `  [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
         `  d=$(echo ${RECONNECT_DELAYS_SECONDS.join(' ')} | cut -d ' ' -f $((n + 1)))`,
         `  [ "$n" -lt ${last - 1} ] && n=$((n + 1))`,

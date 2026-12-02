@@ -20,8 +20,11 @@ const LIST_TIMEOUT_MS = 12_000
 /** How long the kill on a session's end may take before ssh gives up (it runs in the background). */
 const KILL_CONNECT_TIMEOUT_SECONDS = 5
 
-/** One retry now per session within this window: a wake brings resume, unlock and `online` together. */
+/** One ended connection per session within this window: a wake brings resume, unlock and `online` together. */
 const RETRY_NOW_COOLDOWN_MS = 5_000
+
+/** How long an ended stale ssh has to show it (the launcher's next marker) before the state goes back to up. */
+const STALE_KILL_CONFIRM_MS = 3_000
 
 /**
  * A sleep longer than ssh's keepalive window: its connection is gone though ssh has not noticed yet — it
@@ -55,8 +58,10 @@ interface LiveRemote {
     since: number
     /** when the launcher tries again, from its `waiting:<s>` marker */
     retryAt?: number
-    /** the last retry now main asked for */
+    /** the last time main ended this connection (stale after a sleep) */
     retryAskedAt?: number
+    /** when the last marker came (cleared when main ends a connection — a marker after it shows the end took) */
+    markerAt?: number
     /** a reconnect found the host's session gone and started it anew */
     restartedAt?: number
     /**
@@ -130,8 +135,12 @@ export class RemoteSessions {
             const retryAt = state === 'connected' ? undefined : marker.retryIn !== undefined ? Date.now() + marker.retryIn * 1000 : entry.retryAt
             const sleeping = marker.state === 'waiting' ? (marker.retryIn ?? 0) > 0 : false
             if (marker.state === 'connected') rmSync(this.retryFlag(sessionId), { force: true })
-            if (state === entry.state && everConnected === entry.everConnected && retryAt === entry.retryAt && sleeping === Boolean(entry.sleeping)) continue
-            entry = { ...entry, state, everConnected, retryAt, sleeping, since: state === entry.state ? entry.since : Date.now() }
+            if (state === entry.state && everConnected === entry.everConnected && retryAt === entry.retryAt && sleeping === Boolean(entry.sleeping)) {
+                entry = { ...entry, markerAt: Date.now() }
+                this.live.set(sessionId, entry)
+                continue
+            }
+            entry = { ...entry, state, everConnected, retryAt, sleeping, markerAt: Date.now(), since: state === entry.state ? entry.since : Date.now() }
             this.setState(sessionId, entry)
         }
     }
@@ -163,54 +172,66 @@ export class RemoteSessions {
      *  - waiting / failing, while the launcher waits between tries: the flag file ends the wait within a second.
      *    During a try it is left alone — it is already trying (and may sit at a password prompt).
      *  - connected, `stale` only: the state goes to waiting first — nothing may be typed into the launcher
-     *    while ssh is being ended — then the flag, then ssh and what it started are ended, found and signalled
-     *    in one synchronous step. ssh exits 255 on SIGTERM, the launcher's ordinary reconnect, and the flag ends
-     *    its wait at once. Ending a newer ssh by a race costs one more reconnect, never the terminal: the flag
-     *    never decides whether to reconnect (Codex review). A connection after a short sleep is left alone.
+     *    while ssh is being ended — then the flag, then ssh and what it started get SIGINT, found and signalled
+     *    in one synchronous step. ssh exits 255 (or 130 if it was still connecting) — the launcher reconnects on
+     *    both, and the flag ends its wait at once. Ending a newer ssh by a race costs one more reconnect, never
+     *    the terminal: the flag never decides whether to reconnect (reviews). No marker within 3 s: the state goes
+     *    back to up. A connection after a short sleep is left alone.
      *  - connecting: left alone — it may be a password or host key prompt.
      * Returns whether it asked.
      */
-    retryNow(sessionId: string, pid: number | undefined, reason: RemoteRetryReason): boolean {
+    retryNow(sessionId: string, pid: number | undefined, reason: RemoteRetryReason, processes?: () => string): boolean {
         const entry = this.live.get(sessionId)
         if (!entry || entry.state === 'connecting') return false
         if (entry.state === 'connected' && reason !== 'stale') return false
         if (entry.state !== 'connected' && !entry.sleeping) return false
         const now = Date.now()
-        if (reason !== 'person' && entry.retryAskedAt !== undefined && now - entry.retryAskedAt < RETRY_NOW_COOLDOWN_MS) return false
         const flag = this.retryFlag(sessionId)
+        if (entry.state !== 'connected') {
+            // ends a wait: harmless to ask twice, so no cooldown (an `online` right after a wake must still go through)
+            try {
+                writeFileSync(flag, '', { mode: 0o600 })
+            } catch {
+                return false
+            }
+            this.setState(sessionId, { ...entry, retryAt: now })
+            return true
+        }
+        // ending a connection: once per session in the cooldown (resume, unlock and `online` arrive together)
+        if (entry.retryAskedAt !== undefined && now - entry.retryAskedAt < RETRY_NOW_COOLDOWN_MS) return false
+        if (pid === undefined) return false
+        // ssh and what it started (a ProxyCommand; the test host's fake remote side) — never the launcher. Read
+        // and signalled in one synchronous step; one `ps` shared by every session of a wake (`processes`).
+        let children: number[] = []
+        try {
+            children = descendantsOf(pid, processes ? processes() : listProcesses())
+        } catch {
+            children = []
+        }
+        if (children.length === 0) return false
         try {
             writeFileSync(flag, '', { mode: 0o600 })
         } catch {
-            return false
+            // no flag: the launcher still reconnects on ssh's exit, after its first step
         }
-        if (entry.state === 'connected') {
-            if (pid === undefined) {
-                rmSync(flag, { force: true })
-                return false
-            }
-            // ssh and what it started (a ProxyCommand; the test host's fake remote side) — never the launcher.
-            // Synchronous, once per wake (~30 ms): the tree read is the one signalled.
-            let children: number[] = []
+        const before = entry
+        this.setState(sessionId, { ...entry, state: 'waiting', since: now, retryAt: now, retryAskedAt: now, sleeping: false, markerAt: undefined })
+        for (const child of children) {
             try {
-                children = descendantsOf(pid, execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5_000 }))
+                // SIGINT: ssh ends with 255 (connected) or 130 (still connecting) — the launcher reconnects on both,
+                // and /bin/sh prints nothing (SIGTERM made it print «Terminated» with the whole command)
+                process.kill(child, 'SIGINT')
             } catch {
-                children = []
+                // already gone
             }
-            if (children.length === 0) {
-                rmSync(flag, { force: true })
-                return false
-            }
-            this.setState(sessionId, { ...entry, state: 'waiting', since: now, retryAt: now, retryAskedAt: now, sleeping: false })
-            for (const child of children) {
-                try {
-                    process.kill(child, 'SIGTERM')
-                } catch {
-                    // already gone
-                }
-            }
-            return true
         }
-        this.setState(sessionId, { ...entry, retryAt: now, retryAskedAt: now })
+        // nothing came of it (an ssh that ignores SIGINT, …): no marker since — it was never down, show it as up
+        setTimeout(() => {
+            const now2 = this.live.get(sessionId)
+            if (now2 && now2.state === 'waiting' && now2.retryAskedAt === now && now2.markerAt === undefined) {
+                this.setState(sessionId, { ...now2, state: before.state, since: before.since, retryAt: undefined })
+            }
+        }, STALE_KILL_CONFIRM_MS)
         return true
     }
 
@@ -350,4 +371,9 @@ export function descendantsOf(pid: number, psOutput: string): number[] {
         queue.push(...(children.get(next) ?? []))
     }
     return found
+}
+
+/** Every process with its parent, for `descendantsOf` — once per wake. */
+export function listProcesses(): string {
+    return execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5_000 })
 }
