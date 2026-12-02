@@ -346,6 +346,8 @@ const api = {
 
     // Sidebar status dots, judged in main from the screen mirrors (Settings > Sidebar)
     getSessionScreenStatuses: (): Promise<SessionScreenStatusMessage> => ipcRenderer.invoke('get-session-screen-statuses'),
+    /** The sessions on the main window's screen, for "Finished — not viewed yet" (main ignores other windows). */
+    setOnScreenSessions: (sessionIds: string[]): void => ipcRenderer.send('on-screen-sessions', sessionIds),
     onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => {
         const listener = (_e: unknown, message: SessionScreenStatusMessage) => callback(message)
         ipcRenderer.on(SESSION_SCREEN_STATUS_CHANNEL, listener)

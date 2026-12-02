@@ -55,6 +55,7 @@ import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
+import { UnseenDone } from './UnseenDone'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -888,10 +889,20 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
+// "Finished — not viewed yet": seen = the main window is focused and the session is on its screen.
+// Test windows are never shown, so they can never be focused: tests set the focus by hand (main only, test builds).
+const unseenDone = new UnseenDone(() => {
+    if (process.env.CLIMANGER_TEST_USERDATA) {
+        const override = (globalThis as { __mainWindowFocused?: boolean }).__mainWindowFocused
+        if (override !== undefined) return override
+    }
+    return mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isFocused()
+})
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
     lastTurnError: lastTurnApiError,
+    unseenDone,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
     // Tests read tick timings from main (window.__termDebug has no view of main).
     onTick: process.env.CLIMANGER_TERM_DEBUG === '1'
@@ -1298,6 +1309,8 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     // terminal history comes back from the main-process mirror.
     const window = mainWindow
     const reloads: number[] = []
+    // a reloading renderer reports its screen again once it is up; until then nothing is on it
+    window.webContents.on('did-start-loading', () => unseenDone.setOnScreen([]))
     window.webContents.on('render-process-gone', (_event, details) => {
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
         if (details.reason === 'clean-exit' || window.isDestroyed()) return
@@ -2570,6 +2583,12 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('get-session-screen-statuses', () => sessionScreenStatus.snapshot())
+    // the sessions on the main window's screen, sent when they change — the poller reads it each tick to clear
+    // and to skip "Finished — not viewed yet" marks. Other windows (Grid, Loop) do not count as seeing.
+    ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+        unseenDone.setOnScreen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+    })
 
     // Shell Path Validation
     ipcMain.handle('validate-shell-path', async (_, shellPath: string) => {

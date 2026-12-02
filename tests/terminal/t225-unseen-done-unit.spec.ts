@@ -1,0 +1,153 @@
+import { test, expect } from '@playwright/test'
+import { SessionScreenStatusPoller } from '../../src/main/SessionScreenStatus'
+import { UnseenDone } from '../../src/main/UnseenDone'
+import type { SessionScreenStatusMessage } from '../../src/shared/types'
+
+/**
+ * T225 — "Finished — not viewed yet" (agent visualisation ①, herdr Done), without Electron.
+ *
+ * A fake mirror (as T66's poller tests) and the real UnseenDone: a turn that ends (working → idle) while the
+ * session is not on the focused main window shows as `done`; looking at it clears it; working again, a question
+ * or an error take its place; a turn that ends while you watch never lights up.
+ *
+ * Fails on the code before this change (the old poller with UnseenDone.ts beside it): the poller ignores the
+ * `unseenDone` dependency, so the ended turn shows as `idle` — never `done`.
+ */
+
+function fakeMirror() {
+    const screens = new Map<string, { busy: boolean; question: string | null; outputAt: number; exited?: boolean }>()
+    return {
+        screens,
+        ids: () => [...screens.keys()],
+        hasExited: (id: string) => screens.get(id)?.exited ?? false,
+        lastOutputAt: (id: string) => screens.get(id)?.outputAt ?? 0,
+        screenStatus: (id: string) => {
+            const s = screens.get(id)!
+            return { busy: s.busy, question: s.question }
+        }
+    }
+}
+
+function setup(options: { errors?: Map<string, string> } = {}) {
+    const mirror = fakeMirror()
+    const sent: SessionScreenStatusMessage[] = []
+    let now = 10_000
+    let focused = true
+    const unseen = new UnseenDone(() => focused)
+    const p = new SessionScreenStatusPoller({
+        mirror,
+        hookStatus: () => null,
+        lastTurnError: (id) => options.errors?.get(id) ?? null,
+        unseenDone: unseen,
+        publish: (m) => sent.push(m),
+        now: () => now
+    })
+    /** One tick a second later, after the screen printed (so it is read again). */
+    const step = (id?: string, screen?: { busy: boolean; question?: string | null }) => {
+        now += 1000
+        if (id && screen) mirror.screens.set(id, { busy: screen.busy, question: screen.question ?? null, outputAt: now - 1 })
+        return p.tick()
+    }
+    return { mirror, sent, p, unseen, step, setFocused: (value: boolean) => { focused = value }, now: () => now }
+}
+
+test.describe('T225 unseen done', () => {
+    test('a turn that ends off screen is done; looking at it clears it', () => {
+        const { p, unseen, step } = setup()
+        unseen.setOnScreen(['home'])
+        step('a', { busy: true })
+        expect(step('a', { busy: false })).toEqual([{ sessionId: 'a', state: 'done', unseenSince: 12_000 }])
+        // stays green, unchanged, while nobody looks — and nothing more is sent
+        expect(step()).toEqual([])
+        expect(p.snapshot().changes).toEqual([{ sessionId: 'a', state: 'done', unseenSince: 12_000 }])
+        // the person opens it
+        unseen.setOnScreen(['a'])
+        expect(step()).toEqual([{ sessionId: 'a', state: 'idle' }])
+        // moving away again does not bring the dot back: that turn was seen
+        unseen.setOnScreen(['home'])
+        expect(step()).toEqual([])
+    })
+
+    test('a turn that ends while you watch never lights up', () => {
+        const { unseen, step } = setup()
+        unseen.setOnScreen(['a'])
+        step('a', { busy: true })
+        expect(step('a', { busy: false })).toEqual([{ sessionId: 'a', state: 'idle' }])
+        unseen.setOnScreen(['home'])
+        expect(step()).toEqual([])
+    })
+
+    test('a split pane counts as seen; a session on screen in an unfocused window does not, until you come back', () => {
+        const { unseen, step, setFocused } = setup()
+        unseen.setOnScreen(['a', 'b'])
+        step('a', { busy: true })
+        step('b', { busy: true })
+        setFocused(false)
+        expect(step('a', { busy: false })).toEqual([{ sessionId: 'a', state: 'done', unseenSince: 13_000 }])
+        setFocused(true)
+        expect(step('b', { busy: false })).toEqual([{ sessionId: 'a', state: 'idle' }, { sessionId: 'b', state: 'idle' }])
+    })
+
+    test('a question and an error win over done', () => {
+        const errors = new Map<string, string>()
+        const { unseen, step } = setup({ errors })
+        unseen.setOnScreen(['home'])
+        step('q', { busy: true })
+        step('e', { busy: true })
+        step('q', { busy: false })
+        expect(step('q', { busy: false, question: 'Do you want to proceed?' })).toEqual([
+            { sessionId: 'q', state: 'waiting', question: 'Do you want to proceed?' }
+        ])
+        // answered, back at the box: the question replaced the mark — no green from the turn before it
+        expect(step('q', { busy: false })).toEqual([{ sessionId: 'q', state: 'idle' }])
+
+        // the error read can come a tick after the turn ended (its foreground check is async): red replaces green
+        expect(step('e', { busy: false })).toEqual([{ sessionId: 'e', state: 'done', unseenSince: 16_000 }])
+        errors.set('e', 'API Error: Connection dropped (ECONNRESET).')
+        expect(step()).toEqual([{ sessionId: 'e', state: 'error', error: 'API Error: Connection dropped (ECONNRESET).' }])
+        // back at the shell, the red goes — and the green does not come back
+        errors.delete('e')
+        expect(step()).toEqual([{ sessionId: 'e', state: 'idle' }])
+    })
+
+    test('working → idle → working (a false idle under load) leaves no green dot', () => {
+        const { unseen, step, p } = setup()
+        unseen.setOnScreen(['home'])
+        step('a', { busy: true })
+        expect(step('a', { busy: false })).toEqual([{ sessionId: 'a', state: 'done', unseenSince: 12_000 }])
+        expect(step('a', { busy: true })).toEqual([{ sessionId: 'a', state: 'working' }])
+        expect(unseen.marked().size).toBe(0)
+        // the real end: green again, from the new end
+        expect(step('a', { busy: false })).toEqual([{ sessionId: 'a', state: 'done', unseenSince: 14_000 }])
+        expect(p.snapshot().changes).toHaveLength(1)
+    })
+
+    test('exited and closed sessions drop their mark; stop forgets every mark', () => {
+        const { mirror, unseen, step, p } = setup()
+        unseen.setOnScreen([])
+        step('x', { busy: true })
+        step('y', { busy: true })
+        step('z', { busy: true })
+        mirror.screens.get('x')!.exited = true
+        mirror.screens.set('z', { busy: false, question: null, outputAt: 1 })
+        mirror.screens.delete('y')
+        // x exited, y closed (no mirror): neither is a turn to read; z ended normally
+        expect(step('z', { busy: false })).toEqual([
+            { sessionId: 'x', state: 'idle' },
+            { sessionId: 'z', state: 'done', unseenSince: 14_000 },
+            { sessionId: 'y', state: 'idle' }
+        ])
+        expect([...unseen.marked().keys()]).toEqual(['z'])
+        p.start()
+        p.stop()
+        expect(unseen.marked().size).toBe(0)
+        expect(p.snapshot()).toEqual({ enabled: false, reset: true, changes: [] })
+    })
+
+    test('the first look at a session already idle is not an ended turn', () => {
+        const { unseen, step } = setup()
+        unseen.setOnScreen([])
+        expect(step('a', { busy: false })).toEqual([])
+        expect(step()).toEqual([])
+    })
+})

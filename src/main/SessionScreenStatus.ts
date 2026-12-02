@@ -1,4 +1,5 @@
 import type { AgentStatusUpdate, SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../shared/types'
+import type { UnseenDone } from './UnseenDone'
 
 /**
  * Sidebar status dots without hooks (Settings > Sidebar "Show Session Status").
@@ -39,6 +40,11 @@ interface Deps {
      */
     lastTurnError?: (sessionId: string) => string | null
     publish: (message: SessionScreenStatusMessage) => void
+    /**
+     * Turns that ended while the person was not looking show as `done` (green). Only the sidebar's poller has
+     * one; the phone's own poller leaves it out, so its turn-end alerts still see `idle`.
+     */
+    unseenDone?: UnseenDone
     /** Test instrumentation: how long one tick took and how many sessions it covered. */
     onTick?: (ms: number, sessions: number) => void
     now?: () => number
@@ -54,6 +60,8 @@ export class SessionScreenStatusPoller {
     private timer: ReturnType<typeof setInterval> | null = null
     private readonly reads = new Map<string, ScreenRead>()
     private readonly shown = new Map<string, SessionScreenStatus>()
+    /** What judge() said last tick, before `done` is applied — the turn-ended edge is read from it. */
+    private readonly judged = new Map<string, SessionScreenState>()
 
     constructor(private readonly deps: Deps) {}
 
@@ -83,6 +91,9 @@ export class SessionScreenStatusPoller {
         this.timer = null
         this.reads.clear()
         this.shown.clear()
+        this.judged.clear()
+        // a turn that ends while the reader is off is never seen ending: no marks survive a stop
+        this.deps.unseenDone?.clear()
         this.deps.publish({ enabled: false, reset: true, changes: [] })
     }
 
@@ -99,7 +110,7 @@ export class SessionScreenStatusPoller {
         const changes: SessionScreenStatus[] = []
 
         for (const id of ids) {
-            const next = this.judge(id, now)
+            const next = this.markUnseen(id, this.judge(id, now), now)
             const prev = this.shown.get(id)
             if (next.state === 'idle') {
                 if (prev) {
@@ -108,7 +119,7 @@ export class SessionScreenStatusPoller {
                 }
                 continue
             }
-            if (!prev || prev.state !== next.state || prev.question !== next.question || prev.error !== next.error) {
+            if (!prev || prev.state !== next.state || prev.question !== next.question || prev.error !== next.error || prev.unseenSince !== next.unseenSince) {
                 this.shown.set(id, next)
                 changes.push(next)
             }
@@ -124,10 +135,30 @@ export class SessionScreenStatusPoller {
         for (const id of [...this.reads.keys()]) {
             if (!live.has(id)) this.reads.delete(id)
         }
+        for (const id of [...this.judged.keys()]) {
+            if (live.has(id)) continue
+            this.judged.delete(id)
+            this.deps.unseenDone?.forget(id)
+        }
 
         if (changes.length > 0) this.deps.publish({ enabled: true, reset: false, changes })
         this.deps.onTick?.(performance.now() - started, ids.length)
         return changes
+    }
+
+    /** An idle session whose turn ended unseen shows as `done`; everything else as judged. */
+    private markUnseen(id: string, judged: SessionScreenStatus, now: number): SessionScreenStatus {
+        const previous = this.judged.get(id)
+        this.judged.set(id, judged.state)
+        const unseen = this.deps.unseenDone
+        if (!unseen) return judged
+        // an agent that exited (back at nothing) is not waiting to be read
+        if (judged.state === 'idle' && this.deps.mirror.hasExited(id)) {
+            unseen.forget(id)
+            return judged
+        }
+        const since = unseen.observe(id, previous, judged.state, now)
+        return since === null ? judged : { sessionId: id, state: 'done', unseenSince: since }
     }
 
     private judge(id: string, now: number): SessionScreenStatus {
