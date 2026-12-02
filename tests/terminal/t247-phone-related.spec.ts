@@ -75,16 +75,18 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** a 390×844 touch phone let in as `tailscale serve` does */
-async function openPhone(app: ElectronApplication, url: string, partition: string): Promise<{ phone: Page; cdp: CDPSession }> {
+async function openPhone(app: ElectronApplication, url: string, partition: string, owner = true): Promise<{ phone: Page; cdp: CDPSession }> {
     const opened = app.waitForEvent('window')
     await app.evaluate(({ BrowserWindow, session }, o) => {
         const jar = session.fromPartition(o.partition)
-        jar.webRequest.onBeforeSendHeaders((details, callback) => {
-            callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
-        })
+        if (o.owner) {
+            jar.webRequest.onBeforeSendHeaders((details, callback) => {
+                callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
+            })
+        }
         const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
         void win.loadURL(o.url)
-    }, { url, partition, owner: OWNER })
+    }, { url, partition, owner: owner ? OWNER : '' })
     const phone = await opened
     await phone.waitForLoadState('domcontentloaded')
     const cdp = await phone.context().newCDPSession(phone)
@@ -171,12 +173,17 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
         const memo = box('[data-testid="phone-memo-button"]')
         const related = box('[data-testid="phone-related-button"]')
         const lens = box('.phone-lens')
-        return { titleWidth: title.width, memoRight: memo.right, relatedLeft: related.left, relatedRight: related.right, lensLeft: lens.left, lensRight: lens.right, width: window.innerWidth }
+        return { titleWidth: title.width, memoLeft: memo.left, memoRight: memo.right, relatedLeft: related.left, relatedRight: related.right, lensLeft: lens.left, lensRight: lens.right, width: window.innerWidth }
     })
-    // before the Related button the name had 92px here (memo 36 + Chat | Terminal); the pair of 30px buttons leaves it about 66 (two 36px buttons left 48)
+    // Chat | Terminal as icons (d5efaf86's way): Memo and Related a finger wide, and the name more room than the
+    // 92px it had before the Related button (memo 36 + labelled Chat | Terminal)
     console.log(`[T247] header title width ${header.titleWidth.toFixed(1)}px`)
-    expect(header.titleWidth, 'the name keeps room').toBeGreaterThanOrEqual(56)
-    expect(header.relatedRight - header.relatedLeft).toBeGreaterThanOrEqual(30)
+    expect(header.titleWidth, 'the name keeps room').toBeGreaterThanOrEqual(92)
+    expect(header.relatedRight - header.relatedLeft, 'a finger').toBeGreaterThanOrEqual(44)
+    expect(header.memoRight - header.memoLeft, 'a finger').toBeGreaterThanOrEqual(44)
+    expect(header.lensRight - header.lensLeft, 'two finger-wide tabs').toBeGreaterThanOrEqual(88)
+    await expect(phone.getByTestId('phone-lens-chat')).toHaveAttribute('aria-label', 'Chat')
+    await expect(phone.getByTestId('phone-lens-terminal')).toHaveAttribute('title', 'Terminal')
     expect(header.relatedLeft).toBeGreaterThanOrEqual(header.memoRight - 0.5)
     expect(header.lensLeft).toBeGreaterThanOrEqual(header.relatedRight - 0.5)
     expect(header.lensRight).toBeLessThanOrEqual(header.width)
@@ -255,4 +262,69 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     await expect(phone.getByTestId('phone-related-empty')).toBeVisible()
     await expect(phone.getByTestId('phone-related-group')).toHaveCount(0)
     await shot(phone, 'D-related-empty-390')
+})
+
+test('T247 wide screen (1024): the sheet sits beside the list; ✕ and Back close it', async () => {
+    test.setTimeout(180_000)
+    const { app, base } = await launch()
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${LEAD_A}&view=terminal`, 't247-wide')
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false })
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
+    await expect(phone.getByTestId('phone-sidebar')).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    const sheet = phone.getByTestId('phone-related-sheet')
+    await expect(sheet).toBeVisible()
+    await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
+    await shot(phone, 'E-related-wide-1024')
+    // beside the list, inside the screen, and the list is still what a tap lands on
+    const sidebar = (await phone.getByTestId('phone-sidebar').boundingBox())!
+    const box = (await sheet.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width - 1)
+    expect(box.x + box.width).toBeLessThanOrEqual(1024)
+    const listOnTop = await phone.evaluate(() => {
+        const r = document.querySelector('[data-testid="phone-sidebar"]')!.getBoundingClientRect()
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-testid="phone-sidebar"]') !== null
+    })
+    expect(listOnTop, 'the list beside the sheet is not under its scrim').toBe(true)
+    // ✕ closes it
+    await tap(cdp, phone, '[data-testid="phone-related-close"]')
+    await expect(sheet).toHaveCount(0)
+    // Back closes it, the session stays
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await expect(sheet).toBeVisible()
+    await phone.goBack()
+    await expect(sheet).toHaveCount(0)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
+    // a row still opens its session here
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await tap(cdp, phone, `[data-related-row="${CHIEF}"]`)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${CHIEF}"]`)).toBeVisible()
+    await expect(sheet).toHaveCount(0)
+})
+
+test('T247 a view-only device: the sheet opens and a row goes to that session, with nothing to type in', async () => {
+    test.setTimeout(180_000)
+    const { app, page, base } = await launch()
+    await page.locator('[title^="Settings"]').first().click()
+    await page.getByTestId('settings-category-phone').click()
+    await page.getByTestId('phone-pair-watch').click()
+    const watchCode = (await page.getByTestId('phone-pair-code-mac').textContent())!.replace(/\D/g, '')
+    const { phone, cdp } = await openPhone(app, `${base}/`, 't247-watch', false)
+    await phone.getByTestId('phone-pair-code').fill(watchCode)
+    await phone.getByTestId('phone-pair-submit').click()
+    expect(await phone.evaluate(async () => (await (await fetch('/api/phone/me')).json()).role)).toBe('watch')
+    await phone.goto(`${base}/?session=${LEAD_A}&view=terminal`)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
+    // a view-only header: the name is not a rename button
+    await expect(phone.getByTestId('phone-session-rename')).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await expect(phone.getByTestId('phone-related-sheet')).toBeVisible()
+    await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
+    // read-only: no field, no add or remove in the sheet
+    await expect(phone.locator('[data-testid="phone-related-sheet"] input, [data-testid="phone-related-sheet"] textarea')).toHaveCount(0)
+    await shot(phone, 'F-related-watch-390')
+    await tap(cdp, phone, `[data-related-row="${WORKER}"]`)
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible()
+    await expect(phone.getByTestId('phone-related-sheet')).toHaveCount(0)
+    await expect(phone.getByTestId('phone-session-rename')).toHaveCount(0)
 })

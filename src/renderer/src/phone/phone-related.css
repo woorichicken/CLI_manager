@@ -135,13 +135,24 @@
     color: var(--text-white);
 }
 /*
- * Memo and Related side by side in the header: narrower than the other icon buttons and drawn as one pair, so the
- * session's name keeps its room at 390 next to Chat | Terminal (T247 measures it). Still a finger's height.
+ * The session header at 390 (talk-agent-viz decision, 12-03): Chat | Terminal are icons only, as the Mac header (d5efaf86),
+ * so Memo and Related get a finger's width and the name keeps its room. Kept here, beside the button that needed it.
  */
 .phone-header .phone-memo-button,
 .phone-header .phone-related-button {
-    width: 30px;
+    width: 44px;
 }
-.phone-header .phone-memo-button + .phone-related-button {
-    margin-left: -6px;
+.phone-header .phone-lens button {
+    width: 44px;
+    height: 34px;
+    padding: 0;
+}
+/*
+ * Wide (PhoneApp WIDE, 768px+): the list stays beside the sheet and tappable, as it stays beside the Dock panel and a
+ * session. The sheet is drawn on <body> (a portal), so the page's .phone-wide class does not reach it — the same query.
+ */
+@media (min-width: 768px) {
+    .phone-related-layer {
+        left: 300px;
+    }
 }

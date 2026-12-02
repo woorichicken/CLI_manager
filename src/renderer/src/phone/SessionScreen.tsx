@@ -202,11 +202,12 @@ export function SessionScreen({
                 </button>
                 {chatAvailable && (
                     <div className="phone-seg phone-lens" role="group" aria-label="Chat or terminal">
-                        <button type="button" aria-pressed={view === 'chat'} data-testid="phone-lens-chat" onClick={() => switchLens('chat')}>
-                            <MessageSquareText size={14} /> Chat
+                        {/* icons only, as the Mac header (d5efaf86): the room goes to the name and finger-sized buttons */}
+                        <button type="button" aria-label="Chat" title="Chat" aria-pressed={view === 'chat'} data-testid="phone-lens-chat" onClick={() => switchLens('chat')}>
+                            <MessageSquareText size={17} />
                         </button>
-                        <button type="button" aria-pressed={view === 'terminal'} data-testid="phone-lens-terminal" onClick={() => switchLens('terminal')}>
-                            <TerminalSquare size={14} /> Terminal
+                        <button type="button" aria-label="Terminal" title="Terminal" aria-pressed={view === 'terminal'} data-testid="phone-lens-terminal" onClick={() => switchLens('terminal')}>
+                            <TerminalSquare size={17} />
                         </button>
                     </div>
                 )}
