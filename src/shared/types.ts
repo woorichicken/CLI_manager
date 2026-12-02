@@ -815,7 +815,13 @@ export interface SessionScreenStatus {
 
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
 export interface SessionScreenStatusMessage {
+    /** The sidebar shows the dots (Settings › Sidebar 「Show Session Status」); false = rows keep their old badges. */
     enabled: boolean
+    /**
+     * The poller is judging at all — also while only the Board tab needs it (agent visualisation ③). Missing from
+     * an older sender: read as `enabled`.
+     */
+    running?: boolean
     reset: boolean
     changes: SessionScreenStatus[]
 }
@@ -1222,6 +1228,8 @@ export interface SessionPeek {
     lastLine: string
     /** `lastLine` is the agent's recap — a sentence, not a raw row such as a prompt with a path. */
     lastLineIsRecap: boolean
+    /** When the session last printed anything (ms since epoch, 0 = never) — the Board card's time. */
+    lastOutputAt?: number
 }
 
 /**

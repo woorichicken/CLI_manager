@@ -242,6 +242,8 @@ declare global {
             onControlApiMasters: (callback: (masters: ControlApiMasters) => void) => () => void
             getSessionScreenStatuses: () => Promise<SessionScreenStatusMessage>
             setOnScreenSessions: (sessionIds: string[]) => void
+            /** A Board tab is open in the main window (the status poller runs for it — agent visualisation ③). */
+            setBoardTabOpen: (open: boolean) => void
             onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => () => void
 
             // Session header "Related sessions"

@@ -921,9 +921,18 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
         : undefined
 })
 
-function applySessionStatusSetting(settings: UserSettings | undefined): void {
-    if (settings?.showSessionStatus === true) sessionScreenStatus.start()
+// The poller runs for any of its reasons: the sidebar's dots (Settings › Sidebar 「Show Session Status」) or a Board
+// tab open in the main window (agent visualisation ③). The sidebar rows follow the setting alone.
+let sidebarStatusShown = false
+let boardTabOpen = false
+function applySessionStatusReasons(): void {
+    sessionScreenStatus.setSidebarShown(sidebarStatusShown)
+    if (sidebarStatusShown || boardTabOpen) sessionScreenStatus.start()
     else sessionScreenStatus.stop()
+}
+function applySessionStatusSetting(settings: UserSettings | undefined): void {
+    sidebarStatusShown = settings?.showSessionStatus === true
+    applySessionStatusReasons()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -2594,6 +2603,15 @@ app.whenReady().then(async () => {
     ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
         unseenDone.setOnScreen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+    })
+    // The main window says whether a Board tab is open (sent on mount too, so a reload with no tab turns it off).
+    // Other windows render the App as well and never count.
+    ipcMain.on('board-tab-open', (event, open: unknown) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+        const next = open === true
+        if (next === boardTabOpen) return
+        boardTabOpen = next
+        applySessionStatusReasons()
     })
 
     // Shell Path Validation

@@ -27,6 +27,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - 참고 오픈소스: herdr `pane_agent_status(state, seen)`(Done) · Whosup 보드(정렬·「다음 볼 칸」) · multica(이슈 보드 — 상태 칸·하위 이슈·맡은 에이전트) · React Flow 류 노드 지도. 코드를 옮기면 라이선스와 출처를 그 파일에 적는다.
 - 순서(PR 하나씩, ship-bar `check --base origin/main --run` GO 면 T1·T2 는 세션이 머지, T3 는 PR 까지): ① 「끝났는데 안 봄」 상태(아래 항목) → ② 사이드바 스위치 셋 → ③ View ▾ 진입 + Board 탭 → ④ Map 탭 + Related 창 합침(결정 기록 0017 을 같은 PR 에). 각 PR 본문에 폰 한 줄(`.claude/rules/phone-parity-checklist.md`) — 폰 Board 는 백로그 항목으로.
 - 정하지 않은 것: 스위치 셋의 첫 값 — 기본 켬으로 두고(상태 점이 꺼져 있으면 셋 다 안 보임) 리뷰에서 바꾼다.
+- 진행(2026-12-02, ③ PR `feat/agent-viz-board`): View ▾ 구분선 아래 「Board →」(Map 줄은 ④ 까지 숨김) · Board 탭(`components/Board/`, 메인 탭 줄의 앱 탭 `app:board`, 저장 안 함) — Group Lead | Status · Board | List · Agent·Role 거르기 · 눈 메뉴(그룹마다 localStorage) · 카드 누르면 그 세션. 폴러는 「켜는 이유」 둘(사이드바 설정 · 열린 Board 탭)로 돈다(T230·T231, 비용 T232). 폰 Board 는 아래 「폰 ↔ Mac 격차 — Board 탭이 폰에 없다」. **남은 것**: ④ Map 탭 + Related 합침.
 - Owner: 팀장 세션 agent-viz (standup-1201 대화 세션이 엶)
 - 진행 ②(2026-12-02 PR `feat/agent-viz-sidebar-summary`): Settings › Sidebar 「Show Session Status」 아래 스위치 셋(`components/SessionStatusOptions.tsx`, 첫 값 켬 · 점이 꺼지면 흐림) · All sessions(List·Tree) 도구 줄 아래 상태 요약 띠(`Sidebar/SidebarStatusSummary.tsx` — waiting·error·done 알약 + N working, 누르면 거름 · 다시 누름·Esc 로 풂) · 접힌 가지 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`) · 「봄」에 자리에 있음(유휴 < 120초)을 더함(T226·T225). 띠는 Folders 보기엔 없다. 남은 것: 접힌 가지 요약에 error·done 을 더할지(목업은 waiting 만) · Folders 보기 띠.
 - 자리 판정 둘을 한곳으로: 「봄」의 자리에 있음(`src/main/index.ts` `AT_DESK_IDLE_SECONDS`)과 폰 푸시의 `macInUse`(`src/main/phone/phoneSetup.ts` `AT_MAC_IDLE_SECONDS`)가 같은 120초·같은 `powerMonitor.getSystemIdleTime()` 을 따로 읽는다. ② PR 은 T3 경로(phoneSetup)를 섞지 않으려 따로 두었다 — 하나가 바뀔 때 묶는다. Owner: 없음
@@ -113,6 +114,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩을 누르면 무엇을 여는지 정해야 한다.
 - Trigger: 첫 묶음 ② 다음, 또는 폰에서 스레드를 못 찾는다는 제보.
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — Board 탭이 폰에 없다
+- Discovered: 2026-12-02 에이전트 시각화 ③ PR(Board 탭). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
+- Evidence: Board 는 렌더러 탭(`components/Board/BoardPage.tsx`)이라 폰 페이지(`phone.html`)에는 없다. 폰 목록은 상태 점만 있고, 폰 폴러는 Mac 의 「끝났는데 안 봄」(`done`)을 모른다(위 「끝났는데 아직 안 봄」 ⓑ).
+- Why deferred: ③ 범위가 Mac 탭까지(사람 결정 — 폰 Board 는 백로그로). 폰은 한 화면이라 칸 여럿 대신 상태별 묶음 한 줄 목록이 맞는지부터 정해야 한다.
+- Trigger: ④ Map 탭이 들어간 뒤, 또는 폰에서 기다리는 세션을 못 찾는다는 말이 나올 때.
+- Fix direction: 폰 서버 `GET /api/phone/sessions` 응답에 이미 있는 상태로 「Needs you · Working · Idle」 묶음 목록을 폰 ☰ 에 — `utils/board.ts` 의 `statusBoard`·`leadBoard` 는 순수 함수라 폰 렌더러가 그대로 쓸 수 있다. `done` 은 ⓑ 가 먼저다.
 - Owner: 없음
 
 ### Loop 등 따로 창 → 메인 탭 줄의 탭으로
@@ -440,7 +449,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 우리 상태는 `SessionStatus` = `idle | running | ready | error` 와 `awaitingInput` 뿐이다(`src/shared/types.ts:9`, `Sidebar/SessionItem.tsx`). 일이 끝난 세션은 사람이 봤든 안 봤든 같은 `ready` 라, 세션이 20~30개면 끝난 뒤 방치된 칸이 「쉬는 중」에 섞인다. herdr(`herdrdev/herdr` ee5bfb5)는 `app/api_helpers.rs` `pane_agent_status(state, seen)` 에서 Idle 이면서 `seen=false` 면 `Done`, 봤으면 `Idle` 로 나눈다(API `AgentStatus` = Idle·Working·Blocked·Done·Unknown).
 - Trigger: 여러 세션을 돌리다 끝난 세션을 놓쳤다는 말이 나올 때, 또는 아래 「보드 보기」를 시작할 때(그 전제다).
 - Fix direction: `running → ready` 전이 때 세션에 `unseenSince` 를 찍고, 그 세션을 선택(포커스)하면 지운다. 사이드바 점·Control API `state` 에 `done` 을 더한다. 재시작 뒤 유지 여부는 따로 정한다.
-- 진행(2026-12-02, 에이전트 시각화 ① PR): 사이드바 점까지 했다 — `src/main/UnseenDone.ts`(메모리만) + 폴러 `done` 상태 + 초록 점(T225). **남은 것**: ⓐ Control API `state` 에 `done` 더하기(이번 범위 밖) ⓑ 폰 목록 점 — 폰은 자기 폴러를 따로 돌리고 「봄」이 Mac 창 기준이라 지금은 `done` 을 모른다(`phoneSetup.ts` `listSessions`) ⓒ Grid·Loop 창·스레드 칸·폰에서 본 것도 「봄」으로 칠지 ⓓ 재시작 뒤 유지 ⓔ 「Show Session Status」가 꺼지면 폴러가 안 돌아 `done` 도 없다 — Board·Map 이 쓰려면 폴러를 켜는 이유를 설정과 따로 두고, 메시지의 `enabled`(사이드바 옛 배지로 돌아갈지)와 나눠야 한다.
+- 진행(2026-12-02, 에이전트 시각화 ① PR): 사이드바 점까지 했다 — `src/main/UnseenDone.ts`(메모리만) + 폴러 `done` 상태 + 초록 점(T225). **남은 것**: ⓐ Control API `state` 에 `done` 더하기(이번 범위 밖) ⓑ 폰 목록 점 — 폰은 자기 폴러를 따로 돌리고 「봄」이 Mac 창 기준이라 지금은 `done` 을 모른다(`phoneSetup.ts` `listSessions`) ⓒ Grid·Loop 창·스레드 칸·폰에서 본 것도 「봄」으로 칠지 ⓓ 재시작 뒤 유지 ⓔ 「Show Session Status」가 꺼지면 폴러가 안 돌아 `done` 도 없다 — Board·Map 이 쓰려면 폴러를 켜는 이유를 설정과 따로 두고, 메시지의 `enabled`(사이드바 옛 배지로 돌아갈지)와 나눠야 한다. — **ⓔ 는 ③ PR 에서 했다**: main `applySessionStatusReasons`(설정 · `board-tab-open`), 메시지에 `running` 을 더해 `enabled` 는 사이드바 설정만 뜻한다.
 - Owner: 위 「에이전트 시각화」 ① — 사이드바 점은 PR 로 끝, ⓐ~ⓔ 는 주인 없음
 
 ### 세션 상태 판정 — 화면 규칙을 에이전트별 파일로 빼고 앱 배포 없이 갱신(herdr manifest)
@@ -456,7 +465,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: Whosup 은 herdr 상태를 3초마다 모아 카드 보드로 보여 주고, 「다음 볼 칸」 한 줄 · 오래 기다린 순 정렬 · 15분 재알림(최대 4회) · 「봤음」 30분 숨김 · 재부팅 뒤 `--resume` · 누르면 그 칸으로 이동(`pane.focus`)을 한다. 우리는 사이드바 목록과 인박스뿐이다.
 - Trigger: 위 「끝났는데 아직 안 봄」이 들어간 뒤, 또는 세션 20개 이상을 한 화면에서 보고 싶다는 말이 나올 때.
 - Fix direction: 새 창 대신 메인 창의 보기 하나로. 정렬 기준은 `awaitingInput` > 안 본 끝남 > 일하는 중, 같은 칸 안에서는 기다린 시간 순.
-- Owner: 위 「에이전트 시각화」 ③ (2026-12-02 시작)
+- Owner: 위 「에이전트 시각화」 ③ — 2026-12-02 Board 탭으로 했다(정렬 waiting > error > done > working > idle, 칸 안은 하위 가지까지 본 급한 순). Whosup 의 재알림·「봤음」 숨김·「다음 볼 칸」 한 줄은 안 했다 — 필요하다는 말이 나오면 이 항목을 다시 연다.
 
 ### 데스크톱 터미널 — 글꼴 크기만 바뀌면 xterm 스크롤 영역이 옛 줄 높이로 남을 수 있다
 - Discovered: 2026-11-14 fb-1114 세션 C. 폰에서 번들 글꼴이 스냅샷보다 늦게 오면 xterm 6.0.0 Viewport 가 스크롤 영역(줄 높이 × 줄 수)을 다시 재지 않아 끌기·`scrollLines` 가 안 먹었다(셸이 다시 출력할 때까지). 폰은 `src/renderer/src/phone/xtermViewportSync.ts`(렌더러 dimension 변경 → `_viewport.queueSync()`)로 고쳤다(PR #127).

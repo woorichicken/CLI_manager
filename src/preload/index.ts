@@ -348,6 +348,7 @@ const api = {
     getSessionScreenStatuses: (): Promise<SessionScreenStatusMessage> => ipcRenderer.invoke('get-session-screen-statuses'),
     /** The sessions on the main window's screen, for "Finished — not viewed yet" (main ignores other windows). */
     setOnScreenSessions: (sessionIds: string[]): void => ipcRenderer.send('on-screen-sessions', sessionIds),
+    setBoardTabOpen: (open: boolean): void => ipcRenderer.send('board-tab-open', open),
     onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => {
         const listener = (_e: unknown, message: SessionScreenStatusMessage) => callback(message)
         ipcRenderer.on(SESSION_SCREEN_STATUS_CHANNEL, listener)

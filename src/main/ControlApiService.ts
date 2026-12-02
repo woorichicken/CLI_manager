@@ -1673,7 +1673,8 @@ export class ControlApiService {
                 state: this.stateOf(sessionId, DEFAULT_QUIET_MS),
                 awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId) || hook?.awaitingInput === true,
                 lastLine: summary.text,
-                lastLineIsRecap: summary.isRecap
+                lastLineIsRecap: summary.isRecap,
+                lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
             })
         }
         return peeks
