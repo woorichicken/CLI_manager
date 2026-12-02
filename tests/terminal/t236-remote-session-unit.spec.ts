@@ -18,7 +18,7 @@ import {
     sshConfigHosts,
     type RemoteTarget
 } from '../../src/shared/remoteSession'
-import { RemoteSessions } from '../../src/main/RemoteSessions'
+import { RemoteSessions, descendantsOf } from '../../src/main/RemoteSessions'
 import { RemoteTranscripts, parseRemoteSync, remoteSyncCommand, remoteSyncScript } from '../../src/main/RemoteTranscripts'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
@@ -68,7 +68,10 @@ test.describe('T236 remote sessions — launcher', () => {
         const box = sandbox()
         try {
             runLauncher(box, { host: 'macmini', command: 'exit 0' })
-            const args = readFileSync(box.log, 'utf8').split('\n').filter((l) => l.startsWith('tmux-arg ')).map((l) => l.slice('tmux-arg '.length))
+            const all = readFileSync(box.log, 'utf8').split('\n').filter((l) => l.startsWith('tmux-arg ')).map((l) => l.slice('tmux-arg '.length))
+            // ③ first a look whether this session's tmux session runs there (on our socket only), then the start
+            expect(all.slice(0, 5)).toEqual(['-L', REMOTE_TMUX_SOCKET, 'has-session', '-t', `=${remoteTmuxSessionName(SESSION_ID)}`])
+            const args = all.slice(5)
             expect(args.slice(0, 4)).toEqual(['-L', REMOTE_TMUX_SOCKET, '-f', '/dev/null'])
             const joined = args.join(' ')
             expect(joined).toContain('set-option -s escape-time 0')
@@ -100,10 +103,10 @@ test.describe('T236 remote sessions — launcher', () => {
         try {
             const started = Date.now()
             const { status, stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })
-            expect(stdout).toContain('Connection to macmini lost. Reconnecting in 3s')
+            expect(stdout).toContain('Connection to macmini lost. Reconnecting in 1s')
             expect(readFileSync(box.log, 'utf8').match(/^ssh /gm)?.length).toBe(2)
             expect(status).toBe(0)
-            expect(Date.now() - started).toBeGreaterThanOrEqual(2_900)
+            expect(Date.now() - started).toBeGreaterThanOrEqual(900)
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }
@@ -114,7 +117,9 @@ test.describe('T236 remote sessions — launcher', () => {
         try {
             const { status } = runLauncher(box, { host: 'macmini', cwd: '/no/such/folder', command: 'touch should-not-exist' })
             expect(status).toBe(1)
-            expect(readFileSync(box.log, 'utf8')).not.toContain('tmux-arg')
+            // only the look whether a session runs there (③), never a session started
+            expect(readFileSync(box.log, 'utf8')).not.toContain('tmux-arg new-session')
+            expect(existsSync(join(box.home, 'should-not-exist'))).toBe(false)
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }
@@ -197,7 +202,7 @@ test.describe('T236 remote sessions — main side', () => {
             expect(line).toBe(`exec /bin/sh ${shQuote(file)}`)
             expect(statSync(dir).mode & 0o777).toBe(0o700)
             expect(statSync(file).mode & 0o777).toBe(0o700)
-            expect(readFileSync(file, 'utf8')).toContain(`${shQuote(join(box.bin, 'ssh'))} -t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 'macmini'`)
+            expect(readFileSync(file, 'utf8')).toContain(`${shQuote(join(box.bin, 'ssh'))} -t -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 'macmini'`)
             expect(remote.hosts()).toEqual([])
 
             remote.end(SESSION_ID, { host: 'macmini' })
@@ -233,6 +238,110 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         }
     })
 
+    test('reconnect ladder: 1, 2, 5 s between failed tries, the seconds in each waiting marker; ssh gets a connect timeout', () => {
+        const box = sandbox({ sshFailures: 3 })
+        try {
+            const started = Date.now()
+            const { status, stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })
+            expect(status).toBe(0)
+            const waits = new RemoteStateScanner().feedMarkers(stdout).filter((m) => m.state === 'waiting').map((m) => m.retryIn)
+            expect(waits).toEqual([1, 2, 5])
+            expect(stdout).toContain('Reconnecting in 5s')
+            expect(Date.now() - started).toBeGreaterThanOrEqual(7_500)
+            expect(remoteLauncherScript({ host: 'macmini' }, SESSION_ID)).toContain('-o ConnectTimeout=10')
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('retry now: the flag beside the launcher ends its wait at once and starts the ladder again', async () => {
+        const box = sandbox({ sshFailures: 4 })
+        try {
+            const script = join(box.root, 'launcher.sh')
+            writeFileSync(script, remoteLauncherScript({ host: 'macmini', command: 'exit 0' }, SESSION_ID), { mode: 0o700 })
+            const child = spawn('/bin/sh', [script], { env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home } })
+            let out = ''
+            child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString() })
+            const done = new Promise<number | null>((resolve) => child.on('exit', resolve))
+            // after three failures it waits 5 s; ask for a retry now during that wait
+            await expect.poll(() => (out.match(/Reconnecting in 5s/g) ?? []).length, { timeout: 10_000 }).toBe(1)
+            const asked = Date.now()
+            writeFileSync(`${script}.retry`, '')
+            expect(await done).toBe(0)
+            expect(Date.now() - asked).toBeLessThan(3_000)
+            const waits = new RemoteStateScanner().feedMarkers(out).filter((m) => m.state === 'waiting').map((m) => m.retryIn)
+            // the try after it failed once more: the ladder started again (1 s), then the host answered
+            expect(waits).toEqual([1, 2, 5, 1])
+            expect(existsSync(`${script}.retry`)).toBe(false)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('main: retry now writes the flag only for a waiting or failing launcher, once per wake, and a stale connection is marked waiting first', () => {
+        const box = sandbox()
+        try {
+            const dir = join(box.root, 'remote')
+            const remote = new RemoteSessions({ dir, sshBinary: join(box.bin, 'ssh') })
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            const flag = join(dir, `${SESSION_ID}.sh.retry`)
+            expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(false) // connecting: maybe a password prompt
+            remote.noteOutput(SESSION_ID, MARK('connected'))
+            expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(false) // a short sleep leaves a connection alone
+            expect(existsSync(flag)).toBe(false)
+            remote.noteOutput(SESSION_ID, MARK('waiting:10'))
+            const info = remote.infos()[SESSION_ID]
+            expect(info.state).toBe('waiting')
+            expect(info.retryAt! - Date.now()).toBeGreaterThan(8_000)
+            expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(true)
+            expect(existsSync(flag)).toBe(true)
+            expect(remote.retryNow(SESSION_ID, 1, 'wake')).toBe(false) // resume, unlock and online together: once
+            expect(remote.retryNow(SESSION_ID, 1, 'person')).toBe(true) // the person's Retry now is never held back
+            remote.noteOutput(SESSION_ID, MARK('connecting') + MARK('connected'))
+            expect(remote.infos()[SESSION_ID].retryAt).toBeUndefined()
+            // a long sleep: no pid known → nothing asked; a pid → waiting before anything is ended
+            const other = '1f4e7ae0-1e7a-4f54-b912-4050c488d8c9'
+            remote.launchCommand(other, { host: 'macmini' })
+            remote.noteOutput(other, MARK('connected'))
+            expect(remote.retryNow(other, undefined, 'stale')).toBe(false)
+            expect(remote.retryNow(other, 999_999_999, 'stale')).toBe(true)
+            expect(remote.state(other)).toBe('waiting')
+            expect(remote.inputRefusal(other)).toMatch(/reconnecting/)
+            remote.end(other, { host: 'macmini' })
+            expect(existsSync(join(dir, `${other}.sh.retry`))).toBe(false)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('③ a reconnect that finds the host\'s session gone says so; the first start does not', () => {
+        const box = sandbox({ sshFailures: 1 })
+        try {
+            // the first try fails before the host; the host's script reports its tmux session was not running
+            const { stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })
+            const states = new RemoteStateScanner().feedMarkers(stdout).map((m) => m.state)
+            expect(states).toEqual(['connecting', 'waiting', 'connecting', 'fresh', 'connected'])
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            remote.noteOutput(SESSION_ID, MARK('fresh') + MARK('connected'))
+            expect(remote.infos()[SESSION_ID].restartedAt).toBeUndefined()
+            remote.noteOutput(SESSION_ID, MARK('waiting:1') + MARK('connecting'))
+            remote.noteOutput(SESSION_ID, MARK('connected'))
+            expect(remote.infos()[SESSION_ID].restartedAt).toBeUndefined() // reattached: still running there
+            remote.noteOutput(SESSION_ID, MARK('waiting:1') + MARK('connecting') + MARK('fresh') + MARK('connected'))
+            expect(remote.infos()[SESSION_ID].state).toBe('connected')
+            expect(remote.infos()[SESSION_ID].restartedAt).toBeGreaterThan(Date.now() - 5_000)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('descendants: ssh and what it started, never the launcher or another tree', () => {
+        const ps = ' 10 1\n 20 10\n 21 20\n 22 21\n 30 1\n 31 30\nbad line\n'
+        expect(descendantsOf(10, ps).sort()).toEqual([20, 21, 22])
+        expect(descendantsOf(99, ps)).toEqual([])
+    })
+
     test('a marker split across chunks is found once; other OSC and text are not markers', () => {
         const scanner = new RemoteStateScanner()
         const full = `abc${MARK('connected')}def`
@@ -240,6 +349,10 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         expect(found).toEqual(['connected'])
         expect(scanner.feed('\x1b]0;title\x07 waiting connected')).toEqual([])
         expect(scanner.feed(MARK('waiting') + MARK('connecting'))).toEqual(['waiting', 'connecting'])
+        // the seconds to the next try ride on waiting, also split across chunks
+        const split = MARK('waiting:30')
+        expect([...split].map((ch) => scanner.feedMarkers(ch)).flat()).toEqual([{ state: 'waiting', retryIn: 30 }])
+        expect(scanner.feedMarkers(MARK('connected:5'))).toEqual([{ state: 'connected' }])
     })
 
     test('states: waiting only after a connect (else failing); a retry keeps the wait shown', () => {
@@ -255,7 +368,7 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         const box = sandbox()
         try {
             const changes: Array<[string, string | null]> = []
-            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh'), onState: (id, state) => changes.push([id, state]) })
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh'), onState: (id, info) => changes.push([id, info?.state ?? null]) })
             expect(remote.inputRefusal('other')).toBeNull()
             remote.launchCommand(SESSION_ID, { host: 'macmini' })
             expect(remote.inputRefusal(SESSION_ID)).toMatch(/still connecting/)

@@ -22,8 +22,10 @@ declare global {
             listSshHosts: () => Promise<string[]>
             listRemoteTmuxSessions: (host: string) => Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }>
             onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../shared/remoteSession').RemoteConversation | null }) => void) => () => void
-            getRemoteSessionStates: () => Promise<Record<string, import('../shared/remoteSession').RemoteConnectionState>>
-            onRemoteSessionState: (callback: (data: { sessionId: string; state: import('../shared/remoteSession').RemoteConnectionState | null }) => void) => () => void
+            getRemoteSessionStates: () => Promise<Record<string, import('../shared/remoteSession').RemoteConnectionInfo>>
+            remoteRetryNow: (sessionId: string) => Promise<boolean>
+            remoteNetworkOnline: () => void
+            onRemoteSessionState: (callback: (data: { sessionId: string; info: import('../shared/remoteSession').RemoteConnectionInfo | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
             removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>

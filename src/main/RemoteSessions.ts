@@ -1,10 +1,10 @@
-import { spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
-import type { RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
+import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
-import { REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
 /** One tmux session running on a host, offered to attach to (New session › Where › a host, ④). */
 export interface RemoteTmuxSession extends RemoteTmuxRef {
@@ -20,6 +20,22 @@ const LIST_TIMEOUT_MS = 12_000
 /** How long the kill on a session's end may take before ssh gives up (it runs in the background). */
 const KILL_CONNECT_TIMEOUT_SECONDS = 5
 
+/** One retry now per session within this window: a wake brings resume, unlock and `online` together. */
+const RETRY_NOW_COOLDOWN_MS = 5_000
+
+/**
+ * A sleep longer than ssh's keepalive window: its connection is gone though ssh has not noticed yet — it
+ * would sit on it until the keepalive ran out (15 s × 3). Shorter sleeps leave a live connection alone.
+ */
+export const STALE_AFTER_SLEEP_MS = REMOTE_KEEPALIVE_SECONDS * REMOTE_KEEPALIVE_COUNT * 1000
+
+/**
+ * Why main asks a launcher to retry now. `wake`: the Mac woke or the network came back — a launcher
+ * waiting between tries goes now. `stale`: it slept past the keepalive window — a connection that still
+ * reads as up is dropped too (Orca, Paseo do the same; measured 2026-12-02).
+ */
+export type RemoteRetryReason = 'wake' | 'stale' | 'person'
+
 export interface RemoteSessionsOptions {
     /** Folder for the launcher scripts. Defaults to `$CLIMANAGER_HOME/remote` (or ~/.climanager/remote). */
     dir?: string
@@ -27,14 +43,22 @@ export interface RemoteSessionsOptions {
     sshBinary?: string
     /** The person's ssh config, read for the host list. Defaults to ~/.ssh/config. */
     sshConfigPath?: string
-    /** A remote session's connection changed (null: its terminal is gone). */
-    onState?: (sessionId: string, state: RemoteConnectionState | null) => void
+    /** A remote session's connection changed, or its next try (null: its terminal is gone). */
+    onState?: (sessionId: string, info: RemoteConnectionInfo | null) => void
 }
 
 interface LiveRemote {
     state: RemoteConnectionState
     everConnected: boolean
     scanner: RemoteStateScanner
+    /** when it entered this state (a retry while waiting keeps it: the wait goes on) */
+    since: number
+    /** when the launcher tries again, from its `waiting:<s>` marker */
+    retryAt?: number
+    /** the last retry now main asked for */
+    retryAskedAt?: number
+    /** a reconnect found the host's session gone and started it anew */
+    restartedAt?: number
 }
 
 /**
@@ -46,7 +70,7 @@ export class RemoteSessions {
     private readonly dir: string
     private readonly ssh: string
     private readonly sshConfigPath: string
-    private readonly onState?: (sessionId: string, state: RemoteConnectionState | null) => void
+    private readonly onState?: (sessionId: string, info: RemoteConnectionInfo | null) => void
     /** Remote terminals started in this run, with the connection their own output reports. */
     private readonly live = new Map<string, LiveRemote>()
 
@@ -71,7 +95,7 @@ export class RemoteSessions {
         const script = remoteLauncherScript(target, sessionId, this.ssh)
         writeFileSync(path, script, { mode: 0o700 })
         chmodSync(path, 0o700)
-        this.setState(sessionId, { state: 'connecting', everConnected: false, scanner: new RemoteStateScanner() })
+        this.setState(sessionId, { state: 'connecting', everConnected: false, scanner: new RemoteStateScanner(), since: Date.now() })
         return `exec /bin/sh ${shQuote(path)}`
     }
 
@@ -85,11 +109,21 @@ export class RemoteSessions {
         let entry: LiveRemote = found
         // each marker moves on from the one before it in the same chunk (review: a connect then a drop
         // in one chunk was compared with the state before both, and ended as connected)
-        for (const marker of entry.scanner.feed(data)) {
-            const everConnected = entry.everConnected || marker === 'connected'
-            const state = nextRemoteState(entry.state, marker, entry.everConnected)
-            if (state === entry.state && everConnected === entry.everConnected) continue
-            entry = { ...entry, state, everConnected }
+        for (const marker of entry.scanner.feedMarkers(data)) {
+            if (marker.state === 'fresh') {
+                // the first start is fresh too (its `fresh` comes before its first `connected`); after a connection
+                // held in this run it means the host lost the session
+                if (entry.everConnected) {
+                    entry = { ...entry, restartedAt: Date.now() }
+                    this.setState(sessionId, entry, true)
+                }
+                continue
+            }
+            const everConnected = entry.everConnected || marker.state === 'connected'
+            const state = nextRemoteState(entry.state, marker.state, entry.everConnected)
+            const retryAt = state === 'connected' ? undefined : marker.retryIn !== undefined ? Date.now() + marker.retryIn * 1000 : entry.retryAt
+            if (state === entry.state && everConnected === entry.everConnected && retryAt === entry.retryAt) continue
+            entry = { ...entry, state, everConnected, retryAt, since: state === entry.state ? entry.since : Date.now() }
             this.setState(sessionId, entry)
         }
     }
@@ -110,6 +144,56 @@ export class RemoteSessions {
         return Object.fromEntries([...this.live].map(([id, entry]) => [id, entry.state]))
     }
 
+    /** The same with since/next try, for the windows. */
+    infos(): Record<string, RemoteConnectionInfo> {
+        return Object.fromEntries([...this.live].map(([id, entry]) => [id, infoOf(entry)]))
+    }
+
+    /**
+     * Retry now instead of waiting out the launcher's ladder (wake, network back, the person's Retry now).
+     * `pid`: the terminal's process — the launcher, which replaced the shell (`exec /bin/sh …`).
+     *  - waiting / failing: the flag file ends the launcher's wait within a second.
+     *  - connected, `stale` only: the state goes to waiting first — nothing may be typed into the launcher
+     *    while ssh is being ended — then the flag, then ssh (its direct child) is ended; ssh exits and the
+     *    launcher reconnects at once. A connection after a short sleep is left alone.
+     *  - connecting: left alone — it may be a password or host key prompt.
+     * Returns whether it asked.
+     */
+    retryNow(sessionId: string, pid: number | undefined, reason: RemoteRetryReason): boolean {
+        const entry = this.live.get(sessionId)
+        if (!entry || entry.state === 'connecting') return false
+        if (entry.state === 'connected' && reason !== 'stale') return false
+        const now = Date.now()
+        if (reason !== 'person' && entry.retryAskedAt !== undefined && now - entry.retryAskedAt < RETRY_NOW_COOLDOWN_MS) return false
+        const flag = `${this.scriptPath(sessionId)}.retry`
+        try {
+            writeFileSync(flag, '', { mode: 0o600 })
+        } catch {
+            return false
+        }
+        if (entry.state === 'connected') {
+            if (pid === undefined) {
+                rmSync(flag, { force: true })
+                return false
+            }
+            this.setState(sessionId, { ...entry, state: 'waiting', since: now, retryAt: now, retryAskedAt: now })
+            // ssh and what it started (a ProxyCommand; the test host's fake remote side) — never the launcher
+            execFile('ps', ['-A', '-o', 'pid=,ppid='], (error, stdout) => {
+                if (error) return
+                for (const child of descendantsOf(pid, stdout)) {
+                    try {
+                        process.kill(child, 'SIGTERM')
+                    } catch {
+                        // already gone
+                    }
+                }
+            })
+            return true
+        }
+        this.setState(sessionId, { ...entry, retryAt: now, retryAskedAt: now })
+        return true
+    }
+
     /**
      * Why text must not be typed into this session now, or null. Input meant for the host must never
      * run on this Mac: while the connection is not up, what the launcher's shell or its sleep would
@@ -126,10 +210,10 @@ export class RemoteSessions {
         return 'The session is still connecting to its host.'
     }
 
-    private setState(sessionId: string, entry: LiveRemote): void {
-        const before = this.live.get(sessionId)?.state
+    private setState(sessionId: string, entry: LiveRemote, announce = false): void {
+        const before = this.live.get(sessionId)
         this.live.set(sessionId, entry)
-        if (before !== entry.state) this.onState?.(sessionId, entry.state)
+        if (announce || before?.state !== entry.state || before.retryAt !== entry.retryAt || before.since !== entry.since) this.onState?.(sessionId, infoOf(entry))
     }
 
     /**
@@ -139,6 +223,7 @@ export class RemoteSessions {
      */
     end(sessionId: string, target: RemoteTarget): void {
         rmSync(this.scriptPath(sessionId), { force: true })
+        rmSync(`${this.scriptPath(sessionId)}.retry`, { force: true })
         this.noteExited(sessionId)
         if (!isValidRemoteHost(target.host)) return
         // attached to the person's own tmux: theirs to keep, it only detaches
@@ -213,4 +298,32 @@ export class RemoteSessions {
     private scriptPath(sessionId: string): string {
         return join(this.dir, `${sessionId.replace(/[^0-9a-zA-Z-]/g, '')}.sh`)
     }
+}
+
+function infoOf(entry: LiveRemote): RemoteConnectionInfo {
+    return {
+        state: entry.state,
+        since: entry.since,
+        ...(entry.retryAt !== undefined ? { retryAt: entry.retryAt } : {}),
+        ...(entry.restartedAt !== undefined ? { restartedAt: entry.restartedAt } : {})
+    }
+}
+
+/** Every process under `pid` (not itself), from `ps -A -o pid=,ppid=` output. */
+export function descendantsOf(pid: number, psOutput: string): number[] {
+    const children = new Map<number, number[]>()
+    for (const line of psOutput.split('\n')) {
+        const [child, parent] = line.trim().split(/\s+/).map(Number)
+        if (!Number.isInteger(child) || !Number.isInteger(parent)) continue
+        children.set(parent, [...(children.get(parent) ?? []), child])
+    }
+    const found: number[] = []
+    const queue = [...(children.get(pid) ?? [])]
+    while (queue.length > 0) {
+        const next = queue.shift()!
+        if (found.includes(next)) continue
+        found.push(next)
+        queue.push(...(children.get(next) ?? []))
+    }
+    return found
 }

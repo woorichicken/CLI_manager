@@ -82,7 +82,7 @@ import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
-import { RemoteSessions } from './RemoteSessions'
+import { RemoteSessions, STALE_AFTER_SLEEP_MS, type RemoteRetryReason } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
@@ -513,8 +513,8 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 const remoteSessions = new RemoteSessions({
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
     // connected / 대기 / cannot connect, read from the terminal's own output: the host mark shows it
-    onState: (sessionId, state) => {
-        broadcast('remote-session-state', { sessionId, state })
+    onState: (sessionId, info) => {
+        broadcast('remote-session-state', { sessionId, info })
     }
 })
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
@@ -541,6 +541,29 @@ for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? [
     if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation.id)
 }
 remoteTranscripts.start()
+
+/** The pty's process of a terminal: a remote session's launcher (it replaced the shell). */
+function ptyPidOf(sessionId: string): number | undefined {
+    return [...terminalManager.listPtyPids()].find(([, id]) => id === sessionId)?.[0]
+}
+
+/** Every live remote terminal asks to retry now (it decides per state, RemoteSessions.retryNow). */
+function retryRemoteSessions(reason: RemoteRetryReason): void {
+    for (const sessionId of Object.keys(remoteSessions.states())) remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), reason)
+}
+
+let suspendedAt: number | null = null
+
+/** The Mac woke after `sleptMs`: past the keepalive window, kept ssh connections are dead — drop and redial. */
+function remoteWoke(sleptMs: number): void {
+    suspendedAt = null
+    const stale = sleptMs >= STALE_AFTER_SLEEP_MS
+    if (stale) {
+        const hosts = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).flatMap((s) => (s.remote ? [s.remote.host] : []))
+        remoteTranscripts.dropConnections(hosts)
+    }
+    retryRemoteSessions(stale ? 'stale' : 'wake')
+}
 
 /** The tmux sessions on `host` that stored sessions show (their own, or the one they attached to). */
 function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
@@ -2036,7 +2059,14 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('list-ssh-hosts', (): string[] => remoteSessions.hosts())
-    ipcMain.handle('get-remote-session-states', () => remoteSessions.states())
+    ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
+    // ④: the person's «Retry now» on a dropped remote session
+    ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
+        typeof sessionId === 'string' && remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), 'person'))
+    // the main window's `online` event: the network came back — launchers waiting between tries go now
+    ipcMain.on('remote-network-online', (event) => {
+        if (mainWindow && event.sender === mainWindow.webContents) retryRemoteSessions('wake')
+    })
     ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
         typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
 
@@ -4645,6 +4675,16 @@ app.whenReady().then(async () => {
     else cronService.start()
     powerMonitor.on('resume', () => void cronService.tick())
     powerMonitor.on('unlock-screen', () => void cronService.tick())
+    // Remote sessions (0018): after a wake, retry now instead of waiting out ssh's keepalive (up to 45 s)
+    // and the launcher's ladder. A sleep longer than the keepalive window drops connections that still read as up.
+    powerMonitor.on('suspend', () => {
+        suspendedAt = Date.now()
+    })
+    powerMonitor.on('resume', () => remoteWoke(suspendedAt === null ? 0 : Date.now() - suspendedAt))
+    powerMonitor.on('unlock-screen', () => retryRemoteSessions('wake'))
+    if (process.env.CLIMANGER_TEST_USERDATA) {
+        ;(globalThis as { __remoteWoke?: (sleptMs: number) => void }).__remoteWoke = (sleptMs) => remoteWoke(sleptMs)
+    }
 
     app.on('activate', function () {
         // On macOS it's common to re-create a window in the app when the

@@ -254,6 +254,46 @@ test.describe('T237 remote sessions', () => {
             .toContain('AFTER-RECONNECT')
         expect((await api('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? '').not.toMatch(/^WHILE-WAITING/m)
 
+        // ① ② ④ (2026-12-02 study of mosh, VS Code, Orca): the tries come on a ladder (1, 2, 5, 5, 10 … s) and the
+        // bar over the terminal says since when and when the next is; Retry now goes at once.
+        const infoOf = async (sid: string): Promise<{ state: string; since: number; retryAt?: number; restartedAt?: number } | undefined> =>
+            (await page.evaluate(() => window.api.getRemoteSessionStates()))[sid]
+        const bar = page.locator('[data-remote-connection-bar]')
+        fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'fakehost\n')
+        await api('POST', `/v1/sessions/${id}/input`, { text: 'exit 255' })
+        await expect(bar).toHaveAttribute('data-remote-connection-bar', 'waiting', { timeout: 15_000 })
+        await expect(bar).toContainText('Connection to fakehost lost')
+        await expect.poll(async () => ((await infoOf(id))?.retryAt ?? 0) - Date.now(), { timeout: 30_000 }).toBeGreaterThan(3_500)
+        await expect(bar).toContainText(/next try in \d+s/)
+        await shot(page, 'remote-bar-waiting')
+        fs.writeFileSync(path.join(box.root, 'fail-hosts'), '')
+        const retried = Date.now()
+        await bar.locator('[data-remote-retry-now]').click()
+        await expect(mark).toHaveAttribute('data-remote-state', 'connected', { timeout: 5_000 })
+        expect(Date.now() - retried).toBeLessThan(3_000)
+        await expect(page.locator('[data-remote-connection-bar="waiting"]')).toHaveCount(0)
+
+        // ③ the reconnect found the host's session gone (the fake host's pane ended with `exit 255`): a notice says so
+        await expect(page.locator('[data-remote-connection-bar="restarted"]')).toContainText('not running on fakehost any more')
+        await shot(page, 'remote-bar-restarted')
+        await page.locator('[data-remote-connection-bar="restarted"] button').click()
+        await expect(bar).toHaveCount(0)
+
+        // ① a wake after a sleep longer than ssh's keepalive window: the connection that still reads as up is
+        // dropped and redialled at once (not after up to 45 s); input is refused in between
+        // the terminal's ssh only (the launcher's -t): the Chat's sync ssh runs every 1.5 s on its own
+        const sshTries = (): number => (fs.readFileSync(box.log, 'utf8').match(/^ssh-t /gm) ?? []).length
+        const before = sshTries()
+        await ctx.app.evaluate(() => (globalThis as { __remoteWoke?: (ms: number) => void }).__remoteWoke?.(60_000))
+        await expect.poll(sshTries, { timeout: 5_000 }).toBeGreaterThan(before)
+        await expect(mark).toHaveAttribute('data-remote-state', 'connected', { timeout: 10_000 })
+        // a short sleep leaves a live connection alone
+        const afterStale = sshTries()
+        await ctx.app.evaluate(() => (globalThis as { __remoteWoke?: (ms: number) => void }).__remoteWoke?.(5_000))
+        await page.waitForTimeout(1_500)
+        expect(sshTries()).toBe(afterStale)
+        expect((await api('POST', `/v1/sessions/${id}/input`, { text: 'echo AFTER-WAKE' })).status).toBe(200)
+
         // A host ssh never gets through to: failing (red), never 대기, and input is refused.
         fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'deadhost\n')
         const dead = (await api('POST', '/v1/sessions', { path: folder, host: 'deadhost', name: 'T237 dead' })).json.session.id as string

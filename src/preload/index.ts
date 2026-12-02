@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { RemoteConnectionState, RemoteConversation } from '../shared/remoteSession'
+import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import { electronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -24,14 +24,16 @@ const api = {
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
     listRemoteTmuxSessions: (host: string): Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }> =>
         ipcRenderer.invoke('list-remote-tmux-sessions', host),
-    getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionState>> => ipcRenderer.invoke('get-remote-session-states'),
+    getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionInfo>> => ipcRenderer.invoke('get-remote-session-states'),
+    remoteRetryNow: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('remote-retry-now', sessionId),
+    remoteNetworkOnline: (): void => ipcRenderer.send('remote-network-online'),
     onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }) => void): (() => void) => {
         const handler = (_: unknown, data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }): void => callback(data)
         ipcRenderer.on('remote-conversation', handler)
         return () => ipcRenderer.removeListener('remote-conversation', handler)
     },
-    onRemoteSessionState: (callback: (data: { sessionId: string; state: RemoteConnectionState | null }) => void): (() => void) => {
-        const handler = (_: unknown, data: { sessionId: string; state: RemoteConnectionState | null }): void => callback(data)
+    onRemoteSessionState: (callback: (data: { sessionId: string; info: RemoteConnectionInfo | null }) => void): (() => void) => {
+        const handler = (_: unknown, data: { sessionId: string; info: RemoteConnectionInfo | null }): void => callback(data)
         ipcRenderer.on('remote-session-state', handler)
         return () => ipcRenderer.removeListener('remote-session-state', handler)
     },

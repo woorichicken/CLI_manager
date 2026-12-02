@@ -272,6 +272,21 @@ export class RemoteTranscripts {
         return join(this.deps.dir, `${sessionId.replace(/[^0-9a-zA-Z-]/g, '')}.jsonl`)
     }
 
+    /**
+     * After a long sleep the kept connection to each host is dead though ssh's master has not noticed:
+     * ask each master to exit (`ssh -O exit`), so the next tick dials afresh instead of timing out on it.
+     */
+    dropConnections(hosts: string[]): void {
+        for (const host of new Set(hosts)) {
+            try {
+                const child = spawn(this.deps.sshBinary ?? 'ssh', ['-O', 'exit', '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`, host], { stdio: 'ignore' })
+                child.on('error', () => undefined)
+            } catch {
+                // no master there: nothing to drop
+            }
+        }
+    }
+
     /** One ssh, multiplexed over a kept connection; null when it failed (the next tick tries again). */
     private run(host: string, script: string): Promise<Buffer | null> {
         mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })

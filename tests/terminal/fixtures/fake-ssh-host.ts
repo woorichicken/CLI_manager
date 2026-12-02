@@ -32,9 +32,12 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         `failures=${options.sshFailures ?? 0}`,
         `count_file=${shQuote(join(root, 'ssh-count'))}`,
         'n=$(cat "$count_file" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$count_file"',
-        'while [ $# -gt 0 ]; do case "$1" in -t) shift ;; -o) shift 2 ;; *) break ;; esac; done',
+        // `-O exit` asks a kept connection to close (RemoteTranscripts.dropConnections): nothing here to close
+        'tty=""; while [ $# -gt 0 ]; do case "$1" in -t) tty=1; shift ;; -o) shift 2 ;; -O) exit 0 ;; *) break ;; esac; done',
         'host=$1; shift',
         'printf "ssh %s\\n" "$host" >> "$log"',
+        // a terminal's ssh (the launcher's, with -t) — the Chat's sync ssh has none
+        '[ -n "$tty" ] && printf "ssh-t %s\\n" "$host" >> "$log"',
         // a held host does not answer yet (a reconnect waits on it); a listed one never gets through
         `while [ -f ${shQuote(join(root, 'ssh-hold'))} ]; do sleep 0.2; done`,
         `grep -qx "$host" ${shQuote(join(root, 'fail-hosts'))} 2>/dev/null && exit 255`,

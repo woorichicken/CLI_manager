@@ -45,8 +45,21 @@ export const REMOTE_TMUX_SOCKET = 'climanager'
 /** ssh's exit code when the connection itself failed — the only code the launcher reconnects on. */
 export const SSH_CONNECTION_FAILED = 255
 
-/** Seconds between reconnect attempts after the connection drops. */
-export const RECONNECT_DELAY_SECONDS = 3
+/**
+ * Seconds before each reconnect attempt after the connection drops: quick at first, then every 30 s
+ * (Orca's ladder, measured 2026-12-02: 1, 2, 5, 5, 10, 10, 10, 30 …). Back to the first step once a
+ * connection held (`RECONNECT_HELD_SECONDS`), or when main asks for a retry now (wake, network back).
+ */
+export const RECONNECT_DELAYS_SECONDS = [1, 2, 5, 5, 10, 10, 10, 30] as const
+
+/**
+ * An ssh that ran this long before ending had connected: the next drop starts the ladder again. A failed
+ * connect ends within `ssh -o ConnectTimeout` (10 s) unless a prompt waits for a person.
+ */
+export const RECONNECT_HELD_SECONDS = 20
+
+/** How long ssh may take to reach the host before the attempt counts as failed. */
+export const REMOTE_CONNECT_TIMEOUT_SECONDS = 10
 
 /**
  * ssh's own keepalive: a probe every 15 s, given up after 3 unanswered — a dead network (a sleeping
@@ -64,18 +77,39 @@ export const REMOTE_KEEPALIVE_COUNT = 3
  */
 export type RemoteConnectionState = 'connecting' | 'connected' | 'waiting' | 'failing'
 
+/** A connection as the app shows it: its state, since when (ms), and when the launcher tries again (`waiting`/`failing`). */
+export interface RemoteConnectionInfo {
+    state: RemoteConnectionState
+    since: number
+    retryAt?: number
+    /**
+     * When a reconnect found the session gone on the host (its tmux session ended, the host restarted)
+     * and started it anew — what ran there is gone. Only seen within one run of the app.
+     */
+    restartedAt?: number
+}
+
 /**
  * The launcher (here) and the host's script (there) print an OSC no terminal draws — xterm ignores
  * unknown OSC numbers — so the state arrives in order with the output and needs no second channel.
  */
 const REMOTE_STATE_OSC = '6973;climanager-remote;'
-const REMOTE_STATE_PATTERN = /\x1b\]6973;climanager-remote;(connecting|connected|waiting)\x07/g
-/** The longest marker, so a scan can keep that much of a chunk's tail for the next one. */
-const REMOTE_STATE_MARKER_MAX = `\x1b]${REMOTE_STATE_OSC}connecting\x07`.length
+const REMOTE_STATE_PATTERN = /\x1b\]6973;climanager-remote;(connecting|connected|waiting|fresh)(?::(\d{1,4}))?\x07/g
+/** The longest marker (`waiting` carries the seconds to the next try), so a scan can keep that much of a chunk's tail. */
+const REMOTE_STATE_MARKER_MAX = `\x1b]${REMOTE_STATE_OSC}connecting:9999\x07`.length
 
-/** A `printf` that prints a state marker, for a POSIX sh script. */
-function stateMarkerPrintf(state: 'connecting' | 'connected' | 'waiting'): string {
-    return `printf '\\033]${REMOTE_STATE_OSC}${state}\\007'`
+/** A marker as the scanner reads it: `retryIn` — the seconds until the launcher tries again (`waiting` only). */
+export interface RemoteStateMarker {
+    /** `fresh`: the host's script is about to start this session's tmux session anew — it was not running */
+    state: 'connecting' | 'connected' | 'waiting' | 'fresh'
+    retryIn?: number
+}
+
+/** A `printf` that prints a state marker, for a POSIX sh script. `retryIn`: a shell word (`$d`) for `waiting`. */
+function stateMarkerPrintf(state: RemoteStateMarker['state'], retryIn?: string): string {
+    return retryIn === undefined
+        ? `printf '\\033]${REMOTE_STATE_OSC}${state}\\007'`
+        : `printf '\\033]${REMOTE_STATE_OSC}${state}:%s\\007' ${retryIn}`
 }
 
 /**
@@ -86,11 +120,16 @@ export class RemoteStateScanner {
     private carry = ''
 
     feed(data: string): Array<'connecting' | 'connected' | 'waiting'> {
+        return this.feedMarkers(data).flatMap((marker) => (marker.state === 'fresh' ? [] : [marker.state]))
+    }
+
+    feedMarkers(data: string): RemoteStateMarker[] {
         const text = this.carry + data
-        const found: Array<'connecting' | 'connected' | 'waiting'> = []
+        const found: RemoteStateMarker[] = []
         let lastEnd = 0
         for (const match of text.matchAll(REMOTE_STATE_PATTERN)) {
-            found.push(match[1] as 'connecting' | 'connected' | 'waiting')
+            const state = match[1] as RemoteStateMarker['state']
+            found.push(match[2] !== undefined && state === 'waiting' ? { state, retryIn: Number(match[2]) } : { state })
             lastEnd = (match.index ?? 0) + match[0].length
         }
         // keep only a tail that could be the start of a marker cut by the chunk boundary
@@ -215,6 +254,9 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
         'set-option', 'status', 'off'
     ].join(' ')
     return [
+        // this session's tmux session is not running there (the first start, or the host restarted — main tells
+        // the two apart by whether it was connected before): said before `connected`, so main reads it first
+        `if command -v tmux >/dev/null 2>&1; then tmux -L ${REMOTE_TMUX_SOCKET} has-session -t ${shQuote(`=${name}`)} 2>/dev/null || ${stateMarkerPrintf('fresh')}; else ${stateMarkerPrintf('fresh')}; fi`,
         // the host's script runs: the connection stands (main's RemoteSessions reads this from the output)
         stateMarkerPrintf('connected'),
         `cd ${remoteCdArgument(target.cwd)} || exit 1`,
@@ -261,18 +303,41 @@ export function remoteSshCommand(target: RemoteTarget, sessionId: string): strin
 export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh'): string {
     // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
     if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
-    const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in ${RECONNECT_DELAY_SECONDS}s (Ctrl-C stops).`
+    const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in %ss (Ctrl-C stops).`
+    const ssh = [
+        sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), '-t',
+        '-o', `ConnectTimeout=${REMOTE_CONNECT_TIMEOUT_SECONDS}`,
+        '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
+        shQuote(target.host), shQuote(remoteSshCommand(target, sessionId))
+    ].join(' ')
+    const last = RECONNECT_DELAYS_SECONDS.length
     return [
         '#!/bin/sh',
         '# CLI Manager remote session. Rewritten each time the terminal starts.',
+        // main's «retry now» (wake, network back — RemoteSessions.retryNow): this file beside the script.
+        // A file, not a signal: what a killed child exits with differs by OS and by ssh.
+        'flag="$0.retry"',
+        'n=0',
         'while :; do',
+        '  rm -f "$flag"',
         `  ${stateMarkerPrintf('connecting')}`,
-        `  ${sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary)} -t -o ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS} -o ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT} ${shQuote(target.host)} ${shQuote(remoteSshCommand(target, sessionId))}`,
+        '  start=$(date +%s)',
+        `  ${ssh}`,
         '  code=$?',
-        `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && exit "$code"`,
-        `  ${stateMarkerPrintf('waiting')}`,
-        `  printf '\\r\\n%s\\r\\n' ${shQuote(notice)}`,
-        `  sleep ${RECONNECT_DELAY_SECONDS}`,
+        '  if [ -e "$flag" ]; then',
+        '    rm -f "$flag"; n=0; d=0',
+        '  else',
+        `    [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && exit "$code"`,
+        `    [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
+        `    d=$(echo ${RECONNECT_DELAYS_SECONDS.join(' ')} | cut -d ' ' -f $((n + 1)))`,
+        `    [ "$n" -lt ${last - 1} ] && n=$((n + 1))`,
+        '  fi',
+        `  ${stateMarkerPrintf('waiting', '"$d"')}`,
+        `  [ "$d" -gt 0 ] && printf '\\r\\n${notice.replace(/'/g, "'\\''")}\\r\\n' "$d"`,
+        // a second at a time, so a retry asked for now does not wait out the rest
+        '  i=0',
+        '  while [ "$i" -lt "$d" ] && [ ! -e "$flag" ]; do sleep 1; i=$((i + 1)); done',
+        '  [ -e "$flag" ] && n=0',
         'done',
         ''
     ].join('\n')

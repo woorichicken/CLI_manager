@@ -19,6 +19,7 @@ import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
 import { SessionViewToggle } from './components/SessionViewToggle'
 import { SessionChatSlot } from './components/SessionChatSlot'
+import { RemoteConnectionBar } from './components/RemoteConnectionBar'
 import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
 import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
@@ -2581,6 +2582,10 @@ function App() {
                                             initialMemoPages={session.memoPages}
                                             visible={isVisible && !isInGridView}
                                         />
+                                        {/* 0018 ④: a remote session's dropped connection — since when, next try, Retry now */}
+                                        {session.remote && isVisible && !isInGridView && (
+                                            <RemoteConnectionBar sessionId={session.id} host={session.remote.host} />
+                                        )}
                                         {/* AI Control API: a green edge marks a terminal something else may type into */}
                                         {session.aiControl && isVisible && !isInGridView && (
                                             <div className="absolute top-0 left-0 right-0 h-0.5 bg-emerald-500/70 z-30 pointer-events-none" />
