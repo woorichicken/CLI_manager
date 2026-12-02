@@ -278,6 +278,20 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         }
     })
 
+    test('review: a retry flag never turns an ended session into a reconnect — only ssh\'s 255 does', () => {
+        const box = sandbox()
+        try {
+            const script = join(box.root, 'launcher.sh')
+            // the remote side leaves the flag behind (as a retry asked a moment too late would) and ends normally
+            writeFileSync(script, remoteLauncherScript({ host: 'macmini', command: `touch ${shQuote(`${script}.retry`)}; exit 0` }, SESSION_ID), { mode: 0o700 })
+            const result = spawnSync('/bin/sh', [script], { env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home }, encoding: 'utf8', timeout: 15_000 })
+            expect(result.status).toBe(0)
+            expect(readFileSync(box.log, 'utf8').match(/^ssh /gm)?.length).toBe(1)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
     test('main: retry now writes the flag only for a waiting or failing launcher, once per wake, and a stale connection is marked waiting first', async () => {
         const box = sandbox()
         try {

@@ -314,8 +314,9 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
     return [
         '#!/bin/sh',
         '# CLI Manager remote session. Rewritten each time the terminal starts.',
-        // main's «retry now» (wake, network back — RemoteSessions.retryNow): this file beside the script.
-        // A file, not a signal: what a killed child exits with differs by OS and by ssh.
+        // main's «retry now» (wake, network back — RemoteSessions.retryNow): this file beside the script. It only
+        // ends a wait between tries; whether to reconnect is ssh's exit code alone (255 — also when main ended a
+        // stale ssh: ssh exits 255 on SIGTERM). A flag that decided it raced with main's later view (review).
         'flag="$0.retry"',
         'n=0',
         'while :; do',
@@ -324,14 +325,10 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
         '  start=$(date +%s)',
         `  ${ssh}`,
         '  code=$?',
-        '  if [ -e "$flag" ]; then',
-        '    rm -f "$flag"; n=0; d=0',
-        '  else',
-        `    [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && exit "$code"`,
-        `    [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
-        `    d=$(echo ${RECONNECT_DELAYS_SECONDS.join(' ')} | cut -d ' ' -f $((n + 1)))`,
-        `    [ "$n" -lt ${last - 1} ] && n=$((n + 1))`,
-        '  fi',
+        `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && exit "$code"`,
+        `  [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
+        `  d=$(echo ${RECONNECT_DELAYS_SECONDS.join(' ')} | cut -d ' ' -f $((n + 1)))`,
+        `  [ "$n" -lt ${last - 1} ] && n=$((n + 1))`,
         `  ${stateMarkerPrintf('waiting', '"$d"')}`,
         `  [ "$d" -gt 0 ] && printf '\\r\\n${notice.replace(/'/g, "'\\''")}\\r\\n' "$d"`,
         // a second at a time, so a retry asked for now does not wait out the rest

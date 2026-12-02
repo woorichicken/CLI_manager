@@ -164,9 +164,9 @@ export class RemoteSessions {
      *    During a try it is left alone — it is already trying (and may sit at a password prompt).
      *  - connected, `stale` only: the state goes to waiting first — nothing may be typed into the launcher
      *    while ssh is being ended — then the flag, then ssh and what it started are ended, found and signalled
-     *    in one synchronous step (an asynchronous `ps` answered after the launcher had started the next ssh
-     *    and ended that one — review). ssh exits and the launcher reconnects at once. A connection after a
-     *    short sleep is left alone.
+     *    in one synchronous step. ssh exits 255 on SIGTERM, the launcher's ordinary reconnect, and the flag ends
+     *    its wait at once. Ending a newer ssh by a race costs one more reconnect, never the terminal: the flag
+     *    never decides whether to reconnect (Codex review). A connection after a short sleep is left alone.
      *  - connecting: left alone — it may be a password or host key prompt.
      * Returns whether it asked.
      */
