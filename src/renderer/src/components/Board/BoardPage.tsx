@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
 import { agentOfCommand, AGENT_CLIS, type AgentCli } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { useBoardPeeks } from '../../hooks/useBoardPeeks'
+import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import {
@@ -172,21 +173,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const laneDisplay = useMemo(() => ({ ...display, leadName: false }), [display])
     const listDisplay = useMemo(() => ({ ...display, leadName: true }), [display])
 
-    // The terminal under the page must not keep the keyboard — nor get it back while the page is in front (as
-    // PluginTabPage): focus that lands in the session area outside the page comes back to it.
+    // The terminal under the page keeps no keyboard while the page is in front (as PluginTabPage).
     const root = useRef<HTMLDivElement>(null)
-    useEffect(() => {
-        if (!active) return
-        const page = root.current
-        page?.focus()
-        const onFocusIn = (event: FocusEvent): void => {
-            const target = event.target as Node | null
-            if (!page || !target || page.contains(target) || !page.parentElement?.contains(target)) return
-            page.focus()
-        }
-        document.addEventListener('focusin', onFocusIn)
-        return () => document.removeEventListener('focusin', onFocusIn)
-    }, [active])
+    usePageTabFocus(root, active)
 
     const usedAgents = useMemo(() => {
         const found = new Set<string>()

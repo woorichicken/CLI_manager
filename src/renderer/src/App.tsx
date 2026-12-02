@@ -11,7 +11,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction } from '../../shared/types'
+import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
@@ -62,7 +62,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, STATUS_TAB_NAMES } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
@@ -340,13 +340,14 @@ function App() {
         if (!isMainAppWindow) return
         window.api.setOnScreenSessions(seenSessionKey ? seenSessionKey.split(',') : [])
     }, [seenSessionKey, isMainAppWindow])
-    // The Board needs the status poller whatever the sidebar's setting: main runs it while a Board tab is open (sent on
-    // mount too, so a reload — which drops the unsaved tab — turns that reason off).
-    const boardTabOpen = pluginTabs.tabs.some((tab) => tab.pluginId === BOARD_TAB_ID)
+    // The Board and the Map need the status poller whatever the sidebar's setting: main runs it while one of them is
+    // open (sent on mount too, so a reload — which drops the unsaved tabs — turns those reasons off).
+    const statusTabsKey = APP_PAGE_TABS_WITH_STATUS.filter((name) => pluginTabs.tabs.some((tab) => STATUS_TAB_NAMES[tab.pluginId] === name)).join(',')
     useEffect(() => {
         if (!isMainAppWindow) return
-        window.api.setBoardTabOpen(boardTabOpen)
-    }, [boardTabOpen, isMainAppWindow])
+        const open = statusTabsKey.split(',')
+        for (const name of APP_PAGE_TABS_WITH_STATUS) window.api.setAppPageTabOpen(name, open.includes(name))
+    }, [statusTabsKey, isMainAppWindow])
     // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
     // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
     const pluginFrameCloseRef = useRef<() => void>(() => {})

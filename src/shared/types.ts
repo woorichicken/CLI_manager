@@ -818,13 +818,21 @@ export interface SessionScreenStatusMessage {
     /** The sidebar shows the dots (Settings › Sidebar 「Show Session Status」); false = rows keep their old badges. */
     enabled: boolean
     /**
-     * The poller is judging at all — also while only the Board tab needs it (agent visualisation ③). Missing from
+     * The poller is judging at all — also while only the Board or Map tab needs it (agent visualisation ③ ④). Missing from
      * an older sender: read as `enabled`.
      */
     running?: boolean
     reset: boolean
     changes: SessionScreenStatus[]
 }
+
+/**
+ * The app page tabs (main tab row) that draw session states, so main's status poller runs while one is open in the
+ * main window: the Board (agent visualisation ③) and the Map (④). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
+ */
+export type AppPageTabWithStatus = 'board' | 'map'
+export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map']
+export const APP_PAGE_TAB_OPEN_CHANNEL = 'app-page-tab-open'
 
 export const SESSION_SCREEN_STATUS_CHANNEL = 'session-screen-status'
 

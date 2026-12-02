@@ -6,7 +6,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
@@ -55,6 +55,7 @@ import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
+import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
@@ -921,17 +922,16 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
         : undefined
 })
 
-// The poller runs for any of its reasons: the sidebar's dots (Settings › Sidebar 「Show Session Status」) or a Board
-// tab open in the main window (agent visualisation ③). The sidebar rows follow the setting alone.
-let sidebarStatusShown = false
-let boardTabOpen = false
+// The poller runs for any of its reasons: the sidebar's dots or a Board / Map tab open in the main window
+// (agent visualisation ③ ④ — main/statusPollerReasons.ts).
+const statusPollerReasons = new StatusPollerReasons()
 function applySessionStatusReasons(): void {
-    sessionScreenStatus.setSidebarShown(sidebarStatusShown)
-    if (sidebarStatusShown || boardTabOpen) sessionScreenStatus.start()
+    sessionScreenStatus.setSidebarShown(statusPollerReasons.sidebarShown)
+    if (statusPollerReasons.running) sessionScreenStatus.start()
     else sessionScreenStatus.stop()
 }
 function applySessionStatusSetting(settings: UserSettings | undefined): void {
-    sidebarStatusShown = settings?.showSessionStatus === true
+    statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
     applySessionStatusReasons()
 }
 
@@ -1326,7 +1326,13 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     // terminal history comes back from the main-process mirror.
     const window = mainWindow
     const reloads: number[] = []
+    // Its page tabs die with it (a closed window, a dead renderer): they no longer keep the status poller running.
+    const clearPageTabReasons = (): void => {
+        if (window === mainWindow && statusPollerReasons.clearTabs()) applySessionStatusReasons()
+    }
+    window.on('closed', clearPageTabReasons)
     window.webContents.on('render-process-gone', (_event, details) => {
+        clearPageTabReasons()
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
         if (details.reason === 'clean-exit' || window.isDestroyed()) return
         terminalEventLog.recordApp('renderer-gone', `${details.reason} (exit code ${details.exitCode})`)
@@ -2604,14 +2610,11 @@ app.whenReady().then(async () => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
         unseenDone.setOnScreen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
     })
-    // The main window says whether a Board tab is open (sent on mount too, so a reload with no tab turns it off).
-    // Other windows render the App as well and never count.
-    ipcMain.on('board-tab-open', (event, open: unknown) => {
+    // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
+    // with no tab turns it off. Other windows render the App as well and never count.
+    ipcMain.on(APP_PAGE_TAB_OPEN_CHANNEL, (event, tab: unknown, open: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
-        const next = open === true
-        if (next === boardTabOpen) return
-        boardTabOpen = next
-        applySessionStatusReasons()
+        if (statusPollerReasons.setTab(tab, open)) applySessionStatusReasons()
     })
 
     // Shell Path Validation

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { Columns2, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
 
@@ -34,20 +35,8 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
             .catch((error: unknown) => setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' }))
     }
     const root = useRef<HTMLDivElement>(null)
-    // the terminal under the page must not keep the keyboard — nor get it back (a dialog closing, a shortcut) while the
-    // page is in front: focus that lands in the session area outside the page comes back to the page
-    useEffect(() => {
-        if (!active) return
-        const page = root.current
-        page?.focus()
-        const onFocusIn = (event: FocusEvent): void => {
-            const target = event.target as Node | null
-            if (!page || !target || page.contains(target) || !page.parentElement?.contains(target)) return
-            page.focus()
-        }
-        document.addEventListener('focusin', onFocusIn)
-        return () => document.removeEventListener('focusin', onFocusIn)
-    }, [active])
+    // the terminal under the page keeps no keyboard while the page is in front
+    usePageTabFocus(root, active)
 
     return (
         <div
