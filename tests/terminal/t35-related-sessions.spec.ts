@@ -248,10 +248,10 @@ test.describe('T35 related sessions', () => {
         const page2 = await relaunched.firstWindow()
         await page2.locator(`[data-session-item="${LEAD}"]`).waitFor({ timeout: 30_000 })
         await activateSession(page2, LEAD_NAME)
-        await expect.poll(() => relatedOnDisk(userDataDir, LEAD), { timeout: 10_000 }).toBe(2)
         await openMapAround(page2, LEAD)
-        await expect(inGroup(page2, 'fromHere', SITE)).toBeVisible()
+        await expect(inGroup(page2, 'fromHere', SITE)).toBeVisible({ timeout: 10_000 })
         await expect(inGroup(page2, 'fromHere', SHELL)).toBeVisible()
+        await expect(dialog(page2).locator('[data-related-row]')).toHaveCount(2)
         await page2.keyboard.press('Escape')
 
         // --- The user deletes the other one from the sidebar: gone at once ----
@@ -261,5 +261,9 @@ test.describe('T35 related sessions', () => {
         await expect(siteRow).toHaveCount(0)
         await expect.poll(() => relatedOnDisk(userDataDir, LEAD)).toBe(1)
         await expect.poll(() => pairs(relationsOnDisk(userDataDir))).toEqual([`${LEAD}>${SHELL}:manual`])
+        // and the window drops it too (the header's count used to show this — decision 0017)
+        await openMapAround(page2, LEAD)
+        await expect(dialog(page2).locator('[data-related-row]')).toHaveCount(1)
+        await expect(inGroup(page2, 'fromHere', SHELL)).toBeVisible()
     })
 })
