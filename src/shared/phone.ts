@@ -1,3 +1,4 @@
+import type { RemoteConnectionState } from './remoteSession'
 /**
  * The phone page's wire protocol: what the phone server (main, `src/main/phone/`)
  * answers over HTTP and WebSocket, and what the phone page (`src/renderer/src/phone/`)
@@ -70,6 +71,12 @@ export interface PhoneSession {
     error?: string
     /** the All sessions folder it sits in */
     sessionFolderId?: string
+    /**
+     * Runs on another machine over ssh (decision 0018): the host's alias, shown as a tag beside the
+     * workspace as on the Mac's row, and how its connection stands (`waiting` = 대기, it reconnects).
+     */
+    host?: string
+    hostState?: RemoteConnectionState
     pinned?: boolean
     /** how many memo pages hold something; absent when the memo is empty (84188aa0) */
     memoPages?: number

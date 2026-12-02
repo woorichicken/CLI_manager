@@ -24,6 +24,8 @@ export const REMOTE_SYNC_TICK_MS = 1_500
 const REMOTE_SYNC_TIMEOUT_MS = 20_000
 
 const UUID = /^[0-9a-fA-F-]{36}$/
+/** a session id we put into the script and a file name: the app makes uuids, anything else stays out */
+const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
 
 export interface RemoteSyncRow {
     sessionId: string
@@ -201,7 +203,7 @@ export class RemoteTranscripts {
             const rows: RemoteSyncRow[] = []
             for (const session of sessions) {
                 const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
-                if (!isValidTmuxName(tmux.name) || !UUID.test(session.sessionId)) continue
+                if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
                 const copy = this.copies.get(session.sessionId)
                 rows.push({ sessionId: session.sessionId, tmux, known: copy?.conversation ?? '-', offset: copy?.conversation ? copy.offset : 0 })
             }

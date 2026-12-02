@@ -39,7 +39,11 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         `while [ -f ${shQuote(join(root, 'ssh-hold'))} ]; do sleep 0.2; done`,
         `grep -qx "$host" ${shQuote(join(root, 'fail-hosts'))} 2>/dev/null && exit 255`,
         '[ "$n" -le "$failures" ] && exit 255',
-        `PATH=${shQuote(bin)}:/usr/bin:/bin HOME=${shQuote(home)} SHELL=${shQuote(join(bin, 'fakeshell'))} exec /bin/sh -c "$*"`,
+        // not exec'd: a connection "drops" when the drop file exists and the remote side dies — 255, as ssh says
+        `PATH=${shQuote(bin)}:/usr/bin:/bin HOME=${shQuote(home)} SHELL=${shQuote(join(bin, 'fakeshell'))} /bin/sh -c "$*"`,
+        'code=$?',
+        `[ -f ${shQuote(join(root, 'ssh-drop'))} ] && { rm -f ${shQuote(join(root, 'ssh-drop'))}; exit 255; }`,
+        'exit $code',
         ''
     ].join('\n'))
     chmodSync(join(bin, 'ssh'), 0o755)

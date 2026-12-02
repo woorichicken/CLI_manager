@@ -54,7 +54,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 ### 원격 세션 — 작은 남은 것들 (결정 0018 1단계)
 - Discovered: 2026-12-02 1단계 구현·맥미니 실측.
 - Evidence / Fix direction:
-  - 폰 목록에 호스트 표시가 없다 — `GET /api/phone/sessions` 에 `host` 를 싣고 `phone/SessionList.tsx` 줄에 같은 표시(폰 짝 체크리스트 「사이드바 목록·줄 표시를 바꿈」).
   - 폴더 보기 워크스페이스 「+」 메뉴·⌘T 템플릿에는 호스트 고르기가 없다 — 지금은 New session 창·Control API 만.
   - 런처 한 줄(`exec /bin/sh '<긴 경로>'`)이 터미널 첫 줄에 그대로 보인다 — 짧은 경로나 시작 뒤 지우기.
   - tmux 가 한꺼번에 다시 그리는 빠른 출력은 앱 스크롤백에 마지막 화면만 남는다(맥미니 실측: `seq 1 300` 은 40줄, 천천히 나온 150줄은 전부). 호스트 tmux 에는 다 있다 — 필요하면 `capture-pane -S -` 로 가져오기.

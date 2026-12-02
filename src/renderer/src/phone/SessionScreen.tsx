@@ -1,4 +1,5 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
+import { PhoneHostTag } from './SessionRow'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Menu, MessageSquareText, StickyNote, TerminalSquare, X } from 'lucide-react'
@@ -144,6 +145,12 @@ export function SessionScreen({
                         </button>
                     ) : (
                         shownName
+                    )}
+                    {session.host && (
+                        <>
+                            {' '}
+                            <PhoneHostTag host={session.host} state={session.hostState} />
+                        </>
                     )}
                     {offline && (
                         <span className="phone-header-offline" data-testid="phone-header-offline">

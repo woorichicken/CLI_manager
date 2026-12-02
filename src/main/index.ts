@@ -4558,6 +4558,7 @@ app.whenReady().then(async () => {
 
     phone = setupPhone({
         store,
+        remoteState: (id) => remoteSessions.state(id),
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,

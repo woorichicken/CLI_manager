@@ -70,6 +70,9 @@ needs ssh access and, to survive a dropped connection, tmux.
   `cliSessionId` — that field switches on local-only paths (startup validation, resume, Reply in thread, Connect to agent
   conversation). In a remote Chat, Reply in thread, attachments, `@` files, this Mac's skills in `/`, file links and the
   phone's file reads (0010) are off: each would act on this Mac or read a same-named file here.
+- **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the
+  phone's row and session header show the same tag in the same colours. The phone's Chat is the same ChatView over the
+  same ConversationService, so it reads and sends a remote conversation with the same things off (T237).
 - **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`) — teal connected, amber with a
   pulsing dot while it waits to reconnect (대기, the session keeps running there), red when ssh never got through. The Control API takes `host` /
   `remoteCwd` on open (MCP `host` / `remote_cwd`) and reports `remote` on every session.
@@ -89,6 +92,9 @@ needs ssh access and, to survive a dropped connection, tmux.
   hosts where a terminal-only view is not enough.
 
 ## Verification
+
+- `tests/terminal/t237-remote-session-phone.spec.ts` — a phone (CDP 390, touch): the host tag on the row and header,
+  the remote conversation in the phone's Chat (sent, answered), and the tag turning to waiting when the connection drops.
 
 - `tests/terminal/t235-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
   `$( )`, spaces and Korean reach the host unchanged; tmux gets our socket and options; no tmux → direct; exit 255

@@ -1257,3 +1257,25 @@ body.phone-body #root {
 .phone-end-button:disabled {
     opacity: 0.6;
 }
+
+/* A remote session's host (decision 0018) — the Mac row's tag: teal connected, amber 대기, red cannot connect */
+.phone-host-tag {
+    flex-shrink: 0;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 5px;
+    margin-right: 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    line-height: 15px;
+    border: 1px solid rgba(45, 212, 191, 0.3);
+    background: rgba(20, 184, 166, 0.1);
+    color: rgb(94, 234, 212);
+    vertical-align: middle;
+}
+.phone-host-connecting { opacity: 0.7; }
+.phone-host-waiting { border-color: rgba(251, 191, 36, 0.4); background: rgba(245, 158, 11, 0.1); color: rgb(252, 211, 77); }
+.phone-host-failing { border-color: rgba(248, 113, 113, 0.4); background: rgba(239, 68, 68, 0.1); color: rgb(252, 165, 165); }
+.phone-header-title .phone-host-tag { margin-left: 2px; margin-right: 0; }
