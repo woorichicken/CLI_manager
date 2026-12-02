@@ -96,7 +96,7 @@ rules stay in the root; this file is the inventory.
 - REST(`/v1`) + MCP(`/mcp`), 로컬 전용·토큰 필수·기본 꺼짐. 계약: [`control-api.md`](control-api.md)
 
 #### 14. 관련 세션 (Related sessions)
-- 세션 헤더(단일 화면 오른쪽 「Related」, 분할 칸 헤더의 아이콘)·⌘⇧L 에서 그 세션과 관련된 세션을 **Map 탭의 「Around 이 세션」 · List** 로 본다(2026-12-02 ④ 부터 — 그 전엔 모달, [`../decisions/0017`](../decisions/0017-related-moves-into-the-map-tab.md)). 아래 「모달」은 그 List(`RelatedList.tsx`)를 가리킨다. 그리드 창에는 버튼이 없다(탭 줄이 없음) — 0개여도 버튼은 보인다(손으로 추가하는 곳이라서)
+- ⌘⇧L(화면의 세션 — 분할이면 활성 칸)·사이드바 View ▾ 「Map →」 + Around ▾ 에서 그 세션과 관련된 세션을 **Map 탭의 「Around 이 세션」 · List** 로 본다(2026-12-02 ④ 부터 — 그 전엔 모달, [`../decisions/0017`](../decisions/0017-related-moves-into-the-map-tab.md)). 아래 「모달」은 그 List(`RelatedList.tsx`)를 가리킨다. **세션 헤더에는 Related 버튼이 없다**(메인 헤더·분할 칸·그리드 창 — 같은 날 사람 ④ 리뷰로 뺐다, Header buttons 스위치도 없음). 헤더에서 보던 관계 수도 없다
 - 자동 등록: 에이전트가 `X-Caller-Session` 을 붙여 세션을 **열 때**(`opened`)와 다른 세션에 **처음 입력할 때**(`connected` — 입력·대화 연결·fork). **읽기·대기·포커스는 관계를 만들지 않는다** — AI 표시(`aiControl`)만 붙는다. 상태만 확인한 총괄·팀장이 Tree 부모가 되던 것을 막았다(fb-1117). 그 전에 읽기로 생긴 짝은 남아 있다(읽기·입력을 구분할 기록이 없어 정리하지 않음 — Related 창 × 로 뺀다). 터미널 출력(링크 글자)으로는 등록하지 않는다
 - Fork 관계는 선택 필드 `anchor: { turnTs: string | null, turnIndex?: number }`로 부모 답 위치를 저장한다. 옛 관계는 anchor 없이 그대로 읽는다. 손으로 빼면 dismissed 표지만 남기고 anchor도 지우며, 어느 쪽이 닫혀도 관계와 함께 사라진다.
 - 손으로 추가·빼기. 뺀 쌍은 표시(`dismissed`)를 남겨 에이전트의 다음 호출이 다시 넣지 않게 하고, 손으로 다시 넣으면 풀린다

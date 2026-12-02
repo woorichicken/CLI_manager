@@ -90,8 +90,8 @@ collapsed is view state and is not in the API. Access follows [Access rule](#acc
 
 ### Related sessions
 
-The session header's **Related** dialog lists the sessions that belong with a session. The API fills
-it from the same header: `opened` when the caller opens a session, `connected` the first time the
+The **Related** list (the Map tab's «Around <session> · List», ⌘⇧L — decision 0017) lists the sessions that
+belong with a session. The API fills it from `X-Caller-Session`: `opened` when the caller opens a session, `connected` the first time the
 caller types into a session it did not open (`input`, connecting a conversation, a fork). Reading,
 waiting on or focusing a session relates nothing — they still set the AI mark — so a chief or lead
 that only checks on sessions does not become their parent in the sidebar tree. Pairs a read made
