@@ -165,7 +165,7 @@ export interface AppConfig {
     customTemplates?: TerminalTemplate[]
     loopProjects?: LoopProject[]   // Loop Dashboard: projects promoted from workspaces
     loopSessions?: LoopSession[]   // Loop Dashboard: persisted loop sessions
-    sessionRelations?: SessionRelation[]   // Session header "Related sessions" (see SessionRelation)
+    sessionRelations?: SessionRelation[]   // Related sessions — the Map tab's Around · List (see SessionRelation)
     inbox?: InboxRequest[]   // Requests sessions sent for the user's hands (see InboxRequest)
     checklists?: Checklist[]   // Header checklists, apart from sessions (see Checklist)
     gettingStarted?: unknown   // First-run "Getting started" card (see shared/gettingStarted.ts); read through readGettingStartedState
@@ -1406,7 +1406,6 @@ export const HEADER_BUTTONS = [
     { id: 'viewToggle', label: 'Terminal / Chat' },
     { id: 'checklists', label: 'Checklists' },
     { id: 'parentSession', label: 'Parent session' },
-    { id: 'related', label: 'Related' },
     { id: 'searchFiles', label: 'Search Files' },
     { id: 'sourceControl', label: 'Source Control' },
     { id: 'reviewDiff', label: 'Review Diff' },

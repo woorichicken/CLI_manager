@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, toggleSidebarView, chooseSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, toggleSidebarView, chooseSidebarView, openMapAround } from './helpers'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
@@ -160,7 +160,7 @@ test.describe('T63 All sessions tree', () => {
         if (shots) {
             fs.mkdirSync(shots, { recursive: true })
             await page.screenshot({ path: path.join(shots, 'tree-after-reads-1280.png') })
-            await page.locator(`[data-related-button="${LOOSE}"]`).click()
+            await openMapAround(page, LOOSE)
             await expect(related).toBeVisible()
             await page.waitForTimeout(800)
             await page.screenshot({ path: path.join(shots, 'related-loose-after-reads-1280.png') })
@@ -171,8 +171,9 @@ test.describe('T63 All sessions tree', () => {
         expect(pairWithLoose()).toEqual([])
         expect(await treeIds(page, 'session-tree-rows')).toEqual(original)
         await expect(looseRow).not.toHaveAttribute('data-tree-depth', /.*/) // a root carries no depth
-        await expect(page.locator(`[data-related-button="${LOOSE}"]`)).toHaveAttribute('data-related-count', '1')
-        await page.locator(`[data-related-button="${LOOSE}"]`).click()
+        await openMapAround(page, LOOSE)
+        // one related session — what the header's Related button counted before it left the header (decision 0017)
+        await expect(related.locator('[data-related-row]')).toHaveCount(1)
         await expect(related.locator(`[data-related-row="${HAND}"]`)).toBeVisible()
         await expect(related.locator(`[data-related-row="${LEAD_B}"]`)).toHaveCount(0)
         await page.keyboard.press('Escape')

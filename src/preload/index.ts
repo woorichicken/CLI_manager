@@ -356,7 +356,7 @@ const api = {
         return () => ipcRenderer.removeListener(SESSION_SCREEN_STATUS_CHANNEL, listener)
     },
 
-    // Session header "Related sessions"
+    // Related sessions (the Map tab's Around · List, decision 0017)
     getSessionRelations: (): Promise<SessionRelation[]> => ipcRenderer.invoke('get-session-relations'),
     onSessionRelations: (callback: (relations: SessionRelation[]) => void) => {
         const listener = (_e: unknown, relations: SessionRelation[]) => callback(relations)

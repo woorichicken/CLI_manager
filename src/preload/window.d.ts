@@ -246,7 +246,7 @@ declare global {
             setAppPageTabOpen: (tab: AppPageTabWithStatus, open: boolean) => void
             onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => () => void
 
-            // Session header "Related sessions"
+            // Related sessions (the Map tab's Around · List, decision 0017)
             getSessionRelations: () => Promise<SessionRelation[]>
             onSessionRelations: (callback: (relations: SessionRelation[]) => void) => () => void
             clearOpenInChat: (sessionId: string) => Promise<boolean>

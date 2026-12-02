@@ -34,22 +34,6 @@ function sessionIndex(workspaces: Workspace[]): Map<string, { session: TerminalS
     return index
 }
 
-/** How many related sessions each session has, for the header buttons. */
-export function relatedCounts(relations: SessionRelation[], workspaces: Workspace[]): Map<string, number> {
-    const index = sessionIndex(workspaces)
-    const counts = new Map<string, number>()
-    const bump = (id: string): void => {
-        counts.set(id, (counts.get(id) ?? 0) + 1)
-    }
-    for (const relation of relations) {
-        if (relation.dismissed || relation.from === relation.to) continue
-        if (!index.has(relation.from) || !index.has(relation.to)) continue
-        bump(relation.from)
-        bump(relation.to)
-    }
-    return counts
-}
-
 /**
  * Sessions that can still be added to `sessionId`'s list, filtered by a
  * case-insensitive match on the session or workspace name.

@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, openMapAround } from './helpers'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
@@ -12,7 +12,7 @@ import type { SessionRelation } from '../../src/shared/types'
  * opened a helper. From lead A the tree has the chief above, leads B and C beside,
  * the worker and its helper below. Each filter lists only its part of the tree;
  * a filter with nothing in it says so; the choice is remembered when the dialog
- * opens again; ← → move the choice; the header's count does not change; at
+ * opens again; ← → move the choice; at
  * 390 the filter and Sort stay inside the Map tab (where the dialog was — decision 0017). Judged in the DOM.
  */
 
@@ -67,7 +67,6 @@ test.describe('T137 Related filter (33f92744)', () => {
         )
     }
 
-    const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
     const dialog = (p: Page) => p.locator('[data-related-list]')
     // the filter sits in the Map tab's top row, shared by List and Map (decision 0017)
     const option = (p: Page, key: string) => p.locator(`[data-map-page] [data-related-filter-option="${key}"]`)
@@ -87,18 +86,17 @@ test.describe('T137 Related filter (33f92744)', () => {
 
     async function openDialog(p: Page, id: string): Promise<void> {
         await activateSession(p, NAMES[id])
-        await button(p, id).click()
+        await openMapAround(p, id)
         await expect(dialog(p)).toBeVisible()
         await expect(dialog(p).locator('[data-related-row]').first()).toBeVisible()
     }
 
-    test('T137 each filter lists only its part; remembered; keys; header count unchanged', async () => {
+    test('T137 each filter lists only its part; remembered; keys', async () => {
         ctx = await launch()
         const { page } = ctx
         await resizeMainWindow(ctx.app, 1280, 800)
         const shots = shotsDir()
         await activateSession(page, NAMES[LEAD_A])
-        const headerCount = await button(page, LEAD_A).getAttribute('data-related-count')
         await openDialog(page, LEAD_A)
         if (shots) await settledShot(page, { path: path.join(shots, `related-all-1280-${label()}.png`) })
 
@@ -120,13 +118,10 @@ test.describe('T137 Related filter (33f92744)', () => {
         // Below keeps the helper indented under the worker.
         await expect(dialog(page).locator(`[data-related-tree="down"] [data-related-row="${HELPER}"]`)).toBeVisible()
 
-        // The header count does not follow the filter.
-        await expect(button(page, LEAD_A)).toHaveAttribute('data-related-count', headerCount ?? '')
-
         // Remembered: close and open again, still Below.
         await page.keyboard.press('Escape')
         await expect(dialog(page)).toBeHidden()
-        await button(page, LEAD_A).click()
+        await openMapAround(page, LEAD_A)
         await expect(option(page, 'below')).toHaveAttribute('aria-checked', 'true')
         await expect.poll(() => listedIds(page)).toEqual([...EXPECTED.below].sort())
 
