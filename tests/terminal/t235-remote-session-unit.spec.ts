@@ -1,9 +1,11 @@
 import { test, expect } from '@playwright/test'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import {
     REMOTE_TMUX_SOCKET,
+    RemoteStateScanner,
+    nextRemoteState,
     isValidRemoteHost,
     normalizeRemoteTarget,
     remoteCdArgument,
@@ -120,7 +122,7 @@ test.describe('T235 remote sessions — launcher', () => {
     test('the kill command stops only this session\'s tmux session, on our socket, and always exits 0', () => {
         const box = sandbox()
         try {
-            const result = spawnSync(join(box.bin, 'ssh'), ['-o', 'BatchMode=yes', 'macmini', remoteKillCommand(SESSION_ID)], {
+            const result = spawnSync(join(box.bin, 'ssh'), ['-o', 'BatchMode=yes', 'macmini', remoteKillCommand(SESSION_ID)!], {
                 env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home },
                 encoding: 'utf8'
             })
@@ -194,7 +196,7 @@ test.describe('T235 remote sessions — main side', () => {
             expect(line).toBe(`exec /bin/sh ${shQuote(file)}`)
             expect(statSync(dir).mode & 0o777).toBe(0o700)
             expect(statSync(file).mode & 0o777).toBe(0o700)
-            expect(readFileSync(file, 'utf8')).toContain(`${shQuote(join(box.bin, 'ssh'))} -t 'macmini'`)
+            expect(readFileSync(file, 'utf8')).toContain(`${shQuote(join(box.bin, 'ssh'))} -t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 'macmini'`)
             expect(remote.hosts()).toEqual([])
 
             remote.end(SESSION_ID, { host: 'macmini' })
@@ -209,6 +211,138 @@ test.describe('T235 remote sessions — main side', () => {
             await new Promise((r) => setTimeout(r, 300))
             expect(readFileSync(box.log, 'utf8')).toBe('')
         } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+})
+
+const MARK = (state: string): string => `\x1b]6973;climanager-remote;${state}\x07`
+
+test.describe('T235 remote sessions — connection state (2nd stage ①)', () => {
+    test('the launcher reports connecting → waiting → connecting, the host reports connected; ssh gets the keepalive', () => {
+        const box = sandbox({ sshFailures: 1 })
+        try {
+            const { stdout } = runLauncher(box, { host: 'macmini', command: 'exit 0' })
+            const markers = new RemoteStateScanner().feed(stdout)
+            expect(markers).toEqual(['connecting', 'waiting', 'connecting', 'connected'])
+            const script = remoteLauncherScript({ host: 'macmini' }, SESSION_ID)
+            expect(script).toContain('-o ServerAliveInterval=15 -o ServerAliveCountMax=3')
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('a marker split across chunks is found once; other OSC and text are not markers', () => {
+        const scanner = new RemoteStateScanner()
+        const full = `abc${MARK('connected')}def`
+        const found = [...full].map((ch) => scanner.feed(ch)).flat()
+        expect(found).toEqual(['connected'])
+        expect(scanner.feed('\x1b]0;title\x07 waiting connected')).toEqual([])
+        expect(scanner.feed(MARK('waiting') + MARK('connecting'))).toEqual(['waiting', 'connecting'])
+    })
+
+    test('states: waiting only after a connect (else failing); a retry keeps the wait shown', () => {
+        expect(nextRemoteState(undefined, 'connecting', false)).toBe('connecting')
+        expect(nextRemoteState('connecting', 'waiting', false)).toBe('failing')
+        expect(nextRemoteState('connected', 'waiting', true)).toBe('waiting')
+        expect(nextRemoteState('waiting', 'connecting', true)).toBe('waiting')
+        expect(nextRemoteState('failing', 'connecting', false)).toBe('failing')
+        expect(nextRemoteState('waiting', 'connected', true)).toBe('connected')
+    })
+
+    test('main: input is refused until the host reports, again while it waits, and the state is announced once per change', () => {
+        const box = sandbox()
+        try {
+            const changes: Array<[string, string | null]> = []
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh'), onState: (id, state) => changes.push([id, state]) })
+            expect(remote.inputRefusal('other')).toBeNull()
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            expect(remote.inputRefusal(SESSION_ID)).toMatch(/still connecting/)
+            const marker = MARK('connected')
+            remote.noteOutput(SESSION_ID, `${MARK('connecting')}login text${marker.slice(0, 9)}`)
+            remote.noteOutput(SESSION_ID, `${marker.slice(9)}prompt`)
+            expect(remote.state(SESSION_ID)).toBe('connected')
+            expect(remote.inputRefusal(SESSION_ID)).toBeNull()
+            remote.noteOutput(SESSION_ID, MARK('waiting'))
+            expect(remote.inputRefusal(SESSION_ID)).toMatch(/reconnecting/)
+            remote.noteOutput(SESSION_ID, MARK('connecting'))
+            expect(remote.state(SESSION_ID)).toBe('waiting')
+            remote.noteOutput(SESSION_ID, MARK('connected'))
+            expect(remote.states()).toEqual({ [SESSION_ID]: 'connected' })
+            remote.noteExited(SESSION_ID)
+            expect(remote.state(SESSION_ID)).toBeUndefined()
+            expect(changes).toEqual([[SESSION_ID, 'connecting'], [SESSION_ID, 'connected'], [SESSION_ID, 'waiting'], [SESSION_ID, 'connected'], [SESSION_ID, null]])
+
+            // a host that never answered: failing, never 대기
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            remote.noteOutput(SESSION_ID, MARK('connecting') + MARK('waiting'))
+            expect(remote.state(SESSION_ID)).toBe('failing')
+            expect(remote.inputRefusal(SESSION_ID)).toMatch(/cannot reach/)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+})
+
+test.describe('T235 remote sessions — attach to a running tmux session (2nd stage ④)', () => {
+    /** Starts a fake tmux session on the sandbox host, as if someone had left it running there. */
+    async function startHostSession(box: Sandbox, socket: 'default' | 'climanager', name: string): Promise<() => void> {
+        const args = socket === 'default' ? ['new-session', '-d', '-s', name, 'sleep 60'] : ['-L', socket, 'new-session', '-d', '-s', name, 'sleep 60']
+        const child = spawn(join(box.bin, 'tmux'), args, { env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home }, stdio: 'ignore', detached: true })
+        child.unref()
+        await expect.poll(() => existsSync(join(box.home, '.fake-tmux', socket, name))).toBe(true)
+        return () => {
+            try {
+                process.kill(-child.pid!, 'SIGKILL')
+            } catch {
+                // already gone
+            }
+        }
+    }
+
+    test('targets: a tmux ref is checked, and a folder or command beside it is dropped (nothing of ours runs there)', () => {
+        expect(normalizeRemoteTarget({ host: 'macmini', cwd: '~/x', command: 'claude', tmux: { socket: 'default', name: 'work' } }))
+            .toEqual({ host: 'macmini', tmux: { socket: 'default', name: 'work' } })
+        expect(normalizeRemoteTarget({ host: 'macmini', tmux: { socket: 'default', name: 'a;rm -rf ~' } })).toBeNull()
+        expect(normalizeRemoteTarget({ host: 'macmini', tmux: { socket: 'other', name: 'work' } })).toBeNull()
+        expect(normalizeRemoteTarget({ host: 'macmini', tmux: 'work' })).toBeNull()
+    })
+
+    test('attaching runs no options and no new session; a gone session ends with a line; ending never kills the person\'s own tmux', async () => {
+        const box = sandbox()
+        const stop = await startHostSession(box, 'default', 'mine')
+        try {
+            writeFileSync(box.log, '')
+            const { stdout } = runLauncher(box, { host: 'macmini', tmux: { socket: 'default', name: 'mine' } })
+            expect(stdout).toContain('ATTACHED mine on default')
+            const args = readFileSync(box.log, 'utf8')
+            expect(args).not.toContain('tmux-arg new-session')
+            expect(args).not.toContain('tmux-arg set-option')
+            expect(args).not.toContain('tmux-arg climanager')
+
+            const gone = runLauncher(box, { host: 'macmini', tmux: { socket: 'default', name: 'nothere' } })
+            expect(gone.stdout).toContain('The tmux session nothere is not running on this host any more.')
+            expect(gone.status).toBe(1)
+
+            expect(remoteKillCommand(SESSION_ID, { host: 'macmini', tmux: { socket: 'default', name: 'mine' } })).toBeNull()
+            expect(remoteKillCommand(SESSION_ID, { host: 'macmini', tmux: { socket: 'climanager', name: 'clim-0ld0ld00' } })).toContain("'=clim-0ld0ld00'")
+        } finally {
+            stop()
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('an orphan on our socket is adopted: attached, and ended with this session', async () => {
+        const box = sandbox()
+        const stop = await startHostSession(box, 'climanager', 'clim-0ld0ld00')
+        try {
+            const target: RemoteTarget = { host: 'macmini', tmux: { socket: 'climanager', name: 'clim-0ld0ld00' } }
+            expect(runLauncher(box, target).stdout).toContain('ATTACHED clim-0ld0ld00 on climanager')
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            remote.end(SESSION_ID, target)
+            await expect.poll(() => readFileSync(box.log, 'utf8'), { timeout: 5_000 }).toContain('killed clim-0ld0ld00')
+        } finally {
+            stop()
             rmSync(box.root, { recursive: true, force: true })
         }
     })

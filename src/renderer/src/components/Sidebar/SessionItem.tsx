@@ -615,7 +615,7 @@ export function SessionItem({
                     ) : (
                         <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{session.name}</span>
                     )}
-                    {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} cwd={session.remote.cwd} />}
+                    {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} />}
                     {session.isPinned && !isRenaming && (
                         <span title="Pinned to the top of All sessions" data-session-pinned={session.id} className="shrink-0">
                             <Pin size={10} className="text-blue-400" />

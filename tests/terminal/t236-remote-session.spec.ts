@@ -195,6 +195,59 @@ test.describe('T236 remote sessions', () => {
         }
     })
 
+    test('connection: 대기 after a drop and input refused until it is back; a host that never answers is marked failing', async () => {
+        test.setTimeout(90_000)
+        const box: Sandbox = sandbox()
+        temps.push(box.root)
+        const apiHome = temp('climanager-t236-api-')
+        const folder = temp('climanager-t236-ws-')
+        ctx = await launchAppWithWorkspaces(
+            [{ id: 'ws-t236c', name: 'T236 conn', path: folder, sessions: [] }],
+            {
+                settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+                env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+                noTerminals: true
+            }
+        )
+        const { page } = ctx
+        await chooseSidebarView(page, 'list')
+        const api = await controlApi(apiHome)
+        const id = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', name: 'T236 conn', focus: true })).json.session.id as string
+        const mark = page.locator(`[data-session-item="${id}"] [data-session-host]`)
+        const tabMark = page.locator(`[data-session-tab="${id}"] [data-session-host]`)
+        await expect(mark).toHaveAttribute('data-remote-state', 'connected', { timeout: 15_000 })
+        expect((await api('POST', `/v1/sessions/${id}/input`, { text: 'echo BEFORE-DROP' })).status).toBe(200)
+
+        // The connection drops (ssh ends with 255) and the host does not answer yet: 대기.
+        fs.writeFileSync(path.join(box.root, 'ssh-hold'), '')
+        await api('POST', `/v1/sessions/${id}/input`, { text: 'exit 255' })
+        await expect(mark).toHaveAttribute('data-remote-state', 'waiting', { timeout: 15_000 })
+        await expect(tabMark).toHaveAttribute('data-remote-state', 'waiting')
+        expect(await mark.getAttribute('title')).toContain('reconnecting')
+        // Nothing typed now may reach this Mac's launcher: text and keys are refused.
+        const refused = await api('POST', `/v1/sessions/${id}/input`, { text: 'echo WHILE-WAITING' })
+        expect(refused.status).toBe(409)
+        expect(refused.json.error.code).toBe('remote_disconnected')
+        expect((await api('POST', `/v1/sessions/${id}/input`, { keys: ['Enter'] })).status).toBe(409)
+        await shot(page, 'remote-waiting')
+
+        // The host answers again: connected, and input goes there.
+        fs.rmSync(path.join(box.root, 'ssh-hold'))
+        await expect(mark).toHaveAttribute('data-remote-state', 'connected', { timeout: 15_000 })
+        expect((await api('POST', `/v1/sessions/${id}/input`, { text: 'echo AFTER-RECONNECT' })).status).toBe(200)
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 10_000 })
+            .toContain('AFTER-RECONNECT')
+        expect((await api('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? '').not.toMatch(/^WHILE-WAITING/m)
+
+        // A host ssh never gets through to: failing (red), never 대기, and input is refused.
+        fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'deadhost\n')
+        const dead = (await api('POST', '/v1/sessions', { path: folder, host: 'deadhost', name: 'T236 dead' })).json.session.id as string
+        const deadMark = page.locator(`[data-session-item="${dead}"] [data-session-host]`)
+        await expect(deadMark).toHaveAttribute('data-remote-state', 'failing', { timeout: 15_000 })
+        expect((await api('POST', `/v1/sessions/${dead}/input`, { text: 'echo x' })).json.error.code).toBe('remote_disconnected')
+        await shot(page, 'remote-failing')
+    })
+
     test('real host (REAL_REMOTE_HOST): a shell there, its tmux session survives a restart and goes when the session ends', async () => {
         test.skip(!REAL_HOST, 'set REAL_REMOTE_HOST=<ssh alias> to run against a real machine')
         test.setTimeout(180_000)

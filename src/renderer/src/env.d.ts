@@ -14,6 +14,8 @@ declare global {
             addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string }) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
+            getRemoteSessionStates: () => Promise<Record<string, import('../../shared/remoteSession').RemoteConnectionState>>
+            onRemoteSessionState: (callback: (data: { sessionId: string; state: import('../../shared/remoteSession').RemoteConnectionState | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
             removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>

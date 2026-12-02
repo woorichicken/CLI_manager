@@ -53,7 +53,15 @@ needs ssh access and, to survive a dropped connection, tmux.
   silent for seconds, and an early Enter answers whatever the agent shows first (T236: `sleep 4; agent --claude-trust`).
 - **Host names:** an ssh destination from the person's config — letters, digits, `. _ - @`, not starting with `-` (a leading
   `-` would be an ssh option such as `-oProxyCommand`). Ports, users and keys belong in `~/.ssh/config`.
-- **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`). The Control API takes `host` /
+- **Connection (2nd stage ①):** the launcher prints `connecting` before ssh and `waiting` after a 255, the host's
+  script prints `connected` first thing — as an OSC (`6973;climanager-remote;…`) xterm does not draw, so the state
+  arrives with the output and needs no second channel. Main reads it from live pty output only (`RemoteSessions`), never
+  from restored scrollback. ssh gets `ServerAliveInterval=15 ServerAliveCountMax=3`: a dead network ends ssh in ~45 s
+  and the launcher reconnects. `waiting` before any successful connect is `failing` — a wrong alias or a refused key
+  is also 255 and must not sit as 대기. While not `connected`, the Control API, Chat and phone typing path refuses
+  text and keys (409 `remote_disconnected`): what the launcher's shell or `sleep` would read is this Mac's.
+- **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`) — teal connected, amber with a
+  pulsing dot while it waits to reconnect (대기, the session keeps running there), red when ssh never got through. The Control API takes `host` /
   `remoteCwd` on open (MCP `host` / `remote_cwd`) and reports `remote` on every session.
 
 ## Consequences

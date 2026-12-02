@@ -2,8 +2,8 @@ import { spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
-import type { RemoteTarget } from '../shared/remoteSession'
-import { isValidRemoteHost, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
+import type { RemoteConnectionState, RemoteTarget } from '../shared/remoteSession'
+import { RemoteStateScanner, isValidRemoteHost, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
 /** How long the kill on a session's end may take before ssh gives up (it runs in the background). */
 const KILL_CONNECT_TIMEOUT_SECONDS = 5
@@ -15,6 +15,14 @@ export interface RemoteSessionsOptions {
     sshBinary?: string
     /** The person's ssh config, read for the host list. Defaults to ~/.ssh/config. */
     sshConfigPath?: string
+    /** A remote session's connection changed (null: its terminal is gone). */
+    onState?: (sessionId: string, state: RemoteConnectionState | null) => void
+}
+
+interface LiveRemote {
+    state: RemoteConnectionState
+    everConnected: boolean
+    scanner: RemoteStateScanner
 }
 
 /**
@@ -26,11 +34,15 @@ export class RemoteSessions {
     private readonly dir: string
     private readonly ssh: string
     private readonly sshConfigPath: string
+    private readonly onState?: (sessionId: string, state: RemoteConnectionState | null) => void
+    /** Remote terminals started in this run, with the connection their own output reports. */
+    private readonly live = new Map<string, LiveRemote>()
 
     constructor(options: RemoteSessionsOptions = {}) {
         this.dir = options.dir ?? join(process.env.CLIMANAGER_HOME ?? join(homedir(), '.climanager'), 'remote')
         this.ssh = options.sshBinary ?? 'ssh'
         this.sshConfigPath = options.sshConfigPath ?? join(homedir(), '.ssh', 'config')
+        this.onState = options.onState
     }
 
     /**
@@ -46,7 +58,59 @@ export class RemoteSessions {
         const script = remoteLauncherScript(target, sessionId, this.ssh)
         writeFileSync(path, script, { mode: 0o700 })
         chmodSync(path, 0o700)
+        this.setState(sessionId, { state: 'connecting', everConnected: false, scanner: new RemoteStateScanner() })
         return `exec /bin/sh ${shQuote(path)}`
+    }
+
+    /**
+     * A remote terminal's live output (never a restored snapshot: the markers in old scrollback say
+     * nothing about now). The launcher and the host's script print the state as it changes.
+     */
+    noteOutput(sessionId: string, data: string): void {
+        const entry = this.live.get(sessionId)
+        if (!entry) return
+        for (const marker of entry.scanner.feed(data)) {
+            const everConnected = entry.everConnected || marker === 'connected'
+            const state = nextRemoteState(entry.state, marker, entry.everConnected)
+            if (state === entry.state && everConnected === entry.everConnected) continue
+            this.setState(sessionId, { ...entry, state, everConnected })
+        }
+    }
+
+    /** The terminal is gone (its launcher ended, or it was closed): nothing to report any more. */
+    noteExited(sessionId: string): void {
+        if (!this.live.delete(sessionId)) return
+        this.onState?.(sessionId, null)
+    }
+
+    /** How the connection of a remote terminal stands; undefined for one not started in this run. */
+    state(sessionId: string): RemoteConnectionState | undefined {
+        return this.live.get(sessionId)?.state
+    }
+
+    /** Every remote terminal's connection, for a window that opens after they started. */
+    states(): Record<string, RemoteConnectionState> {
+        return Object.fromEntries([...this.live].map(([id, entry]) => [id, entry.state]))
+    }
+
+    /**
+     * Why text must not be typed into this session now, or null. Input meant for the host must never
+     * run on this Mac: while the connection is not up, what the launcher's shell or its sleep would
+     * read is this Mac's (the 0.5 s before a relaunch, a wait, a host that never answered).
+     */
+    inputRefusal(sessionId: string): string | null {
+        const entry = this.live.get(sessionId)
+        if (!entry) return null
+        if (entry.state === 'connected') return null
+        if (entry.state === 'waiting') return 'The connection to the host dropped; CLI Manager is reconnecting. The session keeps running there — try again once it is back.'
+        if (entry.state === 'failing') return 'CLI Manager cannot reach the host (ssh fails to connect). Check the host in the terminal.'
+        return 'The session is still connecting to its host.'
+    }
+
+    private setState(sessionId: string, entry: LiveRemote): void {
+        const before = this.live.get(sessionId)?.state
+        this.live.set(sessionId, entry)
+        if (before !== entry.state) this.onState?.(sessionId, entry.state)
     }
 
     /**
@@ -56,13 +120,17 @@ export class RemoteSessions {
      */
     end(sessionId: string, target: RemoteTarget): void {
         rmSync(this.scriptPath(sessionId), { force: true })
+        this.noteExited(sessionId)
         if (!isValidRemoteHost(target.host)) return
+        // attached to the person's own tmux: theirs to keep, it only detaches
+        const kill = remoteKillCommand(sessionId, target)
+        if (kill === null) return
         try {
             const child = spawn(this.ssh, [
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${KILL_CONNECT_TIMEOUT_SECONDS}`,
                 target.host,
-                remoteKillCommand(sessionId)
+                kill
             ], { stdio: 'ignore', detached: true })
             child.on('error', (error) => console.warn('[remote] could not stop the session on', target.host, error.message))
             child.unref()

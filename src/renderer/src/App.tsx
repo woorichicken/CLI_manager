@@ -21,6 +21,7 @@ import { SessionViewToggle } from './components/SessionViewToggle'
 import { SessionChatSlot } from './components/SessionChatSlot'
 import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
+import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { applyOpenInChat, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
@@ -240,6 +241,8 @@ function App() {
 
     // A Codex waiting for its first message has a Chat too (its conversation file comes with that message)
     useAgentPendingVersion()
+    // remote sessions' connection (host marks): main reads it from each terminal's output
+    useEffect(() => startRemoteSessionStates(), [])
     useEffect(() => window.api.onAgentPending(({ sessionId, agent }) => setAgentPending(sessionId, agent)), [])
 
     useEffect(() => window.api.onSessionRestoreBlocked(({ sessionId, message }) => showHandoffNotice(sessionId, message)), [])

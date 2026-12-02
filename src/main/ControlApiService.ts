@@ -494,6 +494,11 @@ export interface ControlApiDeps {
      * typeForChat (Chat, phone, inbox Reply) never calls it.
      */
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
+    /**
+     * A remote session (decision 0018) whose connection is not up: why nothing may be typed now, or
+     * null. Text typed then would reach the launcher on this Mac, not the host.
+     */
+    remoteInputRefusal?: (sessionId: string) => string | null
     /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
     /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
@@ -1021,6 +1026,9 @@ export class ControlApiService {
         if (this.deps.mirror.hasExited(sessionId)) {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
+        // keys too: an Esc or Enter while it reconnects would go to the launcher, not the host
+        const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
+        if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
 
         if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
@@ -2101,6 +2109,11 @@ export class ControlApiService {
                 // can be silent for seconds (connecting, its login profile, tmux, the agent starting) — the quiet
                 // rule would type into that silence, where an early Enter answers whatever comes up first. Wait
                 // for what the agent draws instead: its input box, or a question (which the caller then reports).
+                // Not before the host's script reported the connection: a box in the restored scrollback is old.
+                if (this.deps.remoteInputRefusal?.(sessionId)) {
+                    await sleep(WAIT_POLL_MS)
+                    continue
+                }
                 await this.deps.mirror.flush(sessionId)
                 if (this.deps.mirror.showsAwaitingInput(sessionId)) return true
                 const composer = this.deps.mirror.inputBox(sessionId) ?? this.deps.mirror.codexInput(sessionId) ?? this.deps.mirror.opencodeInput(sessionId)

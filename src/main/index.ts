@@ -507,9 +507,15 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 
 // Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
 // session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
-const remoteSessions = new RemoteSessions(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH
-    ? { sshBinary: process.env.CLIMANAGER_TEST_SSH }
-    : {})
+const remoteSessions = new RemoteSessions({
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    // connected / 대기 / cannot connect, read from the terminal's own output: the host mark shows it
+    onState: (sessionId, state) => {
+        broadcast('remote-session-state', { sessionId, state })
+    }
+})
+terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
+terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -529,6 +535,7 @@ const controlApiService = new ControlApiService({
     usage: () => usageTracker.getSnapshot(),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
+    remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId),
     noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -1967,6 +1974,7 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('list-ssh-hosts', (): string[] => remoteSessions.hosts())
+    ipcMain.handle('get-remote-session-states', () => remoteSessions.states())
 
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()

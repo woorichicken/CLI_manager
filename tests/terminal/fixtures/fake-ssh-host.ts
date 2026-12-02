@@ -35,6 +35,9 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         'while [ $# -gt 0 ]; do case "$1" in -t) shift ;; -o) shift 2 ;; *) break ;; esac; done',
         'host=$1; shift',
         'printf "ssh %s\\n" "$host" >> "$log"',
+        // a held host does not answer yet (a reconnect waits on it); a listed one never gets through
+        `while [ -f ${shQuote(join(root, 'ssh-hold'))} ]; do sleep 0.2; done`,
+        `grep -qx "$host" ${shQuote(join(root, 'fail-hosts'))} 2>/dev/null && exit 255`,
         '[ "$n" -le "$failures" ] && exit 255',
         `PATH=${shQuote(bin)}:/usr/bin:/bin HOME=${shQuote(home)} SHELL=${shQuote(join(bin, 'fakeshell'))} exec /bin/sh -c "$*"`,
         ''
@@ -51,25 +54,40 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
     ].join('\n'))
     chmodSync(join(bin, 'fakeshell'), 0o755)
     if (options.tmux !== false) {
-        // Records every argument on its own line, then runs what new-session was given (or a shell).
+        // Records every argument on its own line, then acts like tmux for what the app uses: new-session
+        // runs its command (or a shell) in this process — its pid is the pane's, kept under
+        // $HOME/.fake-tmux/<socket>/<name> — and list-panes · has-session · ls · attach-session ·
+        // kill-session read those files. `=name` (exact match) is read as `name`.
         writeFileSync(join(bin, 'tmux'), [
             '#!/bin/sh',
             `log=${shQuote(log)}`,
             'for a in "$@"; do printf "tmux-arg %s\\n" "$a" >> "$log"; done',
-            'cmd=""',
+            'socket=default; cmd=""; name=""',
+            'alive() { f="$HOME/.fake-tmux/$socket/$1"; [ -f "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null; }',
+            'target() { t=$1; echo "${t#=}"; }',
             'while [ $# -gt 0 ]; do',
-            '  if [ "$1" = "new-session" ]; then',
-            '    shift',
-            '    while [ $# -gt 0 ]; do case "$1" in -A) shift ;; -s) shift 2 ;; *) break ;; esac; done',
-            '    [ $# -gt 0 ] && [ "$1" != ";" ] && cmd=$1',
-            '    break',
-            '  fi',
-            '  if [ "$1" = "kill-session" ]; then printf "killed %s\\n" "$3" >> "$log"; exit 0; fi',
-            '  shift',
+            '  case "$1" in',
+            '    -L) socket=$2; shift 2; continue ;;',
+            '    -f) shift 2; continue ;;',
+            '    new-session)',
+            '      shift',
+            '      while [ $# -gt 0 ]; do case "$1" in -A|-d) shift ;; -s) name=$2; shift 2 ;; *) break ;; esac; done',
+            '      [ $# -gt 0 ] && [ "$1" != ";" ] && cmd=$1',
+            '      mkdir -p "$HOME/.fake-tmux/$socket"; echo $$ > "$HOME/.fake-tmux/$socket/$name"',
+            '      [ -n "$cmd" ] && exec /bin/sh -c "$cmd"',
+            '      exec "$SHELL" -l ;;',
+            '    kill-session) n=$(target "$3"); printf "killed %s\\n" "$n" >> "$log"; f="$HOME/.fake-tmux/$socket/$n"; [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; rm -f -- "${f:?}"; exit 0 ;;',
+            '    has-session) alive "$(target "$3")"; exit $? ;;',
+            '    list-panes) n=$(target "$3"); alive "$n" || exit 1; cat "$HOME/.fake-tmux/$socket/$n"; exit 0 ;;',
+            '    ls|list-sessions)',
+            '      found=1',
+            '      for f in "$HOME/.fake-tmux/$socket"/*; do [ -f "$f" ] || continue; n=$(basename "$f"); alive "$n" || continue; printf "%s\\t0\\t1\\n" "$n"; found=0; done',
+            '      exit $found ;;',
+            '    attach-session) n=$(target "$3"); alive "$n" || exit 1; printf "ATTACHED %s on %s\\r\\n" "$n" "$socket"; exec "$SHELL" -l ;;',
+            '    *) shift ;;',
+            '  esac',
             'done',
-            '[ -n "$cmd" ] && exec /bin/sh -c "$cmd"',
-            '# no command: tmux runs the default shell',
-            'exec "$SHELL" -l',
+            'exit 0',
             ''
         ].join('\n'))
         chmodSync(join(bin, 'tmux'), 0o755)

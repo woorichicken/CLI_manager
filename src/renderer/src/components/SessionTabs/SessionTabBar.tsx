@@ -269,7 +269,7 @@ function SessionTab({ tab, active, visible, dropBefore, dropAfter, onSelect, onC
             {renaming
                 ? <TabNameInput name={tab.name} onFinish={onFinishRename} />
                 : <span className={`truncate flex-1 min-w-0 ${tab.preview ? 'italic' : ''}`} data-session-tab-name>{tab.name}</span>}
-            {tab.remoteHost && !renaming && <RemoteHostMark host={tab.remoteHost} compact />}
+            {tab.remoteHost && !renaming && <RemoteHostMark host={tab.remoteHost} sessionId={tab.id} compact />}
             <button
                 type="button"
                 data-session-tab-close={tab.id}

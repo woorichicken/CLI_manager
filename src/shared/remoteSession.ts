@@ -14,6 +14,29 @@ export interface RemoteTarget {
     cwd?: string
     /** What runs in it (a template's command, `claude`). Unset = a plain shell. */
     command?: string
+    /**
+     * Attach to a tmux session that already runs on the host instead of starting this session's own
+     * (New session › Where › a host › Attach to). `climanager`: one on our socket no stored session
+     * holds (left by another Mac, or a reset); `default`: one of the person's own tmux sessions — only
+     * attached, never given our options, never killed when this session ends.
+     */
+    tmux?: RemoteTmuxRef
+    /**
+     * The agent conversation running there, found on the host (main's RemoteTranscripts) — the Chat
+     * reads its transcript through a copy on this Mac. Never `cliSessionId`: that field switches on
+     * local-only paths (resume, the startup check, Reply in thread) that would act on this Mac.
+     */
+    conversation?: RemoteConversation
+}
+
+export interface RemoteTmuxRef {
+    socket: 'climanager' | 'default'
+    name: string
+}
+
+export interface RemoteConversation {
+    agent: 'claude'
+    id: string
 }
 
 /** The tmux server we use on the host. A socket of our own keeps the person's tmux and its config out of it. */
@@ -24,6 +47,79 @@ export const SSH_CONNECTION_FAILED = 255
 
 /** Seconds between reconnect attempts after the connection drops. */
 export const RECONNECT_DELAY_SECONDS = 3
+
+/**
+ * ssh's own keepalive: a probe every 15 s, given up after 3 unanswered — a dead network (a sleeping
+ * Wi‑Fi, a pulled cable) ends ssh in about 45 s with 255, so the launcher reconnects instead of the
+ * terminal hanging until TCP gives up minutes later.
+ */
+export const REMOTE_KEEPALIVE_SECONDS = 15
+export const REMOTE_KEEPALIVE_COUNT = 3
+
+/**
+ * How a remote session's connection stands, as main reads it from the terminal's own output:
+ * `connecting` (the launcher started ssh, nothing from the host yet), `connected` (the host's script
+ * ran), `waiting` (it was connected and dropped — the launcher retries, the host keeps running:
+ * 대기), `failing` (ssh never got through — a wrong alias, a refused key, a host that is off).
+ */
+export type RemoteConnectionState = 'connecting' | 'connected' | 'waiting' | 'failing'
+
+/**
+ * The launcher (here) and the host's script (there) print an OSC no terminal draws — xterm ignores
+ * unknown OSC numbers — so the state arrives in order with the output and needs no second channel.
+ */
+const REMOTE_STATE_OSC = '6973;climanager-remote;'
+const REMOTE_STATE_PATTERN = /\x1b\]6973;climanager-remote;(connecting|connected|waiting)\x07/g
+/** The longest marker, so a scan can keep that much of a chunk's tail for the next one. */
+const REMOTE_STATE_MARKER_MAX = `\x1b]${REMOTE_STATE_OSC}connecting\x07`.length
+
+/** A `printf` that prints a state marker, for a POSIX sh script. */
+function stateMarkerPrintf(state: 'connecting' | 'connected' | 'waiting'): string {
+    return `printf '\\033]${REMOTE_STATE_OSC}${state}\\007'`
+}
+
+/**
+ * Reads the markers out of a terminal's output, chunk by chunk — a marker split across two chunks is
+ * still found once. Returns the markers in order.
+ */
+export class RemoteStateScanner {
+    private carry = ''
+
+    feed(data: string): Array<'connecting' | 'connected' | 'waiting'> {
+        const text = this.carry + data
+        const found: Array<'connecting' | 'connected' | 'waiting'> = []
+        let lastEnd = 0
+        for (const match of text.matchAll(REMOTE_STATE_PATTERN)) {
+            found.push(match[1] as 'connecting' | 'connected' | 'waiting')
+            lastEnd = (match.index ?? 0) + match[0].length
+        }
+        // keep only a tail that could be the start of a marker cut by the chunk boundary
+        const tail = text.slice(Math.max(lastEnd, text.length - REMOTE_STATE_MARKER_MAX + 1))
+        const start = tail.lastIndexOf('\x1b')
+        this.carry = start >= 0 ? tail.slice(start) : ''
+        return found
+    }
+}
+
+/**
+ * The next state after a marker. `waiting` before any successful connect is `failing` — ssh's 255 is
+ * also an unknown alias or a refused key, and that must not sit as 대기 forever. A `connecting` while
+ * it waits keeps the wait shown: the retry is part of it.
+ */
+export function nextRemoteState(
+    current: RemoteConnectionState | undefined,
+    marker: 'connecting' | 'connected' | 'waiting',
+    everConnected: boolean
+): RemoteConnectionState {
+    if (marker === 'connected') return 'connected'
+    if (marker === 'waiting') return everConnected ? 'waiting' : 'failing'
+    return current === 'waiting' || current === 'failing' ? current : 'connecting'
+}
+
+/** A tmux session name we will put into a script: what tmux itself allows, minus anything a shell reads. */
+export function isValidTmuxName(name: unknown): name is string {
+    return typeof name === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(name)
+}
 
 /** Session ids are uuids; the first 8 hex digits name its tmux session on the host. */
 export function remoteTmuxSessionName(sessionId: string): string {
@@ -66,7 +162,20 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
         if (!isValidRemoteCommand(command)) return null
         if (command) target.command = command
     }
+    if (raw.tmux !== undefined && raw.tmux !== null) {
+        const tmux = raw.tmux as Record<string, unknown>
+        if (typeof tmux !== 'object' || (tmux.socket !== 'climanager' && tmux.socket !== 'default') || !isValidTmuxName(tmux.name)) return null
+        target.tmux = { socket: tmux.socket, name: tmux.name }
+        // attaching runs nothing of ours there: a folder or a command would be silently ignored
+        delete target.cwd
+        delete target.command
+    }
     return target
+}
+
+/** The tmux session a remote session shows: its own (`clim-<id8>` on our socket) or the one it attached to. */
+export function remoteTmuxSessionFor(target: RemoteTarget, sessionId: string): RemoteTmuxRef {
+    return target.tmux ?? { socket: REMOTE_TMUX_SOCKET, name: remoteTmuxSessionName(sessionId) }
 }
 
 /** POSIX single quoting: `it's` → `'it'\''s'`. Safe in sh, bash and zsh. */
@@ -94,6 +203,7 @@ export function remoteCdArgument(cwd: string | undefined): string {
  *  - `status off` — no status bar under the agent's input box (screen readers look below the box).
  */
 export function remoteInnerScript(target: RemoteTarget, sessionId: string): string {
+    if (target.tmux) return remoteAttachScript(target.tmux)
     const name = remoteTmuxSessionName(sessionId)
     const inTmux = target.command ? `${target.command}; exec "$SHELL" -l` : ''
     const tmuxArgs = [
@@ -105,11 +215,30 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
         'set-option', 'status', 'off'
     ].join(' ')
     return [
+        // the host's script runs: the connection stands (main's RemoteSessions reads this from the output)
+        stateMarkerPrintf('connected'),
         `cd ${remoteCdArgument(target.cwd)} || exit 1`,
         `if command -v tmux >/dev/null 2>&1; then exec ${tmuxArgs}; fi`,
         `printf '%s\\r\\n' ${shQuote('[CLI Manager] tmux is not installed here, so this session ends if the connection drops.')}`,
         ...(target.command ? [target.command] : []),
         'exec "$SHELL" -l'
+    ].join('\n')
+}
+
+/**
+ * Attaching to a tmux session that already runs there (④): nothing of ours is set on it — not our
+ * options, not on the person's own server. A session that is gone ends the terminal with a line saying so.
+ */
+function remoteAttachScript(ref: RemoteTmuxRef): string {
+    const tmux = ref.socket === 'default' ? 'tmux' : `tmux -L ${REMOTE_TMUX_SOCKET}`
+    const missing = `[CLI Manager] The tmux session ${ref.name} is not running on this host any more.`
+    return [
+        stateMarkerPrintf('connected'),
+        `if ! command -v tmux >/dev/null 2>&1 || ! ${tmux} has-session -t ${shQuote(`=${ref.name}`)} 2>/dev/null; then`,
+        `  printf '%s\\r\\n' ${shQuote(missing)}`,
+        '  exit 1',
+        'fi',
+        `exec ${tmux} attach-session -t ${shQuote(`=${ref.name}`)}`
     ].join('\n')
 }
 
@@ -130,9 +259,11 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
         '#!/bin/sh',
         `# CLI Manager remote session ${sessionId} on ${target.host}. Rewritten each time the terminal starts.`,
         'while :; do',
-        `  ${sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary)} -t ${shQuote(target.host)} ${shQuote(remoteSshCommand(target, sessionId))}`,
+        `  ${stateMarkerPrintf('connecting')}`,
+        `  ${sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary)} -t -o ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS} -o ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT} ${shQuote(target.host)} ${shQuote(remoteSshCommand(target, sessionId))}`,
         '  code=$?',
         `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && exit "$code"`,
+        `  ${stateMarkerPrintf('waiting')}`,
         `  printf '\\r\\n%s\\r\\n' ${shQuote(notice)}`,
         `  sleep ${RECONNECT_DELAY_SECONDS}`,
         'done',
@@ -140,9 +271,14 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
     ].join('\n')
 }
 
-/** What ssh asks the host to run when the session is ended on purpose: stop its tmux session there. */
-export function remoteKillCommand(sessionId: string): string {
-    const kill = `tmux -L ${REMOTE_TMUX_SOCKET} kill-session -t ${remoteTmuxSessionName(sessionId)} 2>/dev/null; exit 0`
+/**
+ * What ssh asks the host to run when the session is ended on purpose: stop its tmux session there.
+ * Null for a session attached to the person's own tmux (④) — that one is theirs, it only detaches.
+ */
+export function remoteKillCommand(sessionId: string, target?: RemoteTarget): string | null {
+    const ref = target ? remoteTmuxSessionFor(target, sessionId) : { socket: REMOTE_TMUX_SOCKET, name: remoteTmuxSessionName(sessionId) }
+    if (ref.socket !== REMOTE_TMUX_SOCKET || !isValidTmuxName(ref.name)) return null
+    const kill = `tmux -L ${REMOTE_TMUX_SOCKET} kill-session -t ${shQuote(`=${ref.name}`)} 2>/dev/null; exit 0`
     return `exec "$SHELL" -lc ${shQuote(kill)}`
 }
 
