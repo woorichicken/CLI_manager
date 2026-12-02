@@ -1,10 +1,13 @@
-import { BrowserWindow, ipcMain, powerMonitor } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import os from 'os'
 import { join } from 'path'
 import type { ConversationService } from '../ConversationService'
 import { saveChatAttachment } from '../chatAttachments'
 import { maskSecretLines, type MaskOptions } from '../maskSecrets'
 import { SessionScreenStatusPoller } from '../SessionScreenStatus'
+import { personAtDesk } from '../atDesk'
+import type { UnseenDone } from '../UnseenDone'
+import { phoneSessionState } from './phoneSessionState'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
@@ -34,8 +37,6 @@ import type { PhoneFeedbackDeps } from './phoneFeedback'
  */
 
 export const PHONE_STATE_CHANNEL = 'phone-state-changed'
-/** a person who has not touched the Mac this long is not "at the Mac" */
-const AT_MAC_IDLE_SECONDS = 120
 
 export interface PhoneSetupDeps {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,6 +56,11 @@ export interface PhoneSetupDeps {
     hookStatus(id: string): AgentStatusUpdate | null
     /** the API error a Claude session's last turn ended on (the sidebar's red dot, fb-1123 3239a243) */
     lastTurnError?(id: string): string | null
+    /**
+     * "Finished — not viewed yet" for the list's dots: the phone poller's own marks, judged by the Mac's "seen" (main
+     * window focused, at the Mac, on its screen) — a session opened on the phone is not seen. Absent: no `done`.
+     */
+    unseenDone?: UnseenDone
     broadcast(channel: string, payload: unknown): void
     mask: MaskOptions
     userDataDir: string
@@ -102,7 +108,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             const override = process.env.CLIMANGER_TEST_USERDATA ? (globalThis as { __phoneMacInUse?: boolean }).__phoneMacInUse : undefined
             if (override !== undefined) return override
             const front = BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized() && w.isFocused())
-            return front && powerMonitor.getSystemIdleTime() < AT_MAC_IDLE_SECONDS
+            // the idle rule is the one "Finished — not viewed yet" uses (main/atDesk.ts)
+            return front && personAtDesk()
         },
         session: findSession
     })
@@ -114,6 +121,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         mirror: deps.mirror,
         hookStatus: deps.hookStatus,
         ...(deps.lastTurnError ? { lastTurnError: deps.lastTurnError } : {}),
+        ...(deps.unseenDone ? { unseenDone: deps.unseenDone } : {}),
         publish: (message) => {
             if (message.changes.length > 0) server.statusChanged(message.changes)
         }
@@ -158,12 +166,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const templateLogos: Record<string, string> = {}
         const sessions = ordered.map(({ workspace, session }): PhoneSession => {
             const dot = dots.get(session.id)
-            let state: PhoneSessionState = 'idle'
-            if (!deps.terminals.hasTerminal(session.id)) state = 'stopped'
-            else if (deps.mirror.hasExited(session.id)) state = 'exited'
-            else if (dot?.state === 'waiting') state = 'waiting'
-            else if (dot?.state === 'working') state = 'working'
-            else if (dot?.state === 'error') state = 'error'
+            const state: PhoneSessionState = phoneSessionState(deps.terminals.hasTerminal(session.id), deps.mirror.hasExited(session.id), dot)
             const agent = chatAgentOf(session.cliToolName)
             const folderId = session.sessionFolderId && sessionFolders.some((f) => f.id === session.sessionFolderId) ? session.sessionFolderId : undefined
             const logo = session.templateId ? logoOf.get(session.templateId) : undefined

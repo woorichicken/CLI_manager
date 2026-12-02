@@ -20,14 +20,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 ## Open
 
 ### 에이전트 시각화 ①②③④ — 독립 리뷰가 남긴 nit 묶음의 남은 줄(#235 #236 #237 #239 #241)
-- 본 묶음은 끝났다(2026-12-02 사람 결정 — 목업·결정 `~/Downloads/_batches/standup-1201/review-agent-viz/data.html`). 다듬기는 r3-pr5(`fix/agent-viz-review-nits`)가 ②③④·블라인드 QA 둘을 고쳤다 — 접힘·거르기·체크(T251), Board 총괄 직속 묶음·Loading·탭 끈 때 탭(T252), Map Esc·⌥·카드·memo·범례·둘째 선·「Also related」 칸, 헤더 ↰ = Around 위 칸(T250·T253). 「다른 세션에서 ⌘⇧L 은 List」·「좁은 창 탭 약 110px」은 0017 대로 둔다(지시문·Consequences).
+- 본 묶음은 끝났다(2026-12-02 사람 결정 — 목업·결정 `~/Downloads/_batches/standup-1201/review-agent-viz/data.html`). 자리 판정 한곳으로·폰 목록 점(ⓑ)은 r3 PR1 #244, 나머지 nit 은 r3-pr5 #249(`fix/agent-viz-review-nits`)가 고쳤다 — ① 포커스 직후 깜빡임·T68·`judged` 주석, ② 접힘·거르기·체크·스위치·이름·접힌 가지 error·done, ③ Board 직속 묶음·Loading·같은 peek·탭 끈 때 탭·설정 문구, ④ Map Esc·⌥·카드·memo·뒤 List·범례·둘째 선·「+N above」, 블라인드 QA 둘(헤더 ↰ = Around 위 칸 · 「Also related」 칸). 「다른 세션에서 ⌘⇧L 은 List」·「좁은 창 탭 약 110px」은 0017 대로 둔다. 남은 것은 아래 한 줄과 「폰 ↔ Mac 격차」 셋(Map 탭·Board 탭·요약 띠), 「끝났는데 아직 안 봄」 ⓐ·ⓒ·ⓓ.
 - Discovered: 2026-12-02 에이전트 시각화 PR 셋의 독립 리뷰(서브에이전트 — 셋 다 important 0, ship-bar independent-verify).
-- Evidence (남은 줄):
-  - ① #235: 창 포커스를 옮긴 직후 1초쯤 초록이 깜빡일 수 있다(폴러 1초 틱) · T68(opt-in 성능)의 숨긴 창은 늘 「안 봄」이라 초록이 계속 켜진 채 잰다 · `SessionScreenStatus.ts` 의 `judged` 맵 주석이 `hasExited` 정리를 말하지 않는다. — r3-pr5 때 PR1 #244(`feat/agent-viz-at-desk-phone-done`)가 같은 파일(`SessionScreenStatus.ts`·`src/main/index.ts`)을 고치는 중이라 손대지 않았다.
-  - ② #236: 「봄」의 자리 판정(유휴 120초)이 `src/main/index.ts` `AT_DESK_IDLE_SECONDS` 와 `phone/phoneSetup.ts` `AT_MAC_IDLE_SECONDS`(`macInUse`) 두 곳 — PR1 #244 몫 · Folders 보기의 요약 띠(지금 All sessions 만) — 그 보기에서 거르기를 어떻게 할지(워크스페이스 묶음 안에서 거르기)부터 사람이 정해야 한다(2026-12-02 팀장).
-- Why deferred: ① 은 PR1 과 같은 파일이라 머지 순서 때문 · Folders 띠는 거르기 모양이 사람 결정.
-- Trigger: PR1 #244 머지 뒤 · Folders 보기 거르기 모양이 정해질 때.
-- Fix direction: ① 포커스·화면 세션이 바뀌면 다음 틱을 기다리지 말고 바로 판정 · T68 은 `__mainWindowFocused` 로 창을 본 것으로 · `judged` 주석에 `hasExited` 정리 한 줄.
+- Evidence (남은 줄): ② #236 Folders 보기의 요약 띠(지금 All sessions 만) — 그 보기에서 거르기를 어떻게 할지(워크스페이스 묶음 안에서 거르기)부터 사람이 정해야 한다(2026-12-02 팀장).
+- Why deferred: 거르기 모양이 사람 결정.
+- Trigger: Folders 보기 거르기 모양이 정해질 때 · 같은 요청 제보.
+- Fix direction: 띠는 All sessions 와 같은 `SidebarStatusSummary` · 거르기는 워크스페이스 묶음 안에서 상태가 맞는 세션만.
 - Owner: 없음
 
 ### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
@@ -124,10 +122,10 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 폰 ↔ Mac 격차 — Board 탭이 폰에 없다
 - Discovered: 2026-12-02 에이전트 시각화 ③ PR(Board 탭). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
-- Evidence: Board 는 렌더러 탭(`components/Board/BoardPage.tsx`)이라 폰 페이지(`phone.html`)에는 없다. 폰 목록은 상태 점만 있고, 폰 폴러는 Mac 의 「끝났는데 안 봄」(`done`)을 모른다(위 「끝났는데 아직 안 봄」 ⓑ).
+- Evidence: Board 는 렌더러 탭(`components/Board/BoardPage.tsx`)이라 폰 페이지(`phone.html`)에는 없다. 폰 목록은 상태 점만 있다(Mac 의 「끝났는데 안 봄」 `done` 은 r3 PR1 부터 초록 점으로 받는다 — `/api/phone/sessions` 의 `state`).
 - Why deferred: ③ 범위가 Mac 탭까지(사람 결정 — 폰 Board 는 백로그로). 폰은 한 화면이라 칸 여럿 대신 상태별 묶음 한 줄 목록이 맞는지부터 정해야 한다.
 - Trigger: ④ Map 탭이 들어간 뒤, 또는 폰에서 기다리는 세션을 못 찾는다는 말이 나올 때.
-- Fix direction: 폰 서버 `GET /api/phone/sessions` 응답에 이미 있는 상태로 「Needs you · Working · Idle」 묶음 목록을 폰 ☰ 에 — `utils/board.ts` 의 `statusBoard`·`leadBoard` 는 순수 함수라 폰 렌더러가 그대로 쓸 수 있다. `done` 은 ⓑ 가 먼저다.
+- Fix direction: 폰 서버 `GET /api/phone/sessions` 응답에 이미 있는 상태로 「Needs you · Working · Idle」 묶음 목록을 폰 ☰ 에 — `utils/board.ts` 의 `statusBoard`·`leadBoard` 는 순수 함수라 폰 렌더러가 그대로 쓸 수 있다. `done` 은 이미 목록 `state` 에 있다(「Done, not seen」 칸에 그대로).
 - Owner: 없음
 
 ### Loop 등 따로 창 → 메인 탭 줄의 탭으로
@@ -154,6 +152,30 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 먼저 「새 판 있음」 표시만(하루 한 번 `git ls-remote`, 받지 않음 — 줄에 점·Check for update 강조). 자동 적용은 그다음, 플러그인마다 켜는 스위치 + `network`·`server` 가 바뀐 판은 자동 적용하지 않고 묻기. 0016 「Consequences」를 함께 고친다.
 - Owner: 없음
 
+### 플러그인 찾기 — Settings › Plugins 「Browse」(GitHub topic `climanager-plugin`)
+- Discovered: 2026-12-02 talk-plugin-market-1202 사람 요청 「어떤 플러그인이 있는지 모르고 사용하지 못함」 → 결정 「VS Code 처럼 스스로 게시 + 인증은 백로그 · 토픽 검색 좋고」(결정 0019).
+- Evidence: 설치는 폴더·GitHub 주소를 아는 사람만(`components/Plugins/PluginSettings.tsx:178-227`), 찾는 곳이 없다. 웹 문서(solhun-web-page `app/docs/plugins/content.ts`)는 작성 가이드뿐. GitHub 저장소 검색 `topic:` 은 로그인 없이 된다(분당 10회, `topic:paseo-plugin` 239개 — 12-02 실측). 코드 검색은 로그인 없으면 401.
+- Why deferred: 이번은 대화 세션(결정·백로그까지). 구현은 작업 세션으로.
+- Trigger: 지금 — 다음 작업 세션.
+- Fix direction: Settings › Plugins 에 Browse 칸 — 열거나 검색할 때만 main 이 `api.github.com/search/repositories?q=topic:climanager-plugin+<글>`(토큰 없음, 시작·타이머 없음). 줄 = 이름·소유자·설명(글로만)·별·최근 push·「Not reviewed」, 정렬 별(기본)·최근. 줄의 Install → 기존 `previewGithub`(커밋 고정·경고·파일 목록·승인 창) 그대로. 거절·오프라인·한도 초과는 칸 안 한 줄. 이미 설치한 저장소(`source.repo` — id 는 clone 뒤 매니페스트에서만 나온다)는 「Installed」. 시험: 유닛(응답 읽기·거절·한도) + 앱(가짜 검색 주소 env, 테스트 모드만 — `CLIMANAGER_TEST_PLUGIN_GIT_BASE` 와 같은 방식). `docs/architecture/plugins.md` 「Install and update」에 게시 규칙(topic + 루트 매니페스트) 한 줄, 웹 문서에도. 폰: 안 함 — 폰은 플러그인을 설치하지 않는다(0016 「Mac only」).
+- Owner: 없음
+
+### 플러그인 검토·인증 — 차단 목록 → 검토 목록·검토 카드·인증 배지
+- Discovered: 2026-12-02 talk-plugin-market-1202 사람 결정 「다른 인증은 백로그」(결정 0019).
+- Evidence: Browse(위 항목)는 검토 없이 topic 만 본다. 비교한 운영 방식(배치 노트 `~/Downloads/_batches/talk-plugin-market-1202/notes.md`): Paseo = 저장소 + 실행 없는 사람·봇 검토 + 커밋/해시 고정 + `review` 카드(점수·확인한 것·쓰는 능력) + 손으로 고른 featured + 원작자 확인 뒤 삭제 / Raycast = 한 저장소 PR 검토 / VS Code = 스스로 게시 + 인증된 게시자(도메인·6개월·팀 심사).
+- Why deferred: 공개 플러그인이 0개(12-02 GitHub 코드 검색) — 검토 체계를 받을 제출이 없다. 검토는 판마다 계속되는 일이다.
+- Trigger: 0019 Reversal — Browse 에서 악성·기만 플러그인 발견, 사람들이 승인 창을 안 읽고 설치한다는 말, 또는 별 정렬이 쓸모없을 만큼 많아질 때.
+- Fix direction: ① 차단 목록(앱이 읽는 저장소 목록 — 숨기고 설치 거절)부터. ② 검토 목록 저장소(`index.json`, 항목마다 커밋, PR 검토)와 Browse 의 「Reviewed」 묶음·검토 카드. ③ 인증 배지는 그 뒤. 각 단계에서 0019 를 고친다.
+- Owner: 없음
+
+### 플러그인 설치 — 저장소 하위 폴더의 매니페스트를 못 읽는다
+- Discovered: 2026-12-02 talk-plugin-market-1202 — 첫 공개 후보 auth-queue 가 `plugin/` 하위 폴더에 있다(`~/Downloads/auth-queue-oss/plugin/climanager-plugin.json`).
+- Evidence: `PluginInstaller.previewGithub` 는 clone 루트의 `climanager-plugin.json` 만 읽는다(`readManifestIn(staging)`), `parseGithubSpec` 은 `…/tree/<ref>/<path>` 의 경로를 ref 로 붙인다.
+- Why deferred: 지금 공개 플러그인 0개 — 첫 후보가 루트로 옮기면 된다.
+- Trigger: 하위 폴더 플러그인을 Browse 에 올리고 싶다는 요청, 또는 두 번째 그런 저장소.
+- Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 사람 결정 「1차는 Mac 만, 백로그에 적기」(결정 0016).
 - Evidence: `ChatTransport.listPluginMentions` 는 선택 메서드고 Mac 만 구현한다(`utils/electronChatTransport.ts`). `phone/phoneChatTransport.ts` 에 없어 폰 `@` 메뉴에 플러그인 묶음이 말없이 없다. 패널은 Mac 창의 `climanager-plugin:` 칸과 다리(`PluginPanelView.tsx`)로만 그린다 — 폰 서버(0009)에는 경로가 없다.
@@ -164,7 +186,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 폰 ↔ Mac 격차 — 사이드바 상태 요약 띠·접힌 가지 요약이 폰에 없다(에이전트 시각화 ②)
 - Discovered: 2026-12-02 에이전트 시각화 ② PR.
-- Evidence: 띠(`Sidebar/SidebarStatusSummary.tsx`)와 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`)은 렌더러 모듈 저장소(`hooks/useSessionScreenStatus.ts`)만 읽는다. 폰 목록(`phone/SessionList.tsx`)은 자기 점(`/api/phone/sessions` 의 상태)을 따로 그리고 접은 폴더 개수만 있다 — 요약 줄도, 상태로 거르기도 없다. 폰은 `done`(안 본 끝남)도 모른다(위 ⓑ).
+- Evidence: 띠(`Sidebar/SidebarStatusSummary.tsx`)와 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`)은 렌더러 모듈 저장소(`hooks/useSessionScreenStatus.ts`)만 읽는다. 폰 목록(`phone/SessionList.tsx`)은 자기 점(`/api/phone/sessions` 의 상태)을 따로 그리고 접은 폴더 개수만 있다 — 요약 줄도, 상태로 거르기도 없다. `done`(안 본 끝남)은 r3 PR1 부터 목록 `state` 에 있어 알약 셋을 그대로 셀 수 있다.
 - Why deferred: ② 는 Mac 사이드바 범위로 정해졌다. 폰은 한 화면이라 띠를 목록 위에 둘지 검색 줄에 합칠지부터 정해야 한다.
 - Trigger: 폰에서 기다리는 세션만 보고 싶다는 요청, 또는 폰 Board(③ 의 폰 항목)를 시작할 때.
 - Fix direction: 폰 목록 위에 같은 세 알약(목록의 `state` 로 셈 — 서버 변경 없음) → 누르면 `listLines` 로 거름. 접힌 폴더 머리글에 `· k waiting`.
@@ -448,8 +470,8 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 우리 상태는 `SessionStatus` = `idle | running | ready | error` 와 `awaitingInput` 뿐이다(`src/shared/types.ts:9`, `Sidebar/SessionItem.tsx`). 일이 끝난 세션은 사람이 봤든 안 봤든 같은 `ready` 라, 세션이 20~30개면 끝난 뒤 방치된 칸이 「쉬는 중」에 섞인다. herdr(`herdrdev/herdr` ee5bfb5)는 `app/api_helpers.rs` `pane_agent_status(state, seen)` 에서 Idle 이면서 `seen=false` 면 `Done`, 봤으면 `Idle` 로 나눈다(API `AgentStatus` = Idle·Working·Blocked·Done·Unknown).
 - Trigger: 여러 세션을 돌리다 끝난 세션을 놓쳤다는 말이 나올 때, 또는 아래 「보드 보기」를 시작할 때(그 전제다).
 - Fix direction: `running → ready` 전이 때 세션에 `unseenSince` 를 찍고, 그 세션을 선택(포커스)하면 지운다. 사이드바 점·Control API `state` 에 `done` 을 더한다. 재시작 뒤 유지 여부는 따로 정한다.
-- 진행(2026-12-02, 에이전트 시각화 ① PR): 사이드바 점까지 했다 — `src/main/UnseenDone.ts`(메모리만) + 폴러 `done` 상태 + 초록 점(T225). **남은 것**: ⓐ Control API `state` 에 `done` 더하기(이번 범위 밖) ⓑ 폰 목록 점 — 폰은 자기 폴러를 따로 돌리고 「봄」이 Mac 창 기준이라 지금은 `done` 을 모른다(`phoneSetup.ts` `listSessions`) ⓒ Grid·Loop 창·스레드 칸·폰에서 본 것도 「봄」으로 칠지 ⓓ 재시작 뒤 유지 ⓔ 「Show Session Status」가 꺼지면 폴러가 안 돌아 `done` 도 없다 — Board·Map 이 쓰려면 폴러를 켜는 이유를 설정과 따로 두고, 메시지의 `enabled`(사이드바 옛 배지로 돌아갈지)와 나눠야 한다. — **ⓔ 는 ③ PR 에서 했다**: main `applySessionStatusReasons`(설정 · `board-tab-open`), 메시지에 `running` 을 더해 `enabled` 는 사이드바 설정만 뜻한다.
-- Owner: 없음 — 사이드바 점은 에이전트 시각화 ① #235 로 끝났고 ⓔ 는 ③ #237 에서 했다. ⓐ~ⓓ 가 남았다
+- 진행(2026-12-02, 에이전트 시각화 ① PR): 사이드바 점까지 했다 — `src/main/UnseenDone.ts`(메모리만) + 폴러 `done` 상태 + 초록 점(T225). **남은 것**: ⓐ Control API `state` 에 `done` 더하기(이번 범위 밖) ⓒ Grid·Loop 창·스레드 칸·폰에서 본 것도 「봄」으로 칠지(지금 폰 목록의 `done` 은 Mac 에서 봐야 꺼진다 — 폰에서 열어도 안 꺼진다) ⓓ 재시작 뒤 유지 ⓔ 「Show Session Status」가 꺼지면 폴러가 안 돌아 `done` 도 없다 — Board·Map 이 쓰려면 폴러를 켜는 이유를 설정과 따로 두고, 메시지의 `enabled`(사이드바 옛 배지로 돌아갈지)와 나눠야 한다. — **ⓔ 는 ③ PR 에서 했다**: main `applySessionStatusReasons`(설정 · `board-tab-open`), 메시지에 `running` 을 더해 `enabled` 는 사이드바 설정만 뜻한다. — **ⓑ 는 r3 PR1 에서 했다**: 폰 폴러가 자기 `UnseenDone`(`index.ts` `phoneUnseenDone` — 같은 「봄」·같은 화면 목록, 사이드바 설정·② 스위치와 무관)을 가져 폰 목록에 `done`·초록 점, 푸시·안 알림은 `done` 을 idle 로 읽는다(T240·T241).
+- Owner: 없음 — 사이드바 점은 에이전트 시각화 ① #235 로 끝났고 ⓔ 는 ③ #237, ⓑ 는 r3 PR1 에서 했다. ⓐ·ⓒ·ⓓ 가 남았다
 
 ### 세션 상태 판정 — 화면 규칙을 에이전트별 파일로 빼고 앱 배포 없이 갱신(herdr manifest)
 - Discovered: 2026-11-14 같은 탐구 세션.
