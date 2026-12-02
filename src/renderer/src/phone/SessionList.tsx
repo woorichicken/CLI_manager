@@ -122,8 +122,9 @@ export function SessionList({
         savedFilter = next
         setFilterState(next)
     }, [])
-    // the summary hides while searching (as on the Mac), and its filter waits until the search closes
-    const shownFilter = found ? null : filter
+    // the summary hides while the search box is open (as on the Mac, even before a word is typed), and its filter
+    // waits until the box closes — a filter the line no longer shows would hide rows without saying why
+    const shownFilter = searching ? null : filter
     const lines = found ?? (data ? (treeShown ? treeLines(data, shownFilter) : null) ?? listLines(data, folded, shownFilter) : [])
     // nothing in that state (not: all of it inside folded folders — their headings still say so)
     const filteredEmpty = !!data && !!shownFilter && !listedSessions(data).some((session) => session.state === shownFilter)
@@ -142,7 +143,7 @@ export function SessionList({
             aria-label="Sessions"
             onScroll={(event) => {
                 // a search's or a filter's short result is not where the list was
-                if (!found && !filter) savedScrollTop = event.currentTarget.scrollTop
+                if (!found && !shownFilter) savedScrollTop = event.currentTarget.scrollTop
             }}
         >
             <div className="phone-list-head">
@@ -214,7 +215,7 @@ export function SessionList({
                     />
                 </form>
             )}
-            {data && !found && listedSessions(data).length > 0 && <PhoneStatusSummary counts={countStates(data)} filter={filter} onFilter={setFilter} />}
+            {data && !searching && listedSessions(data).length > 0 && <PhoneStatusSummary counts={countStates(data)} filter={filter} onFilter={setFilter} />}
             {filteredEmpty && (
                 <div className="phone-empty" data-testid="phone-list-filter-empty">
                     No session matches the filter.
