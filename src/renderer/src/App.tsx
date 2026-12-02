@@ -1573,6 +1573,7 @@ function App() {
         activeSplitIndex,
         settingsOpen,
         fileSearchOpen,
+        pageTabInFront: Boolean(pluginTabs.activeId),
         templates: customTemplates,
         onSelectSession: handleSelect,
         onStepTab: handleStepTab,

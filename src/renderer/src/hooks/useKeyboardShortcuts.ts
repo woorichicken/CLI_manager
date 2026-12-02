@@ -26,6 +26,8 @@ interface UseKeyboardShortcutsConfig {
     activeSplitIndex: number
     settingsOpen: boolean
     fileSearchOpen: boolean
+    /** A page tab (Map, Board, a plugin) covers the session area: the Chat behind it does not take Chat keys. */
+    pageTabInFront?: boolean
     templates: TerminalTemplate[]  // Custom templates for chord shortcuts
     onSelectSession: (workspace: Workspace, session: TerminalSession) => void
     /** ⌘> / ⌘<: the next or previous tab in the tab row at the top (wraps round). */
@@ -129,13 +131,13 @@ const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
 
 /**
  * ⌘F opens the Chat's find bar only from the chat or the terminal (fb-1201 r3): not while another text field has the
- * caret (a rename, the memo, a checklist, the sidebar's search), nor under a dialog (Related, a file preview, any
- * aria-modal). There the key is left alone.
+ * caret (a rename, the memo, a checklist, the sidebar's search), nor under a dialog (a file preview, any aria-modal).
+ * There the key is left alone.
  */
 function findInChatBlocked(): boolean {
     const el = document.activeElement as HTMLElement | null
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) && !el.closest('.xterm, .chat-view')) return true
-    return document.querySelector('[data-related-modal], [data-file-preview], [aria-modal="true"]') !== null
+    return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
 }
 
 /** A real text field has the caret — not xterm's hidden textarea, nor the chat's message box for a key it does not edit with. */
@@ -157,6 +159,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         activeSplitIndex,
         settingsOpen,
         fileSearchOpen,
+        pageTabInFront = false,
         templates,
         onSelectSession,
         onStepTab,
@@ -371,8 +374,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
-            // Chat view, also from its message box (a textarea): ⌘⇧ never types a character there
-            if (!settingsOpen && !fileSearchOpen) {
+            // Chat view, also from its message box (a textarea): ⌘⇧ never types a character there. Not while a page
+            // tab (Map, Board, a plugin) covers the session: its Chat is out of sight, and a find bar opening behind
+            // the tab would take the person's typing.
+            if (!settingsOpen && !fileSearchOpen && !pageTabInFront) {
                 const chatActions: [ShortcutAction, (sessionId: string) => void][] = [
                     ['toggleChatView', onToggleChatView],
                     ['focusChatInput', onFocusChatInput],
@@ -552,6 +557,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         settings,
         settingsOpen,
         fileSearchOpen,
+        pageTabInFront,
         activeWorkspace,
         activeSession,
         splitLayout,

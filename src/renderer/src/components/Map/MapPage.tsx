@@ -202,6 +202,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         [entries]
     )
     const canvasHandlers = {
+        active,
         names,
         stateOf,
         hoverId,

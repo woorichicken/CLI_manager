@@ -26,6 +26,8 @@ export interface MapCanvasNotes {
 }
 
 interface MapCanvasProps {
+    /** The tab is in front. A click still waiting for its second half is dropped when the tab goes behind. */
+    active: boolean
     layout: MapLayout
     nodeHeight: number
     /** The session in the middle (Around): drawn bold. */
@@ -77,16 +79,23 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * keyboard reaches them). A pill's border and dot are the session's state colour — the status poller's, never a peek.
  *
  * Click and double-click share the pill: a click waits MAP_CLICK_DELAY_MS to see whether a second press follows, so the
- * first half of a double-click does not leave for the session. ⌥ Click and Enter act at once.
+ * first half of a double-click does not leave for the session. ⌥ Click and Enter act at once. A waiting click is
+ * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onBeside, onCenter, card }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onBeside, onCenter, card }: MapCanvasProps): React.ReactElement {
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
-    const pendingClick = useRef<number | null>(null)
+    const pendingClick = useRef<{ timer: number; id: string } | null>(null)
     const cancelPending = (): void => {
-        if (pendingClick.current !== null) window.clearTimeout(pendingClick.current)
+        if (pendingClick.current !== null) window.clearTimeout(pendingClick.current.timer)
         pendingClick.current = null
     }
     useEffect(() => cancelPending, [])
+    useEffect(() => {
+        if (!active) cancelPending()
+    }, [active])
+    useEffect(() => {
+        if (pendingClick.current && !byId.has(pendingClick.current.id)) cancelPending()
+    })
 
     const press = (event: React.MouseEvent, id: string): void => {
         if (event.altKey) {
@@ -101,10 +110,11 @@ export function MapCanvas({ layout, nodeHeight, centerId, names, stateOf, notes,
         }
         cancelPending()
         if (event.detail >= 2) return
-        pendingClick.current = window.setTimeout(() => {
+        const timer = window.setTimeout(() => {
             pendingClick.current = null
             onGo(id)
         }, MAP_CLICK_DELAY_MS)
+        pendingClick.current = { timer, id }
     }
     const doublePress = (id: string): void => {
         cancelPending()

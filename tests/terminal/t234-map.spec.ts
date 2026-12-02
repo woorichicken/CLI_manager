@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, termText, LaunchResult, REPO_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, termText, waitForBufferText, LaunchResult, REPO_ROOT } from './helpers'
 
 /**
  * T234 — the Map tab (agent visualisation ④, mocks B · B', decision 0017) and the Related dialog moved into it.
@@ -302,6 +302,55 @@ test('T234 a Map tab behind leaves Esc to the terminal; closing the main window 
     const settled = await ticks(ctx)
     await new Promise(resolve => setTimeout(resolve, 3000))
     expect(await ticks(ctx), 'no status ticks after the main window closed').toBe(settled)
+})
+
+test('T234 a Map tab in front keeps the Chat keys from the Chat it covers (⌘F · ⌘⇧M · ⌘⇧I)', async () => {
+    // Review of #239: the Chat keys reached the session under the tab. ⌘⇧M switched it to Terminal out of sight;
+    // ⌘F had been held back by App alone. Both must leave the covered Chat as it is.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't234-chat-'))
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project)
+    const claudeDir = path.join(home, 'claude')
+    const convId = '00000000-0000-4000-8000-0000000c0234'
+    const file = path.join(claudeDir, 'projects', project.replace(/[^A-Za-z0-9]/g, '-'), `${convId}.jsonl`)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const at = (n: number): string => new Date(Date.UTC(2026, 11, 1, 1, 0, n)).toISOString()
+    fs.writeFileSync(file, [
+        { type: 'user', uuid: '00000000-0000-4000-8000-000000000001', timestamp: at(0), message: { role: 'user', content: 'Where is the needle?' } },
+        { type: 'assistant', uuid: '00000000-0000-4000-8000-000000000002', timestamp: at(1), message: { role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'The needle is in the hay.' }] } }
+    ].map(e => JSON.stringify(e)).join('\n') + '\n')
+    const CHAT = 't234-chat'
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'w-t234c', name: 'T234 chat', path: project, sessions: [
+            { id: CHAT, name: 'T234 Chat', cliSessionId: convId, cliToolName: 'claude', cliCommand: `node ${path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')} --transcript ${file} --work-ms 300` }
+        ] }],
+        { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
+    )
+    const { page } = ctx
+    await resizeMainWindow(ctx.app, 1280, 800)
+    await waitForBufferText(page, CHAT, 'Claude Code (mock)', 20_000)
+    await page.getByText('T234 Chat', { exact: true }).first().click()
+    await page.getByTestId('view-toggle-chat').click()
+    const chat = page.locator(`[data-testid="chat-view"][data-session-id="${CHAT}"]`)
+    await expect(chat.locator('[data-testid="chat-turn"][data-role="assistant"]').last()).toContainText('The needle is in the hay.', { timeout: 15_000 })
+
+    await openMapFromMenu(page)
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await page.keyboard.press('Meta+f')
+    await page.keyboard.press('Meta+Shift+M')
+    await page.keyboard.press('Meta+Shift+I')
+    await page.waitForTimeout(400)
+    await expect(page.getByTestId('chat-find')).toHaveCount(0)
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[data-map-page]')))).toBe(true)
+
+    // Back to the session: its Chat is as it was, and the keys reach it again
+    await page.keyboard.press('Escape')
+    await expect(mapPage(page)).not.toHaveAttribute('data-active', 'true')
+    await expect(page.getByTestId('view-toggle').first()).toHaveAttribute('data-mode', 'chat')
+    await expect(chat).toBeVisible()
+    await page.keyboard.press('Meta+f')
+    await expect(page.getByTestId('chat-find')).toBeVisible()
 })
 
 test('T234 perf (opt-in MAP_PERF=1): 80 sessions drawn', async () => {

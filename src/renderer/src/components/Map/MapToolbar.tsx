@@ -94,7 +94,8 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
                                     event.stopPropagation()
                                     setPicking(false)
                                 }
-                                if (event.key === 'Enter' && matches[0]) {
+                                // Enter that ends a Hangul composition only commits the syllable
+                                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && matches[0]) {
                                     event.preventDefault()
                                     pick(matches[0].id)
                                 }
