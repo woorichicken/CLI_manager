@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, saveMetrics, LaunchResult, REPO_ROOT, SeedWorkspace } from './helpers'
+import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, saveMetrics, termText, LaunchResult, REPO_ROOT, SeedWorkspace } from './helpers'
 
 /**
  * T254 — what the Map tab costs while statuses change and the pointer moves (r3-pr5 ④: no memo on the pills, a Map
@@ -134,7 +134,7 @@ test.describe('T254 map cost', () => {
             await page.reload()
             await page.locator(`[data-session-item="${HOME}"]`).first().waitFor({ timeout: 30_000 })
             await page.locator(`[data-session-item="${HOME}"]`).first().click()
-            await expect.poll(() => page.evaluate((id) => (window as unknown as { __termDebug: { text: (id: string) => string } }).__termDebug.text(id), asking[1]), { timeout: 30_000 }).toContain('❯')
+            await expect.poll(() => termText(page, asking[1]), { timeout: 30_000 }).toContain('❯')
             for (const id of asking) await writeToTerminal(page, id, 'ASK\r')
             churn = setInterval(() => { void writeToTerminal(page, working[n++ % working.length], 'go\r').catch(() => {}) }, EVERY_MS / working.length)
             await openMap(page)
