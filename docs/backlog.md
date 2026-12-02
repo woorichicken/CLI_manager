@@ -44,12 +44,11 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 넷 다 머지 기준(T2 GO) 통과 뒤 나온 nit 이고, 기능이 틀리게 동작하지 않는다(깜빡임·빈 칸·정리 순서).
 - Trigger: 에이전트 시각화를 다시 만질 때(④ 뒤 다듬기 PR) · 같은 증상 제보.
 - Fix direction: ② 접힘 정리는 거르기 전 전체 줄로 · 거른 수 0 이면 풂 · 거르기 동안 체크는 유지 · 자리 판정은 한 함수로(모듈화 컨펌 뒤) · ③ 빈 칸은 총괄 직속 리프를 「Not in a tree」 옆 묶음으로 · `running` 이 false 면 카드 자리 「Loading」 · peek 결과가 같으면 setState 안 함.
-### 원격 세션 2단계 — Chat·대화 id·resume 을 호스트의 기록 파일로 (결정 0018 다음)
-- Discovered: 2026-12-02 원격 세션 1단계(ssh + tmux, 메모 418ffce2). 사람: 「원격에서 돌리는 클로드코드 / 맥북 / 맥미니 … 한군데에서 관리」.
-- Evidence: 1단계는 화면을 읽는 것(미러·상태 점·Control API 읽기/입력/대기)만 원격에 닿는다. Chat(`ConversationService`·`TranscriptReader`)·대화 id(`ClaudeSessionSync` — 이 맥의 `~/.claude/sessions/<pid>.json`)·resume 은 이 맥 파일을 읽어서 원격 세션엔 Chat 버튼이 없다(맥미니 실측: `cliToolName`·`cliSessionId` 비어 있음). 기록 파일은 호스트에 쌓인다(`~/.claude/projects/-Users-…-clim-remote-test/*.jsonl`, ssh 로 읽힘).
-- Why deferred: 1단계 범위를 「열기·표시·종료」로 잘랐다. 기록을 ssh 로 이어 읽는 리더(ControlMaster 로 연결 재사용 · 늘어난 만큼만)와 대화 id 찾기(호스트의 `~/.claude/sessions/*.json` 을 tmux pane pid 로)가 새로 필요하다.
-- Trigger: 맥미니·스파크에서 Claude 를 원격 세션으로 실제로 돌리기 시작할 때.
-- Fix direction: `TranscriptReader` 에 파일 읽기 대신 「호스트에서 tail」 경로를 둔다(같은 해석기). 대화 id 는 호스트에서 `tmux -L climanager list-panes -F '#{pane_pid}'` → 그 자식 claude 의 세션 파일. resume 은 tmux 세션이 없을 때만 `--resume <id>` 를 명령에 붙인다. 폰 Chat 도 같이 따라온다.
+### 원격 세션 2단계 남은 것 — Codex 등 다른 에이전트의 원격 Chat · 호스트 tmux 가 사라진 뒤 resume (결정 0018 ②)
+- Discovered: 2026-12-02 2단계 ②(Claude 원격 Chat — 호스트의 대화 id·기록을 ssh 로 복사해 읽음)를 만들며.
+- Evidence: `RemoteTranscripts` 는 Claude 레지스트리(`~/.claude/sessions/<pid>.json`)와 `projects/*/<id>.jsonl` 만 본다. Codex(rollout)·agy·OpenCode(SQLite)는 원격에서 Chat 이 없다. 호스트가 재부팅돼 tmux 가 사라지면 런처는 처음 명령을 새로 띄운다 — 저장된 `remote.conversation` 으로 `--resume` 하지 않는다. 호스트에 `CLAUDE_CONFIG_DIR` 이 다르면 못 찾는다.
+- Trigger: 원격에서 Codex 를 돌리기 시작할 때 · 호스트 재부팅 뒤 대화가 끊긴 제보.
+- Fix direction: 에이전트별 「호스트에서 찾기」 스크립트를 `remoteSyncScript` 옆에 더한다(Codex 는 rollout 머리 줄). resume 은 tmux 세션이 없을 때만 런처가 `<명령> --resume <id>` 로.
 - Owner: 없음
 
 ### 원격 세션 — 작은 남은 것들 (결정 0018 1단계)

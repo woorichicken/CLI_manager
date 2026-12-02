@@ -140,7 +140,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 state,
                 ...line,
                 ago: formatAgo(peek?.lastOutputAt, now),
-                agent: chatAgentOf(session.cliToolName) ?? agentOfCommand(session.cliCommand ?? session.initialCommand),
+                agent: chatAgentOf(session.cliToolName) ?? session.remote?.conversation?.agent ?? agentOfCommand(session.cliCommand ?? session.initialCommand ?? session.remote?.command),
                 templateId: session.templateId,
                 sub: subProgress(nodes.get(session.id), stateOf),
                 leadName: leadId && leadId !== session.id ? sessionById.get(leadId)?.name ?? null : null,

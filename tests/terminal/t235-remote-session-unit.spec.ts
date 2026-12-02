@@ -19,6 +19,7 @@ import {
     type RemoteTarget
 } from '../../src/shared/remoteSession'
 import { RemoteSessions } from '../../src/main/RemoteSessions'
+import { RemoteTranscripts, parseRemoteSync, remoteSyncCommand, remoteSyncScript } from '../../src/main/RemoteTranscripts'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
 /**
@@ -284,22 +285,22 @@ test.describe('T235 remote sessions — connection state (2nd stage ①)', () =>
     })
 })
 
-test.describe('T235 remote sessions — attach to a running tmux session (2nd stage ④)', () => {
-    /** Starts a fake tmux session on the sandbox host, as if someone had left it running there. */
-    async function startHostSession(box: Sandbox, socket: 'default' | 'climanager', name: string): Promise<() => void> {
-        const args = socket === 'default' ? ['new-session', '-d', '-s', name, 'sleep 60'] : ['-L', socket, 'new-session', '-d', '-s', name, 'sleep 60']
-        const child = spawn(join(box.bin, 'tmux'), args, { env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home }, stdio: 'ignore', detached: true })
-        child.unref()
-        await expect.poll(() => existsSync(join(box.home, '.fake-tmux', socket, name))).toBe(true)
-        return () => {
-            try {
-                process.kill(-child.pid!, 'SIGKILL')
-            } catch {
-                // already gone
-            }
+/** Starts a fake tmux session on the sandbox host, as if someone had left it running there. */
+async function startHostSession(box: Sandbox, socket: 'default' | 'climanager', name: string): Promise<() => void> {
+    const args = socket === 'default' ? ['new-session', '-d', '-s', name, 'sleep 60'] : ['-L', socket, 'new-session', '-d', '-s', name, 'sleep 60']
+    const child = spawn(join(box.bin, 'tmux'), args, { env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home }, stdio: 'ignore', detached: true })
+    child.unref()
+    await expect.poll(() => existsSync(join(box.home, '.fake-tmux', socket, name))).toBe(true)
+    return () => {
+        try {
+            process.kill(-child.pid!, 'SIGKILL')
+        } catch {
+            // already gone
         }
     }
+}
 
+test.describe('T235 remote sessions — attach to a running tmux session (2nd stage ④)', () => {
     test('targets: a tmux ref is checked, and a folder or command beside it is dropped (nothing of ours runs there)', () => {
         expect(normalizeRemoteTarget({ host: 'macmini', cwd: '~/x', command: 'claude', tmux: { socket: 'default', name: 'work' } }))
             .toEqual({ host: 'macmini', tmux: { socket: 'default', name: 'work' } })
@@ -341,6 +342,112 @@ test.describe('T235 remote sessions — attach to a running tmux session (2nd st
             const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
             remote.end(SESSION_ID, target)
             await expect.poll(() => readFileSync(box.log, 'utf8'), { timeout: 5_000 }).toContain('killed clim-0ld0ld00')
+        } finally {
+            stop()
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+})
+
+test.describe('T235 remote sessions — the Chat\'s copy of a host transcript (2nd stage ②)', () => {
+    const CONV = '1f4e7ae0-1e7a-4f54-b912-4050c488d8c8'
+    const CONV2 = '2a5f8bf1-2f8b-4065-ca23-5161d599e9d9'
+
+    test('frames: what a login profile prints before the sentinel is skipped; a cut frame and what follows it are left out', () => {
+        const head = (id: string, conv: string, size: number, offset: number, n: number): string => `@@ ${id} ${conv} ${size} ${offset} ${n}\n`
+        const body = Buffer.concat([
+            Buffer.from('fnm: command not found\nWelcome!\n__S__\n'),
+            Buffer.from(head(SESSION_ID, CONV, 5, 0, 5)), Buffer.from('a\nb\nc'),
+            Buffer.from(head('other', '-', 0, 0, 0)),
+            Buffer.from(head('third', CONV2, 99, 0, 50)), Buffer.from('only part')
+        ])
+        const frames = parseRemoteSync(body, '__S__')
+        expect(frames.map((f) => [f.sessionId, f.conversation, f.bytes.toString()])).toEqual([[SESSION_ID, CONV, 'a\nb\nc'], ['other', null, '']])
+        expect(parseRemoteSync(Buffer.from('no sentinel\n'), '__S__')).toEqual([])
+        // a conversation id that is not one is not trusted (it names a file here)
+        expect(parseRemoteSync(Buffer.from(`__S__\n${head(SESSION_ID, '../x', 0, 0, 0)}`), '__S__')).toEqual([])
+    })
+
+    test('the copy follows the host: the pane\'s conversation, its growth, a rewrite, a new conversation, none', async () => {
+        const box = sandbox()
+        const name = remoteTmuxSessionName(SESSION_ID)
+        const stop = await startHostSession(box, 'climanager', name)
+        try {
+            const pane = readFileSync(join(box.home, '.fake-tmux', 'climanager', name), 'utf8').trim()
+            const sessions = join(box.home, '.claude', 'sessions')
+            const project = join(box.home, '.claude', 'projects', '-h-proj')
+            mkdirSync(sessions, { recursive: true })
+            mkdirSync(project, { recursive: true })
+            // as Claude Code 2.1.334 writes it (measured on the Mac mini, 2026-12-02): one line, the pid's name
+            writeFileSync(join(sessions, `${pane}.json`), JSON.stringify({ pid: Number(pane), sessionId: CONV, cwd: '/h/proj', kind: 'interactive' }))
+            const transcript = join(project, `${CONV}.jsonl`)
+            writeFileSync(transcript, '{"n":1}\n{"n":2,"text":"한글 ✓"}\n')
+
+            const seen: Array<string | null> = []
+            const remote = new RemoteTranscripts({
+                sessions: () => [{ sessionId: SESSION_ID, target: { host: 'macmini' } }],
+                onConversation: (_id, conversation) => seen.push(conversation?.id ?? null),
+                dir: join(box.root, 'copies'),
+                controlDir: join(box.root, 'cm'),
+                sshBinary: join(box.bin, 'ssh')
+            })
+            await remote.tick()
+            expect(seen).toEqual([CONV])
+            const copy = remote.fileFor(CONV)!
+            expect(readFileSync(copy, 'utf8')).toBe(readFileSync(transcript, 'utf8'))
+            expect(statSync(copy).mode & 0o777).toBe(0o600)
+
+            // it grows: only the new bytes travel, the copy matches
+            writeFileSync(transcript, readFileSync(transcript, 'utf8') + '{"n":3}\n')
+            await remote.tick()
+            expect(readFileSync(copy, 'utf8')).toBe(readFileSync(transcript, 'utf8'))
+            expect(seen).toEqual([CONV])
+
+            // rewritten shorter (a compaction on another build): starts over
+            writeFileSync(transcript, '{"n":"new"}\n')
+            await remote.tick()
+            expect(readFileSync(copy, 'utf8')).toBe('{"n":"new"}\n')
+
+            // /clear or /resume there: another conversation in the same pane
+            writeFileSync(join(project, `${CONV2}.jsonl`), '{"second":true}\n')
+            writeFileSync(join(sessions, `${pane}.json`), JSON.stringify({ pid: Number(pane), sessionId: CONV2 }))
+            await remote.tick()
+            expect(seen).toEqual([CONV, CONV2])
+            expect(remote.fileFor(CONV)).toBeUndefined()
+            expect(readFileSync(remote.fileFor(CONV2)!, 'utf8')).toBe('{"second":true}\n')
+
+            // the agent exited: no registry under the pane
+            rmSync(join(sessions, `${pane}.json`))
+            await remote.tick()
+            expect(seen).toEqual([CONV, CONV2, null])
+
+            remote.forget(SESSION_ID)
+            expect(existsSync(join(box.root, 'copies', `${SESSION_ID}.jsonl`))).toBe(false)
+        } finally {
+            stop()
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+
+    test('a transcript longer than one answer arrives in pieces, each from where the last ended', async () => {
+        const box = sandbox()
+        const name = remoteTmuxSessionName(SESSION_ID)
+        const stop = await startHostSession(box, 'climanager', name)
+        try {
+            const pane = readFileSync(join(box.home, '.fake-tmux', 'climanager', name), 'utf8').trim()
+            mkdirSync(join(box.home, '.claude', 'sessions'), { recursive: true })
+            mkdirSync(join(box.home, '.claude', 'projects', '-p'), { recursive: true })
+            writeFileSync(join(box.home, '.claude', 'sessions', `${pane}.json`), `{"pid":${pane},"sessionId":"${CONV}"}`)
+            writeFileSync(join(box.home, '.claude', 'projects', '-p', `${CONV}.jsonl`), '0123456789abcdefghij')
+            const ask = (offset: number) => {
+                const script = remoteSyncScript([{ sessionId: SESSION_ID, tmux: { socket: 'climanager', name }, known: CONV, offset }], '__S__', 8)
+                const result = spawnSync(join(box.bin, 'ssh'), ['macmini', remoteSyncCommand(script)], { env: { PATH: `${box.bin}:/usr/bin:/bin`, HOME: box.home } })
+                return parseRemoteSync(result.stdout, '__S__')[0]
+            }
+            expect([ask(0).offset, ask(0).bytes.toString(), ask(0).size]).toEqual([0, '01234567', 20])
+            expect(ask(8).bytes.toString()).toBe('89abcdef')
+            expect(ask(16).bytes.toString()).toBe('ghij')
+            expect(ask(20).bytes.length).toBe(0)
         } finally {
             stop()
             rmSync(box.root, { recursive: true, force: true })

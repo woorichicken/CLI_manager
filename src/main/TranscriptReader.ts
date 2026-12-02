@@ -67,6 +67,11 @@ export interface TranscriptReaderDeps {
     findChunkBytes?: number
     /** Tests set 0 so a new Codex rollout is looked for on every read; the app uses RELOCATE_MS. */
     relocateMs?: number
+    /**
+     * A Claude conversation whose transcript is a copy on this Mac rather than in the config folder —
+     * a remote session's (RemoteTranscripts, decision 0018 ②). Undefined: look in the folder as usual.
+     */
+    pinnedFile?: (conversationId: string) => string | undefined
 }
 
 /** One file of a conversation, and how many of its bytes belong to it (a Codex cut); all when absent. */
@@ -150,6 +155,10 @@ export class TranscriptReader {
             return store !== null && opencodeHasSession(store, id) ? [store] : []
         }
         if (!UUID_LIKE.test(id)) return []
+        if (agent === 'claude') {
+            const pinned = this.deps.pinnedFile?.(id)
+            if (pinned !== undefined) return existsSync(pinned) ? [pinned] : []
+        }
         const key = `${agent}:${id}`
         const cached = this.located.get(key)
         if (cached && cached.length > 0 && cached.every((file) => existsSync(file))) {

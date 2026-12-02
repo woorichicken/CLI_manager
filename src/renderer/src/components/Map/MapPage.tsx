@@ -171,7 +171,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             // ancestors come farthest first; the card reads nearest first
             path: [...up].reverse().map(entry => entry.session.name),
             ago: formatAgo(peek?.lastOutputAt, Date.now()),
-            agent: chatAgentOf(found.session.cliToolName) ?? agentOfCommand(found.session.cliCommand ?? found.session.initialCommand),
+            agent: chatAgentOf(found.session.cliToolName) ?? found.session.remote?.conversation?.agent ?? agentOfCommand(found.session.cliCommand ?? found.session.initialCommand ?? found.session.remote?.command),
             templateId: found.session.templateId
         }
     }, [hoverId, index, statuses, hoverPeeks, relations, workspaces])

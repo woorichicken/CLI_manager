@@ -239,6 +239,18 @@ function App() {
         return cleanup
     }, [])
 
+    // A remote session's conversation, found on its host (0018 ②): its Chat reads a copy of the transcript
+    useEffect(() => window.api.onRemoteConversation(({ workspaceId, sessionId, conversation }) => {
+        setWorkspaces(prev => prev.map(ws => ws.id !== workspaceId ? ws : {
+            ...ws,
+            sessions: ws.sessions.map(s => {
+                if (s.id !== sessionId || !s.remote) return s
+                const { conversation: _old, ...rest } = s.remote
+                return { ...s, remote: conversation ? { ...rest, conversation } : rest }
+            })
+        }))
+    }), [])
+
     // A Codex waiting for its first message has a Chat too (its conversation file comes with that message)
     useAgentPendingVersion()
     // remote sessions' connection (host marks): main reads it from each terminal's output

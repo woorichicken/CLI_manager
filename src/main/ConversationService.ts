@@ -117,6 +117,12 @@ export interface ConversationSessionInfo {
     cliCommand?: string
     /** the sidebar name (Fork names the new session after it) */
     name?: string
+    /**
+     * Runs on another machine (decision 0018): its transcript is a copy here, its paths are the host's.
+     * Reading, sending and Stop work as for any session; what would act on this Mac does not —
+     * Reply in thread (a local resume), this Mac's skills in `/`, file links and the phone's file reads.
+     */
+    remoteHost?: string
 }
 
 /** What «Fork into a new session» asks main to open (ControlApiService.openFork). */
@@ -345,8 +351,10 @@ export class ConversationService {
         const base = {
             sessionId,
             ...(info?.name ? { sessionName: info.name } : {}),
+            ...(info?.remoteHost ? { remoteHost: info.remoteHost } : {}),
             ...(info?.cwd ? { cwd: info.cwd } : {}),
-            ...(this.deps.home ? { home: this.deps.home } : {}),
+            // `~/` in a remote session's chat is the host's home, not this Mac's
+            ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
             working: entry.working,
             prompt: entry.prompt,
             suggestion: entry.suggestion ?? null,
@@ -464,6 +472,7 @@ export class ConversationService {
         const sender = senderOf(from)
         const info = this.deps.session(sessionId)
         if (!info) return { status: 'rejected', reason: 'unknown_session', message: 'This session no longer exists.' }
+        if (info.remoteHost) return { status: 'rejected', reason: 'no_conversation', message: `Reply in thread is not available for a session on ${info.remoteHost} yet: the thread would start on this Mac.` }
         if (agentOf(info) === 'agy') return { status: 'rejected', reason: 'no_conversation', message: 'Antigravity conversations cannot be forked from the chat yet.' }
         if (agentOf(info) === 'opencode') return { status: 'rejected', reason: 'no_conversation', message: 'OpenCode conversations cannot be forked from the chat yet.' }
         const agent = drivenAgentOf(info)
@@ -946,7 +955,8 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
         const none = { paths: new Set<string>(), ...(info?.cwd ? { cwd: info.cwd } : {}) }
-        if (!info?.cliSessionId || !agent) return none
+        // a remote session's paths are the host's: the same path here is another file (0010 stays this Mac's)
+        if (!info?.cliSessionId || !agent || info.remoteHost) return none
         const entry = this.entry(sessionId)
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
@@ -998,6 +1008,8 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const agent = drivenAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
+        // this Mac's skills and command files are not the host's: only the agent's own commands
+        if (info?.remoteHost) return this.deps.listCommands(agent, undefined).filter((command) => command.source === 'builtin')
         return this.deps.listCommands(agent, info?.cwd)
     }
 

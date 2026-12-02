@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { RemoteConnectionState } from '../shared/remoteSession'
+import type { RemoteConnectionState, RemoteConversation } from '../shared/remoteSession'
 import { electronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -23,6 +23,11 @@ const api = {
     getRemoteLaunchCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-remote-launch-command', sessionId),
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
     getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionState>> => ipcRenderer.invoke('get-remote-session-states'),
+    onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }) => void): (() => void) => {
+        const handler = (_: unknown, data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }): void => callback(data)
+        ipcRenderer.on('remote-conversation', handler)
+        return () => ipcRenderer.removeListener('remote-conversation', handler)
+    },
     onRemoteSessionState: (callback: (data: { sessionId: string; state: RemoteConnectionState | null }) => void): (() => void) => {
         const handler = (_: unknown, data: { sessionId: string; state: RemoteConnectionState | null }): void => callback(data)
         ipcRenderer.on('remote-session-state', handler)

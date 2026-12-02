@@ -60,6 +60,16 @@ needs ssh access and, to survive a dropped connection, tmux.
   and the launcher reconnects. `waiting` before any successful connect is `failing` — a wrong alias or a refused key
   is also 255 and must not sit as 대기. While not `connected`, the Control API, Chat and phone typing path refuses
   text and keys (409 `remote_disconnected`): what the launcher's shell or `sleep` would read is this Mac's.
+- **Chat (2nd stage ②):** `RemoteTranscripts` asks each host, every 1.5 s while one of its sessions is connected, over
+  one multiplexed ssh (`ControlMaster`, socket under `/tmp/climanager-ssh-<uid>` — a unix socket path is ≤ 104 bytes):
+  which Claude conversation runs under the session's tmux pane (the pane's process tree → Claude's registry
+  `~/.claude/sessions/<pid>.json`, measured 2.1.334) and how much its transcript grew (`~/.claude/projects/*/<id>.jsonl`,
+  globbed there — the folder name is the host's path). The bytes are appended to a copy in `userData/remote-transcripts`
+  (0600, removed with the session) that `TranscriptReader` reads through `pinnedFile`. The answer is framed after a
+  sentinel line, because a login profile may print first. The conversation is stored as `remote.conversation`, never
+  `cliSessionId` — that field switches on local-only paths (startup validation, resume, Reply in thread, Connect to agent
+  conversation). In a remote Chat, Reply in thread, attachments, `@` files, this Mac's skills in `/`, file links and the
+  phone's file reads (0010) are off: each would act on this Mac or read a same-named file here.
 - **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`) — teal connected, amber with a
   pulsing dot while it waits to reconnect (대기, the session keeps running there), red when ssh never got through. The Control API takes `host` /
   `remoteCwd` on open (MCP `host` / `remote_cwd`) and reports `remote` on every session.
@@ -70,9 +80,9 @@ needs ssh access and, to survive a dropped connection, tmux.
   `brew install tmux`.
 - Everything that reads the screen works unchanged — the host's screen passes through this Mac: the mirror, status dots,
   Control API read/wait/input (T236 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
-- What reads files or processes on this Mac does not reach the host yet: Chat (the transcript is on the host), the agent's
-  conversation id and resume, hooks, file links and Finder/editor opening (paths are the host's). Each is a backlog item;
-  Chat over ssh (reading the host's transcript file) is the next step.
+- Chat reaches the host for Claude (2nd stage ②; T236 runs it against real Claude on the Mac mini with
+  `REAL_REMOTE_CLAUDE`). Still this Mac only: Codex/agy/OpenCode chats on a host, resume after the host's tmux is gone,
+  hooks, file links and Finder/editor opening (paths are the host's).
 - Output that tmux redraws instead of scrolling (a fast burst) reaches the app's scrollback only as the final screen; tmux
   keeps the full history on the host.
 - The daemon split stays deferred. It becomes worth it when hooks, Chat and resume on hosts are all wanted at once, or for

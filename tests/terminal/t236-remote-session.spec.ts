@@ -19,6 +19,8 @@ import { remoteTmuxSessionName, shQuote as shQuoteArg } from '../../src/shared/r
  * Real host (opt-in): `REAL_REMOTE_HOST=<ssh alias>` opens a plain shell on that machine through the
  * real ssh, checks the hostname it prints, that its tmux session exists on our socket, that it
  * survives the app quitting, reattaches on the next start, and is gone after the session is ended.
+ * Real Claude (opt-in): with `REAL_REMOTE_CLAUDE=<command on the host>` and `REAL_REMOTE_CLAUDE_CWD=<a folder
+ * Claude trusts there>` too, the Mac's Chat finds the host's conversation, sends a prompt and reads the answer.
  * `T236_SHOTS=<dir>` keeps captures.
  */
 
@@ -26,6 +28,9 @@ interface Discovery { url: string; token: string }
 
 const SHOTS = process.env.T236_SHOTS
 const REAL_HOST = process.env.REAL_REMOTE_HOST
+/** How Claude starts there (a wrapper that supplies its token never typed here), and a folder it already trusts. */
+const REAL_CLAUDE = process.env.REAL_REMOTE_CLAUDE
+const REAL_CLAUDE_CWD = process.env.REAL_REMOTE_CLAUDE_CWD
 
 async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
@@ -248,6 +253,69 @@ test.describe('T236 remote sessions', () => {
         await shot(page, 'remote-failing')
     })
 
+    test('remote Chat: the conversation found on the host, read through a copy here, sent to there; nothing acts on this Mac', async () => {
+        test.setTimeout(120_000)
+        const box: Sandbox = sandbox()
+        temps.push(box.root)
+        const apiHome = temp('climanager-t236-api-')
+        const folder = temp('climanager-t236-ws-')
+        const conversation = '1f4e7ae0-1e7a-4f54-b912-4050c488d8c8'
+        // On the "host": a Claude-shaped agent that registers itself as Claude Code does (its pid's
+        // sessions/<pid>.json, measured on the Mac mini) and writes its transcript under projects/.
+        const agent = path.join(box.home, 'agent.sh')
+        fs.writeFileSync(agent, [
+            '#!/bin/sh',
+            `ID=${conversation}`,
+            'P="$HOME/.claude/projects/-h-proj"; mkdir -p "$P" "$HOME/.claude/sessions"',
+            'printf \'{"pid":%s,"sessionId":"%s"}\' $$ "$ID" > "$HOME/.claude/sessions/$$.json"',
+            `exec ${shQuoteArg(process.execPath)} ${shQuoteArg(path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs'))} --transcript "$P/$ID.jsonl"`,
+            ''
+        ].join('\n'), { mode: 0o755 })
+        ctx = await launchAppWithWorkspaces(
+            [{ id: 'ws-t236r', name: 'T236 chat', path: folder, sessions: [] }],
+            {
+                settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+                env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+                noTerminals: true
+            }
+        )
+        const { page, userDataDir } = ctx
+        await chooseSidebarView(page, 'list')
+        const api = await controlApi(apiHome)
+        const id = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: agent, name: 'T236 remote chat', focus: true })).json.session.id as string
+
+        // Found on the host and kept on the target — never as cliSessionId (local resume would act here).
+        await expect.poll(() => storedSession(userDataDir, id)?.remote?.conversation, { timeout: 20_000 }).toEqual({ agent: 'claude', id: conversation })
+        expect(storedSession(userDataDir, id).cliSessionId).toBeUndefined()
+        expect(storedSession(userDataDir, id).cliToolName).toBeUndefined()
+
+        await expect(page.getByTestId('view-toggle')).toBeVisible({ timeout: 10_000 })
+        await page.getByTestId('view-toggle-chat').click()
+        const view = page.locator(`[data-testid="chat-view"][data-session-id="${id}"]:visible`)
+        await expect(view).toBeVisible()
+        const composer = view.getByTestId('chat-composer')
+        await composer.fill('hello remote ~/notes/plan.md')
+        await composer.press('Enter')
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 15_000 })
+            .toContain('ANSWER[1]: hello remote ~/notes/plan.md')
+        await expect(view.locator('[data-testid="chat-answer"]', { hasText: 'Echo: hello remote' })).toBeVisible({ timeout: 20_000 })
+        // the copy is what the Chat read: the same bytes as the host's file
+        const hostFile = path.join(box.home, '.claude', 'projects', '-h-proj', `${conversation}.jsonl`)
+        const copyFile = path.join(userDataDir, 'remote-transcripts', `${id}.jsonl`)
+        await expect.poll(() => fs.existsSync(copyFile) && fs.readFileSync(copyFile, 'utf8') === fs.readFileSync(hostFile, 'utf8'), { timeout: 10_000 }).toBe(true)
+        expect(fs.statSync(copyFile).mode & 0o777).toBe(0o600)
+
+        // Nothing that would act on this Mac: no Reply in thread, the host's paths are words, not links.
+        await view.locator('[data-testid="chat-answer"]').first().hover()
+        await expect(view.getByTestId('chat-fork')).toHaveCount(0)
+        await expect(view.getByTestId('chat-file-link')).toHaveCount(0)
+        await shot(page, 'remote-chat')
+
+        // Ending the session drops the copy.
+        expect((await api('DELETE', `/v1/sessions/${id}`)).status).toBe(200)
+        await expect.poll(() => fs.existsSync(copyFile), { timeout: 10_000 }).toBe(false)
+    })
+
     test('real host (REAL_REMOTE_HOST): a shell there, its tmux session survives a restart and goes when the session ends', async () => {
         test.skip(!REAL_HOST, 'set REAL_REMOTE_HOST=<ssh alias> to run against a real machine')
         test.setTimeout(180_000)
@@ -309,6 +377,47 @@ test.describe('T236 remote sessions', () => {
         await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: 'echo "MARK-$CLIM_MARK"' })).status, { timeout: 30_000 }).toBe(200)
         await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=screen`)).json?.lines?.join('\n') ?? '', { timeout: 20_000 })
             .toContain('MARK-kept-across-restart')
+
+        expect((await api('DELETE', `/v1/sessions/${id}`)).status).toBe(200)
+        await expect.poll(() => ssh('tmux -L climanager ls 2>/dev/null'), { timeout: 20_000 }).not.toContain(tmuxName)
+    })
+
+    test('real Claude on the host (REAL_REMOTE_CLAUDE): the Chat on this Mac finds its conversation, sends, reads the answer', async () => {
+        test.skip(!REAL_HOST || !REAL_CLAUDE || !REAL_CLAUDE_CWD, 'set REAL_REMOTE_HOST, REAL_REMOTE_CLAUDE and REAL_REMOTE_CLAUDE_CWD')
+        test.setTimeout(240_000)
+        const host = REAL_HOST!
+        const ssh = (command: string): string => {
+            try {
+                return execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, `exec "$SHELL" -lc ${JSON.stringify(command)}`], { encoding: 'utf8' })
+            } catch (error) {
+                return String((error as { stdout?: string }).stdout ?? '')
+            }
+        }
+        const apiHome = temp('climanager-t236-claude-api-')
+        const folder = temp('climanager-t236-claude-ws-')
+        ctx = await launchAppWithWorkspaces(
+            [{ id: 'ws-t236c', name: 'T236 claude', path: folder, sessions: [] }],
+            { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_HOME: apiHome }, noTerminals: true }
+        )
+        const { page, userDataDir } = ctx
+        await chooseSidebarView(page, 'list')
+        const api = await controlApi(apiHome)
+        const opened = await api('POST', '/v1/sessions', { path: folder, host, remoteCwd: REAL_CLAUDE_CWD, command: REAL_CLAUDE, name: 'T236 real claude', focus: true })
+        const id = opened.json.session.id as string
+        const tmuxName = remoteTmuxSessionName(id)
+        cleanups.push(() => { ssh(`tmux -L climanager kill-session -t ${tmuxName} 2>/dev/null`) })
+        await expect(page.locator(`[data-session-item="${id}"] [data-session-host]`)).toHaveAttribute('data-remote-state', 'connected', { timeout: 30_000 })
+
+        // Claude registers its session when it starts: the app finds it on the host.
+        await expect.poll(() => storedSession(userDataDir, id)?.remote?.conversation?.id ?? '', { timeout: 60_000 }).toMatch(/^[0-9a-f-]{36}$/)
+        await expect(page.getByTestId('view-toggle')).toBeVisible({ timeout: 10_000 })
+        await page.getByTestId('view-toggle-chat').click()
+        const view = page.locator(`[data-testid="chat-view"][data-session-id="${id}"]:visible`)
+        const composer = view.getByTestId('chat-composer')
+        await composer.fill('Reply with the single word PONG and nothing else.')
+        await composer.press('Enter')
+        await expect(view.locator('[data-testid="chat-answer"]', { hasText: 'PONG' })).toBeVisible({ timeout: 120_000 })
+        await shot(page, 'real-remote-chat')
 
         expect((await api('DELETE', `/v1/sessions/${id}`)).status).toBe(200)
         await expect.poll(() => ssh('tmux -L climanager ls 2>/dev/null'), { timeout: 20_000 }).not.toContain(tmuxName)

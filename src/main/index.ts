@@ -83,6 +83,8 @@ import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from
 import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions } from './RemoteSessions'
+import { RemoteTranscripts } from './RemoteTranscripts'
+import type { RemoteConversation } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
 
 /**
@@ -516,6 +518,40 @@ const remoteSessions = new RemoteSessions({
 })
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
+
+// Remote Chat (0018 ②): each host's Claude conversation and transcript growth, copied here for the
+// Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
+const remoteTranscripts = new RemoteTranscripts({
+    sessions: () => {
+        const states = remoteSessions.states()
+        if (!Object.values(states).includes('connected')) return []
+        return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+            .flatMap((w) => w.sessions ?? [])
+            .filter((s) => s.remote && states[s.id] === 'connected')
+            .map((s) => ({ sessionId: s.id, target: s.remote! }))
+    },
+    onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    dir: path.join(app.getPath('userData'), 'remote-transcripts'),
+    // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
+})
+remoteTranscripts.start()
+
+/** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
+function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
+    const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
+    for (const ws of workspaces) {
+        const session = ws.sessions?.find((s) => s.id === sessionId)
+        if (!session?.remote) continue
+        if ((session.remote.conversation?.id ?? null) === (conversation?.id ?? null)) return
+        if (conversation) session.remote.conversation = conversation
+        else delete session.remote.conversation
+        store.set('workspaces', workspaces)
+        broadcast('remote-conversation', { workspaceId: ws.id, sessionId, conversation })
+        return
+    }
+}
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
@@ -544,7 +580,10 @@ const controlApiService = new ControlApiService({
     onSessionForgotten: (sessionId) => {
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         const remote = sessionById(sessionId)?.remote
-        if (remote) remoteSessions.end(sessionId, remote)
+        if (remote) {
+            remoteSessions.end(sessionId, remote)
+            remoteTranscripts.forget(sessionId)
+        }
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -737,6 +776,11 @@ const conversationService = new ConversationService({
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
         for (const workspace of workspaces) {
             const session = workspace.sessions?.find((s) => s.id === id)
+            if (session?.remote) {
+                // its agent and transcript are on the host: the conversation found there, read from the copy
+                const conversation = session.remote.conversation
+                return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
+            }
             if (session) {
                 const cliToolName = session.cliToolName ?? (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined)
                 return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName, cliCommand: session.cliCommand, name: session.name }
@@ -744,15 +788,16 @@ const conversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore }),
+    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     type: (id, text, allowed) => controlApiService.typeForChat(id, text, allowed),
-    // a queued message goes only to the program it was queued for (F03)
-    agentProcess: (id) => terminalManager.foregroundProgram(id),
+    // a queued message goes only to the program it was queued for (F03). A remote session's front
+    // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
+    agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),

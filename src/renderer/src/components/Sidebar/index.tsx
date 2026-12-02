@@ -1210,7 +1210,8 @@ export function Sidebar({
                         // shell in front and no conversation, which is what this item is for (T104). The renderer
                         // cannot see the foreground program; the dialog says what is in front.
                         // The AI mark has no item — it is a mark, not a permission (0006).
-                        onConnectConversation={menuSession && !menuSession.cliSessionId
+                        // not a remote session (0018): the id would be this Mac's, typed into the host's shell
+                        onConnectConversation={menuSession && !menuSession.cliSessionId && !menuSession.remote
                             ? () => setConversationSessionId(sessionMenuOpen.sessionId)
                             : undefined}
                         onGoToFolder={isAllSessionsView && allSessionEntries.some(entry => entry.session.id === sessionMenuOpen.sessionId)
