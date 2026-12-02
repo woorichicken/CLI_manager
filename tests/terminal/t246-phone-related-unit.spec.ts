@@ -20,7 +20,7 @@ import type { SessionRelation, Workspace } from '../../src/shared/types'
  *  the Mac's. The invariants are asserted directly: no removed pair, no thread, `manual` kept, a thread asked about
  *  still gets its own tree, an unknown session null.
  *  The route (a real PhoneServer, devices paired in a temp folder): GET /api/phone/related/<id> — drive and
- *  view-only 200, no cookie 401, an unknown id or a broken `%` 404.
+ *  view-only 200, no cookie or a disconnected device 401, an unknown id or a broken `%` 404.
  */
 
 const CHIEF = 't246-chief-0-4000-8000-000000000001'
@@ -139,12 +139,13 @@ test.describe('T246 phone server: GET /api/phone/related/<id>', () => {
     let base = ''
     let devices: PhoneDevices
     let dataDir = ''
-    const pairAs = (role: 'drive' | 'watch', label: string): string => {
+    const pairDevice = (role: 'drive' | 'watch', label: string): { cookie: string; id: string } => {
         const { code } = devices.startPairing(role)
         const paired = devices.pair(code, label)
         if ('error' in paired) throw new Error(paired.error)
-        return `climanager_phone=${paired.token}`
+        return { cookie: `climanager_phone=${paired.token}`, id: paired.device.id }
     }
+    const pairAs = (role: 'drive' | 'watch', label: string): string => pairDevice(role, label).cookie
     const get = (id: string, cookie?: string) => fetch(`${base}/api/phone/related/${id}`, { headers: { ...(cookie ? { cookie } : {}), origin: base } })
 
     test.beforeAll(async () => {
@@ -175,7 +176,7 @@ test.describe('T246 phone server: GET /api/phone/related/<id>', () => {
         fs.rmSync(dataDir, { recursive: true, force: true })
     })
 
-    test('drive and view-only read it, no cookie 401, unknown and broken ids 404', async () => {
+    test('drive and view-only read it, no cookie or a revoked device 401, unknown and broken ids 404', async () => {
         const drive = await get(LEAD_A, pairAs('drive', 'Driver'))
         expect(drive.status).toBe(200)
         expect(await drive.json()).toEqual(expected(LEAD_A))
@@ -183,6 +184,11 @@ test.describe('T246 phone server: GET /api/phone/related/<id>', () => {
         expect(watch.status, 'a view-only device reads it, as it reads the memo').toBe(200)
         expect(await watch.json()).toEqual(expected(LEAD_A))
         expect((await get(LEAD_A)).status).toBe(401)
+        // a disconnected device reads nothing more
+        const gone = pairDevice('watch', 'Gone')
+        expect((await get(LEAD_A, gone.cookie)).status).toBe(200)
+        devices.revoke(gone.id)
+        expect((await get(LEAD_A, gone.cookie)).status).toBe(401)
         const cookie = pairAs('drive', 'Driver 2')
         const unknown = await get('no-such-session', cookie)
         expect(unknown.status).toBe(404)
