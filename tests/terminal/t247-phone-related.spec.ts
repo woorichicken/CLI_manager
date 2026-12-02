@@ -254,9 +254,10 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     await phone.goBack()
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
 
-    // ✕ closes it too
+    // ✕ closes it too — once the rows are in: the sheet grows up from the bottom as they come, moving ✕
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
+    await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
     await tap(cdp, phone, '[data-testid="phone-related-close"]')
     await expect(sheet).toHaveCount(0)
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
@@ -402,6 +403,7 @@ test('T247 wide: Board, Dock or Usage opened over the sheet take its place — o
             // the sheet opens again, and its ✕ closes it in one press
             await tap(cdp, phone, '[data-testid="phone-related-button"]')
             await expect(phone.getByTestId('phone-related-sheet'), `${name}: reopened`).toBeVisible()
+            await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
             await tap(cdp, phone, '[data-testid="phone-related-close"]')
             await expect(phone.getByTestId('phone-related-sheet'), `${name}: reopened ✕`).toHaveCount(0)
             await expect.poll(() => phone.evaluate(() => window.history.state), `${name}: state after the second ✕`).toBeNull()
@@ -464,4 +466,36 @@ test('T247 keyboard: focus goes into the sheet, Tab stays in it, Escape closes t
     await expect.poll(() => phone.evaluate(() => window.history.state)).toBeNull()
     // focus back where the sheet was opened from
     await expect.poll(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('phone-related-button')
+})
+
+test('T247 wide: End session asked over the sheet keeps the keys — Escape closes only it, Tab stays in it, the sheet stays', async () => {
+    test.setTimeout(180_000)
+    const { app, base } = await launch()
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${LEAD_A}&view=terminal`, 't247-end-over')
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false })
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
+    const related = phone.getByTestId('phone-related-sheet')
+    const end = phone.getByTestId('phone-end-sheet')
+    await tap(cdp, phone, '[data-testid="phone-related-button"]')
+    await expect(related).toBeVisible()
+    // the list beside the sheet: a row's ⋯ → End session, a second sheet over the first
+    await tap(cdp, phone, `[data-testid="phone-row-more"][data-session-id="${SOLO}"]`)
+    await tap(cdp, phone, '[data-testid="phone-row-menu-end"]')
+    await expect(end).toBeVisible()
+    const inEnd = (): Promise<boolean> => phone.evaluate(() => document.activeElement?.closest('[data-testid="phone-end-sheet"]') !== null)
+    expect(await inEnd(), 'End session focuses its Cancel').toBe(true)
+    // Tab walks End session's buttons, not the sheet behind it
+    for (let i = 0; i < 4; i++) {
+        await phone.keyboard.press('Tab')
+        expect(await inEnd(), `Tab ${i + 1} stays in End session`).toBe(true)
+    }
+    await expect.poll(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('phone-end-cancel')
+    await phone.keyboard.press('Tab')
+    await expect.poll(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'Tab moves on from Cancel').toBe('phone-end-confirm')
+    await shot(phone, 'I-end-over-related-1024')
+    // Escape is End session's: it closes, the Related sheet behind it stays
+    await phone.keyboard.press('Escape')
+    await expect(end).toHaveCount(0)
+    await expect(related, 'the sheet behind End session stays').toBeVisible()
+    await expect(phone.locator(`[data-testid="phone-session-row"][data-session-id="${SOLO}"]`)).toHaveCount(1)
 })

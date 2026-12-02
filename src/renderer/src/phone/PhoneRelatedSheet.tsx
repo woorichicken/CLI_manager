@@ -68,7 +68,7 @@ export function PhoneRelatedSheet({
     }, [sessionId])
 
     // a keyboard (a tablet's): focus goes into the sheet and stays there, as PhoneEndSheet's does, and comes back to
-    // where the sheet was opened from. On a wide screen the list beside it is not covered: focus there is left alone.
+    // where the sheet was opened from. Focus outside the sheet (the list beside it, a sheet over it) is left alone.
     const sheet = useRef<HTMLElement>(null)
     const close = useRef<HTMLButtonElement>(null)
     useEffect(() => {
@@ -80,8 +80,10 @@ export function PhoneRelatedSheet({
     }, [])
     useEffect(() => {
         const key = (event: KeyboardEvent): void => {
+            // keys are the sheet's only while focus is in it (or nowhere): the list beside it on a wide screen, and a
+            // sheet opened over it from that list (End session), keep their own Escape and Tab (Codex review, r3-pr4)
             const at = document.activeElement
-            if (at instanceof Element && at.closest('.phone-sidebar')) return
+            if (at && at !== document.body && !sheet.current?.contains(at)) return
             if (event.key === 'Escape') {
                 // the sheet's alone: the composer under it would take Escape for Stop (Codex review, r3-pr4)
                 event.preventDefault()
