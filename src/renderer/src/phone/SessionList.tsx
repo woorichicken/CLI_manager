@@ -1,11 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder, Search, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
 import { listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines } from './sessionListLines'
 import { SessionRow } from './SessionRow'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
+import { keepLayout, PhoneListViewMenu, readLayout, type ListLayout } from './PhoneListViewMenu'
 
 /**
  * The sessions on the Mac, read only, as one list in the Mac's own order: the sidebar's
@@ -14,7 +15,8 @@ import { PhoneEndSheet } from './PhoneEndSheet'
  * puts a line under the pinned sessions; each row carries its workspace's name. A dot says
  * working (blue) or waiting for you (amber, with the question). A press held on a row renames it
  * (SessionRow, ebf8dec6), and its ⋯ shows the same and the memo (f683eafe); no create or delete.
- * Where the Mac offers its Tree, a List · Tree switch draws the same forest (7c4165af).
+ * Its head's `View ▾` picks List or Tree — Tree only where the Mac offers it, the same forest (7c4165af, phone-gap-1202) —
+ * and in List one button folds or unfolds every session folder at once, as the Mac's (09aa3d01).
  */
 
 /**
@@ -23,26 +25,6 @@ import { PhoneEndSheet } from './PhoneEndSheet'
  */
 let savedScrollTop = 0
 
-/**
- * List or Tree (7c4165af) — this phone's own choice, as the Mac keeps its own (`sidebar-all-sessions-layout`).
- * Storage can throw (a private window): then it is List each time.
- */
-type ListLayout = 'list' | 'tree'
-const LAYOUT_KEY = 'phone-session-layout'
-function readLayout(): ListLayout {
-    try {
-        return localStorage.getItem(LAYOUT_KEY) === 'tree' ? 'tree' : 'list'
-    } catch {
-        return 'list'
-    }
-}
-function keepLayout(layout: ListLayout): void {
-    try {
-        localStorage.setItem(LAYOUT_KEY, layout)
-    } catch {
-        // not kept: the next visit starts at List
-    }
-}
 /**
  * Which session folders are folded shut in List (b61af757) — this phone's own choice, as the Mac keeps its
  * own (`sidebar-no-folder-expanded` and the folders' isExpanded). A list of folder ids, `none` for «No folder».
@@ -104,6 +86,18 @@ export function SessionList({
             return next
         })
     }, [])
+    /** Fold (`true`) or unfold every part the list shows now; a saved id of a folder since deleted is left as it is. */
+    const foldAll = useCallback((parts: string[], shut: boolean) => {
+        setFolded((before) => {
+            const next = new Set(before)
+            for (const part of parts) {
+                if (shut) next.add(part)
+                else next.delete(part)
+            }
+            keepFolded(next)
+            return next
+        })
+    }, [])
     // the Mac's «Show Session Tree» off: no tree comes, and the list is List whatever was picked
     const treeShown = layout === 'tree' && !!data?.tree
     const waiting = data?.sessions.filter((s) => s.state === 'waiting').length ?? 0
@@ -112,6 +106,11 @@ export function SessionList({
     const [query, setQuery] = useState('')
     const found = data && searching ? searchLines(data, query) : null
     const lines = found ?? (data ? (treeShown ? treeLines(data) : null) ?? listLines(data, folded) : [])
+    // the parts List heads now (session folders and «No folder»): what fold-all folds. Counted from the headings drawn,
+    // not the saved set — that can hold a folder deleted since. None in Tree or without session folders.
+    // searching (even with the box still empty) hides it: the result is flat, and the box is what the head is for now
+    const parts = searching || treeShown ? [] : lines.flatMap((line) => (line.kind === 'folder' && line.collapsible ? [line.folderId ?? NO_FOLDER_PART] : []))
+    const anyOpen = lines.some((line) => line.kind === 'folder' && line.collapsible && !line.collapsed)
     const list = useRef<HTMLElement>(null)
     // before paint: the drawer opens where it was left, not at the top and then jumping
     const hasRows = lines.length > 0
@@ -133,31 +132,33 @@ export function SessionList({
             <div className="phone-list-head">
                 <span className="phone-list-title">All sessions</span>
                 {data && <span className="phone-group-count">{listedSessions(data).length}</span>}
-                {data?.tree ? (
-                    <span className="phone-list-layout" role="group" aria-label="Layout" data-testid="phone-list-layout">
-                        {(['list', 'tree'] as const).map((choice) => (
-                            <button
-                                key={choice}
-                                type="button"
-                                aria-pressed={(choice === 'tree') === treeShown}
-                                data-testid={`phone-layout-${choice}`}
-                                onClick={() => {
-                                    setLayout(choice)
-                                    keepLayout(choice)
-                                }}
-                            >
-                                {choice === 'list' ? 'List' : 'Tree'}
-                            </button>
-                        ))}
-                    </span>
-                ) : (
-                    <span className="phone-list-order">Mac order</span>
+                {data && (
+                    <PhoneListViewMenu
+                        view={treeShown ? 'tree' : 'list'}
+                        treeOffered={!!data.tree}
+                        onChoose={(choice) => {
+                            setLayout(choice)
+                            keepLayout(choice)
+                        }}
+                    />
                 )}
                 {waiting > 0 && <span className="phone-waiting-count" data-testid="phone-waiting-count">{waiting} waiting</span>}
+                {parts.length > 0 && (
+                    <button
+                        type="button"
+                        className="phone-list-head-button"
+                        data-testid="phone-list-collapse-all"
+                        data-state={anyOpen ? 'expanded' : 'collapsed'}
+                        aria-label={anyOpen ? 'Collapse all folders' : 'Expand all folders'}
+                        onClick={() => foldAll(parts, anyOpen)}
+                    >
+                        {anyOpen ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
+                    </button>
+                )}
                 {data && data.sessions.length > 0 && (
                     <button
                         type="button"
-                        className="phone-list-search-toggle"
+                        className="phone-list-head-button phone-list-search-toggle"
                         aria-label={searching ? 'Close search' : 'Search sessions'}
                         aria-pressed={searching}
                         data-testid="phone-list-search-toggle"
