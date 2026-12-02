@@ -1,4 +1,4 @@
-import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
+import type { PhoneSession, PhoneSessionState, PhoneSessionsResponse } from '../../../shared/phone'
 import { sessionIdQuery } from '../utils/sessionLink'
 
 /**
@@ -19,6 +19,8 @@ export type ListLine =
           /** how many sessions the part holds, whether or not they are shown */
           count?: number
           collapsed?: boolean
+          /** a folded part's sessions waiting for you (agent visualisation ②'s «· k waiting»); 0 when open */
+          waiting?: number
       }
     | { kind: 'divider'; key: string }
     | { kind: 'row'; key: string; session: PhoneSession; /** Tree only: levels under its root (0 = a root) */ depth?: number }
@@ -32,11 +34,35 @@ export function listedSessions(data: PhoneSessionsResponse): PhoneSession[] {
 export const NO_FOLDER_PART = 'none'
 
 /**
+ * The states the status summary filters by (agent visualisation ②, the Mac sidebar's three pills). A session's
+ * `state` is all the phone has to go on — the list main sends — so filtering needs no server.
+ */
+export type ListFilter = Extract<PhoneSessionState, 'waiting' | 'error' | 'done'>
+
+export interface StateCounts {
+    waiting: number
+    error: number
+    done: number
+    working: number
+}
+
+/** What the summary line counts: the sessions the list shows (threads and Autocron's hidden ones left out). */
+export function countStates(data: PhoneSessionsResponse): StateCounts {
+    const counts: StateCounts = { waiting: 0, error: 0, done: 0, working: 0 }
+    for (const session of listedSessions(data)) {
+        if (session.state === 'waiting' || session.state === 'error' || session.state === 'done' || session.state === 'working') counts[session.state] += 1
+    }
+    return counts
+}
+
+const passes = (session: PhoneSession, filter: ListFilter | null): boolean => !filter || session.state === filter
+
+/**
  * The rows with the Mac's folder headings and pinned lines between them; the order is untouched.
  * `collapsed` names the parts folded shut (b61af757, as the Mac sidebar's cbc0ee48): their heading stays
  * with its count, their rows and pinned line do not.
  */
-export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<string> = new Set()): ListLine[] {
+export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<string> = new Set(), filter: ListFilter | null = null): ListLine[] {
     const folderName = new Map(data.sessionFolders.map((folder) => [folder.id, folder.name]))
     const lines: ListLine[] = []
     let part: string | null | undefined
@@ -45,6 +71,9 @@ export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<st
     for (const session of data.sessions) {
         // a reply's thread is not a row, as in the Mac sidebar (1b965ad1); search still finds it
         if (session.thread) continue
+        // the status summary's filter (agent visualisation ②): a part with no session in that state gets no heading,
+        // and the heading's count is what the filter left — as the Mac sidebar draws its folders while filtering
+        if (!passes(session, filter)) continue
         const folderId = session.sessionFolderId && folderName.has(session.sessionFolderId) ? session.sessionFolderId : null
         if (folderId !== part) {
             part = folderId
@@ -59,13 +88,18 @@ export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<st
                     folderId,
                     collapsible: true,
                     count: 0,
-                    collapsed: collapsed.has(folderId ?? NO_FOLDER_PART)
+                    collapsed: collapsed.has(folderId ?? NO_FOLDER_PART),
+                    waiting: 0
                 }
                 lines.push(heading)
             }
         }
         if (heading) heading.count = (heading.count ?? 0) + 1
-        if (heading?.collapsed) continue
+        if (heading?.collapsed) {
+            // a question in a folded folder is not missed: the heading says how many wait (the Mac's folded-branch rule)
+            if (session.state === 'waiting') heading.waiting = (heading.waiting ?? 0) + 1
+            continue
+        }
         if (session.pinned) pinnedInPart = true
         else if (pinnedInPart) {
             // as the Mac's dividePinned: one line between the pinned sessions and the rest of a part
@@ -83,15 +117,22 @@ export function listLines(data: PhoneSessionsResponse, collapsed: ReadonlySet<st
  * «Not in a tree» and the rest, as the sidebar's SidebarSessionTree. A session gone since is skipped.
  * No tree in the response (the Mac's «Show Session Tree» off): null.
  */
-export function treeLines(data: PhoneSessionsResponse): ListLine[] | null {
+export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null = null): ListLine[] | null {
     if (!data.tree) return null
     const byId = new Map(data.sessions.map((session) => [session.id, session]))
     const lines: ListLine[] = []
+    // The rows come depth-first, so a row's ancestors are the open levels above it. Filtering, the Mac rebuilds its
+    // forest from the sessions left; the phone has only main's rows, so a kept row sits as deep as its kept
+    // ancestors — a row whose lead was filtered out moves left under the nearest kept one, or to the edge.
+    const open: Array<{ depth: number; kept: boolean }> = []
     for (const { id, depth } of data.tree.rows) {
+        while (open.length > 0 && open[open.length - 1].depth >= depth) open.pop()
         const session = byId.get(id)
-        if (session && !session.thread) lines.push({ kind: 'row', key: id, session, depth })
+        const kept = !!session && !session.thread && passes(session, filter)
+        if (kept) lines.push({ kind: 'row', key: id, session: session!, depth: filter ? open.filter((level) => level.kept).length : depth })
+        open.push({ depth, kept })
     }
-    const unlinked = data.tree.unlinked.flatMap((id) => (byId.has(id) && !byId.get(id)!.thread ? [byId.get(id)!] : []))
+    const unlinked = data.tree.unlinked.flatMap((id) => (byId.has(id) && !byId.get(id)!.thread && passes(byId.get(id)!, filter) ? [byId.get(id)!] : []))
     if (unlinked.length > 0 && lines.length > 0) lines.push({ kind: 'folder', key: 'tree-unlinked', title: 'Not in a tree', folderId: null })
     for (const session of unlinked) lines.push({ kind: 'row', key: session.id, session, depth: 0 })
     return lines
