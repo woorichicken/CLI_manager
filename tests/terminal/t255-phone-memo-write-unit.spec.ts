@@ -13,7 +13,7 @@ import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlAp
 import { PHONE_MEMO_MAX_PAGE_CHARS, PHONE_MEMO_MAX_PAGES, type PhoneMemoResponse, type PhoneMemoWriteResult } from '../../src/shared/phone'
 
 /**
- * T245 — the phone writes the memo (decision 0009 amendment 2026-12-02), unit: a real PhoneServer with
+ * T255 — the phone writes the memo (decision 0009 amendment 2026-12-02), unit: a real PhoneServer with
  * devices paired in a temp folder, and the store as an array in the test.
  *
  *  GET /api/phone/memo/<id> masks each line (as before) and adds `hidden` (which pages hide a secret) and
@@ -26,18 +26,18 @@ import { PHONE_MEMO_MAX_PAGE_CHARS, PHONE_MEMO_MAX_PAGES, type PhoneMemoResponse
  *  deleted, and a `~/…` line back to the home folder.
  */
 
-const HOME = '/Users/t245person'
+const HOME = '/Users/t255person'
 // built at run time: the secret scan reads test files too
-const KEY = ['sk', 'ant', 'api03', 'T245memoKEYabcdefghijklmnopqrstuvwxyz0123456789'].join('-')
+const KEY = ['sk', 'ant', 'api03', 'T255memoKEYabcdefghijklmnopqrstuvwxyz0123456789'].join('-')
 const SECRET_LINE = `ANTHROPIC_API_KEY=${KEY}`
-const maskLine = (line: string): string => maskSecretLines([line], { homeDir: HOME, username: 't245person' }).lines[0] ?? ''
+const maskLine = (line: string): string => maskSecretLines([line], { homeDir: HOME, username: 't255person' }).lines[0] ?? ''
 // as phoneSetup wires it: a page's lines masked together, so a private key's body goes with its BEGIN line
-const maskLines = (lines: string[]): string[] => maskSecretLines(lines, { homeDir: HOME, username: 't245person', joinLines: false }).lines
+const maskLines = (lines: string[]): string[] => maskSecretLines(lines, { homeDir: HOME, username: 't255person', joinLines: false }).lines
 const mask = { line: maskLine, lines: maskLines }
-const PEM_BODY = ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'T245pemBODYline2abcdefghijkl'].join('\n')
+const PEM_BODY = ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'T255pemBODYline2abcdefghijkl'].join('\n')
 const PEM = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + `\n${PEM_BODY}\n` + ['-----END', 'PRIVATE KEY-----'].join(' ')
 
-test.describe('T245 phoneMemo: the view and the rebuild', () => {
+test.describe('T255 phoneMemo: the view and the rebuild', () => {
     test('the view masks lines, marks the secret page only, and keys its revision', () => {
         const pages = ['plain notes', `keys\n${SECRET_LINE}`, `path ${HOME}/work/x.md`]
         const view = phoneMemoView(pages, mask)
@@ -97,7 +97,7 @@ test.describe('T245 phoneMemo: the view and the rebuild', () => {
     test('a private key is masked whole, BEGIN to END, and its page is read-only', () => {
         const current = ['intro', `key below\n${PEM}\nafter`]
         const view = phoneMemoView(current, mask)
-        expect(view.pages[1]).not.toContain('T245pemBODYline2')
+        expect(view.pages[1]).not.toContain('T255pemBODYline2')
         expect(view.pages[1]).not.toContain('MIIEvQIBADAN')
         expect(view.pages[1].split('\n')).toHaveLength(current[1].split('\n').length)
         expect(view.hidden).toEqual([false, true])
@@ -114,7 +114,7 @@ test.describe('T245 phoneMemo: the view and the rebuild', () => {
     })
 })
 
-test.describe('T245 phone server: POST /api/phone/memo/<id>', () => {
+test.describe('T255 phone server: POST /api/phone/memo/<id>', () => {
     let server: PhoneServer
     let base = ''
     let devices: PhoneDevices
@@ -140,7 +140,7 @@ test.describe('T245 phone server: POST /api/phone/memo/<id>', () => {
         })
 
     test.beforeAll(async () => {
-        const data = fs.mkdtempSync(path.join(os.tmpdir(), 't245-server-'))
+        const data = fs.mkdtempSync(path.join(os.tmpdir(), 't255-server-'))
         devices = new PhoneDevices(path.join(data, 'devices.json'))
         server = new PhoneServer({
             devices,
@@ -300,7 +300,7 @@ test.describe('T245 phone server: POST /api/phone/memo/<id>', () => {
     })
 })
 
-test('T245 ControlApiService.setSessionMemo stores the Mac pad’s shape and tells the window, without an AI mark', () => {
+test('T255 ControlApiService.setSessionMemo stores the Mac pad’s shape and tells the window, without an AI mark', () => {
     const data: Record<string, unknown> = {
         workspaces: [{ id: 'w1', name: 'W1', path: '/work/w1', sessions: [{ id: 's1', name: 'One', cwd: '/work/w1', memo: 'old', memoPages: ['old two'] }] }]
     }
