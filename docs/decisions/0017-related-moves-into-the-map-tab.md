@@ -8,8 +8,9 @@ last-reviewed: 2026-12-02
 
 # 0017. A session's related sessions live in the Map tab, not a modal
 
-> Decided 2026-12-01 with the author for agent visualisation ④ (mock `agent-viz-mockups`, screens graphAll ·
-> graphAround · aroundList). Built 2026-12-02 in `feat/agent-viz-map`.
+> Decided 2026-12-02 with the author for agent visualisation ④ (mock `review-agent-viz/mock.html` — the Map tab
+> `#maptab`, the forest `#graph`, around one session `#focus` and its list `#rellist`; captures r2-graphAll ·
+> r5-graphFocus · r5-relList). Built 2026-12-02 in `feat/agent-viz-map`.
 
 ## Context
 
@@ -34,7 +35,8 @@ list (List) or as a small map (Map), with the relation filter shared.
 - **The Map tab is an app page tab** like Board: not saved, ⌘W closes only the tab, a session coming on screen
   sends it behind. While it is open in the main window the status poller runs (reason `map`, IPC
   `app-page-tab-open` — the same reason set as Board, `src/main/statusPollerReasons.ts`).
-- **The grid window keeps no Related button**: it has no tab bar to open the Map in.
+- **The grid window has no Related button, as before** (it never passed one): it has no tab bar to open the Map
+  in, and ⌘⇧L does nothing there.
 
 ## Consequences
 
@@ -44,6 +46,9 @@ list (List) or as a small map (Map), with the relation filter shared.
   modal covered the whole window. Tests that judged the 390 layout now close the sidebar first.
 - A mouse click on a map pill acts 260ms late (`MAP_CLICK_DELAY_MS`) so the first half of a double-click
   («center the map here») does not leave for the session. ⌥ click and the keyboard act at once.
+- On the Map, a pair the Control API made by first input (`connected`) is drawn like `opened` (solid), and a pair
+  that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
+  added by hand.
 - The phone has no Map and no Related list (it never had the modal); listed in `docs/backlog.md`.
 
 ## Reversal
