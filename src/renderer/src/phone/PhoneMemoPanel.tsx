@@ -8,6 +8,11 @@ import { getJson, PhoneApiError, postJson } from './api'
 const SAVE_DEBOUNCE_MS = 800
 /** The delete button asks for a second tap this long before it resets — the Mac's DELETE_CONFIRM_MS. */
 const DELETE_CONFIRM_MS = 3000
+/**
+ * A save smaller than this goes with `keepalive`, so it still reaches the Mac when the phone locks or the page
+ * goes away mid-request (browsers cap keepalive bodies at 64KB; a bigger pad is sent without it).
+ */
+const KEEPALIVE_MAX_BYTES = 60_000
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
 
@@ -62,6 +67,10 @@ export function PhoneMemoPanel({
     const conflictRef = useRef(false)
     const confirmTimerRef = useRef<number | null>(null)
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+    /** Close was tapped with text not yet on the Mac: the pad closes once it is, and stays open if it is not */
+    const closeAfterSaveRef = useRef(false)
+    const onCloseRef = useRef(onClose)
+    onCloseRef.current = onClose
 
     const showPad = useCallback((body: PhoneMemoResponse) => {
         const next = body.pages.length > 0 ? body.pages : ['']
@@ -102,7 +111,10 @@ export function PhoneMemoPanel({
         const snapshot = pagesRef.current
         if (!canWrite || !snapshot || conflictRef.current) return
         const sent = JSON.stringify(snapshot)
-        if (sent === savedRef.current) return
+        if (sent === savedRef.current && !inFlightRef.current) {
+            if (closeAfterSaveRef.current) onCloseRef.current()
+            return
+        }
         // one at a time: the next one names the revision this one comes back with
         if (inFlightRef.current) {
             againRef.current = true
@@ -112,11 +124,14 @@ export function PhoneMemoPanel({
         setSaveState('saving')
         setSaveError(null)
         let reply: PhoneMemoWriteResult
+        const body = { pages: snapshot, revision: revisionRef.current }
+        const keepalive = JSON.stringify(body).length < KEEPALIVE_MAX_BYTES
         try {
-            reply = await postJson<PhoneMemoWriteResult>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`, { pages: snapshot, revision: revisionRef.current })
+            reply = await postJson<PhoneMemoWriteResult>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`, body, { keepalive })
         } catch (failure) {
             inFlightRef.current = false
             againRef.current = false
+            closeAfterSaveRef.current = false
             setSaveState('failed')
             setSaveError(
                 failure instanceof PhoneApiError && failure.status === 404
@@ -128,8 +143,10 @@ export function PhoneMemoPanel({
             return
         }
         inFlightRef.current = false
-        if (reply.status === 'saved') {
-            revisionRef.current = reply.revision
+        // a write that reached the Mac but whose answer was lost comes back as «changed» — to this very text
+        const landed = reply.status === 'saved' || (reply.status === 'memo_changed' && JSON.stringify(reply.pages) === sent) ? reply.revision : null
+        if (landed !== null) {
+            revisionRef.current = landed
             savedRef.current = sent
             if (againRef.current || JSON.stringify(pagesRef.current) !== sent) {
                 againRef.current = false
@@ -137,9 +154,11 @@ export function PhoneMemoPanel({
                 return
             }
             setSaveState('saved')
+            if (closeAfterSaveRef.current) onCloseRef.current()
             return
         }
         againRef.current = false
+        closeAfterSaveRef.current = false
         if (reply.status === 'memo_changed') {
             conflictRef.current = true
             setConflict({ pages: reply.pages, hidden: reply.hidden, revision: reply.revision })
@@ -148,7 +167,7 @@ export function PhoneMemoPanel({
             return
         }
         setSaveState('failed')
-        setSaveError(reply.message)
+        setSaveError('message' in reply ? reply.message : 'The Mac did not answer.')
     }, [canWrite, sessionId])
 
     // Typing pauses → saved. Closing, turning a page, leaving the page or the phone locking send it at once.
@@ -226,9 +245,18 @@ export function PhoneMemoPanel({
         setIndex(next.index)
     }
 
+    // Text not yet on the Mac is sent first, and the pad closes when it is there: closing must not lose it
+    // silently. When that save fails or the Mac changed the pad, the pad stays open with the reason; once the
+    // person sees «Not saved» or «Changed on the Mac», × closes (offline, the pad must still close).
     const close = (): void => {
+        const unsaved = canWrite && pagesRef.current !== null && JSON.stringify(pagesRef.current) !== savedRef.current
+        if (conflictRef.current || saveState === 'failed' || (!unsaved && !inFlightRef.current)) {
+            onClose()
+            return
+        }
+        closeAfterSaveRef.current = true
+        setEditing(false)
         void save()
-        onClose()
     }
 
     // «Changed on the Mac»: take the Mac's pad, or send this phone's again over it

@@ -31,7 +31,7 @@ import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
 import { handlePhoneFile, isPhoneFilePath, type PhoneFilesDeps } from './phoneFiles'
-import { memoRevision, phoneMemoView, restorePhoneMemo } from './phoneMemo'
+import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
 import type { ChatSender } from '../ConversationService'
 
@@ -80,6 +80,8 @@ export interface PhoneApiDeps {
     saveAttachment(name: string, bytes: Uint8Array): AttachResult
     /** screen text leaving the Mac goes through maskSecrets */
     maskLine(text: string): string
+    /** lines masked together, so a private key's body is hidden with its BEGIN line (the memo's pages) */
+    maskLines?(lines: string[]): string[]
     /** the session's event log: «phone» + what happened (never the text itself) */
     recordPhoneInput(sessionId: string, detail: string): void
     /** Settings shows how many devices turned alerts on */
@@ -193,7 +195,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, 404, { error: 'unknown_session' })
             return
         }
-        send(res, 200, phoneMemoView(pages, deps.maskLine))
+        send(res, 200, phoneMemoView(pages, memoMask(deps)))
         return
     }
     // Writing it (decision 0009 amendment 2026-12-02): a note on the Mac, not input to the terminal — but it
@@ -229,12 +231,12 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             const reply: PhoneMemoWriteResult = {
                 status: 'memo_changed',
                 message: 'The memo changed on the Mac since this phone read it.',
-                ...phoneMemoView(current, deps.maskLine)
+                ...phoneMemoView(current, memoMask(deps))
             }
             send(res, 409, reply)
             return
         }
-        const restored = restorePhoneMemo(current, write.pages, deps.maskLine)
+        const restored = restorePhoneMemo(current, write.pages, memoMask(deps))
         if (!restored.ok) {
             const reply: PhoneMemoWriteResult = { status: 'hidden_text', message: 'A line the Mac hides was changed. Edit it on the Mac.' }
             send(res, 409, reply)
@@ -470,6 +472,10 @@ export function maskSnapshot(snapshot: ConversationSnapshot, maskLine: (text: st
         ...(snapshot.prompt.preview ? { preview: snapshot.prompt.preview.map(maskLine) } : {})
     }
     return { ...snapshot, prompt }
+}
+
+function memoMask(deps: PhoneApiDeps): MemoMask {
+    return { line: deps.maskLine, ...(deps.maskLines ? { lines: deps.maskLines } : {}) }
 }
 
 /** A memo write's whole body: every page as text, with room for JSON's escapes */

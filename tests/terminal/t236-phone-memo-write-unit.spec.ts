@@ -31,11 +31,16 @@ const HOME = '/Users/t236person'
 const KEY = ['sk', 'ant', 'api03', 'T236memoKEYabcdefghijklmnopqrstuvwxyz0123456789'].join('-')
 const SECRET_LINE = `ANTHROPIC_API_KEY=${KEY}`
 const maskLine = (line: string): string => maskSecretLines([line], { homeDir: HOME, username: 't236person' }).lines[0] ?? ''
+// as phoneSetup wires it: a page's lines masked together, so a private key's body goes with its BEGIN line
+const maskLines = (lines: string[]): string[] => maskSecretLines(lines, { homeDir: HOME, username: 't236person', joinLines: false }).lines
+const mask = { line: maskLine, lines: maskLines }
+const PEM_BODY = ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'T236pemBODYline2abcdefghijkl'].join('\n')
+const PEM = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + `\n${PEM_BODY}\n` + ['-----END', 'PRIVATE KEY-----'].join(' ')
 
 test.describe('T236 phoneMemo: the view and the rebuild', () => {
     test('the view masks lines, marks the secret page only, and keys its revision', () => {
         const pages = ['plain notes', `keys\n${SECRET_LINE}`, `path ${HOME}/work/x.md`]
-        const view = phoneMemoView(pages, maskLine)
+        const view = phoneMemoView(pages, mask)
         expect(view.pages[0]).toBe('plain notes')
         expect(view.pages[1]).toBe(`keys\nANTHROPIC_API_KEY=${MASK}`)
         expect(view.pages[1]).not.toContain(KEY)
@@ -51,34 +56,60 @@ test.describe('T236 phoneMemo: the view and the rebuild', () => {
 
     test('a page shown and sent back unchanged is the Mac’s page again, also after a page before it was deleted', () => {
         const current = ['first', `keys\n${SECRET_LINE}`, 'third']
-        const shown = phoneMemoView(current, maskLine).pages
+        const shown = phoneMemoView(current, mask).pages
         // page 1 deleted on the phone, the third edited: the secret page moved up one place
-        const restored = restorePhoneMemo(current, [shown[1], 'third, edited'], maskLine)
+        const restored = restorePhoneMemo(current, [shown[1], 'third, edited'], mask)
         expect(restored).toEqual({ ok: true, pages: [`keys\n${SECRET_LINE}`, 'third, edited'] })
         // a new page added after it
-        expect(restorePhoneMemo(current, [...shown, 'new page'], maskLine)).toEqual({ ok: true, pages: [...current, 'new page'] })
+        expect(restorePhoneMemo(current, [...shown, 'new page'], mask)).toEqual({ ok: true, pages: [...current, 'new page'] })
     })
 
-    test('a line left as shown comes back, a typed one stays, a changed masked line refuses', () => {
-        const current = [`todo\nopen ${HOME}/work/plan.md\n${SECRET_LINE}`]
-        const shown = phoneMemoView(current, maskLine).pages[0]
+    test('a path line left as shown comes back; an edited one keeps its ~; a literal ~ stays ~', () => {
+        const current = [`todo\nopen ${HOME}/work/plan.md`]
+        const shown = phoneMemoView(current, mask).pages[0]
+        expect(shown).toBe('todo\nopen ~/work/plan.md')
         const lines = shown.split('\n')
-        // the phone edits the first line of a page whose other lines it holds masked
-        const edited = restorePhoneMemo(current, [['todo — done', lines[1], lines[2]].join('\n')], maskLine)
-        expect(edited).toEqual({ ok: true, pages: [`todo — done\nopen ${HOME}/work/plan.md\n${SECRET_LINE}`] })
-        // a masked line changed: its secret cannot come back
-        expect(restorePhoneMemo(current, [[lines[0], lines[1], `${lines[2]} (old)`].join('\n')], maskLine)).toEqual({ ok: false })
+        // the phone edits the first line: the path line it left alone is the Mac's again
+        expect(restorePhoneMemo(current, [['todo — done', lines[1]].join('\n')], mask)).toEqual({ ok: true, pages: [`todo — done\nopen ${HOME}/work/plan.md`] })
+        // the line it edited is stored as typed, `~` and all
+        expect(restorePhoneMemo(current, [['todo', `${lines[1]} (v2)`].join('\n')], mask)).toEqual({ ok: true, pages: ['todo\nopen ~/work/plan.md (v2)'] })
         // a new `~/…` path the person typed is kept as typed
-        expect(restorePhoneMemo(['a'], ['see ~/notes.md'], maskLine)).toEqual({ ok: true, pages: ['see ~/notes.md'] })
+        expect(restorePhoneMemo(['a'], ['see ~/notes.md'], mask)).toEqual({ ok: true, pages: ['see ~/notes.md'] })
+        // the Mac wrote `~/x.md` itself on this page; another page has the full path that masks the same: not swapped
+        const both = [`see ${HOME}/x.md`, 'see ~/x.md\nmore']
+        const view = phoneMemoView(both, mask).pages
+        expect(restorePhoneMemo(both, [view[0], 'see ~/x.md\nmore, edited'], mask)).toEqual({ ok: true, pages: [`see ${HOME}/x.md`, 'see ~/x.md\nmore, edited'] })
         // «[REDACTED]» the Mac's own text holds is not taken for a mask
-        expect(restorePhoneMemo([`note ${MASK} here`, 'b'], [`note ${MASK} here`, 'b2'], maskLine)).toEqual({ ok: true, pages: [`note ${MASK} here`, 'b2'] })
+        expect(restorePhoneMemo([`note ${MASK} here`, 'b'], [`note ${MASK} here`, 'b2'], mask)).toEqual({ ok: true, pages: [`note ${MASK} here`, 'b2'] })
+    })
+
+    test('no secret comes back line by line: a changed page holding the mask is refused', () => {
+        const current = [`todo\n${SECRET_LINE}`, 'plain']
+        const shown = phoneMemoView(current, mask).pages
+        const lines = shown[0].split('\n')
+        // the hidden page edited (the panel does not allow it; the server refuses it too)
+        expect(restorePhoneMemo(current, [['todo — done', lines[1]].join('\n'), shown[1]], mask)).toEqual({ ok: false })
+        expect(restorePhoneMemo(current, [[lines[0], `${lines[1]} (old)`].join('\n'), shown[1]], mask)).toEqual({ ok: false })
+        // the masked line typed on another page is not swapped for the key from the hidden page
+        expect(restorePhoneMemo(current, [shown[0], `plain\n${lines[1]}`], mask)).toEqual({ ok: false })
+    })
+
+    test('a private key is masked whole, BEGIN to END, and its page is read-only', () => {
+        const current = ['intro', `key below\n${PEM}\nafter`]
+        const view = phoneMemoView(current, mask)
+        expect(view.pages[1]).not.toContain('T236pemBODYline2')
+        expect(view.pages[1]).not.toContain('MIIEvQIBADAN')
+        expect(view.pages[1].split('\n')).toHaveLength(current[1].split('\n').length)
+        expect(view.hidden).toEqual([false, true])
+        // left as shown, it is the Mac's page again; the other page edited around it
+        expect(restorePhoneMemo(current, [view.pages[0] + ' more', view.pages[1]], mask)).toEqual({ ok: true, pages: ['intro more', current[1]] })
     })
 
     test('a secret typed on the phone and typed on further saves both times', () => {
         // the first save stores what the phone typed; the phone holds it as typed, not masked
-        const first = restorePhoneMemo([''], ['password=hun'], maskLine)
+        const first = restorePhoneMemo([''], ['password=hun'], mask)
         expect(first).toEqual({ ok: true, pages: ['password=hun'] })
-        const second = restorePhoneMemo(['password=hun'], ['password=hunter2'], maskLine)
+        const second = restorePhoneMemo(['password=hun'], ['password=hunter2'], mask)
         expect(second).toEqual({ ok: true, pages: ['password=hunter2'] })
     })
 })
@@ -123,6 +154,7 @@ test.describe('T236 phone server: POST /api/phone/memo/<id>', () => {
             conversation: {} as never,
             saveAttachment: () => ({ status: 'attached', path: '/tmp/x' }) as never,
             maskLine,
+            maskLines,
             recordPhoneInput: (id: string, detail: string) => logged.push([id, detail]),
             terminals: {} as never,
             subscribeConversation: () => () => undefined,

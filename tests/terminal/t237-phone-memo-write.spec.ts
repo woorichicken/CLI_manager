@@ -150,7 +150,12 @@ async function macType(page: Page, text: string): Promise<void> {
 
 /** typed on the phone: the textarea's value set as a keyboard would (input events) */
 async function phoneType(phone: Page, text: string): Promise<void> {
-    await phone.getByTestId('phone-memo-input').fill(text)
+    const input = phone.getByTestId('phone-memo-input')
+    await expect(input).toBeVisible()
+    // tapping the page puts the caret at the end on the next tick; filling before it lands, the caret move
+    // falls between fill's select-all and its insert and the text is appended (seen once in five runs)
+    await phone.evaluate(() => new Promise((resolve) => setTimeout(resolve, 30)))
+    await input.fill(text)
 }
 
 test('T237 phone memo: written on the phone, the Mac follows; a Mac edit meanwhile asks first', async () => {
@@ -282,7 +287,12 @@ test('T237 phone memo: a first memo on an empty session, a secret page read-only
     await tap(cdp, phone, '[data-testid="phone-memo-delete-page"]')
     await expect(phone.getByTestId('phone-memo-page')).toHaveCount(0)
     await expect.poll(() => storedPages(userDataDir, EMPTY)).toEqual(['first memo, from the phone'])
+    // typed and closed at once, before the save's pause: the pad closes only once the Mac has the text
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await phoneType(phone, 'first memo, closed at once')
     await tap(cdp, phone, '[data-testid="phone-memo-close"]')
+    await expect(phone.getByTestId('phone-memo-panel')).toHaveCount(0, { timeout: 10_000 })
+    expect(storedPages(userDataDir, EMPTY)).toEqual(['first memo, closed at once'])
 
     // the list's ⋯ → Memo, also for a session that has none; over the drawer, named
     await phone.goto(`${base}/`)

@@ -83,7 +83,9 @@ Two differences from the Mac's own close, on purpose:
 The person, 2026-12-02: 「메모 적기 등 안되는 부분들이 있어서 불편한 부분들이 있음」 («writing a memo and the
 like don't work, and that is inconvenient»). The memo panel (📝 on the session screen, ⋯ → Memo in the list)
 writes as well as reads, on a `drive` device: tap the page to type; it saves itself after a pause, and when
-the page turns or the panel closes. New page and Delete work as on the Mac (a page with text asks twice).
+the page turns or the phone locks (sent with `keepalive`). Closing with text not yet on the Mac sends it
+first and closes once it is there; if that save fails the panel stays open with «Not saved», and × then
+closes. New page and Delete work as on the Mac (a page with text asks twice).
 📝 and ⋯ → Memo are there on every session for a `drive` device, so a first memo can start on the phone; a
 view-only device keeps the read-only panel and sees 📝 only where a memo exists.
 
@@ -104,11 +106,16 @@ view-only device keeps the read-only panel and sees 📝 only where a memo exist
 - **Masked text is never written back over the Mac's.** Lines leave the Mac through `maskSecrets`, so the
   phone holds `[REDACTED]` where a secret was and `~` where the home folder was. A write is rebuilt against
   the pad it was made on (`src/main/phone/phoneMemo.ts`): a page sent back exactly as shown is the Mac's
-  page again (by place, then by order — so deleting or adding another page does not lose it), a line sent
-  back exactly as shown is the Mac's line again, and a changed line that still carries the mask is refused
-  (409 `hidden_text`, nothing written). A page where masking hid a secret (`hidden` in the GET) is
-  read-only on the phone — «This page hides a secret — edit it on the Mac» — and cannot be deleted there.
-  A page whose only mask is the home folder stays editable: its untouched lines come back whole.
+  page again (by place, then by order — so deleting or adding another page does not lose it). A page
+  where masking hid a secret (`hidden` in the GET) is read-only on the phone — «This page hides a secret —
+  edit it on the Mac» — and cannot be deleted there; a page is masked whole, so a private key's body goes
+  with its BEGIN line. On a page the phone changed, only lines masked for the home folder or the account
+  name come back: one left as shown is the Mac's line again (`~/…` back to the full path, preferring the
+  line at the same place on that page), one the phone edited is stored as typed, `~` and all. No secret is
+  ever put back line by line, and a changed line that still carries the mask is refused (409
+  `hidden_text`, nothing written) — so `token=[REDACTED]` typed on another page is not swapped for a key.
+- **A lost answer.** A write that reached the Mac but whose answer the phone never got comes back next time
+  as 409 `memo_changed` carrying the phone's own text; the phone takes that as saved, not as a conflict.
 
 ## Consequences
 

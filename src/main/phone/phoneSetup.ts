@@ -271,6 +271,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
         maskLine,
+        // a memo page is masked whole, as a file is (0010): a private key's body goes with its BEGIN line
+        maskLines: (lines: string[]) => maskSecretLines(lines, { ...deps.mask, joinLines: false }).lines,
         recordPhoneInput: (sessionId, detail) => deps.eventLog.record(sessionId, 'phone-input', detail),
         terminals: deps.terminals,
         files: {
