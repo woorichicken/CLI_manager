@@ -122,7 +122,7 @@ async function worstCaseFit(page: Page): Promise<{ sidebar: number; scroll: numb
         const style = getComputedStyle(line)
         const sidebar = (line.closest('.glass-panel') as HTMLElement | null)?.getBoundingClientRect().width ?? 0
         // each number whole and inside its own pill (the words may give way, the numbers may not)
-        const numbersWhole = [...line.querySelectorAll('[data-status-pill]')].every((pill) => {
+        const numbersWhole = Array.from(line.querySelectorAll('[data-status-pill]')).every((pill) => {
             const b = pill.querySelector('b') as HTMLElement
             return b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= pill.getBoundingClientRect().right + 0.5
         })
