@@ -69,7 +69,7 @@ test.describe('T59 drag to relate', () => {
         // The dropped-on session's Related dialog lists the dragged one below it, marked "by hand".
         await activateSession(page, 'T59A1')
         await page.locator('[data-related-button="s-a1"]').click()
-        const dialog = page.locator('[data-related-modal]')
+        const dialog = page.locator('[data-related-list]')
         const manualRow = dialog.locator('[data-related-tree="down"] [data-related-row="s-b1"]')
         await expect(manualRow.locator('[data-related-by-hand]')).toBeVisible()
         await expect(manualRow).toBeVisible()
@@ -77,7 +77,7 @@ test.describe('T59 drag to relate', () => {
         await expect(manualRow).toHaveCount(0)
         await expect.poll(() => pairOf(userDataDir, 's-a1', 's-b1')?.dismissed).toBe(true)
         await page.keyboard.press('Escape')
-        await expect(dialog).toHaveCount(0)
+        await expect(dialog).toBeHidden()
 
         // The user dragging it in again is a choice the user made: the removed pair is restored.
         // (Wait out the first notice, so the next one is the second drop's.)

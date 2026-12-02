@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
-import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL } from '../shared/types'
+import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneState } from '../shared/types'
@@ -18,7 +18,7 @@ const api = {
         ipcRenderer.invoke('sync-worktree-workspaces'),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
     addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
-    // Remote sessions (decision 0017): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
+    // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
     getRemoteLaunchCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-remote-launch-command', sessionId),
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
     addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => ipcRenderer.invoke('add-worktree-workspace', parentWorkspaceId, branchName),
@@ -349,6 +349,10 @@ const api = {
 
     // Sidebar status dots, judged in main from the screen mirrors (Settings > Sidebar)
     getSessionScreenStatuses: (): Promise<SessionScreenStatusMessage> => ipcRenderer.invoke('get-session-screen-statuses'),
+    /** The sessions on the main window's screen, for "Finished — not viewed yet" (main ignores other windows). */
+    setOnScreenSessions: (sessionIds: string[]): void => ipcRenderer.send('on-screen-sessions', sessionIds),
+    /** A status-drawing page tab (Board, Map) opened or closed in the main window — main runs the status poller for it. */
+    setAppPageTabOpen: (tab: AppPageTabWithStatus, open: boolean): void => ipcRenderer.send(APP_PAGE_TAB_OPEN_CHANNEL, tab, open),
     onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => {
         const listener = (_e: unknown, message: SessionScreenStatusMessage) => callback(message)
         ipcRenderer.on(SESSION_SCREEN_STATUS_CHANNEL, listener)

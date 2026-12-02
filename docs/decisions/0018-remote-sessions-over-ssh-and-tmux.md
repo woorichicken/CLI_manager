@@ -6,7 +6,7 @@ owner: maintainer
 last-reviewed: 2026-12-02
 ---
 
-# 0017. Remote sessions are an ordinary terminal running ssh + tmux, marked with the host
+# 0018. Remote sessions are an ordinary terminal running ssh + tmux, marked with the host
 
 ## Context
 
@@ -50,7 +50,7 @@ needs ssh access and, to survive a dropped connection, tmux.
   the background. A dropped connection or the app quitting stops nothing on the host — that is what tmux is for.
 - **First prompt:** the Control API's `prompt` on a remote open waits for the agent's input box (or a question) on the
   screen, not for the local «child running, 2 s quiet» rule: the child is ssh from the first moment and the host can be
-  silent for seconds, and an early Enter answers whatever the agent shows first (T226: `sleep 4; agent --claude-trust`).
+  silent for seconds, and an early Enter answers whatever the agent shows first (T236: `sleep 4; agent --claude-trust`).
 - **Host names:** an ssh destination from the person's config — letters, digits, `. _ - @`, not starting with `-` (a leading
   `-` would be an ssh option such as `-oProxyCommand`). Ports, users and keys belong in `~/.ssh/config`.
 - **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`). The Control API takes `host` /
@@ -61,7 +61,7 @@ needs ssh access and, to survive a dropped connection, tmux.
 - Works today against any machine the person can ssh to, Mac or Linux, with no install of ours. The Mac mini needed only
   `brew install tmux`.
 - Everything that reads the screen works unchanged — the host's screen passes through this Mac: the mirror, status dots,
-  Control API read/wait/input (T226 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
+  Control API read/wait/input (T236 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
 - What reads files or processes on this Mac does not reach the host yet: Chat (the transcript is on the host), the agent's
   conversation id and resume, hooks, file links and Finder/editor opening (paths are the host's). Each is a backlog item;
   Chat over ssh (reading the host's transcript file) is the next step.
@@ -72,10 +72,10 @@ needs ssh access and, to survive a dropped connection, tmux.
 
 ## Verification
 
-- `tests/terminal/t225-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
+- `tests/terminal/t235-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
   `$( )`, spaces and Korean reach the host unchanged; tmux gets our socket and options; no tmux → direct; exit 255
   reconnects; a missing folder ends it; the kill; host and target validation; ssh config parsing; the launcher file's mode.
-- `tests/terminal/t226-remote-session.spec.ts` — the app with a fake host: the dialog's Where, the stored target, the marks,
+- `tests/terminal/t236-remote-session.spec.ts` — the app with a fake host: the dialog's Where, the stored target, the marks,
   input and output on the host, the API's `host` / `bad_remote` / `remote`, status dots, and the kill on the API's close and
   the sidebar's Delete. `REAL_REMOTE_HOST=<alias>` runs it against a real machine, including a reattach after the app is
   killed (passed against the Mac mini, 2026-12-02).

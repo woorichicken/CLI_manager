@@ -38,7 +38,7 @@ interface TerminalViewProps {
     fontFamily?: string  // User's preferred terminal font from settings
     initialCommand?: string
     resumeCommand?: string  // CLI tool resume command (takes priority over initialCommand)
-    /** Runs on another machine (decision 0017): main writes its ssh launcher, which takes priority over both. */
+    /** Runs on another machine (decision 0018): main writes its ssh launcher, which takes priority over both. */
     remote?: boolean
     workspaceId?: string    // Workspace ID for CLI session tracking
     shell?: string  // User's preferred shell from settings

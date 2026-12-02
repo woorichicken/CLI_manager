@@ -8,7 +8,7 @@ interface RemoteHostMarkProps {
 }
 
 /**
- * The host a remote session runs on (decision 0017): the only thing that sets it apart in the
+ * The host a remote session runs on (decision 0018): the only thing that sets it apart in the
  * lists. Kept short — the alias without `user@` — and never truncated before the session name.
  */
 export function RemoteHostMark({ host, cwd, compact = false }: RemoteHostMarkProps) {

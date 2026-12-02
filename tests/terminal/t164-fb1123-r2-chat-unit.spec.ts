@@ -391,7 +391,7 @@ test.describe('T164 3239a243 the last turn’s API error, from the transcript', 
         error = null
         expect(poller.tick()).toEqual([{ sessionId: 's1', state: 'idle' }])
         // what the renderer is told: the first change carries the error's words for the tooltip
-        expect(published[0]).toEqual({ enabled: true, reset: false, changes: [{ sessionId: 's1', state: 'error', error: DROPPED }] })
+        expect(published[0]).toEqual({ enabled: true, running: true, reset: false, changes: [{ sessionId: 's1', state: 'error', error: DROPPED }] })
     })
 })
 

@@ -20,7 +20,7 @@ import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
 /**
- * T225 — remote sessions (decision 0017), Electron-free. The launcher goes through four shells
+ * T235 — remote sessions (decision 0018), Electron-free. The launcher goes through four shells
  * (sh → ssh → the host's login shell → tmux), so the quoting is checked by running it, not by
  * reading it: a fake `ssh` runs the remote command here the way sshd would (`$SHELL -c "<args>"`),
  * and a fake `tmux` records its arguments and runs the session's command.
@@ -40,7 +40,7 @@ function runLauncher(box: Sandbox, target: RemoteTarget, sessionId = SESSION_ID)
     return { status: result.status, stdout: result.stdout }
 }
 
-test.describe('T225 remote sessions — launcher', () => {
+test.describe('T235 remote sessions — launcher', () => {
     test('a command full of quotes, $( ), spaces and Korean reaches the host unchanged, in a ~ folder with spaces', () => {
         const box = sandbox()
         try {
@@ -134,7 +134,7 @@ test.describe('T225 remote sessions — launcher', () => {
     })
 })
 
-test.describe('T225 remote sessions — rules', () => {
+test.describe('T235 remote sessions — rules', () => {
     test('hosts: aliases and user@host pass; options, spaces and shell characters do not', () => {
         for (const ok of ['macmini', 'macmini-personal', 'spark-ts', 'user@host.local', 'a_b', '100.67.134.61']) expect(isValidRemoteHost(ok), ok).toBe(true)
         for (const bad of ['', '-oProxyCommand=touch x', '-t', 'a b', 'a;b', 'a$(x)', 'a`x`', 'a|b', "a'b", 'a\nb', 'x'.repeat(256), 42, null]) {
@@ -183,7 +183,7 @@ test.describe('T225 remote sessions — rules', () => {
     })
 })
 
-test.describe('T225 remote sessions — main side', () => {
+test.describe('T235 remote sessions — main side', () => {
     test('the launcher file is private, typed with exec, and ending the session kills tmux in the background and removes it', async () => {
         const box = sandbox()
         try {

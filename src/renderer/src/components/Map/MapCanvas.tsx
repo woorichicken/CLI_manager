@@ -1,0 +1,213 @@
+import React, { useEffect, useRef } from 'react'
+import type { SessionScreenState } from '../../../../shared/types'
+import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
+import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
+
+/** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
+const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
+    opened: { stroke: '#3a3a46' },
+    hand: { stroke: '#a78bfa', dash: '4 4', opacity: 0.85 },
+    beside: { stroke: '#34343e', dash: '3 4' },
+    aside: { stroke: '#5a5a66', dash: '2 4' }
+}
+const HOT_EDGE = '#93c5fd'
+/** How far a curve leans out of a pill before it bends. */
+const BEND = 44
+/** A line drawn across the layers (a pair set aside) bulges out to the right of both pills. */
+const BULGE = 110
+
+export interface MapCanvasNotes {
+    /** «+N below» under a lower node (Around). */
+    below?: Array<{ id: string; count: number; x: number; y: number }>
+    /** «+N above» over the upper row (Around). */
+    above?: { count: number; x: number; y: number } | null
+    /** Top of the «Not in a tree» group (whole forest). */
+    looseTop?: number | null
+}
+
+interface MapCanvasProps {
+    /** The tab is in front. A click still waiting for its second half is dropped when the tab goes behind. */
+    active: boolean
+    layout: MapLayout
+    nodeHeight: number
+    /** The session in the middle (Around): drawn bold. */
+    centerId?: string
+    names: ReadonlyMap<string, string>
+    stateOf: (id: string) => SessionScreenState
+    notes?: MapCanvasNotes
+    hoverId: string | null
+    onHover: (id: string | null) => void
+    /** Click: go to the session (the tab goes to the back). */
+    onGo: (id: string) => void
+    /** ⌥ Click: beside the one on screen. */
+    onBeside: (id: string) => void
+    /** Double-click: the map around this session. */
+    onCenter: (id: string) => void
+    /** The hovered node's card, placed by the canvas. */
+    card?: React.ReactNode
+}
+
+function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string): string {
+    // Around: a pill left or right of the middle is joined straight across
+    if (centerId) {
+        const center = a.id === centerId ? a : b.id === centerId ? b : null
+        const other = center === a ? b : a
+        if (center && (other.x + other.width < center.x || other.x > center.x + center.width)) {
+            const fromLeft = other.x < center.x
+            const ox = fromLeft ? other.x + other.width : other.x
+            const cx = fromLeft ? center.x : center.x + center.width
+            return `M${ox},${other.y} L${cx},${center.y}`
+        }
+        const [upper, lower] = a.y <= b.y ? [a, b] : [b, a]
+        const ux = upper.x + upper.width / 2
+        const lx = lower.x + lower.width / 2
+        const uy = upper.y + nodeHeight / 2
+        const ly = lower.y - nodeHeight / 2
+        const mid = (uy + ly) / 2
+        return `M${ux},${uy} C${ux},${mid} ${lx},${mid} ${lx},${ly}`
+    }
+    // Whole forest: parent's right edge to child's left edge; anything else bulges out to the right
+    if (b.x > a.x + a.width) {
+        return `M${a.x + a.width},${a.y} C${a.x + a.width + BEND},${a.y} ${b.x - BEND},${b.y} ${b.x},${b.y}`
+    }
+    if (a.x > b.x + b.width) return edgePath(b, a, nodeHeight)
+    return `M${a.x + a.width},${a.y} C${a.x + a.width + BULGE},${a.y} ${b.x + b.width + BULGE},${b.y} ${b.x + b.width},${b.y}`
+}
+
+/**
+ * The Map's drawing: lines in one SVG under the pills, pills as buttons (so a long name truncates in CSS and the
+ * keyboard reaches them). A pill's border and dot are the session's state colour — the status poller's, never a peek.
+ *
+ * Click and double-click share the pill: a click waits MAP_CLICK_DELAY_MS to see whether a second press follows, so the
+ * first half of a double-click does not leave for the session. ⌥ Click and Enter act at once. A waiting click is
+ * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
+ */
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onBeside, onCenter, card }: MapCanvasProps): React.ReactElement {
+    const byId = new Map(layout.nodes.map(node => [node.id, node]))
+    const pendingClick = useRef<{ timer: number; id: string } | null>(null)
+    const cancelPending = (): void => {
+        if (pendingClick.current !== null) window.clearTimeout(pendingClick.current.timer)
+        pendingClick.current = null
+    }
+    useEffect(() => cancelPending, [])
+    useEffect(() => {
+        if (!active) cancelPending()
+    }, [active])
+    useEffect(() => {
+        if (pendingClick.current && !byId.has(pendingClick.current.id)) cancelPending()
+    })
+
+    const press = (event: React.MouseEvent, id: string): void => {
+        if (event.altKey) {
+            cancelPending()
+            onBeside(id)
+            return
+        }
+        // a keyboard press (detail 0) has no second half to wait for
+        if (event.detail === 0) {
+            onGo(id)
+            return
+        }
+        cancelPending()
+        if (event.detail >= 2) return
+        const timer = window.setTimeout(() => {
+            pendingClick.current = null
+            onGo(id)
+        }, MAP_CLICK_DELAY_MS)
+        pendingClick.current = { timer, id }
+    }
+    const doublePress = (id: string): void => {
+        cancelPending()
+        onCenter(id)
+    }
+
+    const hovered = hoverId ? byId.get(hoverId) : undefined
+    const drawEdge = (edge: MapEdge, index: number): React.ReactNode => {
+        const a = byId.get(edge.from)
+        const b = byId.get(edge.to)
+        if (!a || !b) return null
+        const style = EDGE_STYLE[edge.kind]
+        const hot = hoverId !== null && (edge.from === hoverId || edge.to === hoverId)
+        return (
+            <path
+                key={`${edge.from}>${edge.to}:${index}`}
+                d={edgePath(a, b, nodeHeight, centerId)}
+                fill="none"
+                stroke={hot && edge.kind === 'opened' ? HOT_EDGE : style.stroke}
+                strokeWidth={hot ? 2 : 1.2}
+                strokeDasharray={style.dash}
+                opacity={style.opacity}
+                data-map-edge={`${edge.from}>${edge.to}`}
+                data-map-edge-kind={edge.kind}
+            />
+        )
+    }
+
+    return (
+        <div className="relative shrink-0" style={{ width: layout.width, height: layout.height }} data-map-canvas>
+            <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
+                {layout.edges.map(drawEdge)}
+            </svg>
+            {notes?.looseTop != null && (
+                <div className="absolute text-[10px] uppercase tracking-wider text-gray-500" style={{ left: layout.nodes[0] ? 20 : 0, top: notes.looseTop - 18 }} data-map-loose-label>
+                    Not in a tree
+                </div>
+            )}
+            {notes?.above && (
+                <div className="absolute -translate-x-1/2 text-[11px] text-gray-500" style={{ left: notes.above.x, top: notes.above.y - 8 }} data-map-above-more>
+                    +{notes.above.count} above
+                </div>
+            )}
+            {notes?.below?.map(note => (
+                <div key={note.id} className="absolute text-[11px] text-gray-500" style={{ left: note.x, top: note.y - 7 }} data-map-below-more={note.id}>
+                    +{note.count} below
+                </div>
+            ))}
+            {layout.nodes.map(node => {
+                const state = stateOf(node.id)
+                const colour = BOARD_STATE_COLOURS[state]
+                const center = node.id === centerId
+                const name = names.get(node.id) ?? node.id
+                return (
+                    <button
+                        key={node.id}
+                        type="button"
+                        data-map-node={node.id}
+                        data-map-state={state}
+                        data-map-center={center ? 'true' : undefined}
+                        aria-label={`${name} — ${BOARD_STATE_LABELS[state]}`}
+                        onClick={event => press(event, node.id)}
+                        onDoubleClick={() => doublePress(node.id)}
+                        onMouseEnter={() => onHover(node.id)}
+                        onMouseLeave={() => onHover(null)}
+                        onFocus={() => onHover(node.id)}
+                        onBlur={() => onHover(null)}
+                        className={`absolute flex items-center gap-1.5 rounded-full px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 ${
+                            center ? 'bg-[#1d2433] font-semibold text-[12.5px]' : 'bg-[#17171d] hover:bg-[#1f1f27] text-[12px]'
+                        } text-gray-200`}
+                        style={{
+                            left: node.x,
+                            top: node.y - nodeHeight / 2,
+                            width: node.width,
+                            height: nodeHeight,
+                            border: `${center ? 2 : state === 'waiting' || state === 'error' || node.id === hoverId ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`
+                        }}
+                    >
+                        <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
+                        <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
+                    </button>
+                )
+            })}
+            {hovered && card && (
+                <div
+                    className="absolute z-10 pointer-events-none"
+                    style={hovered.x + hovered.width + 280 > layout.width
+                        ? { right: layout.width - hovered.x + 10, top: hovered.y + 4 }
+                        : { left: hovered.x + hovered.width + 10, top: hovered.y + 4 }}
+                >
+                    {card}
+                </div>
+            )}
+        </div>
+    )
+}

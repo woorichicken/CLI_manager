@@ -9,7 +9,7 @@ export const DOC_PANE_PREFIX = 'doc:'
 
 export const isDocPaneId = (id: string): boolean => id.startsWith(DOC_PANE_PREFIX)
 
-/** The panes that are sessions: what the grid window, the recent list and the Related dialog may see. */
+/** The panes that are sessions: what the grid window, the recent list and the Related list (Map tab) may see. */
 export const sessionPaneIds = (ids: readonly string[]): string[] => ids.filter((id) => !isDocPaneId(id))
 
 export interface DocPane {

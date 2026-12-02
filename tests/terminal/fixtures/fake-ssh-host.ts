@@ -4,7 +4,7 @@ import { join } from 'path'
 import { shQuote } from '../../../src/shared/remoteSession'
 
 /**
- * A fake ssh host for remote-session tests (decision 0017): HOME, a bin folder with a fake `ssh` that
+ * A fake ssh host for remote-session tests (decision 0018): HOME, a bin folder with a fake `ssh` that
  * runs the remote command here the way sshd would (`$SHELL -c "<args joined>"`), a fake login shell,
  * and a fake `tmux` (unless left out) that records its arguments and runs the session's command.
  * Everything both fakes do is appended to `log`.
@@ -18,7 +18,7 @@ export interface Sandbox {
 
 /** A fake host: HOME, a bin folder with a fake ssh (and tmux unless left out), and a log both write to. */
 export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}): Sandbox {
-    const root = mkdtempSync(join(tmpdir(), 't225-'))
+    const root = mkdtempSync(join(tmpdir(), 't235-'))
     const home = join(root, 'home')
     const bin = join(root, 'bin')
     const log = join(root, 'log.txt')

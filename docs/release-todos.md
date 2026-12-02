@@ -29,7 +29,7 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **`clim open --host` for remote sessions** (decision 0017, branch `feat/remote-sessions-1202`)
+- **`clim open --host` for remote sessions** (decision 0018, branch `feat/remote-sessions-1202`)
   - **Waits for**: the release with `host` / `remoteCwd` on `POST /v1/sessions` — check: a session in `GET /v1/sessions`
     has a `remote` field (null for local ones).
   - **Do**: `climanager-session` — `scripts/clim.mjs` `open` passes `--host <ssh alias>` and `--remote-cwd <folder>` as

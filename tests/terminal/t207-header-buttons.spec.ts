@@ -133,9 +133,9 @@ test('T207 app: icon-only toggle; Related and Checklists turned off leave the he
 
     // their shortcuts still work
     await page.keyboard.press('Meta+Shift+L')
-    await expect(page.locator('[data-related-modal]')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('[data-related-list]')).toBeVisible({ timeout: 10_000 })
     await page.keyboard.press('Meta+Shift+L')
-    await expect(page.locator('[data-related-modal]')).toBeHidden()
+    await expect(page.locator('[data-related-list]')).toBeHidden()
     await page.keyboard.press('Meta+Shift+J')
     await expect(page.getByTestId('checklist-panel')).toBeVisible({ timeout: 10_000 })
     const panel = (await page.getByTestId('checklist-panel').boundingBox())!

@@ -18,7 +18,7 @@ export interface RemoteSessionsOptions {
 }
 
 /**
- * Remote sessions on the main side (decision 0017): the launcher script each terminal runs, the
+ * Remote sessions on the main side (decision 0018): the launcher script each terminal runs, the
  * remote tmux session stopped when a session is ended on purpose, and the host list for the picker.
  * A dropped connection or the app quitting stops nothing on the host — that is the point of tmux.
  */

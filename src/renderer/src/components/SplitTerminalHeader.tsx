@@ -26,7 +26,7 @@ interface SplitTerminalHeaderProps {
     onDragStart?: (sessionId: string) => void
     onDragEnd?: () => void
     onReorder?: (fromSessionId: string, toSessionId: string) => void
-    // Related sessions dialog
+    // Related list (Map tab)
     relatedCount?: number
     onOpenRelated?: (sessionId: string) => void
     /**

@@ -6,7 +6,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
@@ -55,6 +55,8 @@ import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
+import { StatusPollerReasons } from './statusPollerReasons'
+import { UnseenDone } from './UnseenDone'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -503,7 +505,7 @@ const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
-// Remote sessions (decision 0017): ssh + tmux launchers, and the remote tmux session stopped when a
+// Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
 // session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
 const remoteSessions = new RemoteSessions(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH
     ? { sshBinary: process.env.CLIMANAGER_TEST_SSH }
@@ -901,10 +903,28 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
+/**
+ * Away from the Mac after this long without input: the screen may be locked or the person gone, so a turn that
+ * ends then was not seen even if the window is in front. The same rule as the phone's `macInUse`
+ * (src/main/phone/phoneSetup.ts:105, AT_MAC_IDLE_SECONDS) — kept apart on purpose so this change stays out of the
+ * phone path; joining the two is in docs/backlog.md.
+ */
+const AT_DESK_IDLE_SECONDS = 120
+// "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac, and the session is on
+// its screen. Test windows are never shown, so they can never be focused: tests set both by hand (main only, test
+// builds) — `__mainWindowFocused`, and `__atDesk` (default true) for the idle clock.
+const unseenDone = new UnseenDone(() => {
+    const test = process.env.CLIMANGER_TEST_USERDATA ? globalThis as { __mainWindowFocused?: boolean; __atDesk?: boolean } : null
+    const focused = test?.__mainWindowFocused ?? (mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isFocused())
+    if (!focused) return false
+    // tests do not follow the real idle clock of the machine running them: at the desk unless a test says not
+    return test ? (test.__atDesk ?? true) : powerMonitor.getSystemIdleTime() < AT_DESK_IDLE_SECONDS
+})
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
     lastTurnError: lastTurnApiError,
+    unseenDone,
     publish: (message) => broadcast(SESSION_SCREEN_STATUS_CHANNEL, message),
     // Tests read tick timings from main (window.__termDebug has no view of main).
     onTick: process.env.CLIMANGER_TERM_DEBUG === '1'
@@ -915,9 +935,17 @@ const sessionScreenStatus = new SessionScreenStatusPoller({
         : undefined
 })
 
-function applySessionStatusSetting(settings: UserSettings | undefined): void {
-    if (settings?.showSessionStatus === true) sessionScreenStatus.start()
+// The poller runs for any of its reasons: the sidebar's dots or a Board / Map tab open in the main window
+// (agent visualisation ③ ④ — main/statusPollerReasons.ts).
+const statusPollerReasons = new StatusPollerReasons()
+function applySessionStatusReasons(): void {
+    sessionScreenStatus.setSidebarShown(statusPollerReasons.sidebarShown)
+    if (statusPollerReasons.running) sessionScreenStatus.start()
     else sessionScreenStatus.stop()
+}
+function applySessionStatusSetting(settings: UserSettings | undefined): void {
+    statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
+    applySessionStatusReasons()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -1311,7 +1339,13 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     // terminal history comes back from the main-process mirror.
     const window = mainWindow
     const reloads: number[] = []
+    // Its page tabs die with it (a closed window, a dead renderer): they no longer keep the status poller running.
+    const clearPageTabReasons = (): void => {
+        if (window === mainWindow && statusPollerReasons.clearTabs()) applySessionStatusReasons()
+    }
+    window.on('closed', clearPageTabReasons)
     window.webContents.on('render-process-gone', (_event, details) => {
+        clearPageTabReasons()
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
         if (details.reason === 'clean-exit' || window.isDestroyed()) return
         terminalEventLog.recordApp('renderer-gone', `${details.reason} (exit code ${details.exitCode})`)
@@ -1920,7 +1954,7 @@ app.whenReady().then(async () => {
             .finally(() => { if (resumeChecks.get(terminalId) === token) resumeChecks.delete(terminalId) })
     }
 
-    // A remote session's launcher, rewritten from the stored target each time its terminal starts (0017).
+    // A remote session's launcher, rewritten from the stored target each time its terminal starts (0018).
     ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
         const remote = sessionById(sessionId)?.remote
         if (!remote) return undefined
@@ -2132,7 +2166,7 @@ app.whenReady().then(async () => {
 
         if (!workspace) return null
 
-        // A remote session (decision 0017): the template's command runs on the host, so it moves into the
+        // A remote session (decision 0018): the template's command runs on the host, so it moves into the
         // target and nothing is typed locally but the launcher.
         let remote: TerminalSession['remote']
         if (remoteRequest !== undefined && remoteRequest !== null) {
@@ -2317,7 +2351,7 @@ app.whenReady().then(async () => {
             }
         }
 
-        // Forget the sessions while they are still stored: a remote session's end (decision 0017) reads its
+        // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
         // target from the store, and after the filter below it is gone — its tmux session would keep running.
         for (const session of workspace.sessions ?? []) controlApiService.forgetSession(session.id)
         store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
@@ -2609,6 +2643,18 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('get-session-screen-statuses', () => sessionScreenStatus.snapshot())
+    // the sessions on the main window's screen, sent when they change — the poller reads it each tick to clear
+    // and to skip "Finished — not viewed yet" marks. Other windows (Grid, Loop) do not count as seeing.
+    ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+        unseenDone.setOnScreen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+    })
+    // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
+    // with no tab turns it off. Other windows render the App as well and never count.
+    ipcMain.on(APP_PAGE_TAB_OPEN_CHANNEL, (event, tab: unknown, open: unknown) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+        if (statusPollerReasons.setTab(tab, open)) applySessionStatusReasons()
+    })
 
     // Shell Path Validation
     ipcMain.handle('validate-shell-path', async (_, shellPath: string) => {

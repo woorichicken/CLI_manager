@@ -8,7 +8,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { remoteTmuxSessionName, shQuote as shQuoteArg } from '../../src/shared/remoteSession'
 
 /**
- * T226 — remote sessions in the app (decision 0017).
+ * T236 — remote sessions in the app (decision 0018).
  *
  * Fake host (always): `CLIMANAGER_TEST_SSH` points the app at a fake ssh that runs the remote side
  * here (fixtures/fake-ssh-host.ts). The New session dialog's «Where» lists the ssh config's hosts;
@@ -19,12 +19,12 @@ import { remoteTmuxSessionName, shQuote as shQuoteArg } from '../../src/shared/r
  * Real host (opt-in): `REAL_REMOTE_HOST=<ssh alias>` opens a plain shell on that machine through the
  * real ssh, checks the hostname it prints, that its tmux session exists on our socket, that it
  * survives the app quitting, reattaches on the next start, and is gone after the session is ended.
- * `T226_SHOTS=<dir>` keeps captures.
+ * `T236_SHOTS=<dir>` keeps captures.
  */
 
 interface Discovery { url: string; token: string }
 
-const SHOTS = process.env.T226_SHOTS
+const SHOTS = process.env.T236_SHOTS
 const REAL_HOST = process.env.REAL_REMOTE_HOST
 
 async function shot(page: Page, name: string): Promise<void> {
@@ -44,7 +44,7 @@ async function controlApi(home: string): Promise<<T = any>(method: string, route
     return async (method, route, body) => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't226' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't236' },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -52,7 +52,7 @@ async function controlApi(home: string): Promise<<T = any>(method: string, route
     }
 }
 
-test.describe('T226 remote sessions', () => {
+test.describe('T236 remote sessions', () => {
     let ctx: LaunchResult | undefined
     let relaunched: ElectronApplication | null = null
     const temps: string[] = []
@@ -77,14 +77,14 @@ test.describe('T226 remote sessions', () => {
         temps.push(box.root)
         fs.mkdirSync(path.join(box.home, 'proj'))
         // The person's home on this Mac: an ssh config with a pattern and two hosts.
-        const macHome = temp('climanager-t226-home-')
+        const macHome = temp('climanager-t236-home-')
         fs.mkdirSync(path.join(macHome, '.ssh'))
         fs.writeFileSync(path.join(macHome, '.ssh', 'config'), 'Host *\n  ServerAliveInterval 30\nHost fakehost other-host\n  HostName 127.0.0.1\n')
-        const apiHome = temp('climanager-t226-api-')
-        const folder = temp('climanager-t226-ws-')
+        const apiHome = temp('climanager-t236-api-')
+        const folder = temp('climanager-t236-ws-')
 
         ctx = await launchAppWithWorkspaces(
-            [{ id: 'ws-t226', name: 'T226 project', path: folder, sessions: [{ id: 's-local', name: 'T226 local' }] }],
+            [{ id: 'ws-t236', name: 'T236 project', path: folder, sessions: [{ id: 's-local', name: 'T236 local' }] }],
             {
                 settings: { showHomeWorkspace: false, showSessionStatus: true, controlApi: { enabled: true, port: 0 } },
                 env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') }
@@ -101,12 +101,12 @@ test.describe('T226 remote sessions', () => {
         await expect(page.locator('[data-new-session-remote-cwd]')).toHaveCount(0)
         await host.selectOption('fakehost')
         await page.locator('[data-new-session-remote-cwd]').fill('~/proj')
-        await page.locator('[data-related-new-name]').fill('T226 remote')
+        await page.locator('[data-related-new-name]').fill('T236 remote')
         await shot(page, 'dialog')
         await page.locator('[data-related-new-create]').click()
         await expect(page.locator('[data-new-session-dialog]')).toHaveCount(0)
 
-        const remoteId = await page.locator('[data-session-item]', { hasText: 'T226 remote' }).first().getAttribute('data-session-item')
+        const remoteId = await page.locator('[data-session-item]', { hasText: 'T236 remote' }).first().getAttribute('data-session-item')
         expect(remoteId).toBeTruthy()
         expect(storedSession(userDataDir, remoteId!)).toMatchObject({ remote: { host: 'fakehost', cwd: '~/proj' } })
         expect(storedSession(userDataDir, remoteId!).initialCommand).toBeUndefined()
@@ -136,7 +136,7 @@ test.describe('T226 remote sessions', () => {
         expect(JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).workspaces[0].sessions.length).toBe(before)
 
         // Opened by the API with a command: it runs on the host, the response says where.
-        const opened = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: 'echo "ANSWER-$((6*7))"', name: 'T226 api remote' })
+        const opened = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: 'echo "ANSWER-$((6*7))"', name: 'T236 api remote' })
         expect(opened.status, 'opened (200: into a registered workspace)').toBe(200)
         expect(opened.json.session).toMatchObject({ remote: { host: 'fakehost', cwd: null }, command: 'echo "ANSWER-$((6*7))"' })
         const apiId = opened.json.session.id as string
@@ -146,8 +146,8 @@ test.describe('T226 remote sessions', () => {
         // Status dots read the screen, and the host's screen passes through this Mac: an agent working
         // and one asking a question on the "host" light the same dots a local one would.
         const agent = `${shQuoteArg(process.execPath)} ${shQuoteArg(path.join(REPO_ROOT, 'scripts/mock-cli/agent-mock.cjs'))} --box`
-        const working = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `${agent} --work-ms 600000`, name: 'T226 remote working' })).json.session.id as string
-        const asking = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: agent, name: 'T226 remote asking' })).json.session.id as string
+        const working = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `${agent} --work-ms 600000`, name: 'T236 remote working' })).json.session.id as string
+        const asking = (await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: agent, name: 'T236 remote asking' })).json.session.id as string
         for (const id of [working, asking]) {
             await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=screen`)).json?.lines?.join('\n') ?? '', { timeout: 20_000 }).toContain('❯')
         }
@@ -174,11 +174,11 @@ test.describe('T226 remote sessions', () => {
         // A first prompt waits for the agent on the host, even when the host is slow to start it
         // (ssh, the login profile, tmux, the agent: silence the local "2 s quiet" rule would take
         // for ready). Typed early, the Enter would answer the trust question — "No, exit".
-        const slow = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `sleep 4; ${agent}`, prompt: 'remote hello', name: 'T226 slow agent' })
+        const slow = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `sleep 4; ${agent}`, prompt: 'remote hello', name: 'T236 slow agent' })
         expect(slow.json.promptSent, JSON.stringify(slow.json)).toBe(true)
         await expect.poll(async () => (await api('GET', `/v1/sessions/${slow.json.session.id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 10_000 })
             .toContain('ANSWER[1]: remote hello')
-        const trusting = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `sleep 4; ${agent} --claude-trust`, prompt: 'never typed', name: 'T226 slow trust' })
+        const trusting = await api('POST', '/v1/sessions', { path: folder, host: 'fakehost', command: `sleep 4; ${agent} --claude-trust`, prompt: 'never typed', name: 'T236 slow trust' })
         expect(trusting.json.promptSent, JSON.stringify(trusting.json)).toBe(false)
         expect(trusting.json.note).toContain('asking a question')
         const trustScreen = (await api('GET', `/v1/sessions/${trusting.json.session.id}/output?mode=tail`)).json?.lines?.join('\n') ?? ''
@@ -188,7 +188,7 @@ test.describe('T226 remote sessions', () => {
 
         // Removing the workspace ends its sessions too: their tmux sessions on the host go with them.
         const inWorkspace = [slow.json.session.id as string, trusting.json.session.id as string, working, asking]
-        const removed = await page.evaluate((id) => (window as unknown as { api: { removeWorkspace: (id: string) => Promise<boolean> } }).api.removeWorkspace(id), 'ws-t226')
+        const removed = await page.evaluate((id) => (window as unknown as { api: { removeWorkspace: (id: string) => Promise<boolean> } }).api.removeWorkspace(id), 'ws-t236')
         expect(removed).toBe(true)
         for (const id of inWorkspace) {
             await expect.poll(() => fs.readFileSync(box.log, 'utf8'), { timeout: 10_000 }).toContain(`killed ${remoteTmuxSessionName(id)}`)
@@ -210,14 +210,14 @@ test.describe('T226 remote sessions', () => {
         expect(remoteHostname, 'ssh to the host works without a password').not.toBe('')
         expect(remoteHostname).not.toBe(os.hostname())
 
-        const apiHome = temp('climanager-t226-real-api-')
-        const folder = temp('climanager-t226-real-ws-')
+        const apiHome = temp('climanager-t236-real-api-')
+        const folder = temp('climanager-t236-real-ws-')
         ctx = await launchAppWithWorkspaces(
-            [{ id: 'ws-t226r', name: 'T226 real', path: folder, sessions: [] }],
+            [{ id: 'ws-t236r', name: 'T236 real', path: folder, sessions: [] }],
             { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_HOME: apiHome }, noTerminals: true }
         )
         let api = await controlApi(apiHome)
-        const opened = await api('POST', '/v1/sessions', { path: folder, host, name: 'T226 real host', focus: true })
+        const opened = await api('POST', '/v1/sessions', { path: folder, host, name: 'T236 real host', focus: true })
         expect(opened.status, 'opened (200: into a registered workspace)').toBe(200)
         const id = opened.json.session.id as string
         const tmuxName = remoteTmuxSessionName(id)

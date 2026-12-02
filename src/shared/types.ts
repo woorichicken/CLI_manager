@@ -84,7 +84,7 @@ export interface TerminalSession {
     /** Free words beside the name (a batch, a project). Normalized by `normalizeTags`; unset when empty. */
     tags?: string[]
     /**
-     * Set when the terminal runs on another machine over ssh, kept alive there by tmux (decision 0017).
+     * Set when the terminal runs on another machine over ssh, kept alive there by tmux (decision 0018).
      * The session stays in the same lists and shows the host as a mark. The launch script is rebuilt
      * from this each time the terminal starts (`src/shared/remoteSession.ts`); `initialCommand` is unset.
      */
@@ -288,6 +288,12 @@ export interface UserSettings {
      * Independent of Settings > Agents > Session Monitoring (the renderer heuristic) and of agent hooks.
      */
     showSessionStatus?: boolean
+    /** Under Show Session Status (agent visualisation ②, default on): the green "Finished — not viewed yet" dot. */
+    markUnseenDone?: boolean
+    /** Under Show Session Status (default on): waiting · error · done counts above All sessions — click one to filter. */
+    statusSummary?: boolean
+    /** Under Show Session Status (default on): a folded Tree row says what is inside, `+4 · 1 waiting`. */
+    summarizeCollapsedBranches?: boolean
     hasCompletedOnboarding?: boolean
     // Home Workspace 설정
     showHomeWorkspace?: boolean  // 홈 워크스페이스 표시 여부 (기본값: true)
@@ -604,7 +610,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     clearSession:    { label: 'Clear Terminal',      description: 'Clear terminal scrollback buffer',         group: 'actions' },
     renameSession:   { label: 'Rename Tab',          description: 'Rename the current tab',                   group: 'actions' },
     toggleMemo:      { label: 'Toggle Memo',         description: 'Open or close session memo',               group: 'memo' },
-    toggleRelated:   { label: 'Related Sessions',    description: 'Open or close the Related sessions dialog', group: 'actions' },
+    toggleRelated:   { label: 'Map — Around This Session', description: 'Open the Map tab around this session (its related sessions), or go back to the session', group: 'actions' },
     toggleChecklists: { label: 'Checklists',         description: 'Open or close the checklist panel in the header', group: 'actions' },
     revealInFinder:  { label: 'Reveal in Finder',    description: 'Show the selected path in Finder, or the session folder', group: 'actions' },
     openInEditor:    { label: 'Open in Editor',      description: 'Open the selected path in the editor, or the session folder', group: 'actions' },
@@ -800,7 +806,8 @@ export interface AgentStatusUpdate {
  * neither, so a busy shell does not light up.
  */
 /** `error`: the agent's last turn ended on an API error (a dropped connection — fb-1123 3239a243) and no turn came since. */
-export type SessionScreenState = 'working' | 'waiting' | 'error' | 'idle'
+/** `done`: the turn ended while the person was not looking at the session, and they have not looked since (main `UnseenDone`). */
+export type SessionScreenState = 'working' | 'waiting' | 'error' | 'done' | 'idle'
 
 export interface SessionScreenStatus {
     sessionId: string
@@ -809,14 +816,30 @@ export interface SessionScreenStatus {
     question?: string
     /** The error's words as the agent printed them (`API Error: Connection dropped (ECONNRESET). …`), when error. */
     error?: string
+    /** When the unseen turn ended (ms since epoch), when done. */
+    unseenSince?: number
 }
 
 /** One message on SESSION_SCREEN_STATUS_CHANNEL. `reset` replaces everything the renderer holds. */
 export interface SessionScreenStatusMessage {
+    /** The sidebar shows the dots (Settings › Sidebar 「Show Session Status」); false = rows keep their old badges. */
     enabled: boolean
+    /**
+     * The poller is judging at all — also while only the Board or Map tab needs it (agent visualisation ③ ④). Missing from
+     * an older sender: read as `enabled`.
+     */
+    running?: boolean
     reset: boolean
     changes: SessionScreenStatus[]
 }
+
+/**
+ * The app page tabs (main tab row) that draw session states, so main's status poller runs while one is open in the
+ * main window: the Board (agent visualisation ③) and the Map (④). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
+ */
+export type AppPageTabWithStatus = 'board' | 'map'
+export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map']
+export const APP_PAGE_TAB_OPEN_CHANNEL = 'app-page-tab-open'
 
 export const SESSION_SCREEN_STATUS_CHANNEL = 'session-screen-status'
 
@@ -1220,6 +1243,8 @@ export interface SessionPeek {
     lastLine: string
     /** `lastLine` is the agent's recap — a sentence, not a raw row such as a prompt with a path. */
     lastLineIsRecap: boolean
+    /** When the session last printed anything (ms since epoch, 0 = never) — the Board card's time. */
+    lastOutputAt?: number
 }
 
 /**

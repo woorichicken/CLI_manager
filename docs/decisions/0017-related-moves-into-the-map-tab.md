@@ -1,0 +1,57 @@
+---
+description: When changing where a session's related sessions are shown, the header Related button or ⌘⇧L, the Map tab, or when tempted to bring back the Related modal
+authority: Rationale for a session's related sessions living in the Map tab (Around → List) instead of a modal
+status: active
+owner: maintainer
+last-reviewed: 2026-12-02
+---
+
+# 0017. A session's related sessions live in the Map tab, not a modal
+
+> Decided 2026-12-02 with the author for agent visualisation ④ (mock `review-agent-viz/mock.html` — the Map tab
+> `#maptab`, the forest `#graph`, around one session `#focus` and its list `#rellist`; captures r2-graphAll ·
+> r5-graphFocus · r5-relList). Built 2026-12-02 in `feat/agent-viz-map`.
+
+## Context
+
+Two screens answered «who is around this session»: the Related modal (header button, ⌘⇧L — Above · Beside ·
+Below lists, Sort, name filter, New session, Copy for agent, Open side by side) and, new in ④, a Map tab that
+draws every session in layers by who opened whom. Keeping both meant two copies of the same relation rules
+(groups, filter, Also related, hand-added pairs) drawn two ways, and two places to look.
+
+The mock put the modal's list inside the Map tab: «Around <session>» shows the same relations either as the old
+list (List) or as a small map (Map), with the relation filter shared.
+
+## Decision
+
+- **The Related modal is gone.** Its list (`RelatedList.tsx`, moved from `RelatedSessionsModal.tsx`) is the Map
+  tab's «Around <session> · List» view, with every tool it had: name filter, Sort, (i) help, New session, Copy for
+  agent, Open side by side, Add by hand, ×.
+- **The header Related button and ⌘⇧L open the Map tab around that session**, List first. ⌘⇧L again on the same
+  session sends the tab behind (back to the session). The action id `toggleRelated` is kept so a person's
+  rebinding still works; its label is now «Map — Around This Session».
+- **List and Map share one filter** (All · Above · Beside · Below, `climanager.related.filter`) and one Sort
+  (`climanager.related.order`).
+- **The Map tab is an app page tab** like Board: not saved, ⌘W closes only the tab, a session coming on screen
+  sends it behind. While it is open in the main window the status poller runs (reason `map`, IPC
+  `app-page-tab-open` — the same reason set as Board, `src/main/statusPollerReasons.ts`).
+- **The grid window has no Related button, as before** (it never passed one): it has no tab bar to open the Map
+  in, and ⌘⇧L does nothing there.
+
+## Consequences
+
+- A quick glance costs a tab switch: the modal sat over the session and closed with a backdrop click; now the
+  tab covers the session area and Esc / ⌘⇧L / a click on a session tab goes back.
+- At a narrow window with the sidebar open, the tab gets only the session area (about 110px at 390 wide); the
+  modal covered the whole window. Tests that judged the 390 layout now close the sidebar first.
+- A mouse click on a map pill acts 260ms late (`MAP_CLICK_DELAY_MS`) so the first half of a double-click
+  («center the map here») does not leave for the session. ⌥ click and the keyboard act at once.
+- On the Map, a pair the Control API made by first input (`connected`) is drawn like `opened` (solid), and a pair
+  that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
+  added by hand.
+- The phone has no Map and no Related list (it never had the modal); listed in `docs/backlog.md`.
+
+## Reversal
+
+Bring a quick overlay back (keeping the Map tab) if two or more reports say the tab switch is too slow for a
+glance, or that people want the related list over another tab (a plugin, Board) without leaving it.

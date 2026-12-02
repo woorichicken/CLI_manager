@@ -212,7 +212,7 @@ export interface ApiSession {
     openedBy: string | null
     /** Session folder of the sidebar's All sessions view it sits in, or null. */
     sessionFolder: { id: string; name: string } | null
-    /** The machine it runs on over ssh (decision 0017), or null for this Mac. */
+    /** The machine it runs on over ssh (decision 0018), or null for this Mac. */
     remote: { host: string; cwd: string | null } | null
     /**
      * Every page of the memo pad, first page first — always at least one. `memoPages[0]` is `memo`.
@@ -348,7 +348,7 @@ export interface OpenSessionInput {
     /** Tags of the new session; normalized like the app's own editor. */
     tags?: unknown
     /**
-     * Run it on another machine over ssh (decision 0017): an ssh destination from the person's ssh
+     * Run it on another machine over ssh (decision 0018): an ssh destination from the person's ssh
      * config. The template or command then runs there, inside tmux when the host has it.
      */
     host?: string
@@ -759,7 +759,7 @@ export class ControlApiService {
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
             cwd: workspace.path,
             type: 'regular',
-            // A remote session's command runs on the host: the terminal types only the ssh launcher (0017).
+            // A remote session's command runs on the host: the terminal types only the ssh launcher (0018).
             ...(remote ? { remote } : command ? { initialCommand: command } : {}),
             // Remembered so the sidebar row can show the template's logo (report 8062e68c).
             ...(template ? { templateId: template.id } : {}),
@@ -1692,7 +1692,8 @@ export class ControlApiService {
                 state: this.stateOf(sessionId, DEFAULT_QUIET_MS),
                 awaitingInput: this.deps.mirror.showsAwaitingInput(sessionId) || hook?.awaitingInput === true,
                 lastLine: summary.text,
-                lastLineIsRecap: summary.isRecap
+                lastLineIsRecap: summary.isRecap,
+                lastOutputAt: this.deps.mirror.lastOutputAt(sessionId)
             })
         }
         return peeks
@@ -2096,7 +2097,7 @@ export class ControlApiService {
         let programSeenAt = 0
         while (Date.now() - started < STARTUP_TIMEOUT_MS) {
             if (remote) {
-                // A remote session (decision 0017): the local child is ssh from the first moment, and the host
+                // A remote session (decision 0018): the local child is ssh from the first moment, and the host
                 // can be silent for seconds (connecting, its login profile, tmux, the agent starting) — the quiet
                 // rule would type into that silence, where an early Enter answers whatever comes up first. Wait
                 // for what the agent draws instead: its input box, or a question (which the caller then reports).

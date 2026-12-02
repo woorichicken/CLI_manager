@@ -147,7 +147,7 @@ test.describe('T63 All sessions tree', () => {
             ((JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).sessionRelations ?? []) as SessionRelation[])
                 .filter(r => (r.from === LEAD_B && r.to === LOOSE) || (r.from === LOOSE && r.to === LEAD_B))
         const looseRow = page.locator(`[data-testid="session-tree-rows"] [data-session-item="${LOOSE}"]`)
-        const related = page.locator('[data-related-modal]')
+        const related = page.locator('[data-related-list]')
 
         // Lead B checks on LOOSE three ways, the way a chief or lead watches a session it does not drive.
         expect(await api('GET', `/v1/sessions/${LOOSE}/output`)).toBe(200)
@@ -165,7 +165,7 @@ test.describe('T63 All sessions tree', () => {
             await page.waitForTimeout(800)
             await page.screenshot({ path: path.join(shots, 'related-loose-after-reads-1280.png') })
             await page.keyboard.press('Escape')
-            await expect(related).toHaveCount(0)
+            await expect(related).toBeHidden()
         }
 
         expect(pairWithLoose()).toEqual([])

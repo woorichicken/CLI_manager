@@ -87,13 +87,14 @@ test.describe('T67 sidebar status dots', () => {
         await expect(dot(page, HOME)).toHaveCount(0)
 
         // chief 14:30: dialog words in a working agent's output are not a question —
-        // blue while it works, nothing once it is back at its box with the words still above it.
+        // blue while it works, not yellow once it is back at its box with the words still above it.
         await writeToTerminal(page, ECHO, 'show Enter to select · Esc to cancel\r')
         await expect(dot(page, ECHO)).toHaveAttribute('data-session-status', 'working', { timeout: 15_000 })
-        await expect.poll(async () => (await dot(page, ECHO).count()) === 0 || (await dot(page, ECHO).getAttribute('data-session-status')) === 'working', { timeout: 3_000 }).toBe(true)
-        await expect(dot(page, ECHO)).toHaveCount(0, { timeout: 15_000 })
+        await expect.poll(async () => ['working', 'done'].includes((await dot(page, ECHO).getAttribute('data-session-status')) ?? ''), { timeout: 3_000 }).toBe(true)
+        // T225: its turn ended while HOME was on screen, so it is green ("Finished — not viewed yet") — never yellow
+        await expect(dot(page, ECHO)).toHaveAttribute('data-session-status', 'done', { timeout: 15_000 })
         await page.waitForTimeout(2500)
-        await expect(dot(page, ECHO)).toHaveCount(0)
+        await expect(dot(page, ECHO)).toHaveAttribute('data-session-status', 'done')
 
         // Answering the question takes the dot away (the mock goes back to its box).
         await writeToTerminal(page, ASK, '1')

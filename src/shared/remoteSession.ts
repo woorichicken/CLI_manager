@@ -1,6 +1,6 @@
 /**
  * Remote sessions: a session whose terminal runs on another machine over ssh, kept alive there by tmux.
- * It sits in the same lists as every other session and only carries a host mark (decision 0017).
+ * It sits in the same lists as every other session and only carries a host mark (decision 0018).
  *
  * The session keeps the target ({ host, cwd, command }); the launch script is rebuilt from it each
  * time the terminal starts, so a fix here reaches sessions made before it. Pure — no Node APIs —

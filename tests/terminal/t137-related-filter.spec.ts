@@ -6,14 +6,14 @@ import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, L
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
- * T137 — The Related dialog's All · Above · Beside · Below filter (report 33f92744).
+ * T137 — The Related list's (Map tab, decision 0017) All · Above · Beside · Below filter (report 33f92744).
  *
  * Seeded like T40: a chief opened three leads, lead A opened a worker, the worker
  * opened a helper. From lead A the tree has the chief above, leads B and C beside,
  * the worker and its helper below. Each filter lists only its part of the tree;
  * a filter with nothing in it says so; the choice is remembered when the dialog
  * opens again; ← → move the choice; the header's count does not change; at
- * 390 the filter and Sort stay inside the dialog. Judged in the DOM.
+ * 390 the filter and Sort stay inside the Map tab (where the dialog was — decision 0017). Judged in the DOM.
  */
 
 const CHIEF = 't137-chief-4000-8000-000000000001'
@@ -68,8 +68,9 @@ test.describe('T137 Related filter (33f92744)', () => {
     }
 
     const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
-    const dialog = (p: Page) => p.locator('[data-related-modal]')
-    const option = (p: Page, key: string) => dialog(p).locator(`[data-related-filter-option="${key}"]`)
+    const dialog = (p: Page) => p.locator('[data-related-list]')
+    // the filter sits in the Map tab's top row, shared by List and Map (decision 0017)
+    const option = (p: Page, key: string) => p.locator(`[data-map-page] [data-related-filter-option="${key}"]`)
     const listedIds = (p: Page) => dialog(p).locator('[data-related-row]').evaluateAll(rows =>
         rows.map(row => row.getAttribute('data-related-row') ?? '').sort())
     const shotsDir = (): string | undefined => {
@@ -102,7 +103,7 @@ test.describe('T137 Related filter (33f92744)', () => {
         if (shots) await settledShot(page, { path: path.join(shots, `related-all-1280-${label()}.png`) })
 
         // Default is All: the tree as it was.
-        await expect(dialog(page).locator('[data-related-filter]')).toHaveAttribute('data-related-filter', 'all')
+        await expect(page.locator('[data-map-page] [data-related-filter]')).toHaveAttribute('data-related-filter', 'all')
         expect(await listedIds(page)).toEqual([...EXPECTED.all].sort())
 
         for (const key of ['above', 'beside', 'below'] as const) {
@@ -124,7 +125,7 @@ test.describe('T137 Related filter (33f92744)', () => {
 
         // Remembered: close and open again, still Below.
         await page.keyboard.press('Escape')
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
         await button(page, LEAD_A).click()
         await expect(option(page, 'below')).toHaveAttribute('aria-checked', 'true')
         await expect.poll(() => listedIds(page)).toEqual([...EXPECTED.below].sort())
@@ -157,17 +158,21 @@ test.describe('T137 Related filter (33f92744)', () => {
         await expect(dialog(page).locator(`[data-related-row="${LEAD_A}"]`)).toBeVisible()
     })
 
-    test('T137 narrow window keeps the filter and Sort inside the dialog', async () => {
+    test('T137 narrow window keeps the filter and Sort inside the Map tab', async () => {
         ctx = await launch()
         const { page } = ctx
         await resizeMainWindow(ctx.app, 390, 800)
         const shots = shotsDir()
         await openDialog(page, LEAD_A)
+        // 390 with the sidebar open leaves the session area ~110px: the list lives in the Map tab now, not over the
+        // window (decision 0017) — measured with the sidebar closed, the way a narrow window is used
+        await page.locator('button[title^="Close Sidebar"]').first().click()
         if (shots) await settledShot(page, { path: path.join(shots, `related-all-390-${label()}.png`) })
-        const panel = await dialog(page).boundingBox()
+        // the tab, where the dialog was: the filter in its top row, Sort over the list
+        const panel = await page.locator('[data-map-page]').boundingBox()
         expect(panel).not.toBeNull()
         for (const selector of ['[data-related-filter-option="all"]', '[data-related-filter-option="below"]', '[data-related-order]']) {
-            const box = await dialog(page).locator(selector).boundingBox()
+            const box = await page.locator('[data-map-page]').locator(selector).boundingBox()
             expect(box, selector).not.toBeNull()
             expect(box!.x, selector).toBeGreaterThanOrEqual(panel!.x)
             expect(box!.x + box!.width, selector).toBeLessThanOrEqual(panel!.x + panel!.width + 1)

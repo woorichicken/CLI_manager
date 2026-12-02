@@ -10,14 +10,14 @@ interface RelatedSessionsButtonProps {
 }
 
 /**
- * Opens the Related sessions dialog of a session. Shown even at zero, because
- * the dialog is also where sessions are added by hand.
+ * Opens the Map tab around a session, as a list (decision 0017 — where the Related sessions dialog was). Shown
+ * even at zero, because that list is also where sessions are added by hand.
  */
 export function RelatedSessionsButton({ sessionId, count, onOpen, compact = false }: RelatedSessionsButtonProps) {
     const hint = useShortcutHint()
     const title = count === 0
-        ? hint('Related sessions — none yet. Open to add one.', 'toggleRelated', false)
-        : hint(`Related sessions: ${count}`, 'toggleRelated', false)
+        ? hint('Related sessions — none yet. Opens the Map around this session.', 'toggleRelated', false)
+        : hint(`Related sessions: ${count} — opens the Map around this session`, 'toggleRelated', false)
 
     return (
         <button

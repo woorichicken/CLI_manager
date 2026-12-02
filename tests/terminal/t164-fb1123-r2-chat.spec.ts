@@ -243,9 +243,10 @@ test('T164 3239a243 · 45127b82: a turn that ended on a dropped connection is a 
     await expect.soft(dot).toHaveAttribute('title', /Connection dropped \(ECONNRESET\)/)
     // the shell in front (no agent to retry): no red dot for the same failed turn
     await expect(page.locator('[data-session-item="t164-exited"] [data-session-status]')).toHaveCount(0)
-    // the next turn starts (and answers): the dot goes
+    // the next turn starts (and answers): the red goes. It answered while Home was on screen, so it may be
+    // green now — "Finished — not viewed yet" (T225) — but never red again
     await writeToTerminal(page, 't164-dropped', 'try again\r')
-    await expect(dot).toHaveCount(0, { timeout: 15_000 })
+    await expect.poll(async () => (await dot.count()) === 0 || (await dot.getAttribute('data-session-status')) === 'done', { timeout: 15_000 }).toBe(true)
 
     // --- 45127b82: «Copy for agent» beside the answer's copy buttons ------------------------------
     await page.getByText('T164 Dropped', { exact: true }).first().click()

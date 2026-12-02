@@ -69,7 +69,7 @@ test.describe('T40 session tree', () => {
     }
 
     const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
-    const dialog = (p: Page) => p.locator('[data-related-modal]')
+    const dialog = (p: Page) => p.locator('[data-related-list]')
     const section = (p: Page, where: string) => dialog(p).locator(`[data-related-tree="${where}"]`)
     const rowIn = (p: Page, where: string, id: string) => section(p, where).locator(`[data-related-row="${id}"]`)
 
@@ -101,7 +101,7 @@ test.describe('T40 session tree', () => {
         expect(worker && helper && workerText && helper.x).toBeGreaterThan(workerText!.x)
 
         await rowIn(page, 'side', LEAD_B).locator('[data-related-open]').click()
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
         await expect(button(page, LEAD_B)).toBeVisible()
         await expect(button(page, LEAD_A)).not.toBeVisible()
     })
@@ -114,6 +114,9 @@ test.describe('T40 session tree', () => {
         if (shots) fs.mkdirSync(shots, { recursive: true })
 
         await activateSession(page, LEAD_A_NAME)
+        // 390 with the sidebar open leaves the session area ~110px: the list lives in the Map tab now, not over the
+        // window (decision 0017) — measured with the sidebar closed, the way a narrow window is used
+        await page.locator('button[title^="Close Sidebar"]').first().click()
         await button(page, LEAD_A).click()
         const panel = await dialog(page).locator('> div').nth(1).boundingBox()
         expect(panel).not.toBeNull()
@@ -273,6 +276,9 @@ test.describe('T40 session tree', () => {
 
         // A narrow window keeps the button inside the dialog.
         await resizeMainWindow(app, 390, 800)
+        // 390 with the sidebar open leaves the session area ~110px: the list lives in the Map tab now, not over the
+        // window (decision 0017) — measured with the sidebar closed, the way a narrow window is used
+        await page.locator('button[title^="Close Sidebar"]').first().click()
         await page.waitForTimeout(500)
         const panel = (await dialog(page).boundingBox())!
         const box = (await copyButton.boundingBox())!

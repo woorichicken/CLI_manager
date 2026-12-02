@@ -1,7 +1,7 @@
 import type { SessionPeek } from '../../../shared/types'
 import type { RelatedEntry, SessionTree } from './relatedSessions'
 
-/** What a peek says the session is doing, in the Related dialog's words. */
+/** What a peek says the session is doing, in the Related list's words. */
 function stateOf(peek: SessionPeek | undefined): string | null {
     if (!peek) return null
     if (peek.awaitingInput) return 'waiting for you'
@@ -18,7 +18,7 @@ function stateOf(peek: SessionPeek | undefined): string | null {
 export function relatedForAgent(
     owner: { id: string; name: string },
     tree: SessionTree,
-    peeks: Map<string, SessionPeek>,
+    peeks: ReadonlyMap<string, SessionPeek>,
     picked: string[] = []
 ): string {
     const keep = (entry: RelatedEntry): boolean => picked.length === 0 || picked.includes(entry.session.id)

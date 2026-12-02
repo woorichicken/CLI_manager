@@ -1,7 +1,7 @@
 import { useRef, type KeyboardEvent } from 'react'
-import type { RelatedEntry, SessionTree } from '../../utils/relatedSessions'
+import { RELATED_ORDERS, type RelatedEntry, type RelatedOrder, type SessionTree } from '../../utils/relatedSessions'
 
-/** Which part of the tree the Related dialog lists (report 33f92744). `all` is the whole tree. */
+/** Which part of the tree the Related list (Map tab) and its Map show (report 33f92744). `all` is the whole tree. */
 export type RelationFilterKey = 'all' | 'above' | 'beside' | 'below'
 
 export const RELATION_FILTERS: Array<{ key: RelationFilterKey; label: string; hint: string }> = [
@@ -90,7 +90,7 @@ export function RelationFilter({ value, counts, onChange }: RelationFilterProps)
     }
 
     return (
-        <div className="flex items-center gap-1 min-w-0" role="radiogroup" aria-label="Show relations" data-related-filter={value}>
+        <div className="flex flex-wrap items-center gap-1 min-w-0" role="radiogroup" aria-label="Show relations" data-related-filter={value}>
             {RELATION_FILTERS.map((filter, index) => {
                 const checked = filter.key === value
                 return (
@@ -117,4 +117,24 @@ export function RelationFilter({ value, counts, onChange }: RelationFilterProps)
             })}
         </div>
     )
+}
+
+/** The list's Sort is a preference too: it outlives the tab and a restart (the key the Related dialog used). */
+const ORDER_STORAGE_KEY = 'climanager.related.order'
+
+export function storedRelatedOrder(): RelatedOrder {
+    try {
+        const value = localStorage.getItem(ORDER_STORAGE_KEY)
+        return RELATED_ORDERS.some(order => order.key === value) ? (value as RelatedOrder) : 'newest'
+    } catch {
+        return 'newest'
+    }
+}
+
+export function storeRelatedOrder(order: RelatedOrder): void {
+    try {
+        localStorage.setItem(ORDER_STORAGE_KEY, order)
+    } catch {
+        // Not remembered this time; the order still applies.
+    }
 }

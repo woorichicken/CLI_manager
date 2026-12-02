@@ -9,6 +9,7 @@ import { Reorder, useDragControls, AnimatePresence, motion } from 'framer-motion
 import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
 import { useControlApiMasters } from '../../hooks/useControlApiMasters'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
+import { TreeBranchCount } from './TreeBranchCount'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
 import { InboxDot } from '../Inbox/InboxDot'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
@@ -42,13 +43,16 @@ export const SCREEN_STATUS_COLORS = {
     working: 'bg-blue-500',
     waiting: 'bg-amber-400 ring-2 ring-amber-400/30',
     // the last turn ended on an API error — a dropped connection (fb-1123 3239a243)
-    error: 'bg-red-500 ring-2 ring-red-500/30'
+    error: 'bg-red-500 ring-2 ring-red-500/30',
+    // the turn ended while you were not looking (main UnseenDone) — the agent-visualisation mock's green (#34d399)
+    done: 'bg-emerald-400 ring-2 ring-emerald-400/30'
 } as const
 
 /** A status dot's tooltip (the sidebar row and the session tab show the same words). */
 export function screenStatusTitle(status: { state: string; question?: string; error?: string }): string {
     if (status.state === 'waiting') return `Waiting for you${status.question ? ` — ${status.question}` : ''}`
     if (status.state === 'error') return `Turn ended on an error — ${(status.error ?? 'API Error').replace(/^API Error:\s*/, '')}`
+    if (status.state === 'done') return 'Finished — not viewed yet'
     return 'Working'
 }
 
@@ -129,6 +133,8 @@ export interface TreeBranch {
     collapsed: boolean
     /** Every session under this row, at any depth. */
     hiddenCount: number
+    /** Their ids, while folded (the folded row's status summary — agent visualisation ②). */
+    hiddenIds?: readonly string[]
     /** The active session is in the folded part: this row stands in for it. */
     holdsActive: boolean
     onToggle: () => void
@@ -616,13 +622,7 @@ export function SessionItem({
                         </span>
                     )}
                     {treeBranch?.collapsed && !isRenaming && (
-                        <span
-                            data-tree-hidden-count={session.id}
-                            className="shrink-0 px-1 rounded bg-white/5 text-[10px] text-gray-500"
-                            title={`${treeBranch.hiddenCount} folded below`}
-                        >
-                            +{treeBranch.hiddenCount}
-                        </span>
+                        <TreeBranchCount sessionId={session.id} hiddenIds={treeBranch.hiddenIds ?? []} />
                     )}
                     {workspaceLabel && !workspaceLabelFromEnd && !isRenaming && (
                         <span

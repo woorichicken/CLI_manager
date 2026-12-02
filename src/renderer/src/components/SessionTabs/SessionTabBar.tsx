@@ -13,7 +13,7 @@ export interface SessionTabEntry {
     workspaceName: string
     /** A preview tab: shown in italics, the next session on screen takes its place (Keep Open, a rename or a drag keeps it). */
     preview?: boolean
-    /** Runs on another machine (decision 0017): the host shows beside the name. */
+    /** Runs on another machine (decision 0018): the host shows beside the name. */
     remoteHost?: string
 }
 

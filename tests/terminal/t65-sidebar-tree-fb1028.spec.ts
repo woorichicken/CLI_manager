@@ -128,7 +128,7 @@ test.describe('T65 sidebar tree (fb-1028)', () => {
         await shot(page, app, 'tree-dragged')
         await row(page, WORKER).getByText('T65 worker', { exact: true }).click()
         await page.locator(`[data-related-button="${WORKER}"]`).click()
-        await expect(page.locator('[data-related-modal]')).toBeVisible()
+        await expect(page.locator('[data-related-list]')).toBeVisible()
         await shot(page, app, 'related-dragged')
         await page.keyboard.press('Escape')
         expect(said).toBe('T65 loose is now under T65 worker')
@@ -157,7 +157,7 @@ test.describe('T65 sidebar tree (fb-1028)', () => {
         // The worker's Related dialog: the drop target above (by hand), the loose session below, the opener kept apart.
         await row(page, WORKER).getByText('T65 worker', { exact: true }).click()
         await page.locator(`[data-related-button="${WORKER}"]`).click()
-        const dialog = page.locator('[data-related-modal]')
+        const dialog = page.locator('[data-related-list]')
         await expect(dialog).toBeVisible()
         await shot(page, app, 'related-moved')
         await expect(dialog.locator(`[data-related-tree="up"] [data-related-row="${ROOT2}"] [data-related-by-hand]`)).toBeVisible()
