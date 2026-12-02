@@ -191,7 +191,7 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onOpenTab, onClose }: {
             ))}
             {(
                 <>
-                    <div role="separator" className="mt-3.5 mb-1 border-t border-white/[0.08]" />
+                    <div role="separator" className="mt-1.5 mb-1 border-t border-white/[0.08]" />
                     {TAB_PAGES.map(page => (
                         <button
                             key={page}

@@ -17,10 +17,12 @@ import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, c
  *
  * Fails on the code before this change: View ▾ has no `[data-view-tab]` row and there is no `[data-board-page]`.
  * `T231_SHOTS=<dir>` leaves 1280 and 900 captures (`<T231_LABEL>-<name>-<width>.png`).
+ * `T231_BEFORE=1` (with T231_SHOTS, for the build before this change) only captures View ▾ open and the session screen.
  */
 
 const SHOTS = process.env.T231_SHOTS
 const LABEL = process.env.T231_LABEL ?? 'after'
+const BEFORE_ONLY = process.env.T231_BEFORE === '1'
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/agent-mock.cjs')
 const AGENT = `node ${MOCK} --box --work-ms 2500`
 const BUSY_AGENT = `node ${MOCK} --box --work-ms 600000`
@@ -151,6 +153,20 @@ test.describe('T231 board tab', () => {
         await page.locator(`[data-session-item="${LOOSE[0]}"]`).click()
         await seedStates(page)
 
+        if (BEFORE_ONLY) {
+            // the old build: View ▾ open and the session screen where the Board will be, at both widths
+            for (const width of [1280, 900]) {
+                await resizeMainWindow(app, width, 800)
+                await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+                await shot(ctx, 'session', width)
+                await viewChip(page).click()
+                await expect(viewMenu(page)).toBeVisible()
+                await shot(ctx, 'view-menu', width)
+                await page.keyboard.press('Escape')
+            }
+            return
+        }
+
         // The setting is off and no Board yet: the poller is not running.
         const before = await ticks(ctx)
         await page.waitForTimeout(2200)
@@ -162,8 +178,20 @@ test.describe('T231 board tab', () => {
         await expect(boardRow).toBeVisible()
         await expect(viewMenu(page).locator('[data-view-tab]')).toHaveCount(1)
         await expect(boardRow).toHaveAttribute('title', 'Opens Board in a tab — the sidebar stays on Tree')
+        if (SHOTS) {
+            await page.keyboard.press('Escape')
+            for (const width of [1280, 900]) {
+                await resizeMainWindow(app, width, 800)
+                await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+                await shot(ctx, 'session', width)
+                await viewChip(page).click()
+                await expect(boardRow).toBeVisible()
+                await shot(ctx, 'view-menu', width)
+                if (width === 900) break
+                await page.keyboard.press('Escape')
+            }
+        }
         await resizeMainWindow(app, 1280, 800)
-        await shot(ctx, 'view-menu', 1280)
         await boardRow.click()
         await expect(viewMenu(page)).toHaveCount(0)
         await expect(page.locator('[data-page-tab="app:board"]')).toHaveAttribute('data-active', 'true')
@@ -251,10 +279,26 @@ test.describe('T231 board tab', () => {
         await page.locator('[data-board-menu="display"]').click()
         const list = page.locator('[data-board-menu-list="display"]')
         await expect(list).toBeVisible()
+        if (SHOTS) await page.evaluate(() => document.querySelector('[data-board-page][data-active="true"] [data-board-scroll]')?.scrollTo(0, 0))
         const eye = (await page.locator('[data-board-menu="display"]').boundingBox())!
         const menuBox = (await list.boundingBox())!
         expect(Math.abs((menuBox.x + menuBox.width) - (eye.x + eye.width))).toBeLessThanOrEqual(1)
         await shot(ctx, 'display-menu', 1280)
+        if (SHOTS) {
+            await page.keyboard.press('Escape')
+            await resizeMainWindow(app, 900, 800)
+            await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900)
+            // 「+N more」 left the columns scrolled down: back to the top for the capture
+            await page.evaluate(() => document.querySelector('[data-board-page][data-active="true"] [data-board-scroll]')?.scrollTo(0, 0))
+            await page.locator('[data-board-menu="display"]').click()
+            await expect(list).toBeVisible()
+            await shot(ctx, 'display-menu', 900)
+            await page.keyboard.press('Escape')
+            await resizeMainWindow(app, 1280, 800)
+            await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1280)
+            await page.locator('[data-board-menu="display"]').click()
+            await expect(list).toBeVisible()
+        }
         await list.locator('[data-board-menu-item="sessionId"]').click()
         await page.keyboard.press('Escape')
         await expect(card(page, ASK1).locator('[data-board-card-id]')).toHaveText('#bw13')
