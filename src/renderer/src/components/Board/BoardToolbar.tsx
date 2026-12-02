@@ -11,7 +11,7 @@ const DISPLAY_LABELS: Record<keyof BoardDisplay, { label: string; hint?: string 
     lastLine: { label: 'Last line', hint: 'or question' },
     agentLogo: { label: 'Agent logo' },
     time: { label: 'Time' },
-    subDone: { label: 'Sub-sessions done', hint: '↳ 1/3' },
+    subDone: { label: 'Sub-sessions finished', hint: '↳ 1/3' },
     sessionId: { label: 'Session ID', hint: '#7e61' },
     leadName: { label: 'Lead name', hint: 'By status only' },
     tags: { label: 'Tags' },

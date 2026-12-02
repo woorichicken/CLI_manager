@@ -24,7 +24,7 @@ const stateOfCards = (cards: ReadonlyMap<string, BoardCardModel>) => (id: string
  * Lanes share the width (mock: five lanes beside a 256px sidebar at 1280) down to this floor; more lanes than fit
  * scroll sideways. The basis is 0, not the content: a card's nowrap line would otherwise widen its lane to the cap.
  */
-const LANE = 'flex-[1_1_0] min-w-[180px] max-w-[360px] flex flex-col gap-1.5'
+const LANE = 'flex-[1_1_0] min-w-[148px] max-w-[360px] flex flex-col gap-1.5'
 
 /** Bar segments in the mock's order: finished, waiting, error, working (the rest is the track). */
 const BAR: SessionScreenState[] = ['done', 'waiting', 'error', 'working']
@@ -37,7 +37,7 @@ function Header({ card, members, display, stateOf, onShow }: {
     onShow: (id: string) => void
 }): React.ReactElement {
     const counts = countStates(members, stateOf)
-    // finished = done (unseen) + idle, as the cards' ↳
+    // finished = done (unseen) + idle, as the cards' ↳ — 「done」 is kept for the unseen ones only (the sidebar's green)
     const finished = counts.done + counts.idle
     const total = members.length
     const segments: Record<SessionScreenState, number> = { ...counts, done: finished }
@@ -67,8 +67,8 @@ function Header({ card, members, display, stateOf, onShow }: {
                 </div>
             )}
             {display.counts && (
-                <div className="flex items-center gap-1.5 mt-[5px] text-[10.5px] text-gray-500" data-board-lane-counts>
-                    <span>{finished}/{total} done</span>
+                <div className="flex flex-wrap items-center gap-x-1.5 mt-[5px] text-[10.5px] text-gray-500" data-board-lane-counts>
+                    <span className="whitespace-nowrap">{finished}/{total} finished</span>
                     {counts.waiting > 0 && <span className="text-amber-300">{counts.waiting} waiting</span>}
                     {counts.error > 0 && <span className="text-red-300">{counts.error} error</span>}
                     {display.sessionId && <span className="ml-auto font-mono">#{shortSessionId(card.id)}</span>}

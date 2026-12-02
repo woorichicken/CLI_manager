@@ -31,6 +31,8 @@ const CHIEF = 'b-chief'
 const L1 = 'b-lead-1'
 const L2 = 'b-lead-2'
 const L3 = 'b-lead-3'
+const L4 = 'b-lead-4'
+const L5 = 'b-lead-5'
 const ASK1 = 'b-w13'
 const ASK2 = 'b-w21'
 const DONE = 'b-w11'
@@ -77,6 +79,10 @@ async function launch(): Promise<LaunchResult> {
                 s('b-w34', 'night · docs 머지'),
                 s('b-w35', 'night · T219 플러그인'),
                 s('b-w36', 'night · 회귀 T65'),
+                s(L4, 'contest 팀장'),
+                s('b-w41', 'contest · 요강 요약'),
+                s(L5, 'brand 팀장'),
+                s('b-w51', 'brand · 썸네일'),
                 s(LOOSE[0], 'Home'),
                 s(LOOSE[1], 'scratch'),
                 s(LOOSE[2], 'cardnews dev 서버')
@@ -89,7 +95,9 @@ async function launch(): Promise<LaunchResult> {
             },
             config: {
                 sessionRelations: [
-                    ...[L1, L2, L3].map((to, i) => ({ from: CHIEF, to, kind: 'opened', at: 1 + i })),
+                    ...[L1, L2, L3, L4, L5].map((to, i) => ({ from: CHIEF, to, kind: 'opened', at: 1 + i })),
+                    { from: L4, to: 'b-w41', kind: 'opened', at: 50 },
+                    { from: L5, to: 'b-w51', kind: 'opened', at: 51 },
                     ...[DONE, BUSY1, ASK1, 'b-w14', 'b-w15'].map((to, i) => ({ from: L1, to, kind: 'opened', at: 10 + i })),
                     ...[ASK2, 'b-w22', 'b-w23'].map((to, i) => ({ from: L2, to, kind: 'opened', at: 20 + i })),
                     ...[BUSY2, 'b-w32', 'b-w33', 'b-w34', 'b-w35', 'b-w36'].map((to, i) => ({ from: L3, to, kind: 'opened', at: 30 + i })),
@@ -156,12 +164,22 @@ test.describe('T231 board tab', () => {
         await page.locator(`[data-session-item="${LOOSE[0]}"]`).click()
         await seedStates(page)
 
-        if (BEFORE_ONLY) {
-            // the old build: View ▾ open and the session screen where the Board will be, at both widths
+        // The session screen before anything is opened — the same steps on the old and the new build, so the two
+        // captures compare (no chip focus ring, no menu): the 「same screen while no Board is open」 check.
+        if (SHOTS) {
             for (const width of [1280, 900]) {
                 await resizeMainWindow(app, width, 800)
                 await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
                 await shot(ctx, 'session', width)
+            }
+            await resizeMainWindow(app, 1280, 800)
+        }
+
+        if (BEFORE_ONLY) {
+            // the old build: View ▾ open, at both widths
+            for (const width of [1280, 900]) {
+                await resizeMainWindow(app, width, 800)
+                await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
                 await viewChip(page).click()
                 await expect(viewMenu(page)).toBeVisible()
                 await shot(ctx, 'view-menu', width)
@@ -186,7 +204,6 @@ test.describe('T231 board tab', () => {
             for (const width of [1280, 900]) {
                 await resizeMainWindow(app, width, 800)
                 await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
-                await shot(ctx, 'session', width)
                 await viewChip(page).click()
                 await expect(boardRow).toBeVisible()
                 await shot(ctx, 'view-menu', width)
@@ -210,8 +227,8 @@ test.describe('T231 board tab', () => {
 
         // Lead: the chief on top, a lane per lead in the tree's order, then Not in a tree.
         await expect(page.locator('[data-board-chief]')).toHaveAttribute('data-board-chief', CHIEF)
-        await expect(page.locator('[data-board-lane]')).toHaveCount(4)
-        expect(await page.locator('[data-board-lane]').evaluateAll(els => els.map(el => el.getAttribute('data-board-lane')))).toEqual([L1, L2, L3, 'loose'])
+        await expect(page.locator('[data-board-lane]')).toHaveCount(6)
+        expect(await page.locator('[data-board-lane]').evaluateAll(els => els.map(el => el.getAttribute('data-board-lane')))).toEqual([L1, L2, L3, L4, L5, 'loose'])
         // the question first in its lane, amber, its question as the line; the unseen finished turn next; then working
         await expect(card(page, ASK1)).toHaveAttribute('data-state', 'waiting', { timeout: 15_000 })
         await expect(card(page, DONE)).toHaveAttribute('data-state', 'done', { timeout: 15_000 })
@@ -225,17 +242,26 @@ test.describe('T231 board tab', () => {
         await expect(card(page, BUSY2).locator('[data-board-card-sub]')).toHaveText('↳ 1/1')
         // lane header: progress bar and counts
         await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-counts]`)).toContainText('1 waiting')
+        // finished (done + idle) — 「done」 stays the unseen green only
+        await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-counts]`)).toContainText('3/5 finished')
+        await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-counts]`)).not.toContainText('done')
         await expect(page.locator(`[data-board-lane-head="${L1}"] [data-board-lane-progress]`)).toBeVisible()
         // the pills count the whole board
         await expect(page.locator('[data-board-pill="waiting"]')).toHaveText('2 waiting')
         await expect(page.locator('[data-board-pill="done"]')).toHaveText('1 not seen')
         // the seeded 22 and the home workspace's session — the sidebar's sessions, no more
-        await expect(page.locator('[data-board-total]')).toHaveText('23')
+        await expect(page.locator('[data-board-total]')).toHaveText('27')
         // the question cards fit on screen without scrolling
         for (const id of [ASK1, ASK2]) await expect(card(page, id)).toBeInViewport()
 
         // States came with the setting off: no sidebar dot anywhere, while the poller now runs.
         await expect(page.locator('[data-session-status]')).toHaveCount(0)
+        // …nor ②'s summary line or a folded branch's 「· k waiting」: those follow the setting, not the open Board
+        await expect(page.getByTestId('sidebar-status-summary')).toHaveCount(0)
+        await page.locator(`[data-tree-toggle="${L1}"]`).click()
+        await expect(page.locator(`[data-tree-hidden-count="${L1}"]`)).toHaveCount(1)
+        await expect(page.locator('[data-tree-waiting]')).toHaveCount(0)
+        await page.locator(`[data-tree-toggle="${L1}"]`).click()
         const running = await ticks(ctx)
         await page.waitForTimeout(2200)
         expect(await ticks(ctx)).toBeGreaterThan(running)
@@ -247,7 +273,8 @@ test.describe('T231 board tab', () => {
             const fit = await layoutFit(page)
             expect(fit.spills).toEqual([])
             expect(fit.barOverlap).toBe(false)
-            // four lanes of ≥220px do not fit in 900 − sidebar: they scroll sideways
+                // the mock's six narrow lanes fit at 1280 (no sideways scroll); at 900 they scroll sideways
+            if (width === 1280) expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth)
             if (width === 900) expect(fit.scrollWidth).toBeGreaterThan(fit.clientWidth)
             await shot(ctx, 'lead', width)
         }
