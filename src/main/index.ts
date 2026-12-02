@@ -537,6 +537,9 @@ const remoteTranscripts = new RemoteTranscripts({
     controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
     ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
 })
+for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? [])) {
+    if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation.id)
+}
 remoteTranscripts.start()
 
 /** The tmux sessions on `host` that stored sessions show (their own, or the one they attached to). */
@@ -556,6 +559,7 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
         if ((session.remote.conversation?.id ?? null) === (conversation?.id ?? null)) return
         if (conversation) session.remote.conversation = conversation
         else delete session.remote.conversation
+        remoteTranscripts.remember(sessionId, conversation?.id ?? null)
         store.set('workspaces', workspaces)
         broadcast('remote-conversation', { workspaceId: ws.id, sessionId, conversation })
         return
@@ -564,17 +568,6 @@ function persistRemoteConversation(sessionId: string, conversation: RemoteConver
 const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
-/**
- * A conversation a stored remote session holds, before this run's first sync has copied it: its copy's
- * path (missing until then — the Chat shows nothing yet). Never the same id's file on this Mac (review:
- * after a restart the Chat read a local transcript of that id instead of the host's).
- */
-function storedRemoteCopy(conversationId: string): string | undefined {
-    const session = ((store.get('workspaces') as Workspace[] | undefined) ?? [])
-        .flatMap((w) => w.sessions ?? [])
-        .find((s) => s.remote?.conversation?.id === conversationId)
-    return session ? remoteTranscripts.copyPath(session.id) : undefined
-}
 
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
@@ -809,7 +802,7 @@ const conversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) ?? storedRemoteCopy(id) }),
+    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
     home: os.homedir(),
     mirror: terminalMirror,

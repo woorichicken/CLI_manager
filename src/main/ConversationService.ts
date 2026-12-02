@@ -874,7 +874,13 @@ export class ConversationService {
             this.noteTerminalCommand(sessionId, entry, message)
             return { status: 'sent' }
         } catch (error) {
-            entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
+            // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
+            // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
+            if ((error as { code?: string }).code === 'remote_disconnected') {
+                this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
+            } else {
+                entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
+            }
             return rejection(error)
         } finally {
             entry.sending = false

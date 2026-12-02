@@ -158,6 +158,8 @@ interface Copy {
 /** Copies remote transcripts to this Mac, one tick at a time (see the file comment). */
 export class RemoteTranscripts {
     private readonly copies = new Map<string, Copy>()
+    /** conversation id → the stored remote session holding it (RemoteTranscripts.remember) */
+    private readonly held = new Map<string, string>()
     private readonly busyHosts = new Set<string>()
     private timer: NodeJS.Timeout | null = null
 
@@ -174,17 +176,30 @@ export class RemoteTranscripts {
         this.timer = null
     }
 
-    /** The copy the Chat reads for this conversation id, or undefined when no remote session holds it. */
+    /**
+     * The copy the Chat reads for this conversation id, or undefined when no remote session holds it. A
+     * conversation a stored session holds but this run has not copied yet answers too (its copy is missing
+     * for now): never the same id's transcript on this Mac (review). Asked on every Claude `locate`, local
+     * ones included — a map, not a read of the store.
+     */
     fileFor(conversationId: string): string | undefined {
         for (const [sessionId, copy] of this.copies) {
             if (copy.conversation === conversationId) return this.copyPath(sessionId)
         }
-        return undefined
+        const held = this.held.get(conversationId)
+        return held === undefined ? undefined : this.copyPath(held)
+    }
+
+    /** What a stored session holds (at start, and whenever it changes or the session goes): conversation id → session. */
+    remember(sessionId: string, conversationId: string | null): void {
+        for (const [id, owner] of this.held) if (owner === sessionId) this.held.delete(id)
+        if (conversationId) this.held.set(conversationId, sessionId)
     }
 
     /** The session was ended: its copy goes with it. */
     forget(sessionId: string): void {
         this.copies.delete(sessionId)
+        this.remember(sessionId, null)
         rmSync(this.copyPath(sessionId), { force: true })
     }
 

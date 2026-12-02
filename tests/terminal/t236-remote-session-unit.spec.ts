@@ -408,6 +408,18 @@ test.describe('T236 remote sessions — the Chat\'s copy of a host transcript (2
         expect(parseRemoteSync(Buffer.from(`__S__\n${head(SESSION_ID, '../x', 0, 0, 0)}`), '__S__')).toEqual([])
     })
 
+    test('review: a conversation a stored session holds points at its copy before the first sync — never elsewhere', () => {
+        const remote = new RemoteTranscripts({ sessions: () => [], onConversation: () => undefined, dir: '/x/copies', controlDir: '/x/cm' })
+        expect(remote.fileFor(CONV)).toBeUndefined()
+        remote.remember(SESSION_ID, CONV)
+        expect(remote.fileFor(CONV)).toBe(`/x/copies/${SESSION_ID}.jsonl`)
+        remote.remember(SESSION_ID, CONV2)
+        expect(remote.fileFor(CONV)).toBeUndefined()
+        expect(remote.fileFor(CONV2)).toBe(`/x/copies/${SESSION_ID}.jsonl`)
+        remote.forget(SESSION_ID)
+        expect(remote.fileFor(CONV2)).toBeUndefined()
+    })
+
     test('review: frames for sessions we did not ask about are skipped, not collected, and a flood stops at what was asked', () => {
         const head = (id: string, conv: string, size: number, offset: number, n: number): string => `@@ ${id} ${conv} ${size} ${offset} ${n}\n`
         const flood = head('x', '-', 0, 0, 0).repeat(100_000)
