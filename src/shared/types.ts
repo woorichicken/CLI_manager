@@ -1,5 +1,6 @@
 import type { ChatPreferences } from './conversation'
 import type { SessionWorkRole } from './sessionLabels'
+import type { RemoteTarget } from './remoteSession'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
 
 // Session status for Claude Code monitoring (claude-squad 방식)
@@ -82,6 +83,12 @@ export interface TerminalSession {
     role?: SessionWorkRole
     /** Free words beside the name (a batch, a project). Normalized by `normalizeTags`; unset when empty. */
     tags?: string[]
+    /**
+     * Set when the terminal runs on another machine over ssh, kept alive there by tmux (decision 0017).
+     * The session stays in the same lists and shows the host as a mark. The launch script is rebuilt
+     * from this each time the terminal starts (`src/shared/remoteSession.ts`); `initialCommand` is unset.
+     */
+    remote?: RemoteTarget
     /**
      * Set while an external AI works in this session through the Control API:
      * when the API opens it, or the first time the API reads, types into, waits

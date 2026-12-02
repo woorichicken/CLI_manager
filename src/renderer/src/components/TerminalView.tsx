@@ -38,6 +38,8 @@ interface TerminalViewProps {
     fontFamily?: string  // User's preferred terminal font from settings
     initialCommand?: string
     resumeCommand?: string  // CLI tool resume command (takes priority over initialCommand)
+    /** Runs on another machine (decision 0017): main writes its ssh launcher, which takes priority over both. */
+    remote?: boolean
     workspaceId?: string    // Workspace ID for CLI session tracking
     shell?: string  // User's preferred shell from settings
     keyboardSettings?: {
@@ -130,6 +132,7 @@ export function TerminalView({
     fontFamily,
     initialCommand,
     resumeCommand,
+    remote = false,
     workspaceId,
     shell,
     keyboardSettings,
@@ -736,6 +739,20 @@ export function TerminalView({
                     // the renderer reloaded). Whatever runs there would take the
                     // command as input — a live agent submits it as a prompt.
                     initialCommandExecutedRef.current = true
+                } else if (remote) {
+                    // A remote session: start (or, after a restart, reattach to) its tmux session on the host.
+                    // The launcher is rewritten from the stored target each time, so nothing stale is typed.
+                    initialCommandExecutedRef.current = true
+                    setTimeout(async () => {
+                        if (disposed) return
+                        try {
+                            const command = await window.api.getRemoteLaunchCommand(id)
+                            if (disposed || !command) return
+                            window.api.writeTerminal(id, command + '\n')
+                        } catch (error) {
+                            console.error(`[Terminal ${id.slice(0, 8)}] remote launcher unavailable:`, error)
+                        }
+                    }, 500)
                 } else if (resumeCommand) {
                     // Resume a previous CLI session (takes priority over initialCommand)
                     initialCommandExecutedRef.current = true

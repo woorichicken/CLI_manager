@@ -1,3 +1,4 @@
+import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -211,6 +212,8 @@ export interface ApiSession {
     openedBy: string | null
     /** Session folder of the sidebar's All sessions view it sits in, or null. */
     sessionFolder: { id: string; name: string } | null
+    /** The machine it runs on over ssh (decision 0017), or null for this Mac. */
+    remote: { host: string; cwd: string | null } | null
     /**
      * Every page of the memo pad, first page first — always at least one. `memoPages[0]` is `memo`.
      * (The store keeps pages from the second on in `memoPages`; this field counts from the first,
@@ -344,6 +347,13 @@ export interface OpenSessionInput {
     role?: unknown
     /** Tags of the new session; normalized like the app's own editor. */
     tags?: unknown
+    /**
+     * Run it on another machine over ssh (decision 0017): an ssh destination from the person's ssh
+     * config. The template or command then runs there, inside tmux when the host has it.
+     */
+    host?: string
+    /** Folder on that host to start in. Default: the home folder there. Needs `host`. */
+    remoteCwd?: string
     client: string
     /** Session id from X-Caller-Session: the session asking, if it said so. */
     caller?: string
@@ -699,6 +709,14 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_request', 'tags must be an array of strings.')
         }
         const command = this.resolveCommand(input.template, input.command)
+        let remote: RemoteTarget | undefined
+        if (input.host !== undefined) {
+            const target = normalizeRemoteTarget({ host: input.host, cwd: input.remoteCwd, command })
+            if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be an ssh destination from your ssh config (letters, digits, . _ - @, not starting with -) and remoteCwd one line.')
+            remote = target
+        } else if (input.remoteCwd !== undefined) {
+            throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
+        }
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
 
@@ -741,10 +759,11 @@ export class ControlApiService {
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
             cwd: workspace.path,
             type: 'regular',
-            ...(command ? { initialCommand: command } : {}),
+            // A remote session's command runs on the host: the terminal types only the ssh launcher (0017).
+            ...(remote ? { remote } : command ? { initialCommand: command } : {}),
             // Remembered so the sidebar row can show the template's logo (report 8062e68c).
             ...(template ? { templateId: template.id } : {}),
-            ...(template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
+            ...(!remote && template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
             aiControl: { client: input.client, since: Date.now() },
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
             ...(input.hidden ? { hidden: true } : {})
@@ -2000,7 +2019,7 @@ export class ControlApiService {
             workspaceId: workspace.id,
             workspaceName: workspace.name,
             cwd: session.cwd,
-            command: session.initialCommand ?? null,
+            command: session.remote ? session.remote.command ?? null : session.initialCommand ?? null,
             state: this.stateOf(session.id, DEFAULT_QUIET_MS),
             awaitingInput: this.deps.mirror.showsAwaitingInput(session.id) || hook?.awaitingInput === true,
             aiControlled: session.aiControl !== undefined,
@@ -2011,6 +2030,7 @@ export class ControlApiService {
             orchestrator: this.describeOrchestrator(session.id),
             openedBy: this.openedBy.get(session.id) ?? null,
             sessionFolder: this.sessionFolderOf(session),
+            remote: session.remote ? { host: session.remote.host, cwd: session.remote.cwd ?? null } : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
             tags: session.tags ?? []

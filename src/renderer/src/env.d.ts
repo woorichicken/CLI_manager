@@ -11,7 +11,9 @@ declare global {
             syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             clearOpenInChat: (sessionId: string) => Promise<boolean>
-            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string) => Promise<IPCResult<TerminalSession> | null>
+            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string }) => Promise<IPCResult<TerminalSession> | null>
+            getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
+            listSshHosts: () => Promise<string[]>
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
             removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>

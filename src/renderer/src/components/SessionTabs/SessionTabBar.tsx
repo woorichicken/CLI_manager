@@ -4,6 +4,7 @@ import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from '../Sidebar/SessionItem'
 import { SessionTabMenu, type SessionTabMenuActions } from './SessionTabMenu'
 import { PageTab } from './PageTab'
+import { RemoteHostMark } from '../RemoteHostMark'
 
 export interface SessionTabEntry {
     id: string
@@ -12,6 +13,8 @@ export interface SessionTabEntry {
     workspaceName: string
     /** A preview tab: shown in italics, the next session on screen takes its place (Keep Open, a rename or a drag keeps it). */
     preview?: boolean
+    /** Runs on another machine (decision 0017): the host shows beside the name. */
+    remoteHost?: string
 }
 
 interface SessionTabBarProps {
@@ -266,6 +269,7 @@ function SessionTab({ tab, active, visible, dropBefore, dropAfter, onSelect, onC
             {renaming
                 ? <TabNameInput name={tab.name} onFinish={onFinishRename} />
                 : <span className={`truncate flex-1 min-w-0 ${tab.preview ? 'italic' : ''}`} data-session-tab-name>{tab.name}</span>}
+            {tab.remoteHost && !renaming && <RemoteHostMark host={tab.remoteHost} compact />}
             <button
                 type="button"
                 data-session-tab-close={tab.id}

@@ -1,0 +1,78 @@
+---
+description: When changing how a session runs on another machine (the New session dialog's Where, `TerminalSession.remote`, the Control API's `host`), its ssh launcher, the remote tmux session, or when tempted to put a daemon on the hosts instead
+authority: Rationale for running remote sessions as ssh + tmux typed into an ordinary terminal, marked with the host, instead of a CLI Manager daemon on each host
+status: active
+owner: maintainer
+last-reviewed: 2026-12-02
+---
+
+# 0017. Remote sessions are an ordinary terminal running ssh + tmux, marked with the host
+
+## Context
+
+The person runs Claude Code on this MacBook, on a Mac mini and on a Linux box (spark), and wants all of them in one place:
+open a terminal on another machine, run an agent there, and see it in the same lists — "not a separate section, the same
+sessions, only marked" (memo 418ffce2, 2026-12-02).
+
+Two open-source tools were read for this (see the talk session for the full comparison):
+
+- **Paseo** (Apache-2.0): a daemon on each machine owns the agents; clients connect over a WebSocket (ssh `-W`, Tailscale or
+  a relay). The sidebar merges several hosts and badges each row. Terminals started by hand only report busy/idle.
+- **Orca** (MIT): the desktop installs its own daemon (`orcad`) on the host over ssh, binds it to 127.0.0.1 and tunnels to it.
+  Ptys, hooks and transcripts all live on the host.
+
+Both put a program of theirs on the host. For us that is the daemon split (`docs/backlog.md` 「데몬을 앱과 분리」): it moves
+terminal history (0008) and the phone server (0009) out of main, and it has to be installed and updated on every host.
+
+A measurement on the Mac mini (2026-12-02, no code change): a session whose command was `ssh -t macmini … tmux new -A …
+claude` took the first prompt from the Control API, showed the remote screen, kept running when the app's session was
+closed, and reattached with its screen when the same command ran again. The transcript stays on the host
+(`~/.claude/projects/…`) and can be read over ssh.
+
+## Decision
+
+A remote session is an ordinary session whose terminal runs an ssh launcher. Nothing of ours is installed on the host; it
+needs ssh access and, to survive a dropped connection, tmux.
+
+- **Stored:** `TerminalSession.remote = { host, cwd?, command? }`. `initialCommand` stays unset. The launcher is rebuilt from
+  this each time the terminal starts (`src/shared/remoteSession.ts`, written by `src/main/RemoteSessions.ts` to
+  `$CLIMANAGER_HOME/remote/<id>.sh`, 0700), so a fix reaches sessions made before it, and the typed line is short.
+- **Launcher:** `exec /bin/sh <file>` replaces the local shell. It runs `ssh -t <host> 'exec "$SHELL" -lc <script>'` in a
+  loop: exit 255 (the connection failed) waits 3s and reconnects; any other exit ends the launcher and the terminal. It never
+  falls back to a shell on this Mac that still carries the host's mark — input meant for the host must not run here.
+- **On the host:** `cd` to the folder (a missing folder ends it, rather than starting somewhere else), then tmux on a socket
+  of our own (`-L climanager -f /dev/null`, so the person's tmux and its config stay out): `new-session -A -s clim-<id8>`
+  with the command followed by a login shell, as it would be locally. Options, ours only: `escape-time 0` (Esc for Stop),
+  `terminal-overrides …smcup@:rmcup@` (no alternate screen, so lines reach the app's scrollback), `status off` (nothing below
+  the agent's input box). Without tmux it says so in one line and runs the command directly.
+- **Ending:** every way a session is ended passes `onSessionForgotten` while the session is still stored (sidebar, tab,
+  ⌘W, the Control API, the phone's End, a workspace removed, Autocron's sweep). There, ssh runs `tmux kill-session` for it in
+  the background. A dropped connection or the app quitting stops nothing on the host — that is what tmux is for.
+- **Host names:** an ssh destination from the person's config — letters, digits, `. _ - @`, not starting with `-` (a leading
+  `-` would be an ssh option such as `-oProxyCommand`). Ports, users and keys belong in `~/.ssh/config`.
+- **Shown:** the host as a small mark on the sidebar row and the tab (`RemoteHostMark`). The Control API takes `host` /
+  `remoteCwd` on open (MCP `host` / `remote_cwd`) and reports `remote` on every session.
+
+## Consequences
+
+- Works today against any machine the person can ssh to, Mac or Linux, with no install of ours. The Mac mini needed only
+  `brew install tmux`.
+- Everything that reads the screen works unchanged — the host's screen passes through this Mac: the mirror, status dots,
+  Control API read/wait/input (T226 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
+- What reads files or processes on this Mac does not reach the host yet: Chat (the transcript is on the host), the agent's
+  conversation id and resume, hooks, file links and Finder/editor opening (paths are the host's). Each is a backlog item;
+  Chat over ssh (reading the host's transcript file) is the next step.
+- Output that tmux redraws instead of scrolling (a fast burst) reaches the app's scrollback only as the final screen; tmux
+  keeps the full history on the host.
+- The daemon split stays deferred. It becomes worth it when hooks, Chat and resume on hosts are all wanted at once, or for
+  hosts where a terminal-only view is not enough.
+
+## Verification
+
+- `tests/terminal/t225-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
+  `$( )`, spaces and Korean reach the host unchanged; tmux gets our socket and options; no tmux → direct; exit 255
+  reconnects; a missing folder ends it; the kill; host and target validation; ssh config parsing; the launcher file's mode.
+- `tests/terminal/t226-remote-session.spec.ts` — the app with a fake host: the dialog's Where, the stored target, the marks,
+  input and output on the host, the API's `host` / `bad_remote` / `remote`, status dots, and the kill on the API's close and
+  the sidebar's Delete. `REAL_REMOTE_HOST=<alias>` runs it against a real machine, including a reattach after the app is
+  killed (passed against the Mac mini, 2026-12-02).

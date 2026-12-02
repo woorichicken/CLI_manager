@@ -80,6 +80,8 @@ import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
+import { RemoteSessions } from './RemoteSessions'
+import { normalizeRemoteTarget } from '../shared/remoteSession'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -501,6 +503,14 @@ const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
+// Remote sessions (decision 0017): ssh + tmux launchers, and the remote tmux session stopped when a
+// session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
+const remoteSessions = new RemoteSessions(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH
+    ? { sshBinary: process.env.CLIMANAGER_TEST_SSH }
+    : {})
+const sessionById = (sessionId: string): TerminalSession | undefined =>
+    ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     store,
@@ -523,6 +533,9 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
+        const remote = sessionById(sessionId)?.remote
+        if (remote) remoteSessions.end(sessionId, remote)
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -1907,6 +1920,20 @@ app.whenReady().then(async () => {
             .finally(() => { if (resumeChecks.get(terminalId) === token) resumeChecks.delete(terminalId) })
     }
 
+    // A remote session's launcher, rewritten from the stored target each time its terminal starts (0017).
+    ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
+        const remote = sessionById(sessionId)?.remote
+        if (!remote) return undefined
+        try {
+            return remoteSessions.launchCommand(sessionId, remote)
+        } catch (error) {
+            console.error('[remote] could not write the launcher:', error)
+            return undefined
+        }
+    })
+
+    ipcMain.handle('list-ssh-hosts', (): string[] => remoteSessions.hosts())
+
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
@@ -2099,11 +2126,20 @@ app.whenReady().then(async () => {
         return { success: true, data: newWorkspace }
     })
 
-    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string): Promise<IPCResult<TerminalSession> | null> => {
+    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
 
         if (!workspace) return null
+
+        // A remote session (decision 0017): the template's command runs on the host, so it moves into the
+        // target and nothing is typed locally but the launcher.
+        let remote: TerminalSession['remote']
+        if (remoteRequest !== undefined && remoteRequest !== null) {
+            const target = normalizeRemoteTarget({ ...(remoteRequest as object), command: initialCommand })
+            if (!target) return { success: false, error: 'Not a valid ssh host or remote folder', errorType: 'UNKNOWN_ERROR' }
+            remote = target
+        }
 
         // Worktree is now created as a separate workspace, not a session
         if (type === 'worktree') {
@@ -2124,10 +2160,11 @@ app.whenReady().then(async () => {
             name: sessionName || 'Terminal',
             cwd: workspace.path,
             type,
-            initialCommand,
+            ...(remote ? { remote } : { initialCommand }),
             ...(knownTemplateId ? { templateId: knownTemplateId } : {}),
-            // a template that opens in Chat: the renderer switches this new session once (fbe10f54)
-            ...(templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
+            // a template that opens in Chat: the renderer switches this new session once (fbe10f54) — not a
+            // remote one yet: its conversation is on the host, and Chat reads this Mac's files
+            ...(!remote && templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
         }
 
         workspace.sessions.push(newSession)

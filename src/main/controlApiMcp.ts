@@ -84,6 +84,12 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 scope: { type: 'string', enum: ['ai', 'all'], description: 'Default "ai".' },
                 query: { type: 'string', description: 'Case-insensitive substring of the session name, workspace name or folder.' },
+                host: {
+                    type: 'string',
+                    description:
+                        'Run the session on another machine over ssh: an ssh destination from the user\'s ssh config (an alias like "macmini"). The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
+                },
+                remote_cwd: { type: 'string', description: 'Folder on that host to start in. Default: the home folder there. Needs host.' },
                 role: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'], description: 'Only sessions with this role.' },
                 tag: { type: 'string', description: 'Only sessions carrying this tag (case ignored).' }
             }
@@ -549,6 +555,8 @@ async function callTool(
                 ephemeral: bool(args, 'ephemeral'),
                 role: args.role,
                 tags: args.tags,
+                host: str(args, 'host'),
+                remoteCwd: str(args, 'remote_cwd'),
                 client,
                 caller
             })

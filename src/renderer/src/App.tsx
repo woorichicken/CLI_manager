@@ -847,7 +847,7 @@ function App() {
 
     const sessionTabEntries: SessionTabEntry[] = useMemo(() => sessionTabs.ids.flatMap((id) => {
         const owner = sessionOwnerById.get(id)
-        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id) }] : []
+        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
     }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById])
 
     const handleResumePrepared = (sessionId: string): void => {
@@ -1429,8 +1429,8 @@ function App() {
         }, 300)
     }
 
-    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string): Promise<TerminalSession | undefined> => {
-        const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId)
+    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string }): Promise<TerminalSession | undefined> => {
+        const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
 
         if (result.success && result.data) {
@@ -2466,7 +2466,8 @@ function App() {
                                             initialCommand={session.initialCommand}
                                             // Resume with the command that started it: an alias
                                             // (`cldy`) carries flags that `claude` alone would drop.
-                                            resumeCommand={resumeCommandFor(session)}
+                                            resumeCommand={session.remote ? undefined : resumeCommandFor(session)}
+                                            remote={!!session.remote}
                                             workspaceId={workspace.id}
                                             shell={settings.defaultShell}
                                             keyboardSettings={settings.keyboard}
