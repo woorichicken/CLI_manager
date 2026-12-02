@@ -39,6 +39,9 @@ const BUSY2 = 'b-w31'
 const HELPER = 'b-w31a'
 const LOOSE = ['b-x1', 'b-x2', 'b-x3']
 
+/** Remembered agent names (no conversation, so nothing resumes): the cards' logos and the Agent ▾ filter. */
+const TOOLS: Record<string, string> = { 'b-w14': 'claude', 'b-w15': 'codex', 'b-w22': 'claude', 'b-w23': 'claude', [HELPER]: 'claude', 'b-w32': 'claude', 'b-w33': 'codex', [L1]: 'claude', [L2]: 'claude', [L3]: 'claude' }
+
 let ctx: LaunchResult | null = null
 
 test.afterEach(async () => {
@@ -47,7 +50,7 @@ test.afterEach(async () => {
 })
 
 async function launch(): Promise<LaunchResult> {
-    const s = (id: string, name: string, initialCommand?: string) => ({ id, name, ...(initialCommand ? { initialCommand } : {}) })
+    const s = (id: string, name: string, initialCommand?: string) => ({ id, name, ...(initialCommand ? { initialCommand } : {}), ...(TOOLS[id] ? { cliToolName: TOOLS[id] } : {}) })
     return launchAppWithWorkspaces(
         [{
             id: 'w-t231',
@@ -254,6 +257,18 @@ test.describe('T231 board tab', () => {
         await page.locator('[data-board-pill="waiting"]').click()
         await expect(page.locator('[data-board-card]')).toHaveCount(2)
         await page.locator('[data-board-pill="waiting"]').click()
+
+        // Agent ▾ lists the agents in use; Codex keeps the two Codex cards (and the lanes they sit in, headers only).
+        const allCards = await page.locator('[data-board-card]').count()
+        await page.locator('[data-board-menu="agent"]').click()
+        expect(await page.locator('[data-board-menu-list="agent"] [data-board-menu-item]').evaluateAll(els => els.map(el => el.getAttribute('data-board-menu-item')))).toEqual(['claude', 'codex', 'none'])
+        await page.locator('[data-board-menu-list="agent"] [data-board-menu-item="codex"]').click()
+        await page.keyboard.press('Escape')
+        expect((await page.locator('[data-board-card]').evaluateAll(els => els.map(el => el.getAttribute('data-board-card')))).sort()).toEqual(['b-w15', 'b-w33'])
+        await page.locator('[data-board-menu="agent"]').click()
+        await page.locator('[data-board-menu-list="agent"] [data-board-menu-item="codex"]').click()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-board-card]')).toHaveCount(allCards)
 
         // Group: Status — four columns, Needs you first with the questions, the lead's name under each card.
         await page.locator('[data-board-menu="group"]').click()
