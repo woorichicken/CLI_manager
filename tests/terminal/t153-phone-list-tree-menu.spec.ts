@@ -13,7 +13,7 @@ import type { SessionRelation } from '../../src/shared/types'
  *  the same order at the same depths as the Mac's `data-tree-depth`, then «Not in a tree». The choice is
  *  this phone's (kept over a reload); the Mac's «Show Session Tree» off takes the switch away.
  *  f683eafe what a held press hid is now a ⋯ at the end of the row: Rename (the same rename — the Mac
- *  sidebar follows) and Memo (on every row since the phone writes it — T237). A tap elsewhere closes it. A view-only device has no ⋯.
+ *  sidebar follows) and Memo (on every row since the phone writes it — T241). A tap elsewhere closes it. A view-only device has no ⋯.
  *  End session joined the menu in fb-1123 round 2 (T165, decision 0009 amended).
  *
  * T153_SHOTS=<dir> + T153_LABEL save captures before the checks; T153_BEFORE=1 only takes them (the
@@ -222,7 +222,7 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
     await expect(menu).toHaveCount(0)
     await expect(phone.getByTestId('phone-session-title')).toHaveCount(0)
 
-    // Memo: the memo over the drawer, first page, named (T237 tests writing it)
+    // Memo: the memo over the drawer, first page, named (T241 tests writing it)
     await tap(cdp, phone, more(CHIEF))
     await tap(cdp, phone, '[data-testid="phone-row-menu-memo"]')
     await expect(phone.getByTestId('phone-memo-panel')).toBeVisible()
