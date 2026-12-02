@@ -1,0 +1,158 @@
+/* The Related sheet (PhoneRelatedSheet): the End session sheet's shape, taller, its rows scrolling */
+.phone-related-layer {
+    position: fixed;
+    inset: 0;
+    /* over the chat, the memo and the rename bar; under End session (90) */
+    z-index: 88;
+}
+.phone-related-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+}
+.phone-related-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(var(--phone-visible-height, 100dvh) - 48px);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--background-color);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px 14px 0 0;
+    color: var(--text-primary);
+}
+.phone-related-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 16px;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+.phone-related-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-white);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-related-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 0 12px;
+}
+.phone-related-note {
+    margin: 0;
+    padding: 20px 16px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+.phone-related-group-title {
+    padding: 10px 16px 4px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+}
+.phone-related-self {
+    padding: 8px 16px 2px;
+    font-size: 12px;
+    color: rgba(147, 197, 253, 0.8);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-related-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    /* a finger's size */
+    min-height: 48px;
+    padding: 8px 16px;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+}
+.phone-related-row:active {
+    background: var(--button-hover-bg);
+}
+.phone-related-row .phone-dot {
+    margin-top: 6px;
+}
+.phone-related-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.phone-related-name-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.phone-related-name {
+    min-width: 0;
+    font-size: 15px;
+    color: var(--text-white);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-related-tag {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.phone-related-tag.is-talk {
+    background: rgba(139, 92, 246, 0.15);
+    color: rgb(196, 181, 253);
+}
+.phone-related-workspace {
+    font-size: 12px;
+    color: var(--text-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.phone-related-button[aria-pressed='true'] {
+    background: rgba(59, 130, 246, 0.25);
+    color: var(--text-white);
+}
+/*
+ * The session header at 390 (talk-agent-viz decision, 12-03): Chat | Terminal are icons only, as the Mac header (d5efaf86),
+ * so Memo and Related get a finger's width and the name keeps its room. Kept here, beside the button that needed it.
+ */
+.phone-header .phone-memo-button,
+.phone-header .phone-related-button {
+    width: 44px;
+}
+.phone-header .phone-lens button {
+    width: 44px;
+    height: 34px;
+    padding: 0;
+}
+/*
+ * Wide (PhoneApp WIDE, 768px+): the list stays beside the sheet and tappable, as it stays beside the Dock panel and a
+ * session. The sheet is drawn on <body> (a portal), so the page's .phone-wide class does not reach it — the same query.
+ */
+@media (min-width: 768px) {
+    .phone-related-layer {
+        left: 300px;
+    }
+}
