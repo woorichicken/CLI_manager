@@ -32,6 +32,18 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - 진행 ②(2026-12-02 PR `feat/agent-viz-sidebar-summary`): Settings › Sidebar 「Show Session Status」 아래 스위치 셋(`components/SessionStatusOptions.tsx`, 첫 값 켬 · 점이 꺼지면 흐림) · All sessions(List·Tree) 도구 줄 아래 상태 요약 띠(`Sidebar/SidebarStatusSummary.tsx` — waiting·error·done 알약 + N working, 누르면 거름 · 다시 누름·Esc 로 풂) · 접힌 가지 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`) · 「봄」에 자리에 있음(유휴 < 120초)을 더함(T226·T225). 띠는 Folders 보기엔 없다. 남은 것: 접힌 가지 요약에 error·done 을 더할지(목업은 waiting 만) · Folders 보기 띠.
 - 자리 판정 둘을 한곳으로: 「봄」의 자리에 있음(`src/main/index.ts` `AT_DESK_IDLE_SECONDS`)과 폰 푸시의 `macInUse`(`src/main/phone/phoneSetup.ts` `AT_MAC_IDLE_SECONDS`)가 같은 120초·같은 `powerMonitor.getSystemIdleTime()` 을 따로 읽는다. ② PR 은 T3 경로(phoneSetup)를 섞지 않으려 따로 두었다 — 하나가 바뀔 때 묶는다. Owner: 없음
 
+### 에이전트 시각화 ①②③ — 독립 리뷰가 남긴 nit 묶음(#235 #236 #237)
+- Discovered: 2026-12-02 에이전트 시각화 PR 셋의 독립 리뷰(서브에이전트 — 셋 다 important 0, ship-bar independent-verify).
+- Evidence:
+  - ① #235: 창 포커스를 옮긴 직후 1초쯤 초록이 깜빡일 수 있다(폴러 1초 틱) · T68(opt-in 성능)의 숨긴 창은 늘 「안 봄」이라 초록이 계속 켜진 채 잰다 · `SessionScreenStatus.ts` 의 `judged` 맵 주석이 `hasExited` 정리를 말하지 않는다.
+  - ② #236: 상태 거르기 중 Tree 접기를 누르면 `SidebarSessionTree` 의 `present`(접힌 id 정리)가 거른 줄만 보고 나머지 접힘 기억을 지운다 — 거르기를 풀면 접었던 가지가 펴진다 · 거른 상태의 수가 0 이 돼도 거르기가 저절로 안 풀린다(「Clear filter」만) · 거르는 동안 체크해 둔 세션이 말없이 고른 목록에서 빠진다 · Settings 스위치 셋이 첫 그림에서 한 번 깜빡인다 · 접힌 줄 이름이 가운데 말줄임(「T… ded lead」)이라 읽기 어렵다 · 「봄」의 자리 판정(유휴 120초)이 `src/main/index.ts` 와 `phone/phoneSetup.ts`(`macInUse`) 두 곳에 따로 있다.
+  - ③ #237: Board 칸이 총괄 밑 자식 없는 팀장이면 카드 0장인 빈 칸(머리만)이 생기고, 총괄 바로 밑 작업 세션은 칸 머리로만 보인다 · `AllScreenStatuses.running` 을 만들기만 하고 읽지 않아 Board 를 연 첫 1초쯤 카드가 모두 idle 로 보인다 · `useBoardPeeks` 가 응답이 같아도 3초마다 새 `Map` 으로 setState 한다(메모가 막아 비용은 작다) · Settings 「Show Session Tabs」가 꺼져 있으면 Board 를 뒤로 보낸 뒤 탭이 안 보여 닫을 길이 View ▾ 로 다시 여는 것뿐이다(플러그인 탭도 같음) · Board 는 ② 스위치 「Mark finished sessions you have not seen」을 따르지 않는다(팀장 판정 — 사이드바 설정이라서. 설정 문구에 「사이드바」를 적을지는 열린 질문).
+  - ③ 의 「메인 창 닫힘·렌더러 죽음에 Board 이유(`boardTabOpen`)가 안 풀림」은 ④ Map PR 이 앱 탭 이유를 일반화하며 고친다.
+- Why deferred: 셋 다 머지 기준(T2 GO) 통과 뒤 나온 nit 이고, 기능이 틀리게 동작하지 않는다(깜빡임·빈 칸·정리 순서).
+- Trigger: 에이전트 시각화를 다시 만질 때(④ 뒤 다듬기 PR) · 같은 증상 제보.
+- Fix direction: ② 접힘 정리는 거르기 전 전체 줄로 · 거른 수 0 이면 풂 · 거르기 동안 체크는 유지 · 자리 판정은 한 함수로(모듈화 컨펌 뒤) · ③ 빈 칸은 총괄 직속 리프를 「Not in a tree」 옆 묶음으로 · `running` 이 false 면 카드 자리 「Loading」 · peek 결과가 같으면 setState 안 함.
+- Owner: 없음
+
 ### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
 - Discovered: 2026-12-01 fb-1201 트리아지.
 - Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
