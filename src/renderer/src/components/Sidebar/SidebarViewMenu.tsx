@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type React from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown } from 'lucide-react'
+import { ArrowRight, ChevronDown } from 'lucide-react'
 import { MENU_Z_INDEX } from '../../constants/styles'
+import { BOARD_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 
 /** What the sidebar shows: the workspace folders, or every session as a list or a tree. */
 export type SidebarView = 'folders' | 'list' | 'tree'
@@ -12,6 +13,18 @@ const VIEW_LABELS: Record<SidebarView, string> = {
     list: 'List',
     tree: 'Tree'
 }
+
+/**
+ * Pages under the divider that open as a tab in the main tab row instead of changing the sidebar (agent
+ * visualisation ③, mock V). Map is ④'s and stays out until it has a page — no empty tab.
+ */
+export type ViewTabPage = 'board'
+
+const TAB_PAGES: ViewTabPage[] = ['board']
+
+const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board' }
+
+const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID }
 
 const VIEW_HINTS: Record<SidebarView, string> = {
     folders: 'Sessions under their workspace folders',
@@ -74,6 +87,11 @@ export function SidebarViewMenu({ view, showTree, dimmed, onChoose }: SidebarVie
                         close(true)
                         onChoose(next)
                     }}
+                    onOpenTab={page => {
+                        // the page takes the keys: no refocus of the chip. The view stays (✓ where it was).
+                        close(false)
+                        requestAppPageTab(TAB_IDS[page], TAB_LABELS[page])
+                    }}
                     onClose={close}
                 />
             )}
@@ -81,13 +99,14 @@ export function SidebarViewMenu({ view, showTree, dimmed, onChoose }: SidebarVie
     )
 }
 
-function ViewMenu({ anchor, chip, view, views, onChoose, onClose }: {
+function ViewMenu({ anchor, chip, view, views, onChoose, onOpenTab, onClose }: {
     anchor: HTMLElement
     /** Its own chip: a press there toggles the menu (the chip's onClick), so it does not count as outside. */
     chip: HTMLElement
     view: SidebarView
     views: SidebarView[]
     onChoose: (view: SidebarView) => void
+    onOpenTab: (page: ViewTabPage) => void
     onClose: (refocus: boolean) => void
 }) {
     // Not useCloseOnOutside: that treats every submenu-marked button as inside, so the role/tag filter's
@@ -133,7 +152,8 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onClose }: {
         const jump = e.key === 'Home' ? 'first' : e.key === 'End' ? 'last' : null
         if (!step && !jump) return
         e.preventDefault()
-        const options = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[data-view-option]') ?? [])
+        // the views and the tab pages under the divider, one ring
+        const options = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[data-view-option], [data-view-tab]') ?? [])
         if (options.length === 0) return
         const at = options.indexOf(document.activeElement as HTMLElement)
         const next = jump === 'first' ? 0
@@ -169,6 +189,24 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onClose }: {
                     {view === option && <span aria-hidden>✓</span>}
                 </button>
             ))}
+            {(
+                <>
+                    <div role="separator" className="mt-3.5 mb-1 border-t border-white/[0.08]" />
+                    {TAB_PAGES.map(page => (
+                        <button
+                            key={page}
+                            role="menuitem"
+                            data-view-tab={page}
+                            className={ROW}
+                            title={`Opens ${TAB_LABELS[page]} in a tab — the sidebar stays on ${VIEW_LABELS[view]}`}
+                            onClick={() => onOpenTab(page)}
+                        >
+                            <span className="flex-1">{TAB_LABELS[page]}</span>
+                            <ArrowRight size={12} className="text-gray-400" aria-hidden />
+                        </button>
+                    ))}
+                </>
+            )}
         </div>,
         document.body
     )

@@ -62,8 +62,22 @@ export class SessionScreenStatusPoller {
     private readonly shown = new Map<string, SessionScreenStatus>()
     /** What judge() said last tick, before `done` is applied — the turn-ended edge is read from it. */
     private readonly judged = new Map<string, SessionScreenState>()
+    /**
+     * Whether the sidebar shows the dots (Settings › Sidebar 「Show Session Status」). The poller can also run for
+     * the Board tab alone (agent visualisation ③); then it judges and sends as usual but says `enabled: false`, so
+     * the sidebar rows and session tabs keep their old badges. True by default: a poller started without a reason
+     * behaves as before (the phone's).
+     */
+    private sidebarShown = true
 
     constructor(private readonly deps: Deps) {}
+
+    /** Shown in the sidebar or not, without touching the timer or the marks (a Board tab can keep it running). */
+    setSidebarShown(shown: boolean): void {
+        if (this.sidebarShown === shown) return
+        this.sidebarShown = shown
+        if (this.timer) this.deps.publish({ enabled: shown, running: true, reset: false, changes: [] })
+    }
 
     get running(): boolean {
         return this.timer !== null
@@ -71,7 +85,7 @@ export class SessionScreenStatusPoller {
 
     start(): void {
         if (this.timer) return
-        this.deps.publish({ enabled: true, reset: true, changes: [] })
+        this.deps.publish({ enabled: this.sidebarShown, running: true, reset: true, changes: [] })
         this.timer = setInterval(() => this.safeTick(), SESSION_SCREEN_STATUS_INTERVAL_MS)
         this.safeTick()
     }
@@ -94,12 +108,12 @@ export class SessionScreenStatusPoller {
         this.judged.clear()
         // a turn that ends while the reader is off is never seen ending: no marks survive a stop
         this.deps.unseenDone?.clear()
-        this.deps.publish({ enabled: false, reset: true, changes: [] })
+        this.deps.publish({ enabled: false, running: false, reset: true, changes: [] })
     }
 
     /** What a window that just (re)loaded should show. */
     snapshot(): SessionScreenStatusMessage {
-        return { enabled: this.running, reset: true, changes: [...this.shown.values()] }
+        return { enabled: this.running && this.sidebarShown, running: this.running, reset: true, changes: [...this.shown.values()] }
     }
 
     /** One pass over every session. Public for tests; returns what changed. */
@@ -141,7 +155,7 @@ export class SessionScreenStatusPoller {
             this.deps.unseenDone?.forget(id)
         }
 
-        if (changes.length > 0) this.deps.publish({ enabled: true, reset: false, changes })
+        if (changes.length > 0) this.deps.publish({ enabled: this.sidebarShown, running: true, reset: false, changes })
         this.deps.onTick?.(performance.now() - started, ids.length)
         return changes
     }

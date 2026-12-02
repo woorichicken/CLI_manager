@@ -141,7 +141,7 @@ test.describe('T225 unseen done', () => {
         p.start()
         p.stop()
         expect(unseen.marked().size).toBe(0)
-        expect(p.snapshot()).toEqual({ enabled: false, reset: true, changes: [] })
+        expect(p.snapshot()).toEqual({ enabled: false, running: false, reset: true, changes: [] })
     })
 
     test('the first look at a session already idle is not an ended turn', () => {

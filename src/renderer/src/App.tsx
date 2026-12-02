@@ -61,7 +61,8 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, BOARD_TAB_ID } from './hooks/usePluginTabs'
+import { BoardPage } from './components/Board/BoardPage'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { useDocPanes } from './hooks/useDocPanes'
@@ -332,6 +333,13 @@ function App() {
         if (!isMainAppWindow) return
         window.api.setOnScreenSessions(seenSessionKey ? seenSessionKey.split(',') : [])
     }, [seenSessionKey, isMainAppWindow])
+    // The Board needs the status poller whatever the sidebar's setting: main runs it while a Board tab is open (sent on
+    // mount too, so a reload — which drops the unsaved tab — turns that reason off).
+    const boardTabOpen = pluginTabs.tabs.some((tab) => tab.pluginId === BOARD_TAB_ID)
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        window.api.setBoardTabOpen(boardTabOpen)
+    }, [boardTabOpen, isMainAppWindow])
     // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
     // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
     const pluginFrameCloseRef = useRef<() => void>(() => {})
@@ -2216,7 +2224,18 @@ function App() {
                         )}
 
                         {/* Plugin pages as tabs (decision 0016) — over the terminals, which keep their size underneath */}
-                        {pluginTabs.tabs.map((tab) => (
+                        {pluginTabs.tabs.map((tab) => tab.pluginId === BOARD_TAB_ID ? (
+                            <BoardPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={sortedWorkspaces}
+                                folders={folders}
+                                showWorktrees={settings.showWorktrees ?? true}
+                                showPlayground={settings.showPlayground ?? true}
+                                onShowSession={(id) => showSessions([id])}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                            />
+                        ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage
                                 key={tab.pluginId}
                                 pluginId={tab.pluginId}
