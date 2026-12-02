@@ -44,7 +44,8 @@ test.describe('T208 unit', () => {
         expect(tabs('dictation')).toEqual(['chat'])
         expect(searchSettings('DICTATION', order)![0].matches.map((entry) => entry.title)).toEqual(['Keep dictation log', 'Also keep audio'])
         expect(tabs('tree')).toEqual(['sidebar'])
-        expect(searchSettings('tree', order)![0].matches.map((entry) => entry.title)).toEqual(['Show Session Tree'])
+        // agent viz ②: the collapsed-branch summary is a Tree setting too
+        expect(searchSettings('tree', order)![0].matches.map((entry) => entry.title)).toEqual(['Show Session Tree', 'Summarize collapsed branches'])
         expect(tabs('worktree')).toEqual(['sidebar', 'git'])
         expect(tabs('session tree')).toEqual(['sidebar'])
         expect(tabs('tree dictation')).toEqual([])

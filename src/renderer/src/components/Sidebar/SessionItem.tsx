@@ -8,6 +8,7 @@ import { Reorder, useDragControls, AnimatePresence, motion } from 'framer-motion
 import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
 import { useControlApiMasters } from '../../hooks/useControlApiMasters'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
+import { TreeBranchCount } from './TreeBranchCount'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
 import { InboxDot } from '../Inbox/InboxDot'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
@@ -131,6 +132,8 @@ export interface TreeBranch {
     collapsed: boolean
     /** Every session under this row, at any depth. */
     hiddenCount: number
+    /** Their ids, while folded (the folded row's status summary — agent visualisation ②). */
+    hiddenIds?: readonly string[]
     /** The active session is in the folded part: this row stands in for it. */
     holdsActive: boolean
     onToggle: () => void
@@ -617,13 +620,7 @@ export function SessionItem({
                         </span>
                     )}
                     {treeBranch?.collapsed && !isRenaming && (
-                        <span
-                            data-tree-hidden-count={session.id}
-                            className="shrink-0 px-1 rounded bg-white/5 text-[10px] text-gray-500"
-                            title={`${treeBranch.hiddenCount} folded below`}
-                        >
-                            +{treeBranch.hiddenCount}
-                        </span>
+                        <TreeBranchCount sessionId={session.id} hiddenIds={treeBranch.hiddenIds ?? []} />
                     )}
                     {workspaceLabel && !workspaceLabelFromEnd && !isRenaming && (
                         <span

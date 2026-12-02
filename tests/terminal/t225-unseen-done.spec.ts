@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, chooseSidebarView, LaunchResult, REPO_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, chooseSidebarView, setMainWindowSeen, LaunchResult, REPO_ROOT } from './helpers'
 
 /**
  * T225 — "Finished — not viewed yet" in the sidebar (agent visualisation ①, herdr Done).
@@ -168,5 +168,25 @@ test.describe('T225 unseen done', () => {
         await page.locator(`[data-session-item="${HOME}"]`).click()
         await page.waitForTimeout(2000)
         await expect(dot(page, AWAY)).toHaveCount(0)
+    })
+
+    test('away from the Mac with the window in front (agent viz ② nit): a turn that ends on screen is unseen until you are back', async () => {
+        test.skip(BEFORE, 'capture-only run')
+        ctx = await launch()
+        const { page } = ctx
+        await setMainWindowSeen(ctx, true)
+        await page.locator(`[data-session-item="${WATCH}"]`).click()
+        await waitForAgents(page)
+
+        // focused, but idle past two minutes (the screen may be locked): not seen
+        await setMainWindowSeen(ctx, true, false)
+        await runTurn(page, WATCH, 1)
+        await expect.poll(() => judged(page, WATCH), { timeout: 5_000 }).toBe('done')
+        await page.waitForTimeout(1500)
+        expect(await judged(page, WATCH)).toBe('done')
+
+        // back at the desk with it on screen: cleared within a tick
+        await setMainWindowSeen(ctx, true, true)
+        await expect.poll(() => judged(page, WATCH), { timeout: 5_000 }).toBeNull()
     })
 })

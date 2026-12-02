@@ -231,6 +231,19 @@ const CLOSE_APP_TIMEOUT_MS = 15_000
  * Quits the test app. A close that throws or hangs used to be swallowed and leave the app running
  * (day-1023: a T1 app stayed at CPU 100% for 7 minutes and playwright stopped) — now its process is killed.
  */
+/**
+ * Whether main counts the person as looking at the main window, for "Finished — not viewed yet" (T225). Test windows
+ * are never shown, so never focused: a spec that turns on Settings › Sidebar "Show Session Status" sets this.
+ * `atDesk: false` plays a person away from the Mac (idle past two minutes) with the window still in front.
+ */
+export async function setMainWindowSeen(result: LaunchResult, focused: boolean, atDesk = true): Promise<void> {
+    await result.app.evaluate((_electron, value) => {
+        const g = globalThis as { __mainWindowFocused?: boolean; __atDesk?: boolean }
+        g.__mainWindowFocused = value.focused
+        g.__atDesk = value.atDesk
+    }, { focused, atDesk })
+}
+
 export async function closeApp(result: LaunchResult, timeoutMs = CLOSE_APP_TIMEOUT_MS): Promise<void> {
     // an app that was already closed (a spec's afterEach reusing the last result) throws here: nothing to kill
     let child: ReturnType<ElectronApplication['process']> | undefined

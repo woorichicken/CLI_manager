@@ -29,6 +29,8 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - 정하지 않은 것: 스위치 셋의 첫 값 — 기본 켬으로 두고(상태 점이 꺼져 있으면 셋 다 안 보임) 리뷰에서 바꾼다.
 - 진행(2026-12-02, ③ PR `feat/agent-viz-board`): View ▾ 구분선 아래 「Board →」(Map 줄은 ④ 까지 숨김) · Board 탭(`components/Board/`, 메인 탭 줄의 앱 탭 `app:board`, 저장 안 함) — Group Lead | Status · Board | List · Agent·Role 거르기 · 눈 메뉴(그룹마다 localStorage) · 카드 누르면 그 세션. 폴러는 「켜는 이유」 둘(사이드바 설정 · 열린 Board 탭)로 돈다(T230·T231, 비용 T232). 폰 Board 는 아래 「폰 ↔ Mac 격차 — Board 탭이 폰에 없다」. **남은 것**: ④ Map 탭 + Related 합침.
 - Owner: 팀장 세션 agent-viz (standup-1201 대화 세션이 엶)
+- 진행 ②(2026-12-02 PR `feat/agent-viz-sidebar-summary`): Settings › Sidebar 「Show Session Status」 아래 스위치 셋(`components/SessionStatusOptions.tsx`, 첫 값 켬 · 점이 꺼지면 흐림) · All sessions(List·Tree) 도구 줄 아래 상태 요약 띠(`Sidebar/SidebarStatusSummary.tsx` — waiting·error·done 알약 + N working, 누르면 거름 · 다시 누름·Esc 로 풂) · 접힌 가지 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`) · 「봄」에 자리에 있음(유휴 < 120초)을 더함(T226·T225). 띠는 Folders 보기엔 없다. 남은 것: 접힌 가지 요약에 error·done 을 더할지(목업은 waiting 만) · Folders 보기 띠.
+- 자리 판정 둘을 한곳으로: 「봄」의 자리에 있음(`src/main/index.ts` `AT_DESK_IDLE_SECONDS`)과 폰 푸시의 `macInUse`(`src/main/phone/phoneSetup.ts` `AT_MAC_IDLE_SECONDS`)가 같은 120초·같은 `powerMonitor.getSystemIdleTime()` 을 따로 읽는다. ② PR 은 T3 경로(phoneSetup)를 섞지 않으려 따로 두었다 — 하나가 바뀔 때 묶는다. Owner: 없음
 
 ### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
 - Discovered: 2026-12-01 fb-1201 트리아지.
@@ -152,6 +154,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 폰이 플러그인 서버를 부르게 하는 것은 0009(폰은 정해진 경로만) 를 넓히는 일이라 그 결정과 함께 정한다.
 - Trigger: 폰에서 플러그인 `@` 묶음·패널을 쓰고 싶다는 사람 요청.
 - Fix direction: `@` 묶음 먼저 — 폰 서버 `GET /api/phone/chat/<id>/plugin-mentions?q=`(drive·watch 둘 다 읽기만, main `PluginManager.mentions` 그대로). 패널은 0011 의 `/doc/` 처럼 토큰 경로 + 다리를 폰 서버에 — 0009 갱신이 먼저.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — 사이드바 상태 요약 띠·접힌 가지 요약이 폰에 없다(에이전트 시각화 ②)
+- Discovered: 2026-12-02 에이전트 시각화 ② PR.
+- Evidence: 띠(`Sidebar/SidebarStatusSummary.tsx`)와 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`)은 렌더러 모듈 저장소(`hooks/useSessionScreenStatus.ts`)만 읽는다. 폰 목록(`phone/SessionList.tsx`)은 자기 점(`/api/phone/sessions` 의 상태)을 따로 그리고 접은 폴더 개수만 있다 — 요약 줄도, 상태로 거르기도 없다. 폰은 `done`(안 본 끝남)도 모른다(위 ⓑ).
+- Why deferred: ② 는 Mac 사이드바 범위로 정해졌다. 폰은 한 화면이라 띠를 목록 위에 둘지 검색 줄에 합칠지부터 정해야 한다.
+- Trigger: 폰에서 기다리는 세션만 보고 싶다는 요청, 또는 폰 Board(③ 의 폰 항목)를 시작할 때.
+- Fix direction: 폰 목록 위에 같은 세 알약(목록의 `state` 로 셈 — 서버 변경 없음) → 누르면 `listLines` 로 거름. 접힌 폴더 머리글에 `· k waiting`.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
