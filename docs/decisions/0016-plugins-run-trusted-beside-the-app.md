@@ -3,7 +3,7 @@ description: When adding, installing, running or drawing a plugin (Settings › 
 authority: Rationale for running a person's chosen plugins as trusted code in a process beside the app, drawn in an isolated frame, shared from a pinned Git commit
 status: active
 owner: maintainer
-last-reviewed: 2026-11-29
+last-reviewed: 2026-12-02
 ---
 
 # 0016. Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit
@@ -78,8 +78,10 @@ those do not is three accidents, not a new trust boundary:
 
 ## Reversal
 
-- If plugins become common enough that people install ones they have not read, add a reviewed index (a repository with
-  `index.json` and PR review, as Paseo's registry) before anything that installs from a search.
+- ~~If plugins become common enough that people install ones they have not read, add a reviewed index (a repository with
+  `index.json` and PR review, as Paseo's registry) before anything that installs from a search.~~ Superseded by
+  [0019](0019-plugins-found-by-a-github-topic.md) (2026-12-02): plugins are found first by a self-published GitHub topic, unreviewed;
+  the reviewed index moved to 0019's Reversal.
 - If the phone should draw panels, decide it with 0009 — the phone's server would have to carry the bridge.
 - If a plugin needs to change what a session sends or opens (Paseo's `before` hooks), that is a new decision: it would put a
   plugin's answer in the path of the AI Control API's input (0005), which this record deliberately does not.

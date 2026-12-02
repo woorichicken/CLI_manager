@@ -41,8 +41,9 @@ interface Deps {
     lastTurnError?: (sessionId: string) => string | null
     publish: (message: SessionScreenStatusMessage) => void
     /**
-     * Turns that ended while the person was not looking show as `done` (green). Only the sidebar's poller has
-     * one; the phone's own poller leaves it out, so its turn-end alerts still see `idle`.
+     * Turns that ended while the person was not looking show as `done` (green). The sidebar's poller and the phone's
+     * each have their own (index.ts unseenDone · phoneUnseenDone — stop() clears only this one); the phone's alerts
+     * read `done` as `idle` (PhonePush.onStatus).
      */
     unseenDone?: UnseenDone
     /** Test instrumentation: how long one tick took and how many sessions it covered. */

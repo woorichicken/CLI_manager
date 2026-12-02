@@ -49,8 +49,9 @@ export function dropletFor(previous: ReadonlyMap<string, SeenState> | null, sess
         if (session.state === 'waiting' && before.state !== 'waiting') {
             return { sessionId: session.id, name: session.name, kind: 'waiting', ...(session.question ? { detail: session.question } : {}) }
         }
-        // an agent's long turn ended: working → idle, or on an API error (an exit is not a finished turn) — as PhonePush
-        if (!finished && session.agent && before.state === 'working' && (session.state === 'idle' || session.state === 'error') && now - before.since >= LONG_TURN_MS) {
+        // an agent's long turn ended: working → idle (or `done`, not viewed on the Mac yet), or on an API error (an exit
+        // is not a finished turn) — as PhonePush
+        if (!finished && session.agent && before.state === 'working' && (session.state === 'idle' || session.state === 'done' || session.state === 'error') && now - before.since >= LONG_TURN_MS) {
             finished = { sessionId: session.id, name: session.name, kind: 'finished' }
         }
     }
