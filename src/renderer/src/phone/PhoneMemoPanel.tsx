@@ -173,7 +173,10 @@ export function PhoneMemoPanel({
     const change = (next: string[]): void => {
         pagesRef.current = next
         setPages(next)
-        if (!conflictRef.current) scheduleSave()
+        if (conflictRef.current) return
+        // «Saved» was about the text before this change
+        setSaveState((state) => (state === 'saving' ? state : 'idle'))
+        scheduleSave()
     }
 
     const count = pages?.length ?? 0

@@ -1,0 +1,338 @@
+import { test, expect, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow } from './helpers'
+
+/**
+ * T237 — the phone writes the memo (decision 0009 amendment 2026-12-02), in the app: a 390×844 touch phone
+ * (CDP, scale 3) let in as the Mac's owner, and the Mac's own memo pad open beside it.
+ *
+ *  - typed on the phone → «Saved» → the Mac's open pad shows it without a click, and config.json holds it;
+ *    also when the Mac's window copy was older than its pad (the pad saves without telling App)
+ *  - the Mac typed meanwhile → the phone's save is refused: «Changed on the Mac» · Load Mac's / Keep mine
+ *  - a session without a memo still has 📝 on a drive device, and ⋯ → Memo; the first memo is written there
+ *  - a page hiding a secret is read-only; another page saved → the secret in config.json is untouched
+ *  - the head names the session; with the keyboard up (416 high) the pad and its buttons stay on screen
+ *  - a view-only device reads only, and gets no 📝 where there is no memo
+ *
+ * T237_SHOTS=<dir> + T237_LABEL save captures; T237_BEFORE=1 only takes the «before» captures (the old build).
+ */
+
+const BEFORE = process.env.T237_BEFORE === '1'
+const LABEL = process.env.T237_LABEL ?? 'run'
+const OWNER = 'owner-t237@example.com'
+const PORT = 47937
+const WS = 'w-t237'
+const NOTES = 't237-notes-4000-8000-000000000001'
+const EMPTY = 't237-empty-4000-8000-000000000002'
+const SECRET = 't237-secret-4000-8000-000000000003'
+const BARE = 't237-bare-00-4000-8000-000000000004'
+// built at run time: the secret scan reads test files too
+const KEY = ['sk', 'ant', 'api03', 'T237memoKEYabcdefghijklmnopqrstuvwxyz0123456789'].join('-')
+const SECRET_LINE = `ANTHROPIC_API_KEY=${KEY}`
+
+let result: LaunchResult | null = null
+const tempDirs: string[] = []
+test.afterEach(async () => {
+    if (result) {
+        const done = result
+        result = null
+        const closed = await Promise.race([closeApp(done).then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20_000))])
+        if (!closed) {
+            done.app.process().kill('SIGKILL')
+            fs.rmSync(done.userDataDir, { recursive: true, force: true })
+        }
+    }
+    for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+async function shot(page: Page, name: string): Promise<void> {
+    const dir = process.env.T237_SHOTS
+    if (!dir) return
+    fs.mkdirSync(dir, { recursive: true })
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: path.join(dir, `${name}-${LABEL}.png`) })
+}
+
+async function openPhone(app: ElectronApplication, url: string, partition: string, owner = true): Promise<{ phone: Page; cdp: CDPSession }> {
+    const opened = app.waitForEvent('window')
+    await app.evaluate(({ BrowserWindow, session }, o) => {
+        const jar = session.fromPartition(o.partition)
+        if (o.owner) {
+            jar.webRequest.onBeforeSendHeaders((details, callback) => {
+                callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
+            })
+        }
+        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
+        void win.loadURL(o.url)
+    }, { url, partition, owner: owner ? OWNER : '' })
+    const phone = await opened
+    await phone.waitForLoadState('domcontentloaded')
+    const cdp = await phone.context().newCDPSession(phone)
+    await metrics(cdp, 844)
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await phone.reload()
+    await phone.waitForLoadState('domcontentloaded')
+    return { phone, cdp }
+}
+
+const metrics = (cdp: CDPSession, height: number) =>
+    cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+
+async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void> {
+    const box = await page.locator(selector).first().boundingBox()
+    expect(box, selector).not.toBeNull()
+    const at = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await page.waitForTimeout(60)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}
+
+async function launch(): Promise<{ app: ElectronApplication; page: Page; base: string; userDataDir: string }> {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t237-'))
+    tempDirs.push(home)
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project, { recursive: true })
+    const statusFile = path.join(home, 'tailscale-status.json')
+    fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    result = await launchAppWithWorkspaces(
+        [{
+            id: WS,
+            name: 'T237 project',
+            path: project,
+            sessions: [
+                { id: NOTES, name: 'T237 메모 세션', memo: 'Plan for today\nhttps://example.com/docs/guide' },
+                { id: EMPTY, name: 'T237 empty' },
+                { id: SECRET, name: 'T237 secret', memo: 'Page one notes', memoPages: [`Keys\n${SECRET_LINE}`] },
+                { id: BARE, name: 'T237 bare' }
+            ]
+        }],
+        {
+            settings: { phone: { enabled: true, port: PORT }, showHomeWorkspace: false },
+            env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLIMANAGER_HOME: path.join(home, 'climanager') }
+        }
+    )
+    const { app, page, userDataDir } = result
+    await resizeMainWindow(app, 1280, 800)
+    const state = await page.evaluate(() => window.api.getPhoneState())
+    expect(state.running).toBe(true)
+    return { app, page, base: `http://127.0.0.1:${state.port}`, userDataDir }
+}
+
+/** a session's pages as config.json holds them */
+function storedPages(userDataDir: string, id: string): string[] {
+    const config = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')) as { workspaces: Array<{ sessions: Array<{ id: string; memo?: string; memoPages?: string[] }> }> }
+    const session = config.workspaces.flatMap((w) => w.sessions).find((s) => s.id === id)
+    return [session?.memo ?? '', ...(session?.memoPages ?? [])]
+}
+
+/** the Mac's memo pad of the session on screen, opened */
+async function openMacPad(page: Page, id: string) {
+    await page.locator(`[data-session-item="${id}"]`).first().click()
+    const toggle = page.locator(`[data-session-memo-toggle="${id}"]`)
+    await expect(toggle).toBeVisible({ timeout: 10_000 })
+    await toggle.click()
+    const pad = page.locator('textarea[placeholder="Quick notes..."]')
+    await expect(pad).toBeVisible()
+    return pad
+}
+
+/** typed on the Mac's open pad, at the end of its text: saved over IPC (500ms), which App does not hear */
+async function macType(page: Page, text: string): Promise<void> {
+    const pad = page.locator('textarea[placeholder="Quick notes..."]')
+    if (!(await pad.isVisible())) await page.locator('[data-testid="session-memo-read"]').click()
+    await expect(pad).toBeVisible()
+    await pad.focus()
+    await pad.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length))
+    await page.keyboard.type(text)
+}
+
+/** typed on the phone: the textarea's value set as a keyboard would (input events) */
+async function phoneType(phone: Page, text: string): Promise<void> {
+    await phone.getByTestId('phone-memo-input').fill(text)
+}
+
+test('T237 phone memo: written on the phone, the Mac follows; a Mac edit meanwhile asks first', async () => {
+    test.setTimeout(180_000)
+    const { app, page, base, userDataDir } = await launch()
+    const macPad = await openMacPad(page, NOTES)
+    await expect(macPad).toHaveValue('Plan for today\nhttps://example.com/docs/guide')
+    // the Mac's pad blurred so it shows the reading view, as a person leaves it
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${NOTES}`, 't237-drive')
+    await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+    const panel = phone.getByTestId('phone-memo-panel')
+    await expect(panel).toBeVisible()
+    await expect(phone.getByTestId('phone-memo-text')).toContainText('Plan for today')
+    await shot(phone, 'A-memo-open-390')
+    if (BEFORE) return
+
+    // the head names the session
+    await expect(phone.getByTestId('phone-memo-session')).toContainText('T237 메모 세션')
+    // a link is short in the reading view, as before
+    await expect(phone.getByTestId('phone-memo-link')).toHaveAttribute('href', 'https://example.com/docs/guide')
+    // every control is a finger's size
+    for (const id of ['phone-memo-close', 'phone-memo-new-page']) {
+        const box = (await phone.getByTestId(id).boundingBox())!
+        expect(box.width, id).toBeGreaterThanOrEqual(44)
+        expect(box.height, id).toBeGreaterThanOrEqual(44)
+    }
+
+    // tap the page → it types; typing pauses → Saved
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await expect(phone.getByTestId('phone-memo-input')).toBeVisible()
+    await phoneType(phone, 'Plan for today\nwritten on the phone')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    await shot(phone, 'B-memo-saved-390')
+    expect(storedPages(userDataDir, NOTES)).toEqual(['Plan for today\nwritten on the phone'])
+    // the Mac's open pad follows without a click
+    await expect(page.locator('[data-testid="session-memo-read"]')).toHaveText('Plan for today\nwritten on the phone', { timeout: 10_000 })
+
+    // the keyboard up: Chrome shrinks the page to 416 high — the pad and its buttons stay on screen
+    await phone.getByTestId('phone-memo-input').focus()
+    await metrics(cdp, 416)
+    await expect.poll(() => phone.evaluate(() => window.innerHeight)).toBe(416)
+    for (const id of ['phone-memo-input', 'phone-memo-close', 'phone-memo-new-page', 'phone-memo-status']) {
+        const box = (await phone.getByTestId(id).boundingBox())!
+        expect(box.y + Math.min(box.height, 44), id).toBeLessThanOrEqual(416)
+        expect(box.y, id).toBeGreaterThanOrEqual(0)
+    }
+    await shot(phone, 'C-memo-keyboard-390x416')
+    await metrics(cdp, 844)
+
+    // the Mac types in its pad meanwhile (saved over IPC, which the phone does not hear)
+    await macType(page, ' — from the Mac')
+    await expect.poll(() => storedPages(userDataDir, NOTES)[0]).toBe('Plan for today\nwritten on the phone — from the Mac')
+
+    // the phone's next save is refused: the band, nothing overwritten
+    await phoneType(phone, 'Plan for today\nwritten on the phone, twice')
+    await expect(phone.getByTestId('phone-memo-conflict')).toBeVisible({ timeout: 10_000 })
+    await shot(phone, 'D-memo-conflict-390')
+    expect(storedPages(userDataDir, NOTES)).toEqual(['Plan for today\nwritten on the phone — from the Mac'])
+    // Load Mac's: the Mac's text on the phone, still nothing written
+    await tap(cdp, phone, '[data-testid="phone-memo-load-mac"]')
+    await expect(phone.getByTestId('phone-memo-conflict')).toHaveCount(0)
+    await expect(phone.getByTestId('phone-memo-text')).toContainText('from the Mac')
+    expect(storedPages(userDataDir, NOTES)).toEqual(['Plan for today\nwritten on the phone — from the Mac'])
+
+    // again: the Mac types, the phone types, Keep mine → the phone's text over it, and the Mac follows
+    await macType(page, '!')
+    await expect.poll(() => storedPages(userDataDir, NOTES)[0]).toBe('Plan for today\nwritten on the phone — from the Mac!')
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await phoneType(phone, 'Kept from the phone')
+    await expect(phone.getByTestId('phone-memo-conflict')).toBeVisible({ timeout: 10_000 })
+    await tap(cdp, phone, '[data-testid="phone-memo-keep-mine"]')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    expect(storedPages(userDataDir, NOTES)).toEqual(['Kept from the phone'])
+    await expect(page.getByText('Kept from the phone')).toBeVisible({ timeout: 10_000 })
+
+    // the window's copy older than its pad: the Mac types (App does not hear), then the phone writes back
+    // exactly what App last heard — the pad still follows, because the event says the memo was written
+    await macType(page, ' + Mac')
+    await expect.poll(() => storedPages(userDataDir, NOTES)[0]).toBe('Kept from the phone + Mac')
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+    await tap(cdp, phone, '[data-testid="phone-memo-close"]')
+    await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+    await expect(phone.getByTestId('phone-memo-text')).toContainText('Kept from the phone + Mac')
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await phoneType(phone, 'Kept from the phone')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    expect(storedPages(userDataDir, NOTES)).toEqual(['Kept from the phone'])
+    await expect(page.locator('[data-testid="session-memo-read"]')).toHaveText('Kept from the phone', { timeout: 10_000 })
+
+})
+
+test('T237 phone memo: a first memo on an empty session, a secret page read-only, a watcher reads only', async () => {
+    test.setTimeout(180_000)
+    const { app, page, base, userDataDir } = await launch()
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${EMPTY}`, 't237-drive2')
+    await expect(phone.getByTestId('phone-session')).toBeVisible({ timeout: 15_000 })
+    await shot(phone, 'E-empty-session-390')
+    if (BEFORE) {
+        // the old build: no 📝 for a session without a memo, and the secret page read-only for everyone
+        await phone.goto(`${base}/?session=${SECRET}`)
+        await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+        await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+        await tap(cdp, phone, '[data-testid="phone-memo-next"]')
+        await shot(phone, 'G-secret-page-390')
+        return
+    }
+
+    // a session without a memo: 📝 is there for a drive device, and the first memo is written in it
+    await expect(phone.getByTestId('phone-memo-button')).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+    await expect(phone.getByTestId('phone-memo-input')).toBeVisible()
+    await expect(phone.getByTestId('phone-memo-session')).toContainText('T237 empty')
+    await phoneType(phone, 'first memo, from the phone')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    // a new page, typed, then deleted (a page with text asks twice)
+    await tap(cdp, phone, '[data-testid="phone-memo-new-page"]')
+    await expect(phone.getByTestId('phone-memo-page')).toHaveText('2 / 2')
+    await phoneType(phone, 'second page')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    expect(storedPages(userDataDir, EMPTY)).toEqual(['first memo, from the phone', 'second page'])
+    await shot(phone, 'F-first-memo-390')
+    await tap(cdp, phone, '[data-testid="phone-memo-delete-page"]')
+    await expect(phone.getByTestId('phone-memo-delete-page')).toHaveAttribute('data-state', 'confirm')
+    expect(storedPages(userDataDir, EMPTY)).toHaveLength(2)
+    await tap(cdp, phone, '[data-testid="phone-memo-delete-page"]')
+    await expect(phone.getByTestId('phone-memo-page')).toHaveCount(0)
+    await expect.poll(() => storedPages(userDataDir, EMPTY)).toEqual(['first memo, from the phone'])
+    await tap(cdp, phone, '[data-testid="phone-memo-close"]')
+
+    // the list's ⋯ → Memo, also for a session that has none; over the drawer, named
+    await phone.goto(`${base}/`)
+    const more = `[data-testid="phone-row-more"][data-session-id="${BARE}"]`
+    await expect(phone.locator(more)).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, more)
+    await tap(cdp, phone, '[data-testid="phone-row-menu-memo"]')
+    await expect(phone.getByTestId('phone-memo-session')).toContainText('T237 bare')
+    await expect(phone.getByTestId('phone-memo-input')).toBeVisible()
+    await shot(phone, 'F2-list-memo-390')
+    await tap(cdp, phone, '[data-testid="phone-memo-close"]')
+    expect(storedPages(userDataDir, BARE)).toEqual([''])
+
+    // a page hiding a secret: read-only, delete off; another page saved — the secret stays in config.json
+    await phone.goto(`${base}/?session=${SECRET}`)
+    await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+    await tap(cdp, phone, '[data-testid="phone-memo-next"]')
+    await expect(phone.getByTestId('phone-memo-hidden')).toBeVisible()
+    await expect(phone.getByTestId('phone-memo-text')).not.toContainText(KEY)
+    await expect(phone.getByTestId('phone-memo-delete-page')).toBeDisabled()
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await expect(phone.getByTestId('phone-memo-input')).toHaveCount(0)
+    await shot(phone, 'G-secret-page-390')
+    await tap(cdp, phone, '[data-testid="phone-memo-prev"]')
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await phoneType(phone, 'Page one notes, edited on the phone')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    expect(storedPages(userDataDir, SECRET)).toEqual(['Page one notes, edited on the phone', `Keys\n${SECRET_LINE}`])
+
+    // a view-only device: reads only; no 📝 where there is no memo
+    await page.locator('[title^="Settings"]').first().click()
+    await page.getByTestId('settings-category-phone').click()
+    await page.getByTestId('phone-pair-watch').click()
+    const watchCode = (await page.getByTestId('phone-pair-code-mac').textContent())!.replace(/\D/g, '')
+    const watcher = await openPhone(app, `${base}/`, 't237-watch', false)
+    await watcher.phone.getByTestId('phone-pair-code').fill(watchCode)
+    await watcher.phone.getByTestId('phone-pair-submit').click()
+    await expect(watcher.phone.locator('[data-testid="phone-session-row"]').first()).toBeVisible({ timeout: 15_000 })
+    await watcher.phone.goto(`${base}/?session=${NOTES}`)
+    await expect(watcher.phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await tap(watcher.cdp, watcher.phone, '[data-testid="phone-memo-button"]')
+    await expect(watcher.phone.getByTestId('phone-memo-panel')).toHaveAttribute('data-writable', 'false')
+    await expect(watcher.phone.getByTestId('phone-memo-new-page')).toHaveCount(0)
+    await tap(watcher.cdp, watcher.phone, '[data-testid="phone-memo-text"]')
+    await expect(watcher.phone.getByTestId('phone-memo-input')).toHaveCount(0)
+    // its write is refused by the Mac too
+    const refused = await watcher.phone.evaluate(async (id) => (await fetch(`/api/phone/memo/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pages: ['x'], revision: 'r' }) })).status, NOTES)
+    expect(refused).toBe(403)
+    await watcher.phone.goto(`${base}/?session=${BARE}`)
+    await expect(watcher.phone.getByTestId('phone-session')).toBeVisible({ timeout: 15_000 })
+    await expect(watcher.phone.getByTestId('phone-memo-button')).toHaveCount(0)
+})

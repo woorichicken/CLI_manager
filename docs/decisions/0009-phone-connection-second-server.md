@@ -28,9 +28,9 @@ Everything a phone needs already lives in main: the ptys, their history (the scr
   ([0011](0011-phone-documents-in-a-sandboxed-frame.md)), the Artifact Dock's list (read only; the
   extension's order, untouched), and (when
   the Mac shows the feedback widget, `drive` devices only) the feedback relay — and
-  nothing that creates a session or resizes a pty. `drive` devices may rename a session (0a4bdfff) and
-  end one (f683eafe, see the amendment below) through the Control API service's own rename and
-  close, nothing of their own. The Control API port is never forwarded:
+  nothing that creates a session or resizes a pty. `drive` devices may rename a session (0a4bdfff),
+  end one (f683eafe) and write its memo (see the amendments below) through the Control API service's
+  own rename, close and memo write, nothing of their own. The Control API port is never forwarded:
   its token opens every session and a phone would have to carry it. The phone server calls the same
   `ConversationService` functions the Electron IPC handlers call, in the same process.
 - **Reached through `tailscale serve`, which the person runs.** Settings shows the command and the
@@ -77,6 +77,38 @@ Two differences from the Mac's own close, on purpose:
 - The row leaves the Mac's sidebar with no click at the Mac, so the sidebar shows a line at its
   bottom, «Ended from phone (<device>): <session>» — the paired device's name, or the Tailscale login
   it came in with. With the sidebar closed there is no line (the session is gone either way).
+
+## Amendment 2026-12-02 — the phone may write the memo
+
+The person, 2026-12-02: 「메모 적기 등 안되는 부분들이 있어서 불편한 부분들이 있음」 («writing a memo and the
+like don't work, and that is inconvenient»). The memo panel (📝 on the session screen, ⋯ → Memo in the list)
+writes as well as reads, on a `drive` device: tap the page to type; it saves itself after a pause, and when
+the page turns or the panel closes. New page and Delete work as on the Mac (a page with text asks twice).
+📝 and ⋯ → Memo are there on every session for a `drive` device, so a first memo can start on the phone; a
+view-only device keeps the read-only panel and sees 📝 only where a memo exists.
+
+- **The route.** `POST /api/phone/memo/<id>` `{ pages, revision }` — every page, first page first. `drive`
+  only (403 `view_only`), the Host/Origin checks as every POST, bounds (100 pages × 100,000 characters,
+  2 MiB body → 413), and the device asked again after the body arrived (401). Main stores it through
+  `ControlApiService.setSessionMemo` — `memo` is page 1, `memoPages` the rest, as the Mac's own pad stores
+  it — and the session's `updated` event carries `memoWritten`, so a pad open on the Mac shows the new
+  pages without a click. The event log records `phone-input` «edited the memo», never the text. No AI mark.
+  The Mac's own IPC (`update-session-memo`) is unchanged.
+- **Conflicts.** `GET` returns a `revision` of the stored pages — a hash keyed with a random secret held in
+  main for the run, so a phone holding masked pages and their hash cannot test short secrets against it.
+  A write on an older revision is refused (409 `memo_changed`) with the pad as it is now; the phone shows
+  «Changed on the Mac» with Load Mac's and Keep mine (the same pages again on the new revision). One gap
+  stays: the Mac's pad sends a typing pause later (500ms) without a revision, so while the person types on
+  the Mac the Mac's save lands over the phone's — **in that window the Mac wins**, and a pad that is about
+  to save does not take the phone's pages either.
+- **Masked text is never written back over the Mac's.** Lines leave the Mac through `maskSecrets`, so the
+  phone holds `[REDACTED]` where a secret was and `~` where the home folder was. A write is rebuilt against
+  the pad it was made on (`src/main/phone/phoneMemo.ts`): a page sent back exactly as shown is the Mac's
+  page again (by place, then by order — so deleting or adding another page does not lose it), a line sent
+  back exactly as shown is the Mac's line again, and a changed line that still carries the mask is refused
+  (409 `hidden_text`, nothing written). A page where masking hid a secret (`hidden` in the GET) is
+  read-only on the phone — «This page hides a secret — edit it on the Mac» — and cannot be deleted there.
+  A page whose only mask is the home folder stays editable: its untouched lines come back whole.
 
 ## Consequences
 
