@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { basename, join } from 'path'
 import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
@@ -204,7 +204,7 @@ export class RemoteSessions {
         // and signalled in one synchronous step; one `ps` shared by every session of a wake (`processes`).
         let children: number[] = []
         try {
-            children = descendantsOf(pid, processes ? processes() : listProcesses())
+            children = sshTreeOf(pid, processes ? processes() : listProcesses(), basename(this.ssh))
         } catch {
             children = []
         }
@@ -354,16 +354,27 @@ function infoOf(entry: LiveRemote): RemoteConnectionInfo {
     }
 }
 
-/** Every process under `pid` (not itself), from `ps -A -o pid=,ppid=` output. */
-export function descendantsOf(pid: number, psOutput: string): number[] {
+/**
+ * The launcher's ssh and what it started (a ProxyCommand; the test host's fake remote side), from
+ * `ps -A -o pid=,ppid=,args=`. Only children of `pid` that are ssh (by the name it was started as, or
+ * the script a shell runs) — never the launcher, and never another child of it: a job the login shell
+ * started before `exec /bin/sh` stays a child of the same pid (review — a watcher from .zshenv).
+ */
+export function sshTreeOf(pid: number, psOutput: string, sshName = 'ssh'): number[] {
     const children = new Map<number, number[]>()
+    const args = new Map<number, string>()
     for (const line of psOutput.split('\n')) {
-        const [child, parent] = line.trim().split(/\s+/).map(Number)
-        if (!Number.isInteger(child) || !Number.isInteger(parent)) continue
+        const match = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/.exec(line)
+        if (!match) continue
+        const child = Number(match[1])
+        const parent = Number(match[2])
         children.set(parent, [...(children.get(parent) ?? []), child])
+        args.set(child, match[3] ?? '')
     }
+    const isSsh = (child: number): boolean =>
+        (args.get(child) ?? '').trim().split(/\s+/).slice(0, 2).some((word) => basename(word) === sshName)
     const found: number[] = []
-    const queue = [...(children.get(pid) ?? [])]
+    const queue = (children.get(pid) ?? []).filter(isSsh)
     while (queue.length > 0) {
         const next = queue.shift()!
         if (found.includes(next)) continue
@@ -373,7 +384,7 @@ export function descendantsOf(pid: number, psOutput: string): number[] {
     return found
 }
 
-/** Every process with its parent, for `descendantsOf` — once per wake. */
+/** Every process with its parent and command, for `sshTreeOf` — once per wake. */
 export function listProcesses(): string {
-    return execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5_000 })
+    return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 5_000 })
 }

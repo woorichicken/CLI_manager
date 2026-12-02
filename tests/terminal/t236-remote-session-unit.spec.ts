@@ -18,9 +18,18 @@ import {
     sshConfigHosts,
     type RemoteTarget
 } from '../../src/shared/remoteSession'
-import { RemoteSessions, descendantsOf } from '../../src/main/RemoteSessions'
+import { RemoteSessions, sshTreeOf, listProcesses } from '../../src/main/RemoteSessions'
 import { RemoteTranscripts, parseRemoteSync, remoteSyncCommand, remoteSyncScript } from '../../src/main/RemoteTranscripts'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+
+/** A script named ssh — what main looks for under a launcher — that runs `body` (for the stale-connection tests). */
+function standInSsh(box: Sandbox, body: string): string {
+    const dir = join(box.root, 'stand-in')
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, 'ssh')
+    writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    return path
+}
 
 /**
  * T236 — remote sessions (decision 0018), Electron-free. The launcher goes through four shells
@@ -297,9 +306,9 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
             remote.launchCommand(SESSION_ID, { host: 'macmini' })
             remote.noteOutput(SESSION_ID, MARK('connected'))
-            const launcher = spawn('/bin/sh', ['-c', "trap '' INT; sleep 30"], { stdio: 'ignore' })
+            const launcher = spawn('/bin/sh', ['-c', `${shQuote(standInSsh(box, "trap '' INT; sleep 30"))}; exit 0`], { stdio: 'ignore' })
             try {
-                await expect.poll(() => descendantsOf(launcher.pid!, spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout).length).toBeGreaterThan(0)
+                await expect.poll(() => sshTreeOf(launcher.pid!, listProcesses()).length).toBeGreaterThan(0)
                 expect(remote.retryNow(SESSION_ID, launcher.pid!, 'stale')).toBe(true)
                 expect(remote.state(SESSION_ID)).toBe('waiting')
                 expect(remote.retryNow(SESSION_ID, launcher.pid!, 'stale')).toBe(false) // once per wake
@@ -367,10 +376,10 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
             expect(remote.state(other)).toBe('connected')
             expect(existsSync(join(dir, `${other}.sh.retry`))).toBe(false)
             // a launcher with its ssh: waiting first, then the ssh (here a sleep) is ended
-            const launcher = spawn('/bin/sh', ['-c', 'sleep 30; exit 0'], { stdio: 'ignore' })
+            const launcher = spawn('/bin/sh', ['-c', `${shQuote(standInSsh(box, 'sleep 30'))}; exit 0`], { stdio: 'ignore' })
             const ended = new Promise<void>((resolve) => launcher.on('exit', () => resolve()))
             const start = Date.now()
-            while (Date.now() - start < 2_000 && descendantsOf(launcher.pid!, spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout).length === 0) {
+            while (Date.now() - start < 2_000 && sshTreeOf(launcher.pid!, listProcesses()).length === 0) {
                 spawnSync('sleep', ['0.05'])
             }
             expect(remote.retryNow(other, launcher.pid!, 'stale')).toBe(true)
@@ -406,10 +415,39 @@ test.describe('T236 remote sessions — connection state (2nd stage ①)', () =>
         }
     })
 
-    test('descendants: ssh and what it started, never the launcher or another tree', () => {
-        const ps = ' 10 1\n 20 10\n 21 20\n 22 21\n 30 1\n 31 30\nbad line\n'
-        expect(descendantsOf(10, ps).sort()).toEqual([20, 21, 22])
-        expect(descendantsOf(99, ps)).toEqual([])
+    test('ssh tree: ssh and what it started, never the launcher, another child of it or another tree', () => {
+        const ps = ' 10 1 /bin/sh /tmp/r/x.sh\n 20 10 ssh -t macmini cmd\n 21 20 /bin/sh -c nc host 22\n 22 21 nc host 22\n 25 10 /bin/zsh -c watch-stuff\n 26 25 sleep 30\n 30 1 ssh other\n 31 30 x\n 40 10 /bin/sh /tmp/box/bin/ssh -t h\nbad line\n'
+        expect(sshTreeOf(10, ps).sort()).toEqual([20, 21, 22, 40])
+        expect(sshTreeOf(10, ps, 'ssh-custom')).toEqual([])
+        expect(sshTreeOf(99, ps)).toEqual([])
+    })
+
+    test('review: a long sleep ends only the launcher\'s ssh — a job the login shell left under it keeps running', async () => {
+        const box = sandbox()
+        try {
+            const remote = new RemoteSessions({ dir: join(box.root, 'remote'), sshBinary: join(box.bin, 'ssh') })
+            remote.launchCommand(SESSION_ID, { host: 'macmini' })
+            remote.noteOutput(SESSION_ID, MARK('connected'))
+            // a stand-in ssh (a script named ssh) beside a watcher job started before it (job control: not INT-immune)
+            const fakeSsh = standInSsh(box, 'sleep 30')
+            const watcherPid = join(box.root, 'watcher.pid')
+            const launcher = spawn('/bin/sh', ['-c', `set -m; sleep 31 & echo $! > ${shQuote(watcherPid)}; ${shQuote(fakeSsh)}; exit 0`], { stdio: 'ignore' })
+            const ended = new Promise<void>((resolve) => launcher.on('exit', () => resolve()))
+            let watcher = 0
+            try {
+                await expect.poll(() => sshTreeOf(launcher.pid!, listProcesses()).length).toBeGreaterThan(0)
+                watcher = Number(readFileSync(watcherPid, 'utf8'))
+                expect(remote.retryNow(SESSION_ID, launcher.pid!, 'stale')).toBe(true)
+                await ended // the ssh ended; the launcher went on
+                await new Promise((resolve) => setTimeout(resolve, 300))
+                expect(() => process.kill(watcher, 0)).not.toThrow() // the watcher was not signalled
+            } finally {
+                launcher.kill('SIGKILL')
+                if (watcher) try { process.kill(watcher, 'SIGKILL') } catch { /* gone */ }
+            }
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
     })
 
     test('a marker split across chunks is found once; other OSC and text are not markers', () => {

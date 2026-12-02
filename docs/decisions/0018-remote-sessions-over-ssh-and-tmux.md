@@ -76,7 +76,7 @@ needs ssh access and, to survive a dropped connection, tmux.
     a try (`connecting`) it is left alone: it may be a password or host key prompt.
   - After a sleep longer than ssh's keepalive window (45 s), a connection that still reads as up is dead: the state
     goes to `waiting` first (nothing typed lands in the launcher), then ssh and what it started get SIGINT (one `ps`
-    per wake) and it redials at once — not after the keepalive runs out. Measured on macOS: SIGINT ends a connected
+    per wake; only the launcher's ssh child by name — another job the login shell left under it is not touched) and it redials at once — not after the keepalive runs out. Measured on macOS: SIGINT ends a connected
     ssh with 255 and a still-connecting one with 130, silently; SIGTERM gives 143 and `/bin/sh` prints «Terminated»
     with the whole command. The launcher reconnects on 255 and 130. Once per session in 5 s; no marker within 3 s
     (the ssh did not end) puts the state back to up. The Chat sync's ssh masters are closed too (`ssh -O exit`). A
