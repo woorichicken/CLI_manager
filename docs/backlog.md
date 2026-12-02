@@ -63,6 +63,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
   - Shift+Enter 같은 확장 키가 tmux 를 지나는지 확인 안 함(`set -s extended-keys on` 후보). `-f /dev/null` 이라 tmux 안 TERM 이 기본값 — 실제 Claude 의 색·키는 아직 본 적 없다(맥미니 Claude 로그인 만료로 1단계는 맨 셸까지만 실호스트 확인).
   - 런처가 끝난 원격 세션(원격에서 exit·폴더 없음)은 다시 붙는 길이 없다 — 지우고 새로 만들어야 한다. 세션 메뉴 「Reconnect」 후보. (2단계 ④: 호스트의 tmux 가 살아 있으면 New session 「Session」에서 붙을 수 있다 — Control API `open` 에는 아직 붙기 인자가 없다.)
   - 인증 실패·호스트 키 오류도 ssh 종료코드가 255 라 3초마다 끝없이 다시 시도한다 — 2단계 ①부터 한 번도 안 붙었으면 빨간 「cannot connect」로 보인다. 연속 N번이면 멈추고 터미널에 이유를 보이기는 아직.
+  - 독립 검토(2026-12-02, c9c780e 뒤 남은 낮은 것): ① 대화 id 로만 원격 사본을 고르므로, 같은 UUID 를 로컬에서 resume 한 세션도 원격 사본을 읽는다(기록을 기계 사이에 복사했을 때만) — `pinnedFile` 에 세션 key 를 넘기기. ② 런처가 실패했거나 끝난 저장 원격 세션의 거절 문구도 「still connecting」이다. ③ 원격 연결이 끊긴 채 Terminal → Chat 초안 옮기기는 「입력칸이 안 비었다」로 보인다(실제 이유는 연결).
 - Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
 - Owner: 없음
 
