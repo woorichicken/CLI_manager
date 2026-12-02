@@ -173,7 +173,9 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
         const lens = box('.phone-lens')
         return { titleWidth: title.width, memoRight: memo.right, relatedLeft: related.left, relatedRight: related.right, lensLeft: lens.left, lensRight: lens.right, width: window.innerWidth }
     })
-    expect(header.titleWidth, 'the name keeps room').toBeGreaterThan(60)
+    // before the Related button the name had 92px here (memo 36 + Chat | Terminal); the pair of 30px buttons leaves it 64+
+    expect(header.titleWidth, 'the name keeps room').toBeGreaterThanOrEqual(64)
+    expect(header.relatedRight - header.relatedLeft).toBeGreaterThanOrEqual(30)
     expect(header.relatedLeft).toBeGreaterThanOrEqual(header.memoRight - 0.5)
     expect(header.lensLeft).toBeGreaterThanOrEqual(header.relatedRight - 0.5)
     expect(header.lensRight).toBeLessThanOrEqual(header.width)

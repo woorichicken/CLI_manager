@@ -134,3 +134,14 @@
     background: rgba(59, 130, 246, 0.25);
     color: var(--text-white);
 }
+/*
+ * Memo and Related side by side in the header: narrower than the other icon buttons and drawn as one pair, so the
+ * session's name keeps its room at 390 next to Chat | Terminal (T247 measures it). Still a finger's height.
+ */
+.phone-header .phone-memo-button,
+.phone-header .phone-related-button {
+    width: 30px;
+}
+.phone-header .phone-memo-button + .phone-related-button {
+    margin-left: -6px;
+}

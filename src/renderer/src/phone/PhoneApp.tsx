@@ -499,6 +499,10 @@ export function PhoneApp() {
                         chatPreferences={chatPreferences}
                         onSessionLink={openSessionLink}
                         stateOf={(id) => data?.sessions.find((s) => s.id === id)?.state}
+                        onOpenSession={(id) => {
+                            const target = data?.sessions.find((s) => s.id === id)
+                            if (target) open(target)
+                        }}
                         onMenu={() => setDrawer(true)}
                         onLens={(next) => {
                             rememberLens(session.id, next)

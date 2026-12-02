@@ -53,7 +53,8 @@ export function SessionScreen({
     refreshing = false,
     chatPreferences,
     onSessionLink,
-    stateOf
+    stateOf,
+    onOpenSession
 }: {
     session: PhoneSession
     lens: SessionLens
@@ -73,6 +74,8 @@ export function SessionScreen({
     onSessionLink?: (uri: string) => void
     /** the list's state of another session, for the Related sheet's dots */
     stateOf?: (id: string) => PhoneSessionState | undefined
+    /** show another session by its id (the Related sheet's rows) */
+    onOpenSession?: (id: string) => void
 }) {
     const [file, setFile] = useState<PhoneFileTarget | null>(null)
     // the phone's Back closes the panel. The entry holds the same address: a file's path stays out of the
@@ -268,7 +271,7 @@ export function SessionScreen({
                     onClose={closeRelated}
                     onOpen={(id) => {
                         // after Back has landed: moving first, Back would undo the move
-                        afterHistoryBack(() => onSessionLink?.(`climanager://session/${id}`))
+                        afterHistoryBack(() => onOpenSession?.(id))
                         closeRelated()
                     }}
                 />
