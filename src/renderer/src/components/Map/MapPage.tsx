@@ -4,7 +4,7 @@ import { chatAgentOf } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
-import { useBoardPeeks } from '../../hooks/useBoardPeeks'
+import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
@@ -167,6 +167,14 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     }, [hoverId])
     const hoverIds = useMemo(() => (peekId ? [peekId] : []), [peekId])
     const hoverPeeks = useBoardPeeks(hoverIds, active && peekId !== null)
+    // A peek that brings nothing new does not render, so the card's 「now」 needs its own clock — only while a card is
+    // up, so a map nobody hovers renders nothing for it (#249 review).
+    const [agoClock, setAgoClock] = useState(0)
+    useEffect(() => {
+        if (!active || peekId === null) return
+        const timer = window.setInterval(() => setAgoClock(tick => tick + 1), AGO_REFRESH_MS)
+        return () => window.clearInterval(timer)
+    }, [active, peekId])
 
     const setFilter = (next: RelationFilterKey): void => {
         setFilterState(next)
@@ -201,7 +209,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             agent: chatAgentOf(found.session.cliToolName) ?? agentOfCommand(found.session.cliCommand ?? found.session.initialCommand),
             templateId: found.session.templateId
         }
-    }, [hoverId, index, statuses, hoverPeeks, relations, workspaces])
+        // agoClock: not read, but its tick is what reads Date.now() again for a quiet session
+    }, [hoverId, index, statuses, hoverPeeks, relations, workspaces, agoClock])
 
     // Esc while the tab is in front: the list's layers first (New session box, help, name filter), then back to the
     // session tab. On the window, not the page: a closed box or a removed row leaves the focus on the body. Only while

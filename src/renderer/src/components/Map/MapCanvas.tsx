@@ -20,6 +20,11 @@ const BULGE = 110
  * spilling over it grew the scroll area, the scroll bar took width and Around laid itself out again (④).
  */
 const CARD_HEIGHT = 170
+/**
+ * The canvas is never shorter than a card plus a little: a session alone (Around with no relations) lays out 66px
+ * tall, and a card opening upward from there went past the canvas's top and was cut off (#249 review).
+ */
+const MIN_CANVAS_HEIGHT = CARD_HEIGHT + 8
 
 export interface MapCanvasNotes {
     /** «+N below» under a lower node (Around). */
@@ -134,6 +139,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     const hover = useCallback((id: string | null): void => latest.current.onHover(id), [])
 
     const hovered = hoverId ? byId.get(hoverId) : undefined
+    const height = Math.max(layout.height, MIN_CANVAS_HEIGHT)
     const drawEdge = (edge: MapEdge, index: number): React.ReactNode => {
         const a = byId.get(edge.from)
         const b = byId.get(edge.to)
@@ -156,8 +162,8 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     }
 
     return (
-        <div className="relative shrink-0" style={{ width: layout.width, height: layout.height }} data-map-canvas>
-            <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
+        <div className="relative shrink-0" style={{ width: layout.width, height }} data-map-canvas>
+            <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={height} aria-hidden>
                 {layout.edges.map(drawEdge)}
             </svg>
             {notes?.looseTop != null && (
@@ -192,14 +198,14 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
             {hovered && card && (
                 <div
                     className="absolute z-10 pointer-events-none"
-                    data-map-card-place={hovered.y + 4 + CARD_HEIGHT > layout.height ? 'up' : 'down'}
+                    data-map-card-place={hovered.y + 4 + CARD_HEIGHT > height ? 'up' : 'down'}
                     style={{
                         ...(hovered.x + hovered.width + 280 > layout.width
                             ? { right: layout.width - hovered.x + 10 }
                             : { left: hovered.x + hovered.width + 10 }),
                         // near the bottom it opens upward, never past the top
-                        ...(hovered.y + 4 + CARD_HEIGHT > layout.height
-                            ? { bottom: Math.max(0, Math.min(layout.height - hovered.y - 4, layout.height - CARD_HEIGHT)) }
+                        ...(hovered.y + 4 + CARD_HEIGHT > height
+                            ? { bottom: Math.max(0, Math.min(height - hovered.y - 4, height - CARD_HEIGHT)) }
                             : { top: hovered.y + 4 })
                     }}
                 >

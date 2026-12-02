@@ -17,6 +17,8 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, open
  * - ⌥ double-click opens the session beside once and does not re-centre the map.
  * - the hover card of the lowest pill stays inside the canvas (it grew the scroll area).
  * - the List sent behind the sessions comes back fresh (its name filter used to stay).
+ * - #249 review: a session with no relations, Around · Map — its card stays inside a canvas only one pill tall (it
+ *   opened upward past the top), and the card's 「now」 moves on while the pointer rests (a quiet peek did not render).
  *
  * Fails on the code before this change: ↰ names API lead, there is no Also related filter, the legend has two kinds,
  * Esc also sends the Map behind, the card grows the scroll area, the name filter stays.
@@ -170,6 +172,44 @@ test.describe('T253 map nits (④ · blind QA)', () => {
         await page.waitForTimeout(600)
         expect(await page.locator('[data-terminal-slot]').evaluateAll(els => els.map(el => el.getAttribute('data-terminal-slot')))).toEqual([WEB, LOAD])
         expect(await mapPage(page).getAttribute('data-map-around')).toBeNull()
+    })
+
+    test('a session alone: the card stays in the canvas, and its time moves on while hovered (#249 review)', async () => {
+        test.skip(BEFORE, 'no captures here')
+        test.setTimeout(120_000)
+        const LONE = 'q-loose-0'
+        ctx = await launch()
+        const { page, app } = ctx
+        await resizeMainWindow(app, 1280, 800)
+        await page.locator(`[data-session-item="${LONE}"]`).first().click()
+        await openMapAround(page, LONE)
+        await page.locator('[data-map-view-option="map"]').click()
+        await expect(page.locator('[data-map-page] [data-map-node]')).toHaveCount(1)
+
+        await node(page, LONE).hover()
+        const card = page.locator('[data-map-page] [data-map-card]')
+        await expect(card).toBeVisible()
+        await page.waitForTimeout(300)
+        const boxes = await page.evaluate(() => {
+            const rect = (selector: string) => {
+                const r = document.querySelector(selector)!.getBoundingClientRect()
+                return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) }
+            }
+            return { card: rect('[data-map-page] [data-map-card]'), canvas: rect('[data-map-page] [data-map-canvas]'), scroll: rect('[data-map-page] [data-map-scroll]') }
+        })
+        await shot(page, 'lone-card')
+        for (const outer of [boxes.canvas, boxes.scroll]) {
+            expect(boxes.card.top, JSON.stringify(boxes)).toBeGreaterThanOrEqual(outer.top)
+            expect(boxes.card.bottom, JSON.stringify(boxes)).toBeLessThanOrEqual(outer.bottom)
+        }
+
+        // the shell's prompt was its last output: 「now」 — then two minutes pass with the pointer still on the pill
+        await expect(card).toContainText('· now', { timeout: 10_000 })
+        await page.evaluate(() => {
+            const real = Date.now.bind(Date)
+            Date.now = () => real() + 120_000
+        })
+        await expect(card).toContainText('· 2m', { timeout: 40_000 })
     })
 
     test('the lowest pill’s card stays in the canvas; the List comes back fresh', async () => {

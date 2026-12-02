@@ -9,6 +9,13 @@ import type { SessionPeek } from '../../../shared/types'
 export const BOARD_PEEK_INTERVAL_MS = 3000
 
 /**
+ * How often a card's 「3m」 time is worked out again (Board cards, the Map's hover card). A peek that brings nothing new
+ * does not re-render (samePeeks), so a quiet session needs this clock or its 「now」 lingers. Coarser than the times
+ * themselves (minutes) would let a 「now」 stay too long.
+ */
+export const AGO_REFRESH_MS = 30_000
+
+/**
  * Last line and last output time of the Board's sessions, read only while the Board is in front (`active`). Behind
  * another tab nothing is read; the last answer is kept so the cards do not blank out when it comes back.
  */

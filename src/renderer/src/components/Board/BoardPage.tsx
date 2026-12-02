@@ -4,7 +4,7 @@ import { chatAgentOf } from '../../../../shared/conversation'
 import { agentOfCommand, AGENT_CLIS, type AgentCli } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
-import { useBoardPeeks } from '../../hooks/useBoardPeeks'
+import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
@@ -32,13 +32,6 @@ import {
 import type { BoardCardModel } from './BoardCard'
 import { BoardList, LeadLanes, StatusColumns } from './BoardLanes'
 import { BoardToolbar } from './BoardToolbar'
-
-/**
- * How often the cards' 「3m」 times are worked out again. They used to move with every peek; a peek that brings
- * nothing new no longer re-renders (③), so a quiet board needs its own clock. Coarser than the times themselves
- * (minutes) would let a 「now」 linger.
- */
-const AGO_REFRESH_MS = 30_000
 
 const GROUP_KEY = 'board-group'
 const LAYOUT_KEY = 'board-layout'
