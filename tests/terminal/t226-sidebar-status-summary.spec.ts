@@ -138,7 +138,8 @@ test.describe('T226 sidebar status summary', () => {
         await resizeMainWindow(app, 1280, 800)
         await setUp(ctx)
         await expect(page.locator(`[data-session-item="${ASK}"] [data-session-status]`)).toHaveAttribute('data-session-status', 'waiting', { timeout: 15_000 })
-        await expect(page.locator(`[data-session-item="${DONE}"] [data-session-status]`)).toHaveAttribute('data-session-status', 'done', { timeout: 15_000 })
+        // the old build has no done state: capture it as it is
+        if (!BEFORE) await expect(page.locator(`[data-session-item="${DONE}"] [data-session-status]`)).toHaveAttribute('data-session-status', 'done', { timeout: 15_000 })
         await page.waitForTimeout(1500)
         await shot(page, 'tree-1280-256')
         await setSidebarWidth(page, 340)
@@ -147,7 +148,14 @@ test.describe('T226 sidebar status summary', () => {
         await resizeMainWindow(app, 390, 800)
         await shot(page, 'tree-390')
         await resizeMainWindow(app, 1280, 800)
-        if (BEFORE) return
+        if (BEFORE) {
+            // the Settings tab as it was, for the review's before
+            await page.locator('button[title^="Settings"]').click()
+            await page.getByTestId('settings-category-sidebar').click()
+            await page.getByTestId('settings-show-session-status').scrollIntoViewIfNeeded()
+            await shot(page, 'settings')
+            return
+        }
 
         // the line: counts of what the list shows, a 0 dim and not pressable
         await expect(pill(page, 'waiting')).toHaveAttribute('data-count', '2', { timeout: 10_000 })
@@ -224,6 +232,7 @@ test.describe('T226 sidebar status summary', () => {
         await openSidebarSettings()
         await expect(page.getByTestId('settings-session-status-options')).not.toHaveAttribute('data-dimmed', 'true')
         for (const key of ['markUnseenDone', 'statusSummary', 'summarizeCollapsedBranches']) await expect(option(key)).toHaveAttribute('aria-pressed', 'true')
+        await page.getByTestId('settings-show-session-status').scrollIntoViewIfNeeded()
         await shot(page, 'settings')
         // unseen-done off: the green dot and the done pill go; main still holds the mark
         await option('markUnseenDone').click()
