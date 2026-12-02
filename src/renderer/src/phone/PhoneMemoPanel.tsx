@@ -279,58 +279,19 @@ export function PhoneMemoPanel({
                 </button>
             </header>
             {canWrite && pages !== null && (
-                <div className="phone-memo-tools">
-                    <button type="button" className="phone-icon-button" aria-label="New page" data-testid="phone-memo-new-page" onClick={addPage} disabled={conflict !== null}>
-                        <FilePlus size={17} />
-                    </button>
-                    {count > 1 && (
-                        <button
-                            type="button"
-                            className={`phone-icon-button${confirmingDelete ? ' is-danger' : ''}`}
-                            aria-label={confirmingDelete ? 'Tap again to delete this page' : 'Delete this page'}
-                            data-testid="phone-memo-delete-page"
-                            data-state={confirmingDelete ? 'confirm' : 'idle'}
-                            onClick={deletePage}
-                            disabled={pageHidden || conflict !== null}
-                        >
-                            <Trash2 size={17} />
-                        </button>
-                    )}
-                    <span className="phone-memo-status" data-testid="phone-memo-status" data-state={saveState} role="status">
-                        {confirmingDelete
-                            ? 'Tap again to delete'
-                            : saveState === 'saving'
-                              ? 'Saving…'
-                              : saveState === 'saved'
-                                ? 'Saved'
-                                : saveState === 'failed' && conflict === null
-                                  ? `Not saved${saveError ? ` — ${saveError}` : ''}`
-                                  : ''}
-                    </span>
-                    {saveState === 'failed' && conflict === null && (
-                        <button type="button" className="phone-memo-retry" data-testid="phone-memo-retry" onClick={() => void save()}>
-                            Retry
-                        </button>
-                    )}
-                </div>
-            )}
-            {conflict && (
-                <div className="phone-memo-conflict" data-testid="phone-memo-conflict" role="alert">
-                    <span>Changed on the Mac while you were writing.</span>
-                    <div className="phone-memo-conflict-actions">
-                        <button type="button" data-testid="phone-memo-load-mac" onClick={loadMacs}>
-                            Load Mac's
-                        </button>
-                        <button type="button" data-testid="phone-memo-keep-mine" onClick={keepMine}>
-                            Keep mine
-                        </button>
-                    </div>
-                </div>
-            )}
-            {canWrite && pageHidden && (
-                <p className="phone-memo-hidden" data-testid="phone-memo-hidden">
-                    <Lock size={13} aria-hidden="true" /> This page hides a secret — edit it on the Mac.
-                </p>
+                <MemoTools
+                    count={count}
+                    pageHidden={pageHidden}
+                    conflict={conflict !== null}
+                    confirmingDelete={confirmingDelete}
+                    saveState={saveState}
+                    saveError={saveError}
+                    onAdd={addPage}
+                    onDelete={deletePage}
+                    onRetry={() => void save()}
+                    onLoadMacs={loadMacs}
+                    onKeepMine={keepMine}
+                />
             )}
             {typing ? (
                 <textarea
@@ -363,25 +324,115 @@ export function PhoneMemoPanel({
                         }, 0)
                     }}
                 >
-                    {failed ? (
-                        <p className="phone-memo-empty">Couldn't read the memo from the Mac.</p>
-                    ) : pages === null ? (
-                        <p className="phone-memo-empty">Reading…</p>
-                    ) : page.trim() === '' ? (
-                        <p className="phone-memo-empty">This page is empty.</p>
-                    ) : (
-                        splitMemoLinks(page).map((segment, i) =>
-                            segment.type === 'link' ? (
-                                <a key={i} href={segment.url} target="_blank" rel="noopener noreferrer" title={segment.url} data-testid="phone-memo-link">
-                                    {shortenUrl(segment.url)}
-                                </a>
-                            ) : (
-                                <span key={i}>{segment.text}</span>
-                            )
-                        )
-                    )}
+                    <MemoReading failed={failed} page={pages === null ? null : page} />
                 </div>
             )}
         </section>
+    )
+}
+
+/** The page as text: links short and tappable, as the Mac's reading view shows them. */
+function MemoReading({ failed, page }: { failed: boolean; page: string | null }) {
+    if (failed) return <p className="phone-memo-empty">Couldn't read the memo from the Mac.</p>
+    if (page === null) return <p className="phone-memo-empty">Reading…</p>
+    if (page.trim() === '') return <p className="phone-memo-empty">This page is empty.</p>
+    return (
+        <>
+            {splitMemoLinks(page).map((segment, i) =>
+                segment.type === 'link' ? (
+                    <a key={i} href={segment.url} target="_blank" rel="noopener noreferrer" title={segment.url} data-testid="phone-memo-link">
+                        {shortenUrl(segment.url)}
+                    </a>
+                ) : (
+                    <span key={i}>{segment.text}</span>
+                )
+            )}
+        </>
+    )
+}
+
+/** The pad's tools under its head (drive devices): new page, delete, what the save did — and the band a 409 brings. */
+function MemoTools({
+    count,
+    pageHidden,
+    conflict,
+    confirmingDelete,
+    saveState,
+    saveError,
+    onAdd,
+    onDelete,
+    onRetry,
+    onLoadMacs,
+    onKeepMine
+}: {
+    count: number
+    pageHidden: boolean
+    conflict: boolean
+    confirmingDelete: boolean
+    saveState: SaveState
+    saveError: string | null
+    onAdd: () => void
+    onDelete: () => void
+    onRetry: () => void
+    onLoadMacs: () => void
+    onKeepMine: () => void
+}) {
+    const failed = saveState === 'failed' && !conflict
+    const status = confirmingDelete
+        ? 'Tap again to delete'
+        : saveState === 'saving'
+          ? 'Saving…'
+          : saveState === 'saved'
+            ? 'Saved'
+            : failed
+              ? `Not saved${saveError ? ` — ${saveError}` : ''}`
+              : ''
+    return (
+        <>
+            <div className="phone-memo-tools">
+                <button type="button" className="phone-icon-button" aria-label="New page" data-testid="phone-memo-new-page" onClick={onAdd} disabled={conflict}>
+                    <FilePlus size={17} />
+                </button>
+                {count > 1 && (
+                    <button
+                        type="button"
+                        className={`phone-icon-button${confirmingDelete ? ' is-danger' : ''}`}
+                        aria-label={confirmingDelete ? 'Tap again to delete this page' : 'Delete this page'}
+                        data-testid="phone-memo-delete-page"
+                        data-state={confirmingDelete ? 'confirm' : 'idle'}
+                        onClick={onDelete}
+                        disabled={pageHidden || conflict}
+                    >
+                        <Trash2 size={17} />
+                    </button>
+                )}
+                <span className="phone-memo-status" data-testid="phone-memo-status" data-state={saveState} role="status">
+                    {status}
+                </span>
+                {failed && (
+                    <button type="button" className="phone-memo-retry" data-testid="phone-memo-retry" onClick={onRetry}>
+                        Retry
+                    </button>
+                )}
+            </div>
+            {conflict && (
+                <div className="phone-memo-conflict" data-testid="phone-memo-conflict" role="alert">
+                    <span>Changed on the Mac while you were writing.</span>
+                    <div className="phone-memo-conflict-actions">
+                        <button type="button" data-testid="phone-memo-load-mac" onClick={onLoadMacs}>
+                            Load Mac's
+                        </button>
+                        <button type="button" data-testid="phone-memo-keep-mine" onClick={onKeepMine}>
+                            Keep mine
+                        </button>
+                    </div>
+                </div>
+            )}
+            {pageHidden && (
+                <p className="phone-memo-hidden" data-testid="phone-memo-hidden">
+                    <Lock size={13} aria-hidden="true" /> This page hides a secret — edit it on the Mac.
+                </p>
+            )}
+        </>
     )
 }
