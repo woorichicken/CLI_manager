@@ -1309,8 +1309,6 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     // terminal history comes back from the main-process mirror.
     const window = mainWindow
     const reloads: number[] = []
-    // a reloading renderer reports its screen again once it is up; until then nothing is on it
-    window.webContents.on('did-start-loading', () => unseenDone.setOnScreen([]))
     window.webContents.on('render-process-gone', (_event, details) => {
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
         if (details.reason === 'clean-exit' || window.isDestroyed()) return
