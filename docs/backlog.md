@@ -33,13 +33,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - 진행 ②(2026-12-02 PR `feat/agent-viz-sidebar-summary`): Settings › Sidebar 「Show Session Status」 아래 스위치 셋(`components/SessionStatusOptions.tsx`, 첫 값 켬 · 점이 꺼지면 흐림) · All sessions(List·Tree) 도구 줄 아래 상태 요약 띠(`Sidebar/SidebarStatusSummary.tsx` — waiting·error·done 알약 + N working, 누르면 거름 · 다시 누름·Esc 로 풂) · 접힌 가지 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`) · 「봄」에 자리에 있음(유휴 < 120초)을 더함(T226·T225). 띠는 Folders 보기엔 없다. 남은 것: 접힌 가지 요약에 error·done 을 더할지(목업은 waiting 만) · Folders 보기 띠.
 - 자리 판정 둘을 한곳으로: 「봄」의 자리에 있음(`src/main/index.ts` `AT_DESK_IDLE_SECONDS`)과 폰 푸시의 `macInUse`(`src/main/phone/phoneSetup.ts` `AT_MAC_IDLE_SECONDS`)가 같은 120초·같은 `powerMonitor.getSystemIdleTime()` 을 따로 읽는다. ② PR 은 T3 경로(phoneSetup)를 섞지 않으려 따로 두었다 — 하나가 바뀔 때 묶는다. Owner: 없음
 
-### 에이전트 시각화 ①②③④ — 독립 리뷰가 남긴 nit 묶음(#235 #236 #237 #239)
+### 에이전트 시각화 ①②③④ — 독립 리뷰가 남긴 nit 묶음(#235 #236 #237 #239 #241)
 - Discovered: 2026-12-02 에이전트 시각화 PR 셋의 독립 리뷰(서브에이전트 — 셋 다 important 0, ship-bar independent-verify).
 - Evidence:
   - ① #235: 창 포커스를 옮긴 직후 1초쯤 초록이 깜빡일 수 있다(폴러 1초 틱) · T68(opt-in 성능)의 숨긴 창은 늘 「안 봄」이라 초록이 계속 켜진 채 잰다 · `SessionScreenStatus.ts` 의 `judged` 맵 주석이 `hasExited` 정리를 말하지 않는다.
   - ② #236: 상태 거르기 중 Tree 접기를 누르면 `SidebarSessionTree` 의 `present`(접힌 id 정리)가 거른 줄만 보고 나머지 접힘 기억을 지운다 — 거르기를 풀면 접었던 가지가 펴진다 · 거른 상태의 수가 0 이 돼도 거르기가 저절로 안 풀린다(「Clear filter」만) · 거르는 동안 체크해 둔 세션이 말없이 고른 목록에서 빠진다 · Settings 스위치 셋이 첫 그림에서 한 번 깜빡인다 · 접힌 줄 이름이 가운데 말줄임(「T… ded lead」)이라 읽기 어렵다 · 「봄」의 자리 판정(유휴 120초)이 `src/main/index.ts` 와 `phone/phoneSetup.ts`(`macInUse`) 두 곳에 따로 있다.
   - ③ #237: Board 칸이 총괄 밑 자식 없는 팀장이면 카드 0장인 빈 칸(머리만)이 생기고, 총괄 바로 밑 작업 세션은 칸 머리로만 보인다 · `AllScreenStatuses.running` 을 만들기만 하고 읽지 않아 Board 를 연 첫 1초쯤 카드가 모두 idle 로 보인다 · `useBoardPeeks` 가 응답이 같아도 3초마다 새 `Map` 으로 setState 한다(메모가 막아 비용은 작다) · Settings 「Show Session Tabs」가 꺼져 있으면 Board 를 뒤로 보낸 뒤 탭이 안 보여 닫을 길이 View ▾ 로 다시 여는 것뿐이다(플러그인 탭도 같음) · Board 는 ② 스위치 「Mark finished sessions you have not seen」을 따르지 않는다(팀장 판정 — 사이드바 설정이라서. 설정 문구에 「사이드바」를 적을지는 열린 질문).
   - ④ #239(Map 탭, 리뷰 두 갈래 — important 1 「페이지 탭 뒤 Chat 단축키」는 6be7bd8 에서 고침): Map 이 앞이고 다른 오버레이가 열린 채 포커스가 body 면 Esc 하나가 둘 다 닫을 수 있다(`MapPage.tsx` 창 keydown, 확신 낮음) · ⌥ 두 번 빠른 누름이 나란히 두 번 + 가운데로 · 맨 아래 노드의 호버 카드가 스크롤 영역을 키워 Around 배치가 다시 계산될 수 있다 · `MapCanvas`·알약에 memo 없음, 뒤에 둔 Map 탭도 상태마다 다시 그림, 호버마다 peek 즉시(디바운스 없음) · `RelatedList` 가 비활성 중에도 마운트돼 이름 거르기·체크·New session 창이 다시 열 때 남는다(주석과 어긋남) · T50 「Sort 기억」이 이제 메모리 상태만 본다(localStorage 왕복 아님) · 「+N above」가 위 행 알약과 9px · 범례에 beside 점선·자리 잃은 회색 점선이 없음 · 숲은 부모 하나만 그려 둘째 `opened` 선이 안 보인다(Around 는 보임) · 다른 세션에서 ⌘⇧L 은 Map 보기를 골라 둬도 List 로 연다(지시문대로) · 좁은 창에서 사이드바를 열면 탭이 약 110px(T40·T50·T137 은 사이드바를 닫고 잰다 — 0017 Consequences).
+  - ④ 2회차 #241(헤더 Related 버튼 뺌)의 블라인드 QA(codex, 수정 맥락 없음 — 관련 세션 5개를 약 1분 40초에 찾음, 처음엔 헤더 ↰ 부모 버튼·사이드바 우클릭을 먼저 봄)가 남긴 혼동 둘, 둘 다 #241 전부터 있던 표시: 손으로 넣은 짝이 부모 자리를 이기면(`splitTreeRelations`) 헤더 ↰ 는 연 세션(API lead)을 부모로 보이는데 Map Around 는 그 세션을 「Also related」·점선으로 그린다 · Around 거르개 칸 합(Above 3 + Beside 0 + Below 1)이 All 5 와 다르다 — Also related 칸이 없다.
   - ③ 의 「메인 창 닫힘·렌더러 죽음에 Board 이유(`boardTabOpen`)가 안 풀림」은 ④ Map PR(`feat/agent-viz-map`)에서 고쳤다 — `src/main/statusPollerReasons.ts` `clearTabs`, T233 유닛 · T234 「closing the main window stops the poller」(뺀 빌드에서 실패 확인).
 - Why deferred: 넷 다 머지 기준(T2 GO) 통과 뒤 나온 nit 이고, 기능이 틀리게 동작하지 않는다(깜빡임·빈 칸·정리 순서).
 - Trigger: 에이전트 시각화를 다시 만질 때(④ 뒤 다듬기 PR) · 같은 증상 제보.
@@ -1024,7 +1025,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 분할 화면 칸 헤더에는 ‹ › 와 상위 세션 바로가기가 없다
 - Discovered: 2026-10-23 day-1023, PR #46(38121cd5 · 1ae4d3c8).
-- Evidence: 단일 화면 헤더(`App.tsx`)에만 넣었다. `SplitTerminalHeader.tsx` 는 칸이 좁아 Related 버튼만 있다.
+- Evidence: 단일 화면 헤더(`App.tsx`)에만 넣었다. `SplitTerminalHeader.tsx` 는 칸이 좁아 넣지 않았다(Related 버튼도 2026-12-02 에 헤더에서 빠졌다 — 0017).
 - Why deferred: 제보는 단일 화면 헤더를 가리켰고, 분할 칸은 공간이 없다.
 - Trigger: 분할 화면에서도 쓰고 싶다는 제보가 올 때.
 - Fix direction: 칸 헤더에는 아이콘만(↰) 넣고, ‹ › 는 활성 칸 기준으로 단일 헤더 자리에 둔다.

@@ -50,7 +50,7 @@ needs ssh access and, to survive a dropped connection, tmux.
   the background. A dropped connection or the app quitting stops nothing on the host — that is what tmux is for.
 - **First prompt:** the Control API's `prompt` on a remote open waits for the agent's input box (or a question) on the
   screen, not for the local «child running, 2 s quiet» rule: the child is ssh from the first moment and the host can be
-  silent for seconds, and an early Enter answers whatever the agent shows first (T236: `sleep 4; agent --claude-trust`).
+  silent for seconds, and an early Enter answers whatever the agent shows first (T237: `sleep 4; agent --claude-trust`).
 - **Host names:** an ssh destination from the person's config — letters, digits, `. _ - @`, not starting with `-` (a leading
   `-` would be an ssh option such as `-oProxyCommand`). Ports, users and keys belong in `~/.ssh/config`.
 - **Connection (2nd stage ①):** the launcher prints `connecting` before ssh and `waiting` after a 255, the host's
@@ -72,7 +72,7 @@ needs ssh access and, to survive a dropped connection, tmux.
   phone's file reads (0010) are off: each would act on this Mac or read a same-named file here.
 - **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the
   phone's row and session header show the same tag in the same colours. The phone's Chat is the same ChatView over the
-  same ConversationService, so it reads and sends a remote conversation with the same things off (T237).
+  same ConversationService, so it reads and sends a remote conversation with the same things off (T238).
 - **Attach (2nd stage ④):** New session › Where › a host › Session lists the host's tmux sessions — ours no stored
   session holds (left by another Mac, or a reset) and the person's own (default socket) — minus any a stored session
   shows (two windows on one tmux session fight over its size; main refuses it too). The target keeps `tmux: { socket,
@@ -88,8 +88,8 @@ needs ssh access and, to survive a dropped connection, tmux.
 - Works today against any machine the person can ssh to, Mac or Linux, with no install of ours. The Mac mini needed only
   `brew install tmux`.
 - Everything that reads the screen works unchanged — the host's screen passes through this Mac: the mirror, status dots,
-  Control API read/wait/input (T236 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
-- Chat reaches the host for Claude (2nd stage ②; T236 runs it against real Claude on the Mac mini with
+  Control API read/wait/input (T237 lights the working and waiting dots for agents on a fake host). The phone's terminal reads the same mirror; not tested yet.
+- Chat reaches the host for Claude (2nd stage ②; T237 runs it against real Claude on the Mac mini with
   `REAL_REMOTE_CLAUDE`). Still this Mac only: Codex/agy/OpenCode chats on a host, resume after the host's tmux is gone,
   hooks, file links and Finder/editor opening (paths are the host's).
 - Output that tmux redraws instead of scrolling (a fast burst) reaches the app's scrollback only as the final screen; tmux
@@ -99,13 +99,13 @@ needs ssh access and, to survive a dropped connection, tmux.
 
 ## Verification
 
-- `tests/terminal/t237-remote-session-phone.spec.ts` — a phone (CDP 390, touch): the host tag on the row and header,
+- `tests/terminal/t238-remote-session-phone.spec.ts` — a phone (CDP 390, touch): the host tag on the row and header,
   the remote conversation in the phone's Chat (sent, answered), and the tag turning to waiting when the connection drops.
 
-- `tests/terminal/t235-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
+- `tests/terminal/t236-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
   `$( )`, spaces and Korean reach the host unchanged; tmux gets our socket and options; no tmux → direct; exit 255
   reconnects; a missing folder ends it; the kill; host and target validation; ssh config parsing; the launcher file's mode.
-- `tests/terminal/t236-remote-session.spec.ts` — the app with a fake host: the dialog's Where, the stored target, the marks,
+- `tests/terminal/t237-remote-session.spec.ts` — the app with a fake host: the dialog's Where, the stored target, the marks,
   input and output on the host, the API's `host` / `bad_remote` / `remote`, status dots, and the kill on the API's close and
   the sidebar's Delete. `REAL_REMOTE_HOST=<alias>` runs it against a real machine, including a reattach after the app is
   killed (passed against the Mac mini, 2026-12-02).

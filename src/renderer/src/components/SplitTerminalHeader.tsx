@@ -1,7 +1,6 @@
 import React, { useCallback, useState } from 'react'
 import { Bot, GripVertical, Search, LayoutGrid, GitBranch, Settings, X } from 'lucide-react'
 import { TerminalSession, Workspace } from '../../../shared/types'
-import { RelatedSessionsButton } from './RelatedSessions/RelatedSessionsButton'
 import { SessionBreadcrumb } from './SessionBreadcrumb'
 import { SessionViewToggle } from './SessionViewToggle'
 import { ParentSessionButton, SessionHistoryButtons } from './SessionNavButtons'
@@ -26,9 +25,6 @@ interface SplitTerminalHeaderProps {
     onDragStart?: (sessionId: string) => void
     onDragEnd?: () => void
     onReorder?: (fromSessionId: string, toSessionId: string) => void
-    // Related list (Map tab)
-    relatedCount?: number
-    onOpenRelated?: (sessionId: string) => void
     /**
      * A pane wide enough for the single-view header row (report 08343040): same height, sizes and
      * controls as the header above a single terminal. Narrow panes keep the compact row.
@@ -61,8 +57,6 @@ export function SplitTerminalHeader({
     onDragStart,
     onDragEnd,
     onReorder,
-    relatedCount = 0,
-    onOpenRelated,
     wide = false,
     fontSize,
     history,
@@ -190,9 +184,6 @@ export function SplitTerminalHeader({
             <div className="flex items-center gap-2 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
                 {isAgentSession(session) && <SessionViewToggle sessionId={session.id} labels />}
                 {onShowSession && <ParentSessionButton parents={parents} onShow={onShowSession} />}
-                {onOpenRelated && (
-                    <RelatedSessionsButton sessionId={session.id} count={relatedCount} onOpen={onOpenRelated} />
-                )}
                 <button onClick={handleSearchClick} className={buttonClass} title="Search Files" disabled={!workspace?.path}>
                     <Search size={16} className="text-gray-400" />
                 </button>
@@ -219,9 +210,6 @@ export function SplitTerminalHeader({
         return (
             <div className="flex items-center gap-0.5 shrink-0">
                 {isAgentSession(session) && <SessionViewToggle sessionId={session.id} compact />}
-                {onOpenRelated && (
-                    <RelatedSessionsButton sessionId={session.id} count={relatedCount} onOpen={onOpenRelated} compact />
-                )}
                 <button
                     onClick={handleSearchClick}
                     className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"

@@ -23,7 +23,7 @@ import { RemoteTranscripts, parseRemoteSync, remoteSyncCommand, remoteSyncScript
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
 /**
- * T235 — remote sessions (decision 0018), Electron-free. The launcher goes through four shells
+ * T236 — remote sessions (decision 0018), Electron-free. The launcher goes through four shells
  * (sh → ssh → the host's login shell → tmux), so the quoting is checked by running it, not by
  * reading it: a fake `ssh` runs the remote command here the way sshd would (`$SHELL -c "<args>"`),
  * and a fake `tmux` records its arguments and runs the session's command.
@@ -43,7 +43,7 @@ function runLauncher(box: Sandbox, target: RemoteTarget, sessionId = SESSION_ID)
     return { status: result.status, stdout: result.stdout }
 }
 
-test.describe('T235 remote sessions — launcher', () => {
+test.describe('T236 remote sessions — launcher', () => {
     test('a command full of quotes, $( ), spaces and Korean reaches the host unchanged, in a ~ folder with spaces', () => {
         const box = sandbox()
         try {
@@ -137,7 +137,7 @@ test.describe('T235 remote sessions — launcher', () => {
     })
 })
 
-test.describe('T235 remote sessions — rules', () => {
+test.describe('T236 remote sessions — rules', () => {
     test('hosts: aliases and user@host pass; options, spaces and shell characters do not', () => {
         for (const ok of ['macmini', 'macmini-personal', 'spark-ts', 'user@host.local', 'a_b', '100.67.134.61']) expect(isValidRemoteHost(ok), ok).toBe(true)
         for (const bad of ['', '-oProxyCommand=touch x', '-t', 'a b', 'a;b', 'a$(x)', 'a`x`', 'a|b', "a'b", 'a\nb', 'x'.repeat(256), 42, null]) {
@@ -186,7 +186,7 @@ test.describe('T235 remote sessions — rules', () => {
     })
 })
 
-test.describe('T235 remote sessions — main side', () => {
+test.describe('T236 remote sessions — main side', () => {
     test('the launcher file is private, typed with exec, and ending the session kills tmux in the background and removes it', async () => {
         const box = sandbox()
         try {
@@ -219,7 +219,7 @@ test.describe('T235 remote sessions — main side', () => {
 
 const MARK = (state: string): string => `\x1b]6973;climanager-remote;${state}\x07`
 
-test.describe('T235 remote sessions — connection state (2nd stage ①)', () => {
+test.describe('T236 remote sessions — connection state (2nd stage ①)', () => {
     test('the launcher reports connecting → waiting → connecting, the host reports connected; ssh gets the keepalive', () => {
         const box = sandbox({ sshFailures: 1 })
         try {
@@ -300,7 +300,7 @@ async function startHostSession(box: Sandbox, socket: 'default' | 'climanager', 
     }
 }
 
-test.describe('T235 remote sessions — attach to a running tmux session (2nd stage ④)', () => {
+test.describe('T236 remote sessions — attach to a running tmux session (2nd stage ④)', () => {
     test('targets: a tmux ref is checked, and a folder or command beside it is dropped (nothing of ours runs there)', () => {
         expect(normalizeRemoteTarget({ host: 'macmini', cwd: '~/x', command: 'claude', tmux: { socket: 'default', name: 'work' } }))
             .toEqual({ host: 'macmini', tmux: { socket: 'default', name: 'work' } })
@@ -349,7 +349,7 @@ test.describe('T235 remote sessions — attach to a running tmux session (2nd st
     })
 })
 
-test.describe('T235 remote sessions — the Chat\'s copy of a host transcript (2nd stage ②)', () => {
+test.describe('T236 remote sessions — the Chat\'s copy of a host transcript (2nd stage ②)', () => {
     const CONV = '1f4e7ae0-1e7a-4f54-b912-4050c488d8c8'
     const CONV2 = '2a5f8bf1-2f8b-4065-ca23-5161d599e9d9'
 

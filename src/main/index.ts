@@ -4152,7 +4152,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('move-session-to-session-folder', (_e, sessionId: string, folderId: string | null): boolean =>
         sessionFolders.moveSession(sessionId, typeof folderId === 'string' ? folderId : null))
 
-    // Session header "Related sessions". Recorded automatically by the Control API
+    // Related sessions (the Map tab's Around · List, decision 0017). Recorded automatically by the Control API
     // (ControlApiService), added and removed by hand here.
     ipcMain.handle('get-session-relations', () => sessionRelations.list())
     ipcMain.handle('add-session-relation', (_e, from: string, to: string): boolean => sessionRelations.add(from, to))

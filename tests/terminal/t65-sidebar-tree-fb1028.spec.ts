@@ -2,7 +2,7 @@ import { test, expect, _electron as electron, ElectronApplication, Locator, Page
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, REPO_ROOT, SeedWorkspace, toggleSidebarView, chooseSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, REPO_ROOT, SeedWorkspace, toggleSidebarView, chooseSidebarView, openMapAround } from './helpers'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
@@ -127,7 +127,7 @@ test.describe('T65 sidebar tree (fb-1028)', () => {
         // Captured before the checks, so the old code's screens come out of the same run.
         await shot(page, app, 'tree-dragged')
         await row(page, WORKER).getByText('T65 worker', { exact: true }).click()
-        await page.locator(`[data-related-button="${WORKER}"]`).click()
+        await openMapAround(page, WORKER)
         await expect(page.locator('[data-related-list]')).toBeVisible()
         await shot(page, app, 'related-dragged')
         await page.keyboard.press('Escape')
@@ -156,7 +156,7 @@ test.describe('T65 sidebar tree (fb-1028)', () => {
 
         // The worker's Related dialog: the drop target above (by hand), the loose session below, the opener kept apart.
         await row(page, WORKER).getByText('T65 worker', { exact: true }).click()
-        await page.locator(`[data-related-button="${WORKER}"]`).click()
+        await openMapAround(page, WORKER)
         const dialog = page.locator('[data-related-list]')
         await expect(dialog).toBeVisible()
         await shot(page, app, 'related-moved')
@@ -167,7 +167,7 @@ test.describe('T65 sidebar tree (fb-1028)', () => {
 
         // The opener's dialog no longer has the worker below it, but still lists it.
         await row(page, LEAD).getByText('T65 lead', { exact: true }).click()
-        await page.locator(`[data-related-button="${LEAD}"]`).click()
+        await openMapAround(page, LEAD)
         await expect(dialog.locator(`[data-related-tree="other"] [data-related-row="${WORKER}"]`)).toBeVisible()
         await expect(dialog.locator(`[data-related-tree="down"] [data-related-row]`)).toHaveCount(0)
         await page.keyboard.press('Escape')

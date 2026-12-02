@@ -18,7 +18,7 @@ export interface Sandbox {
 
 /** A fake host: HOME, a bin folder with a fake ssh (and tmux unless left out), and a log both write to. */
 export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}): Sandbox {
-    const root = mkdtempSync(join(tmpdir(), 't235-'))
+    const root = mkdtempSync(join(tmpdir(), 't236-'))
     const home = join(root, 'home')
     const bin = join(root, 'bin')
     const log = join(root, 'log.txt')

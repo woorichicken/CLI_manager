@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import zlib from 'zlib'
-import { launchAppWithWorkspaces, closeApp, REPO_ROOT, LaunchResult, toggleSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, REPO_ROOT, LaunchResult, toggleSidebarView, openMapAround } from './helpers'
 import type { TerminalSession, TerminalTemplate, Workspace } from '../../src/shared/types'
 
 /**
@@ -294,7 +294,7 @@ test.describe('T134 template logo', () => {
 
         // Related › New session with the template.
         await row(page, OLD_SESSION.id).click()
-        await page.locator(`[data-related-button="${OLD_SESSION.id}"]`).first().click()
+        await openMapAround(page, OLD_SESSION.id)
         await page.locator('[data-related-new]').click()
         const form = page.locator('[data-related-new-form]')
         await form.locator('[data-related-new-template]').selectOption(TEMPLATE.id)

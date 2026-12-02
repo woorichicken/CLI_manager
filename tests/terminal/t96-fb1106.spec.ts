@@ -2,7 +2,7 @@ import { test, expect, type CDPSession, type ElectronApplication, type Locator, 
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
+import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText, openMapAround } from './helpers'
 import { commandPieces, foldUserMessage, mayNameCommand, skillTriggerFor } from '../../src/renderer/src/components/ChatView/chatLib'
 import { checklistForAgent } from '../../src/renderer/src/utils/checklistForAgent'
 import { screenAgentMode } from '../../src/main/screenLines'
@@ -641,7 +641,7 @@ test('T96 Related: Below comes first (474b70f8)', async () => {
     const { app, page } = result
     await resizeMainWindow(app, 1280, 800)
     await page.getByText('Lead', { exact: true }).first().click()
-    await page.locator(`[data-related-button="${LEAD}"]`).click()
+    await openMapAround(page, LEAD)
     const dialog = page.locator('[data-related-list]')
     await expect(dialog.locator(`[data-related-row="${WORKER}"]`)).toBeVisible()
     await shot(page, 't96-related-1280')

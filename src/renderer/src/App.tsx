@@ -28,7 +28,6 @@ import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
 import { buildSessionBreadcrumb } from './utils/sessionBreadcrumb'
-import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessionsButton'
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
@@ -48,7 +47,7 @@ import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
-import { parentSessionsOf, relatedCounts, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { parentSessionsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
@@ -154,13 +153,11 @@ function App() {
     // What went wrong with the last session link clicked (closed or ambiguous session)
     const [sessionLinkNotice, setSessionLinkNotice] = useState<string | null>(null)
 
-    // Session header "Related sessions": whose dialog is open, and the counts on the buttons
-    // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. The header's
-    // Related button and ⌘⇧L open it around a session (decision 0017 — the Related dialog moved in there).
+    // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. ⌘⇧L opens it
+    // around the session on screen (decision 0017 — the Related dialog moved in there; the header has no Related button).
     const [mapScope, setMapScope] = useState<MapScope>({ around: null, view: 'list' })
     const [checklistsOpen, setChecklistsOpen] = useState(false)
     const sessionRelations = useSessionRelations()
-    const relatedCountBySession = useMemo(() => relatedCounts(sessionRelations, workspaces), [sessionRelations, workspaces])
     // the Chat composer's `@` menu names sessions: it reads this list from a module store, not through props
     useEffect(() => setSessionCatalog({ workspaces, relations: sessionRelations }), [workspaces, sessionRelations])
     // a session made from a template that opens in Chat starts on Chat (once)
@@ -2104,13 +2101,6 @@ function App() {
                         {!splitLayout && (
                             <>
                                 {showHeaderButton('parentSession') && <ParentSessionButton parents={activeParents} onShow={id => showSessions([id])} />}
-                                {activeSession && showHeaderButton('related') && (
-                                    <RelatedSessionsButton
-                                        sessionId={activeSession.id}
-                                        count={relatedCountBySession.get(activeSession.id) ?? 0}
-                                        onOpen={openMapAround}
-                                    />
-                                )}
                                 {showHeaderButton('searchFiles') && (
                                 <button
                                     onClick={() => {
@@ -2401,8 +2391,6 @@ function App() {
                                                     }}
                                                     onPaneClick={() => setActiveSplitIndex(index)}
                                                     onReorder={handleSplitReorder}
-                                                    relatedCount={relatedCountBySession.get(sessionId) ?? 0}
-                                                    onOpenRelated={openMapAround}
                                                     wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                     fontSize={settings.fontSize}
                                                     history={index === activeSplitIndex ? sessionHistory : undefined}

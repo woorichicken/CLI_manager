@@ -173,6 +173,7 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Impact: 좁은 창에서만. 버튼은 눌리지만 무엇을 누르는지 읽기 어렵다.
 - Workaround: 창을 넓힌다.
 - Fix direction: 좁을 때 Related 는 아이콘만(이미 분할 칸 헤더의 `compact`), 또는 왼쪽 묶음에 `overflow-hidden`.
+- 2026-12-02: Related 버튼이 헤더에서 빠졌다(결정 0017 — 사람 ④ 리뷰). 「Rela‹ted ›」 겹침 자체는 더 안 생기지만 오른쪽 묶음 `shrink-0` 은 그대로라 아래 재발(체크리스트 칩 · 인박스 종)은 남는다.
 - 재발(2026-11-05 fb-1105, v1.24.0 = `origin/main`): 같은 390·사이드바 닫힘에서 이번엔 **체크리스트 칩의 「0/1」 위에 인박스 종**이 겹쳐
   「0/1🔔」로 보였다. 고치기 전 코드와 고친 코드 캡처가 같아 그 회차 변경(헤더 칩이 프로젝트를 따라감)과는 무관하다.
   캡처 `~/Downloads/_batches/fb-1105/review/solhun-web-page/before-follow/header-follow-other-390.png`. 칩이 들어오며 위 「더 빠듯해진다」가 실제가 됐다 —

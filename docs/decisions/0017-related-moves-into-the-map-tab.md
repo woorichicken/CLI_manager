@@ -1,5 +1,5 @@
 ---
-description: When changing where a session's related sessions are shown, the header Related button or ⌘⇧L, the Map tab, or when tempted to bring back the Related modal
+description: When changing where a session's related sessions are shown, ⌘⇧L, the Map tab, or when tempted to bring back the Related modal or a Related button in the session header
 authority: Rationale for a session's related sessions living in the Map tab (Around → List) instead of a modal
 status: active
 owner: maintainer
@@ -11,6 +11,10 @@ last-reviewed: 2026-12-02
 > Decided 2026-12-02 with the author for agent visualisation ④ (mock `review-agent-viz/mock.html` — the Map tab
 > `#maptab`, the forest `#graph`, around one session `#focus` and its list `#rellist`; captures r2-graphAll ·
 > r5-graphFocus · r5-relList). Built 2026-12-02 in `feat/agent-viz-map`.
+>
+> Amended 2026-12-02 after the author reviewed ④ (item 3, «header Related · ⌘⇧L → Around · List»): «헤더에 related 가
+> 없어지는거 아니야? 옆에, view 에 tab으로 남고» — the header button goes too; the Map tab is the way in. Built in
+> `feat/agent-viz-no-header-related`.
 
 ## Context
 
@@ -27,19 +31,29 @@ list (List) or as a small map (Map), with the relation filter shared.
 - **The Related modal is gone.** Its list (`RelatedList.tsx`, moved from `RelatedSessionsModal.tsx`) is the Map
   tab's «Around <session> · List» view, with every tool it had: name filter, Sort, (i) help, New session, Copy for
   agent, Open side by side, Add by hand, ×.
-- **The header Related button and ⌘⇧L open the Map tab around that session**, List first. ⌘⇧L again on the same
-  session sends the tab behind (back to the session). The action id `toggleRelated` is kept so a person's
-  rebinding still works; its label is now «Map — Around This Session».
+- **The session header has no Related button** — not in the main header, not in a split pane header (wide or
+  compact), not in the grid window. Its switch in Settings › Sidebar › Header buttons is gone with it; a stored
+  `hiddenHeaderButtons` entry `'related'` from before is never matched and does nothing.
+- **The ways in:** the sidebar's View ▾ › Map → (every session) then Around ▾ to put one in the middle; a
+  double-click on a pill (centre the map there); and **⌘⇧L**, which opens the tab around the session on screen (the
+  focused split pane, else the active tab), List first. ⌘⇧L again on the same session sends the tab behind (back to
+  the session). The action id `toggleRelated` is kept so a person's rebinding still works; its label is
+  «Map — Around This Session».
 - **List and Map share one filter** (All · Above · Beside · Below, `climanager.related.filter`) and one Sort
   (`climanager.related.order`).
 - **The Map tab is an app page tab** like Board: not saved, ⌘W closes only the tab, a session coming on screen
   sends it behind. While it is open in the main window the status poller runs (reason `map`, IPC
   `app-page-tab-open` — the same reason set as Board, `src/main/statusPollerReasons.ts`).
-- **The grid window has no Related button, as before** (it never passed one): it has no tab bar to open the Map
-  in, and ⌘⇧L does nothing there.
+- **The grid window has no Related button, as before** (it never had one): it has no tab bar to open the Map in,
+  and ⌘⇧L does nothing there.
 
 ## Consequences
 
+- **The count is gone from the header.** The button showed how many sessions were related to the one on screen
+  (kept pairs, both ends still open); nothing on screen shows that number now. The Around list's filter shows
+  counts per part of the tree, which is a different number (Beside counts siblings, which are not stored pairs).
+- **The way in is less visible.** With the button gone, a person finds the list through View ▾ › Map → or knows
+  ⌘⇧L; the header no longer advertises it.
 - A quick glance costs a tab switch: the modal sat over the session and closed with a backdrop click; now the
   tab covers the session area and Esc / ⌘⇧L / a click on a session tab goes back.
 - At a narrow window with the sidebar open, the tab gets only the session area (about 110px at 390 wide); the
@@ -55,3 +69,7 @@ list (List) or as a small map (Map), with the relation filter shared.
 
 Bring a quick overlay back (keeping the Map tab) if two or more reports say the tab switch is too slow for a
 glance, or that people want the related list over another tab (a plugin, Board) without leaving it.
+
+Bring a header entry back (an icon with the count, behind the Header buttons switch as before) if two or more
+reports say a person cannot find the current session's related sessions, or asks for the count without opening the
+Map.

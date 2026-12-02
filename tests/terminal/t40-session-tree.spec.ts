@@ -2,7 +2,7 @@ import { test, expect, Page, ElectronApplication, _electron as electron } from '
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, REPO_ROOT, toggleSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, LaunchResult, REPO_ROOT, toggleSidebarView, openMapAround } from './helpers'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
@@ -68,7 +68,8 @@ test.describe('T40 session tree', () => {
         )
     }
 
-    const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
+    // the session on screen: its terminal is visible (the header's Related button that marked it left — decision 0017)
+    const onScreen = (p: Page, id: string) => p.locator(`[data-session-id="${id}"]:has(.xterm)`)
     const dialog = (p: Page) => p.locator('[data-related-list]')
     const section = (p: Page, where: string) => dialog(p).locator(`[data-related-tree="${where}"]`)
     const rowIn = (p: Page, where: string, id: string) => section(p, where).locator(`[data-related-row="${id}"]`)
@@ -81,7 +82,7 @@ test.describe('T40 session tree', () => {
         if (shots) fs.mkdirSync(shots, { recursive: true })
 
         await activateSession(page, LEAD_A_NAME)
-        await button(page, LEAD_A).click()
+        await openMapAround(page, LEAD_A)
         await expect(dialog(page).locator('[data-related-toolbar]')).toBeVisible()
 
         await expect(rowIn(page, 'up', CHIEF)).toBeVisible()
@@ -102,8 +103,8 @@ test.describe('T40 session tree', () => {
 
         await rowIn(page, 'side', LEAD_B).locator('[data-related-open]').click()
         await expect(dialog(page)).toBeHidden()
-        await expect(button(page, LEAD_B)).toBeVisible()
-        await expect(button(page, LEAD_A)).not.toBeVisible()
+        await expect(onScreen(page, LEAD_B)).toBeVisible()
+        await expect(onScreen(page, LEAD_A)).not.toBeVisible()
     })
 
     test('T40 narrow window keeps rows readable', async () => {
@@ -117,7 +118,7 @@ test.describe('T40 session tree', () => {
         // 390 with the sidebar open leaves the session area ~110px: the list lives in the Map tab now, not over the
         // window (decision 0017) — measured with the sidebar closed, the way a narrow window is used
         await page.locator('button[title^="Close Sidebar"]').first().click()
-        await button(page, LEAD_A).click()
+        await openMapAround(page, LEAD_A)
         const panel = await dialog(page).locator('> div').nth(1).boundingBox()
         expect(panel).not.toBeNull()
         const panelRight = panel!.x + panel!.width
@@ -208,7 +209,7 @@ test.describe('T40 session tree', () => {
         if (shots) fs.mkdirSync(shots, { recursive: true })
 
         await activateSession(page, LEAD_A_NAME)
-        await button(page, LEAD_A).click()
+        await openMapAround(page, LEAD_A)
         await expect(rowIn(page, 'down', WORKER)).toBeVisible()
         // Every session is in the sidebar's All sessions view; the dialog does not list them again.
         await expect(dialog(page).locator('[role="tablist"], [data-related-tab]')).toHaveCount(0)
@@ -237,7 +238,7 @@ test.describe('T40 session tree', () => {
         const shots = process.env.RELATED_SESSIONS_SHOTS
         if (shots) fs.mkdirSync(shots, { recursive: true })
         await activateSession(page, LEAD_A_NAME)
-        await button(page, LEAD_A).click()
+        await openMapAround(page, LEAD_A)
         await expect(rowIn(page, 'down', WORKER)).toBeVisible()
         // Before any assertion on the new button, so an old build leaves its "before" picture too.
         if (shots) { await page.waitForTimeout(500); await page.screenshot({ path: path.join(shots, 'copy-agent-1280.png') }) }

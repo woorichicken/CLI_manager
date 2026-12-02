@@ -2,7 +2,7 @@ import { test, expect, Page, Locator } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, LaunchResult, SeedWorkspace, toggleSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, LaunchResult, SeedWorkspace, toggleSidebarView, openMapAround } from './helpers'
 
 /**
  * T59 — drag a sidebar session row onto another to relate them (report 269168e4).
@@ -68,7 +68,7 @@ test.describe('T59 drag to relate', () => {
 
         // The dropped-on session's Related dialog lists the dragged one below it, marked "by hand".
         await activateSession(page, 'T59A1')
-        await page.locator('[data-related-button="s-a1"]').click()
+        await openMapAround(page, 's-a1')
         const dialog = page.locator('[data-related-list]')
         const manualRow = dialog.locator('[data-related-tree="down"] [data-related-row="s-b1"]')
         await expect(manualRow.locator('[data-related-by-hand]')).toBeVisible()
@@ -87,7 +87,7 @@ test.describe('T59 drag to relate', () => {
         await page.mouse.up()
         await expect(page.getByTestId('sidebar-drop-notice')).toHaveText('T59B1 is now under T59A1')
         await expect.poll(() => pairOf(userDataDir, 's-a1', 's-b1')?.dismissed).toBeFalsy()
-        await page.locator('[data-related-button="s-a1"]').click()
+        await openMapAround(page, 's-a1')
         await expect(manualRow).toBeVisible()
         await page.keyboard.press('Escape')
 

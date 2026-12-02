@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, type LaunchResult } from './helpers'
+import { launchAppWithWorkspaces, closeApp, activateSession, resizeMainWindow, type LaunchResult, openMapAround } from './helpers'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
@@ -127,7 +127,7 @@ test('T155 4c2d2e9c: the Related dialog narrows its rows by name', async () => {
     const { page } = ctx
     await resizeMainWindow(ctx.app, 1280, 800)
     await activateSession(page, NAMES[LEAD])
-    await page.locator(`[data-related-button="${LEAD}"]`).click()
+    await openMapAround(page, LEAD)
     const dialog = page.locator('[data-related-list]')
     await expect(dialog.locator('[data-related-row]')).toHaveCount(4)
     const filter = dialog.locator('[data-related-name-filter]')

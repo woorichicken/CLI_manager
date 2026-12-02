@@ -305,6 +305,41 @@ export async function toggleSidebarView(page: Page): Promise<void> {
     await page.locator(`[data-testid="sidebar-view-menu"][data-view="${view}"]`).waitFor()
 }
 
+/**
+ * Open the Map tab around `sessionId` as a list — where the header's Related button used to take you (decision 0017;
+ * the button left the header 2026-12-02). Safe to call when it is already there: ⌘⇧L is a toggle, so a second press
+ * on the same session would send the tab behind.
+ *
+ * `auto` presses ⌘⇧L (around the session on screen) and, if that is another session, picks `sessionId` from Around ▾.
+ * `menu` goes through the sidebar's View ▾ › Map → and Around ▾ only (no keyboard).
+ */
+export async function openMapAround(page: Page, sessionId: string, via: 'auto' | 'menu' = 'auto'): Promise<void> {
+    const map = page.locator('[data-map-page][data-active="true"]')
+    const aroundNow = async (): Promise<string | null> => (await map.count()) > 0 ? map.getAttribute('data-map-around') : null
+    if (await aroundNow() !== sessionId) {
+        if ((await map.count()) === 0 && via === 'auto') {
+            await page.keyboard.press('Meta+Shift+L')
+            await map.waitFor({ timeout: 3_000 }).catch(() => undefined)
+        }
+        if ((await map.count()) === 0) {
+            await page.getByTestId('sidebar-view-menu').click()
+            await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="map"]').click()
+            await map.waitFor()
+        }
+        if (await aroundNow() !== sessionId) {
+            const scopeButton = map.locator('[data-map-scope-around]')
+            const picker = map.locator('[data-map-around-picker]')
+            // With nothing in the middle the first press puts the session on screen there; the next opens the picker.
+            for (let i = 0; i < 2 && (await picker.count()) === 0; i++) await scopeButton.click()
+            await picker.locator(`[data-map-around-option="${sessionId}"]`).click()
+            await page.locator(`[data-map-page][data-active="true"][data-map-around="${sessionId}"]`).waitFor()
+        }
+    }
+    const listOption = map.locator('[data-map-view-option="list"]')
+    if (await listOption.getAttribute('aria-pressed') !== 'true') await listOption.click()
+    await map.locator('[data-related-list]').waitFor()
+}
+
 /** Click a session in the sidebar to make it the active (visible) terminal. */
 export async function activateSession(page: Page, name: string): Promise<void> {
     await page.getByText(name, { exact: true }).first().click()

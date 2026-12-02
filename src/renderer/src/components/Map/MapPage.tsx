@@ -218,6 +218,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             ref={root}
             tabIndex={-1}
             data-map-page
+            data-map-around={around ?? undefined}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}

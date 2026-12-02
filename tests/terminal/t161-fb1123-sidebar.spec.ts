@@ -116,7 +116,8 @@ test('T161 78a79526: buttons with a shortcut name the keys and say what they do 
         memo: await titleOf('button[title^="Session Memo"]:visible'),
         memoNewPage: await page.getByTestId('session-memo-new-page').getAttribute('title'),
         memoCopy: await page.getByTestId('session-memo-copy').getAttribute('title'),
-        related: await titleOf(`[data-related-button="${SHELL}"]`)
+        // one-line form (was the header's Related button until it left the header — decision 0017)
+        searchSessions: await titleOf('button[title^="Search projects and sessions"]')
     }
     const dir = process.env.T161_SHOTS
     if (dir) {
@@ -134,7 +135,7 @@ test('T161 78a79526: buttons with a shortcut name the keys and say what they do 
     expect(lines(titles.memoNewPage)[1]).toBe('Add a page to the memo (opens it if closed)')
     expect(lines(titles.memoCopy)[1]).toBe('Copy the page shown to the clipboard')
     // A label that is already a sentence keeps one line.
-    expect(lines(titles.related)).toHaveLength(1)
+    expect(lines(titles.searchSessions)).toEqual(['Search projects and sessions (⌘⇧S)'])
 })
 
 interface Discovery { url: string; token: string }

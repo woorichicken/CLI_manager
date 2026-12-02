@@ -119,7 +119,7 @@ test.describe('T136 All sessions New session (c63a93c0)', () => {
         expect(created?.templateId).toBe(TEMPLATE.id)
 
         // On screen, running the template, and in the All sessions list (still the All view).
-        await expect(page.locator(`[data-related-button="${createdId}"]`)).toBeVisible()
+        await expect(page.locator(`[data-session-id="${createdId}"]:has(.xterm)`)).toBeVisible()
         await expect.poll(() => termText(page, createdId), { timeout: 15_000 }).toContain('T136-TEMPLATE-RAN')
         await expect(page.getByTestId('sidebar-view-menu')).toHaveAttribute('data-view', 'list')
         await expect(page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${createdId}"]`)).toBeVisible()

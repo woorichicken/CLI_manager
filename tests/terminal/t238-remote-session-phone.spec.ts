@@ -8,16 +8,16 @@ import { shQuote } from '../../src/shared/remoteSession'
 import type { PhoneSession } from '../../src/shared/phone'
 
 /**
- * T237 — a remote session on the phone (decision 0018, 2nd stage ③). A session on a fake ssh host runs a
+ * T238 — a remote session on the phone (decision 0018, 2nd stage ③). A session on a fake ssh host runs a
  * Claude-shaped agent that registers itself as Claude Code does. The phone's list shows the host as a tag
  * beside the workspace (as the Mac's row), its colour the connection; the session opens in Chat, which
  * reads the host's conversation through the Mac's copy and sends there; when the connection drops the
- * tag turns to 대기 (waiting) on the phone too. `T237_SHOTS=<dir>` keeps captures.
+ * tag turns to 대기 (waiting) on the phone too. `T238_SHOTS=<dir>` keeps captures.
  */
 
-const OWNER = 'owner-t237@example.com'
+const OWNER = 'owner-t238@example.com'
 const CONVERSATION = '3b6a9c02-3f9c-4176-db34-6272e6aa0f0e'
-const SHOTS = process.env.T237_SHOTS
+const SHOTS = process.env.T238_SHOTS
 
 let result: LaunchResult | null = null
 const temps: string[] = []
@@ -38,7 +38,7 @@ async function openPhone(app: ElectronApplication, url: string): Promise<{ phone
             const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
             void win.loadURL(o.url)
         },
-        { url, partition: 't237-phone', owner: OWNER }
+        { url, partition: 't238-phone', owner: OWNER }
     )
     const phone = await opened
     await phone.waitForLoadState('domcontentloaded')
@@ -65,11 +65,11 @@ async function shot(page: Page, name: string): Promise<void> {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
 }
 
-test('T237 phone: the host tag on the row and header, Chat read from the host and sent there, 대기 when it drops', async () => {
+test('T238 phone: the host tag on the row and header, Chat read from the host and sent there, 대기 when it drops', async () => {
     test.setTimeout(150_000)
     const box: Sandbox = sandbox()
     temps.push(box.root)
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t237-ws-'))
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t238-ws-'))
     temps.push(folder)
     const statusFile = path.join(box.root, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
@@ -84,9 +84,9 @@ test('T237 phone: the host tag on the row and header, Chat read from the host an
     ].join('\n'), { mode: 0o755 })
 
     result = await launchAppWithWorkspaces(
-        [{ id: 'ws-t237', name: 'T237 project', path: folder, sessions: [
-            { id: 's-t237-remote', name: 'T237 remote', remote: { host: 'fakehost', command: agent } },
-            { id: 's-t237-local', name: 'T237 local' }
+        [{ id: 'ws-t238', name: 'T238 project', path: folder, sessions: [
+            { id: 's-t238-remote', name: 'T238 remote', remote: { host: 'fakehost', command: agent } },
+            { id: 's-t238-local', name: 'T238 local' }
         ] }],
         {
             settings: { phone: { enabled: true, port: 0 }, showHomeWorkspace: false },
@@ -98,19 +98,19 @@ test('T237 phone: the host tag on the row and header, Chat read from the host an
     await expect.poll(() => page.evaluate(() => window.api.getPhoneState().then((s) => s.running)), { timeout: 15_000 }).toBe(true)
     const port = (await page.evaluate(() => window.api.getPhoneState())).port
     const stored = (): any => (JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).workspaces as Array<{ sessions: any[] }>)
-        .flatMap((w) => w.sessions).find((s) => s.id === 's-t237-remote')
+        .flatMap((w) => w.sessions).find((s) => s.id === 's-t238-remote')
     await expect.poll(() => stored()?.remote?.conversation?.id, { timeout: 25_000 }).toBe(CONVERSATION)
 
     const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/`)
-    const row = '[data-testid="phone-session-row"][data-session-id="s-t237-remote"]'
+    const row = '[data-testid="phone-session-row"][data-session-id="s-t238-remote"]'
     await expect(phone.locator(row)).toBeVisible({ timeout: 15_000 })
     const sessions = await phone.evaluate(async () => ((await (await fetch('/api/phone/sessions')).json()) as { sessions: PhoneSession[] }).sessions)
-    expect(sessions.find((s) => s.id === 's-t237-remote')).toMatchObject({ host: 'fakehost', hostState: 'connected', agent: 'claude' })
-    expect(sessions.find((s) => s.id === 's-t237-local')?.host).toBeUndefined()
+    expect(sessions.find((s) => s.id === 's-t238-remote')).toMatchObject({ host: 'fakehost', hostState: 'connected', agent: 'claude' })
+    expect(sessions.find((s) => s.id === 's-t238-local')?.host).toBeUndefined()
     const tag = phone.locator(`${row} [data-testid="phone-host-tag"]`)
     await expect(tag).toHaveText('fakehost')
     await expect(tag).toHaveAttribute('data-remote-state', 'connected')
-    await expect(phone.locator('[data-testid="phone-session-row"][data-session-id="s-t237-local"] [data-testid="phone-host-tag"]')).toHaveCount(0)
+    await expect(phone.locator('[data-testid="phone-session-row"][data-session-id="s-t238-local"] [data-testid="phone-host-tag"]')).toHaveCount(0)
     // the tag never pushes the session name off a 390 row
     const nameBox = await phone.locator(`${row} .phone-row-name`).boundingBox()
     expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(390)
@@ -130,10 +130,10 @@ test('T237 phone: the host tag on the row and header, Chat read from the host an
     // The connection drops and the host does not answer: the phone's tag turns to 대기 (waiting).
     fs.writeFileSync(path.join(box.root, 'ssh-hold'), '')
     fs.writeFileSync(path.join(box.root, 'ssh-drop'), '')
-    const pane = Number(fs.readFileSync(path.join(box.home, '.fake-tmux', 'climanager', 'clim-st237rem'), 'utf8'))
+    const pane = Number(fs.readFileSync(path.join(box.home, '.fake-tmux', 'climanager', 'clim-st238rem'), 'utf8'))
     process.kill(pane, 'SIGKILL')
     await expect.poll(async () => (await phone.evaluate(async () => ((await (await fetch('/api/phone/sessions')).json()) as { sessions: PhoneSession[] }).sessions))
-        .find((s) => s.id === 's-t237-remote')?.hostState, { timeout: 20_000 }).toBe('waiting')
+        .find((s) => s.id === 's-t238-remote')?.hostState, { timeout: 20_000 }).toBe('waiting')
     await expect(phone.locator('[data-testid="phone-session-title"] [data-testid="phone-host-tag"]')).toHaveAttribute('data-remote-state', 'waiting', { timeout: 20_000 })
     await shot(phone, 'phone-waiting')
     fs.rmSync(path.join(box.root, 'ssh-hold'))
