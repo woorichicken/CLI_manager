@@ -2,7 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PhoneMemoPanel } from './PhoneMemoPanel'
-import { listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines } from './sessionListLines'
+import { countStates, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter } from './sessionListLines'
+import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
@@ -22,6 +23,11 @@ import { PhoneEndSheet } from './PhoneEndSheet'
  * put the list back at the top. Module memory: the page's life, like the Mac sidebar's own scroll.
  */
 let savedScrollTop = 0
+/**
+ * The status summary's filter (agent visualisation ②), kept like the scroll: across the drawer closing on a tap,
+ * so the next waiting session is one tap away — not across a reload (not stored).
+ */
+let savedFilter: ListFilter | null = null
 
 /**
  * List or Tree (7c4165af) — this phone's own choice, as the Mac keeps its own (`sidebar-all-sessions-layout`).
@@ -111,7 +117,16 @@ export function SessionList({
     const [searching, setSearching] = useState(false)
     const [query, setQuery] = useState('')
     const found = data && searching ? searchLines(data, query) : null
-    const lines = found ?? (data ? (treeShown ? treeLines(data) : null) ?? listLines(data, folded) : [])
+    const [filter, setFilterState] = useState<ListFilter | null>(savedFilter)
+    const setFilter = useCallback((next: ListFilter | null) => {
+        savedFilter = next
+        setFilterState(next)
+    }, [])
+    // the summary hides while searching (as on the Mac), and its filter waits until the search closes
+    const shownFilter = found ? null : filter
+    const lines = found ?? (data ? (treeShown ? treeLines(data, shownFilter) : null) ?? listLines(data, folded, shownFilter) : [])
+    // nothing in that state (not: all of it inside folded folders — their headings still say so)
+    const filteredEmpty = !!data && !!shownFilter && !listedSessions(data).some((session) => session.state === shownFilter)
     const list = useRef<HTMLElement>(null)
     // before paint: the drawer opens where it was left, not at the top and then jumping
     const hasRows = lines.length > 0
@@ -126,8 +141,8 @@ export function SessionList({
             data-testid="phone-session-list"
             aria-label="Sessions"
             onScroll={(event) => {
-                // a search's short result is not where the list was
-                if (!found) savedScrollTop = event.currentTarget.scrollTop
+                // a search's or a filter's short result is not where the list was
+                if (!found && !filter) savedScrollTop = event.currentTarget.scrollTop
             }}
         >
             <div className="phone-list-head">
@@ -199,6 +214,13 @@ export function SessionList({
                     />
                 </form>
             )}
+            {data && !found && listedSessions(data).length > 0 && <PhoneStatusSummary counts={countStates(data)} filter={filter} onFilter={setFilter} />}
+            {filteredEmpty && (
+                <div className="phone-empty" data-testid="phone-list-filter-empty">
+                    No session matches the filter.
+                    <button type="button" className="phone-status-empty-clear" data-testid="phone-list-filter-clear" onClick={() => setFilter(null)}>Clear filter</button>
+                </div>
+            )}
             {found && found.length === 0 && <div className="phone-empty" data-testid="phone-list-search-empty">No session matches “{query.trim()}”.</div>}
             {!data && <div className="phone-empty">Loading sessions…</div>}
             {data && data.sessions.length === 0 && <div className="phone-empty">No sessions on the Mac.</div>}
@@ -220,6 +242,7 @@ export function SessionList({
                             {line.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                             {line.folderId && <Folder size={12} />}
                             <span>{line.title}</span>
+                            {!!line.waiting && <span className="phone-list-folder-waiting" data-folder-waiting={line.waiting}>· {line.waiting} waiting</span>}
                         </button>
                     )
                 }
