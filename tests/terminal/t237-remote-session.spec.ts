@@ -476,6 +476,20 @@ test.describe('T237 remote sessions', () => {
             .toContain(`CLIM-ON-${remoteHostname}`)
         await shot(ctx!.page, 'real-host')
 
+        // ① a wake after a long sleep, against the real ssh: it is ended by the pid the launcher wrote (not by name)
+        // and redials at once into the same tmux session — a shell variable set before is still there
+        await api('POST', `/v1/sessions/${id}/input`, { text: 'CLIM_STALE=kept-across-wake' })
+        const sshPidFile = path.join(apiHome, 'remote', `${id}.sh.ssh`)
+        const firstSsh = fs.readFileSync(sshPidFile, 'utf8').trim()
+        expect(firstSsh).toMatch(/^\d+$/)
+        await ctx.app.evaluate(() => (globalThis as { __remoteWoke?: (ms: number) => void }).__remoteWoke?.(60_000))
+        await expect.poll(() => (fs.existsSync(sshPidFile) ? fs.readFileSync(sshPidFile, 'utf8').trim() : ''), { timeout: 15_000 })
+            .toMatch(new RegExp(`^(?!${firstSsh}$)\\d+$`))
+        await expect(ctx.page.locator(`[data-session-item="${id}"] [data-session-host]`)).toHaveAttribute('data-remote-state', 'connected', { timeout: 20_000 })
+        await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: 'echo "WOKE-$CLIM_STALE"' })).status, { timeout: 20_000 }).toBe(200)
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${id}/output?mode=screen`)).json?.lines?.join('\n') ?? '', { timeout: 20_000 })
+            .toContain('WOKE-kept-across-wake')
+
         // Quit the app: the tmux session stays. Start it again: the same session reattaches (a marker
         // file written before the quit is still listed by the same shell).
         await api('POST', `/v1/sessions/${id}/input`, { text: 'CLIM_MARK=kept-across-restart' })

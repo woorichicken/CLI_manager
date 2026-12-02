@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { basename, join } from 'path'
+import { join } from 'path'
 import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
 import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
@@ -200,11 +200,13 @@ export class RemoteSessions {
         // ending a connection: once per session in the cooldown (resume, unlock and `online` arrive together)
         if (entry.retryAskedAt !== undefined && now - entry.retryAskedAt < RETRY_NOW_COOLDOWN_MS) return false
         if (pid === undefined) return false
-        // ssh and what it started (a ProxyCommand; the test host's fake remote side) — never the launcher. Read
-        // and signalled in one synchronous step; one `ps` shared by every session of a wake (`processes`).
+        // ssh (by the pid the launcher wrote for it) and what it started (a ProxyCommand; the test host's fake remote
+        // side) — never the launcher or another job under it. Read and signalled in one synchronous step; one `ps`
+        // shared by every session of a wake (`processes`).
         let children: number[] = []
         try {
-            children = sshTreeOf(pid, processes ? processes() : listProcesses(), basename(this.ssh))
+            const sshPid = Number(readFileSync(this.sshPidFile(sessionId), 'utf8').trim())
+            children = sshTreeOf(pid, sshPid, processes ? processes() : listProcesses())
         } catch {
             children = []
         }
@@ -265,6 +267,7 @@ export class RemoteSessions {
     end(sessionId: string, target: RemoteTarget): void {
         rmSync(this.scriptPath(sessionId), { force: true })
         rmSync(this.retryFlag(sessionId), { force: true })
+        rmSync(this.sshPidFile(sessionId), { force: true })
         this.noteExited(sessionId)
         if (!isValidRemoteHost(target.host)) return
         // attached to the person's own tmux: theirs to keep, it only detaches
@@ -340,6 +343,11 @@ export class RemoteSessions {
         return `${this.scriptPath(sessionId)}.retry`
     }
 
+    /** The pid of the launcher's running ssh, which it writes before each try (`$0.ssh`). */
+    private sshPidFile(sessionId: string): string {
+        return `${this.scriptPath(sessionId)}.ssh`
+    }
+
     private scriptPath(sessionId: string): string {
         return join(this.dir, `${sessionId.replace(/[^0-9a-zA-Z-]/g, '')}.sh`)
     }
@@ -355,26 +363,24 @@ function infoOf(entry: LiveRemote): RemoteConnectionInfo {
 }
 
 /**
- * The launcher's ssh and what it started (a ProxyCommand; the test host's fake remote side), from
- * `ps -A -o pid=,ppid=,args=`. Only children of `pid` that are ssh (by the name it was started as, or
- * the script a shell runs) — never the launcher, and never another child of it: a job the login shell
- * started before `exec /bin/sh` stays a child of the same pid (review — a watcher from .zshenv).
+ * The launcher's ssh and everything under it, from `ps -A -o pid=,ppid=`. `sshPid` is what the launcher
+ * wrote for its current try; it counts only while it is still the launcher's child — a pid left from an
+ * ended try, now someone else's, gives nothing. Never the launcher, never another child of it (review: a
+ * job the login shell started before `exec /bin/sh` stays a child of the same pid).
  */
-export function sshTreeOf(pid: number, psOutput: string, sshName = 'ssh'): number[] {
+export function sshTreeOf(launcherPid: number, sshPid: number, psOutput: string): number[] {
+    if (!Number.isInteger(sshPid) || sshPid <= 1) return []
     const children = new Map<number, number[]>()
-    const args = new Map<number, string>()
+    let sshParent: number | undefined
     for (const line of psOutput.split('\n')) {
-        const match = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/.exec(line)
-        if (!match) continue
-        const child = Number(match[1])
-        const parent = Number(match[2])
+        const [child, parent] = line.trim().split(/\s+/).map(Number)
+        if (!Number.isInteger(child) || !Number.isInteger(parent)) continue
         children.set(parent, [...(children.get(parent) ?? []), child])
-        args.set(child, match[3] ?? '')
+        if (child === sshPid) sshParent = parent
     }
-    const isSsh = (child: number): boolean =>
-        (args.get(child) ?? '').trim().split(/\s+/).slice(0, 2).some((word) => basename(word) === sshName)
+    if (sshParent !== launcherPid) return []
     const found: number[] = []
-    const queue = (children.get(pid) ?? []).filter(isSsh)
+    const queue = [sshPid]
     while (queue.length > 0) {
         const next = queue.shift()!
         if (found.includes(next)) continue
@@ -384,7 +390,7 @@ export function sshTreeOf(pid: number, psOutput: string, sshName = 'ssh'): numbe
     return found
 }
 
-/** Every process with its parent and command, for `sshTreeOf` — once per wake. */
+/** Every process with its parent, for `sshTreeOf` — once per wake. */
 export function listProcesses(): string {
-    return execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 5_000 })
+    return execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5_000, maxBuffer: 16 * 1024 * 1024 })
 }

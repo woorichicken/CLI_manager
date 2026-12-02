@@ -319,15 +319,18 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
         '#!/bin/sh',
         '# CLI Manager remote session. Rewritten each time the terminal starts.',
         // main's «retry now» (wake, network back — RemoteSessions.retryNow): this file beside the script. It only
-        // ends a wait between tries; whether to reconnect is ssh's exit code alone (255 — also when main ended a
-        // stale ssh: ssh exits 255 on SIGTERM). A flag that decided it raced with main's later view (review).
+        // ends a wait between tries; whether to reconnect is ssh's exit code alone (255, or 130 when main ended a
+        // stale ssh with SIGINT while it was still connecting). A flag that decided it raced with main's later view (review).
         'flag="$0.retry"',
+        // ssh's pid beside the script (`$0.ssh`), for main to end a stale connection by pid — not by name, which
+        // misses a wrapper that execs ssh or a path with spaces, and can match another job (reviews). A small sh
+        // writes its own pid, then execs ssh in place: same pid, still in the foreground, stdin untouched.
         'n=0',
         'while :; do',
-        '  rm -f "$flag"',
+        '  rm -f "$flag" "$0.ssh"',
         `  ${stateMarkerPrintf('connecting')}`,
         '  start=$(date +%s)',
-        `  ${ssh}`,
+        `  /bin/sh -c 'printf %s "$$" > "$0.ssh"; exec "$@"' "$0" ${ssh}`,
         '  code=$?',
         `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && [ "$code" -ne ${SSH_INTERRUPTED} ] && exit "$code"`,
         `  [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
