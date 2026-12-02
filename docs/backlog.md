@@ -28,6 +28,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - 순서(PR 하나씩, ship-bar `check --base origin/main --run` GO 면 T1·T2 는 세션이 머지, T3 는 PR 까지): ① 「끝났는데 안 봄」 상태(아래 항목) → ② 사이드바 스위치 셋 → ③ View ▾ 진입 + Board 탭 → ④ Map 탭 + Related 창 합침(결정 기록 0017 을 같은 PR 에). 각 PR 본문에 폰 한 줄(`.claude/rules/phone-parity-checklist.md`) — 폰 Board 는 백로그 항목으로.
 - 정하지 않은 것: 스위치 셋의 첫 값 — 기본 켬으로 두고(상태 점이 꺼져 있으면 셋 다 안 보임) 리뷰에서 바꾼다.
 - 진행(2026-12-02, ③ PR `feat/agent-viz-board`): View ▾ 구분선 아래 「Board →」(Map 줄은 ④ 까지 숨김) · Board 탭(`components/Board/`, 메인 탭 줄의 앱 탭 `app:board`, 저장 안 함) — Group Lead | Status · Board | List · Agent·Role 거르기 · 눈 메뉴(그룹마다 localStorage) · 카드 누르면 그 세션. 폴러는 「켜는 이유」 둘(사이드바 설정 · 열린 Board 탭)로 돈다(T230·T231, 비용 T232). 폰 Board 는 아래 「폰 ↔ Mac 격차 — Board 탭이 폰에 없다」. **남은 것**: ④ Map 탭 + Related 합침.
+- 진행 ④(2026-12-02 PR `feat/agent-viz-map`): View ▾ 「Map →」 · Map 탭(`components/Map/`, 앱 탭 `app:map`) — All sessions(사이드바 나무를 층으로) | Around <세션>(List = 옛 Related 창 목록 `RelatedList.tsx` · Map = 둘레 지도, 거르개 공유). Related 모달은 없앴고 헤더 Related·⌘⇧L 은 Map 탭 Around · List 를 연다([`decisions/0017`](decisions/0017-related-moves-into-the-map-tab.md)). 그래프 라이브러리 없이 SVG. 폴러 켜는 이유는 사이드바 · Board · Map(`src/main/statusPollerReasons.ts`, 메인 창이 닫히거나 렌더러가 죽으면 탭 이유를 비움), 탭 포커스 가드는 `hooks/usePageTabFocus.ts` 하나(플러그인·Board·Map). 시험 T233·T234, 옮긴 시험 T35·T36·T40·T50·T137·T155·T207·T231·T192. 폰 Map 은 아래 「폰 ↔ Mac 격차 — Map 탭·Related 목록이 폰에 없다」. **남은 것**: 없음(이 묶음 네 PR 끝).
 - Owner: 팀장 세션 agent-viz (standup-1201 대화 세션이 엶)
 - 진행 ②(2026-12-02 PR `feat/agent-viz-sidebar-summary`): Settings › Sidebar 「Show Session Status」 아래 스위치 셋(`components/SessionStatusOptions.tsx`, 첫 값 켬 · 점이 꺼지면 흐림) · All sessions(List·Tree) 도구 줄 아래 상태 요약 띠(`Sidebar/SidebarStatusSummary.tsx` — waiting·error·done 알약 + N working, 누르면 거름 · 다시 누름·Esc 로 풂) · 접힌 가지 「+N · k waiting」(`Sidebar/TreeBranchCount.tsx`) · 「봄」에 자리에 있음(유휴 < 120초)을 더함(T226·T225). 띠는 Folders 보기엔 없다. 남은 것: 접힌 가지 요약에 error·done 을 더할지(목업은 waiting 만) · Folders 보기 띠.
 - 자리 판정 둘을 한곳으로: 「봄」의 자리에 있음(`src/main/index.ts` `AT_DESK_IDLE_SECONDS`)과 폰 푸시의 `macInUse`(`src/main/phone/phoneSetup.ts` `AT_MAC_IDLE_SECONDS`)가 같은 120초·같은 `powerMonitor.getSystemIdleTime()` 을 따로 읽는다. ② PR 은 T3 경로(phoneSetup)를 섞지 않으려 따로 두었다 — 하나가 바뀔 때 묶는다. Owner: 없음
@@ -126,6 +127,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩을 누르면 무엇을 여는지 정해야 한다.
 - Trigger: 첫 묶음 ② 다음, 또는 폰에서 스레드를 못 찾는다는 제보.
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — Map 탭·Related 목록이 폰에 없다(에이전트 시각화 ④)
+- Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
+- Evidence: Map 탭(`components/Map/MapPage.tsx`)과 그 안 Related 목록(`components/RelatedSessions/RelatedList.tsx`)은 렌더러 탭이라 폰 페이지(`phone.html`)에는 없다. 폰은 옛 Related 모달도 없었다 — 폰에서 「이 세션을 연 세션·연 세션」은 Tree 목록 들여쓰기(T153)로만 보인다.
+- Why deferred: ④ 범위가 Mac 탭까지(브리프 — 폰 Map 은 백로그로). 폰은 한 화면이라 지도보다 「Around 이 세션」 List 하나(위·옆·아래 묶음)가 맞는지부터 정해야 한다.
+- Trigger: 폰에서 세션 헤더로 관련 세션을 찾으려 한다는 말이 나올 때, 또는 폰 Board 를 할 때 같이.
+- Fix direction: 폰 서버가 이미 보내는 `tree`(사이드바와 같은 `sessionForestFor`)와 관계로 `utils/relatedSessions.ts` 의 `sessionTreeFor` 를 폰 렌더러에서 그대로 불러 세션 화면 ⋯ 에 「Related」 시트(묶음 셋, 누르면 그 세션). 지도 그리기(`utils/sessionMap.ts`)는 순수 함수라 필요하면 같이.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — Board 탭이 폰에 없다

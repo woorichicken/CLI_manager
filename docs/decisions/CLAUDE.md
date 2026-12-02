@@ -38,6 +38,7 @@ know X".
 | [0014](0014-queue-actions-only-what-the-report-offers.md) | A queue action runs only what the report offers, with the names as arguments | active |
 | [0015](0015-session-role-and-tags.md) | A session's role and tags live beside its name, not in it | active |
 | [0016](0016-plugins-run-trusted-beside-the-app.md) | Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit | active |
+| [0017](0017-related-moves-into-the-map-tab.md) | A session's related sessions live in the Map tab, not a modal | active |
 
 ## Template
 
