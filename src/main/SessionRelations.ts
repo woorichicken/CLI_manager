@@ -14,7 +14,7 @@ function samePair(relation: SessionRelation, a: string, b: string): boolean {
 }
 
 /**
- * Which sessions belong together, for the session header's Related sessions
+ * Which sessions belong together, for the Map tab's Related list (Around <session> · List, decision 0017)
  * dialog. Kept in electron-store so it survives a restart — the agents that
  * opened the sessions are often still running in them afterwards.
  *
