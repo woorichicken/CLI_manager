@@ -8,6 +8,9 @@ last-reviewed: 2026-12-02
 
 # 0019. Plugins are found by a GitHub topic — self-published, not reviewed
 
+**Code status: not built as of 2026-12-02** — the Browse pane below is the decided design; the work is the backlog item
+「플러그인 찾기 — Settings › Plugins 「Browse」」.
+
 Replaces the first line of [0016](0016-plugins-run-trusted-beside-the-app.md)'s Reversal ("a reviewed index before anything that
 installs from a search"). Everything else in 0016 — the process beside the app, the isolated frame, the commit pin, the approval
 dialog — stays.
@@ -24,6 +27,8 @@ a pinned commit) must come before installing from a search. Two facts weighed ag
 - **There is almost nothing to list.** A GitHub code search for `climanager-plugin.json` finds no public plugin (2026-12-02; the
   same search finds `getpaseo/paseo` for `paseo-plugin.json`, so the search works). The one real plugin (auth-queue) lives in a
   private repository. A review process would be built for zero submissions.
+- **The topic name is free.** `topic:climanager-plugin` and `topic:climanager` both return 0 repositories (2026-12-02), though
+  several unrelated projects are named CLIManager — the longer topic keeps their repositories out unless they opt in.
 - **Review is a standing job.** Paseo's `REVIEW.md` (getpaseo/plugins, read 2026-12-02) asks a reviewer to read every artifact and
   every bump without running it, write the listing, and answer the author. That is work for a team, not for one maintainer before
   there are authors.
