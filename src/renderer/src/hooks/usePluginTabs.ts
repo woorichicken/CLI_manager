@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PluginsOverview } from '../../../shared/plugins'
+import type { AppPageTabWithStatus } from '../../../shared/types'
 
 export interface PluginTab {
     /** The plugin's id, or an app page's id (`app:…` — a plugin id cannot hold a colon) */
@@ -8,10 +9,14 @@ export interface PluginTab {
 }
 
 /**
- * The app's own pages that open as tabs here, beside the plugins' (agent visualisation ③: the Board). They share the
- * row, the covering and the ⌘W / ⌘K / session-in-front rules; only the plugin cleanup below leaves them alone.
+ * The app's own pages that open as tabs here, beside the plugins' (agent visualisation ③ the Board, ④ the Map). They
+ * share the row, the covering and the ⌘W / ⌘K / session-in-front rules; only the plugin cleanup below leaves them alone.
  */
 export const BOARD_TAB_ID = 'app:board'
+export const MAP_TAB_ID = 'app:map'
+
+/** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
+export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
 
 export function isAppPageTab(id: string): boolean {
     return id.startsWith('app:')
@@ -20,9 +25,24 @@ export function isAppPageTab(id: string): boolean {
 /** Asked from far away (the sidebar's View ▾) without threading a callback through the sidebar. */
 const OPEN_APP_PAGE_EVENT = 'climanager:open-app-page-tab'
 
+interface AppPageRequest {
+    id: string
+    title: string
+}
+
 /** Opens an app page's tab in this window's tab row, or brings it to the front when it is open. */
 export function requestAppPageTab(id: string, title: string): void {
-    window.dispatchEvent(new CustomEvent(OPEN_APP_PAGE_EVENT, { detail: { id, title } }))
+    window.dispatchEvent(new CustomEvent<AppPageRequest>(OPEN_APP_PAGE_EVENT, { detail: { id, title } }))
+}
+
+/** Hears every request to open an app page (the Map sets its scope to All sessions on one from View ▾). */
+export function onAppPageTabRequest(callback: (id: string) => void): () => void {
+    const listener = (event: Event): void => {
+        const id = (event as CustomEvent<Partial<AppPageRequest>>).detail?.id
+        if (typeof id === 'string' && isAppPageTab(id)) callback(id)
+    }
+    window.addEventListener(OPEN_APP_PAGE_EVENT, listener)
+    return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, listener)
 }
 
 export interface PluginTabsApi {
@@ -38,7 +58,7 @@ export interface PluginTabsApi {
 }
 
 /**
- * Plugin pages (and the app's own pages, BOARD_TAB_ID) as tabs in the main tab row (decision 0016, review 11-30: "a header button and a tab screen" — no
+ * Plugin pages (and the app's own pages, BOARD_TAB_ID · MAP_TAB_ID) as tabs in the main tab row (decision 0016, review 11-30: "a header button and a tab screen" — no
  * window of its own). A page covers the session area while it is in front; the terminals stay where they are
  * underneath (no PTY resize). Not saved: after a restart the row has only sessions, like document panes. A tab whose
  * plugin can no longer show a panel (turned off, removed, the global switch off) closes.

@@ -1,5 +1,5 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
-import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage } from '../shared/types'
+import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -242,8 +242,8 @@ declare global {
             onControlApiMasters: (callback: (masters: ControlApiMasters) => void) => () => void
             getSessionScreenStatuses: () => Promise<SessionScreenStatusMessage>
             setOnScreenSessions: (sessionIds: string[]) => void
-            /** A Board tab is open in the main window (the status poller runs for it — agent visualisation ③). */
-            setBoardTabOpen: (open: boolean) => void
+            /** A Board or Map tab is open in the main window (the status poller runs for it — agent visualisation ③ ④). */
+            setAppPageTabOpen: (tab: AppPageTabWithStatus, open: boolean) => void
             onSessionScreenStatus: (callback: (message: SessionScreenStatusMessage) => void) => () => void
 
             // Session header "Related sessions"

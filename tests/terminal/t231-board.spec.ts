@@ -193,11 +193,11 @@ test.describe('T231 board tab', () => {
         await page.waitForTimeout(2200)
         expect(await ticks(ctx)).toBe(before)
 
-        // View ▾: the views, a divider, then Board → (no Map yet). Its tooltip names the sidebar's view.
+        // View ▾: the views, a divider, then Board → and Map → (④). Its tooltip names the sidebar's view.
         await viewChip(page).click()
         const boardRow = viewMenu(page).locator('[data-view-tab="board"]')
         await expect(boardRow).toBeVisible()
-        await expect(viewMenu(page).locator('[data-view-tab]')).toHaveCount(1)
+        await expect(viewMenu(page).locator('[data-view-tab]')).toHaveCount(2)
         await expect(boardRow).toHaveAttribute('title', 'Opens Board in a tab — the sidebar stays on Tree')
         if (SHOTS) {
             await page.keyboard.press('Escape')

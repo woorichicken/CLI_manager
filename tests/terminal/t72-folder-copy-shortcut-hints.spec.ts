@@ -205,7 +205,7 @@ test.describe('T72 folder copy and shortcut hints (fb-1031)', () => {
         // Second line: what the key does, as Settings › Keyboard says it (78a79526 — T161).
         expect(titles.settings).toBe('Settings (⌘,)\nOpen or close settings')
         expect(titles.closeSidebar).toBe('Close Sidebar (⌘B)\nShow or hide the sidebar')
-        expect(titles.related).toBe('Related sessions — none yet. Open to add one. (⌘⇧L)')
+        expect(titles.related).toBe('Related sessions — none yet. Opens the Map around this session. (⌘⇧L)')
         expect(titles.memo).toBe('Session Memo (⌘J)\nOpen or close session memo')
         // Remapped in Settings: the tooltip shows the new key, never the default ⌘⌥N.
         expect(titles.memoNewPage).toBe('New page (⌘⇧M)\nAdd a page to the memo (opens it if closed)')

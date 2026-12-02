@@ -642,7 +642,7 @@ test('T96 Related: Below comes first (474b70f8)', async () => {
     await resizeMainWindow(app, 1280, 800)
     await page.getByText('Lead', { exact: true }).first().click()
     await page.locator(`[data-related-button="${LEAD}"]`).click()
-    const dialog = page.locator('[data-related-modal]')
+    const dialog = page.locator('[data-related-list]')
     await expect(dialog.locator(`[data-related-row="${WORKER}"]`)).toBeVisible()
     await shot(page, 't96-related-1280')
     await check(async () => {

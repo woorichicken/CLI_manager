@@ -99,7 +99,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
     }
 
     const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
-    const dialog = (p: Page) => p.locator('[data-related-modal]')
+    const dialog = (p: Page) => p.locator('[data-related-list]')
     const downRows = (p: Page) => dialog(p).locator('[data-related-tree="down"] [data-related-row]')
     const shotsDir = (): string | undefined => {
         const shots = process.env.RELATED_SESSIONS_SHOTS
@@ -144,7 +144,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
 
         // Remembered: the next dialog opens with the same order.
         await page.keyboard.press('Escape')
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
         await button(page, LEAD).click()
         await expect(dialog(page).locator('[data-related-order]')).toHaveValue('oldest')
         expect(await ids()).toEqual([RECAP, NO_RECAP, ZULU, ALPHA])
@@ -206,7 +206,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await form.locator('[data-related-new-create]').click()
 
         // The dialog closes and the new session is on screen, running the template.
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
         let createdId = ''
         await expect.poll(() => {
             const other = configOnDisk(ctx!.userDataDir).workspaces.find(w => w.id === 'ws-t50-other')
@@ -226,7 +226,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await expect(dialog(page).locator(`[data-related-tree="down"] [data-related-row="${createdId}"] [data-related-by-hand]`)).toBeVisible()
     })
 
-    test('T50 New session is a small dialog over the Related one; Esc closes only it (report d2b01912)', async () => {
+    test('T50 New session is a small dialog over the Related list; Esc closes only it (report d2b01912)', async () => {
         ctx = await launch()
         const { page } = ctx
         await activateSession(page, NAMES[LEAD])
@@ -241,12 +241,12 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         const box = await form.boundingBox()
         expect(box!.y).toBeGreaterThan(panel!.y)
         expect(box!.y + box!.height).toBeLessThanOrEqual(panel!.y + panel!.height)
-        // One Esc: the small dialog goes, the Related dialog stays. A second Esc closes that.
+        // One Esc: the small dialog goes, the Related list stays. A second Esc goes back to the session tab.
         await page.keyboard.press('Escape')
         await expect(form).toHaveCount(0)
         await expect(dialog(page)).toBeVisible()
         await page.keyboard.press('Escape')
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
     })
 
     test('T50 the (i) button explains the labels (report 40b8e459)', async () => {
@@ -276,7 +276,7 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await page.mouse.move(1, 1)
         await expect(help).toBeVisible()
         // The title sits in the header, outside the floating panel.
-        await dialog(page).getByText('Related sessions', { exact: true }).click()
+        await dialog(page).locator('[data-related-title]').click()
         await expect(help).toHaveCount(0)
         // Clicking the button again unpins; the pointer is still over it and hovering also shows the panel.
         await dialog(page).locator('[data-related-help]').click()
@@ -291,6 +291,9 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         const shots = shotsDir()
         await resizeMainWindow(ctx.app, 390, 800)
         await activateSession(page, NAMES[LEAD])
+        // 390 with the sidebar open leaves the session area ~110px: the list lives in the Map tab now, not over the
+        // window (decision 0017) — measured with the sidebar closed, the way a narrow window is used
+        await page.locator('button[title^="Close Sidebar"]').first().click()
         await button(page, LEAD).click()
         await dialog(page).locator('[data-related-new]').click()
         const panel = await dialog(page).boundingBox()

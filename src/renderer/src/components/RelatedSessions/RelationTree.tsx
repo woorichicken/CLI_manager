@@ -7,7 +7,7 @@ import type { RelationFilterKey } from './RelationFilter'
 interface RelationTreeProps {
     tree: SessionTree
     ownerName: string
-    peeks: Map<string, SessionPeek>
+    peeks: ReadonlyMap<string, SessionPeek>
     selected: string[]
     selectionFull: boolean
     onToggle: (sessionId: string) => void
@@ -46,7 +46,7 @@ const EMPTY_FILTER_TEXT: Record<Exclude<RelationFilterKey, 'all'>, string> = {
 /**
  * The relation tab: its children first — what the person usually comes here
  * for (474b70f8) — then its parents, who shares its parent, and the related
- * sessions the tree places elsewhere. Only for the Related dialog, hence not a
+ * sessions the tree places elsewhere. Only for the Related list (Map tab), hence not a
  * shared component.
  */
 export function RelationTree({ tree, ownerName, peeks, selected, selectionFull, onToggle, onShow, onRemove, onCopyId, filter = 'all', hideEmptyNote = false }: RelationTreeProps) {

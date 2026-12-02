@@ -143,12 +143,14 @@ test.describe('T192 sidebar View menu', () => {
         }
         await resizeMainWindow(app, 1280, 800)
 
-        // ↑ wraps from the top — through Board → under the divider (agent visualisation ③), which opens a tab
-        // instead of changing the view; a click outside closes without choosing.
+        // ↑ wraps from the top — through Map → and Board → under the divider (agent visualisation ③ ④), which open a
+        // tab instead of changing the view; a click outside closes without choosing.
         await chip.click()
         await expect(menu.locator('[data-view-option="list"]')).toBeFocused()
         await page.keyboard.press('ArrowUp')
         await expect(menu.locator('[data-view-option="folders"]')).toBeFocused()
+        await page.keyboard.press('ArrowUp')
+        await expect(menu.locator('[data-view-tab="map"]')).toBeFocused()
         await page.keyboard.press('ArrowUp')
         await expect(menu.locator('[data-view-tab="board"]')).toBeFocused()
         await page.keyboard.press('ArrowUp')

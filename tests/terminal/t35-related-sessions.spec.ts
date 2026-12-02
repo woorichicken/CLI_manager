@@ -96,7 +96,7 @@ test.describe('T35 related sessions', () => {
             JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).sessionRelations ?? []
 
         const button = (p: Page, id: string) => p.locator(`[data-related-button="${id}"]`)
-        const dialog = (p: Page) => p.locator('[data-related-modal]')
+        const dialog = (p: Page) => p.locator('[data-related-list]')
         const row = (p: Page, id: string) => dialog(p).locator(`[data-related-row="${id}"]`)
         const inGroup = (p: Page, group: string, id: string) =>
             dialog(p).locator(`[data-related-group="${group}"] [data-related-row="${id}"]`)
@@ -106,9 +106,9 @@ test.describe('T35 related sessions', () => {
         await expect(button(page, LEAD)).toHaveAttribute('data-related-count', '0')
         await button(page, LEAD).click()
         await expect(dialog(page).locator('[data-related-empty]')).toBeVisible()
-        await page.screenshot({ path: path.join(shots, 'related-modal-empty.png') })
+        await page.screenshot({ path: path.join(shots, 'related-list-empty.png') })
         await page.keyboard.press('Escape')
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
 
         // --- The API records what LEAD's agent opens and first works in -------
         // A request that does not say who it is, or names nothing, relates nothing.
@@ -158,7 +158,7 @@ test.describe('T35 related sessions', () => {
         // A prompt longer than the terminal wraps; the line reads whole, not as its last fragment.
         await expect(row(page, SITE).locator('[data-related-last-line]')).toContainText(path.basename(folder), { timeout: 10_000 })
         await page.waitForTimeout(2500) // one refresh of state and last lines after the add
-        await page.screenshot({ path: path.join(shots, 'related-modal-after.png') })
+        await page.screenshot({ path: path.join(shots, 'related-list-after.png') })
         await page.keyboard.press('Escape')
         await page.screenshot({ path: path.join(shots, 'header-single-after.png') })
 
@@ -170,12 +170,12 @@ test.describe('T35 related sessions', () => {
         // --- Click one: go there the way a sidebar click does; it sees LEAD ---
         await button(page, LEAD).click()
         await row(page, worker).locator('[data-related-open]').click()
-        await expect(dialog(page)).toHaveCount(0)
+        await expect(dialog(page)).toBeHidden()
         await expect(button(page, worker)).toHaveAttribute('data-related-count', '1')
         await button(page, worker).click()
         await expect(inGroup(page, 'toHere', LEAD)).toBeVisible()
         await page.waitForTimeout(500)
-        await page.screenshot({ path: path.join(shots, 'related-modal-opened-by.png') })
+        await page.screenshot({ path: path.join(shots, 'related-list-opened-by.png') })
         await page.keyboard.press('Escape')
 
         // --- Tick up to three: side by side, this session in the first pane ---
@@ -191,7 +191,7 @@ test.describe('T35 related sessions', () => {
         await expect(row(page, SHELL).locator('[data-related-select]')).toBeDisabled()
         await expect(openSplit).toBeEnabled()
         await page.waitForTimeout(2500) // one refresh of state and last lines after the add
-        await page.screenshot({ path: path.join(shots, 'related-modal-select.png') })
+        await page.screenshot({ path: path.join(shots, 'related-list-select.png') })
         await openSplit.click()
         const slots = () => page.locator('[data-terminal-slot]').evaluateAll(els => els.map(el => el.getAttribute('data-terminal-slot')))
         await expect.poll(slots).toEqual([LEAD, TALK, SITE, worker])

@@ -3,7 +3,7 @@ import type React from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronDown } from 'lucide-react'
 import { MENU_Z_INDEX } from '../../constants/styles'
-import { BOARD_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
+import { BOARD_TAB_ID, MAP_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 
 /** What the sidebar shows: the workspace folders, or every session as a list or a tree. */
 export type SidebarView = 'folders' | 'list' | 'tree'
@@ -16,15 +16,15 @@ const VIEW_LABELS: Record<SidebarView, string> = {
 
 /**
  * Pages under the divider that open as a tab in the main tab row instead of changing the sidebar (agent
- * visualisation ③, mock V). Map is ④'s and stays out until it has a page — no empty tab.
+ * visualisation ③ ④, mock V). Map opens on All sessions.
  */
-export type ViewTabPage = 'board'
+export type ViewTabPage = 'board' | 'map'
 
-const TAB_PAGES: ViewTabPage[] = ['board']
+const TAB_PAGES: ViewTabPage[] = ['board', 'map']
 
-const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board' }
+const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board', map: 'Map' }
 
-const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID }
+const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID, map: MAP_TAB_ID }
 
 const VIEW_HINTS: Record<SidebarView, string> = {
     folders: 'Sessions under their workspace folders',
