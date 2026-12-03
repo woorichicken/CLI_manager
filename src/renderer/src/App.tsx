@@ -1752,11 +1752,17 @@ function App() {
             handleRemoveFromSplit(sessionId)
         }
 
-        // Kill the terminal process
-        await window.api.killTerminal(sessionId)
+        try {
+            // Kill the terminal process
+            await window.api.killTerminal(sessionId)
 
-        // Remove from store
-        await window.api.removeSession(workspaceId, sessionId)
+            // Remove from store
+            await window.api.removeSession(workspaceId, sessionId)
+        } catch (error) {
+            // the session stays in the list, so nothing would ever let the page go back again (#260 review 2, N1)
+            keepPageForEnded.current = null
+            throw error
+        }
 
         // Update UI
         setWorkspaces(prev => prev.map(w => {

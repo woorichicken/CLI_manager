@@ -134,14 +134,17 @@ function BoardMenuList({ id, anchor, sections, kind, alignRight, width, onToggle
         menu.querySelector<HTMLElement>(ENABLED_ITEM)?.focus()
     }, [anchor, alignRight])
     // Unticking an agent with no sessions disables the button that has focus, and the browser drops focus to the
-    // body — the arrow keys would then do nothing. Put it back on the first item that can still be chosen.
+    // body — the arrow keys would then do nothing. Put it back on the first item that can still be chosen. Only when
+    // an item's disabled state changes: on every render (the status poller's) a click on the menu's padding would
+    // pull the focus back to the top (#260 review 2, N2).
+    const disabledKey = sections.flatMap(section => section.items.map(item => (item.disabled ? '1' : '0'))).join('')
     useEffect(() => {
         const menu = menuRef.current
         if (!menu) return
         const active = document.activeElement
         const lost = active === document.body || (active instanceof HTMLButtonElement && active.disabled && menu.contains(active))
         if (lost) menu.querySelector<HTMLElement>(ENABLED_ITEM)?.focus()
-    })
+    }, [disabledKey])
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
         const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
