@@ -15,6 +15,8 @@ import { PhoneSettingsMenu } from './PhoneSettingsMenu'
 import { PhoneUsagePanel } from './PhoneUsagePanel'
 import { HandoffNoticeToast } from '../components/ChatView/HandoffNoticeToast'
 import { parseSessionLink } from '../utils/sessionLink'
+import { setSessionCatalog } from '../utils/sessionMentions'
+import type { Workspace } from '../../../shared/types'
 import { usePhoneChatSettings } from './phoneChatSettings'
 import type { ChatPreferences } from '../../../shared/conversation'
 import { phoneFeedbackAvailable } from './feedbackGate'
@@ -121,6 +123,13 @@ export function PhoneApp() {
         return () => window.clearTimeout(timer)
     }, [connected])
     const [data, setData] = useState<PhoneSessionsResponse | null>(null)
+    // the box paints a picked `@` session — name and link — blue by its name (a9ed0f1c, mentionNameFor): on the Mac
+    // App fills that catalog from its state; here the list's rows are the sessions the phone knows by name
+    useEffect(() => {
+        const sessions = (data?.sessions ?? []).map(({ id, name }) => ({ id, name }))
+        // mentionNameFor reads only the sessions' ids and names
+        setSessionCatalog({ workspaces: [{ sessions } as unknown as Workspace], relations: [] })
+    }, [data])
     const [route, setRoute] = useState(readRoute)
     const [drawer, setDrawer] = useState(false)
     /** the usage view (3b4efdfc): over everything but the drawer is closed first */

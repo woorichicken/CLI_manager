@@ -9,6 +9,7 @@ import { personAtDesk } from '../atDesk'
 import type { UnseenDone } from '../UnseenDone'
 import { phoneSessionState } from './phoneSessionState'
 import { relatedForPhone } from './phoneRelated'
+import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
@@ -250,6 +251,17 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const listed = drawnSessions(all, settings, folders).filter((entry) => !unlisted.has(entry.session.id))
         return relatedForPhone(relations, listed, all, id)
     }
+    // the Chat box's `@` menu (phoneMentions.ts): the Mac's «Sessions» group from the stored values, and file names
+    // under the session's folder — the folder ConversationService gives the session (its cwd, else its workspace's)
+    const sessionMentions = (id: string, query: string) =>
+        phoneSessionMentions({ workspaces: workspaces(), relations: deps.sessionRelations?.() ?? [], recentSessions: deps.recentSessions(), sessionId: id, query })
+    const sessionFileNames = async (id: string, query: string): Promise<string[]> => {
+        for (const workspace of workspaces()) {
+            const session = workspace.sessions?.find((s) => s.id === id)
+            if (session) return phoneFileNames({ root: session.cwd || workspace.path, query, home: os.homedir(), protectedPlaces: [deps.userDataDir] })
+        }
+        return []
+    }
     const filledMemoPages = (session: { memo?: string; memoPages?: string[] }): number =>
         [session.memo ?? '', ...(session.memoPages ?? [])].filter((page) => page.trim() !== '').length
 
@@ -287,6 +299,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         usage,
         readMemo,
         readRelated,
+        sessionMentions,
+        sessionFileNames,
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),

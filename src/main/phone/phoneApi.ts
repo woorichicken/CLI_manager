@@ -14,7 +14,8 @@ import type {
     InterruptResult,
     PromptAnswer,
     PromptAnswerResult,
-    PromptMenu
+    PromptMenu,
+    SessionMention
 } from '../../shared/conversation'
 import { MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
@@ -28,7 +29,7 @@ import {
     type PhoneRenameResponse,
     type PhoneUsageResponse
 } from '../../shared/phone'
-import type { PhoneAccess } from './phoneAccess'
+import { sameOrigin, type PhoneAccess } from './phoneAccess'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
@@ -122,6 +123,10 @@ export interface PhoneApiDeps {
     endSession?(sessionId: string, by: string): boolean
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
+    /** the Chat box's `@` «Sessions» group, as the Mac's lists it (phoneMentions.ts). Absent: an empty group */
+    sessionMentions?(sessionId: string, query: string): SessionMention[]
+    /** the Chat box's `@` file names under the session's folder — names only, protected files left out (phoneMentions.ts). Absent: none */
+    sessionFileNames?(sessionId: string, query: string): Promise<string[]>
     /** a file on its way to a device: stopped if the device is disconnected */
     trackDownload(stop: () => void): () => void
 }
@@ -132,6 +137,24 @@ function refuseRevoked(res: http.ServerResponse): void {
 
 /** Stop's returned prompt is a message the chat sent: no longer than one */
 const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
+/** an `@` query is a few typed letters: a longer one is cut, not searched for */
+const MAX_MENTION_QUERY = 200
+
+/**
+ * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
+ * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
+ */
+function askedByThePage(req: http.IncomingMessage): boolean {
+    const header = (name: string): string | undefined => {
+        const value = req.headers[name]
+        return Array.isArray(value) ? value[0] : value
+    }
+    const origin = header('origin')
+    if (origin !== undefined && !sameOrigin(origin, req.headers.host)) return false
+    const site = header('sec-fetch-site')
+    return site === undefined || site === 'same-origin' || site === 'none'
+}
+
 const DRIVE_ONLY = new Set(['send', 'draft-to-terminal', 'draft-from-terminal', 'cancel-queued', 'discard-queued', 'send-queued-now', 'interrupt', 'answer', 'attach', 'fork'])
 
 export async function handlePhoneApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: PhoneApiDeps): Promise<void> {
@@ -377,6 +400,27 @@ async function handleChat(
                 if (!deps.chatThreads) break
                 send(res, 200, { threads: deps.chatThreads(sessionId) })
                 return
+            case 'mentions':
+            case 'files': {
+                // names for the `@` menu (decision 0010 amended 2026-12-03): what another site's page asks gets nothing,
+                // a view-only device has no box to put them in — an empty list, as the menu then shows nothing
+                if (!askedByThePage(req)) {
+                    send(res, 403, { error: 'cross_site' })
+                    return
+                }
+                const query = (url.searchParams.get('q') ?? '').slice(0, MAX_MENTION_QUERY)
+                const drive = deps.access.role === 'drive'
+                if (action === 'mentions') {
+                    const sessions: SessionMention[] = drive && deps.sessionMentions ? deps.sessionMentions(sessionId, query) : []
+                    send(res, 200, { sessions })
+                    return
+                }
+                const files = drive && deps.sessionFileNames ? await deps.sessionFileNames(sessionId, query) : []
+                // the walk took a while: a device disconnected meanwhile gets no names
+                if (!deps.stillAllowed()) return refuseRevoked(res)
+                send(res, 200, { files })
+                return
+            }
             case 'background': {
                 // a command's title is the command itself when it has no description: masked as the chat is
                 const list = await c.listBackgroundTasks(sessionId)
