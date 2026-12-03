@@ -197,14 +197,30 @@ test('T243 app: the phone list\'s status line counts, filters, keeps its filter 
 
     // Tree: the loose asker sits under home; filtered to waiting, home (idle) goes and the asker moves to the edge
     const depthOf = (id: string) => phone.locator(`.phone-row-wrap:has(> ${row(id)})`).getAttribute('data-tree-depth')
-    await tap(cdp, phone, '[data-testid="phone-layout-tree"]')
+    // (phone-gap-1202 r2: the List · Tree buttons became the View ▾ chip and its menu — T248)
+    await tap(cdp, phone, '[data-testid="phone-list-view"]')
+    await tap(cdp, phone, '[data-view-option="tree"]')
     await expect.poll(() => depthOf(ASK_N)).toBe('1')
     await tap(cdp, phone, pillSel('waiting'))
     await expect.poll(async () => (await rowIds(phone)).sort()).toEqual([ASK_A, ASK_N].sort())
     expect(await depthOf(ASK_N)).toBe('0')
     await shot(phone, 'tree-waiting-390')
+    // the filter stays across View ▾ (the chip is there while a pill filters): back to List, still the two
+    await tap(cdp, phone, '[data-testid="phone-list-view"]')
+    await tap(cdp, phone, '[data-view-option="list"]')
+    await expect(phone.getByTestId('phone-list-view')).toHaveAttribute('data-view', 'list')
+    await expect.poll(() => rowIds(phone)).toEqual([ASK_A, ASK_N])
+    // phone-gap-1202 r2: fold-all stays while a pill filters and folds the headings the filter left (Alpha · No folder)
+    const foldAll = phone.getByTestId('phone-list-collapse-all')
+    await expect(foldAll).toHaveAttribute('data-state', 'expanded')
+    await tap(cdp, phone, '[data-testid="phone-list-collapse-all"]')
+    await expect(phone.locator(ROW)).toHaveCount(0)
+    await expect(phone.locator('[data-testid="phone-list-folder"][data-state="collapsed"]')).toHaveCount(2)
+    await expect(foldAll).toHaveAttribute('data-state', 'collapsed')
+    await shot(phone, 'filtered-folded-390')
+    await tap(cdp, phone, '[data-testid="phone-list-collapse-all"]')
+    await expect.poll(() => rowIds(phone)).toEqual([ASK_A, ASK_N])
     await tap(cdp, phone, pillSel('waiting'))
-    await tap(cdp, phone, '[data-testid="phone-layout-list"]')
     await expect.poll(() => allRows(phone)).toEqual(ALL)
 
     // fold Alpha: its heading says 1 waiting, after the count, amber, in lower case
