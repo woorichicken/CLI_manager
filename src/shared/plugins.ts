@@ -144,3 +144,36 @@ export type PluginActionResult = { status: 'ok' } | { status: 'refused'; message
 export type PluginPanelOpenResult = { status: 'ok'; url: string; title: string } | { status: 'refused'; message: string }
 
 export type PluginCallResult = { ok: true; result: unknown } | { ok: false; error: string }
+
+/**
+ * Browse (decision 0019): public repositories with this GitHub topic, found by GitHub's own search — nobody reviews
+ * them. A row's Install hands `repo` to the GitHub install that already exists.
+ */
+export const PLUGIN_BROWSE_TOPIC = 'climanager-plugin'
+export const PLUGIN_BROWSE_QUERY_MAX = 100
+
+export type PluginBrowseSort = 'stars' | 'updated'
+
+export interface PluginBrowseItem {
+    /** `owner/name`, as GitHub spells it */
+    repo: string
+    owner: string
+    name: string
+    /** the author's words, shown as text — never HTML */
+    description: string | null
+    stars: number
+    /** ISO time of the last push, or null */
+    pushedAt: string | null
+    archived: boolean
+}
+
+export type PluginBrowseResult =
+    | { status: 'ok'; total: number; items: PluginBrowseItem[]; incomplete: boolean }
+    | { status: 'error'; reason: 'rate_limited' | 'offline' | 'refused' | 'bad_response' | 'off'; message: string }
+
+/** The installed GitHub repositories, lower-cased — a Browse row says Installed when its repository is one of them. */
+export function installedGithubRepos(plugins: ReadonlyArray<{ source: PluginSource }>): Set<string> {
+    const repos = new Set<string>()
+    for (const plugin of plugins) if (plugin.source.kind === 'github') repos.add(plugin.source.repo.toLowerCase())
+    return repos
+}

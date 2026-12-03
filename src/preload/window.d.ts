@@ -5,7 +5,7 @@ import type { PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
@@ -339,6 +339,7 @@ declare global {
             choosePluginFolder: () => Promise<string | null>
             previewPluginFolder: (folder: string) => Promise<PluginPreviewResult>
             previewPluginGithub: (spec: string) => Promise<PluginPreviewResult>
+            browsePlugins: (query: string, sort: PluginBrowseSort) => Promise<PluginBrowseResult>
             checkPluginUpdate: (id: string) => Promise<PluginPreviewResult>
             approvePluginInstall: (token: string) => Promise<PluginActionResult>
             cancelPluginInstall: (token: string) => Promise<void>

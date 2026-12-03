@@ -1,0 +1,34 @@
+{
+  "total_count": 1,
+  "incomplete_results": false,
+  "items": [
+    {
+      "id": 1481576118,
+      "name": "auth-queue",
+      "full_name": "woorichicken/auth-queue",
+      "private": false,
+      "owner": {
+        "login": "woorichicken",
+        "type": "User"
+      },
+      "html_url": "https://github.com/woorichicken/auth-queue",
+      "description": "A human-auth queue for AI agents (CAPTCHA, QR, phone checks are done by a person) — with a CLI Manager plugin",
+      "fork": false,
+      "created_at": "2026-12-03T03:03:43Z",
+      "updated_at": "2026-12-03T03:04:01Z",
+      "pushed_at": "2026-12-03T03:03:52Z",
+      "stargazers_count": 0,
+      "watchers_count": 0,
+      "language": "JavaScript",
+      "forks_count": 0,
+      "archived": false,
+      "topics": [
+        "ai-agents",
+        "climanager-plugin",
+        "human-in-the-loop"
+      ],
+      "default_branch": "main",
+      "score": 1.0
+    }
+  ]
+}
