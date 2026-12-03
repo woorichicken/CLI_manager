@@ -5,7 +5,7 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, LaunchResult, REPO_ROOT } from './helpers'
 
 /**
- * T150 — System Monitor popover in the app (fb-1117 9aebd089 · 67732aa2).
+ * T150 — System Monitor in the app (a popover until fb-1203, a tab since) (fb-1117 9aebd089 · 67732aa2).
  *
  * Disk: the popover must show this Mac's real disk — the data volume, size − free — not the sealed
  * system volume `/` (the old popover said "11Gi / 926Gi · 11%" on a 90% full disk). The expected
@@ -53,10 +53,10 @@ async function ticks(app: LaunchResult['app']): Promise<number> {
     return app.evaluate(() => ((globalThis as { __sessionScreenStatusTicks?: unknown[] }).__sessionScreenStatusTicks ?? []).length)
 }
 
-// Found by its text, not the new attributes, so the before capture works on the old popover too.
-const popover = (page: Page) => page.locator('div.fixed', { hasText: 'Uptime' }).last()
+// fb-1203 b5891d5d: the System Monitor is a tab now; its card keeps the popover's widths
+const popover = (page: Page) => page.locator('[data-system-monitor-panel]')
 
-test.describe('T150 system monitor popover', () => {
+test.describe('T150 system monitor', () => {
     test('disk is the data volume in Finder units; sessions show working and waiting right now', async () => {
         ctx = await launchAppWithWorkspaces(
             [{

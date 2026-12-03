@@ -34,7 +34,8 @@ import { ParentSessionButton, SessionHistoryButtons } from './components/Session
 import { useSessionHistory } from './hooks/useSessionHistory'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
-import { SystemMonitorPopover } from './components/SystemMonitorPopover'
+import { SystemMonitorPage } from './components/SystemMonitorPage'
+import { PluginsPage } from './components/Plugins/PluginsPage'
 import { Onboarding } from './components/Onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
@@ -63,10 +64,13 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
+import { PageSessionMenuHost } from './components/PageSessionMenu'
+import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
+import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
@@ -136,8 +140,6 @@ function App() {
     const [diffModalOpen, setDiffModalOpen] = useState(false)
     const [fileSearchOpen, setFileSearchOpen] = useState(false)
     const [fileSearchMode, setFileSearchMode] = useState<'files' | 'content'>('files')
-    const [showMonitor, setShowMonitor] = useState(false)
-    const monitorButtonRef = useRef<HTMLButtonElement>(null)
 
     // Session memo refs (keyed by session ID)
     const memoRefsMap = useRef<Map<string, SessionMemoHandle>>(new Map())
@@ -348,9 +350,20 @@ function App() {
     // A session coming on screen by any path (a new session, a link, a split) sends a plugin page to the back. Session ids
     // only: moving a split pane's plugin into a tab leaves the sessions as they were, so the new tab stays in front.
     const onScreenSessionKey = (splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []).join(',')
+    // Ending a session from a Board card's or a Map pill's menu changes what is on screen (a split pane leaves, a
+    // neighbour lands); the page the person is working in stays in front for those changes (fb-1203 6d9a9b3b). Set by
+    // handleRemoveSession once the end is confirmed (a cancel never sets it), and held until the session is gone from
+    // the list: a split pane leaves a render before the session does (#260 review 1).
+    const keepPageForEnded = useRef<string | null>(null)
     useEffect(() => {
+        if (keepPageForEnded.current) return
         pluginTabs.hide()
     }, [onScreenSessionKey, pluginTabs.hide])
+    // After the screen-key effect, so a removal that changes both in one render is still held there.
+    useEffect(() => {
+        const ended = keepPageForEnded.current
+        if (ended && !sessionOwnerById.has(ended)) keepPageForEnded.current = null
+    }, [sessionOwnerById])
     // What the person can see, for the sidebar's "Finished — not viewed yet" dot: nothing while a plugin's tab covers
     // the sessions. Sent only when it changes; main listens to the main window alone.
     const seenSessionKey = pluginTabs.activeId ? '' : onScreenSessionKey
@@ -665,8 +678,8 @@ function App() {
     // settings.fontSize는 UI용이므로 별도의 terminalFontSize 상태를 조절
     useEffect(() => {
         const cleanup = window.api.onTerminalZoom((key: string) => {
-            // a document with the focus zooms itself, not the terminals (5c6ddf8f)
-            if (zoomFocusedDocument(key)) return
+            // a document or the Map with the focus zooms itself, not the terminals (5c6ddf8f · fb-1203 942dddd9)
+            if (zoomFocusedDocument(key) || zoomFocusedMap(key)) return
             // Cmd/Ctrl + = 또는 + (확대)
             if (key === '=' || key === '+') {
                 setTerminalFontSize(prev => Math.min(prev + FONT_SIZE_STEP, MAX_FONT_SIZE))
@@ -1693,7 +1706,8 @@ function App() {
      * looked at most recently before it (the sidebar's "All sessions" list,
      * which is ordered that way).
      */
-    const handleRemoveSession = async (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing: SessionLanding = 'neighbor') => {
+    /** `keepPage`: ended from a page tab's menu (Board · Map) — that page stays in front while the screen changes under it. */
+    const handleRemoveSession = async (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing: SessionLanding = 'neighbor', keepPage = false) => {
         // Check if there are running processes (skip if already confirmed)
         if (!skipConfirm) {
             const hasRunning = await window.api.hasRunningProcess(sessionId)
@@ -1732,16 +1746,24 @@ function App() {
         const neighbor = tabTarget?.session ?? recentTarget?.session ?? neighborInWorkspace
         const neighborWorkspace = tabTarget?.workspace ?? recentTarget?.workspace ?? owner
 
+        if (keepPage && pluginTabs.activeId) keepPageForEnded.current = sessionId
+
         // A split pane showing this session would otherwise stay as an empty slot.
         if (splitLayout?.sessionIds.includes(sessionId)) {
             handleRemoveFromSplit(sessionId)
         }
 
-        // Kill the terminal process
-        await window.api.killTerminal(sessionId)
+        try {
+            // Kill the terminal process
+            await window.api.killTerminal(sessionId)
 
-        // Remove from store
-        await window.api.removeSession(workspaceId, sessionId)
+            // Remove from store
+            await window.api.removeSession(workspaceId, sessionId)
+        } catch (error) {
+            // the session stays in the list, so nothing would ever let the page go back again (#260 review 2, N1)
+            keepPageForEnded.current = null
+            throw error
+        }
 
         // Update UI
         setWorkspaces(prev => prev.map(w => {
@@ -1951,6 +1973,24 @@ function App() {
 
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={handleSetSessionLabels} />
+            {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
+            <PageSessionMenuHost
+                workspaces={workspaces}
+                relations={sessionRelations}
+                folders={folders}
+                showWorktrees={settings.showWorktrees ?? true}
+                showPlayground={settings.showPlayground ?? true}
+                onTogglePin={(workspaceId, sessionId) => { void handleToggleSessionPin(workspaceId, sessionId) }}
+                onSetRole={(sessionId, role) => { void handleSetSessionLabels(sessionId, { role }) }}
+                onRename={renameSessionById}
+                // where the screen lands is the tab row's rule (⌘W, a tab's End Session) — the row beside the page —
+                // else All sessions' (the most recently viewed); the page itself stays in front
+                onEnd={(workspaceId, sessionId) => { void handleRemoveSession(workspaceId, sessionId, false, sessionTabsEnabled ? 'tab' : 'recent', true) }}
+                onGoToFolder={(workspaceId, sessionId) => {
+                    setIsSidebarOpen(true)
+                    requestGoToFolder({ workspaceId, sessionId })
+                }}
+            />
             {isSidebarOpen && (
                 <Sidebar
                     workspaces={sortedWorkspaces}
@@ -2074,6 +2114,8 @@ function App() {
                         )}
                     </div>
                     {/* A row wider than the header scrolls sideways (no bar) instead of covering the left side */}
+                    {/* Every control here is h-7 (28px), the checklist chip's height, so the row lines up (fb-1203 0027b93a);
+                        the split view's low row (h-6) keeps its own small sizes */}
                     <div className="flex items-center gap-2 no-drag min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
                         {/* Terminal | Chat — first on the right, where the button row never covers it (found-defects:
                             at 390 the row pushes into the left group). Read the live session: cliToolName arrives
@@ -2108,6 +2150,7 @@ function App() {
                                 compact={Boolean(splitLayout)}
                                 blockedReason={docPanes.blockedReason}
                                 onOpenTab={pluginTabs.open}
+                                onManage={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                                 onOpenPanel={(pluginId, title) => docPanes.placeBeside({ path: '', plugin: { id: pluginId, title } })}
                             />
                         )}
@@ -2122,7 +2165,7 @@ function App() {
                                             setFileSearchOpen(true)
                                         }
                                     }}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
                                     title={hint('Search Files', 'fileSearch')}
                                     disabled={!activeWorkspace}
                                 >
@@ -2132,7 +2175,7 @@ function App() {
                                 {showHeaderButton('sourceControl') && (
                                 <button
                                     onClick={() => setGitPanelOpen(true)}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
                                     title="Source Control"
                                 >
                                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400">
@@ -2148,7 +2191,7 @@ function App() {
                                     onClick={() => {
                                         if (activeWorkspace) setDiffModalOpen(true)
                                     }}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
                                     title="Review Diff"
                                     disabled={!activeWorkspace}
                                 >
@@ -2164,7 +2207,7 @@ function App() {
                                             console.error('Failed to open Loop Dashboard:', err)
                                         }
                                     }}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
                                     title="Open Loop Dashboard"
                                 >
                                     <Repeat size={16} className="text-gray-400" />
@@ -2172,9 +2215,9 @@ function App() {
                                 )}
                                 {showHeaderButton('systemMonitor') && (
                                 <button
-                                    ref={monitorButtonRef}
-                                    onClick={() => setShowMonitor(prev => !prev)}
-                                    className={`p-2 hover:bg-white/10 rounded transition-colors no-drag ${showMonitor ? 'bg-white/10' : ''}`}
+                                    // a tab now (fb-1203 b5891d5d): opens it, or sends it back when it is in front
+                                    onClick={() => pluginTabs.activeId === MONITOR_TAB_ID ? pluginTabs.hide() : pluginTabs.open(MONITOR_TAB_ID, 'System Monitor')}
+                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === MONITOR_TAB_ID ? 'bg-white/10' : ''}`}
                                     title="System Monitor"
                                 >
                                     <Monitor size={16} className="text-gray-400" />
@@ -2182,7 +2225,7 @@ function App() {
                                 )}
                                 <button
                                     onClick={() => handleOpenSettings('general')}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
                                     title={hint('Settings', 'toggleSettings')}
                                 >
                                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400">
@@ -2211,13 +2254,14 @@ function App() {
                         compact={Boolean(splitLayout)}
                         // a renamed tab is one the person means to keep
                         onRename={(id, name) => { sessionTabs.keepTab(id); return renameSessionById(id, name) }}
-                        pages={pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, title: tab.title }))}
+                        pages={pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, title: tab.title, slot: tab.slot }))}
                         activePageId={pluginTabs.activeId}
                         onSelectPage={(pluginId) => {
                             const tab = pluginTabs.tabs.find((entry) => entry.pluginId === pluginId)
                             if (tab) pluginTabs.open(tab.pluginId, tab.title)
                         }}
                         onClosePage={pluginTabs.close}
+                        onArrangePages={pluginTabs.arrange}
                     />
                 )}
                 {/* With no tab yet the row's height stays reserved. Hidden terminals take their pty size from this
@@ -2272,7 +2316,9 @@ function App() {
                         )}
 
                         {/* Plugin pages as tabs (decision 0016) — over the terminals, which keep their size underneath */}
-                        {pluginTabs.tabs.map((tab) => tab.pluginId === BOARD_TAB_ID ? (
+                        {/* By id, not the tab order: a drag in the tab row (fb-1203 d9eeace2) must not move these nodes —
+                            a moved iframe reloads its plugin page. They all cover the same box, so the order shows nothing. */}
+                        {[...pluginTabs.tabs].sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0)).map((tab) => tab.pluginId === BOARD_TAB_ID ? (
                             <BoardPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
@@ -2306,6 +2352,20 @@ function App() {
                                 onShowBeside={showBeside}
                                 onBack={pluginTabs.hide}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
+                            />
+                        ) : tab.pluginId === MONITOR_TAB_ID ? (
+                            <SystemMonitorPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === PLUGINS_TAB_ID ? (
+                            <PluginsPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage
@@ -2677,19 +2737,12 @@ function App() {
                 />
             </div>
 
-            {/* System Monitor Popover */}
-            {showMonitor && (
-                <SystemMonitorPopover
-                    anchorRef={monitorButtonRef}
-                    onClose={() => setShowMonitor(false)}
-                />
-            )}
-
             {/* Settings Modal */}
             <Settings
                 isOpen={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
                 onSave={handleSaveSettings}
+                onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                 initialCategory={settingsCategory}
                 onResetOnboarding={() => {
                     setShowOnboarding(true)

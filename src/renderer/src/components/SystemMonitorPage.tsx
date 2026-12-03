@@ -1,35 +1,93 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { createPortal } from 'react-dom'
-import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw, X } from 'lucide-react'
+import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw, X, Monitor } from 'lucide-react'
 import { SystemInfo } from '../../../shared/types'
-import { MENU_Z_INDEX } from '../constants/styles'
+import { usePageTabFocus } from '../hooks/usePageTabFocus'
+import { usePageTabEscape } from '../hooks/usePageTabEscape'
 import { StatusPanelSection } from './StatusPanelSection'
 
-const WIDTH = 260
-// Queue rows carry a name, a state and a summary on one line — they need more room than the meters.
-const WIDTH_WITH_STATUS = 380
+/**
+ * A tab is for reading at ease (b5891d5d): the meters and the queues side by side in a wide page — not the popover's
+ * 260px card left in the middle of it. Two columns only when the page itself has room for two cards of at least
+ * COLUMN_MIN (the popover's width — the queue rows need it); the window width says nothing once the sidebar is open.
+ * One column when there is no status command.
+ */
+const MAX_WIDTH = 960
+const MAX_WIDTH_ALONE = 560
+const COLUMN_MIN = 380
+const COLUMN_GAP = 16
 
-interface SystemMonitorPopoverProps {
-    anchorRef: React.RefObject<HTMLButtonElement | null>
+/**
+ * Whether a status command was set when the page last asked — so the tab comes to the front in the layout it will keep,
+ * not one column that jumps to two when the command answers (#261 review N2). null until the first answer this run.
+ */
+let lastKnownHasStatus: boolean | null = null
+
+interface SystemMonitorPageProps {
+    /** in front of the sessions; behind, the page reads nothing (no system info, no status command) */
+    active: boolean
     onClose: () => void
+    /** Esc: back to the session tab (the tab stays in the row) */
+    onBack: () => void
 }
 
 /**
- * System Monitor Popover
+ * The System Monitor as a tab (fb-1203 b5891d5d — it was a popover under its header button): CPU, RAM, Disk, Battery,
+ * Uptime, the sessions now, and the status command's queues (T157 · T158).
  *
- * Shows CPU, RAM, Disk, Battery, Uptime, and Terminal info.
- * Data is fetched on-demand when the popover opens (no background polling).
+ * Read on demand, as the popover was: when the tab comes to the front and on Refresh — never on a timer, and nothing
+ * while it is behind the sessions (the body unmounts then).
  */
-export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopoverProps) {
+export function SystemMonitorPage({ active, onClose, onBack }: SystemMonitorPageProps) {
+    const root = useRef<HTMLDivElement>(null)
+    usePageTabFocus(root, active)
+    usePageTabEscape(root, active, onBack)
+    return (
+        <div
+            ref={root}
+            tabIndex={-1}
+            data-system-monitor-page
+            data-active={active ? 'true' : undefined}
+            aria-hidden={!active}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+        >
+            {active && <SystemMonitorBody onClose={onClose} />}
+        </div>
+    )
+}
+
+function SystemMonitorBody({ onClose }: { onClose: () => void }) {
     const [info, setInfo] = useState<SystemInfo | null>(null)
     const [loading, setLoading] = useState(true)
-    const popoverRef = useRef<HTMLDivElement>(null)
     const [statusRefreshKey, setStatusRefreshKey] = useState(0)
-    const [hasStatus, setHasStatus] = useState(false)
-    const width = hasStatus ? WIDTH_WITH_STATUS : WIDTH
-    const handleStatusConfigured = useCallback((configured: boolean) => setHasStatus(configured), [])
+    const [hasStatus, setHasStatus] = useState<boolean | null>(lastKnownHasStatus)
+    const handleStatusConfigured = useCallback((configured: boolean) => {
+        lastKnownHasStatus = configured
+        setHasStatus(configured)
+    }, [])
+    // First open this run: the saved setting answers in a few ms, long before the command does (it may take 20s).
+    useEffect(() => {
+        if (lastKnownHasStatus !== null) return
+        let cancelled = false
+        window.api.getSettings().then((settings) => {
+            if (cancelled || lastKnownHasStatus !== null) return
+            setHasStatus((settings?.statusCommand ?? '').trim().length > 0)
+        }).catch(() => { if (!cancelled) setHasStatus((known) => known ?? false) })
+        return () => { cancelled = true }
+    }, [])
+    // The panel's own width (up to MAX_WIDTH), not the window's: the sidebar takes 256px of the window.
+    const contentRef = useRef<HTMLDivElement>(null)
+    const [contentWidth, setContentWidth] = useState(0)
+    useEffect(() => {
+        const element = contentRef.current
+        if (!element) return
+        const measure = () => setContentWidth(element.clientWidth)
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(element)
+        return () => observer.disconnect()
+    }, [])
+    const columns = hasStatus && contentWidth >= COLUMN_MIN * 2 + COLUMN_GAP ? 2 : 1
 
-    // Fetch system info when popover opens
     const fetchInfo = async () => {
         setLoading(true)
         try {
@@ -46,79 +104,40 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
         fetchInfo()
     }, [])
 
-    // Close on outside click
-    useEffect(() => {
-        const handleClick = (e: MouseEvent) => {
-            if (
-                popoverRef.current && !popoverRef.current.contains(e.target as Node) &&
-                anchorRef.current && !anchorRef.current.contains(e.target as Node)
-            ) {
-                onClose()
-            }
-        }
-        // Delay to avoid immediate close from the same click that opened it
-        const timer = setTimeout(() => {
-            window.addEventListener('click', handleClick)
-        }, 0)
-        return () => {
-            clearTimeout(timer)
-            window.removeEventListener('click', handleClick)
-        }
-    }, [onClose, anchorRef])
-
-    // Close on Escape
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose()
-        }
-        window.addEventListener('keydown', handleKeyDown)
-        return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [onClose])
-
-    // Calculate popover position based on anchor button
-    const getPosition = () => {
-        if (!anchorRef.current) return { top: 0, left: 0 }
-        const rect = anchorRef.current.getBoundingClientRect()
-        return {
-            top: rect.bottom + 6,
-            // Right edge stays near the button; clamp so a wide popover never leaves the window.
-            left: Math.max(8, Math.min(rect.left - (width - 60) + rect.width, window.innerWidth - width - 8))
-        }
-    }
-
-    const pos = getPosition()
-
-    return createPortal(
-        <div
-            ref={popoverRef}
-            className="fixed bg-[#1e1e20] border border-white/10 rounded-lg shadow-xl backdrop-blur-md"
-            style={{ top: pos.top, left: pos.left, width, zIndex: MENU_Z_INDEX }}
-            onClick={e => e.stopPropagation()}
-        >
-            {/* Header */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
-                <span className="text-xs font-semibold text-gray-300">System Monitor</span>
-                <div className="flex items-center gap-1">
-                    <button
-                        onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
-                        disabled={loading}
-                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
-                        title="Refresh"
-                    >
-                        <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
-                    </button>
-                    <button
-                        onClick={onClose}
-                        className="p-1 hover:bg-white/10 rounded transition-colors"
-                        title="Close"
-                    >
-                        <X size={12} className="text-gray-400" />
-                    </button>
+    return (
+        <>
+            <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs">
+                    <Monitor size={12} className="shrink-0 text-blue-300" />
+                    <span className="truncate text-gray-200">System Monitor</span>
                 </div>
+                <button
+                    onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
+                    disabled={loading}
+                    className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
+                    title="Refresh"
+                >
+                    <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                    onClick={onClose}
+                    className="p-1 hover:bg-white/10 rounded transition-colors"
+                    title="Close tab"
+                >
+                    <X size={12} className="text-gray-400" />
+                </button>
             </div>
-
+            <div className="flex-1 min-h-0 overflow-auto p-4">
+            <div
+                ref={contentRef}
+                data-system-monitor-panel
+                data-columns={columns}
+                data-ready={hasStatus === null ? undefined : 'true'}
+                className={`mx-auto w-full grid gap-4 items-start ${columns === 2 ? 'grid-cols-2' : 'grid-cols-1'} ${hasStatus === null ? 'invisible' : ''}`}
+                style={{ maxWidth: hasStatus ? MAX_WIDTH : MAX_WIDTH_ALONE }}
+            >
             {/* Content */}
-            <div className="p-3 space-y-3">
+            <div className="p-4 space-y-4 bg-[#1e1e20] border border-white/10 rounded-lg" data-system-monitor-meters>
                 {loading && !info ? (
                     <div className="flex items-center justify-center py-6">
                         <RefreshCw size={16} className="text-gray-500 animate-spin" />
@@ -129,7 +148,7 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                         {/* CPU */}
                         <MonitorRow
                             testId="cpu"
-                            icon={<Cpu size={13} />}
+                            icon={<Cpu size={15} />}
                             label="CPU"
                             value={`${info.cpu.usage.total}%`}
                             percent={info.cpu.usage.total}
@@ -140,7 +159,7 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
 
                         {/* RAM */}
                         <MonitorRow
-                            icon={<MemoryStick size={13} />}
+                            icon={<MemoryStick size={15} />}
                             label="RAM"
                             value={`${info.memory.usedGB} / ${info.memory.totalGB} GB`}
                             percent={info.memory.usagePercent}
@@ -149,7 +168,7 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                         {/* Disk */}
                         <MonitorRow
                             testId="disk"
-                            icon={<HardDrive size={13} />}
+                            icon={<HardDrive size={15} />}
                             label="Disk"
                             value={`${info.disk.used} / ${info.disk.total}`}
                             percent={parsePercent(info.disk.usagePercent)}
@@ -159,7 +178,7 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                         {/* Battery - only show if available */}
                         {info.battery && (
                             <MonitorRow
-                                icon={<Battery size={13} />}
+                                icon={<Battery size={15} />}
                                 label="Battery"
                                 value={`${info.battery.percent}%`}
                                 percent={info.battery.percent}
@@ -172,13 +191,13 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                         <div className="border-t border-white/5" />
 
                         {/* Terminal Info */}
-                        <div className="flex items-center gap-2 text-xs" data-system-monitor="sessions">
-                            <Terminal size={13} className="text-gray-500 flex-shrink-0" />
+                        <div className="flex items-center gap-2 text-sm" data-system-monitor="sessions">
+                            <Terminal size={15} className="text-gray-500 flex-shrink-0" />
                             <span className="text-gray-400">Sessions</span>
                             <span className="text-gray-200 ml-auto font-medium" data-system-monitor-total>{info.terminal.activeSessionCount}</span>
                         </div>
                         {/* Right now: the same working / waiting rule as the sidebar status dots, counted on open */}
-                        <div className="flex items-center gap-2 text-xs pl-5" data-system-monitor="activity">
+                        <div className="flex items-center gap-2 text-sm pl-6" data-system-monitor="activity">
                             <span className="text-gray-500">Now</span>
                             <span className="ml-auto flex items-center gap-2 font-medium">
                                 <span
@@ -198,8 +217,8 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                         </div>
 
                         {/* Uptime */}
-                        <div className="flex items-center gap-2 text-xs">
-                            <Clock size={13} className="text-gray-500 flex-shrink-0" />
+                        <div className="flex items-center gap-2 text-sm">
+                            <Clock size={15} className="text-gray-500 flex-shrink-0" />
                             <span className="text-gray-400">Uptime</span>
                             <span className="text-gray-200 ml-auto font-medium">{info.uptime.formatted}</span>
                         </div>
@@ -211,9 +230,13 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
                 )}
             </div>
 
-            <StatusPanelSection refreshKey={statusRefreshKey} onConfiguredChange={handleStatusConfigured} />
-        </div>,
-        document.body
+            {/* always mounted: it says whether a status command is set (no command → no column) */}
+            <div className={hasStatus ? 'bg-[#1e1e20] border border-white/10 rounded-lg overflow-hidden [&>[data-status-panel]]:border-t-0' : 'hidden'} data-system-monitor-queues>
+                <StatusPanelSection refreshKey={statusRefreshKey} onConfiguredChange={handleStatusConfigured} />
+            </div>
+            </div>
+            </div>
+        </>
     )
 }
 
@@ -235,7 +258,7 @@ interface MonitorRowProps {
 /** One thin bar per core, tallest = busiest, so a single pegged core shows even when the total looks calm (fb-1129 2eef9f1a). */
 function CoreBars({ values }: { values: number[] }) {
     return (
-        <div className="flex items-end gap-0.5 h-5 pl-5" data-system-monitor-cores={values.length} title={values.map((value, index) => `Core ${index + 1}: ${value}%`).join('\n')}>
+        <div className="flex items-end gap-0.5 h-8 pl-6" data-system-monitor-cores={values.length} title={values.map((value, index) => `Core ${index + 1}: ${value}%`).join('\n')}>
             {values.map((value, index) => (
                 <div key={index} className="flex-1 h-full bg-white/5 rounded-sm flex items-end overflow-hidden" data-system-monitor-core={index}>
                     <div className={`w-full ${getBarColor(value)}`} style={{ height: `${Math.max(Math.min(value, 100), 4)}%` }} data-core-percent={value} />
@@ -250,13 +273,13 @@ function MonitorRow({ icon, label, value, percent, detail, color, testId, childr
 
     return (
         <div className="space-y-1" data-system-monitor={testId}>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex items-center gap-2 text-sm">
                 <span className="text-gray-500 flex-shrink-0">{icon}</span>
                 <span className="text-gray-400">{label}</span>
                 <span className="text-gray-200 ml-auto font-medium" data-system-monitor-value>{value}</span>
             </div>
             {/* Progress bar */}
-            <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+            <div className="h-2 bg-white/5 rounded-full overflow-hidden">
                 <div
                     className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                     style={{ width: `${Math.min(percent, 100)}%` }}
@@ -264,7 +287,7 @@ function MonitorRow({ icon, label, value, percent, detail, color, testId, childr
             </div>
             {children}
             {detail && (
-                <div className="text-[10px] text-gray-600 pl-5" data-system-monitor-detail>{detail}</div>
+                <div className="text-xs text-gray-500 pl-6" data-system-monitor-detail>{detail}</div>
             )}
         </div>
     )

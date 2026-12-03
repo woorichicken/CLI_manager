@@ -15,7 +15,8 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, REPO
  */
 
 const FIXTURES = path.join(REPO_ROOT, 'tests', 'terminal', 'fixtures', 'status-command')
-const popover = (page: Page) => page.locator('div.fixed', { hasText: 'Uptime' }).last()
+// fb-1203 b5891d5d: the System Monitor is a tab now; its card keeps the popover's widths
+const popover = (page: Page) => page.locator('[data-system-monitor-panel]')
 
 let ctx: LaunchResult | null = null
 test.afterEach(async () => {

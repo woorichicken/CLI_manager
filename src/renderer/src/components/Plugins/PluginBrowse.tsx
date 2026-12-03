@@ -125,6 +125,12 @@ export function PluginBrowse({ installed, onInstall }: { installed: Set<string>;
                         <input
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
+                            // Esc clears the words first; the next Esc leaves the Plugins tab (#261 review N3)
+                            onKeyDown={(event) => {
+                                if (event.key !== 'Escape' || event.nativeEvent.isComposing || !query) return
+                                event.preventDefault()
+                                setQuery('')
+                            }}
                             maxLength={PLUGIN_BROWSE_QUERY_MAX}
                             placeholder="Words to search for (optional)"
                             spellCheck={false}

@@ -70,10 +70,10 @@ Reverting removes the Settings tab and `/v1/hosts`; the dialog would read ssh co
 
 ## Verification
 
-- `tests/terminal/t266-remote-hosts-unit.spec.ts` — target parsing (forms, each part's guard, ports), the store
+- `tests/terminal/t273-remote-hosts-unit.spec.ts` — target parsing (forms, each part's guard, ports), the store
   (add, rename, unique names, off, delete, 50), lookups, the Check script against a fake host (versions, login,
   nothing but `loggedIn`/`authMethod` leaving the host, ssh failure line), and a port reaching the launcher, the kill
   and the tmux list.
-- `tests/terminal/t267-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
+- `tests/terminal/t274-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
   Where lists enabled entries and prefills the folder; a session from an entry that is turned off and deleted keeps
   running; `/v1/hosts`, `host_disabled`, and an unlisted alias still opening.

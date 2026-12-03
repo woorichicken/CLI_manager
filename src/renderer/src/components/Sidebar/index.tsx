@@ -24,6 +24,7 @@ import { SidebarHeaderStart } from './SidebarTitle'
 import { CopyNotice, useCopyWithNotice } from './CopyNotice'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
+import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
 import { AllSessionsToolbar, type AllSessionsLayout } from './AllSessionsToolbar'
@@ -1022,6 +1023,19 @@ export function Sidebar({
             row?.removeAttribute('data-revealed')
         }
     }, [revealSessionId, viewMode])
+    // «Go to Folder» from a Board card's or a Map pill's menu (fb-1203 6d9a9b3b): the same move as this menu's item.
+    // Taken on mount too — the App opens a closed sidebar first, and the request waits for it (utils/goToFolderRequest).
+    const goToFolderRef = useRef(goToFolder)
+    goToFolderRef.current = goToFolder
+    useEffect(() => {
+        const handle = () => {
+            const request = takeGoToFolderRequest()
+            if (request) goToFolderRef.current(request.workspaceId, request.sessionId)
+        }
+        handle()
+        window.addEventListener(GO_TO_FOLDER_REQUEST_EVENT, handle)
+        return () => window.removeEventListener(GO_TO_FOLDER_REQUEST_EVENT, handle)
+    }, [])
 
     const openTopSearchResult = () => {
         const top = searchResults[0]

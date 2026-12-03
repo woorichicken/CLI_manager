@@ -27,7 +27,7 @@ export function SessionViewToggle({ sessionId, compact = false, labels = false }
                     event.stopPropagation()
                     switchSessionView(sessionId, value)
                 }}
-                className={`flex items-center gap-1 rounded ${compact ? 'px-1 py-0.5' : 'px-1.5 py-0.5'} transition-colors ${
+                className={`flex items-center gap-1 rounded ${compact ? 'px-1 py-0.5' : 'px-1.5 self-stretch'} transition-colors ${
                     active ? 'bg-white/15 text-gray-100' : 'text-gray-400 hover:text-gray-200 hover:bg-white/5'
                 }`}
             >
@@ -38,7 +38,8 @@ export function SessionViewToggle({ sessionId, compact = false, labels = false }
     }
     return (
         <div
-            className="flex items-center shrink-0 gap-0.5 rounded-md border border-white/10 p-0.5 no-drag"
+            // h-7: the checklist chip's height beside it (fb-1203 0027b93a); compact (a split pane's row) keeps its size
+            className={`flex items-center shrink-0 gap-0.5 rounded-md border border-white/10 p-0.5 no-drag ${compact ? '' : 'h-7'}`}
             role="group"
             aria-label="Session view"
             data-testid="view-toggle"
