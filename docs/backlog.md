@@ -28,6 +28,32 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 띠는 All sessions 와 같은 `SidebarStatusSummary` · 거르기는 워크스페이스 묶음 안에서 상태가 맞는 세션만.
 - Owner: 없음
 
+### 원격 세션 2단계 남은 것 — Codex 등 다른 에이전트의 원격 Chat · 호스트 tmux 가 사라진 뒤 resume (결정 0018 ②)
+- Discovered: 2026-12-02 2단계 ②(Claude 원격 Chat — 호스트의 대화 id·기록을 ssh 로 복사해 읽음)를 만들며.
+- Evidence: `RemoteTranscripts` 는 Claude 레지스트리(`~/.claude/sessions/<pid>.json`)와 `projects/*/<id>.jsonl` 만 본다. Codex(rollout)·agy·OpenCode(SQLite)는 원격에서 Chat 이 없다. 호스트가 재부팅돼 tmux 가 사라지면 런처는 처음 명령을 새로 띄운다 — 저장된 `remote.conversation` 으로 `--resume` 하지 않는다. 호스트에 `CLAUDE_CONFIG_DIR` 이 다르면 못 찾는다.
+- Trigger: 원격에서 Codex 를 돌리기 시작할 때 · 호스트 재부팅 뒤 대화가 끊긴 제보.
+- Fix direction: 에이전트별 「호스트에서 찾기」 스크립트를 `remoteSyncScript` 옆에 더한다(Codex 는 rollout 머리 줄). resume 은 tmux 세션이 없을 때만 런처가 `<명령> --resume <id>` 로.
+- Owner: 없음
+
+### 원격 세션 — 작은 남은 것들 (결정 0018 1단계)
+- Discovered: 2026-12-02 1단계 구현·맥미니 실측.
+- Evidence / Fix direction:
+  - 폴더 보기 워크스페이스 「+」 메뉴·⌘T 템플릿에는 호스트 고르기가 없다 — 지금은 New session 창·Control API 만.
+  - 런처 한 줄(`exec /bin/sh '<긴 경로>'`)이 터미널 첫 줄에 그대로 보인다 — 짧은 경로나 시작 뒤 지우기.
+  - tmux 가 한꺼번에 다시 그리는 빠른 출력은 앱 스크롤백에 마지막 화면만 남는다(맥미니 실측: `seq 1 300` 은 40줄, 천천히 나온 150줄은 전부). 호스트 tmux 에는 다 있다 — 필요하면 `capture-pane -S -` 로 가져오기.
+  - 로컬 resume 도 「명령이 뜨기 전 0.5초」 창이 있다(원격은 2단계 ①에서 연결 표시가 오기 전 입력을 409 `remote_disconnected` 로 막았다) — 「명령이 떴는지」를 보는 첫 프롬프트 규칙을 일반 입력에도.
+  - 파일 링크·Finder/에디터 열기는 원격 경로를 이 맥에서 찾는다 — 원격 세션에서는 끄거나 ssh 로 받기.
+  - Shift+Enter 같은 확장 키가 tmux 를 지나는지 확인 안 함(`set -s extended-keys on` 후보). `-f /dev/null` 이라 tmux 안 TERM 이 기본값 — 실제 Claude 의 색·키는 아직 본 적 없다(맥미니 Claude 로그인 만료로 1단계는 맨 셸까지만 실호스트 확인).
+  - 런처가 끝난 원격 세션(원격에서 exit·폴더 없음)은 다시 붙는 길이 없다 — 지우고 새로 만들어야 한다. 세션 메뉴 「Reconnect」 후보. (2단계 ④: 호스트의 tmux 가 살아 있으면 New session 「Session」에서 붙을 수 있다 — Control API `open` 에는 아직 붙기 인자가 없다.)
+  - 인증 실패·호스트 키 오류도 ssh 종료코드가 255 라 끝없이 다시 시도한다(12-02 부터 1·2·5…30초 사다리 — 30초마다) — 한 번도 안 붙었으면 빨간 「cannot connect」·안내 줄에 Retry now. 이유(인증·호스트 키·이름 없음·닿지 않음)를 가려 보이기는 아직 — `ssh -o BatchMode=yes` 탐침 후보.
+  - 폰은 원격 세션의 호스트 이름표 색만 따라간다 — 맥의 안내 줄(끊긴 지 · 다음 시도 · Retry now)·「호스트에서 새로 시작됨」 알림은 폰에 아직 없다(`phoneSetup` 의 `remoteState` 가 상태만 넘긴다).
+  - 사람의 ssh config 에 `ControlMaster`·`ControlPersist` 가 있으면 터미널 ssh 도 그 마스터를 탄다 — 오래 잔 뒤 끊고 다시 걸어도 죽은 마스터를 다시 쓸 수 있다(그 마스터의 keepalive 가 끝낼 때까지). `ssh -O exit` 를 사람 마스터에도 보낼지, 터미널 ssh 에 `ControlPath=none` 을 줄지(2단계 인증 호스트는 매번 묻게 됨) 정해야 한다.
+  - tmux 2.1 미만 호스트는 `has-session -t =이름` 을 몰라 재접속마다 「새로 시작됨」이 잘못 뜰 수 있다(검토 지적, 확인 안 함).
+  - 「호스트에서 새로 시작됨」은 앱이 켜져 있는 동안의 재접속에서만 안다 — 앱이 꺼진 사이 호스트가 재시작했으면 첫 연결이라 구분 못 한다.
+  - 독립 검토(2026-12-02, c9c780e 뒤 남은 낮은 것): ① 대화 id 로만 원격 사본을 고르므로, 같은 UUID 를 로컬에서 resume 한 세션도 원격 사본을 읽는다(기록을 기계 사이에 복사했을 때만) — `pinnedFile` 에 세션 key 를 넘기기. ② 런처가 실패했거나 끝난 저장 원격 세션의 거절 문구도 「still connecting」이다. ③ 원격 연결이 끊긴 채 Terminal → Chat 초안 옮기기는 「입력칸이 안 비었다」로 보인다(실제 이유는 연결).
+- Trigger: 원격 세션을 매일 쓰기 시작했을 때, 또는 위 항목 제보.
+- Owner: 없음
+
 ### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
 - Discovered: 2026-12-01 fb-1201 트리아지.
 - Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
@@ -540,7 +566,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Discovered: 2026-11-06 폰 기능 기획 세션에서 Paseo(`getpaseo/paseo`)와 비교하며. 사람 결정: 「파세오 - 데몬 관련해서는 일단 백로그로」.
 - Evidence: 지금은 앱 main 프로세스가 세션을 쥔다(`src/main/TerminalManager.ts` 의 node-pty, 폰 서버 `src/main/phone/PhoneServer.ts`). 그래서 앱을 끄면 세션과 폰 연결이 같이 끝난다. Paseo 는 데몬이 에이전트를 쥐고 데스크톱·모바일·웹이 클라이언트로 붙는다.
 - Why deferred: 구조 변경이 크다 — 지금 진행 중인 폰 화면 작업과 섞으면 둘 다 늦어진다.
-- Trigger: 앱을 끈 뒤에도 세션을 계속 돌려야 하는 요구가 실제로 나올 때.
+- Trigger: 앱을 끈 뒤에도 세션을 계속 돌려야 하는 요구가 실제로 나올 때. 다른 기계의 세션은 2026-12-02 결정 [`0018`](decisions/0018-remote-sessions-over-ssh-and-tmux.md)(ssh + tmux, 설치 없음)로 먼저 풀었다 — 원격 호스트에 훅·Chat·resume 이 모두 필요해지면 이 항목이 다시 트리거된다.
 - Fix direction: 폰 기능 작업과 분리해 따로 기획한다. 터미널 히스토리 원본(결정 [`0008`](decisions/0008-terminal-history-lives-in-main.md))과 폰 서버(결정 [`0009`](decisions/0009-phone-connection-second-server.md))가 main 에 있다는 전제가 함께 바뀐다.
 - Owner: 없음
 

@@ -83,6 +83,11 @@ import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
+import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
+import { RemoteTranscripts } from './RemoteTranscripts'
+import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
+import { remoteTmuxSessionFor } from '../shared/remoteSession'
+import { normalizeRemoteTarget } from '../shared/remoteSession'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -506,6 +511,93 @@ const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
+// Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
+// session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
+const remoteSessions = new RemoteSessions({
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    // connected / 대기 / cannot connect, read from the terminal's own output: the host mark shows it
+    onState: (sessionId, info) => {
+        broadcast('remote-session-state', { sessionId, info })
+    }
+})
+terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
+terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
+
+// Remote Chat (0018 ②): each host's Claude conversation and transcript growth, copied here for the
+// Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
+const remoteTranscripts = new RemoteTranscripts({
+    sessions: () => {
+        const states = remoteSessions.states()
+        if (!Object.values(states).includes('connected')) return []
+        return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+            .flatMap((w) => w.sessions ?? [])
+            .filter((s) => s.remote && states[s.id] === 'connected')
+            .map((s) => ({ sessionId: s.id, target: s.remote! }))
+    },
+    onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    dir: path.join(app.getPath('userData'), 'remote-transcripts'),
+    // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
+})
+for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? [])) {
+    if (session.remote?.conversation) remoteTranscripts.remember(session.id, session.remote.conversation.id)
+}
+remoteTranscripts.start()
+
+/** The pty's process of a terminal: a remote session's launcher (it replaced the shell). */
+function ptyPidOf(sessionId: string): number | undefined {
+    return [...terminalManager.listPtyPids()].find(([, id]) => id === sessionId)?.[0]
+}
+
+/** Every live remote terminal asks to retry now (it decides per state, RemoteSessions.retryNow). */
+function retryRemoteSessions(reason: RemoteRetryReason): void {
+    // one `ps` for the whole wake, read only if some connection is to be ended
+    let processes: string | null = null
+    const shared = (): string => (processes ??= listProcesses())
+    for (const sessionId of Object.keys(remoteSessions.states())) remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), reason, shared)
+}
+
+let suspendedAt: number | null = null
+
+/** The Mac woke after `sleptMs`: past the keepalive window, kept ssh connections are dead — drop and redial. */
+function remoteWoke(sleptMs: number): void {
+    suspendedAt = null
+    const stale = sleptMs >= STALE_AFTER_SLEEP_MS
+    if (stale) {
+        const hosts = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).flatMap((s) => (s.remote ? [s.remote.host] : []))
+        remoteTranscripts.dropConnections(hosts)
+    }
+    retryRemoteSessions(stale ? 'stale' : 'wake')
+}
+
+/** The tmux sessions on `host` that stored sessions show (their own, or the one they attached to). */
+function remoteTmuxHeld(host: string): RemoteTmuxRef[] {
+    return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+        .flatMap((w) => w.sessions ?? [])
+        .filter((s) => s.remote?.host === host)
+        .map((s) => remoteTmuxSessionFor(s.remote!, s.id))
+}
+
+/** The conversation found on the host is stored on the session's target (never `cliSessionId`, see RemoteTarget). */
+function persistRemoteConversation(sessionId: string, conversation: RemoteConversation | null): void {
+    const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
+    for (const ws of workspaces) {
+        const session = ws.sessions?.find((s) => s.id === sessionId)
+        if (!session?.remote) continue
+        if ((session.remote.conversation?.id ?? null) === (conversation?.id ?? null)) return
+        if (conversation) session.remote.conversation = conversation
+        else delete session.remote.conversation
+        remoteTranscripts.remember(sessionId, conversation?.id ?? null)
+        store.set('workspaces', workspaces)
+        broadcast('remote-conversation', { workspaceId: ws.id, sessionId, conversation })
+        return
+    }
+}
+const sessionById = (sessionId: string): TerminalSession | undefined =>
+    ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
+
+
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     store,
@@ -522,12 +614,19 @@ const controlApiService = new ControlApiService({
     usage: () => usageTracker.getSnapshot(),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
+    remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
+        const remote = sessionById(sessionId)?.remote
+        if (remote) {
+            remoteSessions.end(sessionId, remote)
+            remoteTranscripts.forget(sessionId)
+        }
         scrollbackStore.forget(sessionId)
         terminalEventLog.forget(sessionId)
         recentSessions.forget(sessionId)
@@ -720,6 +819,11 @@ const conversationService = new ConversationService({
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
         for (const workspace of workspaces) {
             const session = workspace.sessions?.find((s) => s.id === id)
+            if (session?.remote) {
+                // its agent and transcript are on the host: the conversation found there, read from the copy
+                const conversation = session.remote.conversation
+                return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
+            }
             if (session) {
                 const cliToolName = session.cliToolName ?? (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined)
                 return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName, cliCommand: session.cliCommand, name: session.name }
@@ -727,15 +831,17 @@ const conversationService = new ConversationService({
         }
         return null
     },
-    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore }),
+    reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
+    inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
     type: (id, text, allowed) => controlApiService.typeForChat(id, text, allowed),
-    // a queued message goes only to the program it was queued for (F03)
-    agentProcess: (id) => terminalManager.foregroundProgram(id),
+    // a queued message goes only to the program it was queued for (F03). A remote session's front
+    // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
+    agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
@@ -807,6 +913,8 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
     for (const ws of workspaces) {
         const session = ws.sessions.find((s) => s.id === info.terminalId)
         if (!session) continue
+        // `claude` typed into a remote session runs on the host: its conversation is found there (remote.conversation)
+        if (session.remote) return
         session.cliSessionId = info.cliSessionId
         session.cliToolName = info.cliToolName
         if (info.cliToolName === 'agy' || info.cliToolName === 'opencode') {
@@ -1906,7 +2014,7 @@ app.whenReady().then(async () => {
         const workspaces = store.get('workspaces') as Workspace[]
         const owner = workspaces.find((w) => w.sessions.some((s: TerminalSession) => s.id === terminalId))
         const session = owner?.sessions.find((s: TerminalSession) => s.id === terminalId)
-        if (!owner || !session) return
+        if (!owner || !session || session.remote) return
         stopCodexCapture(terminalId)
         const shellPid = [...terminalManager.listPtyPids()].find(([, id]) => id === terminalId)?.[0]
         const stop = codexSessionLocator.watch(session.cwd || owner.path, Date.now(), (cliSessionId) => {
@@ -1945,6 +2053,30 @@ app.whenReady().then(async () => {
         })().catch((error) => console.warn('[codex-session] resume was not linked:', error instanceof AgentConversationError ? error.code : error))
             .finally(() => { if (resumeChecks.get(terminalId) === token) resumeChecks.delete(terminalId) })
     }
+
+    // A remote session's launcher, rewritten from the stored target each time its terminal starts (0018).
+    ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
+        const remote = sessionById(sessionId)?.remote
+        if (!remote) return undefined
+        try {
+            return remoteSessions.launchCommand(sessionId, remote)
+        } catch (error) {
+            console.error('[remote] could not write the launcher:', error)
+            return undefined
+        }
+    })
+
+    ipcMain.handle('list-ssh-hosts', (): string[] => remoteSessions.hosts())
+    ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
+    // ④: the person's «Retry now» on a dropped remote session
+    ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
+        typeof sessionId === 'string' && remoteSessions.retryNow(sessionId, ptyPidOf(sessionId), 'person'))
+    // the main window's `online` event: the network came back — launchers waiting between tries go now
+    ipcMain.on('remote-network-online', (event) => {
+        if (mainWindow && event.sender === mainWindow.webContents) retryRemoteSessions('wake')
+    })
+    ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
+        typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
 
     ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
         await ensureShellAliases()
@@ -2054,7 +2186,8 @@ app.whenReady().then(async () => {
         const ws = workspaces.find((w: Workspace) => w.id === workspaceId)
         if (!ws) return false
         const session = ws.sessions.find((s: TerminalSession) => s.id === sessionId)
-        if (!session) return false
+        // a remote session's conversation is found on its host (decision 0018), never resumed here
+        if (!session || session.remote) return false
         session.cliSessionId = cliSessionId
         session.cliToolName = cliToolName
         if (cliCommand) session.cliCommand = cliCommand
@@ -2138,11 +2271,24 @@ app.whenReady().then(async () => {
         return { success: true, data: newWorkspace }
     })
 
-    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string): Promise<IPCResult<TerminalSession> | null> => {
+    ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
         const workspaces = store.get('workspaces') as Workspace[]
         const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
 
         if (!workspace) return null
+
+        // A remote session (decision 0018): the template's command runs on the host, so it moves into the
+        // target and nothing is typed locally but the launcher.
+        let remote: TerminalSession['remote']
+        if (remoteRequest !== undefined && remoteRequest !== null) {
+            const target = normalizeRemoteTarget({ ...(remoteRequest as object), command: initialCommand })
+            if (!target) return { success: false, error: 'Not a valid ssh host or remote folder', errorType: 'UNKNOWN_ERROR' }
+            // attaching (④): never to a tmux session another stored session shows — two windows fight over its size
+            if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
+                return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
+            }
+            remote = target
+        }
 
         // Worktree is now created as a separate workspace, not a session
         if (type === 'worktree') {
@@ -2163,10 +2309,11 @@ app.whenReady().then(async () => {
             name: sessionName || 'Terminal',
             cwd: workspace.path,
             type,
-            initialCommand,
+            ...(remote ? { remote } : { initialCommand }),
             ...(knownTemplateId ? { templateId: knownTemplateId } : {}),
-            // a template that opens in Chat: the renderer switches this new session once (fbe10f54)
-            ...(templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
+            // a template that opens in Chat: the renderer switches this new session once (fbe10f54) — not a
+            // remote one yet: its conversation is on the host, and Chat reads this Mac's files
+            ...(!remote && templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
         }
 
         workspace.sessions.push(newSession)
@@ -2319,8 +2466,10 @@ app.whenReady().then(async () => {
             }
         }
 
-        store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
+        // Forget the sessions while they are still stored: a remote session's end (decision 0018) reads its
+        // target from the store, and after the filter below it is gone — its tmux session would keep running.
         for (const session of workspace.sessions ?? []) controlApiService.forgetSession(session.id)
+        store.set('workspaces', workspaces.filter((w: Workspace) => w.id !== id))
         checklists.forgetWorkspace(id)
         return true
     })
@@ -4500,6 +4649,7 @@ app.whenReady().then(async () => {
 
     phone = setupPhone({
         store,
+        remoteState: (id) => remoteSessions.state(id),
         terminals: terminalManager,
         mirror: terminalMirror,
         eventLog: terminalEventLog,
@@ -4584,6 +4734,16 @@ app.whenReady().then(async () => {
     else cronService.start()
     powerMonitor.on('resume', () => void cronService.tick())
     powerMonitor.on('unlock-screen', () => void cronService.tick())
+    // Remote sessions (0018): after a wake, retry now instead of waiting out ssh's keepalive (up to 45 s)
+    // and the launcher's ladder. A sleep longer than the keepalive window drops connections that still read as up.
+    powerMonitor.on('suspend', () => {
+        suspendedAt = Date.now()
+    })
+    powerMonitor.on('resume', () => remoteWoke(suspendedAt === null ? 0 : Date.now() - suspendedAt))
+    powerMonitor.on('unlock-screen', () => retryRemoteSessions('wake'))
+    if (process.env.CLIMANGER_TEST_USERDATA) {
+        ;(globalThis as { __remoteWoke?: (sleptMs: number) => void }).__remoteWoke = (sleptMs) => remoteWoke(sleptMs)
+    }
 
     app.on('activate', function () {
         // On macOS it's common to re-create a window in the app when the

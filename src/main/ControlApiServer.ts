@@ -421,6 +421,8 @@ export class ControlApiServer {
                     ephemeral: optionalBoolean(body, 'ephemeral'),
                     role: body.role,
                     tags: body.tags,
+                    host: optionalString(body, 'host'),
+                    remoteCwd: optionalString(body, 'remoteCwd'),
                     client,
                     caller
                 })

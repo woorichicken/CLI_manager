@@ -127,7 +127,7 @@ interface SidebarProps {
     onSelect: (workspace: Workspace, session: TerminalSession) => void
     onAddWorkspace: () => void
     onRemoveWorkspace: (id: string) => void
-    onAddSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string) => Promise<TerminalSession | undefined>
+    onAddSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<TerminalSession | undefined>
     onAddWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => void
     onRemoveSession: (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing?: SessionLanding) => Promise<void>
     onCreatePlayground: () => void
@@ -1217,7 +1217,8 @@ export function Sidebar({
                         // shell in front and no conversation, which is what this item is for (T104). The renderer
                         // cannot see the foreground program; the dialog says what is in front.
                         // The AI mark has no item — it is a mark, not a permission (0006).
-                        onConnectConversation={menuSession && !menuSession.cliSessionId
+                        // not a remote session (0018): the id would be this Mac's, typed into the host's shell
+                        onConnectConversation={menuSession && !menuSession.cliSessionId && !menuSession.remote
                             ? () => setConversationSessionId(sessionMenuOpen.sessionId)
                             : undefined}
                         onGoToFolder={isAllSessionsView && allSessionEntries.some(entry => entry.session.id === sessionMenuOpen.sessionId)
@@ -1246,8 +1247,9 @@ export function Sidebar({
                     }
                     workspaces={newSessionWorkspaces}
                     templates={customTemplates}
-                    onCreate={async (workspaceId, template, name) => {
-                        const created = await onAddSession(workspaceId, 'regular', undefined, template.command, name || template.name, template.id)
+                    allowRemote
+                    onCreate={async (workspaceId, template, name, remote) => {
+                        const created = await onAddSession(workspaceId, 'regular', undefined, template.command, name || template.name, template.id, remote)
                         // App resolves to nothing when main could not start it: the dialog stays and says so.
                         if (!created) return false
                         if (newSessionFolderId && sessionFolderActions) await sessionFolderActions.moveSession(created.id, newSessionFolderId)

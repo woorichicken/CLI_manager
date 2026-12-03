@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import { electronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, ControlApiMasters, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -17,7 +18,25 @@ const api = {
     syncWorktreeWorkspaces: (): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
         ipcRenderer.invoke('sync-worktree-workspaces'),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
-    addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId),
+    addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
+    // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
+    getRemoteLaunchCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-remote-launch-command', sessionId),
+    listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
+    listRemoteTmuxSessions: (host: string): Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }> =>
+        ipcRenderer.invoke('list-remote-tmux-sessions', host),
+    getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionInfo>> => ipcRenderer.invoke('get-remote-session-states'),
+    remoteRetryNow: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('remote-retry-now', sessionId),
+    remoteNetworkOnline: (): void => ipcRenderer.send('remote-network-online'),
+    onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }) => void): (() => void) => {
+        const handler = (_: unknown, data: { workspaceId: string; sessionId: string; conversation: RemoteConversation | null }): void => callback(data)
+        ipcRenderer.on('remote-conversation', handler)
+        return () => ipcRenderer.removeListener('remote-conversation', handler)
+    },
+    onRemoteSessionState: (callback: (data: { sessionId: string; info: RemoteConnectionInfo | null }) => void): (() => void) => {
+        const handler = (_: unknown, data: { sessionId: string; info: RemoteConnectionInfo | null }): void => callback(data)
+        ipcRenderer.on('remote-session-state', handler)
+        return () => ipcRenderer.removeListener('remote-session-state', handler)
+    },
     addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => ipcRenderer.invoke('add-worktree-workspace', parentWorkspaceId, branchName),
     removeWorkspace: (id: string, deleteBranch?: boolean): Promise<boolean> => ipcRenderer.invoke('remove-workspace', id, deleteBranch ?? true),
     removeSession: (workspaceId: string, sessionId: string): Promise<boolean> => ipcRenderer.invoke('remove-session', workspaceId, sessionId),

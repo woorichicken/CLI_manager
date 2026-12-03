@@ -117,6 +117,12 @@ export interface ConversationSessionInfo {
     cliCommand?: string
     /** the sidebar name (Fork names the new session after it) */
     name?: string
+    /**
+     * Runs on another machine (decision 0018): its transcript is a copy here, its paths are the host's.
+     * Reading, sending and Stop work as for any session; what would act on this Mac does not —
+     * Reply in thread (a local resume), this Mac's skills in `/`, file links and the phone's file reads.
+     */
+    remoteHost?: string
 }
 
 /** What «Fork into a new session» asks main to open (ControlApiService.openFork). */
@@ -170,6 +176,11 @@ export interface ConversationServiceDeps {
     mirror: ConversationMirror
     hasTerminal(id: string): boolean
     writeInput(id: string, data: string): void
+    /**
+     * Why keys must not go to this terminal now, or null — a remote session (decision 0018) whose
+     * connection is not up: what is typed then reaches this Mac's launcher, not the host (review).
+     */
+    inputRefusal?(id: string): string | null
     /**
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
      * before the text and before each Enter; false throws `revoked` (F02).
@@ -345,8 +356,10 @@ export class ConversationService {
         const base = {
             sessionId,
             ...(info?.name ? { sessionName: info.name } : {}),
+            ...(info?.remoteHost ? { remoteHost: info.remoteHost } : {}),
             ...(info?.cwd ? { cwd: info.cwd } : {}),
-            ...(this.deps.home ? { home: this.deps.home } : {}),
+            // `~/` in a remote session's chat is the host's home, not this Mac's
+            ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
             working: entry.working,
             prompt: entry.prompt,
             suggestion: entry.suggestion ?? null,
@@ -464,6 +477,7 @@ export class ConversationService {
         const sender = senderOf(from)
         const info = this.deps.session(sessionId)
         if (!info) return { status: 'rejected', reason: 'unknown_session', message: 'This session no longer exists.' }
+        if (info.remoteHost) return { status: 'rejected', reason: 'no_conversation', message: `Reply in thread is not available for a session on ${info.remoteHost} yet: the thread would start on this Mac.` }
         if (agentOf(info) === 'agy') return { status: 'rejected', reason: 'no_conversation', message: 'Antigravity conversations cannot be forked from the chat yet.' }
         if (agentOf(info) === 'opencode') return { status: 'rejected', reason: 'no_conversation', message: 'OpenCode conversations cannot be forked from the chat yet.' }
         const agent = drivenAgentOf(info)
@@ -860,7 +874,13 @@ export class ConversationService {
             this.noteTerminalCommand(sessionId, entry, message)
             return { status: 'sent' }
         } catch (error) {
-            entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
+            // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
+            // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
+            if ((error as { code?: string }).code === 'remote_disconnected') {
+                this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
+            } else {
+                entry.queue.splice(Math.min(index, entry.queue.length), 0, message)
+            }
             return rejection(error)
         } finally {
             entry.sending = false
@@ -895,6 +915,11 @@ export class ConversationService {
         const opencode = agentOf(this.deps.session(sessionId)) === 'opencode'
         // OpenCode already took one Esc (its row says `esc again to interrupt`): this one interrupts — no second
         const armed = opencode && opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))
+        const refusal = this.refusal(sessionId)
+        if (refusal) {
+            this.dropIfIdle(sessionId, entry)
+            return { status: 'rejected', reason: 'not_running', message: refusal }
+        }
         this.deps.writeInput(sessionId, INTERRUPT_KEY)
         if (opencode && !armed) await this.secondEsc(sessionId, sender)
         this.bump(sessionId, entry)
@@ -913,10 +938,14 @@ export class ConversationService {
             await sleep(OPENCODE_SECOND_ESC_POLL_MS)
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
-            if (sender && !sender.allowed()) return
+            if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
             this.deps.writeInput(sessionId, INTERRUPT_KEY)
             return
         }
+    }
+
+    private refusal(sessionId: string): string | null {
+        return this.deps.inputRefusal?.(sessionId) ?? null
     }
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
@@ -946,7 +975,8 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
         const none = { paths: new Set<string>(), ...(info?.cwd ? { cwd: info.cwd } : {}) }
-        if (!info?.cliSessionId || !agent) return none
+        // a remote session's paths are the host's: the same path here is another file (0010 stays this Mac's)
+        if (!info?.cliSessionId || !agent || info.remoteHost) return none
         const entry = this.entry(sessionId)
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
@@ -998,6 +1028,8 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const agent = drivenAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
+        // this Mac's skills and command files are not the host's: only the agent's own commands
+        if (info?.remoteHost) return this.deps.listCommands(agent, undefined).filter((command) => command.source === 'builtin')
         return this.deps.listCommands(agent, info?.cwd)
     }
 
@@ -1079,6 +1111,9 @@ export class ConversationService {
                     confirmed = true
                     if (sender && !sender.allowed()) return REVOKED
                 }
+                // checked before every key: a drop between two keys must not send the rest to this Mac
+                const refusal = this.refusal(sessionId)
+                if (refusal) return { status: 'rejected', reason: 'not_running', message: refusal }
                 this.deps.writeInput(sessionId, 'key' in step ? step.key : step.text)
             }
         } finally {
@@ -1165,9 +1200,12 @@ export class ConversationService {
      */
     private async emptyBox(sessionId: string, rounds = 1): Promise<boolean> {
         for (let round = 0; round < rounds; round++) {
+            if (this.refusal(sessionId)) return false
             if (round > 0) {
                 await this.deps.mirror.flush(sessionId)
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
+                // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
+                if (this.refusal(sessionId)) return false
                 this.deps.writeInput(sessionId, BACKSPACE)
             }
             for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
@@ -1203,6 +1241,7 @@ export class ConversationService {
             if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
             if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
             if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
+            if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
             const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
             this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
             return { status: 'placed' }

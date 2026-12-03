@@ -29,6 +29,13 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim open --host` for remote sessions** (decision 0018, branch `feat/remote-sessions-1202`)
+  - **Waits for**: the release with `host` / `remoteCwd` on `POST /v1/sessions` — check: a session in `GET /v1/sessions`
+    has a `remote` field (null for local ones).
+  - **Do**: `climanager-session` — `scripts/clim.mjs` `open` passes `--host <ssh alias>` and `--remote-cwd <folder>` as
+    `host` / `remoteCwd`, shows `remote.host` in `sessions`, and `--help` / `SKILL.md` / `references/app.md` say which
+    app version (`앱 1.42+` or whatever ships it), that the host's tmux keeps it alive, and that Chat is not there yet.
+  - **Not before**: an older app ignores `host` and opens the session **on this Mac** — the command would run locally.
 - **The web guide should say how a plugin gets listed in Browse** (branch `feat/plugin-browse-1203`, decision 0019)
   - **Waits for**: the release that carries Settings › Plugins › Browse — check: the installed app's Settings › Plugins has a
     Browse section with 「Find plugins」.

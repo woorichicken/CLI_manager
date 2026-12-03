@@ -19,8 +19,10 @@ import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
 import { SessionViewToggle } from './components/SessionViewToggle'
 import { SessionChatSlot } from './components/SessionChatSlot'
+import { RemoteConnectionBar } from './components/RemoteConnectionBar'
 import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
+import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { applyOpenInChat, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
@@ -237,8 +239,22 @@ function App() {
         return cleanup
     }, [])
 
+    // A remote session's conversation, found on its host (0018 ②): its Chat reads a copy of the transcript
+    useEffect(() => window.api.onRemoteConversation(({ workspaceId, sessionId, conversation }) => {
+        setWorkspaces(prev => prev.map(ws => ws.id !== workspaceId ? ws : {
+            ...ws,
+            sessions: ws.sessions.map(s => {
+                if (s.id !== sessionId || !s.remote) return s
+                const { conversation: _old, ...rest } = s.remote
+                return { ...s, remote: conversation ? { ...rest, conversation } : rest }
+            })
+        }))
+    }), [])
+
     // A Codex waiting for its first message has a Chat too (its conversation file comes with that message)
     useAgentPendingVersion()
+    // remote sessions' connection (host marks): main reads it from each terminal's output
+    useEffect(() => startRemoteSessionStates(), [])
     useEffect(() => window.api.onAgentPending(({ sessionId, agent }) => setAgentPending(sessionId, agent)), [])
 
     useEffect(() => window.api.onSessionRestoreBlocked(({ sessionId, message }) => showHandoffNotice(sessionId, message)), [])
@@ -871,7 +887,7 @@ function App() {
 
     const sessionTabEntries: SessionTabEntry[] = useMemo(() => sessionTabs.ids.flatMap((id) => {
         const owner = sessionOwnerById.get(id)
-        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id) }] : []
+        return owner ? [{ id, name: owner.session.name, workspaceName: owner.workspace.name, preview: sessionTabs.previewIds.includes(id), ...(owner.session.remote ? { remoteHost: owner.session.remote.host } : {}) }] : []
     }), [sessionTabs.ids, sessionTabs.previewIds, sessionOwnerById])
 
     const handleResumePrepared = (sessionId: string): void => {
@@ -1467,8 +1483,8 @@ function App() {
         }, 300)
     }
 
-    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string): Promise<TerminalSession | undefined> => {
-        const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId)
+    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
+        const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
 
         if (result.success && result.data) {
@@ -2535,7 +2551,8 @@ function App() {
                                             initialCommand={session.initialCommand}
                                             // Resume with the command that started it: an alias
                                             // (`cldy`) carries flags that `claude` alone would drop.
-                                            resumeCommand={resumeCommandFor(session)}
+                                            resumeCommand={session.remote ? undefined : resumeCommandFor(session)}
+                                            remote={!!session.remote}
                                             workspaceId={workspace.id}
                                             shell={settings.defaultShell}
                                             keyboardSettings={settings.keyboard}
@@ -2569,6 +2586,10 @@ function App() {
                                             initialMemoPages={session.memoPages}
                                             visible={isVisible && !isInGridView}
                                         />
+                                        {/* 0018 ④: a remote session's dropped connection — since when, next try, Retry now */}
+                                        {session.remote && isVisible && !isInGridView && (
+                                            <RemoteConnectionBar sessionId={session.id} host={session.remote.host} />
+                                        )}
                                         {/* AI Control API: a green edge marks a terminal something else may type into */}
                                         {session.aiControl && isVisible && !isInGridView && (
                                             <div className="absolute top-0 left-0 right-0 h-0.5 bg-emerald-500/70 z-30 pointer-events-none" />

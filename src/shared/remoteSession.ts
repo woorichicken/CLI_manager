@@ -1,0 +1,382 @@
+/**
+ * Remote sessions: a session whose terminal runs on another machine over ssh, kept alive there by tmux.
+ * It sits in the same lists as every other session and only carries a host mark (decision 0018).
+ *
+ * The session keeps the target ({ host, cwd, command }); the launch script is rebuilt from it each
+ * time the terminal starts, so a fix here reaches sessions made before it. Pure — no Node APIs —
+ * so the renderer can validate and label with the same rules main uses.
+ */
+
+export interface RemoteTarget {
+    /** An ssh destination as the person's ssh config knows it: an alias (`macmini`) or `user@host`. */
+    host: string
+    /** Folder on the host to start in. Unset or `~` = the home folder there. */
+    cwd?: string
+    /** What runs in it (a template's command, `claude`). Unset = a plain shell. */
+    command?: string
+    /**
+     * Attach to a tmux session that already runs on the host instead of starting this session's own
+     * (New session › Where › a host › Attach to). `climanager`: one on our socket no stored session
+     * holds (left by another Mac, or a reset); `default`: one of the person's own tmux sessions — only
+     * attached, never given our options, never killed when this session ends.
+     */
+    tmux?: RemoteTmuxRef
+    /**
+     * The agent conversation running there, found on the host (main's RemoteTranscripts) — the Chat
+     * reads its transcript through a copy on this Mac. Never `cliSessionId`: that field switches on
+     * local-only paths (resume, the startup check, Reply in thread) that would act on this Mac.
+     */
+    conversation?: RemoteConversation
+}
+
+export interface RemoteTmuxRef {
+    socket: 'climanager' | 'default'
+    name: string
+}
+
+export interface RemoteConversation {
+    agent: 'claude'
+    id: string
+}
+
+/** The tmux server we use on the host. A socket of our own keeps the person's tmux and its config out of it. */
+export const REMOTE_TMUX_SOCKET = 'climanager'
+
+/** ssh's exit code when the connection itself failed — the only code the launcher reconnects on. */
+export const SSH_CONNECTION_FAILED = 255
+
+/**
+ * ssh ended by main's SIGINT (RemoteSessions.retryNow) before its connection was up — measured on macOS:
+ * SIGINT ends an ssh that is still connecting with 130 and no line, a connected one with 255; SIGTERM gives
+ * 143 and makes /bin/sh print «Terminated» with the whole command. The launcher reconnects on both.
+ */
+export const SSH_INTERRUPTED = 130
+
+/**
+ * Seconds before each reconnect attempt after the connection drops: quick at first, then every 30 s
+ * (Orca's ladder, measured 2026-12-02: 1, 2, 5, 5, 10, 10, 10, 30 …). Back to the first step once a
+ * connection held (`RECONNECT_HELD_SECONDS`), or when main asks for a retry now (wake, network back).
+ */
+export const RECONNECT_DELAYS_SECONDS = [1, 2, 5, 5, 10, 10, 10, 30] as const
+
+/**
+ * An ssh that ran this long before ending had connected: the next drop starts the ladder again. A slow
+ * failure (a dead host's TCP timeout) also restarts it — harmless, its tries are already far apart. No
+ * `ConnectTimeout` of ours: on the command line it would beat the person's own (a slow bastion's) in ssh config.
+ */
+export const RECONNECT_HELD_SECONDS = 20
+
+/**
+ * ssh's own keepalive: a probe every 15 s, given up after 3 unanswered — a dead network (a sleeping
+ * Wi‑Fi, a pulled cable) ends ssh in about 45 s with 255, so the launcher reconnects instead of the
+ * terminal hanging until TCP gives up minutes later.
+ */
+export const REMOTE_KEEPALIVE_SECONDS = 15
+export const REMOTE_KEEPALIVE_COUNT = 3
+
+/**
+ * How a remote session's connection stands, as main reads it from the terminal's own output:
+ * `connecting` (the launcher started ssh, nothing from the host yet), `connected` (the host's script
+ * ran), `waiting` (it was connected and dropped — the launcher retries, the host keeps running:
+ * 대기), `failing` (ssh never got through — a wrong alias, a refused key, a host that is off).
+ */
+export type RemoteConnectionState = 'connecting' | 'connected' | 'waiting' | 'failing'
+
+/** A connection as the app shows it: its state, since when (ms), and when the launcher tries again (`waiting`/`failing`). */
+export interface RemoteConnectionInfo {
+    state: RemoteConnectionState
+    since: number
+    retryAt?: number
+    /**
+     * When a reconnect found the session gone on the host (its tmux session ended, the host restarted)
+     * and started it anew — what ran there is gone. Only seen within one run of the app.
+     */
+    restartedAt?: number
+}
+
+/**
+ * The launcher (here) and the host's script (there) print an OSC no terminal draws — xterm ignores
+ * unknown OSC numbers — so the state arrives in order with the output and needs no second channel.
+ */
+const REMOTE_STATE_OSC = '6973;climanager-remote;'
+const REMOTE_STATE_PATTERN = /\x1b\]6973;climanager-remote;(connecting|connected|waiting|fresh)(?::(\d{1,4}))?\x07/g
+/** The longest marker (`waiting` carries the seconds to the next try), so a scan can keep that much of a chunk's tail. */
+const REMOTE_STATE_MARKER_MAX = `\x1b]${REMOTE_STATE_OSC}connecting:9999\x07`.length
+
+/** A marker as the scanner reads it: `retryIn` — the seconds until the launcher tries again (`waiting` only). */
+export interface RemoteStateMarker {
+    /** `fresh`: the host's script is about to start this session's tmux session anew — it was not running */
+    state: 'connecting' | 'connected' | 'waiting' | 'fresh'
+    retryIn?: number
+}
+
+/** A `printf` that prints a state marker, for a POSIX sh script. `retryIn`: a shell word (`$d`) for `waiting`. */
+function stateMarkerPrintf(state: RemoteStateMarker['state'], retryIn?: string): string {
+    return retryIn === undefined
+        ? `printf '\\033]${REMOTE_STATE_OSC}${state}\\007'`
+        : `printf '\\033]${REMOTE_STATE_OSC}${state}:%s\\007' ${retryIn}`
+}
+
+/**
+ * Reads the markers out of a terminal's output, chunk by chunk — a marker split across two chunks is
+ * still found once. Returns the markers in order.
+ */
+export class RemoteStateScanner {
+    private carry = ''
+
+    feed(data: string): Array<'connecting' | 'connected' | 'waiting'> {
+        return this.feedMarkers(data).flatMap((marker) => (marker.state === 'fresh' ? [] : [marker.state]))
+    }
+
+    feedMarkers(data: string): RemoteStateMarker[] {
+        const text = this.carry + data
+        const found: RemoteStateMarker[] = []
+        let lastEnd = 0
+        for (const match of text.matchAll(REMOTE_STATE_PATTERN)) {
+            const state = match[1] as RemoteStateMarker['state']
+            found.push(match[2] !== undefined && state === 'waiting' ? { state, retryIn: Number(match[2]) } : { state })
+            lastEnd = (match.index ?? 0) + match[0].length
+        }
+        // keep only a tail that could be the start of a marker cut by the chunk boundary
+        const tail = text.slice(Math.max(lastEnd, text.length - REMOTE_STATE_MARKER_MAX + 1))
+        const start = tail.lastIndexOf('\x1b')
+        this.carry = start >= 0 ? tail.slice(start) : ''
+        return found
+    }
+}
+
+/**
+ * The next state after a marker. `waiting` before any successful connect is `failing` — ssh's 255 is
+ * also an unknown alias or a refused key, and that must not sit as 대기 forever. A `connecting` while
+ * it waits keeps the wait shown: the retry is part of it.
+ */
+export function nextRemoteState(
+    current: RemoteConnectionState | undefined,
+    marker: 'connecting' | 'connected' | 'waiting',
+    everConnected: boolean
+): RemoteConnectionState {
+    if (marker === 'connected') return 'connected'
+    if (marker === 'waiting') return everConnected ? 'waiting' : 'failing'
+    return current === 'waiting' || current === 'failing' ? current : 'connecting'
+}
+
+/** A tmux session name we will put into a script: what tmux itself allows, minus anything a shell reads. */
+export function isValidTmuxName(name: unknown): name is string {
+    return typeof name === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(name)
+}
+
+/** Session ids are uuids; the first 8 hex digits name its tmux session on the host. */
+export function remoteTmuxSessionName(sessionId: string): string {
+    return `clim-${sessionId.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`
+}
+
+/**
+ * An ssh destination we are willing to pass to ssh: letters, digits, `.`, `_`, `-`, `@`, not starting with `-`.
+ * A leading `-` would turn into an ssh option (`-oProxyCommand=…` runs a local command), and anything
+ * else is either a typo or a shell metacharacter. Ports and options belong in ~/.ssh/config.
+ */
+export function isValidRemoteHost(host: unknown): host is string {
+    return typeof host === 'string' && host.length <= 255 && /^[A-Za-z0-9_][A-Za-z0-9._@-]*$/.test(host)
+}
+
+/** A one-line folder path on the host: no newlines or NULs. */
+export function isValidRemoteCwd(cwd: unknown): cwd is string {
+    return typeof cwd === 'string' && cwd.length <= 1024 && !/[\0\n\r]/.test(cwd)
+}
+
+/** A one-line command: no newlines or NULs (a newline would submit half of it). */
+export function isValidRemoteCommand(command: unknown): command is string {
+    return typeof command === 'string' && command.length <= 4096 && !/[\0\n\r]/.test(command)
+}
+
+/** Reads a target from untrusted input (IPC, the Control API). Returns null when it is not one. */
+export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
+    if (!value || typeof value !== 'object') return null
+    const raw = value as Record<string, unknown>
+    const host = typeof raw.host === 'string' ? raw.host.trim() : raw.host
+    if (!isValidRemoteHost(host)) return null
+    const target: RemoteTarget = { host }
+    if (raw.cwd !== undefined && raw.cwd !== null && raw.cwd !== '') {
+        const cwd = typeof raw.cwd === 'string' ? raw.cwd.trim() : raw.cwd
+        if (!isValidRemoteCwd(cwd)) return null
+        if (cwd && cwd !== '~') target.cwd = cwd
+    }
+    if (raw.command !== undefined && raw.command !== null && raw.command !== '') {
+        const command = typeof raw.command === 'string' ? raw.command.trim() : raw.command
+        if (!isValidRemoteCommand(command)) return null
+        if (command) target.command = command
+    }
+    if (raw.tmux !== undefined && raw.tmux !== null) {
+        const tmux = raw.tmux as Record<string, unknown>
+        if (typeof tmux !== 'object' || (tmux.socket !== 'climanager' && tmux.socket !== 'default') || !isValidTmuxName(tmux.name)) return null
+        target.tmux = { socket: tmux.socket, name: tmux.name }
+        // attaching runs nothing of ours there: a folder or a command would be silently ignored
+        delete target.cwd
+        delete target.command
+    }
+    return target
+}
+
+/** The tmux session a remote session shows: its own (`clim-<id8>` on our socket) or the one it attached to. */
+export function remoteTmuxSessionFor(target: RemoteTarget, sessionId: string): RemoteTmuxRef {
+    return target.tmux ?? { socket: REMOTE_TMUX_SOCKET, name: remoteTmuxSessionName(sessionId) }
+}
+
+/** POSIX single quoting: `it's` → `'it'\''s'`. Safe in sh, bash and zsh. */
+export function shQuote(value: string): string {
+    return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/** `~` and `~/x` must expand on the host, so they become `"$HOME"` and `"$HOME"/'x'`; the rest is quoted. */
+export function remoteCdArgument(cwd: string | undefined): string {
+    if (!cwd || cwd === '~') return '"$HOME"'
+    if (cwd.startsWith('~/')) return `"$HOME"/${shQuote(cwd.slice(2))}`
+    return shQuote(cwd)
+}
+
+/**
+ * The script the host's login shell runs. With tmux: start (or reattach to) this session's tmux session
+ * on our own socket. The command runs inside it, then a shell, as it would locally — so the agent
+ * exiting leaves a prompt, not a closed terminal. Without tmux: run the command directly, after a line
+ * saying the session will not survive a dropped connection.
+ *
+ * tmux options, all on our socket only:
+ *  - `escape-time 0` — Esc reaches the agent at once (the Chat view's Stop, the API's Esc).
+ *  - `terminal-overrides …smcup@:rmcup@` — no alternate screen, so lines that scroll off reach the
+ *    app's own scrollback (bursts tmux redraws instead of scrolling still do not).
+ *  - `status off` — no status bar under the agent's input box (screen readers look below the box).
+ */
+export function remoteInnerScript(target: RemoteTarget, sessionId: string): string {
+    if (target.tmux) return remoteAttachScript(target.tmux)
+    const name = remoteTmuxSessionName(sessionId)
+    const inTmux = target.command ? `${target.command}; exec "$SHELL" -l` : ''
+    const tmuxArgs = [
+        'tmux', '-L', REMOTE_TMUX_SOCKET, '-f', '/dev/null',
+        'start-server', '\\;',
+        'set-option', '-s', 'escape-time', '0', '\\;',
+        'set-option', '-g', 'terminal-overrides', shQuote(',*:smcup@:rmcup@'), '\\;',
+        'new-session', '-A', '-s', name, ...(inTmux ? [shQuote(inTmux)] : []), '\\;',
+        'set-option', 'status', 'off'
+    ].join(' ')
+    return [
+        // this session's tmux session is not running there (the first start, or the host restarted — main tells
+        // the two apart by whether it was connected before): said before `connected`, so main reads it first
+        `if command -v tmux >/dev/null 2>&1; then tmux -L ${REMOTE_TMUX_SOCKET} has-session -t ${shQuote(`=${name}`)} 2>/dev/null || ${stateMarkerPrintf('fresh')}; else ${stateMarkerPrintf('fresh')}; fi`,
+        // the host's script runs: the connection stands (main's RemoteSessions reads this from the output)
+        stateMarkerPrintf('connected'),
+        `cd ${remoteCdArgument(target.cwd)} || exit 1`,
+        `if command -v tmux >/dev/null 2>&1; then exec ${tmuxArgs}; fi`,
+        `printf '%s\\r\\n' ${shQuote('[CLI Manager] tmux is not installed here, so this session ends if the connection drops.')}`,
+        ...(target.command ? [target.command] : []),
+        'exec "$SHELL" -l'
+    ].join('\n')
+}
+
+/**
+ * Attaching to a tmux session that already runs there (④): nothing of ours is set on it — not our
+ * options, not on the person's own server. A session that is gone ends the terminal with a line saying so.
+ */
+function remoteAttachScript(ref: RemoteTmuxRef): string {
+    const tmux = ref.socket === 'default' ? 'tmux' : `tmux -L ${REMOTE_TMUX_SOCKET}`
+    const missing = `[CLI Manager] The tmux session ${ref.name} is not running on this host any more.`
+    return [
+        stateMarkerPrintf('connected'),
+        `if ! command -v tmux >/dev/null 2>&1 || ! ${tmux} has-session -t ${shQuote(`=${ref.name}`)} 2>/dev/null; then`,
+        `  printf '%s\\r\\n' ${shQuote(missing)}`,
+        '  exit 1',
+        'fi',
+        `exec ${tmux} attach-session -t ${shQuote(`=${ref.name}`)}`
+    ].join('\n')
+}
+
+/** What ssh asks the host to run: the host user's login shell, given the inner script. */
+/** Session ids the app makes (UUIDs) and the tests use: letters, digits and dashes only. */
+export function isValidRemoteSessionId(sessionId: string): boolean {
+    return /^[A-Za-z0-9-]{1,64}$/.test(sessionId)
+}
+
+export function remoteSshCommand(target: RemoteTarget, sessionId: string): string {
+    return `exec "$SHELL" -lc ${shQuote(remoteInnerScript(target, sessionId))}`
+}
+
+/**
+ * The local launcher (/bin/sh): ssh in, and reconnect when the connection drops (exit 255) — the
+ * remote tmux session is still there to reattach to. Any other exit means the remote side ended,
+ * so the launcher ends too, and with it the terminal: it never falls back to a shell on this Mac
+ * that would still carry the host's mark.
+ */
+export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh'): string {
+    // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
+    if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
+    const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in %ss (Ctrl-C stops).`
+    const ssh = [
+        sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), '-t',
+        '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
+        shQuote(target.host), shQuote(remoteSshCommand(target, sessionId))
+    ].join(' ')
+    const last = RECONNECT_DELAYS_SECONDS.length
+    return [
+        '#!/bin/sh',
+        '# CLI Manager remote session. Rewritten each time the terminal starts.',
+        // main's «retry now» (wake, network back — RemoteSessions.retryNow): this file beside the script. It only
+        // ends a wait between tries; whether to reconnect is ssh's exit code alone (255, or 130 when main ended a
+        // stale ssh with SIGINT while it was still connecting). A flag that decided it raced with main's later view (review).
+        'flag="$0.retry"',
+        // ssh's pid beside the script (`$0.ssh`), for main to end a stale connection by pid — not by name, which
+        // misses a wrapper that execs ssh or a path with spaces, and can match another job (reviews). A small sh
+        // writes its own pid, then execs ssh in place: same pid, still in the foreground, stdin untouched.
+        'n=0',
+        'while :; do',
+        '  rm -f "$flag" "$0.ssh"',
+        `  ${stateMarkerPrintf('connecting')}`,
+        '  start=$(date +%s)',
+        `  /bin/sh -c 'printf %s "$$" > "$0.ssh"; exec "$@"' "$0" ${ssh}`,
+        '  code=$?',
+        `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && [ "$code" -ne ${SSH_INTERRUPTED} ] && exit "$code"`,
+        `  [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
+        `  d=$(echo ${RECONNECT_DELAYS_SECONDS.join(' ')} | cut -d ' ' -f $((n + 1)))`,
+        `  [ "$n" -lt ${last - 1} ] && n=$((n + 1))`,
+        `  ${stateMarkerPrintf('waiting', '"$d"')}`,
+        `  [ "$d" -gt 0 ] && printf '\\r\\n${notice.replace(/'/g, "'\\''")}\\r\\n' "$d"`,
+        // a second at a time, so a retry asked for now does not wait out the rest
+        '  i=0',
+        '  while [ "$i" -lt "$d" ] && [ ! -e "$flag" ]; do sleep 1; i=$((i + 1)); done',
+        '  [ -e "$flag" ] && n=0',
+        'done',
+        ''
+    ].join('\n')
+}
+
+/**
+ * What ssh asks the host to run when the session is ended on purpose: stop its tmux session there.
+ * Null for a session attached to the person's own tmux (④) — that one is theirs, it only detaches.
+ */
+export function remoteKillCommand(sessionId: string, target?: RemoteTarget): string | null {
+    const ref = target ? remoteTmuxSessionFor(target, sessionId) : { socket: REMOTE_TMUX_SOCKET, name: remoteTmuxSessionName(sessionId) }
+    if (ref.socket !== REMOTE_TMUX_SOCKET || !isValidTmuxName(ref.name)) return null
+    const kill = `tmux -L ${REMOTE_TMUX_SOCKET} kill-session -t ${shQuote(`=${ref.name}`)} 2>/dev/null; exit 0`
+    return `exec "$SHELL" -lc ${shQuote(kill)}`
+}
+
+/** The short label the sidebar and tabs show: the alias, without a `user@`. */
+export function remoteHostLabel(host: string): string {
+    const at = host.lastIndexOf('@')
+    return at >= 0 ? host.slice(at + 1) : host
+}
+
+/**
+ * Host aliases from an ssh config's text: each `Host` line's names, minus patterns (`*`, `?`, `!`).
+ * `Include` files are not followed — the list is a convenience, any valid host can still be typed.
+ */
+export function sshConfigHosts(configText: string): string[] {
+    const hosts: string[] = []
+    for (const line of configText.split(/\r?\n/)) {
+        const match = /^\s*Host\s+(.+?)\s*$/i.exec(line.replace(/\s+#.*$/, ''))
+        if (!match) continue
+        for (const name of match[1].split(/\s+/)) {
+            if (/[*?!]/.test(name) || !isValidRemoteHost(name) || hosts.includes(name)) continue
+            hosts.push(name)
+        }
+    }
+    return hosts
+}

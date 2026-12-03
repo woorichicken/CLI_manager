@@ -16,6 +16,7 @@ import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { DEFAULT_PHONE } from '../../shared/types'
+import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
@@ -41,6 +42,8 @@ import type { PhoneFeedbackDeps } from './phoneFeedback'
 export const PHONE_STATE_CHANNEL = 'phone-state-changed'
 
 export interface PhoneSetupDeps {
+    /** A remote session's connection (decision 0018): the phone's host tag shows it. */
+    remoteState?: (sessionId: string) => RemoteConnectionState | undefined
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     store: { get(key: keyof AppConfig): any; set(key: 'settings', value: UserSettings): void }
     terminals: TerminalManager
@@ -108,7 +111,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const findSession = (id: string): { name: string; agent: boolean } | null => {
         for (const workspace of workspaces()) {
             const session = workspace.sessions?.find((s) => s.id === id)
-            if (session) return { name: session.name, agent: chatAgentOf(session.cliToolName) !== null }
+            if (session) return { name: session.name, agent: chatAgentOf(session.cliToolName) !== null || Boolean(session.remote?.conversation) }
         }
         return null
     }
@@ -183,7 +186,9 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const sessions = ordered.map(({ workspace, session }): PhoneSession => {
             const dot = dots.get(session.id)
             const state: PhoneSessionState = phoneSessionState(deps.terminals.hasTerminal(session.id), deps.mirror.hasExited(session.id), dot)
-            const agent = chatAgentOf(session.cliToolName)
+            // a remote session's agent is the conversation found on its host (0018 ②)
+            const agent = chatAgentOf(session.cliToolName) ?? session.remote?.conversation?.agent ?? null
+            const hostState = session.remote ? deps.remoteState?.(session.id) : undefined
             const folderId = session.sessionFolderId && sessionFolders.some((f) => f.id === session.sessionFolderId) ? session.sessionFolderId : undefined
             const logo = session.templateId ? logoOf.get(session.templateId) : undefined
             let icon: PhoneSession['icon']
@@ -202,6 +207,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(state === 'waiting' && dot?.question ? { question: maskLine(dot.question) } : {}),
                 ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
                 ...(folderId ? { sessionFolderId: folderId } : {}),
+                ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
                 ...(icon ? { icon } : {}),
@@ -264,6 +270,9 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const sessionFileNames = async (id: string, query: string): Promise<string[]> => {
         for (const workspace of workspaces()) {
             const session = workspace.sessions?.find((s) => s.id === id)
+            // a remote session's files are on its host (0018): this Mac's names would point its agent at nothing.
+            // The Chat's remoteTransport hides them too, but only once the first snapshot has said «remote» (review)
+            if (session?.remote) return []
             if (session) return phoneFileNames({ root: session.cwd || workspace.path, query, home: os.homedir(), protectedPlaces: [deps.userDataDir] })
         }
         return []

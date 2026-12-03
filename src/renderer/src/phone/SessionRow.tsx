@@ -159,6 +159,7 @@ export function SessionRow({
                     {session.name}
                 </span>
                 <span className="phone-row-meta">
+                    {session.host && <PhoneHostTag host={session.host} state={session.hostState} />}
                     <span className="phone-row-workspace" data-testid="phone-row-workspace">{session.workspaceName}</span>
                     {stateText && <span className="phone-row-sub"> · {stateText}</span>}
                 </span>
@@ -168,5 +169,26 @@ export function SessionRow({
                 )}
             </span>
         </button>
+    )
+}
+
+const HOST_STATE_WORDS: Record<string, string> = {
+    connected: 'connected',
+    connecting: 'connecting',
+    waiting: 'waiting — reconnecting, it keeps running there',
+    failing: 'cannot connect'
+}
+
+/** The machine a remote session runs on (decision 0018), as the Mac's row marks it — its colour is the connection. */
+export function PhoneHostTag({ host, state }: { host: string; state?: string }) {
+    return (
+        <span
+            className={`phone-host-tag phone-host-${state ?? 'connected'}`}
+            data-testid="phone-host-tag"
+            data-remote-state={state ?? 'unknown'}
+            title={`Runs on ${host}${state ? ` · ${HOST_STATE_WORDS[state] ?? state}` : ''}`}
+        >
+            {host}
+        </span>
     )
 }

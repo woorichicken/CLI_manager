@@ -11,7 +11,15 @@ declare global {
             syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             clearOpenInChat: (sessionId: string) => Promise<boolean>
-            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string) => Promise<IPCResult<TerminalSession> | null>
+            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
+            getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
+            listSshHosts: () => Promise<string[]>
+            listRemoteTmuxSessions: (host: string) => Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }>
+            onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../../shared/remoteSession').RemoteConversation | null }) => void) => () => void
+            getRemoteSessionStates: () => Promise<Record<string, import('../../shared/remoteSession').RemoteConnectionInfo>>
+            remoteRetryNow: (sessionId: string) => Promise<boolean>
+            remoteNetworkOnline: () => void
+            onRemoteSessionState: (callback: (data: { sessionId: string; info: import('../../shared/remoteSession').RemoteConnectionInfo | null }) => void) => () => void
             addWorktreeWorkspace: (parentWorkspaceId: string, branchName: string) => Promise<IPCResult<Workspace>>
             removeWorkspace: (id: string, deleteBranch?: boolean) => Promise<boolean>
             removeSession: (workspaceId: string, sessionId: string) => Promise<boolean>

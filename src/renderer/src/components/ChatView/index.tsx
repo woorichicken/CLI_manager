@@ -150,11 +150,30 @@ interface SentWaiting {
 let sentSequence = 0
 let forkSequence = 0
 
-export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession }: ChatViewProps) {
+/**
+ * A remote session's chat (decision 0018): the agent and its files are on the host. What would act on
+ * this Mac is taken away — Reply in thread (a resume here), attachments (a file here the host cannot
+ * read), `@` files (this Mac's folder) — reading, sending, Stop and question cards stay.
+ */
+function remoteTransport(base: ChatTransport, host: string): ChatTransport {
+    const wrapped = Object.create(base) as ChatTransport
+    Object.assign(wrapped, {
+        fork: undefined,
+        getThreads: undefined,
+        subscribeThreads: undefined,
+        attachFile: async () => ({ status: 'rejected' as const, reason: 'unreadable' as const, message: `Attachments are saved on this Mac, where the agent on ${host} cannot read them.` }),
+        searchFiles: async () => []
+    })
+    return wrapped
+}
+
+export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
     const [limit, setLimit] = useState(() => scrollMemory.get(sessionId)?.limit ?? firstTurns)
-    const { snapshot: sourceSnapshot, refresh } = useConversation(transport, sessionId, limit)
+    const { snapshot: sourceSnapshot, refresh } = useConversation(baseTransport, sessionId, limit)
+    const remoteHost = sourceSnapshot?.remoteHost
+    const transport = useMemo(() => (remoteHost ? remoteTransport(baseTransport, remoteHost) : baseTransport), [baseTransport, remoteHost])
     const snapshot = useMemo(() => {
         if (!sourceSnapshot || forkedAt === undefined) return sourceSnapshot
         const turns = turnsAfterFork(sourceSnapshot.turns, forkedAt)
@@ -460,11 +479,12 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
             },
             // a touch screen has no ⌘ or ⌥ to press: its links say only what they open
             openTitle: (target: string) => (touch ? `Open ${target}` : chatOpenTitle(target, isMac)),
-            canOpenPaths: canOpenFiles,
+            // a remote session's paths are the host's: words, not links to a file of the same name here
+            canOpenPaths: canOpenFiles && !remoteHost,
             openSessionLink: onSessionLink,
             openGallery: (images, index) => setGallery({ images, index })
         }),
-        [sessionId, transport, cwd, home, canOpenFiles, onSessionLink, touch]
+        [sessionId, transport, cwd, home, canOpenFiles, remoteHost, onSessionLink, touch]
     )
 
     const sendText = useCallback(

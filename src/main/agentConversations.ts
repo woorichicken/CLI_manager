@@ -125,6 +125,8 @@ export class AgentConversations {
 
     private async connectNow(sessionId: string, input: AgentConversationConnectInput, hooks: { beforeWrite?: () => void; baseCommand?: string }): Promise<AgentConversationConnectResult> {
         const session = this.session(sessionId)
+        // a remote session's agent runs on its host (decision 0018): a conversation file here is not its own
+        if (session.remote) throw new AgentConversationError(409, 'remote_session', `This session runs on ${session.remote.host}; its conversation is found there.`)
         if (!input || (input.agent !== 'claude' && input.agent !== 'codex') || typeof input.id !== 'string' || !UUID.test(input.id)) {
             throw new AgentConversationError(400, 'invalid_id', 'Choose an agent conversation with a valid UUID.')
         }

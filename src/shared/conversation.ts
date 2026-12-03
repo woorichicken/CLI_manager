@@ -265,6 +265,11 @@ export interface ConversationSnapshot {
     sessionId: string
     /** the session's sidebar name (an answer's «Copy for agent» names it — fb-1123 45127b82) */
     sessionName?: string
+    /**
+     * The agent runs on another machine (decision 0018): its paths are that machine's, so they are not
+     * links here, and nothing that would start on this Mac (Reply in thread, attachments) is offered.
+     */
+    remoteHost?: string
     /** the session's working folder: relative paths in the chat resolve against it */
     cwd?: string
     /** the home folder of the Mac running the agent: `~/` paths resolve against it */
