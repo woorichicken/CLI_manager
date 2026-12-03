@@ -1,11 +1,12 @@
 import { test, expect, Page } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, LaunchResult, chooseSidebarView } from './helpers'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
-import { REMOTE_CLAUDE_TOKEN_DIR, shQuote } from '../../src/shared/remoteSession'
+import { REMOTE_CLAUDE_TOKEN_DIR, remoteTmuxSessionName, shQuote } from '../../src/shared/remoteSession'
 
 /**
  * T279 — a remote host's Claude account in the app (decision 0020): a fake ssh host (`CLIMANAGER_TEST_SSH`) with
@@ -16,6 +17,9 @@ import { REMOTE_CLAUDE_TOKEN_DIR, shQuote } from '../../src/shared/remoteSession
  * changes the next session, not the open one, whose agent keeps its token. No aswap, or a name with no file on
  * the host: the session opens without an account and says why. No token value is in config.json, the launchers,
  * the ssh/tmux argv, the API's answers or the screen.
+ * `REAL_REMOTE_HOST=<ssh alias>` (+ `REAL_REMOTE_TOKEN=<name>`, default `work`) runs the real path: this Mac's ssh,
+ * the host's login shell and tmux, «Follow aswap» answering that name — logged in, a reconnect reattaches the same
+ * pane, and no token in the host's process list or tmux's environment.
  * `T279_SHOTS=<dir>` keeps captures; `T279_BEFORE=1` takes only the «before» captures (an older build) and stops.
  */
 
@@ -260,5 +264,69 @@ test.describe('T279 remote Claude account', () => {
             await page.locator('body').innerText()].join('\n')
         for (const value of Object.values(tokens)) expect(everywhere).not.toContain(value)
         expect(allText(path.join(apiHome, 'remote'))).toContain('token-work')
+    })
+
+    test('real host (REAL_REMOTE_HOST): Follow aswap logs Claude in through the real launcher; a reconnect keeps the pane', async () => {
+        test.skip(!process.env.REAL_REMOTE_HOST, 'set REAL_REMOTE_HOST=<ssh alias> (tokens under ~/.config/climanager-tokens there)')
+        test.setTimeout(180_000)
+        const host = process.env.REAL_REMOTE_HOST!
+        const name = process.env.REAL_REMOTE_TOKEN ?? 'work'
+        const ssh = (command: string): string => {
+            try {
+                return execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, `exec "$SHELL" -lc ${shQuote(command)}`], { encoding: 'utf8' })
+            } catch (error) {
+                return String((error as { stdout?: string }).stdout ?? '')
+            }
+        }
+        // agent-swap answers the token's name (test mode never asks the person's own)
+        const swap = temp('climanager-t279-real-swap-')
+        const fakeShell = path.join(swap, 'fake-login-shell')
+        fs.writeFileSync(fakeShell, `#!/bin/sh\nprintf '%s\\n' ${shQuote(JSON.stringify({ schemaVersion: 1, active: { alias: name } }))}\n`, { mode: 0o755 })
+        const apiHome = temp('climanager-t279-real-api-')
+        const folder = temp('climanager-t279-real-ws-')
+        ctx = await launchAppWithWorkspaces(
+            [{ id: 'ws-t279r', name: 'T279 real', path: folder, sessions: [] }],
+            {
+                settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+                config: { remoteHosts: [{ id: 'h-real', name: 'Real', target: host, enabled: true, createdAt: 1, claudeAccount: { mode: 'aswap' } }] },
+                env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_AGENT_SWAP_FAKE: fakeShell },
+                noTerminals: true
+            }
+        )
+        const api = await controlApi(apiHome)
+        const opened = await api('POST', '/v1/sessions', { path: folder, host: 'Real', name: 'T279 real', focus: true })
+        expect(opened.status).toBe(200)
+        expect(opened.json.session.remote.claudeAccount).toEqual({ via: 'aswap', name, note: null })
+        const id = opened.json.session.id as string
+        const tmuxName = remoteTmuxSessionName(id)
+        try {
+            await expect.poll(() => ssh('tmux -L climanager ls 2>/dev/null'), { timeout: 30_000 }).toContain(tmuxName)
+            await expect(ctx.page.locator(`[data-session-item="${id}"] [data-session-host]`)).toHaveAttribute('data-remote-state', 'connected', { timeout: 20_000 })
+            const screen = async (): Promise<string> => (await api('GET', `/v1/sessions/${id}/output?mode=screen`)).json?.lines?.join('\n') ?? ''
+            const login = `claude auth status --json 2>/dev/null | grep -o '"loggedIn": *[a-z]*' | sed 's/^/LOGIN-/'`
+            await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: login })).status, { timeout: 20_000 }).toBe(200)
+            await expect.poll(screen, { timeout: 30_000 }).toContain('LOGIN-"loggedIn": true')
+            // no token in the host's process list or our tmux server's environment
+            expect(ssh(`ps -axww -o command= | grep -c '[s]k-ant-'; tmux -L climanager show-environment -g 2>/dev/null | grep -c CLAUDE_CODE_OAUTH_TOKEN`).trim().split('\n')).toEqual(['0', '0'])
+            // a reconnect (wake after a long sleep) reattaches the same pane: the command is not run again
+            await api('POST', `/v1/sessions/${id}/input`, { text: 'CLIM_PANE=kept-across-reconnect' })
+            const sshPidFile = path.join(apiHome, 'remote', `${id}.sh.ssh`)
+            const firstSsh = fs.readFileSync(sshPidFile, 'utf8').trim()
+            expect(firstSsh).toMatch(/^\d+$/)
+            await ctx.app.evaluate(() => (globalThis as { __remoteWoke?: (ms: number) => void }).__remoteWoke?.(60_000))
+            // a new ssh really dialled in (the launcher wrote its pid)
+            await expect.poll(() => (fs.existsSync(sshPidFile) ? fs.readFileSync(sshPidFile, 'utf8').trim() : ''), { timeout: 15_000 })
+                .toMatch(new RegExp(`^(?!${firstSsh}$)\\d+$`))
+            await expect(ctx.page.locator(`[data-session-item="${id}"] [data-session-host]`)).toHaveAttribute('data-remote-state', 'connected', { timeout: 30_000 })
+            await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: `echo "PANE-$CLIM_PANE"; ${login.replace('LOGIN-', 'AGAIN-')}` })).status, { timeout: 20_000 }).toBe(200)
+            await expect.poll(screen, { timeout: 30_000 }).toContain('PANE-kept-across-reconnect')
+            await expect.poll(screen, { timeout: 30_000 }).toContain('AGAIN-"loggedIn": true')
+            await shot(ctx.page, 'real-host')
+            expect((await screen()) + fs.readFileSync(path.join(apiHome, 'remote', `${id}.sh`), 'utf8')).not.toMatch(/sk-ant-/)
+            expect((await api('DELETE', `/v1/sessions/${id}`)).status).toBe(200)
+            await expect.poll(() => ssh('tmux -L climanager ls 2>/dev/null'), { timeout: 20_000 }).not.toContain(tmuxName)
+        } finally {
+            ssh(`tmux -L climanager kill-session -t ${tmuxName} 2>/dev/null`)
+        }
     })
 })
