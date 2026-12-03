@@ -1,4 +1,4 @@
-import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ChatTransport, ConversationSnapshot, InterruptResult, PromptAnswerResult } from '../../../shared/conversation'
+import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, ChatSendResult, ChatThread, DraftFromTerminalResult, DraftToTerminalResult, ChatTransport, ConversationSnapshot, InterruptResult, PromptAnswerResult } from '../../../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { chatPath, getJson, postJson, socketUrl } from './api'
 import { reconnectDelay } from './usePhoneTerminal'
@@ -9,6 +9,7 @@ import { reconnectDelay } from './usePhoneTerminal'
  * the desktop ones, unchanged. The phone server calls the same ConversationService functions.
  *
  * What a phone does its own way: a file opens in the panel over the chat (`onOpenFile`, PhoneFilePanel.tsx).
+ * The thread chips (phone gap ③) read `…/threads` and hear of changes on the chat's own socket (`type: 'threads'`).
  * What it cannot do: search the session's folder for `@` (an empty list).
  */
 
@@ -20,6 +21,11 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
         const message = error instanceof Error ? error.message : String(error)
         if (/view_only|only watch/i.test(message)) onViewOnly?.(message)
         return { status: 'rejected', reason: 'not_running', message }
+    }
+    // the chips' listeners, told by the chat socket `subscribe` opened for the same session — one socket per chat
+    const threadListeners = new Map<string, Set<() => void>>()
+    const threadsChanged = (sessionId: string): void => {
+        for (const listener of [...(threadListeners.get(sessionId) ?? [])]) listener()
     }
     return {
         getConversation: (sessionId, limit) =>
@@ -39,6 +45,7 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
                     try {
                         const message = JSON.parse(String(event.data)) as { type?: string; revision?: number }
                         if (message.type === 'changed' && typeof message.revision === 'number') onChange(message.revision)
+                        else if (message.type === 'threads') threadsChanged(sessionId)
                     } catch {
                         // not ours
                     }
@@ -50,8 +57,9 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             }
             const reopen = (): void => {
                 retry = null
-                // whatever changed while it was gone is fetched once it is back
+                // whatever changed while it was gone is fetched once it is back — the chips too
                 onChange(-1)
+                threadsChanged(sessionId)
                 open()
             }
             // back on the page or the network: a waiting retry goes now. Back after a while away (the
@@ -148,6 +156,21 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             (await getJson<{ image: string | null }>(`${chatPath(sessionId, 'image')}?ref=${encodeURIComponent(ref)}`).catch(() => ({ image: null }))).image,
         getToolOutput: async (sessionId, ref) =>
             (await getJson<{ output: string | null }>(`${chatPath(sessionId, 'tool-output')}?ref=${encodeURIComponent(ref)}`).catch(() => ({ output: null }))).output,
+        getThreads: async (sessionId) => (await getJson<{ threads: ChatThread[] }>(chatPath(sessionId, 'threads'))).threads,
+        subscribeThreads(sessionId, onChange) {
+            let listeners = threadListeners.get(sessionId)
+            if (!listeners) {
+                listeners = new Set()
+                threadListeners.set(sessionId, listeners)
+            }
+            const listener = (): void => onChange()
+            listeners.add(listener)
+            return () => {
+                const current = threadListeners.get(sessionId)
+                current?.delete(listener)
+                if (current?.size === 0) threadListeners.delete(sessionId)
+            }
+        },
         listCommands: async (sessionId) =>
             (await getJson<{ commands: ChatCommand[] }>(chatPath(sessionId, 'commands')).catch(() => ({ commands: [] }))).commands,
         // rejects when the request fails: the list says it could not refresh rather than «nothing runs»

@@ -470,6 +470,15 @@ export function PhoneApp() {
             if (target) return open(target)
         }
     }
+    // a thread chip under a reply (phone gap ③): the thread's own Chat, pushed so Back is the parent chat. A thread
+    // forked a moment ago may not be in the list yet (it polls every few seconds): go there and read the list now.
+    const openThread = (childId: string): void => {
+        setDrawer(false)
+        navigate(childId, 'chat')
+        if (!data?.sessions.some((s) => s.id === childId)) {
+            void getSessions().then(setData).catch(() => undefined)
+        }
+    }
     const dockPanelOpen = route.dockPanel && me.dock === true
     // A session name in the Dock: it takes the panel's place in history, so back returns to where the panel was opened.
     const openDockSession = (sessionId: string): void => {
@@ -593,6 +602,7 @@ export function PhoneApp() {
                         relatedOpen={relatedOpen}
                         onOpenRelated={openRelated}
                         onCloseRelated={closeRelated}
+                        onOpenThread={openThread}
                         onMenu={() => setDrawer(true)}
                         onLens={(next) => {
                             rememberLens(session.id, next)

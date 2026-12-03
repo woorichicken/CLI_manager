@@ -7,6 +7,7 @@ import type {
     ChatForkResult,
     ChatSendOptions,
     ChatSendResult,
+    ChatThread,
     DraftFromTerminalResult,
     DraftToTerminalResult,
     ConversationSnapshot,
@@ -97,6 +98,11 @@ export interface PhoneApiDeps {
     usage?(): Promise<PhoneUsageResponse>
     /** the session's memo pages, first page first (at least one); null for no such session. Absent: no memo route */
     readMemo?(sessionId: string): string[] | null
+    /**
+     * The threads hanging under this chat's replies — the Mac's `chat-threads` rows (chatThreads.ts), read
+     * by watch and drive alike: a chip only opens a session to read (phone gap ③). Absent: no threads route.
+     */
+    chatThreads?(sessionId: string): ChatThread[]
     /** the sessions around one session, as the Mac's Map tab lists them (phoneRelated.ts); null for no such session. Absent: no related route */
     readRelated?(sessionId: string): PhoneRelatedResponse | null
     /**
@@ -366,6 +372,10 @@ async function handleChat(
                 return
             case 'commands':
                 send(res, 200, { commands: c.listCommands(sessionId) })
+                return
+            case 'threads':
+                if (!deps.chatThreads) break
+                send(res, 200, { threads: deps.chatThreads(sessionId) })
                 return
             case 'background': {
                 // a command's title is the command itself when it has no description: masked as the chat is

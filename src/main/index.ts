@@ -441,6 +441,8 @@ async function saveHistoryBeforeQuit(): Promise<void> {
 
 // Installed when the IPC handlers are ready; relation changes also refresh open thread chips immediately.
 let refreshChatThreadSubscriptions = (): void => {}
+/** Set where the thread tick lives (app ready); the phone server reaches it through setupPhone. */
+let subscribePhoneChatThreads: (sessionId: string, onChange: () => void) => () => void = () => () => undefined
 let anchoredChatParents = new Set<string>()
 const sessionRelations = new SessionRelations(store, (visible) => {
     anchoredChatParents = chatThreadParentIds(visible)
@@ -4175,8 +4177,11 @@ app.whenReady().then(async () => {
     const threadListSubscribers = new Map<number, number>()
     let threadListSnapshot: string | null = null
     let threadTimer: ReturnType<typeof setInterval> | null = null
+    // The phone's open Chat views (its chat socket, phoneSockets.ts): the same tick, told by callback, not IPC.
+    const phoneThreadListeners = new Map<string, Set<() => void>>()
     const refreshThreads = (): void => {
         const parents = new Set([...threadSubscriptions.values()].flatMap((subs) => [...subs.keys()]))
+        for (const sessionId of phoneThreadListeners.keys()) parents.add(sessionId)
         const listOpen = [...threadListSubscribers.values()].some((count) => count > 0)
         if (parents.size === 0 && !listOpen && threadTimer) {
             clearInterval(threadTimer)
@@ -4201,6 +4206,7 @@ app.whenReady().then(async () => {
                 const target = webContents.fromId(owner)
                 if (target && !target.isDestroyed()) target.send('chat-threads-changed', { sessionId })
             }
+            for (const listener of phoneThreadListeners.get(sessionId) ?? []) listener()
         }
     }
     refreshChatThreadSubscriptions = (): void => {
@@ -4288,6 +4294,28 @@ app.whenReady().then(async () => {
         }
         refreshChatThreadSubscriptions()
     })
+    /** A phone's chat socket watches one parent's chips; the returned function stops it (the timer stops with the last). */
+    subscribePhoneChatThreads = (sessionId, onChange) => {
+        let listeners = phoneThreadListeners.get(sessionId)
+        if (!listeners) {
+            listeners = new Set()
+            phoneThreadListeners.set(sessionId, listeners)
+        }
+        // each socket its own entry: two phones on one chat are two listeners
+        const listener = (): void => onChange()
+        listeners.add(listener)
+        if (!threadTimer) {
+            threadTimer = setInterval(refreshChatThreadSubscriptions, 1000)
+            threadTimer.unref()
+        }
+        refreshChatThreadSubscriptions()
+        return () => {
+            const current = phoneThreadListeners.get(sessionId)
+            if (!current?.delete(listener)) return
+            if (current.size === 0) phoneThreadListeners.delete(sessionId)
+            refreshChatThreadSubscriptions()
+        }
+    }
     ipcMain.handle('chat-threads-unsubscribe', (event, sessionId: unknown): void => {
         if (typeof sessionId !== 'string') return
         const subs = threadSubscriptions.get(event.sender.id)
@@ -4517,6 +4545,11 @@ app.whenReady().then(async () => {
         recentSessions: () => recentSessions.list(),
         sidebarSessionOrder: () => sidebarSessionOrder,
         sessionRelations: () => sessionRelations.list(),
+        // the chips under a reply (phone gap ③): the rows the Mac's `chat-threads` returns, and its tick's changes
+        chatThreads: {
+            read: readChatThreads,
+            subscribe: (sessionId, onChange) => subscribePhoneChatThreads(sessionId, onChange)
+        },
         masterSessionIds: () => Object.keys(controlApiService.mastersSnapshot().masters),
         feedback: {
             enabled: () => feedbackMode.enabled(),

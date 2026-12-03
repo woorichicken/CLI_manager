@@ -97,12 +97,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 폰 서버 `GET /api/phone/chat/<id>/mentions?q=` — main 이 `sessionMentionsFor`(`utils/sessionMentions.ts`, 순수 함수)를 `workspaces`·`sessionRelations`·`recentSessions` 저장값으로 부르고, 넣는 글(`이름 (climanager://session/<8자>)`)은 Mac 과 같다. 보기 전용 기기는 빈 목록. 시험은 T170 화면 판정을 폰(390)에서.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 검색으로만 닿는다
+### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 칩과 검색으로만 닿는다(☰ Threads 목록이 없다)
 - Discovered: 2026-11-28 phone-parity-1128(위와 같음).
-- Evidence: 폰 세션 목록은 답 스레드를 뺀다(`phone/sessionListLines.ts:25`, Mac 사이드바와 같은 규칙 1b965ad1). Mac 은 대신 답 아래 칩·옆 스레드 칸·Threads 목록(💬)으로 닿는데, 폰은 셋 다 없다 — `ChatTransport.getThreads`·`subscribeThreads` 미구현이고 `ChatView/index.tsx:182·242` 가 `touch` 면 끈다(이유 주석 없음). Fork(모달)는 폰에도 있어서 폰에서 만든 스레드가 목록에서 바로 사라진다.
-- Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩을 누르면 무엇을 여는지 정해야 한다.
-- Trigger: 첫 묶음 ② 다음, 또는 폰에서 스레드를 못 찾는다는 제보.
-- Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
+- Evidence: 폰 세션 목록은 답 스레드를 뺀다(`phone/sessionListLines.ts:25`, Mac 사이드바와 같은 규칙 1b965ad1). 답 아래 칩은 2026-12-03 phone-gap-1202 에서 들어갔다(T262·T263 — 칩을 누르면 그 스레드 세션의 Chat, 뒤로 = 부모). 남은 것은 Mac 사이드바 💬 Threads 목록(앱 전체 스레드·waiting 배지)의 폰 짝 — 지금 폰에서 「어디서 나를 기다리는 스레드가 있나」는 부모 Chat 을 하나씩 열어야 보인다.
+- Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩부터 했다(사람 11-28 순서).
+- Trigger: 폰에서 스레드를 못 찾는다는 제보, 또는 다음 격차 묶음을 고를 때.
+- Fix direction: ☰ 서랍에 Threads 줄 → 대화 위 패널(Board·Dock 과 같은 틀), 데이터는 main `chat-threads-all`(`allChatThreads` + 인용)을 폰 라우트로. 줄을 누르면 칩과 같은 길(`onOpenThreadSession` — 그 스레드 Chat 으로 push).
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)

@@ -15,7 +15,7 @@ import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { DEFAULT_PHONE } from '../../shared/types'
-import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors } from '../../shared/conversation'
+import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
@@ -73,6 +73,11 @@ export interface PhoneSetupDeps {
     recentSessions(): string[]
     /** the Related sessions pairs (SessionRelations) — the phone's Tree is the sidebar's (7c4165af) */
     sessionRelations?(): SessionRelation[]
+    /**
+     * The chips under a reply (phone gap ③): `read` is the Mac's `chat-threads` answer, `subscribe` its 1-second
+     * tick for one parent (returns the stop). Absent: the phone has no threads route and its socket says nothing of them.
+     */
+    chatThreads?: { read(sessionId: string): ChatThread[]; subscribe(sessionId: string, onChange: () => void): () => void }
     /** sessions orchestrating through the Control API — the Mac row's crown (59886f9c) */
     masterSessionIds?(): string[]
     /** the ids in the order the sidebar draws sessions, as the renderer last reported it (null before it has) */
@@ -317,6 +322,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         onDeviceRevoked: (deviceId) => {
             queueHooks.deviceRevoked(deviceId)
         },
+        ...(deps.chatThreads ? { chatThreads: deps.chatThreads.read, subscribeThreads: deps.chatThreads.subscribe } : {}),
         subscribeConversation: (sessionId, onChange) => {
             deps.conversation.subscribe(sessionId)
             const off = phoneConversationListeners.add(sessionId, onChange)

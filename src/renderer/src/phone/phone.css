@@ -679,6 +679,15 @@ body.phone-body #root {
     color: var(--chat-fg);
     background: var(--chat-soft);
 }
+/* a thread chip under a reply (phone gap ③): the Mac's chip is a mouse's 26px — here a finger's 44px, and each row of
+   several threads' list too; the chip opens the thread's own Chat (there is no pane beside it) */
+.phone-session-body .chat-meta-chip.chat-thread-chip {
+    min-height: 44px;
+    padding: 6px 12px;
+}
+.phone-session-body .chat-thread-list .chat-thread-session {
+    min-height: 44px;
+}
 
 /* --- terminal --- */
 .phone-terminal {

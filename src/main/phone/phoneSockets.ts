@@ -14,7 +14,9 @@ import type { TerminalEventBus } from '../TerminalManager'
  * columns (invariant 2; the width change is the cut-off case not fixed yet).
  *
  * Chat events: the revision each time the conversation, the working state or the
- * question changes, so the page fetches only then.
+ * question changes, so the page fetches only then — and `{ type: 'threads' }` when a chip
+ * under one of its replies changes (a thread's status, name, replies; phone gap ③), so the
+ * page reads the threads again without a second socket.
  */
 
 /** A phone that cannot keep up (a tunnel gone quiet) is dropped instead of buffered forever. */
@@ -31,6 +33,8 @@ export interface PhoneSocketDeps {
     recordPhoneInput(sessionId: string, detail: string): void
     /** ConversationService subscription for one socket; returns the unsubscribe */
     subscribeConversation(sessionId: string, onChange: (revision: number) => void): () => void
+    /** the thread chips' tick for one parent (main chatThreads.ts); returns the unsubscribe. Absent: no thread events */
+    subscribeThreads?(sessionId: string, onChange: () => void): () => void
     sessionExists(id: string): boolean
     /** tests: count of resize messages refused, read from main */
     onResizeRefused?(sessionId: string): void
@@ -155,12 +159,16 @@ export function handleChatSocket(ws: WebSocket, sessionId: string, deps: PhoneSo
     const off = deps.subscribeConversation(sessionId, (revision) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'changed', revision }))
     })
+    const offThreads = deps.subscribeThreads?.(sessionId, () => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'threads' }))
+    })
     let done = false
     const cleanup = (): void => {
         if (done) return
         done = true
         stopPing()
         off()
+        offThreads?.()
     }
     ws.on('close', cleanup)
     ws.on('error', cleanup)
