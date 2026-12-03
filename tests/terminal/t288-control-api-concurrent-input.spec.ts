@@ -28,18 +28,28 @@ test('two sends at once reach the shell as two commands, in order', async () => 
     const file = path.join(home, 'climanager', 'control-api.json')
     await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
     const d = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string }
-    const send = (text: string) =>
+    const post = (body: unknown) =>
         fetch(`${d.url}/v1/sessions/t288-shell/input`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${d.token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text })
+            body: JSON.stringify(body)
         }).then((res) => res.status)
+    const send = (text: string) => post({ text })
 
     // let the shell draw its prompt first
     await expect.poll(() => termText(ctx!.page, 't288-shell'), { timeout: 15_000 }).toMatch(/[%$#] *$/m)
     for (const round of [1, 2]) {
-        const statuses = await Promise.all([send(`echo T288_A${round}_DONE`), send(`echo T288_B${round}_DONE`), send(`echo T288_C${round}_DONE`)])
-        expect(statuses).toEqual([200, 200, 200])
+        // started a beat apart so they reach the server in this order (fetch makes no promise for a same-tick start);
+        // a send that fails (neither text nor keys: 400) sits among them, answers at once and stops nothing after it
+        const sends = [send(`echo T288_A${round}_DONE`)]
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        sends.push(post({}))
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        sends.push(send(`echo T288_B${round}_DONE`))
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        sends.push(send(`echo T288_C${round}_DONE`))
+        const statuses = await Promise.all(sends)
+        expect(statuses).toEqual([200, 400, 200, 200])
         await expect.poll(async () => {
             const lines = (await termText(ctx!.page, 't288-shell')).split('\n').map((line) => line.trim())
             return ['A', 'B', 'C'].every((k) => lines.includes(`T288_${k}${round}_DONE`))

@@ -1028,6 +1028,14 @@ export class ControlApiService {
         allowed?: () => boolean,
         asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id)
     ): Promise<boolean> {
+        // a request that can never be typed fails at once, not after the sends queued ahead of it (review #266)
+        this.requireSession(sessionId)
+        if (input.text === undefined && (input.keys ?? []).length === 0) {
+            return Promise.reject(new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.'))
+        }
+        if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
+            return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
+        }
         return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks))
     }
 
