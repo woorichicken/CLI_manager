@@ -95,6 +95,22 @@ test.describe('T269 tab row', () => {
         expect(ids(tabRow(opened, [{ id: 'app:board', slot }]))).toEqual(['a', 'b', '[app:board]', 'n', 'c'])
     })
 
+    test('a page tab nobody dragged stays unplaced at the end, so new session tabs still open before it', () => {
+        // a session tab is dragged; the Board was never placed
+        const row = tabRow(['a', 'b'], [{ id: 'app:board' }])
+        const split = splitTabRow(moveInTabRow(row, 'b', 0), new Set(['app:board']))
+        expect(split.sessionIds).toEqual(['b', 'a'])
+        expect(split.pages).toEqual([{ id: 'app:board' }])
+        expect(ids(tabRow([...split.sessionIds, 'n'], split.pages))).toEqual(['b', 'a', 'n', '[app:board]'])
+        // an unplaced page before a placed one at the end: both keep their order (the unplaced one gets a slot)
+        const two = tabRow(['a'], [{ id: 'app:board' }, { id: 'app:map' }])
+        const swapped = splitTabRow(moveInTabRow(two, 'app:map', 1), new Set(['app:board']))
+        expect(ids(tabRow(['a'], swapped.pages))).toEqual(['a', '[app:map]', '[app:board]'])
+        const moved = splitTabRow(moveInTabRow(two, 'app:board', 2), new Set(['app:map']))
+        expect(moved.pages.find((page) => page.id === 'app:board')?.slot, 'the dragged one is placed').toBeDefined()
+        expect(ids(tabRow(['a', 'n'], moved.pages))).toEqual(['a', '[app:map]', '[app:board]', 'n'])
+    })
+
     test('a drop on its own place changes nothing', () => {
         const pages = [{ id: 'app:board', slot: { after: 'a', before: 'b', index: 1 } as PageTabSlot }]
         const row = tabRow(['a', 'b'], pages)

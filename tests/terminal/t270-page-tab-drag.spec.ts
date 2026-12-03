@@ -2,7 +2,7 @@ import { test, expect, type Page, type Locator } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
+import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult, REPO_ROOT } from './helpers'
 
 /**
  * T270 — fb-1203 d9eeace2 «탭 위치 옮길 수 있었으면» (pin on the Board tab's icon).
@@ -117,4 +117,38 @@ test('T270 page tabs drag among the session tabs; the stored tabs hold sessions 
     expect(stored).toEqual(['t270-c', 't270-b'])
     expect(stored.some((id) => id.startsWith('app:'))).toBe(false)
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${LABEL}-row-1280.png`), clip: { x: 0, y: 0, width: 1280, height: 140 } })
+})
+
+test('T270 a plugin page tab dragged past the Board keeps its frame (no reload)', async () => {
+    test.setTimeout(150_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't270b-'))
+    const pluginDir = path.join(home, 'plugins', 'hello-todos')
+    fs.cpSync(path.join(REPO_ROOT, 'tests/fixtures/plugins/hello-todos'), pluginDir, { recursive: true })
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'w-t270b', name: 'T270 plugin', path: home, sessions: [{ id: 't270-p', name: 'Papa' }] }],
+        {
+            settings: { showHomeWorkspace: false },
+            config: { plugins: { enabled: true, list: [{ id: 'hello-todos', source: { kind: 'folder' }, dir: pluginDir, enabled: true, installedAt: Date.now() }] } }
+        }
+    )
+    const { page, app } = ctx
+    await resizeMainWindow(app, 1280, 800)
+    await show(page, 't270-p')
+    await page.locator('[data-plugin-header-button="hello-todos"]').click({ timeout: 20_000 })
+    const pluginTab = page.locator('[data-page-tab="hello-todos"]')
+    await expect(pluginTab).toHaveAttribute('data-active', 'true')
+    const pluginFrame = () => page.frames().find((frame) => frame.url().startsWith('climanager-plugin:'))
+    await expect.poll(() => Boolean(pluginFrame())).toBe(true)
+    await expect.poll(async () => pluginFrame()!.evaluate(() => document.readyState).catch(() => '')).toBe('complete')
+    await pluginFrame()!.evaluate(() => { (window as unknown as { __t270?: string }).__t270 = 'kept' })
+    await openPage(page, 'board')
+    expect(await rowOrder(page)).toEqual(['t270-p', '[hello-todos]', '[app:board]'])
+    // swap them both ways
+    await mouseDrag(page, page.locator('[data-page-tab="app:board"]'), pluginTab, 'left')
+    expect(await rowOrder(page)).toEqual(['t270-p', '[app:board]', '[hello-todos]'])
+    await mouseDrag(page, page.locator('[data-page-tab="app:board"]'), pluginTab, 'right')
+    expect(await rowOrder(page)).toEqual(['t270-p', '[hello-todos]', '[app:board]'])
+    await pluginTab.click()
+    const mark = await pluginFrame()!.evaluate(() => (window as unknown as { __t270?: string }).__t270 ?? null)
+    expect(mark, 'the plugin page was not reloaded').toBe('kept')
 })

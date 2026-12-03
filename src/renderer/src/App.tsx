@@ -2265,7 +2265,9 @@ function App() {
                         )}
 
                         {/* Plugin pages as tabs (decision 0016) — over the terminals, which keep their size underneath */}
-                        {pluginTabs.tabs.map((tab) => tab.pluginId === BOARD_TAB_ID ? (
+                        {/* By id, not the tab order: a drag in the tab row (fb-1203 d9eeace2) must not move these nodes —
+                            a moved iframe reloads its plugin page. They all cover the same box, so the order shows nothing. */}
+                        {[...pluginTabs.tabs].sort((a, b) => (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0)).map((tab) => tab.pluginId === BOARD_TAB_ID ? (
                             <BoardPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}

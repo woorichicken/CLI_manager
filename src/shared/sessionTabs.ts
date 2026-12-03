@@ -232,15 +232,23 @@ export function moveInTabRow(row: TabRowItem[], id: string, toIndex: number): Ta
 
 /**
  * A row back into its two lists: the session tabs' order, and each page tab's slot in row order — what the row keeps
- * after a drag. A page that ends up after every session tab still gets a slot: it was placed there on purpose.
+ * after a drag. `unplaced`: pages nobody has placed yet (no slot, not the one dragged); those still at the very end of
+ * the row stay unplaced, so a new session tab opens before them as it did. Any other page gets a slot.
  */
-export function splitTabRow(row: TabRowItem[]): { sessionIds: string[]; pages: Array<{ id: string; slot: PageTabSlot }> } {
+export function splitTabRow(row: TabRowItem[], unplaced: ReadonlySet<string> = new Set()): { sessionIds: string[]; pages: Array<{ id: string; slot?: PageTabSlot }> } {
     const sessionIds = row.filter((entry) => entry.kind === 'session').map((entry) => entry.id)
-    const pages: Array<{ id: string; slot: PageTabSlot }> = []
+    const pages: Array<{ id: string; slot?: PageTabSlot }> = []
+    // the tail run of unplaced pages after the last session tab (a placed one in between ends it)
+    const free = new Set<string>()
+    for (let at = row.length - 1; at >= 0 && row[at].kind === 'page' && unplaced.has(row[at].id); at--) free.add(row[at].id)
     let before = 0
     row.forEach((entry, at) => {
         if (entry.kind === 'session') {
             before++
+            return
+        }
+        if (free.has(entry.id)) {
+            pages.push({ id: entry.id })
             return
         }
         const next = row.slice(at + 1).find((other) => other.kind === 'session')

@@ -4,7 +4,7 @@ import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { PluginSettings } from './PluginSettings'
 
 interface PluginsPageProps {
-    /** in front of the sessions; behind, the page is not drawn (Browse asks GitHub only when opened again by hand) */
+    /** in front of the sessions; behind, it stays mounted but hidden */
     active: boolean
     onClose: () => void
 }
@@ -12,7 +12,7 @@ interface PluginsPageProps {
 /**
  * Settings › Plugins as a tab (fb-1203 49215849). The same panel as in Settings — every switch there acts at once
  * (no Save), so it works outside the Settings window, which stays a Save/Cancel window for the rest.
- * Drawn only while in front: behind the sessions it holds nothing, and coming back starts with Browse closed (0019).
+ * Behind the sessions it stays mounted (hidden): Browse asks GitHub only when the person opens or searches it (0019).
  */
 export function PluginsPage({ active, onClose }: PluginsPageProps) {
     const root = useRef<HTMLDivElement>(null)
@@ -35,13 +35,13 @@ export function PluginsPage({ active, onClose }: PluginsPageProps) {
                     <X size={12} className="text-gray-400" />
                 </button>
             </div>
-            {active && (
-                <div className="flex-1 min-h-0 overflow-auto">
-                    <div className="mx-auto max-w-3xl p-6">
-                        <PluginSettings />
-                    </div>
+            {/* Mounted behind the sessions too: an install preview waiting for approval keeps its Cancel (a GitHub
+                install clones before approval, decision 0016), and a hidden Browse asks GitHub nothing (0019). */}
+            <div className="flex-1 min-h-0 overflow-auto">
+                <div className="mx-auto max-w-3xl p-6">
+                    <PluginSettings />
                 </div>
-            )}
+            </div>
         </div>
     )
 }

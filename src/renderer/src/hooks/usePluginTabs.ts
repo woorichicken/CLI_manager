@@ -66,7 +66,7 @@ export interface PluginTabsApi {
     /** Sends the page to the back — a session tab, a sidebar row or a link shows a session. */
     hide: () => void
     /** A drag in the tab row placed page tabs among the sessions: their new order and places (fb-1203 d9eeace2). */
-    arrange: (slots: Array<{ id: string; slot: PageTabSlot }>) => void
+    arrange: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
 }
 
 /**
@@ -104,7 +104,7 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
 
     const hide = useCallback(() => setActiveId(null), [])
 
-    const arrange = useCallback((slots: Array<{ id: string; slot: PageTabSlot }>) => {
+    const arrange = useCallback((slots: Array<{ id: string; slot?: PageTabSlot }>) => {
         setTabs((current) => {
             const byId = new Map(current.map((tab) => [tab.pluginId, tab]))
             const placed = slots.flatMap(({ id, slot }) => {

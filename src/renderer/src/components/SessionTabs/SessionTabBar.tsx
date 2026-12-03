@@ -43,7 +43,7 @@ interface SessionTabBarProps {
     onSelectPage?: (id: string) => void
     onClosePage?: (id: string) => void
     /** A drag moved a page tab, or moved a session tab past one: the page tabs' new order and places. */
-    onArrangePages?: (slots: Array<{ id: string; slot: PageTabSlot }>) => void
+    onArrangePages?: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
 }
 
 /**
@@ -113,7 +113,8 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
         if (from < 0) return
         // Dropping after its own place moves it one less, since it leaves its slot first.
         const next = moveInTabRow(row, id, from < target ? target - 1 : target)
-        const split = splitTabRow(next)
+        // a page tab nobody dragged yet stays where pages open (after the session tabs)
+        const split = splitTabRow(next, new Set(pages.filter((page) => !page.slot && page.id !== id).map((page) => page.id)))
         if (row[from].kind === 'session') {
             // the session list's own index — the row's index counts the page tabs too
             onMove(id, split.sessionIds.indexOf(id))

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, Github, PanelTop, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import { installedGithubRepos, type PluginInstallPreview, type PluginPreviewResult, type PluginStatus } from '../../../../shared/plugins'
 import { usePlugins } from '../../hooks/usePlugins'
@@ -132,6 +132,13 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
     const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
     const [approving, setApproving] = useState(false)
     const [approveError, setApproveError] = useState<string | null>(null)
+    // A preview still waiting when the panel goes away (Settings closed, the Plugins tab closed) is cancelled, so a
+    // GitHub clone made for it does not stay behind (decision 0016: nothing is kept before approval)
+    const waiting = useRef<string | null>(null)
+    waiting.current = preview?.token ?? null
+    useEffect(() => () => {
+        if (waiting.current) void window.api.cancelPluginInstall(waiting.current)
+    }, [])
 
     const take = (result: Promise<PluginPreviewResult>, quiet = false): void => {
         setLoading(true)
