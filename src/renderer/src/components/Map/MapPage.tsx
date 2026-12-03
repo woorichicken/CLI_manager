@@ -17,6 +17,7 @@ import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
 import { MapZoomControls } from './MapZoomControls'
 import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
+import { requestPageSessionMenu } from '../PageSessionMenu'
 
 /**
  * How long a pointer rests on a pill before its card reads the session's last line. Without it, sweeping across the
@@ -324,6 +325,16 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         zoom
     }
 
+    // Right-click on a pill: the sidebar row's session menu (fb-1203 6d9a9b3b), drawn by the App. The pill's hover
+    // card closes first — it would sit under the menu.
+    const onContextMenu = (event: React.MouseEvent): void => {
+        const id = (event.target as Element).closest<HTMLElement>('[data-map-node]')?.dataset.mapNode
+        if (!id) return
+        event.preventDefault()
+        setHoverId(null)
+        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id })
+    }
+
     return (
         <div
             ref={root}
@@ -369,7 +380,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                     escapeRef={escapeRef}
                 />
             ) : (
-                <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll>
+                <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll onContextMenu={onContextMenu}>
                     {aroundLayout ? (
                         <MapCanvas
                             layout={aroundLayout}
@@ -387,7 +398,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             )}
             <div className="shrink-0 pl-4 pr-2 py-1 border-t border-white/10 text-[11px] text-gray-500 flex items-center gap-3" data-map-status>
                 <span className="truncate min-w-0 flex-1">
-                    Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Esc goes back to the session tab
+                    Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it{around && tree && scope.view === 'list' ? '' : ' · Right-click for its menu'} · Esc goes back to the session tab
                 </span>
                 {/* the zoom lives in this row, not over the map: there it covered pills and the scroll bar (#261 review) */}
                 {showsCanvas && (

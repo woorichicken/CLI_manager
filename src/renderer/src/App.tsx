@@ -66,6 +66,8 @@ import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
+import { PageSessionMenuHost } from './components/PageSessionMenu'
+import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
@@ -347,9 +349,20 @@ function App() {
     // A session coming on screen by any path (a new session, a link, a split) sends a plugin page to the back. Session ids
     // only: moving a split pane's plugin into a tab leaves the sessions as they were, so the new tab stays in front.
     const onScreenSessionKey = (splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []).join(',')
+    // Ending a session from a Board card's or a Map pill's menu changes what is on screen (a split pane leaves, a
+    // neighbour lands); the page the person is working in stays in front for those changes (fb-1203 6d9a9b3b). Set by
+    // handleRemoveSession once the end is confirmed (a cancel never sets it), and held until the session is gone from
+    // the list: a split pane leaves a render before the session does (#260 review 1).
+    const keepPageForEnded = useRef<string | null>(null)
     useEffect(() => {
+        if (keepPageForEnded.current) return
         pluginTabs.hide()
     }, [onScreenSessionKey, pluginTabs.hide])
+    // After the screen-key effect, so a removal that changes both in one render is still held there.
+    useEffect(() => {
+        const ended = keepPageForEnded.current
+        if (ended && !sessionOwnerById.has(ended)) keepPageForEnded.current = null
+    }, [sessionOwnerById])
     // What the person can see, for the sidebar's "Finished — not viewed yet" dot: nothing while a plugin's tab covers
     // the sessions. Sent only when it changes; main listens to the main window alone.
     const seenSessionKey = pluginTabs.activeId ? '' : onScreenSessionKey
@@ -1692,7 +1705,8 @@ function App() {
      * looked at most recently before it (the sidebar's "All sessions" list,
      * which is ordered that way).
      */
-    const handleRemoveSession = async (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing: SessionLanding = 'neighbor') => {
+    /** `keepPage`: ended from a page tab's menu (Board · Map) — that page stays in front while the screen changes under it. */
+    const handleRemoveSession = async (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing: SessionLanding = 'neighbor', keepPage = false) => {
         // Check if there are running processes (skip if already confirmed)
         if (!skipConfirm) {
             const hasRunning = await window.api.hasRunningProcess(sessionId)
@@ -1731,16 +1745,24 @@ function App() {
         const neighbor = tabTarget?.session ?? recentTarget?.session ?? neighborInWorkspace
         const neighborWorkspace = tabTarget?.workspace ?? recentTarget?.workspace ?? owner
 
+        if (keepPage && pluginTabs.activeId) keepPageForEnded.current = sessionId
+
         // A split pane showing this session would otherwise stay as an empty slot.
         if (splitLayout?.sessionIds.includes(sessionId)) {
             handleRemoveFromSplit(sessionId)
         }
 
-        // Kill the terminal process
-        await window.api.killTerminal(sessionId)
+        try {
+            // Kill the terminal process
+            await window.api.killTerminal(sessionId)
 
-        // Remove from store
-        await window.api.removeSession(workspaceId, sessionId)
+            // Remove from store
+            await window.api.removeSession(workspaceId, sessionId)
+        } catch (error) {
+            // the session stays in the list, so nothing would ever let the page go back again (#260 review 2, N1)
+            keepPageForEnded.current = null
+            throw error
+        }
 
         // Update UI
         setWorkspaces(prev => prev.map(w => {
@@ -1940,6 +1962,24 @@ function App() {
 
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={handleSetSessionLabels} />
+            {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
+            <PageSessionMenuHost
+                workspaces={workspaces}
+                relations={sessionRelations}
+                folders={folders}
+                showWorktrees={settings.showWorktrees ?? true}
+                showPlayground={settings.showPlayground ?? true}
+                onTogglePin={(workspaceId, sessionId) => { void handleToggleSessionPin(workspaceId, sessionId) }}
+                onSetRole={(sessionId, role) => { void handleSetSessionLabels(sessionId, { role }) }}
+                onRename={renameSessionById}
+                // where the screen lands is the tab row's rule (⌘W, a tab's End Session) — the row beside the page —
+                // else All sessions' (the most recently viewed); the page itself stays in front
+                onEnd={(workspaceId, sessionId) => { void handleRemoveSession(workspaceId, sessionId, false, sessionTabsEnabled ? 'tab' : 'recent', true) }}
+                onGoToFolder={(workspaceId, sessionId) => {
+                    setIsSidebarOpen(true)
+                    requestGoToFolder({ workspaceId, sessionId })
+                }}
+            />
             {isSidebarOpen && (
                 <Sidebar
                     workspaces={sortedWorkspaces}

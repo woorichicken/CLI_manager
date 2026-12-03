@@ -167,7 +167,9 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     }
 
     return (
-        <div className="relative shrink-0" style={{ width: layout.width * zoom, height: height * zoom }} data-map-canvas data-map-zoom={zoom}>
+        // a right-click drops a click still waiting for its second half: the menu would open, then the wait end and
+        // leave for the session under it (#260 review 4)
+        <div className="relative shrink-0" style={{ width: layout.width * zoom, height: height * zoom }} data-map-canvas data-map-zoom={zoom} onContextMenuCapture={cancelPending}>
         <div
             className="absolute left-0 top-0"
             style={{ width: layout.width, height, transform: zoom === 1 ? undefined : `scale(${zoom})`, transformOrigin: '0 0' }}

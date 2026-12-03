@@ -107,7 +107,7 @@ export const BoardCard = React.memo(function BoardCard({ card, display, depth = 
             data-state={card.state}
             data-depth={depth}
             onClick={() => onShow(card.id)}
-            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to go to the session`}
+            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to go to the session · Right-click for its menu`}
             style={depth > 0 ? { marginLeft: Math.min(depth, 2) * 12 } : undefined}
             className={`block w-auto min-w-0 text-left rounded-[7px] border px-2 py-1.5 transition-colors hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${CARD_TONES[card.state]}`}
         >

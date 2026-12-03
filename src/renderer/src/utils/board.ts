@@ -316,6 +316,23 @@ export function matchesBoardFilter(session: FilterableSession, filter: BoardFilt
     return true
 }
 
+/** Agent ▾'s choices, always all five in this order (fb-1203 172d3f35): the agents the app knows, then a plain shell. */
+export const BOARD_AGENT_CHOICES = ['claude', 'codex', 'agy', 'opencode', 'none'] as const
+export type BoardAgentChoice = typeof BOARD_AGENT_CHOICES[number]
+
+/**
+ * How many sessions use each Agent ▾ choice — a session with no known agent counts as `none`. Every choice has a
+ * count, 0 included: the menu lists them all and greys out the empty ones.
+ */
+export function countBoardAgents(agents: Iterable<string | null>): Record<BoardAgentChoice, number> {
+    const counts = Object.fromEntries(BOARD_AGENT_CHOICES.map(choice => [choice, 0])) as Record<BoardAgentChoice, number>
+    for (const agent of agents) {
+        const choice = (BOARD_AGENT_CHOICES as readonly string[]).includes(agent ?? 'none') ? (agent ?? 'none') as BoardAgentChoice : 'none'
+        counts[choice] += 1
+    }
+    return counts
+}
+
 export function isFilterActive(filter: BoardFilter): boolean {
     return filter.states.length > 0 || filter.agents.length > 0 || filter.roles.length > 0
 }
