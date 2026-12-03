@@ -23,6 +23,34 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 폰 메모 쓰기 — 가린 글과 똑같은 글자의 쪽이 있으면 쪽을 지울 때 비밀 쪽이 대신 빠질 수 있다
+- Date: 2026-12-02
+- Where: `src/main/phone/phoneMemo.ts` `restorePhoneMemo` 의 쪽 맞춤(같은 자리 → 남은 것 중 첫 일치).
+- What: Mac 메모에 글자 그대로 `k=[REDACTED]` 인 쪽 P0 와, `k=sk-…` 가 가려져 같은 모양이 된 쪽 P1 이 있을 때 폰에서 P0 를 지우면 제출본이 P0 의 모양과 먼저 맞아 P0 가 남고 P1(비밀 원문)이 빠진다. 서버는 가린 모양이 같은 두 쪽을 가를 수 없다. 마스크 글자를 그대로 적은 쪽이 있어야 하는 좁은 경우.
+- Surfaced by: PR #248 독립 검토(코드 추적, 실행 안 함).
+- Fix direction: GET 이 쪽마다 짧은 id(쪽 원문의 keyed hash)를 싣고 POST 가 그 id 로 쪽을 가리키게 한다 — 모양 대신 id 로 맞춘다. T255 에 이 경우를 단언한다.
+
+### 🐛 폰 메모 쓰기 — Mac 메모에 타자 중(0.5초 안)이면 폰의 저장이 「Saved」 뒤 사라진다
+- Date: 2026-12-02
+- Where: `src/renderer/src/components/SessionMemo.tsx` 의 폰 쓰기 반영(`saveTimerRef` 가 있으면 건너뜀) · 결정 0009 고침 「the Mac wins」.
+- What: Mac 패드는 revision 없이 저장해서, Mac 에서 치고 있는 동안 온 폰 쓰기는 Mac 저장이 덮는다(의도). ~~다만 폰은 이미 「Saved」를 보여 사람이 유실을 모른다.~~ 2026-12-03 r2: 열린 폰 패널이 2초마다 다시 읽어, 덮인 것을 알아보면 폰 글을 화면에 둔 채 「The Mac saved over your last change」 띠(Keep mine 으로 되살림)를 띄운다(T256 r2 에서 실측 — Mac 저장이 폰 글 없이 config.json 에 남는 것까지 확인). 남은 것: 패널을 닫은 뒤 덮이면 폰은 모르고, Mac 쪽에는 알림이 없다. 또 폰이 저장한 글을 나중에 Mac 에서 일부러 지우거나 고쳐도(패널을 연 채, 다음 Mac 변경이 그것일 때) 같은 띠가 뜬다 — 덮어쓰기와 가를 길이 폰에 없다(Load Mac's 로 풂). 응답을 잃은 저장 뒤 폰에서 더 친 경우도 띠가 뜬다(Keep mine 으로 풂). r2 독립 검토.
+- Surfaced by: PR #248 독립 검토 1·2차.
+- Fix direction: Mac 패드가 저장할 때 마지막으로 본 revision 을 같이 보내고(IPC `update-session-memo` 확장), 어긋나면 Mac 쪽에도 충돌 띠를 띄운다 — Mac 저장 방식을 바꾸므로 사람 결정 뒤.
+
+### 🐛 폰 메모 쓰기 — 폰에서 친 `~/x` 줄이 다른 줄의 가린 모양과 같으면 전체 경로로 저장된다
+- Date: 2026-12-02
+- Where: `src/main/phone/phoneMemo.ts` `restorePhoneMemo` 의 `lineOriginal` 전체 폴백.
+- What: 앞 쪽을 지워 자리가 밀린 쪽의 경로 줄을 되살리려고 다른 쪽의 원문도 찾는데, 그 탓에 폰에서 새로 친 `see ~/x.md` 가 다른 쪽의 `see /Users/<계정>/x.md` 와 모양이 같으면 전체 경로로 바뀐다. 0009 의 「고친 줄은 `~` 그대로」와 어긋난다. 폰으로 새는 것은 없다(저장되는 쪽이 Mac 원문).
+- Surfaced by: PR #248 독립 검토(코드 추적).
+- Fix direction: 위 쪽 id 가 생기면 쪽 안에서만 찾고 전체 폴백을 지운다.
+
+### 🐛 폰 메모 쓰기 — 메모 글에 `[REDACTED]` 를 적으면 그 줄을 지울 때까지 폰 저장이 모두 거절된다
+- Date: 2026-12-02
+- Where: `src/main/phone/phoneMemo.ts` `restorePhoneMemo` 끝의 마스크 검사 → 409 `hidden_text`.
+- What: 폰에서 새 줄에 `[REDACTED]` 글자를 치면 「Mac 이 숨긴 줄을 바꿨다」로 읽혀 거절되고, Retry 도 같은 거절이다. 다른 쪽 편집도 함께 막힌다.
+- Surfaced by: PR #248 독립 검토.
+- Fix direction: 쪽 id 가 생기면 「그 쪽 원문에 마스크로 바뀐 비밀이 있었나」로 판정해, 비밀 없던 쪽의 `[REDACTED]` 글자는 글로 저장한다.
+
 ### 🐛 플러그인 탭 — 포커스가 플러그인 프레임 안이면 ⌘⇧W(Close Tab)가 아무 일도 안 한다
 - Date: 2026-12-01
 - Where: `src/main/index.ts` 의 플러그인 프레임 키 전달(`before-input-event`, ⌘W 만 — `!input.shift`) · App `handleTabShortcut`.

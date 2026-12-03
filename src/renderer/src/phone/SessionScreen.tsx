@@ -173,11 +173,13 @@ export function SessionScreen({
                         </span>
                     )}
                 </span>
-                {session.memoPages !== undefined && (
+                {/* a device that may type gets it always, so an empty session's first memo can be written here */}
+                {(role === 'drive' || session.memoPages !== undefined) && (
                     <button
                         type="button"
                         className="phone-icon-button phone-memo-button"
-                        aria-label={`Memo, ${session.memoPages} ${session.memoPages === 1 ? 'page' : 'pages'}`}
+                        data-has-memo={session.memoPages !== undefined ? 'true' : 'false'}
+                        aria-label={session.memoPages === undefined ? 'Memo' : `Memo, ${session.memoPages} ${session.memoPages === 1 ? 'page' : 'pages'}`}
                         aria-pressed={memoOpen}
                         data-testid="phone-memo-button"
                         onClick={() => setMemoOpen((open) => !open)}
@@ -214,7 +216,7 @@ export function SessionScreen({
                 )}
             </header>
             <div className="phone-session-body">
-                {memoOpen && <PhoneMemoPanel sessionId={session.id} onClose={() => setMemoOpen(false)} />}
+                {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={() => setMemoOpen(false)} />}
                 {renaming && (
                     <PhoneRenameBar
                         sessionId={session.id}

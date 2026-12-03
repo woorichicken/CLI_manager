@@ -75,7 +75,7 @@ export function SessionList({
     onEnded?: (id: string) => void
 }) {
     const [renamingId, setRenamingId] = useState<string | null>(null)
-    // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer, read-only
+    // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
     const [menuId, setMenuId] = useState<string | null>(null)
     const [memoId, setMemoId] = useState<string | null>(null)
     // the session whose End session question is open — as it was when asked: a list read that drops it
@@ -305,7 +305,14 @@ export function SessionList({
                     </div>
                 )
             })}
-            {memoId && <PhoneMemoPanel sessionId={memoId} onClose={() => setMemoId(null)} />}
+            {memoId && (
+                <PhoneMemoPanel
+                    sessionId={memoId}
+                    name={data?.sessions.find((s) => s.id === memoId)?.name ?? ''}
+                    canWrite={canRename}
+                    onClose={() => setMemoId(null)}
+                />
+            )}
             {endSession && (
                 <PhoneEndSheet
                     session={endSession}

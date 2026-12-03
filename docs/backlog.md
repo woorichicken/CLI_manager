@@ -179,7 +179,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
-- Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · 메모 고치기(읽기만, `PhoneMemoPanel.tsx`) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
+- Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
 - 2회차(11-28, 사람 「꽤 다른점이 있었는데」 → 「이건 수정하면 될거 같은데」): 빨간 점 · 「Collapse work」 · Back to Chat 띠 · 줄 ⋯ Copy Session ID 는 고쳤다(T210). 남은 것:
   - **터미널 링크(http·세션 링크)** — Mac 은 `@xterm/addon-web-links`(`TerminalView.tsx`), 폰 `usePhoneTerminal.ts` 엔 없다. 그냥 붙이면 안 된다: 폰 터미널은 `transform: scale()` 로 그려져(`PhoneTerminal.tsx` `phone-term-host`) xterm 의 칸 계산(`getCoordsRelativeToElement` — `getBoundingClientRect` 를 축소 안 한 칸 폭으로 나눈다)이 틀린 칸을 짚고, 「화면 폭으로 감싸기」·위 히스토리 칸은 xterm 이 아니라 따로 그린다. 세 보기에서 탭 → 칸 → 링크를 직접 풀어야 해서 M. 파일 경로 링크는 0010 밖.
   - **고정(Pin)·세션 폴더로 옮기기** — 폰의 새 쓰기라 결정 0009 고침(이름·끝내기처럼)이 먼저. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
@@ -280,13 +280,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: `ControlApiService.sendInput`·`forkSession` 이 실제 동작 전에 `connect(…, 'record')` 를 부른다 — 입력이 409(질문 대기·초안)로 막히거나 fork 가 거절돼도 caller → 대상 짝이 남아 Tree 부모가 된다. 대화 연결은 `beforeWrite` 안이라 해당 없음. 이번 변경 전부터 같은 동작.
 - Why deferred: 3회차 범위는 「읽기만 해도 관계」였다.
 - Trigger: 거절된 입력 뒤 Tree 에 엉뚱한 부모가 보인다는 제보가 오거나 그 경로를 고칠 때 — 성공 뒤에 `recordConnected` 를 부르게 옮긴다.
-- Owner: 없음
-
-### 폰 ⋯ → Memo 패널 머리에 세션 이름이 없다
-- Discovered: 2026-11-17 fb-1117 2회차 작업 세션 E(`feat/fb-1117-phone-list`).
-- Evidence: 서랍의 ⋯ → Memo 로 연 메모 패널(세션 화면 📝 와 같은 부품)이 어느 세션 메모인지 이름을 보이지 않는다. 서랍에서는 보던 세션과 다른 세션 메모를 열 수 있어 헷갈린다.
-- Why deferred: 리뷰 후 배포 브랜치가 사람 리뷰 대기 중 — 리뷰 결과와 같이 고친다.
-- Trigger: `feat/fb-1117-phone-list` 승인 뒤 — 패널 머리에 세션 이름 한 줄.
 - Owner: 없음
 
 ### 폰 세션 목록 Tree 계산 — 3초 폴링 비용 미측정

@@ -219,7 +219,7 @@ test('T165 app: ⋯ → End session → a sheet; Cancel keeps it, End closes it 
     await shot(phone, 'menu-390')
 
     // the menu has End session, last, apart from what only changes a label
-    await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'End session'])
+    await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'Memo', 'End session'])
     await tap(cdp, phone, '[data-testid="phone-row-menu-end"]')
     const sheet = phone.getByTestId('phone-end-sheet')
     await expect(sheet).toBeVisible()

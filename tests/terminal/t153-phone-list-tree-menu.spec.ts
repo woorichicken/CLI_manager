@@ -13,7 +13,7 @@ import type { SessionRelation } from '../../src/shared/types'
  *  the same order at the same depths as the Mac's `data-tree-depth`, then «Not in a tree». The choice is
  *  this phone's (kept over a reload); the Mac's «Show Session Tree» off takes the switch away.
  *  f683eafe what a held press hid is now a ⋯ at the end of the row: Rename (the same rename — the Mac
- *  sidebar follows) and Memo when there is one. A tap elsewhere closes it. A view-only device has no ⋯.
+ *  sidebar follows) and Memo (on every row since the phone writes it — T256). A tap elsewhere closes it. A view-only device has no ⋯.
  *  End session joined the menu in fb-1123 round 2 (T165, decision 0009 amended).
  *
  * T153_SHOTS=<dir> + T153_LABEL save captures before the checks; T153_BEFORE=1 only takes them (the
@@ -226,7 +226,7 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
     await expect(menu).toHaveCount(0)
     await expect(phone.getByTestId('phone-session-title')).toHaveCount(0)
 
-    // Memo: the memo over the drawer, read-only, first page
+    // Memo: the memo over the drawer, first page, named (T256 tests writing it)
     await tap(cdp, phone, more(CHIEF))
     await tap(cdp, phone, '[data-testid="phone-row-menu-memo"]')
     await expect(phone.getByTestId('phone-memo-panel')).toBeVisible()
@@ -236,9 +236,9 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
     await tap(cdp, phone, '[data-testid="phone-memo-close"]')
     await expect(phone.getByTestId('phone-memo-panel')).toHaveCount(0)
 
-    // a session without a memo: no Memo
+    // a session without a memo: Memo too, since the phone writes the first one (decision 0009 amendment 2026-12-02)
     await tap(cdp, phone, more(TALK))
-    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${TALK}"]`).getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'End session'])
+    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${TALK}"]`).getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'Memo', 'End session'])
 
     // Rename: the same editor as the held press; the Mac sidebar and the store follow
     await tap(cdp, phone, '[data-testid="phone-row-menu-rename"]')

@@ -52,6 +52,8 @@ export interface PhoneSetupDeps {
     agentSwapRun?: AgentSwapRun
     /** the Control API's rename: the sidebar follows at once. Returns the name kept, null for no such session */
     renameSession?(sessionId: string, name: string): string | null
+    /** the memo written from the phone (ControlApiService.setSessionMemo): false for no such session */
+    writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
     hookStatus(id: string): AgentStatusUpdate | null
@@ -281,11 +283,14 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         readMemo,
         readRelated,
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
+        ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
         maskLine,
+        // a memo page is masked whole, as a file is (0010): a private key's body goes with its BEGIN line
+        maskLines: (lines: string[]) => maskSecretLines(lines, { ...deps.mask, joinLines: false }).lines,
         recordPhoneInput: (sessionId, detail) => deps.eventLog.record(sessionId, 'phone-input', detail),
         terminals: deps.terminals,
         files: {

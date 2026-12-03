@@ -1042,6 +1042,11 @@ export interface ControlApiSessionChange {
     focus?: boolean
     /** 'focus': also switch the session to its terminal (the Loop window's Chat sent a terminal-only command). */
     terminal?: { command?: string }
+    /**
+     * 'updated': the memo was written from outside the Mac's memo pad (the phone, decision 0009 amendment
+     * 2026-12-02). The pad on screen takes `session`'s pages even when the window's copy looked the same.
+     */
+    memoWritten?: boolean
 }
 
 /**
