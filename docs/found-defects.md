@@ -33,7 +33,7 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 ### 🐛 폰 메모 쓰기 — Mac 메모에 타자 중(0.5초 안)이면 폰의 저장이 「Saved」 뒤 사라진다
 - Date: 2026-12-02
 - Where: `src/renderer/src/components/SessionMemo.tsx` 의 폰 쓰기 반영(`saveTimerRef` 가 있으면 건너뜀) · 결정 0009 고침 「the Mac wins」.
-- What: Mac 패드는 revision 없이 저장해서, Mac 에서 치고 있는 동안 온 폰 쓰기는 Mac 저장이 덮는다(의도). 다만 폰은 이미 「Saved」를 보여 사람이 유실을 모른다. 폰 패널을 다시 열거나 다음 저장이 409 를 받아야 안다.
+- What: Mac 패드는 revision 없이 저장해서, Mac 에서 치고 있는 동안 온 폰 쓰기는 Mac 저장이 덮는다(의도). ~~다만 폰은 이미 「Saved」를 보여 사람이 유실을 모른다.~~ 2026-12-03 r2: 열린 폰 패널이 2초마다 다시 읽어, 덮인 것을 알아보면 폰 글을 화면에 둔 채 「The Mac saved over your last change」 띠(Keep mine 으로 되살림)를 띄운다(T256 r2 에서 실측 — Mac 저장이 폰 글 없이 config.json 에 남는 것까지 확인). 남은 것: 패널을 닫은 뒤 덮이면 폰은 모르고, Mac 쪽에는 알림이 없다.
 - Surfaced by: PR #248 독립 검토 1·2차.
 - Fix direction: Mac 패드가 저장할 때 마지막으로 본 revision 을 같이 보내고(IPC `update-session-memo` 확장), 어긋나면 Mac 쪽에도 충돌 띠를 띄운다 — Mac 저장 방식을 바꾸므로 사람 결정 뒤.
 

@@ -102,7 +102,15 @@ view-only device keeps the read-only panel and sees 📝 only where a memo exist
   «Changed on the Mac» with Load Mac's and Keep mine (the same pages again on the new revision). One gap
   stays: the Mac's pad sends a typing pause later (500ms) without a revision, so while the person types on
   the Mac the Mac's save lands over the phone's — **in that window the Mac wins**, and a pad that is about
-  to save does not take the phone's pages either.
+  to save does not take the phone's pages either. The phone is told: see «Both ways, live».
+- **Both ways, live** (2026-12-03, the person: 「서로 메모는 동기화가 가능해야지」). Phone → Mac is the
+  `memoWritten` event above. Mac → phone: the open panel reads `GET` again every 2 seconds while the page
+  is in front (and at once when it comes back); closed or in the background it asks nothing. A read never
+  replaces text the Mac does not have — unsent text brings «Changed on the Mac», as a refused save does;
+  the page being typed in (focused) or a composition waits until it is left; a read that left before a save
+  came back is dropped, so it cannot put the old revision back. When the Mac's own save lands over what the
+  phone just saved (the window above), the phone keeps its text on screen with «The Mac saved over your
+  last change» — Keep mine puts it back, Load Mac's takes the Mac's (`judgeMemoPull` in `PhoneMemoPanel.tsx`).
 - **Masked text is never written back over the Mac's.** Lines leave the Mac through `maskSecrets`, so the
   phone holds `[REDACTED]` where a secret was and `~` where the home folder was. A write is rebuilt against
   the pad it was made on (`src/main/phone/phoneMemo.ts`): a page sent back exactly as shown is the Mac's
