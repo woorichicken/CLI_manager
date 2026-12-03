@@ -1,4 +1,4 @@
-import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ChatTransport, ConversationSnapshot, InterruptResult, PromptAnswerResult } from '../../../shared/conversation'
+import type { AttachResult, BackgroundTaskList, ChatCommand, ChatForkResult, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ChatTransport, ConversationSnapshot, InterruptResult, PromptAnswerResult, SessionMention } from '../../../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
 import { chatPath, getJson, postJson, socketUrl } from './api'
 import { reconnectDelay } from './usePhoneTerminal'
@@ -9,7 +9,8 @@ import { reconnectDelay } from './usePhoneTerminal'
  * the desktop ones, unchanged. The phone server calls the same ConversationService functions.
  *
  * What a phone does its own way: a file opens in the panel over the chat (`onOpenFile`, PhoneFilePanel.tsx).
- * What it cannot do: search the session's folder for `@` (an empty list).
+ * `@` lists the Mac's «Sessions» group and file names under the session's folder (phoneMentions.ts) — names only:
+ * opening one is still decision 0010's rule (the conversation must show it).
  */
 
 /** Away from the page this long, the chat socket is not trusted on return. */
@@ -152,7 +153,11 @@ export function createPhoneChatTransport(onViewOnly?: (message: string) => void,
             (await getJson<{ commands: ChatCommand[] }>(chatPath(sessionId, 'commands')).catch(() => ({ commands: [] }))).commands,
         // rejects when the request fails: the list says it could not refresh rather than «nothing runs»
         listBackgroundTasks: (sessionId) => getJson<BackgroundTaskList>(chatPath(sessionId, 'background')),
-        searchFiles: async () => [],
+        // the menu shows nothing rather than an error when the Mac cannot answer (a view-only device gets empty lists)
+        searchFiles: async (sessionId, query) =>
+            (await getJson<{ files: string[] }>(`${chatPath(sessionId, 'files')}?q=${encodeURIComponent(query)}`).catch(() => ({ files: [] as string[] }))).files,
+        listSessionMentions: async (sessionId, query) =>
+            (await getJson<{ sessions: SessionMention[] }>(`${chatPath(sessionId, 'mentions')}?q=${encodeURIComponent(query)}`).catch(() => ({ sessions: [] as SessionMention[] }))).sessions,
         openFile: (sessionId, path, line) => onOpenFile?.(sessionId, path, line),
         openLink(url) {
             if (/^(https?:|mailto:)/i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
