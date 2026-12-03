@@ -212,7 +212,8 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
     useEffect(() => {
         setThreads([])
         setThreadsLoaded(false)
-        if (embedded || !(sidePanel || threadsAsSessions) || !transport.getThreads) return
+        // a thread shows no chips of its own (12bf830d): nothing to read or watch
+        if (embedded || isThread || !(sidePanel || threadsAsSessions) || !transport.getThreads) return
         let alive = true
         let revision = 0
         const load = (): void => {
@@ -234,7 +235,7 @@ export function ChatView({ sessionId, transport, onOpenTerminal, fontSize = 14, 
             refreshThreads.current = null
             off?.()
         }
-    }, [sessionId, transport, sidePanel, threadsAsSessions, embedded])
+    }, [sessionId, transport, sidePanel, threadsAsSessions, embedded, isThread])
     const openThread = useCallback((childId: string): void => {
         setOpenThread(sessionId, childId)
         setSelectedThreadId(childId)

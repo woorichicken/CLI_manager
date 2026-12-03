@@ -159,9 +159,13 @@ export function handleChatSocket(ws: WebSocket, sessionId: string, deps: PhoneSo
     const off = deps.subscribeConversation(sessionId, (revision) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'changed', revision }))
     })
-    const offThreads = deps.subscribeThreads?.(sessionId, () => {
+    const threadsChanged = (): void => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'threads' }))
-    })
+    }
+    const offThreads = deps.subscribeThreads?.(sessionId, threadsChanged)
+    // the page read its chips before this socket subscribed (on opening the chat, or waking): a change in
+    // between would be missed when another viewer already holds this parent's tick — read once more now
+    if (offThreads) threadsChanged()
     let done = false
     const cleanup = (): void => {
         if (done) return

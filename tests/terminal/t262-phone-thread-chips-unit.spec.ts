@@ -19,7 +19,8 @@ import type { SessionRelation } from '../../src/shared/types'
  *  a disconnected device 401, an unknown session 404, a POST from another origin 403. A server without the
  *  threads dependency (older wiring) has no such route.
  *  The chat socket: a change in the parent's chips reaches its open socket as `{ type: 'threads' }` (no second
- *  socket), its subscription ends with the socket, and a socket from another origin is refused (403) before any.
+ *  socket) — and once as it opens, since the page read its chips before the socket subscribed — its subscription
+ *  ends with the socket, and a socket from another origin is refused (403) before any.
  */
 
 const PARENT = 't262-parent-4000-8000-000000000001'
@@ -176,8 +177,12 @@ test.describe('T262 phone server: GET /api/phone/chat/<id>/threads and the chat 
         await expect.poll(() => subscribed.length).toBe(before + 1)
         expect(subscribed.at(-1)).toBe(PARENT)
         expect(listeners.get(PARENT)?.size).toBe(1)
+        // one at once: the page read its chips before this socket subscribed, a change in between is read again
+        await expect.poll(() => messages.length).toBe(1)
+        expect(messages).toEqual([{ type: 'threads' }])
         for (const listener of listeners.get(PARENT)!) listener()
-        await expect.poll(() => messages).toContainEqual({ type: 'threads' })
+        await expect.poll(() => messages.length).toBe(2)
+        expect(messages[1]).toEqual({ type: 'threads' })
         ws.close()
         await expect.poll(() => listeners.get(PARENT)?.size).toBe(0)
 
