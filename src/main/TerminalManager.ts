@@ -364,8 +364,10 @@ export class TerminalManager {
             const { cols, rows } = clampPtySize(requestedCols, requestedRows)
             try {
                 ptyProcess.resize(cols, rows)
-            } catch {
-                // The program can exit between the check above and the ioctl — same closed fd.
+            } catch (error) {
+                // The program can exit between the check above and the ioctl — same closed fd. Anything else is
+                // unexpected: say so instead of hiding it.
+                if (!/EBADF|ESRCH/.test(String(error))) console.warn(`[terminal-resize] ${id}: ${String(error)}`)
                 return
             }
             this.sizes.set(id, { cols, rows })
