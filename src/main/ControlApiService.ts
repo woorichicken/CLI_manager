@@ -545,6 +545,23 @@ function canonicalPath(p: string): string {
 export class ControlApiService {
     /** When each session last received a lone Escape from the API. */
     private readonly lastEscapeAt = new Map<string, number>()
+    /**
+     * One typing at a time per terminal. Each send writes its text, waits, then presses Enter — two sends at
+     * once wrote text, text, Enter, Enter and the shell ran them as one line (qa-1203 fff10c9f). The next send
+     * starts after the previous one is submitted (or failed), and reads the screen it left.
+     */
+    private readonly typingLanes = new Map<string, Promise<void>>()
+
+    private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
+        const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
+        const run = previous.then(work)
+        const tail = run.then(() => undefined, () => undefined)
+        this.typingLanes.set(terminalId, tail)
+        void tail.then(() => {
+            if (this.typingLanes.get(terminalId) === tail) this.typingLanes.delete(terminalId)
+        })
+        return run
+    }
 
     /**
      * Orchestrators and who opened what. Memory only on purpose: after a
@@ -979,6 +996,10 @@ export class ControlApiService {
      * input is the `›` line (a table's rules read as Claude's box made every Codex loop busy, fb-1117).
      */
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, text, agent))
+    }
+
+    private async typeIntoLoopNow(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
         const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
         if (!running()) return 'gone'
         await this.deps.mirror.flush(terminalId)
@@ -1001,11 +1022,20 @@ export class ControlApiService {
      * Returns false only when the text is provably still sitting unsubmitted in the input box.
      * `asks`: what counts as a question that refuses text — the API's showsAwaitingInput unless the Chat says.
      */
-    private async typeAndSubmit(
+    private typeAndSubmit(
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
         asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id)
+    ): Promise<boolean> {
+        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks))
+    }
+
+    private async typeAndSubmitNow(
+        sessionId: string,
+        input: SendInputInput,
+        allowed: (() => boolean) | undefined,
+        asks: (id: string) => boolean
     ): Promise<boolean> {
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')

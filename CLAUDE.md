@@ -711,6 +711,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T274 Board 세션 칸(fb-1203 cd60f1da) — chat-mock 세션 카드 클릭 → 탭 오른쪽 칸(Board 그대로 앞·칸 안 Chat·Go to session·입력칸 포커스 없음) → Esc 는 칸만 닫고 포커스는 그 카드로 → 칸에서 보낸 말이 `ANSWER[1]` 한 번 → 일하는 중 칸 입력칸에서 Esc → 칸만 닫히고 `INTERRUPTED` 없음(#262 리뷰) → ✕ · 셸 카드 → 마지막 줄(`echo` 표식)·비밀값 모양 줄은 `[REDACTED]`·터미널 없음 → Go to session 은 그 세션·Board 뒤로, 돌아오면 칸 없음 · Enter 는 바로 그 세션 · 화면에 Chat 으로 띄운 세션을 칸으로도 열어 칸에서 보내면 메인 입력칸도 빔(#262 리뷰). `T274_SHOTS`·`T274_LABEL`·`T274_BEFORE=1`. 옛 빌드(a5d596a · 리뷰 전 1bbfb72)에서 실패
   - T275 Map 세션 칸(fb-1203 b943c54c) — 알약 클릭 → 260ms 뒤 지도 오른쪽 칸·Map 그대로 · 칸에 포커스가 있을 때 Esc 는 칸 먼저(포커스는 그 알약으로)·다음 Esc 가 세션으로 · 더블클릭은 가운데로·칸 없음 · Around 에서 연 칸은 List 로 바꾸면 닫힘 · Go to session · Enter 는 바로 그 세션. `T275_SHOTS`·`T275_LABEL`·`T275_BEFORE=1`. 옛 빌드에서 실패
   - T280 끝난 터미널 resize(qa-1203 346e0c05) — 숨긴 세션 셸에 `exit` 뒤 그 세션을 띄우고 창 크기를 두 번 바꿔도 렌더러 pageerror 0(끝난 pty 는 `TerminalManager` 가 `exitedPtys` 로 건너뜀 — fd 가 닫혀 `ioctl EBADF` 가 렌더러로 갔다), 살아 있는 세션은 그대로 resize. 옛 빌드에서 EBADF 5건으로 실패
+  - T288 Control API 동시 입력(qa-1203 fff10c9f) — 같은 세션에 `/v1/sessions/:id/input` 셋을 동시에 두 번(셸) → 200 셋·셸에 명령 셋이 따로·보낸 순서대로(`ControlApiService` 가 터미널마다 한 번에 하나씩 친다 — `inTypingLane`, Chat 보내기·Autocron 붙기도 같은 줄). 옛 빌드에서 `echo …DONEecho …` 한 줄로 실패
   - `loop-counter.spec.ts` — Electron 없이 도는 순수 유닛
 - **실행**: `pnpm build && pnpm test:term` (빌드된 `out/`을 구동하므로 빌드 필수)
   - 범위·옵션 지정은 `pnpm exec playwright test tests/terminal/<spec>.spec.ts --workers=1`로 한다.
