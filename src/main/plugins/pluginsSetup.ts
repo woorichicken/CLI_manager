@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol } from 'electron'
 import path from 'path'
 import { PLUGIN_SCHEME } from '../../shared/plugins'
+import { GITHUB_API_BASE, searchPlugins } from './pluginBrowse'
 import { parseGithubSpec, PluginInstaller } from './pluginInstall'
 import { PluginManager, type PluginStore } from './PluginManager'
 import { servePluginPanel } from './pluginPanel'
@@ -20,6 +21,8 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     const userData = app.getPath('userData')
     // tests clone from a local repository instead of github.com (never outside the test mode)
     const testGitBase = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_PLUGIN_GIT_BASE : undefined
+    // Browse (0019): a local search server in the test mode; without one the test mode never asks api.github.com
+    const searchBase = process.env.CLIMANGER_TEST_USERDATA ? (process.env.CLIMANAGER_TEST_PLUGIN_SEARCH_BASE ?? null) : GITHUB_API_BASE
     const installer = new PluginInstaller({
         pluginsRoot: path.join(userData, 'plugins'),
         stagingRoot: path.join(userData, 'plugin-staging'),
@@ -54,6 +57,8 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     // the Settings field's line under the box: what the text would install, read by the one parser the install uses
     ipcMain.handle('plugins-parse-github', (_event, spec: unknown) => parseGithubSpec(spec))
     ipcMain.handle('plugins-preview-github', (_event, spec: unknown) => manager.previewGithub(spec))
+    // only on the person's action in Settings › Plugins › Browse — nothing here runs at start-up or on a timer (0019)
+    ipcMain.handle('plugins-browse', (_event, query: unknown, sort: unknown) => searchPlugins(query, sort, { base: searchBase }))
     ipcMain.handle('plugins-check-update', (_event, pluginId: unknown) => manager.checkUpdate(id(pluginId)))
     ipcMain.handle('plugins-approve', (_event, token: unknown) => manager.approve(token))
     ipcMain.handle('plugins-cancel', (_event, token: unknown) => manager.cancel(token))

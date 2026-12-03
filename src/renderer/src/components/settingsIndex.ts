@@ -75,6 +75,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
     { category: 'plugins', title: 'Plugins', keywords: 'plugin plugins extension extensions addon add-on panel github install' },
+    { category: 'plugins', title: 'Browse', keywords: 'browse find discover marketplace store directory topic github plugins' },
     { category: 'git', title: 'Git Worktree Settings', keywords: 'worktree branch' },
     { category: 'git', title: 'Worktree Deletion Options', keywords: 'delete remove worktree' },
     { category: 'github', title: 'GitHub Configuration', keywords: 'github gh pull request pr auth' },

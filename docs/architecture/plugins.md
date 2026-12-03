@@ -96,6 +96,12 @@ read by the install's own parser, nothing fetched while typing. Before anything 
 folded under one line that counts them) and the file list. Check for update compares the default branch's head with the pin and shows the diff; Update moves the pin and keeps
 the plugin's place and switch. A cancelled or failed install leaves nothing (`userData/plugin-staging` is cleared at start).
 
-Code: `src/main/plugins/` (manifest · server · install · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
-`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app). Example plugin:
+**Browse** (decision 0019): a public repository with the GitHub topic `climanager-plugin` and `climanager-plugin.json` at its root is
+listed in Settings › Plugins › Browse — nobody reviews it. Browse is closed until the person opens it; opening, searching and changing
+the order (stars, recently updated) are the only times the app asks `api.github.com/search/repositories` (signed out, no token). Every
+row says Not reviewed, a row whose repository is installed from GitHub says Installed, and Install… is the GitHub install above (default
+branch, pinned, approval dialog). GitHub's refusal, its rate limit (10 searches a minute signed out) or no connection is one line in the pane.
+
+Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app); Browse T257 (unit), T258 (app). Example plugin:
 `tests/fixtures/plugins/hello-todos`.
