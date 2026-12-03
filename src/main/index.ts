@@ -297,10 +297,10 @@ const portManager = new PortManager(() => {
     // for anyone who never opens Settings.
     return settings?.portMonitorEnabled !== false
 })
-// The mirror and the resolver are created further down; the popover only asks after startup.
+// The mirror and the resolver are created further down; the System Monitor tab only asks after startup.
 const systemMonitor = new SystemMonitor(store, () => countSessionActivity(terminalMirror, (id) => agentStatusResolver.getStatus(id)))
-// Status panel inside the System Monitor: runs settings.statusCommand only when the popover opens.
-// One service for the popover and `/v1/queues`: same command, same shared run, same action rule.
+// Status panel inside the System Monitor: runs settings.statusCommand only when the tab comes to the front (or Refresh).
+// One service for the System Monitor tab and `/v1/queues`: same command, same shared run, same action rule.
 const statusService = createStatusService(() => {
     const settings = store.get('settings') as UserSettings | undefined
     return { command: settings?.statusCommand, actionCommand: settings?.statusActionCommand }

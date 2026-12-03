@@ -7,10 +7,20 @@ import { StatusPanelSection } from './StatusPanelSection'
 
 /**
  * A tab is for reading at ease (b5891d5d): the meters and the queues side by side in a wide page — not the popover's
- * 260px card left in the middle of it. One column on a narrow window, or when there is no status command.
+ * 260px card left in the middle of it. Two columns only when the page itself has room for two cards of at least
+ * COLUMN_MIN (the popover's width — the queue rows need it); the window width says nothing once the sidebar is open.
+ * One column when there is no status command.
  */
 const MAX_WIDTH = 960
 const MAX_WIDTH_ALONE = 560
+const COLUMN_MIN = 380
+const COLUMN_GAP = 16
+
+/**
+ * Whether a status command was set when the page last asked — so the tab comes to the front in the layout it will keep,
+ * not one column that jumps to two when the command answers (#261 review N2). null until the first answer this run.
+ */
+let lastKnownHasStatus: boolean | null = null
 
 interface SystemMonitorPageProps {
     /** in front of the sessions; behind, the page reads nothing (no system info, no status command) */
@@ -49,8 +59,34 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
     const [info, setInfo] = useState<SystemInfo | null>(null)
     const [loading, setLoading] = useState(true)
     const [statusRefreshKey, setStatusRefreshKey] = useState(0)
-    const [hasStatus, setHasStatus] = useState(false)
-    const handleStatusConfigured = useCallback((configured: boolean) => setHasStatus(configured), [])
+    const [hasStatus, setHasStatus] = useState<boolean | null>(lastKnownHasStatus)
+    const handleStatusConfigured = useCallback((configured: boolean) => {
+        lastKnownHasStatus = configured
+        setHasStatus(configured)
+    }, [])
+    // First open this run: the saved setting answers in a few ms, long before the command does (it may take 20s).
+    useEffect(() => {
+        if (lastKnownHasStatus !== null) return
+        let cancelled = false
+        window.api.getSettings().then((settings) => {
+            if (cancelled || lastKnownHasStatus !== null) return
+            setHasStatus((settings?.statusCommand ?? '').trim().length > 0)
+        }).catch(() => { if (!cancelled) setHasStatus((known) => known ?? false) })
+        return () => { cancelled = true }
+    }, [])
+    // The panel's own width (up to MAX_WIDTH), not the window's: the sidebar takes 256px of the window.
+    const contentRef = useRef<HTMLDivElement>(null)
+    const [contentWidth, setContentWidth] = useState(0)
+    useEffect(() => {
+        const element = contentRef.current
+        if (!element) return
+        const measure = () => setContentWidth(element.clientWidth)
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(element)
+        return () => observer.disconnect()
+    }, [])
+    const columns = hasStatus && contentWidth >= COLUMN_MIN * 2 + COLUMN_GAP ? 2 : 1
 
     const fetchInfo = async () => {
         setLoading(true)
@@ -93,9 +129,11 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
             </div>
             <div className="flex-1 min-h-0 overflow-auto p-4">
             <div
+                ref={contentRef}
                 data-system-monitor-panel
-                data-columns={hasStatus ? 2 : 1}
-                className={`mx-auto w-full grid gap-4 items-start ${hasStatus ? 'md:grid-cols-2' : ''}`}
+                data-columns={columns}
+                data-ready={hasStatus === null ? undefined : 'true'}
+                className={`mx-auto w-full grid gap-4 items-start ${columns === 2 ? 'grid-cols-2' : 'grid-cols-1'} ${hasStatus === null ? 'invisible' : ''}`}
                 style={{ maxWidth: hasStatus ? MAX_WIDTH : MAX_WIDTH_ALONE }}
             >
             {/* Content */}

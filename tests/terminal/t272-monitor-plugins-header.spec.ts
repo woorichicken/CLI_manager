@@ -155,9 +155,25 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
     await expect(monitorTab).toHaveCount(1)
     expect(runs(runLog)).toBe(1)
+    // a 900 window with the sidebar open (#261 review N1): the page decides, not the window — one column, cards ≥ 380
+    await resizeMainWindow(app, 900, 800)
     await page.locator('button[title="System Monitor"]').click()
     await expect(monitorTab).toHaveAttribute('data-active', 'true')
+    // N2: it comes to the front in the layout it keeps — known before the command answers
+    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-ready', 'true')
     await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(2)
+    await expect(page.locator('[data-status-source="heavy"]')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '1')
+    const narrowMeters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
+    const narrowQueues = (await page.locator('[data-system-monitor-queues]').boundingBox())!
+    expect(narrowMeters.width).toBeGreaterThanOrEqual(380)
+    expect(narrowQueues.width).toBeGreaterThanOrEqual(380)
+    expect(narrowQueues.y, 'the queues go under the meters').toBeGreaterThanOrEqual(narrowMeters.y + narrowMeters.height)
+    const pageBox = (await monitor.boundingBox())!
+    expect(narrowQueues.x + narrowQueues.width).toBeLessThanOrEqual(pageBox.x + pageBox.width)
+    await shot(page, 'monitor-tab-900')
+    await resizeMainWindow(app, 1280, 800)
+    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '2')
     // behind the sessions: nothing runs
     await page.locator(`[data-session-tab="${CLAUDE}"]`).click()
     await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
@@ -188,6 +204,13 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect(pluginsPage.getByTestId('plugin-browse')).toHaveAttribute('data-open', 'false')
     await expect(pluginsPage.getByTestId('plugins-open-tab'), 'no «Open in a tab» inside the tab').toHaveCount(0)
     await shot(page, 'plugins-tab')
+    // Esc in a field with words clears them first; the next Esc leaves (#261 review N3)
+    const spec = pluginsPage.getByTestId('plugin-github-spec')
+    await spec.fill('owner/repo')
+    await page.keyboard.press('Escape')
+    await expect(spec).toHaveValue('')
+    await expect(pluginsTab).toHaveAttribute('data-active', 'true')
+    await expect(spec).toBeFocused()
     // Esc: back to the session tab
     await page.keyboard.press('Escape')
     await expect(pluginsTab).not.toHaveAttribute('data-active', 'true')

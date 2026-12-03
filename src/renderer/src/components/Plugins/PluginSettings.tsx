@@ -228,6 +228,12 @@ export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | v
                     <input
                         value={spec}
                         onChange={(event) => setSpec(event.target.value)}
+                        // Esc clears the words first; the next Esc leaves the Plugins tab (#261 review N3)
+                        onKeyDown={(event) => {
+                            if (event.key !== 'Escape' || event.nativeEvent.isComposing || !spec) return
+                            event.preventDefault()
+                            setSpec('')
+                        }}
                         placeholder="GitHub link, owner/repo or owner/repo@commit"
                         spellCheck={false}
                         className="flex-1 min-w-0 px-2 py-1.5 text-xs font-mono rounded bg-black/30 border border-white/10 text-gray-200 placeholder:text-gray-600 focus:outline-none focus:border-violet-500/60"
