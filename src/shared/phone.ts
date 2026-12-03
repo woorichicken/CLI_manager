@@ -4,8 +4,9 @@
  * sends. Types only — both sides import them so the two cannot drift.
  *
  * The phone reads sessions and works in the ones that exist. It never creates one
- * or resizes a pty; a drive device may rename one (0a4bdfff) and end one (f683eafe r2,
- * decision 0009) — the same rename and close the Control API does.
+ * or resizes a pty; a drive device may rename one (0a4bdfff), end one (f683eafe r2,
+ * decision 0009) — the same rename and close the Control API does — and write its memo
+ * (decision 0009 amendment 2026-12-02).
  */
 
 import type { ChatAgent } from './conversation'
@@ -111,11 +112,37 @@ export interface PhoneRenameResponse {
     name: string
 }
 
-/** GET /api/phone/memo/<sessionId> — the session's memo pad, first page first, read-only (84188aa0) */
+/** GET /api/phone/memo/<sessionId> — the session's memo pad, first page first (84188aa0) */
 export interface PhoneMemoResponse {
     /** always at least one; lines go through maskSecrets as every text leaving the Mac does */
     pages: string[]
+    /**
+     * One per page: true when masking hid a secret on it. The phone shows such a page read-only — what it
+     * holds is not the Mac's text, and typing over it would replace the secret with the mask.
+     */
+    hidden: boolean[]
+    /**
+     * The stored pad as the Mac has it now (a keyed hash of the unmasked pages, decision 0009 amendment
+     * 2026-12-02): a write names the version it was made on, and a pad that changed since is not overwritten.
+     */
+    revision: string
 }
+
+/** Bounds of one memo write (POST /api/phone/memo/<id>); past them the Mac answers 413 */
+export const PHONE_MEMO_MAX_PAGES = 100
+export const PHONE_MEMO_MAX_PAGE_CHARS = 100_000
+
+/**
+ * POST /api/phone/memo/<sessionId> `{ pages, revision }` (drive devices) — every page, first page first.
+ * `saved`: what the Mac keeps now. `memo_changed` (409): the Mac's pad changed since `revision`; nothing
+ * was written, and here is the pad as it is now. `hidden_text` (409): a line the Mac masked was changed —
+ * its secret cannot be put back, so nothing was written.
+ */
+export type PhoneMemoWriteResult =
+    | { status: 'saved'; revision: string }
+    | ({ status: 'memo_changed'; message: string } & PhoneMemoResponse)
+    | { status: 'hidden_text'; message: string }
+    | { status: 'rejected'; reason: string; message: string }
 
 /** One row of the phone's Related sheet: a session around the one asked about. */
 export interface PhoneRelatedRow {
@@ -408,7 +435,7 @@ export const PHONE_API = {
     feedbackTerminal: '/api/phone/feedback/terminal',
     /** GET: what the agents have used (3b4efdfc) — the app's own reading, and agent-swap's when it is installed */
     usage: '/api/phone/usage',
-    /** GET `/api/phone/memo/<sessionId>`: the session's memo pages */
+    /** GET `/api/phone/memo/<sessionId>`: the session's memo pages; POST `{ pages, revision }` writes them (drive devices) */
     memo: '/api/phone/memo',
     /** GET `/api/phone/related/<sessionId>`: the sessions around it, read-only (PhoneRelatedResponse) */
     related: '/api/phone/related',

@@ -28,9 +28,9 @@ Everything a phone needs already lives in main: the ptys, their history (the scr
   ([0011](0011-phone-documents-in-a-sandboxed-frame.md)), the Artifact Dock's list (read only; the
   extension's order, untouched), and (when
   the Mac shows the feedback widget, `drive` devices only) the feedback relay — and
-  nothing that creates a session or resizes a pty. `drive` devices may rename a session (0a4bdfff) and
-  end one (f683eafe, see the amendment below) through the Control API service's own rename and
-  close, nothing of their own. The Control API port is never forwarded:
+  nothing that creates a session or resizes a pty. `drive` devices may rename a session (0a4bdfff),
+  end one (f683eafe) and write its memo (see the amendments below) through the Control API service's
+  own rename, close and memo write, nothing of their own. The Control API port is never forwarded:
   its token opens every session and a phone would have to carry it. The phone server calls the same
   `ConversationService` functions the Electron IPC handlers call, in the same process.
 - **Reached through `tailscale serve`, which the person runs.** Settings shows the command and the
@@ -77,6 +77,54 @@ Two differences from the Mac's own close, on purpose:
 - The row leaves the Mac's sidebar with no click at the Mac, so the sidebar shows a line at its
   bottom, «Ended from phone (<device>): <session>» — the paired device's name, or the Tailscale login
   it came in with. With the sidebar closed there is no line (the session is gone either way).
+
+## Amendment 2026-12-02 — the phone may write the memo
+
+The person, 2026-12-02: 「메모 적기 등 안되는 부분들이 있어서 불편한 부분들이 있음」 («writing a memo and the
+like don't work, and that is inconvenient»). The memo panel (📝 on the session screen, ⋯ → Memo in the list)
+writes as well as reads, on a `drive` device: tap the page to type; it saves itself after a pause, and when
+the page turns or the phone locks (sent with `keepalive`). Closing with text not yet on the Mac sends it
+first and closes once it is there; if that save fails the panel stays open with «Not saved», and × then
+closes. New page and Delete work as on the Mac (a page with text asks twice).
+📝 and ⋯ → Memo are there on every session for a `drive` device, so a first memo can start on the phone; a
+view-only device keeps the read-only panel and sees 📝 only where a memo exists.
+
+- **The route.** `POST /api/phone/memo/<id>` `{ pages, revision }` — every page, first page first. `drive`
+  only (403 `view_only`), the Host/Origin checks as every POST, bounds (100 pages × 100,000 characters,
+  2 MiB body → 413), and the device asked again after the body arrived (401). Main stores it through
+  `ControlApiService.setSessionMemo` — `memo` is page 1, `memoPages` the rest, as the Mac's own pad stores
+  it — and the session's `updated` event carries `memoWritten`, so a pad open on the Mac shows the new
+  pages without a click. The event log records `phone-input` «edited the memo», never the text. No AI mark.
+  The Mac's own IPC (`update-session-memo`) is unchanged.
+- **Conflicts.** `GET` returns a `revision` of the stored pages — a hash keyed with a random secret held in
+  main for the run, so a phone holding masked pages and their hash cannot test short secrets against it.
+  A write on an older revision is refused (409 `memo_changed`) with the pad as it is now; the phone shows
+  «Changed on the Mac» with Load Mac's and Keep mine (the same pages again on the new revision). One gap
+  stays: the Mac's pad sends a typing pause later (500ms) without a revision, so while the person types on
+  the Mac the Mac's save lands over the phone's — **in that window the Mac wins**, and a pad that is about
+  to save does not take the phone's pages either. The phone is told: see «Both ways, live».
+- **Both ways, live** (2026-12-03, the person: 「서로 메모는 동기화가 가능해야지」). Phone → Mac is the
+  `memoWritten` event above. Mac → phone: the open panel reads `GET` again every 2 seconds while the page
+  is in front (and at once when it comes back); closed or in the background it asks nothing. A read never
+  replaces text the Mac does not have — unsent text brings «Changed on the Mac», as a refused save does;
+  the page being typed in (focused) or a composition waits until it is left; a read that left before a save
+  came back is dropped, so it cannot put the old revision back. When the Mac's own save lands over what the
+  phone just saved (the window above), the phone keeps its text on screen with «The Mac saved over your
+  last change» — Keep mine puts it back, Load Mac's takes the Mac's (`judgeMemoPull` in `PhoneMemoPanel.tsx`).
+- **Masked text is never written back over the Mac's.** Lines leave the Mac through `maskSecrets`, so the
+  phone holds `[REDACTED]` where a secret was and `~` where the home folder was. A write is rebuilt against
+  the pad it was made on (`src/main/phone/phoneMemo.ts`): a page sent back exactly as shown is the Mac's
+  page again (by place, then by order — so deleting or adding another page does not lose it). A page
+  where masking hid a secret (`hidden` in the GET) is read-only on the phone — «This page hides a secret —
+  edit it on the Mac» — and cannot be deleted there; a page is masked whole, so a private key's body goes
+  with its BEGIN line. On a page the phone changed, only lines masked for the home folder or the account
+  name come back: one left as shown is the Mac's line again (`~/…` back to the full path, preferring the
+  line at the same place on that page), one the phone edited is stored as typed, `~` and all. No secret is
+  ever put back line by line, and a changed line that still carries the mask is refused (409
+  `hidden_text`, nothing written) — so `token=[REDACTED]` typed on another page is not swapped for a key.
+- **A lost answer.** A write that reached the Mac but whose answer the phone never got comes back next time
+  as 409 `memo_changed` carrying the phone's own text; the phone takes that as saved, not as a conflict.
+  So does a read that finds the phone's own text on the Mac (r2) — it takes the version, no band.
 
 ## Consequences
 

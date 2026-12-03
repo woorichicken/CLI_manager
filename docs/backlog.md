@@ -89,14 +89,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: ① `secondEsc` 가 보냈는지 돌려주고 못 보냈으면 `not_stopped` ② 루프 뒤에 저장하고 터미널마다 try/catch ③ `Array.from(title)` 로 자르기 ④ 앱 저장소를 읽을 수 있고 `OPENCODE_DB`·`XDG_DATA_HOME` 이 없을 때만 지움 ⑤ `opencodeStartCommand` 규칙으로 만들기.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 첫 묶음 ② — Chat 입력칸 `@` 세션 태그가 폰에 없다
-- Discovered: 2026-11-28 phone-parity-1128 대화 세션(제보 61f92f7c 「맥북 데스크톱에서 되는거 웹에서도 다 되었으면」). 사람 11-28 「진행하자」 — 추천안 A(PR 폰 한 줄 + 격차 백로그) 채택, 첫 묶음 순서 agy → @ 세션 → 스레드.
-- Evidence: `ChatTransport.listSessionMentions` 는 선택 메서드고(`src/shared/conversation.ts`) Mac 만 구현한다(`utils/electronChatTransport.ts` — 렌더러의 세션 목록·관계·최근 본 순). `phone/phoneChatTransport.ts` 에 없어서 `Composer.tsx:354` 가 「Sessions」 묶음을 말없이 건너뛴다.
-- Why deferred: 폰 서버에 경로가 새로 필요하다(폰 렌더러는 Mac 의 세션 목록·관계를 안 들고 있다).
-- Trigger: 첫 묶음 ① agy 폰 Chat(`found-defects.md`)을 고친 다음.
-- Fix direction: 폰 서버 `GET /api/phone/chat/<id>/mentions?q=` — main 이 `sessionMentionsFor`(`utils/sessionMentions.ts`, 순수 함수)를 `workspaces`·`sessionRelations`·`recentSessions` 저장값으로 부르고, 넣는 글(`이름 (climanager://session/<8자>)`)은 Mac 과 같다. 보기 전용 기기는 빈 목록. 시험은 T170 화면 판정을 폰(390)에서.
-- Owner: 없음
-
 ### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 검색으로만 닿는다
 - Discovered: 2026-11-28 phone-parity-1128(위와 같음).
 - Evidence: 폰 세션 목록은 답 스레드를 뺀다(`phone/sessionListLines.ts:25`, Mac 사이드바와 같은 규칙 1b965ad1). Mac 은 대신 답 아래 칩·옆 스레드 칸·Threads 목록(💬)으로 닿는데, 폰은 셋 다 없다 — `ChatTransport.getThreads`·`subscribeThreads` 미구현이고 `ChatView/index.tsx:182·242` 가 `touch` 면 끈다(이유 주석 없음). Fork(모달)는 폰에도 있어서 폰에서 만든 스레드가 목록에서 바로 사라진다.
@@ -171,13 +163,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
-- Evidence(origin/main 307ee78): 폰에 없는 것 — `@` 파일 찾기(`phoneChatTransport.ts` 의 `searchFiles` 가 첫날(380db73)부터 빈 배열) · 세션 폴더 만들기·옮기기(보기·접기만) · 메모 고치기(읽기만, `PhoneMemoPanel.tsx`) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
+- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기·옮기기(보기·접기만) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
 - 2회차(11-28, 사람 「꽤 다른점이 있었는데」 → 「이건 수정하면 될거 같은데」): 빨간 점 · 「Collapse work」 · Back to Chat 띠 · 줄 ⋯ Copy Session ID 는 고쳤다(T210). 남은 것:
   - **터미널 링크(http·세션 링크)** — Mac 은 `@xterm/addon-web-links`(`TerminalView.tsx`), 폰 `usePhoneTerminal.ts` 엔 없다. 그냥 붙이면 안 된다: 폰 터미널은 `transform: scale()` 로 그려져(`PhoneTerminal.tsx` `phone-term-host`) xterm 의 칸 계산(`getCoordsRelativeToElement` — `getBoundingClientRect` 를 축소 안 한 칸 폭으로 나눈다)이 틀린 칸을 짚고, 「화면 폭으로 감싸기」·위 히스토리 칸은 xterm 이 아니라 따로 그린다. 세 보기에서 탭 → 칸 → 링크를 직접 풀어야 해서 M. 파일 경로 링크는 0010 밖.
   - **고정(Pin)·세션 폴더로 옮기기** — 폰의 새 쓰기라 결정 0009 고침(이름·끝내기처럼)이 먼저. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
   - **인박스 요청 → 폰 알림·목록 점** — `PhonePush.onStatus` 는 질문·턴 끝만. 아래 「폰에서 Mac 인박스 보기·바로 답」(사람 11-06 「일단 백로그로」)에 함께 묶는다.
   - **헤더 ‹ › 뒤로·앞으로 · 상위 세션 바로가기 · Search Files · System Monitor(줄 관리)** — 폰은 한 화면이라 ‹ › 는 브라우저 뒤로 가기와 겹친다. Search Files 는 0010(대화가 이름 댄 파일만), 줄 관리는 0014 범위라 결정이 먼저.
-- Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. `@` 파일은 결정 0010(대화가 이름 댄 파일만)의 범위를 넓히는 일이라 결정이 먼저다.
+- Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. (`@` 파일·`@` 세션은 2026-12-03 phone-gap-1202 에서 닫음.)
 - Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
 - Fix direction: 하나씩 이 항목에서 떼어 제 항목으로 옮긴다. 새 기능 PR 은 `.claude/rules/phone-parity-checklist.md` 의 「폰:」 한 줄을 적는다.
 - Owner: 없음
@@ -272,13 +264,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: `ControlApiService.sendInput`·`forkSession` 이 실제 동작 전에 `connect(…, 'record')` 를 부른다 — 입력이 409(질문 대기·초안)로 막히거나 fork 가 거절돼도 caller → 대상 짝이 남아 Tree 부모가 된다. 대화 연결은 `beforeWrite` 안이라 해당 없음. 이번 변경 전부터 같은 동작.
 - Why deferred: 3회차 범위는 「읽기만 해도 관계」였다.
 - Trigger: 거절된 입력 뒤 Tree 에 엉뚱한 부모가 보인다는 제보가 오거나 그 경로를 고칠 때 — 성공 뒤에 `recordConnected` 를 부르게 옮긴다.
-- Owner: 없음
-
-### 폰 ⋯ → Memo 패널 머리에 세션 이름이 없다
-- Discovered: 2026-11-17 fb-1117 2회차 작업 세션 E(`feat/fb-1117-phone-list`).
-- Evidence: 서랍의 ⋯ → Memo 로 연 메모 패널(세션 화면 📝 와 같은 부품)이 어느 세션 메모인지 이름을 보이지 않는다. 서랍에서는 보던 세션과 다른 세션 메모를 열 수 있어 헷갈린다.
-- Why deferred: 리뷰 후 배포 브랜치가 사람 리뷰 대기 중 — 리뷰 결과와 같이 고친다.
-- Trigger: `feat/fb-1117-phone-list` 승인 뒤 — 패널 머리에 세션 이름 한 줄.
 - Owner: 없음
 
 ### 폰 세션 목록 Tree 계산 — 3초 폴링 비용 미측정

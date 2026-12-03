@@ -9,6 +9,7 @@ import { personAtDesk } from '../atDesk'
 import type { UnseenDone } from '../UnseenDone'
 import { phoneSessionState } from './phoneSessionState'
 import { relatedForPhone } from './phoneRelated'
+import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
@@ -52,6 +53,8 @@ export interface PhoneSetupDeps {
     agentSwapRun?: AgentSwapRun
     /** the Control API's rename: the sidebar follows at once. Returns the name kept, null for no such session */
     renameSession?(sessionId: string, name: string): string | null
+    /** the memo written from the phone (ControlApiService.setSessionMemo): false for no such session */
+    writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
     hookStatus(id: string): AgentStatusUpdate | null
@@ -243,6 +246,17 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const listed = drawnSessions(all, settings, folders).filter((entry) => !unlisted.has(entry.session.id))
         return relatedForPhone(relations, listed, all, id)
     }
+    // the Chat box's `@` menu (phoneMentions.ts): the Mac's «Sessions» group from the stored values, and file names
+    // under the session's folder — the folder ConversationService gives the session (its cwd, else its workspace's)
+    const sessionMentions = (id: string, query: string) =>
+        phoneSessionMentions({ workspaces: workspaces(), relations: deps.sessionRelations?.() ?? [], recentSessions: deps.recentSessions(), sessionId: id, query })
+    const sessionFileNames = async (id: string, query: string): Promise<string[]> => {
+        for (const workspace of workspaces()) {
+            const session = workspace.sessions?.find((s) => s.id === id)
+            if (session) return phoneFileNames({ root: session.cwd || workspace.path, query, home: os.homedir(), protectedPlaces: [deps.userDataDir] })
+        }
+        return []
+    }
     const filledMemoPages = (session: { memo?: string; memoPages?: string[] }): number =>
         [session.memo ?? '', ...(session.memoPages ?? [])].filter((page) => page.trim() !== '').length
 
@@ -280,12 +294,17 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         usage,
         readMemo,
         readRelated,
+        sessionMentions,
+        sessionFileNames,
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
+        ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
         maskLine,
+        // a memo page is masked whole, as a file is (0010): a private key's body goes with its BEGIN line
+        maskLines: (lines: string[]) => maskSecretLines(lines, { ...deps.mask, joinLines: false }).lines,
         recordPhoneInput: (sessionId, detail) => deps.eventLog.record(sessionId, 'phone-input', detail),
         terminals: deps.terminals,
         files: {

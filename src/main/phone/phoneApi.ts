@@ -13,16 +13,27 @@ import type {
     InterruptResult,
     PromptAnswer,
     PromptAnswerResult,
-    PromptMenu
+    PromptMenu,
+    SessionMention
 } from '../../shared/conversation'
 import { MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
-import { PHONE_API, type PhoneEndResponse, type PhoneMemoResponse, type PhoneRelatedResponse, type PhoneRenameResponse, type PhoneUsageResponse } from '../../shared/phone'
-import type { PhoneAccess } from './phoneAccess'
+import {
+    PHONE_API,
+    PHONE_MEMO_MAX_PAGE_CHARS,
+    PHONE_MEMO_MAX_PAGES,
+    type PhoneEndResponse,
+    type PhoneMemoWriteResult,
+    type PhoneRelatedResponse,
+    type PhoneRenameResponse,
+    type PhoneUsageResponse
+} from '../../shared/phone'
+import { sameOrigin, type PhoneAccess } from './phoneAccess'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
 import { handlePhoneFile, isPhoneFilePath, type PhoneFilesDeps } from './phoneFiles'
+import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
 import type { ChatSender } from '../ConversationService'
 
@@ -71,6 +82,8 @@ export interface PhoneApiDeps {
     saveAttachment(name: string, bytes: Uint8Array): AttachResult
     /** screen text leaving the Mac goes through maskSecrets */
     maskLine(text: string): string
+    /** lines masked together, so a private key's body is hidden with its BEGIN line (the memo's pages) */
+    maskLines?(lines: string[]): string[]
     /** the session's event log: «phone» + what happened (never the text itself) */
     recordPhoneInput(sessionId: string, detail: string): void
     /** Settings shows how many devices turned alerts on */
@@ -88,6 +101,11 @@ export interface PhoneApiDeps {
     /** the sessions around one session, as the Mac's Map tab lists them (phoneRelated.ts); null for no such session. Absent: no related route */
     readRelated?(sessionId: string): PhoneRelatedResponse | null
     /**
+     * Stores the session's memo pages (page 1 is `memo`, the rest `memoPages`) and tells the Mac's window,
+     * as the Control API's rename does: false for no such session. Absent: the memo stays read-only.
+     */
+    writeMemo?(sessionId: string, pages: string[]): boolean
+    /**
      * The sidebar name, as the Control API renames (0a4bdfff): the name the Mac kept, or null for no
      * such session. Absent: no rename route.
      */
@@ -99,6 +117,10 @@ export interface PhoneApiDeps {
     endSession?(sessionId: string, by: string): boolean
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
+    /** the Chat box's `@` «Sessions» group, as the Mac's lists it (phoneMentions.ts). Absent: an empty group */
+    sessionMentions?(sessionId: string, query: string): SessionMention[]
+    /** the Chat box's `@` file names under the session's folder — names only, protected files left out (phoneMentions.ts). Absent: none */
+    sessionFileNames?(sessionId: string, query: string): Promise<string[]>
     /** a file on its way to a device: stopped if the device is disconnected */
     trackDownload(stop: () => void): () => void
 }
@@ -109,6 +131,24 @@ function refuseRevoked(res: http.ServerResponse): void {
 
 /** Stop's returned prompt is a message the chat sent: no longer than one */
 const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
+/** an `@` query is a few typed letters: a longer one is cut, not searched for */
+const MAX_MENTION_QUERY = 200
+
+/**
+ * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
+ * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
+ */
+function askedByThePage(req: http.IncomingMessage): boolean {
+    const header = (name: string): string | undefined => {
+        const value = req.headers[name]
+        return Array.isArray(value) ? value[0] : value
+    }
+    const origin = header('origin')
+    if (origin !== undefined && !sameOrigin(origin, req.headers.host)) return false
+    const site = header('sec-fetch-site')
+    return site === undefined || site === 'same-origin' || site === 'none'
+}
+
 const DRIVE_ONLY = new Set(['send', 'draft-to-terminal', 'draft-from-terminal', 'cancel-queued', 'discard-queued', 'send-queued-now', 'interrupt', 'answer', 'attach', 'fork'])
 
 export async function handlePhoneApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: PhoneApiDeps): Promise<void> {
@@ -171,7 +211,7 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         return
     }
 
-    // The memo pad, read-only (84188aa0). A view-only device reads it too, as it reads the chat.
+    // The memo pad (84188aa0). A view-only device reads it too, as it reads the chat.
     const memo = /^\/api\/phone\/memo\/([^/]+)$/.exec(path)
     if (memo && method === 'GET' && deps.readMemo) {
         const sessionId = decodedSegment(memo[1])
@@ -181,8 +221,63 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, 404, { error: 'unknown_session' })
             return
         }
-        const body: PhoneMemoResponse = { pages: pages.map((page) => page.split('\n').map((line) => deps.maskLine(line)).join('\n')) }
-        send(res, 200, body)
+        send(res, 200, phoneMemoView(pages, memoMask(deps)))
+        return
+    }
+    // Writing it (decision 0009 amendment 2026-12-02): a note on the Mac, not input to the terminal — but it
+    // changes the Mac, so drive devices only. A pad changed on the Mac since the phone read it is not overwritten.
+    if (memo && method === 'POST' && deps.readMemo && deps.writeMemo) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to write the memo.' })
+            return
+        }
+        const sessionId = decodedSegment(memo[1])
+        const raw = await readBody(req, MAX_MEMO_BODY_BYTES)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (raw === null) {
+            send(res, 413, { error: 'too_large', message: 'The memo is too long to save from the phone.' })
+            return
+        }
+        const write = memoWriteOf(raw)
+        if (write === 'too_large') {
+            send(res, 413, { error: 'too_large', message: `A memo saved from the phone holds at most ${PHONE_MEMO_MAX_PAGES} pages of ${PHONE_MEMO_MAX_PAGE_CHARS} characters.` })
+            return
+        }
+        if (!write) {
+            send(res, 400, { error: 'bad_memo', message: 'No memo pages.' })
+            return
+        }
+        // From here to the store, nothing awaits: what is compared is what is overwritten.
+        const current = sessionId === null ? null : deps.readMemo(sessionId)
+        if (sessionId === null || !current) {
+            send(res, 404, { error: 'unknown_session' })
+            return
+        }
+        if (write.revision !== memoRevision(current)) {
+            const reply: PhoneMemoWriteResult = {
+                status: 'memo_changed',
+                message: 'The memo changed on the Mac since this phone read it.',
+                ...phoneMemoView(current, memoMask(deps))
+            }
+            send(res, 409, reply)
+            return
+        }
+        const restored = restorePhoneMemo(current, write.pages, memoMask(deps))
+        if (!restored.ok) {
+            const reply: PhoneMemoWriteResult = { status: 'hidden_text', message: 'A line the Mac hides was changed. Edit it on the Mac.' }
+            send(res, 409, reply)
+            return
+        }
+        const unchanged = restored.pages.length === current.length && restored.pages.every((page, i) => page === current[i])
+        if (!unchanged) {
+            if (!deps.writeMemo(sessionId, restored.pages)) {
+                send(res, 404, { error: 'unknown_session' })
+                return
+            }
+            deps.recordPhoneInput(sessionId, 'edited the memo')
+        }
+        const reply: PhoneMemoWriteResult = { status: 'saved', revision: memoRevision(restored.pages) }
+        send(res, 200, reply)
         return
     }
 
@@ -295,6 +390,27 @@ async function handleChat(
             case 'commands':
                 send(res, 200, { commands: c.listCommands(sessionId) })
                 return
+            case 'mentions':
+            case 'files': {
+                // names for the `@` menu (decision 0010 amended 2026-12-03): what another site's page asks gets nothing,
+                // a view-only device has no box to put them in — an empty list, as the menu then shows nothing
+                if (!askedByThePage(req)) {
+                    send(res, 403, { error: 'cross_site' })
+                    return
+                }
+                const query = (url.searchParams.get('q') ?? '').slice(0, MAX_MENTION_QUERY)
+                const drive = deps.access.role === 'drive'
+                if (action === 'mentions') {
+                    const sessions: SessionMention[] = drive && deps.sessionMentions ? deps.sessionMentions(sessionId, query) : []
+                    send(res, 200, { sessions })
+                    return
+                }
+                const files = drive && deps.sessionFileNames ? await deps.sessionFileNames(sessionId, query) : []
+                // the walk took a while: a device disconnected meanwhile gets no names
+                if (!deps.stillAllowed()) return refuseRevoked(res)
+                send(res, 200, { files })
+                return
+            }
             case 'background': {
                 // a command's title is the command itself when it has no description: masked as the chat is
                 const list = await c.listBackgroundTasks(sessionId)
@@ -418,6 +534,29 @@ export function maskSnapshot(snapshot: ConversationSnapshot, maskLine: (text: st
         ...(snapshot.prompt.preview ? { preview: snapshot.prompt.preview.map(maskLine) } : {})
     }
     return { ...snapshot, prompt }
+}
+
+function memoMask(deps: PhoneApiDeps): MemoMask {
+    return { line: deps.maskLine, ...(deps.maskLines ? { lines: deps.maskLines } : {}) }
+}
+
+/** A memo write's whole body: every page as text, with room for JSON's escapes */
+const MAX_MEMO_BODY_BYTES = 2 * 1024 * 1024
+
+/** `{ pages, revision }` from a memo write's body; null when it is not one, 'too_large' past the bounds */
+function memoWriteOf(raw: Buffer): { pages: string[]; revision: string } | 'too_large' | null {
+    let body: unknown
+    try {
+        body = JSON.parse(raw.toString('utf8'))
+    } catch {
+        return null
+    }
+    if (!body || typeof body !== 'object') return null
+    const { pages, revision } = body as { pages?: unknown; revision?: unknown }
+    if (typeof revision !== 'string' || !Array.isArray(pages) || pages.length === 0) return null
+    if (!pages.every((page): page is string => typeof page === 'string')) return null
+    if (pages.length > PHONE_MEMO_MAX_PAGES || pages.some((page) => page.length > PHONE_MEMO_MAX_PAGE_CHARS)) return 'too_large'
+    return { pages, revision }
 }
 
 /** A session id from the path: a broken `%` sequence names no session (404), it does not throw. */
