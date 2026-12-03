@@ -898,11 +898,15 @@ export function Sidebar({
     const sessionResults = isSearching ? findMatchingSessions(sessionsInSidebarOrder(workspaces, folders, showWorktrees, showPlayground), searchQuery) : []
     const isAllSessionsView = viewMode === 'all'
     // Rows picked with their check boxes in All sessions (0d1e3d34). Closed sessions drop out.
-    // A row the label filter hides drops out of the pick, so Copy IDs and Side by side act only on what
-    // is on screen (the Related filter's rule, T137 r2).
+    // A row a filter hides stays picked — it comes back when the filter lets go — but Copy IDs and Side by side
+    // act only on what is on screen, and the bar says how many are hidden (the Related filter's rule, T137 r2).
+    const allSessionIdsKey = allSessionEntries.map(entry => entry.session.id).join('\n')
+    const existingSessionIds = useMemo(() => new Set(allSessionIdsKey.split('\n')), [allSessionIdsKey])
     const sessionIdsKey = shownSessionEntries.map(entry => entry.session.id).join('\n')
-    const existingSessionIds = useMemo(() => new Set(sessionIdsKey.split('\n')), [sessionIdsKey])
-    const { selected: selectedSessionIds, selection: sessionSelection, clear: clearSessionSelection } = useSessionSelection(existingSessionIds)
+    const shownSessionIds = useMemo(() => new Set(sessionIdsKey.split('\n')), [sessionIdsKey])
+    const { selected: pickedSessionIds, selection: sessionSelection, clear: clearSessionSelection } = useSessionSelection(existingSessionIds)
+    const selectedSessionIds = useMemo(() => pickedSessionIds.filter(id => shownSessionIds.has(id)), [pickedSessionIds, shownSessionIds])
+    const hiddenPickCount = pickedSessionIds.length - selectedSessionIds.length
     // The bar lives in All sessions; leaving the view drops the pick rather than hiding it.
     useEffect(() => {
         if (!isAllSessionsView) {
@@ -921,9 +925,12 @@ export function Sidebar({
     // All sessions › Threads (its own icon beside List / Tree): every thread in the app.
     const threadsView = useThreadsView({ inAllSessions: isAllSessionsView, workspaces, onSelect })
     const statusSummaryShown = isAllSessionsView && !threadsView.threadsOpen && !isSearching && dotsOn && statusOptions.statusSummary
+    // ...and when nothing is left in its state (the last waiting session got its answer, the done one was opened):
+    // an empty list with only «Clear filter» would hide every session for no reason (②).
+    const statusFilterEmpty = statusIds !== null && statusIds.size === 0
     useEffect(() => {
-        if (!statusSummaryShown || (statusFilter === 'done' && !statusOptions.markUnseenDone)) setStatusFilter(null)
-    }, [statusSummaryShown, statusFilter, statusOptions.markUnseenDone])
+        if (!statusSummaryShown || (statusFilter === 'done' && !statusOptions.markUnseenDone) || statusFilterEmpty) setStatusFilter(null)
+    }, [statusSummaryShown, statusFilter, statusOptions.markUnseenDone, statusFilterEmpty])
     // ⌘R while the Threads list is shown names a row there; a session with no row is left alone — else
     // its sidebar row would open in rename mode later, unasked
     useEffect(() => {
@@ -938,7 +945,7 @@ export function Sidebar({
             || (target instanceof HTMLInputElement && target.type !== 'checkbox')
         if (e.key !== 'Escape' || typing) return
         // the pick first, then the status summary's filter
-        if (selectedSessionIds.length > 0) clearSessionSelection()
+        if (pickedSessionIds.length > 0) clearSessionSelection()
         else if (statusFilter) setStatusFilter(null)
     }
 
@@ -1533,7 +1540,7 @@ export function Sidebar({
                                 <button className="text-blue-300 hover:underline" onClick={() => { labelFilter.setFilter({ role: null, tag: null }); setStatusFilter(null) }}>Clear filter</button>
                             </div>
                         ) : sessionForest ? (
-                            <SidebarSessionTree forest={sessionForest} listProps={allSessionsListProps} />
+                            <SidebarSessionTree forest={sessionForest} listProps={allSessionsListProps} knownIds={existingSessionIds} />
                         ) : sessionFolderActions ? (
                             <SidebarAllSessions
                                 entries={orderForAllSessions(shownSessionEntries, recentIds)}
@@ -1557,6 +1564,7 @@ export function Sidebar({
                     {onShowSessions && (
                         <SessionSelectionBar
                             selected={selectedSessionIds}
+                            hiddenCount={hiddenPickCount}
                             onShowSessions={onShowSessions}
                             onClear={clearSessionSelection}
                         />

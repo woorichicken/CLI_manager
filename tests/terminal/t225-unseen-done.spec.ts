@@ -170,6 +170,32 @@ test.describe('T225 unseen done', () => {
         await expect(dot(page, AWAY)).toHaveCount(0)
     })
 
+    test('the window gaining or losing focus is judged at once, not on the next tick (#235 review, r3-pr5)', async () => {
+        test.skip(BEFORE, 'capture-only run')
+        ctx = await launch()
+        const { page } = ctx
+        await setFocused(ctx, true)
+        await page.locator(`[data-session-item="${AWAY}"]`).click()
+        await waitForAgents(page)
+        await setFocused(ctx, false)
+        await runTurn(page, AWAY, 1)
+        await expect.poll(() => judged(page, AWAY), { timeout: 5_000 }).toBe('done')
+
+        // the window comes to the front: main judges inside the focus event — one tick more, the mark gone
+        const run = (focused: boolean) => ctx!.app.evaluate(({ BrowserWindow }, value) => {
+            const g = globalThis as { __mainWindowFocused?: boolean; __sessionScreenStatusTicks?: unknown[] }
+            const before = g.__sessionScreenStatusTicks?.length ?? 0
+            g.__mainWindowFocused = value
+            const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html') && !w.webContents.getURL().includes('mode='))
+            main?.emit(value ? 'focus' : 'blur')
+            return (g.__sessionScreenStatusTicks?.length ?? 0) - before
+        }, focused)
+        expect(await run(true)).toBe(1)
+        expect(await judged(page, AWAY)).toBeNull()
+        // and leaving it judges at once too (nothing to mark here, but the tick runs)
+        expect(await run(false)).toBe(1)
+    })
+
     test('away from the Mac with the window in front (agent viz ② nit): a turn that ends on screen is unseen until you are back', async () => {
         test.skip(BEFORE, 'capture-only run')
         ctx = await launch()

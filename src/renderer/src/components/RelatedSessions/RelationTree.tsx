@@ -30,17 +30,19 @@ type Section = {
     entries: Array<RelatedEntry & { indent: number }>
 }
 
-/** The section a filter keeps. "Also related" sits outside the tree, so only All lists it. */
+/** The section a filter keeps. */
 const SECTION_FOR_FILTER: Record<Exclude<RelationFilterKey, 'all'>, Section['tree']> = {
     above: 'up',
     beside: 'side',
-    below: 'down'
+    below: 'down',
+    also: 'other'
 }
 
 const EMPTY_FILTER_TEXT: Record<Exclude<RelationFilterKey, 'all'>, string> = {
     above: 'Nothing above this session: no session opened it or had it dropped on it.',
     beside: 'Nothing beside this session: no other session sits under the same one.',
-    below: 'Nothing below this session: it has not opened a session, and none was dropped on it.'
+    below: 'Nothing below this session: it has not opened a session, and none was dropped on it.',
+    also: 'Nothing else: every session related to this one sits above, beside or below it.'
 }
 
 /**

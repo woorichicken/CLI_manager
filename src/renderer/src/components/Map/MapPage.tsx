@@ -4,7 +4,7 @@ import { chatAgentOf } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
-import { useBoardPeeks } from '../../hooks/useBoardPeeks'
+import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { sessionForestFor, sessionTreeFor, unlistedSessionIds, withoutThreadSessions, type RelatedOrder } from '../../utils/relatedSessions'
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
@@ -15,6 +15,22 @@ import { RelatedList } from '../RelatedSessions/RelatedList'
 import { MapCanvas } from './MapCanvas'
 import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
+
+/**
+ * How long a pointer rests on a pill before its card reads the session's last line. Without it, sweeping across the
+ * map asked main for a peek at every pill passed (④); the card shows at once, its line follows.
+ */
+const HOVER_PEEK_DELAY_MS = 150
+
+/**
+ * Layers of the app outside this page that take Esc themselves — a popover, a panel, a menu, a dialog. With one open
+ * and the focus on the body, Esc is theirs: the page must not also go back (④).
+ */
+const OTHER_ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], [data-testid="inbox-popover"], [data-testid="checklist-panel"], .fixed.inset-0'
+
+function otherLayerOpen(page: HTMLElement): boolean {
+    return Array.from(document.querySelectorAll<HTMLElement>(OTHER_ESCAPE_LAYERS)).some(layer => !page.contains(layer) && !layer.contains(page))
+}
 
 /** What the Map tab shows: every session, or one session in the middle as a list or a map. Kept by the App. */
 export interface MapScope {
@@ -57,7 +73,8 @@ interface MapPageProps {
 export function MapPage(props: MapPageProps): React.ReactElement {
     const { active, scope, onScope, workspaces, folders, showWorktrees, showPlayground, viewedSessionId } = props
     const relations = useSessionRelations()
-    const { statuses } = useAllSessionScreenStatuses()
+    // behind the sessions it draws nothing: a status change there must not re-render the map (④)
+    const { statuses } = useAllSessionScreenStatuses(active)
     const [filter, setFilterState] = useState<RelationFilterKey>(storedRelationFilter)
     const [order, setOrderState] = useState<RelatedOrder>(storedRelatedOrder)
     const [recentIds, setRecentIds] = useState<string[]>([])
@@ -103,7 +120,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         all: tree ? tree.ancestors.length + tree.siblings.length + tree.descendants.length + tree.other.length : 0,
         above: tree?.ancestors.length ?? 0,
         beside: tree?.siblings.length ?? 0,
-        below: tree?.descendants.length ?? 0
+        below: tree?.descendants.length ?? 0,
+        also: tree?.other.length ?? 0
     }), [tree])
 
     const forest = useMemo(() => {
@@ -138,8 +156,25 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         [tree, scope.view]
     )
     const listPeeks = useBoardPeeks(listIds, active && listIds.length > 0)
-    const hoverIds = useMemo(() => (hoverId ? [hoverId] : []), [hoverId])
-    const hoverPeeks = useBoardPeeks(hoverIds, active && hoverId !== null)
+    const [peekId, setPeekId] = useState<string | null>(null)
+    useEffect(() => {
+        if (!hoverId) {
+            setPeekId(null)
+            return
+        }
+        const timer = window.setTimeout(() => setPeekId(hoverId), HOVER_PEEK_DELAY_MS)
+        return () => window.clearTimeout(timer)
+    }, [hoverId])
+    const hoverIds = useMemo(() => (peekId ? [peekId] : []), [peekId])
+    const hoverPeeks = useBoardPeeks(hoverIds, active && peekId !== null)
+    // A peek that brings nothing new does not render, so the card's 「now」 needs its own clock — only while a card is
+    // up, so a map nobody hovers renders nothing for it (#249 review).
+    const [agoClock, setAgoClock] = useState(0)
+    useEffect(() => {
+        if (!active || peekId === null) return
+        const timer = window.setInterval(() => setAgoClock(tick => tick + 1), AGO_REFRESH_MS)
+        return () => window.clearInterval(timer)
+    }, [active, peekId])
 
     const setFilter = (next: RelationFilterKey): void => {
         setFilterState(next)
@@ -174,7 +209,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             agent: chatAgentOf(found.session.cliToolName) ?? agentOfCommand(found.session.cliCommand ?? found.session.initialCommand),
             templateId: found.session.templateId
         }
-    }, [hoverId, index, statuses, hoverPeeks, relations, workspaces])
+        // agoClock: not read, but its tick is what reads Date.now() again for a quiet session
+    }, [hoverId, index, statuses, hoverPeeks, relations, workspaces, agoClock])
 
     // Esc while the tab is in front: the list's layers first (New session box, help, name filter), then back to the
     // session tab. On the window, not the page: a closed box or a removed row leaves the focus on the body. Only while
@@ -183,31 +219,45 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     onBackRef.current = props.onBack
     useEffect(() => {
         if (!active) return
+        let layerOpenAtKeyDown = false
         const onKeyDown = (event: KeyboardEvent): void => {
             if (event.key !== 'Escape' || event.defaultPrevented) return
             const target = event.target as Node | null
             const page = root.current
             if (!page || (target && target !== document.body && !page.contains(target))) return
+            // Focus on the body with a popover open elsewhere (the inbox listens on the document): that Esc is the
+            // popover's. Read before any handler ran — the popover this same Esc closes is gone by the time it gets here.
+            if ((!target || target === document.body) && layerOpenAtKeyDown) return
             event.preventDefault()
             event.stopPropagation()
             if (escapeRef.current?.()) return
             onBackRef.current()
         }
+        const beforeAnyone = (event: KeyboardEvent): void => {
+            layerOpenAtKeyDown = event.key === 'Escape' && root.current !== null && otherLayerOpen(root.current)
+        }
+        window.addEventListener('keydown', beforeAnyone, true)
         window.addEventListener('keydown', onKeyDown)
-        return () => window.removeEventListener('keydown', onKeyDown)
+        return () => {
+            window.removeEventListener('keydown', beforeAnyone, true)
+            window.removeEventListener('keydown', onKeyDown)
+        }
     }, [active])
 
     const pickerSessions = useMemo(
         () => entries.map(entry => ({ id: entry.session.id, name: entry.session.name, workspaceName: entry.workspace.name })),
         [entries]
     )
+    const onShowSessionsRef = useRef(props.onShowSessions)
+    onShowSessionsRef.current = props.onShowSessions
+    const go = useCallback((id: string) => onShowSessionsRef.current([id]), [])
     const canvasHandlers = {
         active,
         names,
         stateOf,
         hoverId,
         onHover: setHoverId,
-        onGo: (id: string) => props.onShowSessions([id]),
+        onGo: go,
         onBeside: props.onShowBeside,
         onCenter: center,
         card: card ? <MapNodeCard model={card} /> : undefined
@@ -238,7 +288,11 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 sessions={pickerSessions}
                 onClose={props.onClose}
             />
-            {around && tree && scope.view === 'list' ? (
+            {around && tree && scope.view === 'list' && !active ? (
+                // Behind the sessions the list is not kept: its name filter, ticks and New session box start afresh
+                // when the tab comes back, as the dialog's did when it opened again (④).
+                <div className="flex-1 min-h-0" data-map-list-parked />
+            ) : around && tree && scope.view === 'list' ? (
                 <RelatedList
                     sessionId={around}
                     ownerName={names.get(around) ?? ''}

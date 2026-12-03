@@ -86,6 +86,8 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_LINK_NOTICE_MS = 4000
+/** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
+const NO_SESSION_TABS: SessionTabEntry[] = []
 /** How long to keep trying to focus a terminal that is still being shown. */
 const TERMINAL_FOCUS_RETRY_MS = 50
 const TERMINAL_FOCUS_TRIES = 20
@@ -2168,9 +2170,11 @@ function App() {
                 </div>
                 {/* Tab row: the sessions the person opened, apart from the sidebar. Below the header (review
                     2026-11-17): the header keeps its line with the sidebar header, the tabs sit over the terminals. */}
-                {sessionTabsEnabled && (sessionTabEntries.length > 0 || pluginTabs.tabs.length > 0) && (
+                {/* With session tabs off a page tab (Board, Map, a plugin's) still gets the row, alone: sent behind the
+                    sessions it would have no way back but View ▾ or its menu again, and no way to close (r3-pr5 ③). */}
+                {(sessionTabsEnabled ? sessionTabEntries.length > 0 || pluginTabs.tabs.length > 0 : pluginTabs.tabs.length > 0) && (
                     <SessionTabBar
-                        tabs={sessionTabEntries}
+                        tabs={sessionTabsEnabled ? sessionTabEntries : NO_SESSION_TABS}
                         activeId={pluginTabs.activeId ? null : viewedSessionId}
                         visibleIds={splitLayout ? sessionPaneIds(splitLayout.sessionIds) : []}
                         onSelect={handleSelectTab}
