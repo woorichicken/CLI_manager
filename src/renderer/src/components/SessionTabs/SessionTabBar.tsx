@@ -113,6 +113,11 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
         if (from < 0) return
         // Dropping after its own place moves it one less, since it leaves its slot first.
         const next = moveInTabRow(row, id, from < target ? target - 1 : target)
+        // dropped where it was: nothing moved, so a page tab nobody placed stays unplaced (#261 review)
+        if (next.every((entry, at) => entry.id === row[at].id)) {
+            if (row[from].kind === 'session') onMove(id, tabs.findIndex((tab) => tab.id === id))
+            return
+        }
         // a page tab nobody dragged yet stays where pages open (after the session tabs)
         const split = splitTabRow(next, new Set(pages.filter((page) => !page.slot && page.id !== id).map((page) => page.id)))
         if (row[from].kind === 'session') {

@@ -144,19 +144,33 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect(monitor.getByText('Uptime', { exact: true })).toBeVisible()
     await expect(page.locator('div.fixed', { hasText: 'Uptime' }), 'no popover any more').toHaveCount(0)
     expect(runs(runLog)).toBe(1)
+    // a page for reading (#261 review): the meters and the queues side by side, wider than the popover was
+    await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '2')
+    const meters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
+    const queues = (await page.locator('[data-system-monitor-queues]').boundingBox())!
+    expect(meters.width).toBeGreaterThan(380)
+    expect(queues.x).toBeGreaterThanOrEqual(meters.x + meters.width)
+    // Esc goes back to the session tab, the tab stays in the row
+    await page.keyboard.press('Escape')
+    await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
+    await expect(monitorTab).toHaveCount(1)
+    expect(runs(runLog)).toBe(1)
+    await page.locator('button[title="System Monitor"]').click()
+    await expect(monitorTab).toHaveAttribute('data-active', 'true')
+    await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(2)
     // behind the sessions: nothing runs
     await page.locator(`[data-session-tab="${CLAUDE}"]`).click()
     await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
     await page.waitForTimeout(2500)
-    expect(runs(runLog)).toBe(1)
+    expect(runs(runLog)).toBe(2)
     // the button again: to the front, read once more; again: back to the session
     await page.locator('button[title="System Monitor"]').click()
     await expect(monitorTab).toHaveAttribute('data-active', 'true')
-    await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(2)
-    await page.locator('[data-system-monitor-page] button[title="Refresh"]').click()
     await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(3)
+    await page.locator('[data-system-monitor-page] button[title="Refresh"]').click()
+    await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(4)
     await page.waitForTimeout(2500)
-    expect(runs(runLog), 'no timer').toBe(3)
+    expect(runs(runLog), 'no timer').toBe(4)
     await page.locator('button[title="System Monitor"]').click()
     await expect(monitorTab).not.toHaveAttribute('data-active', 'true')
     await page.locator('[data-page-tab-close="app:monitor"]').click({ force: true })
@@ -174,6 +188,10 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect(pluginsPage.getByTestId('plugin-browse')).toHaveAttribute('data-open', 'false')
     await expect(pluginsPage.getByTestId('plugins-open-tab'), 'no «Open in a tab» inside the tab').toHaveCount(0)
     await shot(page, 'plugins-tab')
+    // Esc: back to the session tab
+    await page.keyboard.press('Escape')
+    await expect(pluginsTab).not.toHaveAttribute('data-active', 'true')
+    await expect(pluginsTab).toHaveCount(1)
     await page.locator('[data-page-tab-close="app:plugins"]').click()
     await expect(pluginsTab).toHaveCount(0)
 

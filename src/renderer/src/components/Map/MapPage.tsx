@@ -150,27 +150,36 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     }, [around, scope.view])
     // Zoom (fb-1203 942dddd9): drawn larger or smaller, laid out the same — the layout above never sees it
     const [zoom, setZoomState] = useState(rememberedMapZoom)
-    /** The point to hold still while a wheel zoom lands: the pointer's place in the scroll box, and the zoom it left. */
-    const anchor = useRef<{ x: number; y: number; from: number } | null>(null)
+    /**
+     * The zoom on screen (the DOM's scroll offsets are in its layout) and the zoom asked for. They differ while wheel
+     * or pinch events arrive faster than a render: each step builds on the one asked for, and the scroll is corrected
+     * once, from the zoom on screen, when the render lands (review of #261: a pinch drifted sideways).
+     */
+    const shownZoom = useRef(zoom)
+    const askedZoom = useRef(zoom)
+    /** The point to hold still while the zoom lands: the first pending request's place in the scroll box. */
+    const anchor = useRef<{ x: number; y: number } | null>(null)
     const setZoom = useCallback((next: number, at?: { x: number; y: number }) => {
-        setZoomState((current) => {
-            if (next === current) return current
-            const body = bodyRef.current
-            // the buttons and keys hold the middle of what is on screen
-            anchor.current = { ...(at ?? { x: (body?.clientWidth ?? 0) / 2, y: (body?.clientHeight ?? 0) / 2 }), from: current }
-            rememberMapZoom(next)
-            return next
-        })
+        if (next === askedZoom.current) return
+        const body = bodyRef.current
+        // the buttons and keys hold the middle of what is on screen
+        if (!anchor.current) anchor.current = at ?? { x: (body?.clientWidth ?? 0) / 2, y: (body?.clientHeight ?? 0) / 2 }
+        askedZoom.current = next
+        rememberMapZoom(next)
+        // back to the zoom on screen before a render: nothing will land, so nothing to hold
+        if (next === shownZoom.current) anchor.current = null
+        setZoomState(next)
     }, [])
-    const zoomRef = useRef(zoom)
-    zoomRef.current = zoom
     useLayoutEffect(() => {
         const body = bodyRef.current
         const held = anchor.current
+        const from = shownZoom.current
         anchor.current = null
-        if (!body || !held) return
-        body.scrollLeft = scrollKeepingPoint(body.scrollLeft, held.x, held.from, zoom)
-        body.scrollTop = scrollKeepingPoint(body.scrollTop, held.y, held.from, zoom)
+        shownZoom.current = zoom
+        askedZoom.current = zoom
+        if (!body || !held || from === zoom) return
+        body.scrollLeft = scrollKeepingPoint(body.scrollLeft, held.x, from, zoom)
+        body.scrollTop = scrollKeepingPoint(body.scrollTop, held.y, from, zoom)
     }, [zoom])
     const showsCanvas = !(around && tree && scope.view === 'list')
     // ⌘+ / ⌘- / ⌘0 reach the Map only while the focus is in it and the map is drawn (not the List)
@@ -178,7 +187,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const page = root.current
         if (!active || !showsCanvas || !page) return
         setMapZoomTarget({ root: page, zoom: (key) => {
-            const next = nextMapZoom(zoomRef.current, key)
+            const next = nextMapZoom(askedZoom.current, key)
             if (next !== null) setZoom(next)
         } })
         return () => setMapZoomTarget(null)
@@ -191,7 +200,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             if (!event.metaKey && !event.ctrlKey) return
             event.preventDefault()
             const box = body.getBoundingClientRect()
-            setZoom(wheelMapZoom(zoomRef.current, event.deltaY), { x: event.clientX - box.left, y: event.clientY - box.top })
+            setZoom(wheelMapZoom(askedZoom.current, event.deltaY), { x: event.clientX - box.left, y: event.clientY - box.top })
         }
         body.addEventListener('wheel', onWheel, { passive: false })
         return () => body.removeEventListener('wheel', onWheel)
@@ -360,7 +369,6 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                     escapeRef={escapeRef}
                 />
             ) : (
-                <div className="relative flex-1 min-h-0 flex flex-col">
                 <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll>
                     {aroundLayout ? (
                         <MapCanvas
@@ -376,14 +384,18 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                         <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                     )}
                 </div>
-                <MapZoomControls zoom={zoom} onZoom={(key) => {
-                    const next = nextMapZoom(zoom, key)
-                    if (next !== null) setZoom(next)
-                }} />
-                </div>
             )}
-            <div className="shrink-0 px-4 py-1.5 border-t border-white/10 text-[11px] text-gray-500 truncate" data-map-status>
-                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · ⌘+ ⌘- or ⌘ scroll to zoom · Esc goes back to the session tab
+            <div className="shrink-0 pl-4 pr-2 py-1 border-t border-white/10 text-[11px] text-gray-500 flex items-center gap-3" data-map-status>
+                <span className="truncate min-w-0 flex-1">
+                    Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Esc goes back to the session tab
+                </span>
+                {/* the zoom lives in this row, not over the map: there it covered pills and the scroll bar (#261 review) */}
+                {showsCanvas && (
+                    <MapZoomControls zoom={zoom} onZoom={(key) => {
+                        const next = nextMapZoom(askedZoom.current, key)
+                        if (next !== null) setZoom(next)
+                    }} />
+                )}
             </div>
         </div>
     )

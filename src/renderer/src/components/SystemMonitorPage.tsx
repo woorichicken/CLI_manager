@@ -2,16 +2,22 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw, X, Monitor } from 'lucide-react'
 import { SystemInfo } from '../../../shared/types'
 import { usePageTabFocus } from '../hooks/usePageTabFocus'
+import { usePageTabEscape } from '../hooks/usePageTabEscape'
 import { StatusPanelSection } from './StatusPanelSection'
 
-/** The meters' column; the queues need more room beside them (T157). */
-const WIDTH = 260
-const WIDTH_WITH_STATUS = 380
+/**
+ * A tab is for reading at ease (b5891d5d): the meters and the queues side by side in a wide page — not the popover's
+ * 260px card left in the middle of it. One column on a narrow window, or when there is no status command.
+ */
+const MAX_WIDTH = 960
+const MAX_WIDTH_ALONE = 560
 
 interface SystemMonitorPageProps {
     /** in front of the sessions; behind, the page reads nothing (no system info, no status command) */
     active: boolean
     onClose: () => void
+    /** Esc: back to the session tab (the tab stays in the row) */
+    onBack: () => void
 }
 
 /**
@@ -21,9 +27,10 @@ interface SystemMonitorPageProps {
  * Read on demand, as the popover was: when the tab comes to the front and on Refresh — never on a timer, and nothing
  * while it is behind the sessions (the body unmounts then).
  */
-export function SystemMonitorPage({ active, onClose }: SystemMonitorPageProps) {
+export function SystemMonitorPage({ active, onClose, onBack }: SystemMonitorPageProps) {
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
+    usePageTabEscape(root, active, onBack)
     return (
         <div
             ref={root}
@@ -43,7 +50,6 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
     const [loading, setLoading] = useState(true)
     const [statusRefreshKey, setStatusRefreshKey] = useState(0)
     const [hasStatus, setHasStatus] = useState(false)
-    const width = hasStatus ? WIDTH_WITH_STATUS : WIDTH
     const handleStatusConfigured = useCallback((configured: boolean) => setHasStatus(configured), [])
 
     const fetchInfo = async () => {
@@ -88,11 +94,12 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
             <div className="flex-1 min-h-0 overflow-auto p-4">
             <div
                 data-system-monitor-panel
-                className="mx-auto max-w-full bg-[#1e1e20] border border-white/10 rounded-lg"
-                style={{ width }}
+                data-columns={hasStatus ? 2 : 1}
+                className={`mx-auto w-full grid gap-4 items-start ${hasStatus ? 'md:grid-cols-2' : ''}`}
+                style={{ maxWidth: hasStatus ? MAX_WIDTH : MAX_WIDTH_ALONE }}
             >
             {/* Content */}
-            <div className="p-3 space-y-3">
+            <div className="p-4 space-y-4 bg-[#1e1e20] border border-white/10 rounded-lg" data-system-monitor-meters>
                 {loading && !info ? (
                     <div className="flex items-center justify-center py-6">
                         <RefreshCw size={16} className="text-gray-500 animate-spin" />
@@ -103,7 +110,7 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
                         {/* CPU */}
                         <MonitorRow
                             testId="cpu"
-                            icon={<Cpu size={13} />}
+                            icon={<Cpu size={15} />}
                             label="CPU"
                             value={`${info.cpu.usage.total}%`}
                             percent={info.cpu.usage.total}
@@ -114,7 +121,7 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
 
                         {/* RAM */}
                         <MonitorRow
-                            icon={<MemoryStick size={13} />}
+                            icon={<MemoryStick size={15} />}
                             label="RAM"
                             value={`${info.memory.usedGB} / ${info.memory.totalGB} GB`}
                             percent={info.memory.usagePercent}
@@ -123,7 +130,7 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
                         {/* Disk */}
                         <MonitorRow
                             testId="disk"
-                            icon={<HardDrive size={13} />}
+                            icon={<HardDrive size={15} />}
                             label="Disk"
                             value={`${info.disk.used} / ${info.disk.total}`}
                             percent={parsePercent(info.disk.usagePercent)}
@@ -133,7 +140,7 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
                         {/* Battery - only show if available */}
                         {info.battery && (
                             <MonitorRow
-                                icon={<Battery size={13} />}
+                                icon={<Battery size={15} />}
                                 label="Battery"
                                 value={`${info.battery.percent}%`}
                                 percent={info.battery.percent}
@@ -146,13 +153,13 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
                         <div className="border-t border-white/5" />
 
                         {/* Terminal Info */}
-                        <div className="flex items-center gap-2 text-xs" data-system-monitor="sessions">
-                            <Terminal size={13} className="text-gray-500 flex-shrink-0" />
+                        <div className="flex items-center gap-2 text-sm" data-system-monitor="sessions">
+                            <Terminal size={15} className="text-gray-500 flex-shrink-0" />
                             <span className="text-gray-400">Sessions</span>
                             <span className="text-gray-200 ml-auto font-medium" data-system-monitor-total>{info.terminal.activeSessionCount}</span>
                         </div>
                         {/* Right now: the same working / waiting rule as the sidebar status dots, counted on open */}
-                        <div className="flex items-center gap-2 text-xs pl-5" data-system-monitor="activity">
+                        <div className="flex items-center gap-2 text-sm pl-6" data-system-monitor="activity">
                             <span className="text-gray-500">Now</span>
                             <span className="ml-auto flex items-center gap-2 font-medium">
                                 <span
@@ -172,8 +179,8 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
                         </div>
 
                         {/* Uptime */}
-                        <div className="flex items-center gap-2 text-xs">
-                            <Clock size={13} className="text-gray-500 flex-shrink-0" />
+                        <div className="flex items-center gap-2 text-sm">
+                            <Clock size={15} className="text-gray-500 flex-shrink-0" />
                             <span className="text-gray-400">Uptime</span>
                             <span className="text-gray-200 ml-auto font-medium">{info.uptime.formatted}</span>
                         </div>
@@ -185,7 +192,10 @@ function SystemMonitorBody({ onClose }: { onClose: () => void }) {
                 )}
             </div>
 
-            <StatusPanelSection refreshKey={statusRefreshKey} onConfiguredChange={handleStatusConfigured} />
+            {/* always mounted: it says whether a status command is set (no command → no column) */}
+            <div className={hasStatus ? 'bg-[#1e1e20] border border-white/10 rounded-lg overflow-hidden [&>[data-status-panel]]:border-t-0' : 'hidden'} data-system-monitor-queues>
+                <StatusPanelSection refreshKey={statusRefreshKey} onConfiguredChange={handleStatusConfigured} />
+            </div>
             </div>
             </div>
         </>
@@ -210,7 +220,7 @@ interface MonitorRowProps {
 /** One thin bar per core, tallest = busiest, so a single pegged core shows even when the total looks calm (fb-1129 2eef9f1a). */
 function CoreBars({ values }: { values: number[] }) {
     return (
-        <div className="flex items-end gap-0.5 h-5 pl-5" data-system-monitor-cores={values.length} title={values.map((value, index) => `Core ${index + 1}: ${value}%`).join('\n')}>
+        <div className="flex items-end gap-0.5 h-8 pl-6" data-system-monitor-cores={values.length} title={values.map((value, index) => `Core ${index + 1}: ${value}%`).join('\n')}>
             {values.map((value, index) => (
                 <div key={index} className="flex-1 h-full bg-white/5 rounded-sm flex items-end overflow-hidden" data-system-monitor-core={index}>
                     <div className={`w-full ${getBarColor(value)}`} style={{ height: `${Math.max(Math.min(value, 100), 4)}%` }} data-core-percent={value} />
@@ -225,13 +235,13 @@ function MonitorRow({ icon, label, value, percent, detail, color, testId, childr
 
     return (
         <div className="space-y-1" data-system-monitor={testId}>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex items-center gap-2 text-sm">
                 <span className="text-gray-500 flex-shrink-0">{icon}</span>
                 <span className="text-gray-400">{label}</span>
                 <span className="text-gray-200 ml-auto font-medium" data-system-monitor-value>{value}</span>
             </div>
             {/* Progress bar */}
-            <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+            <div className="h-2 bg-white/5 rounded-full overflow-hidden">
                 <div
                     className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                     style={{ width: `${Math.min(percent, 100)}%` }}
@@ -239,7 +249,7 @@ function MonitorRow({ icon, label, value, percent, detail, color, testId, childr
             </div>
             {children}
             {detail && (
-                <div className="text-[10px] text-gray-600 pl-5" data-system-monitor-detail>{detail}</div>
+                <div className="text-xs text-gray-500 pl-6" data-system-monitor-detail>{detail}</div>
             )}
         </div>
     )

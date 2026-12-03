@@ -2307,12 +2307,14 @@ function App() {
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
                             />
                         ) : tab.pluginId === PLUGINS_TAB_ID ? (
                             <PluginsPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage

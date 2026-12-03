@@ -1,12 +1,15 @@
 import { useRef } from 'react'
 import { Puzzle, X } from 'lucide-react'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
+import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { PluginSettings } from './PluginSettings'
 
 interface PluginsPageProps {
     /** in front of the sessions; behind, it stays mounted but hidden */
     active: boolean
     onClose: () => void
+    /** Esc: back to the session tab (the tab stays in the row) */
+    onBack: () => void
 }
 
 /**
@@ -14,9 +17,10 @@ interface PluginsPageProps {
  * (no Save), so it works outside the Settings window, which stays a Save/Cancel window for the rest.
  * Behind the sessions it stays mounted (hidden): Browse asks GitHub only when the person opens or searches it (0019).
  */
-export function PluginsPage({ active, onClose }: PluginsPageProps) {
+export function PluginsPage({ active, onClose, onBack }: PluginsPageProps) {
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
+    usePageTabEscape(root, active, onBack)
     return (
         <div
             ref={root}

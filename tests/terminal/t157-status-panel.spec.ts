@@ -10,7 +10,7 @@ import { launchAppWithWorkspaces, closeApp, resizeMainWindow, LaunchResult, REPO
  * With Settings › General › Status command set, opening the System Monitor runs it once and shows a
  * "Queues" section: blocked rows open with their items, an unreadable row says "Lookup failed", the
  * counts are the app's own (not the command's). It runs on open and on Refresh only — no polling.
- * With the setting empty the section is absent and the popover keeps its old width.
+ * With the setting empty the section is absent and the monitor tab shows one column (a popover until fb-1203).
  *
  * Fails on the code before this change: there is no Queues section.
  */
@@ -84,11 +84,15 @@ test.describe('T157 status panel', () => {
         await page.waitForTimeout(3000)
         expect(fs.readFileSync(runLog, 'utf8').trim().split('\n')).toHaveLength(2)
 
-        // Wider for the rows, still inside the window.
+        // A tab now (fb-1203 #261 review): the queues in a column beside the meters, at most 960px, inside the window.
         const box = await popover(page).boundingBox()
         const width = await page.evaluate(() => window.innerWidth)
-        expect(box?.width).toBe(380)
+        expect(box!.width).toBeLessThanOrEqual(960)
         expect(box && box.x + box.width).toBeLessThanOrEqual(width)
+        await expect(popover(page)).toHaveAttribute('data-columns', '2')
+        const meters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
+        const queues = (await panel.boundingBox())!
+        expect(queues.x, 'the queues sit beside the meters').toBeGreaterThanOrEqual(meters.x + meters.width)
     })
 
     test('a failing command says so; no setting means no section', async () => {
@@ -107,7 +111,9 @@ test.describe('T157 status panel', () => {
         await ctx.page.waitForTimeout(1500)
         await expect(ctx.page.locator('[data-status-panel]')).toHaveCount(0)
         const box = await popover(ctx.page).boundingBox()
-        expect(box?.width).toBe(260)
+        // no command: one column, at most 560px
+        await expect(popover(ctx.page)).toHaveAttribute('data-columns', '1')
+        expect(box!.width).toBeLessThanOrEqual(560)
         if (shots()) await popover(ctx.page).screenshot({ path: path.join(shots()!, 'status-panel-unset-1280.png') })
     })
 })

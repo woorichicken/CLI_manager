@@ -9,7 +9,7 @@ import { MAC_DATA_VOLUME, cpuUsageBetween, describeCores, diskCommand, parseDisk
 
 const execAsync = promisify(exec)
 
-/** How long the two CPU readings are apart: long enough for a real average, short enough that the popover opens at once. */
+/** How long the two CPU readings are apart: long enough for a real average, short enough that the monitor tab fills at once. */
 const CPU_SAMPLE_MS = 500
 
 /**
@@ -21,14 +21,14 @@ const CPU_SAMPLE_MS = 500
  */
 export class SystemMonitor {
     private store: any
-    /** Working / waiting counts from the screen mirrors; read once per popover open. */
+    /** Working / waiting counts from the screen mirrors; read once each time the monitor tab comes to the front. */
     private readonly sessionActivity: () => { working: number; waiting: number }
 
     constructor(store: Store, sessionActivity: () => { working: number; waiting: number } = () => ({ working: 0, waiting: 0 })) {
         this.store = store
         this.sessionActivity = sessionActivity
 
-        // Register IPC handler - fetches data only when popover opens
+        // Register IPC handler - fetches data only when the monitor tab comes to the front
         ipcMain.handle('get-system-info', async () => {
             return this.getSystemInfo()
         })
@@ -193,7 +193,7 @@ export class SystemMonitor {
         }
     }
 
-    /** A bad screen read must not cost the whole popover its numbers. */
+    /** A bad screen read must not cost the whole monitor its numbers. */
     private readSessionActivity(): { working: number; waiting: number } {
         try {
             return this.sessionActivity()

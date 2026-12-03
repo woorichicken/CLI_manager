@@ -69,7 +69,7 @@ test('T270 page tabs drag among the session tabs; the stored tabs hold sessions 
             id: 'w-t270',
             name: 'T270 tabs',
             path: fs.mkdtempSync(path.join(os.tmpdir(), 't270-')),
-            sessions: [{ id: 't270-a', name: 'Alpha' }, { id: 't270-b', name: 'Bravo' }, { id: 't270-c', name: 'Charlie' }]
+            sessions: [{ id: 't270-a', name: 'Alpha' }, { id: 't270-b', name: 'Bravo' }, { id: 't270-c', name: 'Charlie' }, { id: 't270-d', name: 'Delta' }]
         }],
         // kept tabs, so three sessions make three tabs
         { settings: { showHomeWorkspace: false, previewSessionTabs: false } }
@@ -81,6 +81,15 @@ test('T270 page tabs drag among the session tabs; the stored tabs hold sessions 
     expect(await rowOrder(page)).toEqual(['t270-a', 't270-b', 't270-c', '[app:board]'])
 
     const board = page.locator('[data-page-tab="app:board"]')
+
+    // dropped on its own place: nothing moves, and the Board stays unplaced — a new session tab still opens before it
+    await mouseDrag(page, board, board, 'right')
+    expect(await rowOrder(page)).toEqual(['t270-a', 't270-b', 't270-c', '[app:board]'])
+    await show(page, 't270-d')
+    expect(await rowOrder(page)).toEqual(['t270-a', 't270-b', 't270-c', 't270-d', '[app:board]'])
+    await page.locator('[data-session-tab="t270-d"]').hover()
+    await page.locator('[data-session-tab-close="t270-d"]').click()
+    await board.click()
 
     // the Board between Alpha and Bravo — the split view's drop zone stays dark meanwhile
     await mouseDrag(page, board, page.locator('[data-session-tab="t270-b"]'), 'left', async () => {

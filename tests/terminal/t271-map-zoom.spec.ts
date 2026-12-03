@@ -135,15 +135,55 @@ test('T271 Map zoom: keys only with the focus in the Map, the buttons, ⌘ wheel
     expect(wheeled).toBeLessThan(1.5)
     expect(await fontSize(page, CHIEF)).toBe(startFont)
 
+    // at 200%: the hover card opens beside its pill, a double-click centres the map, a click still goes there
+    await page.locator('[data-map-zoom-reset]').click()
+    await key(c, '=')
+    for (let i = 0; i < 6 && (await zoomOf(page)) < 2; i++) await key(c, '=')
+    expect(await zoomOf(page)).toBe(2)
+    const lead = page.locator(`[data-map-page] [data-map-node="${LEAD}"]`)
+    await lead.scrollIntoViewIfNeeded()
+    await lead.hover()
+    const card = page.locator('[data-map-page] [data-map-card-place]')
+    await expect(card).toBeVisible()
+    const pill2 = (await lead.boundingBox())!
+    const cardBox = (await card.boundingBox())!
+    const beside = cardBox.x >= pill2.x + pill2.width - 1 || cardBox.x + cardBox.width <= pill2.x + 1
+    expect(beside, 'the card is beside the pill, not over it').toBe(true)
+    expect(Math.abs(cardBox.y - (pill2.y + pill2.height / 2)), 'the card starts at the pill').toBeLessThan(cardBox.height)
+
+    // wheel anchor: two ⌘ wheel steps before a render both land, and the point under the pointer stays put
+    const atPointer = { x: pill2.x + pill2.width / 2, y: pill2.y + pill2.height / 2 }
+    await page.evaluate(({ x, y }) => {
+        const body = document.querySelector('[data-map-page] [data-map-scroll]')!
+        for (let i = 0; i < 2; i++) body.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, clientX: x, clientY: y, metaKey: true, bubbles: true, cancelable: true }))
+    }, atPointer)
+    const expected = Math.round(2 * Math.exp(0.08) * Math.exp(0.08) * 1000) / 1000
+    await expect.poll(() => zoomOf(page)).toBeCloseTo(expected, 1)
+    expect(Math.abs((await zoomOf(page)) - expected), 'both steps landed').toBeLessThan(0.01)
+    const after = (await lead.boundingBox())!
+    expect(Math.abs(after.x + after.width / 2 - atPointer.x), 'the pill stayed under the pointer').toBeLessThanOrEqual(3)
+
+    // a double-click centres the map on that session at this zoom
+    await page.mouse.move(after.x + after.width / 2, after.y + after.height / 2)
+    await page.mouse.dblclick(after.x + after.width / 2, after.y + after.height / 2)
+    await expect(map).toHaveAttribute('data-map-around', LEAD)
+    await page.locator('[data-map-page] [data-map-scope-all]').click()
+    await expect(map).not.toHaveAttribute('data-map-around', LEAD)
+
     // closed and opened again: the same zoom (memory)
+    const kept = await zoomOf(page)
     await page.locator('[data-page-tab-close="app:map"]').click()
     await page.getByTestId('sidebar-view-menu').click()
     await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="map"]').click()
     await expect(map).toHaveAttribute('data-active', 'true')
-    expect(await zoomOf(page)).toBe(wheeled)
-    await page.locator('[data-map-zoom-reset]').click()
+    expect(await zoomOf(page)).toBe(kept)
+    // a pill clicked at this zoom still goes to its session (below, after a reset, the keys go to the terminal)
 
-    // a pill still goes to its session; behind the Map now, the keys zoom the terminal as before
+    // a pill still goes to its session at a zoom; behind the Map now, the keys zoom the terminal as before
+    await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
+    await expect(map).not.toHaveAttribute('data-active', 'true')
+    await page.locator('[data-page-tab="app:map"]').click()
+    await page.locator('[data-map-zoom-reset]').click()
     await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
     await expect(map).not.toHaveAttribute('data-active', 'true')
     await page.locator(`[data-session-id="${LEAD}"] .xterm`).click()
