@@ -13,6 +13,10 @@ const DELETE_CONFIRM_MS = 3000
  * goes away mid-request (browsers cap keepalive bodies at 64KB; a bigger pad is sent without it).
  */
 const KEEPALIVE_MAX_BYTES = 60_000
+/** While the pad is open and the page in front, the Mac's pad is read this often — an edit there shows here. */
+const PULL_MS = 2000
+/** Context kept around a stretch the phone deleted, so the same words elsewhere on the page do not count. */
+const DELETED_CONTEXT_CHARS = 12
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
 
@@ -20,11 +24,106 @@ interface MemoConflict {
     pages: string[]
     hidden: boolean[]
     revision: string
+    /** `overwritten`: the Mac saved over what this phone had just saved (its pad was mid-typing) */
+    reason: 'changed' | 'overwritten'
+}
+
+/** A save that reached the Mac: the pad it was made on and what it put there (both as the phone sees them). */
+export interface MemoWrite {
+    base: string[]
+    mine: string[]
+}
+
+/** What a read of the Mac's pad does to the open panel. */
+export type MemoPullVerdict =
+    /** nothing: an old answer, the same version, or not now (typing, composing, the band up) — a later read tries again */
+    | 'ignore'
+    /** the same pages under another version (the Mac restarted, or wrote the same text): only the version is taken */
+    | 'adopt-revision'
+    /** the Mac's pages replace the ones on screen */
+    | 'apply'
+    /** the band: the phone holds text the Mac does not have, and the Mac changed meanwhile */
+    | 'conflict'
+
+export interface MemoPullState {
+    /** the panel's save generation when the read left, and now: a save, Load Mac's or Keep mine in between make it old */
+    generationAtStart: number
+    generation: number
+    /** a save is on its way */
+    saving: boolean
+    /** «Changed on the Mac» is waiting for the person */
+    conflictShown: boolean
+    /** the version this phone last knew */
+    knownRevision: string
+    /** the pages the Mac holds as far as this phone knows, and the pages on screen (JSON; null before the first read) */
+    saved: string | null
+    shown: string | null
+    /** the last save this phone made, while what it knows still comes from it */
+    lastWrite: MemoWrite | null
+    /** a keyboard is composing (Korean IME): the text is not settled */
+    composing: boolean
+    /** the page is being typed in */
+    focused: boolean
+}
+
+/** The pad as the panel holds it: at least one page. */
+export function memoPagesShown(pages: readonly string[]): string[] {
+    return pages.length > 0 ? [...pages] : ['']
+}
+
+/**
+ * Whether the Mac's pad `remote` still holds what this phone's last save changed. False when the Mac saved
+ * a pad made before it — its memo was mid-typing when the phone's write came, and its own save went over it.
+ * An edit the Mac made on top of the phone's text keeps that text, so it reads true.
+ */
+export function memoWriteSurvives(write: MemoWrite, remote: readonly string[]): boolean {
+    const { base, mine } = write
+    // pages added or deleted on the phone: the Mac's pad still has as many
+    if (base.length !== mine.length) return remote.length === mine.length
+    for (let i = 0; i < mine.length; i++) {
+        const before = base[i]
+        const after = mine[i]
+        if (before === after) continue
+        const page = remote[i] ?? ''
+        let start = 0
+        while (start < before.length && start < after.length && before[start] === after[start]) start++
+        let end = 0
+        while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++
+        const inserted = after.slice(start, after.length - end)
+        if (inserted !== '') {
+            if (!page.includes(inserted)) return false
+            continue
+        }
+        // only deleted: the deleted stretch with a little of what stood around it must be gone
+        const gone = before.slice(Math.max(0, start - DELETED_CONTEXT_CHARS), Math.min(before.length, before.length - end + DELETED_CONTEXT_CHARS))
+        if (page.includes(gone)) return false
+    }
+    return true
+}
+
+/**
+ * What a read of the Mac's pad does to the open panel (PR #248 r2 — the pad follows the Mac while it is open).
+ * An answer that left before a save came back is old: taken, it would put the old version back and the next
+ * save would be refused for nothing. Text the Mac does not have is never replaced: it brings the band, as a
+ * refused save does. The page being typed in waits for the person to leave it (a caret moved under a phone
+ * keyboard mid-word cannot be tested here), and so does a composition.
+ */
+export function judgeMemoPull(state: MemoPullState, reply: PhoneMemoResponse): MemoPullVerdict {
+    if (state.generationAtStart !== state.generation || state.saving || state.conflictShown) return 'ignore'
+    if (reply.revision === state.knownRevision) return 'ignore'
+    const remote = memoPagesShown(reply.pages)
+    if (JSON.stringify(remote) === state.saved) return 'adopt-revision'
+    if (state.composing) return 'ignore'
+    if (state.shown !== state.saved) return 'conflict'
+    if (state.lastWrite && !memoWriteSurvives(state.lastWrite, remote)) return 'conflict'
+    if (state.focused) return 'ignore'
+    return 'apply'
 }
 
 /**
  * The session's memo pad on the phone (84188aa0): the Mac's pages, one at a time, links as short taps.
- * Read again each time it opens — the pad changes on the Mac.
+ * Read when it opens, and again every 2 seconds while it is open and the page in front: an edit on the Mac shows
+ * here without reopening (PR #248 r2). See `judgeMemoPull` for when a read waits or brings the band.
  *
  * A device that may type writes it too (decision 0009 amendment 2026-12-02): tap the page to type, and it
  * saves itself a moment later, and when the page turns or the pad closes. New page and Delete work as on the
@@ -72,18 +171,93 @@ export function PhoneMemoPanel({
     const onCloseRef = useRef(onClose)
     onCloseRef.current = onClose
 
+    /** goes up when a save comes back and on Load Mac's / Keep mine: a read that left before is old */
+    const generationRef = useRef(0)
+    /** one read at a time */
+    const pullingRef = useRef(false)
+    /** this phone's last save, while what the phone knows still comes from it (see memoWriteSurvives) */
+    const lastWriteRef = useRef<MemoWrite | null>(null)
+    const composingRef = useRef(false)
+    /** the pad's sessions change: answers for the one before are dropped */
+    const sessionRef = useRef(sessionId)
+    sessionRef.current = sessionId
+
     const showPad = useCallback((body: PhoneMemoResponse) => {
-        const next = body.pages.length > 0 ? body.pages : ['']
+        const next = memoPagesShown(body.pages)
         pagesRef.current = next
         revisionRef.current = body.revision
         savedRef.current = JSON.stringify(next)
+        lastWriteRef.current = null
         setPages(next)
         setHidden(next.map((_, i) => body.hidden?.[i] === true))
         setIndex((current) => Math.min(current, next.length - 1))
     }, [])
 
+    const pull = useCallback((): void => {
+        if (pullingRef.current) return
+        pullingRef.current = true
+        const asked = sessionId
+        const generationAtStart = generationRef.current
+        getJson<PhoneMemoResponse>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`)
+            .then((body) => {
+                if (sessionRef.current !== asked) return
+                const box = textareaRef.current
+                const verdict = judgeMemoPull(
+                    {
+                        generationAtStart,
+                        generation: generationRef.current,
+                        saving: inFlightRef.current,
+                        conflictShown: conflictRef.current,
+                        knownRevision: revisionRef.current,
+                        saved: savedRef.current,
+                        shown: pagesRef.current === null ? null : JSON.stringify(pagesRef.current),
+                        lastWrite: lastWriteRef.current,
+                        composing: composingRef.current,
+                        focused: box !== null && document.activeElement === box
+                    },
+                    body
+                )
+                if (verdict === 'adopt-revision') {
+                    revisionRef.current = body.revision
+                } else if (verdict === 'apply') {
+                    showPad(body)
+                    setFailed(false)
+                    setConfirmingDelete(false)
+                    setSaveState('idle')
+                } else if (verdict === 'conflict') {
+                    // what the phone holds stays on screen; Keep mine sends it, Load Mac's takes the Mac's
+                    if (timerRef.current !== null) {
+                        window.clearTimeout(timerRef.current)
+                        timerRef.current = null
+                    }
+                    conflictRef.current = true
+                    closeAfterSaveRef.current = false
+                    setConflict({
+                        pages: body.pages,
+                        hidden: body.hidden,
+                        revision: body.revision,
+                        reason: pagesRef.current !== null && JSON.stringify(pagesRef.current) !== savedRef.current ? 'changed' : 'overwritten'
+                    })
+                    setSaveState('failed')
+                    setSaveError(null)
+                }
+            })
+            .catch(() => {
+                // the first read failing says so; a later one keeps what is on screen and tries again
+                if (sessionRef.current === asked && pagesRef.current === null) setFailed(true)
+            })
+            .finally(() => {
+                if (sessionRef.current === asked) pullingRef.current = false
+            })
+    }, [sessionId, showPad])
+
     useEffect(() => {
-        let alive = true
+        generationRef.current++
+        pullingRef.current = false
+        pagesRef.current = null
+        revisionRef.current = ''
+        savedRef.current = null
+        lastWriteRef.current = null
         setPages(null)
         setFailed(false)
         setIndex(0)
@@ -91,17 +265,22 @@ export function PhoneMemoPanel({
         setSaveState('idle')
         setConflict(null)
         conflictRef.current = false
-        getJson<PhoneMemoResponse>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`)
-            .then((body) => {
-                if (alive) showPad(body)
-            })
-            .catch(() => {
-                if (alive) setFailed(true)
-            })
-        return () => {
-            alive = false
+        pull()
+    }, [sessionId, pull])
+
+    // The Mac's pad, again and again while this one is open and the page in front; at once when it comes back.
+    // Closed (unmounted) or in the background, nothing is asked.
+    useEffect(() => {
+        const again = (): void => {
+            if (document.visibilityState === 'visible') pull()
         }
-    }, [sessionId, showPad])
+        const timer = window.setInterval(again, PULL_MS)
+        document.addEventListener('visibilitychange', again)
+        return () => {
+            window.clearInterval(timer)
+            document.removeEventListener('visibilitychange', again)
+        }
+    }, [pull])
 
     const save = useCallback(async (): Promise<void> => {
         if (timerRef.current !== null) {
@@ -121,6 +300,7 @@ export function PhoneMemoPanel({
             return
         }
         inFlightRef.current = true
+        const base = savedRef.current === null ? null : (JSON.parse(savedRef.current) as string[])
         setSaveState('saving')
         setSaveError(null)
         let reply: PhoneMemoWriteResult
@@ -143,11 +323,13 @@ export function PhoneMemoPanel({
             return
         }
         inFlightRef.current = false
+        generationRef.current++
         // a write that reached the Mac but whose answer was lost comes back as «changed» — to this very text
         const landed = reply.status === 'saved' || (reply.status === 'memo_changed' && JSON.stringify(reply.pages) === sent) ? reply.revision : null
         if (landed !== null) {
             revisionRef.current = landed
             savedRef.current = sent
+            lastWriteRef.current = base === null ? null : { base, mine: snapshot }
             if (againRef.current || JSON.stringify(pagesRef.current) !== sent) {
                 againRef.current = false
                 void save()
@@ -161,7 +343,7 @@ export function PhoneMemoPanel({
         closeAfterSaveRef.current = false
         if (reply.status === 'memo_changed') {
             conflictRef.current = true
-            setConflict({ pages: reply.pages, hidden: reply.hidden, revision: reply.revision })
+            setConflict({ pages: reply.pages, hidden: reply.hidden, revision: reply.revision, reason: 'changed' })
             setSaveState('failed')
             setSaveError(null)
             return
@@ -262,6 +444,7 @@ export function PhoneMemoPanel({
     // «Changed on the Mac»: take the Mac's pad, or send this phone's again over it
     const loadMacs = (): void => {
         if (!conflict) return
+        generationRef.current++
         conflictRef.current = false
         setConflict(null)
         setEditing(false)
@@ -270,9 +453,12 @@ export function PhoneMemoPanel({
     }
     const keepMine = (): void => {
         if (!conflict) return
+        generationRef.current++
         conflictRef.current = false
         revisionRef.current = conflict.revision
+        // the base of this save is the Mac's pad: a save over it that does not survive is told again
         savedRef.current = null
+        lastWriteRef.current = null
         setConflict(null)
         void save()
     }
@@ -310,7 +496,7 @@ export function PhoneMemoPanel({
                 <MemoTools
                     count={count}
                     pageHidden={pageHidden}
-                    conflict={conflict !== null}
+                    conflict={conflict?.reason ?? null}
                     confirmingDelete={confirmingDelete}
                     saveState={saveState}
                     saveError={saveError}
@@ -331,7 +517,14 @@ export function PhoneMemoPanel({
                     placeholder="Quick notes..."
                     spellCheck={false}
                     onChange={(event) => change((pagesRef.current ?? pages ?? ['']).map((text, i) => (i === at ? event.target.value : text)))}
+                    onCompositionStart={() => {
+                        composingRef.current = true
+                    }}
+                    onCompositionEnd={() => {
+                        composingRef.current = false
+                    }}
                     onBlur={() => {
+                        composingRef.current = false
                         setEditing(false)
                         void save()
                     }}
@@ -395,7 +588,8 @@ function MemoTools({
 }: {
     count: number
     pageHidden: boolean
-    conflict: boolean
+    /** the band's reason, or null for no band */
+    conflict: MemoConflict['reason'] | null
     confirmingDelete: boolean
     saveState: SaveState
     saveError: string | null
@@ -405,7 +599,7 @@ function MemoTools({
     onLoadMacs: () => void
     onKeepMine: () => void
 }) {
-    const failed = saveState === 'failed' && !conflict
+    const failed = saveState === 'failed' && conflict === null
     const status = confirmingDelete
         ? 'Tap again to delete'
         : saveState === 'saving'
@@ -418,7 +612,7 @@ function MemoTools({
     return (
         <>
             <div className="phone-memo-tools">
-                <button type="button" className="phone-icon-button" aria-label="New page" data-testid="phone-memo-new-page" onClick={onAdd} disabled={conflict}>
+                <button type="button" className="phone-icon-button" aria-label="New page" data-testid="phone-memo-new-page" onClick={onAdd} disabled={conflict !== null}>
                     <FilePlus size={17} />
                 </button>
                 {count > 1 && (
@@ -429,7 +623,7 @@ function MemoTools({
                         data-testid="phone-memo-delete-page"
                         data-state={confirmingDelete ? 'confirm' : 'idle'}
                         onClick={onDelete}
-                        disabled={pageHidden || conflict}
+                        disabled={pageHidden || conflict !== null}
                     >
                         <Trash2 size={17} />
                     </button>
@@ -443,9 +637,9 @@ function MemoTools({
                     </button>
                 )}
             </div>
-            {conflict && (
-                <div className="phone-memo-conflict" data-testid="phone-memo-conflict" role="alert">
-                    <span>Changed on the Mac while you were writing.</span>
+            {conflict !== null && (
+                <div className="phone-memo-conflict" data-testid="phone-memo-conflict" data-reason={conflict} role="alert">
+                    <span>{conflict === 'overwritten' ? 'The Mac saved over your last change.' : 'Changed on the Mac while you were writing.'}</span>
                     <div className="phone-memo-conflict-actions">
                         <button type="button" data-testid="phone-memo-load-mac" onClick={onLoadMacs}>
                             Load Mac's
