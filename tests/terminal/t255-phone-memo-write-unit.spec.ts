@@ -377,6 +377,9 @@ test.describe('T255 r2 judgeMemoPull: what a read of the Mac\'s pad does to the 
         expect(judgeMemoPull(at(), pad(['Plan'], 'r1-after-restart'))).toBe('adopt-revision')
         // an empty pad reads as one empty page, as the panel holds it
         expect(judgeMemoPull(at({ saved: JSON.stringify(['']), shown: JSON.stringify(['']) }), pad([], 'r5'))).toBe('adopt-revision')
+        // a save that reached the Mac but whose answer was lost: the Mac holds what is on screen — no band
+        const lost = at({ shown: JSON.stringify(['Plan, sent while the phone locked']) })
+        expect(judgeMemoPull(lost, pad(['Plan, sent while the phone locked'], 'r2'))).toBe('adopt-revision')
     })
 
     test('a Mac edit shows: applied when nothing is pending, deferred while the page is typed in or composing', () => {
@@ -405,6 +408,10 @@ test.describe('T255 r2 judgeMemoPull: what a read of the Mac\'s pad does to the 
         const cut = { base: ['keep this, drop that, keep the end'], mine: ['keep this, keep the end'] }
         expect(memoWriteSurvives(cut, ['keep this, keep the end!'])).toBe(true)
         expect(memoWriteSurvives(cut, ['keep this, drop that, keep the end?'])).toBe(false)
+        // a one-character fix is looked for with what stands around it, not anywhere on the page
+        const fix = { base: ['count: 3 items'], mine: ['count: 4 items'] }
+        expect(memoWriteSurvives(fix, ['count: 3 items, 4 boxes'])).toBe(false)
+        expect(memoWriteSurvives(fix, ['count: 4 items, and boxes'])).toBe(true)
         // a page added on the phone: the Mac's pad still has as many pages
         const added = { base: ['one'], mine: ['one', 'two'] }
         expect(memoWriteSurvives(added, ['one', 'two, and more'])).toBe(true)

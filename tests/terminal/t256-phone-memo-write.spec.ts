@@ -402,10 +402,35 @@ test('T256 r2 phone memo: the open pad follows the Mac, stops reading when close
     // the phone's text is still on screen, not swapped for the Mac's
     await expect(phone.getByTestId('phone-memo-text')).toContainText('from the phone, then the Mac typed')
     await shot(phone, 'M9-overwritten-band-390')
+    // Keep mine while the Mac's pad is mid-typing again: its save goes over it again, and the band says so again
+    await page.locator('[data-testid="session-memo-read"]').click()
+    await expect(macPad).toBeVisible()
+    await macPad.focus()
+    await macPad.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length))
+    const macTypingAgain = page.keyboard.type(' YYYYYY', { delay: 120 })
+    await phone.waitForTimeout(150)
+    await tap(cdp, phone, '[data-testid="phone-memo-keep-mine"]')
+    await macTypingAgain
+    await expect.poll(() => storedPages(userDataDir, NOTES)[0], { timeout: 10_000 }).toBe('Plan for today\nhttps://example.com/docs/guide — edited on the Mac ZZZZZZ YYYYYY')
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+    await expect(band).toBeVisible({ timeout: 10_000 })
+    await expect(band).toHaveAttribute('data-reason', 'overwritten')
+    // now Keep mine with the Mac left alone: it stays
     await tap(cdp, phone, '[data-testid="phone-memo-keep-mine"]')
     await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
     expect(storedPages(userDataDir, NOTES)).toEqual(['Plan for today\nfrom the phone, then the Mac typed'])
     await expect(page.locator('[data-testid="session-memo-read"]')).toHaveText('Plan for today\nfrom the phone, then the Mac typed', { timeout: 10_000 })
+    // a read every 2 seconds: what one costs the Mac, end to end from the phone
+    const readMs = await phone.evaluate(async (id) => {
+        const times: number[] = []
+        for (let i = 0; i < 10; i++) {
+            const t0 = performance.now()
+            await (await fetch(`/api/phone/memo/${id}`)).json()
+            times.push(performance.now() - t0)
+        }
+        return times.sort((a, b) => a - b)[5]
+    }, NOTES)
+    console.log(`[T256] memo read median ${readMs.toFixed(1)}ms`)
 
     // (c) closed: no read goes any more (the count rose while it was open)
     await tap(cdp, phone, '[data-testid="phone-memo-close"]')
