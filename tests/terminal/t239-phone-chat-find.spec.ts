@@ -132,7 +132,7 @@ test('T239 phone chat: 🔍 opens the find bar — count, next and previous by a
     const statusFile = path.join(home, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t239', name: 'T239 project', path: project, sessions: [{ id: AGENT, name: 'T239 Claude', cliSessionId: CONVERSATION, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${file} --continue` }] }],
+        [{ id: 'w-t239', name: 'T239 project', path: project, sessions: [{ id: AGENT, name: 'T239 Claude', memo: 'a note, so the header carries its 📝 too', cliSessionId: CONVERSATION, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${file} --continue` }] }],
         { settings: { phone: { enabled: true, port: PORT } }, env: { CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_HOME: path.join(home, 'climanager') } }
     )
     const { app, page } = result
@@ -149,6 +149,28 @@ test('T239 phone chat: 🔍 opens the find bar — count, next and previous by a
     const open = phone.getByTestId('phone-chat-find')
     await expect(open).toBeVisible()
     await reachable(phone, '[data-testid="phone-chat-find"]')
+    // with #251's Related button the Chat header holds memo · 🔍 · Related · Chat | Terminal: all inside 390, none on
+    // another, and the name still has room (T247 measures the Terminal header, where the 🔍 is not)
+    const header = await phone.evaluate(() => {
+        const box = (sel: string) => {
+            const el = document.querySelector(sel)
+            if (!el) return null
+            const r = el.getBoundingClientRect()
+            return { left: r.left, right: r.right }
+        }
+        return {
+            title: box('[data-testid="phone-session-title"]'),
+            buttons: ['[data-testid="phone-memo-button"]', '[data-testid="phone-chat-find"]', '[data-testid="phone-related-button"]', '.phone-lens'].map(box),
+            width: window.innerWidth
+        }
+    })
+    console.log(`[T239] chat header title width ${((header.title?.right ?? 0) - (header.title?.left ?? 0)).toFixed(1)}px`)
+    const parts = [header.title, ...header.buttons].filter((b): b is { left: number; right: number } => b !== null)
+    expect(parts.length, 'title, memo, 🔍, Related and the lens are all there').toBe(5)
+    for (const b of parts) expect(b.right, 'inside the phone').toBeLessThanOrEqual(header.width + 0.5)
+    const sorted = [...parts].sort((a, b) => a.left - b.left)
+    for (let i = 1; i < sorted.length; i++) expect(sorted[i].left, 'no two side by side overlap').toBeGreaterThanOrEqual(sorted[i - 1].right - 0.5)
+    expect(header.title!.right - header.title!.left, 'the name keeps room').toBeGreaterThanOrEqual(48)
     await tap(cdp, phone, '[data-testid="phone-chat-find"]')
     const bar = phone.getByTestId('chat-find')
     await expect(bar).toBeVisible()
