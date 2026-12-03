@@ -1,7 +1,8 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
 import { carryDraft } from '../components/ChatView/draftHandoff'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Menu, MessageSquareText, Network, StickyNote, TerminalSquare, X } from 'lucide-react'
+import { Menu, MessageSquareText, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
+import { sendChatCommand } from '../components/ChatView/chatContext'
 import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
 import { createPhoneChatTransport } from './phoneChatTransport'
@@ -184,6 +185,12 @@ export function SessionScreen({
                         onClick={() => setMemoOpen((open) => !open)}
                     >
                         <StickyNote size={16} />
+                    </button>
+                )}
+                {view === 'chat' && (
+                    // the phone's ⌘F (phone-gap-1202): the chat's own find bar, through the bus the Mac's shortcut uses
+                    <button type="button" className="phone-icon-button" aria-label="Find in this chat" data-testid="phone-chat-find" onClick={() => sendChatCommand(session.id, 'find')}>
+                        <Search size={16} />
                     </button>
                 )}
                 <button

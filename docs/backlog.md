@@ -42,13 +42,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger: 사람이 방식을 고를 때.
 - Owner: 없음
 
-### 폰 Chat 찾기 버튼 — Mac ⌘F 찾기(v1.41.0)의 폰 짝 (fb-1201 69b80649)
-- Discovered: 2026-12-01 fb-1201 폰 짝 판정.
-- Evidence: 폰엔 ⌘F 가 없어 `ChatFind` 막대를 열 길이 없다. 헤더 🔍 하나면 같은 `ChatFind` 를 쓴다.
-- Why deferred: 이번 회차는 Mac 만.
-- Trigger: 폰 ↔ Mac 격차 항목을 묶어 처리할 때.
-- Owner: 없음
-
 ### 에이전트 카드(A2UI, PR #207) — Chat 에만 그리기 · 테마 다듬기 · 더 넣을 부품 (사람 결정 대기)
 - Discovered: 2026-11-28 a2ui-gui-1127 UI 검사(`~/Downloads/_batches/a2ui-1127/review/eli5-agent-card-ui-audit.html` · 테마 전후 목업 `theme-review.html`).
 - Evidence: 카드가 어색한 이유 8개를 실측 — 6개는 앱 테마가 `--a2ui-*` 를 일부만 넣은 탓(본문이 14px 로 남음: `--a2ui-font-size-m: 12px` 는 본문에 안 먹음 · 라벨 12px/700 · 설명 글 `<em>` 기울임 · 체크박스·버튼만 8px 안쪽 · 버튼 38/40px · 모서리 4/8 섞임), 1개는 허용 목록이 제목(h1~h5)을 막음, 1개는 위험 버튼 변형이 없음. 목업(캡처 때 CSS 만 씌움)에서 왼쪽 끝 x=369 한 줄 · 버튼 28/28 · 모서리 6 으로 맞음. 기울임과 파란 버튼 테두리는 변수로 못 바꿔 CSS 덮어쓰기가 필요하다(`Button.js` 의 `border: none`).
@@ -192,7 +185,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
   - **고정(Pin)·세션 폴더로 옮기기** — 폰의 새 쓰기라 결정 0009 고침(이름·끝내기처럼)이 먼저. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
   - **인박스 요청 → 폰 알림·목록 점** — `PhonePush.onStatus` 는 질문·턴 끝만. 아래 「폰에서 Mac 인박스 보기·바로 답」(사람 11-06 「일단 백로그로」)에 함께 묶는다.
   - **헤더 ‹ › 뒤로·앞으로 · 상위 세션 바로가기 · Search Files · System Monitor(줄 관리)** — 폰은 한 화면이라 ‹ › 는 브라우저 뒤로 가기와 겹친다. Search Files 는 0010(대화가 이름 댄 파일만), 줄 관리는 0014 범위라 결정이 먼저.
-  - **세션 목록 전체 접기·펼치기 · View ▾** — 제보 9b9d55d0(11-29, 폰): 「여기도 폴더 전체 접기 / view 정리 등 가능했으면」. 폰은 폴더 하나씩 접기(T173)와 List·Tree 만 있고, Mac 사이드바의 전체 접기/펼치기·`View ▾` 가 없다. 폰 쓰기 아님(localStorage) — 결정 없이 된다.
 - Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. `@` 파일은 결정 0010(대화가 이름 댄 파일만)의 범위를 넓히는 일이라 결정이 먼저다.
 - Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
 - Fix direction: 하나씩 이 항목에서 떼어 제 항목으로 옮긴다. 새 기능 PR 은 `.claude/rules/phone-parity-checklist.md` 의 「폰:」 한 줄을 적는다.

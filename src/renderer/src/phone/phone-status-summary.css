@@ -4,8 +4,10 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    /* the list head's 12px edge: the line starts where the head's words (and its View chip) line up */
-    margin: 0 12px 2px;
+    /* the list head's 12px edge: the line starts where the head's words (and its View chip) line up. 6px above:
+       the head's 44px targets (View ▾, fold-all, search) reach 6px past its edge — the pills start below them,
+       so a tap on the chip's lower edge is not taken by a pill (phone-gap-1202 r2) */
+    margin: 6px 12px 2px;
     padding: 0;
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 8px;
