@@ -99,6 +99,16 @@ export interface PluginsOverview {
     plugins: PluginStatus[]
 }
 
+/**
+ * The plugins whose panel can be shown now: the global switch on, a panel in the manifest, running or ready. A tab or
+ * a split pane of any other plugin (turned off, removed, crashed, the global switch off) closes — one rule for both
+ * (report 6e3257ff: the split pane used to stay, and opening it again made a second).
+ */
+export function pluginsWithPanel(overview: PluginsOverview): Set<string> {
+    if (!overview.enabled) return new Set()
+    return new Set(overview.plugins.filter((plugin) => plugin.panel && (plugin.state === 'running' || plugin.state === 'ready')).map((plugin) => plugin.id))
+}
+
 export interface PluginMentionItem {
     id: string
     label: string
