@@ -72,6 +72,7 @@ import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
 import { useGettingStarted } from './hooks/useGettingStarted'
+import { OPEN_SETTINGS_EVENT } from './utils/openSettings'
 
 /** Let the window settle before spending anything on a network check. */
 const UPDATE_CHECK_STARTUP_DELAY_MS = 2000
@@ -1483,7 +1484,7 @@ function App() {
         }, 300)
     }
 
-    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
+    const handleAddSession = async (workspaceId: string, type: 'regular' | 'worktree' = 'regular', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<TerminalSession | undefined> => {
         const result = await window.api.addSession(workspaceId, type, branchName, initialCommand, sessionName, templateId, remote)
         if (!result) return undefined
 
@@ -1904,10 +1905,20 @@ function App() {
         }
     }
 
-    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone') => {
+    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone' | 'remote-hosts') => {
         setSettingsCategory(category)
         setSettingsOpen(true)
     }
+
+    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0020)
+    useEffect(() => {
+        const onOpen = (event: Event): void => {
+            const category = (event as CustomEvent<unknown>).detail
+            if (category === 'remote-hosts') handleOpenSettings(category)
+        }
+        window.addEventListener(OPEN_SETTINGS_EVENT, onOpen)
+        return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen)
+    }, [])
 
     // Fullscreen mode renders only terminals
     if (isFullscreenMode) {

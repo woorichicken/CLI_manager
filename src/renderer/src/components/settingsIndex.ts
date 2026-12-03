@@ -23,6 +23,7 @@ export type SettingsCategory =
     | 'github'
     | 'loop'
     | 'plugins'
+    | 'remote-hosts'
     | 'developer'
 
 export interface SettingsEntry {
@@ -74,6 +75,8 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
+    { category: 'remote-hosts', title: 'Remote hosts', keywords: 'remote host hosts ssh server machine mac mini linux tmux where connect' },
+    { category: 'remote-hosts', title: 'Hosts', keywords: 'add host edit turn off disable delete check tmux claude login' },
     { category: 'plugins', title: 'Plugins', keywords: 'plugin plugins extension extensions addon add-on panel github install' },
     { category: 'plugins', title: 'Browse', keywords: 'browse find discover marketplace store directory topic github plugins' },
     { category: 'git', title: 'Git Worktree Settings', keywords: 'worktree branch' },

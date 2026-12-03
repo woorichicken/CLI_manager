@@ -1,0 +1,138 @@
+import { useEffect, useState } from 'react'
+import { Loader2, Server } from 'lucide-react'
+import { remoteHostDestination, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
+import { RemoteHostForm } from './RemoteHostForm'
+
+/** How long «Delete» waits for the second press. */
+const CONFIRM_MS = 4000
+
+function Toggle({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label={label}
+            title={on ? 'On — offered for new sessions' : 'Off — not offered for new sessions; open ones keep running'}
+            onClick={onClick}
+            data-testid="remote-host-enabled"
+            className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${on ? 'bg-emerald-600' : 'bg-white/20'}`}
+        >
+            <div className={`absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform ${on ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+        </button>
+    )
+}
+
+/** One Check line: what was asked about and what the host said. */
+function CheckLine({ line, label, value, tone }: { line: string; label: string; value: string; tone: 'ok' | 'warn' | 'bad' }) {
+    const color = tone === 'ok' ? 'text-emerald-300' : tone === 'warn' ? 'text-amber-300' : 'text-red-300'
+    return (
+        <div className="flex gap-2 text-[11px]" data-testid="remote-host-check-line" data-line={line} data-tone={tone}>
+            <span className="w-24 shrink-0 text-gray-500">{label}</span>
+            <span className={`min-w-0 break-words font-mono ${color}`}>{value}</span>
+        </div>
+    )
+}
+
+function CheckResult({ result }: { result: RemoteHostCheckResult }) {
+    if (!result.connected) {
+        return (
+            <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="false">
+                <CheckLine line="connection" label="Connection" value={result.error ?? 'Could not connect.'} tone="bad" />
+            </div>
+        )
+    }
+    const program = (value: string | null | undefined): string => value ?? 'Not installed'
+    const login = result.claudeLogin === 'logged-in'
+        ? `Logged in${result.claudeAuthMethod ? ` (${result.claudeAuthMethod})` : ''}`
+        : result.claudeLogin === 'logged-out'
+            ? 'Not logged in — over ssh a Mac\'s keychain is locked; a setup token is needed'
+            : 'Unknown'
+    return (
+        <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
+            <CheckLine line="connection" label="Connection" value={`Connected (${(result.tookMs / 1000).toFixed(1)} s)`} tone="ok" />
+            <CheckLine line="tmux" label="tmux" value={result.tmux ?? 'Not installed — sessions end when the connection drops'} tone={result.tmux ? 'ok' : 'warn'} />
+            <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
+            <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
+            {result.claude && <CheckLine line="login" label="Claude login" value={login} tone={result.claudeLogin === 'logged-in' ? 'ok' : 'warn'} />}
+        </div>
+    )
+}
+
+/**
+ * One entry of Settings › Remote hosts: on/off, Check, Edit, Delete (decision 0020). Turning it off or
+ * deleting it never touches a session already open on that host.
+ */
+export function RemoteHostRow({ host }: { host: RemoteHost }) {
+    const [editing, setEditing] = useState(false)
+    const [checking, setChecking] = useState(false)
+    const [check, setCheck] = useState<RemoteHostCheckResult | null>(null)
+    const [confirmDelete, setConfirmDelete] = useState(false)
+
+    useEffect(() => {
+        if (!confirmDelete) return
+        const timer = setTimeout(() => setConfirmDelete(false), CONFIRM_MS)
+        return () => clearTimeout(timer)
+    }, [confirmDelete])
+
+    // an edited target makes an old answer about another machine
+    useEffect(() => setCheck(null), [host.target])
+
+    if (editing) {
+        return (
+            <li data-remote-host={host.id}>
+                <RemoteHostForm host={host} onSave={(input) => window.api.updateRemoteHost(host.id, input)} onDone={() => setEditing(false)} />
+            </li>
+        )
+    }
+
+    const runCheck = (): void => {
+        if (checking) return
+        setChecking(true)
+        setCheck(null)
+        void window.api.checkRemoteHost(host.id)
+            .then(setCheck)
+            .catch(() => setCheck({ connected: false, error: 'The check did not finish.', tookMs: 0 }))
+            .finally(() => setChecking(false))
+    }
+
+    const buttonClass = 'px-2 py-1 text-[11px] rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-50'
+    return (
+        <li className="rounded border border-white/10 bg-black/20 p-3" data-remote-host={host.id} data-enabled={host.enabled ? 'true' : 'false'}>
+            <div className="flex items-start gap-3">
+                <Server size={15} className={`mt-0.5 shrink-0 ${host.enabled ? 'text-teal-300' : 'text-gray-600'}`} />
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <span className={`text-sm truncate ${host.enabled ? 'text-white' : 'text-gray-400'}`} data-testid="remote-host-row-name">{host.name}</span>
+                        {!host.enabled && <span className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-gray-400 bg-white/5">Off</span>}
+                    </div>
+                    <p className="text-[11px] text-gray-500 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
+                        {host.target}{host.defaultCwd ? ` · ${host.defaultCwd}` : ''}
+                    </p>
+                </div>
+                <Toggle on={host.enabled} label={`${host.enabled ? 'Turn off' : 'Turn on'} ${host.name}`} onClick={() => void window.api.updateRemoteHost(host.id, { enabled: !host.enabled })} />
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+                <button type="button" onClick={runCheck} disabled={checking} className={`${buttonClass} flex items-center gap-1`} data-testid="remote-host-check">
+                    {checking && <Loader2 size={11} className="animate-spin" />}
+                    {checking ? 'Checking…' : 'Check'}
+                </button>
+                <button type="button" onClick={() => setEditing(true)} className={buttonClass} data-testid="remote-host-edit">Edit</button>
+                <button
+                    type="button"
+                    onClick={() => {
+                        if (confirmDelete) void window.api.removeRemoteHost(host.id)
+                        else setConfirmDelete(true)
+                    }}
+                    className={`${buttonClass} ml-auto ${confirmDelete ? '!bg-red-600/80 hover:!bg-red-600 text-white' : ''}`}
+                    title="Open sessions on this host keep running"
+                    data-testid="remote-host-delete"
+                    data-state={confirmDelete ? 'confirm' : 'idle'}
+                >
+                    {confirmDelete ? 'Delete — sure?' : 'Delete'}
+                </button>
+            </div>
+            {check && <CheckResult result={check} />}
+        </li>
+    )
+}

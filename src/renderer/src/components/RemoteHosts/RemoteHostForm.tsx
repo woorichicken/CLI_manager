@@ -1,0 +1,84 @@
+import { useState } from 'react'
+import { remoteHostDestination, type RemoteHost, type RemoteHostInput, type RemoteHostSaveResult } from '../../../../shared/remoteHosts'
+
+interface RemoteHostFormProps {
+    /** The entry being edited; unset = a new one. */
+    host?: RemoteHost
+    /** Prefill for a new entry (an ssh config alias being imported). */
+    initialTarget?: string
+    onSave: (input: RemoteHostInput) => Promise<RemoteHostSaveResult>
+    onDone: () => void
+}
+
+const fieldClass = 'min-w-0 bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white outline-none focus:border-blue-500/50 placeholder-gray-600'
+
+/**
+ * Add or edit one remote host (decision 0020): a name, the ssh target and a default folder. Main checks
+ * it again on save; the line under the fields is main's reason when it refuses.
+ */
+export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHostFormProps) {
+    const [name, setName] = useState(host?.name ?? initialTarget ?? '')
+    const [target, setTarget] = useState(host?.target ?? initialTarget ?? '')
+    const [cwd, setCwd] = useState(host?.defaultCwd ?? '')
+    const [error, setError] = useState<string | null>(null)
+    const [saving, setSaving] = useState(false)
+    const destination = remoteHostDestination(target)
+
+    const save = async (): Promise<void> => {
+        if (saving) return
+        setSaving(true)
+        setError(null)
+        try {
+            const result = await onSave({ name, target, defaultCwd: cwd })
+            if (result.ok) onDone()
+            else setError(result.message)
+        } catch {
+            setError('Could not save the host.')
+        } finally {
+            setSaving(false)
+        }
+    }
+
+    return (
+        <form
+            className="rounded border border-white/10 bg-black/20 p-3 space-y-2"
+            data-testid="remote-host-form"
+            onSubmit={(event) => {
+                event.preventDefault()
+                void save()
+            }}
+            onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                    event.stopPropagation()
+                    onDone()
+                }
+            }}
+        >
+            <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+                <label className="text-[11px] text-gray-500" htmlFor="remote-host-name">Name</label>
+                <input id="remote-host-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Mac mini" className={fieldClass} data-testid="remote-host-name" autoFocus />
+                <label className="text-[11px] text-gray-500" htmlFor="remote-host-target">ssh target</label>
+                <input id="remote-host-target" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="macmini · user@host · user@host:2222" className={`${fieldClass} font-mono`} data-testid="remote-host-target" spellCheck={false} />
+                <label className="text-[11px] text-gray-500" htmlFor="remote-host-cwd">Default folder</label>
+                <input id="remote-host-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~" className={`${fieldClass} font-mono`} data-testid="remote-host-cwd" spellCheck={false} />
+            </div>
+            <p className="text-[11px] text-gray-500 font-mono truncate" data-testid="remote-host-destination">
+                {target.trim() === '' ? 'Keys and jump hosts stay in ~/.ssh/config.' : destination ? `ssh ${destination}` : 'Not an ssh target this app accepts.'}
+            </p>
+            <div className="flex items-center gap-2">
+                {error && <span className="text-[11px] text-red-400" role="alert" data-testid="remote-host-error">{error}</span>}
+                <button type="button" onClick={onDone} className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10">
+                    Cancel
+                </button>
+                <button
+                    type="submit"
+                    disabled={saving || !name.trim() || !destination}
+                    className="px-2.5 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:bg-white/5 disabled:text-gray-500"
+                    data-testid="remote-host-save"
+                >
+                    {host ? 'Save' : 'Add host'}
+                </button>
+            </div>
+        </form>
+    )
+}

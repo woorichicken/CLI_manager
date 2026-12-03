@@ -1,0 +1,192 @@
+/**
+ * Settings › Remote hosts (decision 0020): the hosts the app offers for remote sessions, kept in its own
+ * list instead of read from ~/.ssh/config. Pure — no Node APIs — so main, the Control API and the renderer
+ * check and look up entries with the same rules.
+ */
+import { isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
+
+export interface RemoteHost {
+    id: string
+    /** What the dialog and the API show and look it up by. One line, unique in the list (case ignored). */
+    name: string
+    /** As the person typed it: an ssh alias, `user@host`, `host:port` or `user@host:port`. */
+    target: string
+    /** Folder on the host a new session starts in unless another is typed. Unset = the home folder there. */
+    defaultCwd?: string
+    /** Off: not offered for new sessions; sessions already open keep running (decision 0020). */
+    enabled: boolean
+    createdAt: number
+    updatedAt?: number
+    // Later: the Claude account this host's sessions use (a setup-token file on the host, passed by the
+    // launcher as CLAUDE_CODE_OAUTH_TOKEN) — it belongs here, on the entry.
+}
+
+/** How many hosts the list keeps. */
+export const MAX_REMOTE_HOSTS = 50
+export const MAX_REMOTE_HOST_NAME = 64
+
+const USER_OR_HOST = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/
+
+/**
+ * What ssh is given for a target, or null when it is not one we accept. `host:port` and `user@host:port`
+ * become ssh's URI form (`ssh://user@host:2222`) — every ssh call passes the destination as is, so the
+ * port reaches all of them. Each part is checked alone: user and host never start with `-` (an ssh option)
+ * and hold no shell characters; the port is 1–65535.
+ */
+export function remoteHostDestination(target: unknown): string | null {
+    if (typeof target !== 'string') return null
+    const value = target.trim()
+    if (!value || value.length > 255) return null
+    if (value.startsWith('ssh://')) return parseSshUri(value) ? value : null
+    const colon = value.lastIndexOf(':')
+    if (colon < 0) return isValidRemoteHost(value) ? value : null
+    const left = value.slice(0, colon)
+    const port = value.slice(colon + 1)
+    if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return null
+    const at = left.indexOf('@')
+    const user = at >= 0 ? left.slice(0, at) : undefined
+    const host = at >= 0 ? left.slice(at + 1) : left
+    if (user !== undefined && (!USER_OR_HOST.test(user) || user.length > 64)) return null
+    if (!USER_OR_HOST.test(host)) return null
+    const uri = `ssh://${user ? `${user}@` : ''}${host}:${port}`
+    return parseSshUri(uri) ? uri : null
+}
+
+/** Why an entry cannot be saved, or null. */
+export type RemoteHostInputError = 'bad_name' | 'name_taken' | 'bad_target' | 'bad_cwd' | 'too_many'
+
+export interface RemoteHostInput {
+    name?: unknown
+    target?: unknown
+    defaultCwd?: unknown
+    enabled?: unknown
+}
+
+/** A person-facing line for each error (Settings shows it under the form). */
+export const REMOTE_HOST_ERROR_TEXT: Record<RemoteHostInputError, string> = {
+    bad_name: 'Give the host a name (one line, up to 64 characters).',
+    name_taken: 'Another host already has this name.',
+    bad_target: 'Use an ssh alias, user@host, host:port or user@host:port — letters, digits, . _ - only, not starting with -.',
+    bad_cwd: 'The folder must be one line.',
+    too_many: `The list keeps at most ${MAX_REMOTE_HOSTS} hosts.`
+}
+
+/**
+ * Checks an add (`existing` without it) or an edit (`current` given: unset fields keep their value) and
+ * returns the fields to store, or the first error.
+ */
+export function checkRemoteHostInput(
+    input: RemoteHostInput,
+    existing: RemoteHost[],
+    current?: RemoteHost
+): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string } } | { ok: false; error: RemoteHostInputError } {
+    if (!current && existing.length >= MAX_REMOTE_HOSTS) return { ok: false, error: 'too_many' }
+    const rawName = input.name === undefined && current ? current.name : input.name
+    const name = typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ').trim() : ''
+    if (!name || name.length > MAX_REMOTE_HOST_NAME || /[\0\r\n]/.test(String(rawName))) return { ok: false, error: 'bad_name' }
+    if (existing.some((host) => host.id !== current?.id && host.name.toLowerCase() === name.toLowerCase())) {
+        return { ok: false, error: 'name_taken' }
+    }
+    const rawTarget = input.target === undefined && current ? current.target : input.target
+    if (remoteHostDestination(rawTarget) === null) return { ok: false, error: 'bad_target' }
+    const target = String(rawTarget).trim()
+    const rawCwd = input.defaultCwd === undefined && current ? current.defaultCwd : input.defaultCwd
+    let defaultCwd: string | undefined
+    if (rawCwd !== undefined && rawCwd !== null && rawCwd !== '') {
+        if (!isValidRemoteCwd(rawCwd)) return { ok: false, error: 'bad_cwd' }
+        const cwd = rawCwd.trim()
+        if (cwd && cwd !== '~') defaultCwd = cwd
+    }
+    const enabled = typeof input.enabled === 'boolean' ? input.enabled : current ? current.enabled : true
+    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}) } }
+}
+
+/** Reads the stored list defensively: entries that are not whole are dropped (config.json can be edited by hand). */
+export function readRemoteHosts(value: unknown): RemoteHost[] {
+    if (!Array.isArray(value)) return []
+    const hosts: RemoteHost[] = []
+    for (const raw of value) {
+        if (!raw || typeof raw !== 'object') continue
+        const entry = raw as Record<string, unknown>
+        if (typeof entry.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(entry.id)) continue
+        if (typeof entry.name !== 'string' || !entry.name.trim()) continue
+        if (remoteHostDestination(entry.target) === null) continue
+        if (hosts.some((host) => host.id === entry.id)) continue
+        hosts.push({
+            id: entry.id,
+            name: entry.name,
+            target: String(entry.target),
+            ...(typeof entry.defaultCwd === 'string' && isValidRemoteCwd(entry.defaultCwd) && entry.defaultCwd ? { defaultCwd: entry.defaultCwd } : {}),
+            enabled: entry.enabled !== false,
+            createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
+            ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {})
+        })
+        if (hosts.length >= MAX_REMOTE_HOSTS) break
+    }
+    return hosts
+}
+
+/**
+ * The entry a reference names — its id, then its name (case ignored), then its target or destination as
+ * typed. Used by the Control API's `host` and `/v1/hosts/:host`.
+ */
+export function findRemoteHost(hosts: RemoteHost[], ref: string): RemoteHost | undefined {
+    const value = ref.trim()
+    if (!value) return undefined
+    const lower = value.toLowerCase()
+    return hosts.find((host) => host.id === value)
+        ?? hosts.find((host) => host.name.toLowerCase() === lower)
+        ?? hosts.find((host) => host.target === value || remoteHostDestination(host.target) === value)
+}
+
+/** ssh config aliases not yet in the list (by target or destination) — Settings' «Import from ssh config». */
+export function importableSshAliases(aliases: string[], hosts: RemoteHost[]): string[] {
+    const taken = new Set(hosts.flatMap((host) => [host.target, remoteHostDestination(host.target) ?? '']))
+    return aliases.filter((alias) => !taken.has(alias))
+}
+
+/** A Check's answer: what the host said, one line each. Never more than these fields leave the host. */
+export interface RemoteHostCheckResult {
+    /** ssh got through and the host's login shell ran the check */
+    connected: boolean
+    /** when not connected: ssh's last line (masked), or why the check stopped */
+    error?: string
+    /** `tmux -V`'s line, or null when tmux is not installed there */
+    tmux?: string | null
+    claude?: string | null
+    codex?: string | null
+    /** Claude's login on the host, from `claude auth status` — `unknown` when claude is missing or said nothing */
+    claudeLogin?: 'logged-in' | 'logged-out' | 'unknown'
+    /** `authMethod` from `claude auth status` (`claude.ai`, `none`, …) — the email and org stay on the host */
+    claudeAuthMethod?: string
+    /** how long the check took, ms */
+    tookMs: number
+}
+
+/**
+ * The host a new remote session goes to (decision 0020). `hostId` (the dialog) must name an entry that is
+ * on. `host` (the Control API) is looked up like `findRemoteHost`: an entry that is on gives its destination,
+ * one that is off is refused; a value in no entry is passed on as a raw destination (v1.43.0 callers).
+ */
+export function resolveNewSessionHost(
+    hosts: RemoteHost[],
+    request: { hostId?: unknown; host?: unknown }
+): { ok: true; host: string; hostId?: string; defaultCwd?: string } | { ok: false; error: 'unknown_host' | 'host_disabled' } {
+    let entry: RemoteHost | undefined
+    if (typeof request.hostId === 'string' && request.hostId) {
+        entry = hosts.find((host) => host.id === request.hostId)
+        if (!entry) return { ok: false, error: 'unknown_host' }
+    } else if (typeof request.host === 'string') {
+        entry = findRemoteHost(hosts, request.host)
+        if (!entry) return { ok: true, host: request.host.trim() }
+    } else {
+        return { ok: false, error: 'unknown_host' }
+    }
+    if (!entry.enabled) return { ok: false, error: 'host_disabled' }
+    const destination = remoteHostDestination(entry.target)
+    if (!destination) return { ok: false, error: 'unknown_host' }
+    return { ok: true, host: destination, hostId: entry.id, ...(entry.defaultCwd ? { defaultCwd: entry.defaultCwd } : {}) }
+}
+
+/** What Settings gets back from an add or an edit: the saved entry, or a line saying why not. */
+export type RemoteHostSaveResult = { ok: true; host: RemoteHost } | { ok: false; error: RemoteHostInputError | 'not_found'; message: string }

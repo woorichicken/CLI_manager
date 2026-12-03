@@ -1,0 +1,128 @@
+import { spawn } from 'child_process'
+import { homedir, userInfo } from 'os'
+import type { RemoteHostCheckResult } from '../shared/remoteHosts'
+import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
+import { maskSecretLines } from './maskSecrets'
+
+/** ssh gives up on a host that does not answer within this (only for the Check — never the launcher, decision 0018). */
+export const CHECK_CONNECT_TIMEOUT_SECONDS = 10
+/** The whole Check, the host's login profile and `claude auth status` included. */
+export const CHECK_TIMEOUT_MS = 25_000
+/** The host prints its answer after this line: a login profile may print first. */
+export const CHECK_SENTINEL = '__CLIM_HOST_CHECK__'
+
+const MAX_VALUE = 120
+
+/**
+ * The script the host's login shell runs for a Check: one `key=value` line each, `-` when a program is not
+ * there. From `claude auth status` only `loggedIn` and `authMethod` are printed — its email and org stay on
+ * the host (decision 0020).
+ */
+export function remoteHostCheckScript(): string {
+    const version = (key: string, program: string, args: string): string =>
+        `if command -v ${program} >/dev/null 2>&1; then printf '${key}=%s\\n' "$(${program} ${args} 2>&1 | head -n 1)"; else echo '${key}=-'; fi`
+    return [
+        `printf '%s\\n' '${CHECK_SENTINEL}'`,
+        version('tmux', 'tmux', '-V'),
+        version('claude', 'claude', '--version'),
+        version('codex', 'codex', '--version'),
+        'if command -v claude >/dev/null 2>&1; then',
+        `  s=$(claude auth status --json 2>/dev/null)`,
+        `  printf 'claudeLogin=%s\\n' "$(printf '%s' "$s" | grep -o '"loggedIn": *[a-z]*' | head -n 1 | sed 's/.*: *//')"`,
+        `  printf 'claudeAuth=%s\\n' "$(printf '%s' "$s" | grep -o '"authMethod": *"[A-Za-z0-9._-]*"' | head -n 1 | sed 's/.*: *"//; s/"$//')"`,
+        'fi',
+        'exit 0'
+    ].join('\n')
+}
+
+/** What ssh is asked to run: the host user's login shell, given the check script (as a session's launcher does). */
+export function remoteHostCheckCommand(): string {
+    return `exec "$SHELL" -lc ${shQuote(remoteHostCheckScript())}`
+}
+
+/** Printable ASCII only, one line, short — a host's output is not trusted. */
+function cleanValue(value: string): string {
+    return value.replace(/[^\x20-\x7e]/g, '').trim().slice(0, MAX_VALUE)
+}
+
+function maskLine(line: string): string {
+    let username: string | undefined
+    try { username = userInfo().username } catch { username = undefined }
+    return maskSecretLines([line], { homeDir: homedir(), username, joinLines: false }).lines[0] ?? ''
+}
+
+/** Reads the host's answer (stdout) into the result's fields. Exported for the unit tests. */
+export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult, 'connected' | 'tookMs' | 'error'> | null {
+    const lines = stdout.split(/\r?\n/)
+    const start = lines.findIndex((line) => line.trim() === CHECK_SENTINEL)
+    if (start < 0) return null
+    const values = new Map<string, string>()
+    for (const line of lines.slice(start + 1)) {
+        const match = /^(tmux|claude|codex|claudeLogin|claudeAuth)=(.*)$/.exec(line.trim())
+        if (match && !values.has(match[1])) values.set(match[1], cleanValue(match[2]))
+    }
+    const program = (key: string): string | null | undefined => {
+        const value = values.get(key)
+        if (value === undefined) return undefined
+        return value === '-' || value === '' ? null : value
+    }
+    const login = values.get('claudeLogin')
+    const auth = values.get('claudeAuth')
+    return {
+        tmux: program('tmux'),
+        claude: program('claude'),
+        codex: program('codex'),
+        claudeLogin: login === 'true' ? 'logged-in' : login === 'false' ? 'logged-out' : 'unknown',
+        ...(auth && /^[A-Za-z0-9._-]+$/.test(auth) ? { claudeAuthMethod: auth } : {})
+    }
+}
+
+export interface RemoteHostCheckOptions {
+    sshBinary?: string
+    timeoutMs?: number
+}
+
+/**
+ * Settings' Check (and `/v1/hosts/:host/check`): one ssh, no password prompt (`BatchMode`), its own short
+ * connect timeout. Runs only when asked; never part of listing.
+ */
+export function checkRemoteHost(destination: string, options: RemoteHostCheckOptions = {}): Promise<RemoteHostCheckResult> {
+    const started = Date.now()
+    if (!isValidRemoteHost(destination)) {
+        return Promise.resolve({ connected: false, error: 'Not a valid ssh destination.', tookMs: 0 })
+    }
+    return new Promise((resolve) => {
+        let stdout = ''
+        let stderr = ''
+        let done = false
+        const finish = (result: Omit<RemoteHostCheckResult, 'tookMs'>): void => {
+            if (done) return
+            done = true
+            clearTimeout(timer)
+            resolve({ ...result, tookMs: Date.now() - started })
+        }
+        const child = spawn(options.sshBinary ?? 'ssh', [
+            '-o', 'BatchMode=yes',
+            '-o', `ConnectTimeout=${CHECK_CONNECT_TIMEOUT_SECONDS}`,
+            destination,
+            remoteHostCheckCommand()
+        ], { stdio: ['ignore', 'pipe', 'pipe'] })
+        const timer = setTimeout(() => {
+            child.kill('SIGTERM')
+            finish({ connected: false, error: `No answer within ${Math.round((options.timeoutMs ?? CHECK_TIMEOUT_MS) / 1000)} s.` })
+        }, options.timeoutMs ?? CHECK_TIMEOUT_MS)
+        child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 64_000) stdout += chunk.toString('utf8') })
+        child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 64_000) stderr += chunk.toString('utf8') })
+        child.on('error', (error) => finish({ connected: false, error: `Could not run ssh: ${cleanValue(error.message)}` }))
+        child.on('close', (code) => {
+            const parsed = parseRemoteHostCheck(stdout)
+            if (parsed) {
+                finish({ connected: true, ...parsed })
+                return
+            }
+            const last = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop()
+            const reason = last ? cleanValue(maskLine(last)) : code === 255 ? 'ssh could not connect.' : `The host's shell did not run the check (exit ${code ?? 'signal'}).`
+            finish({ connected: false, error: reason })
+        })
+    })
+}

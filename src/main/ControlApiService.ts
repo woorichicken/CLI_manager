@@ -1,4 +1,5 @@
 import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
+import { findRemoteHost, remoteHostDestination, resolveNewSessionHost, type RemoteHost, type RemoteHostCheckResult } from '../shared/remoteHosts'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -213,7 +214,7 @@ export interface ApiSession {
     /** Session folder of the sidebar's All sessions view it sits in, or null. */
     sessionFolder: { id: string; name: string } | null
     /** The machine it runs on over ssh (decision 0018), or null for this Mac. */
-    remote: { host: string; cwd: string | null } | null
+    remote: { host: string; cwd: string | null; hostId: string | null } | null
     /**
      * Every page of the memo pad, first page first — always at least one. `memoPages[0]` is `memo`.
      * (The store keeps pages from the second on in `memoPages`; this field counts from the first,
@@ -499,6 +500,10 @@ export interface ControlApiDeps {
      * null. Text typed then would reach the launcher on this Mac, not the host.
      */
     remoteInputRefusal?: (sessionId: string) => string | null
+    /** Settings › Remote hosts (decision 0020) — `GET /v1/hosts`, and `host` on open. Absent: an empty list. */
+    remoteHosts?: () => RemoteHost[]
+    /** One Check of a host (ssh, BatchMode) — `POST /v1/hosts/:host/check`. Absent: 503. */
+    checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
     /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
@@ -716,8 +721,20 @@ export class ControlApiService {
         const command = this.resolveCommand(input.template, input.command)
         let remote: RemoteTarget | undefined
         if (input.host !== undefined) {
-            const target = normalizeRemoteTarget({ host: input.host, cwd: input.remoteCwd, command })
-            if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be an ssh destination from your ssh config (letters, digits, . _ - @, not starting with -) and remoteCwd one line.')
+            // Settings › Remote hosts (decision 0020): an entry (id, name or target) gives its destination and
+            // folder; one that is off opens nothing. A value in no entry is a raw ssh destination, as in v1.43.0.
+            let host: unknown = input.host
+            let hostId: string | undefined
+            let cwd: unknown = input.remoteCwd
+            if (typeof input.host === 'string') {
+                const resolved = resolveNewSessionHost(this.deps.remoteHosts?.() ?? [], { host: input.host })
+                if (!resolved.ok) throw new ControlApiError(409, 'host_disabled', `${input.host} is turned off in Settings › Remote hosts. Turn it on there to open sessions on it.`)
+                host = resolved.host
+                hostId = resolved.hostId
+                if (cwd === undefined && resolved.defaultCwd) cwd = resolved.defaultCwd
+            }
+            const target = normalizeRemoteTarget({ host, hostId, cwd, command })
+            if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
             remote = target
         } else if (input.remoteCwd !== undefined) {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
@@ -1477,6 +1494,23 @@ export class ControlApiService {
         return { request: this.describeInbox(request), created }
     }
 
+    // ------------------------------------------------------------------
+    // Remote hosts (decision 0020) — read and Check only; editing is the person's, in Settings
+    // ------------------------------------------------------------------
+
+    listRemoteHosts(): { hosts: ApiRemoteHost[] } {
+        return { hosts: (this.deps.remoteHosts?.() ?? []).map(toApiRemoteHost) }
+    }
+
+    async checkRemoteHost(ref: string): Promise<{ host: ApiRemoteHost; check: RemoteHostCheckResult }> {
+        const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
+        if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
+        if (!this.deps.checkRemoteHost) throw new ControlApiError(503, 'unavailable', 'Host checks are not available in this build.')
+        const destination = remoteHostDestination(entry.target)
+        if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
+        return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
+    }
+
     listInbox(options: { unreadOnly?: boolean } = {}): { unreadCount: number; requests: ApiInboxRequest[] } {
         return {
             unreadCount: this.deps.inbox.unreadCount(),
@@ -2082,7 +2116,7 @@ export class ControlApiService {
             orchestrator: this.describeOrchestrator(session.id),
             openedBy: this.openedBy.get(session.id) ?? null,
             sessionFolder: this.sessionFolderOf(session),
-            remote: session.remote ? { host: session.remote.host, cwd: session.remote.cwd ?? null } : null,
+            remote: session.remote ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null } : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
             tags: session.tags ?? []
@@ -2210,4 +2244,25 @@ function resolveKey(key: string): string {
         'bad_key',
         `Unknown key "${key}". Use a single character or one of: ${Object.keys(NAMED_KEYS).join(', ')}.`
     )
+}
+
+/** A Settings › Remote hosts entry as the API shows it (decision 0020). `destination` is what ssh is given. */
+export interface ApiRemoteHost {
+    id: string
+    name: string
+    target: string
+    destination: string | null
+    defaultCwd: string | null
+    enabled: boolean
+}
+
+function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
+    return {
+        id: host.id,
+        name: host.name,
+        target: host.target,
+        destination: remoteHostDestination(host.target),
+        defaultCwd: host.defaultCwd ?? null,
+        enabled: host.enabled
+    }
 }

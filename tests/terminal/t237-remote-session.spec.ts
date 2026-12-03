@@ -92,19 +92,25 @@ test.describe('T237 remote sessions', () => {
             [{ id: 'ws-t237', name: 'T237 project', path: folder, sessions: [{ id: 's-local', name: 'T237 local' }] }],
             {
                 settings: { showHomeWorkspace: false, showSessionStatus: true, controlApi: { enabled: true, port: 0 } },
-                env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') }
+                env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+                // Settings › Remote hosts (decision 0020): Where lists the entries that are on, not the ssh config
+                config: { remoteHosts: [
+                    { id: 'h-fake', name: 'fakehost', target: 'fakehost', enabled: true, createdAt: 1 },
+                    { id: 'h-other', name: 'other-host', target: 'other-host', enabled: true, createdAt: 2 },
+                    { id: 'h-off', name: 'Off host', target: 'off-host', enabled: false, createdAt: 3 }
+                ] }
             }
         )
         const { page, userDataDir } = ctx
         await chooseSidebarView(page, 'list')
 
-        // The dialog: Where lists This Mac and the config's hosts (not the * pattern); a host asks for a folder.
+        // The dialog: Where lists This Mac and the hosts that are on (not the one that is off); a host asks for a folder.
         await page.getByTestId('all-sessions-new-session').click()
         const host = page.locator('[data-new-session-host]')
         await expect(host).toBeVisible()
         expect(await host.locator('option').allTextContents()).toEqual(['This Mac', 'fakehost (ssh)', 'other-host (ssh)'])
         await expect(page.locator('[data-new-session-remote-cwd]')).toHaveCount(0)
-        await host.selectOption('fakehost')
+        await host.selectOption('h-fake')
         await page.locator('[data-new-session-remote-cwd]').fill('~/proj')
         await page.locator('[data-related-new-name]').fill('T237 remote')
         await shot(page, 'dialog')
@@ -113,7 +119,7 @@ test.describe('T237 remote sessions', () => {
 
         const remoteId = await page.locator('[data-session-item]', { hasText: 'T237 remote' }).first().getAttribute('data-session-item')
         expect(remoteId).toBeTruthy()
-        expect(storedSession(userDataDir, remoteId!)).toMatchObject({ remote: { host: 'fakehost', cwd: '~/proj' } })
+        expect(storedSession(userDataDir, remoteId!)).toMatchObject({ remote: { host: 'fakehost', cwd: '~/proj', hostId: 'h-fake' } })
         expect(storedSession(userDataDir, remoteId!).initialCommand).toBeUndefined()
 
         // The mark: on its sidebar row and its tab, nowhere on the local session.
@@ -123,7 +129,7 @@ test.describe('T237 remote sessions', () => {
 
         // The terminal runs on the "host": its shell starts in the host folder, and input goes there.
         const api = await controlApi(apiHome)
-        await expect.poll(async () => (await api('GET', `/v1/sessions/${remoteId}`)).json?.remote, { timeout: 10_000 }).toEqual({ host: 'fakehost', cwd: '~/proj' })
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${remoteId}`)).json?.remote, { timeout: 10_000 }).toEqual({ host: 'fakehost', cwd: '~/proj', hostId: 'h-fake' })
         await expect.poll(() => fs.readFileSync(box.log, 'utf8'), { timeout: 15_000 }).toContain(`tmux-arg ${remoteTmuxSessionName(remoteId!)}`)
         const typed = await api('POST', `/v1/sessions/${remoteId}/input`, { text: 'echo "AT-$(pwd)"' })
         expect(typed.status, JSON.stringify(typed.json) + '\n' + JSON.stringify((await api('GET', `/v1/sessions/${remoteId}/output?mode=tail`)).json)).toBe(200)
@@ -390,6 +396,7 @@ test.describe('T237 remote sessions', () => {
             {
                 settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
                 env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
+                config: { remoteHosts: [{ id: 'h-fake', name: 'fakehost', target: 'fakehost', enabled: true, createdAt: 1 }] },
                 noTerminals: true
             }
         )
@@ -399,7 +406,7 @@ test.describe('T237 remote sessions', () => {
 
         const openDialog = async (): Promise<void> => {
             await page.getByTestId('all-sessions-new-session').click()
-            await page.locator('[data-new-session-host]').selectOption('fakehost')
+            await page.locator('[data-new-session-host]').selectOption('h-fake')
             await expect(page.locator('[data-new-session-attach]')).toHaveAttribute('data-state', 'ready', { timeout: 15_000 })
         }
         await openDialog()
