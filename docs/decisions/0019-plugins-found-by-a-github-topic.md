@@ -9,7 +9,7 @@ last-reviewed: 2026-12-03
 # 0019. Plugins are found by a GitHub topic — self-published, not reviewed
 
 **Code status: built 2026-12-03** — `src/main/plugins/pluginBrowse.ts` (the search, signed out) and
-`src/renderer/src/components/Plugins/PluginBrowse.tsx` (the pane, closed until opened). Tests T255 (unit) · T256 (app; `REAL_GITHUB=1`
+`src/renderer/src/components/Plugins/PluginBrowse.tsx` (the pane, closed until opened). Tests T257 (unit) · T258 (app; `REAL_GITHUB=1`
 runs it once against GitHub).
 
 Replaces the first line of [0016](0016-plugins-run-trusted-beside-the-app.md)'s Reversal ("a reviewed index before anything that

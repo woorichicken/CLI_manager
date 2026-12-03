@@ -7,4 +7,4 @@ Answers of `GET https://api.github.com/search/repositories?q=topic:climanager-pl
 - `rate-limited-2026-12-03.json` — the 9th request in a minute: status, the `x-ratelimit-*` headers and the body as GitHub sent
   them, with the caller's IP replaced by `192.0.2.1` (TEST-NET-1).
 
-Read by T255 (unit) and T256 (app).
+Read by T257 (unit) and T258 (app).

@@ -5,7 +5,7 @@ import { browseQuery, browseUrl, GITHUB_API_BASE, parseBrowseAnswer, PLUGIN_BROW
 import { installedGithubRepos, PLUGIN_BROWSE_TOPIC, type PluginSource } from '../../src/shared/plugins'
 
 /**
- * T255 — Settings › Plugins › Browse in main (decision 0019), Electron-free:
+ * T257 — Settings › Plugins › Browse in main (decision 0019), Electron-free:
  *
  *  - the request: the topic always first, the typed words on one line, operators that would drop the topic removed,
  *    sort and order, no token, no cookie, a generic client name
@@ -38,7 +38,7 @@ function fakeFetch(answer: (url: string) => Response | Promise<Response>, seen: 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
     new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 
-test.describe('T255 plugin browse — the request', () => {
+test.describe('T257 plugin browse — the request', () => {
     test('the topic is always first; typed words on one line; operators that would widen the search are dropped', () => {
         expect(browseQuery('')).toBe(`topic:${PLUGIN_BROWSE_TOPIC}`)
         expect(browseQuery('  auth\n queue  ')).toBe(`topic:${PLUGIN_BROWSE_TOPIC} auth queue`)
@@ -75,7 +75,7 @@ test.describe('T255 plugin browse — the request', () => {
     })
 })
 
-test.describe('T255 plugin browse — the answer', () => {
+test.describe('T257 plugin browse — the answer', () => {
     test('the real 12-03 answer: auth-queue with its own fields', async () => {
         const answer = await searchPlugins('', 'stars', { base: GITHUB_API_BASE, fetch: fakeFetch(() => json(realAnswer())) })
         expect(answer).toEqual({
@@ -128,7 +128,7 @@ test.describe('T255 plugin browse — the answer', () => {
     })
 })
 
-test.describe('T255 plugin browse — refusals are one line', () => {
+test.describe('T257 plugin browse — refusals are one line', () => {
     test('the real rate-limit answer: 403 with remaining 0 → the limit and the wait from its reset', async () => {
         const fixture = rateLimited()
         const reset = Number(fixture.headers['x-ratelimit-reset'])
@@ -187,7 +187,7 @@ test.describe('T255 plugin browse — refusals are one line', () => {
     })
 })
 
-test.describe('T255 plugin browse — Installed', () => {
+test.describe('T257 plugin browse — Installed', () => {
     test('GitHub installs by repository in any case; folder installs are never a match', () => {
         const plugins: { source: PluginSource }[] = [
             { source: { kind: 'github', repo: 'WooriChicken/Auth-Queue', commit: 'a'.repeat(40) } },

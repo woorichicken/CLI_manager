@@ -8,7 +8,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow } from './helpers'
 
 /**
- * T256 — Settings › Plugins › Browse in the app (decision 0019). A local search server stands in for api.github.com
+ * T258 — Settings › Plugins › Browse in the app (decision 0019). A local search server stands in for api.github.com
  * (`CLIMANAGER_TEST_PLUGIN_SEARCH_BASE`, test mode only) and local repositories for github.com
  * (`CLIMANAGER_TEST_PLUGIN_GIT_BASE`). Judged by what reached the search server:
  *
@@ -21,12 +21,12 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow } fro
  *  - GitHub's rate limit (the real 12-03 answer), an unreachable server: one line in the pane; the GitHub field above
  *    still works
  *
- * T256_SHOTS=<dir> saves captures.
+ * T258_SHOTS=<dir> saves captures.
  */
 
 const FIXTURE_PLUGIN = path.resolve(__dirname, '../fixtures/plugins/hello-todos')
 const FIXTURES = path.resolve(__dirname, '../fixtures/plugin-browse')
-const XSS_DESCRIPTION = 'Todos in a panel <b>bold</b> <img src=x onerror="window.__t256=1">'
+const XSS_DESCRIPTION = 'Todos in a panel <b>bold</b> <img src=x onerror="window.__t258=1">'
 
 let result: LaunchResult | null = null
 let server: http.Server | null = null
@@ -45,7 +45,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T256_SHOTS
+    const dir = process.env.T258_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(300)
@@ -89,7 +89,7 @@ async function searchServer(): Promise<{ base: string; requests: Request[]; mode
     return { base: `http://127.0.0.1:${(server!.address() as AddressInfo).port}`, requests, mode }
 }
 
-test('T256 Browse asks only on the person\'s action, lists rows as text, installs through the approval dialog', async () => {
+test('T258 Browse asks only on the person\'s action, lists rows as text, installs through the approval dialog', async () => {
     test.setTimeout(180_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't256-'))
     const project = path.join(home, 'project')
@@ -113,7 +113,7 @@ test('T256 Browse asks only on the person\'s action, lists rows as text, install
     git(bare, 'commit', '-q', '-m', 'first')
 
     const search = await searchServer()
-    result = await launchAppWithWorkspaces([{ id: 'w-t256', name: 'T256 project', path: project, sessions: [{ id: '25600000-0000-4000-8000-000000000001', name: 'T256 shell' }] }], {
+    result = await launchAppWithWorkspaces([{ id: 'w-t256', name: 'T258 project', path: project, sessions: [{ id: '25600000-0000-4000-8000-000000000001', name: 'T258 shell' }] }], {
         env: { CLIMANAGER_TEST_PLUGIN_GIT_BASE: remotes, CLIMANAGER_TEST_PLUGIN_SEARCH_BASE: search.base }
     })
     const { app, page, userDataDir } = result
@@ -152,7 +152,7 @@ test('T256 Browse asks only on the person\'s action, lists rows as text, install
     await expect(ghRow.getByTestId('plugin-browse-owner')).toHaveText('acme')
     await expect(ghRow.getByTestId('plugin-browse-description')).toHaveText(XSS_DESCRIPTION)
     await expect(ghRow.locator('img, b')).toHaveCount(0)
-    expect(await page.evaluate(() => (window as unknown as { __t256?: number }).__t256)).toBeUndefined()
+    expect(await page.evaluate(() => (window as unknown as { __t258?: number }).__t258)).toBeUndefined()
     await expect(ghRow.getByTestId('plugin-browse-stars')).toHaveText('12')
     const pushed = await page.evaluate(() => new Date('2026-11-30T10:00:00Z').toLocaleDateString())
     await expect(ghRow.getByTestId('plugin-browse-pushed')).toHaveText(`pushed ${pushed}`)
@@ -244,11 +244,11 @@ test('T256 Browse asks only on the person\'s action, lists rows as text, install
  * person's `git` — the first listed plugin (woorichicken/auth-queue, 12-03) opens the approval dialog; Cancel keeps
  * nothing. Spends one of GitHub's 10 searches a minute.
  */
-test('T256 real GitHub: auth-queue is listed and opens the approval dialog', async () => {
+test('T258 real GitHub: auth-queue is listed and opens the approval dialog', async () => {
     test.skip(process.env.REAL_GITHUB !== '1', 'set REAL_GITHUB=1')
     test.setTimeout(180_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't256r-'))
-    result = await launchAppWithWorkspaces([{ id: 'w-t256r', name: 'T256 real', path: home, sessions: [{ id: '25600000-0000-4000-8000-000000000002', name: 'T256 real shell' }] }], {
+    result = await launchAppWithWorkspaces([{ id: 'w-t256r', name: 'T258 real', path: home, sessions: [{ id: '25600000-0000-4000-8000-000000000002', name: 'T258 real shell' }] }], {
         env: { CLIMANAGER_TEST_PLUGIN_SEARCH_BASE: 'https://api.github.com' }
     })
     const { page, userDataDir } = result
