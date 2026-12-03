@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
-import { chatAgentOf } from '../../../../shared/conversation'
+import { chatAgentOf, type ChatPreferences } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
@@ -33,6 +33,8 @@ import {
 import type { BoardCardModel } from './BoardCard'
 import { LeadLanes, StatusColumns } from './BoardLanes'
 import { requestPageSessionMenu } from '../PageSessionMenu'
+import { SessionPeekPanel } from '../SessionPeekPanel'
+import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { BoardToolbar } from './BoardToolbar'
 
 const GROUP_KEY = 'board-group'
@@ -65,9 +67,14 @@ interface BoardPageProps {
     folders: WorkspaceFolder[]
     showWorktrees: boolean
     showPlayground: boolean
-    /** shows a session (the Board goes to the back) */
+    /** shows a session (the Board goes to the back) — Enter on a card, «Go to session» in its panel */
     onShowSession: (id: string) => void
     onClose: () => void
+    /** the session panel's chat (fb-1203 cd60f1da): the terminals' font size and the Chat settings */
+    fontSize?: number
+    chatPreferences?: ChatPreferences
+    onRenameSession?: (id: string, name: string) => Promise<boolean>
+    onSessionLink?: (uri: string) => void
 }
 
 /**
@@ -78,7 +85,7 @@ interface BoardPageProps {
  * come from main's status poller (the store), which runs while this tab is open even with the sidebar's dots off;
  * the last line and time from a peek every few seconds, only while the page is in front.
  */
-export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose }: BoardPageProps): React.ReactElement {
+export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink }: BoardPageProps): React.ReactElement {
     const relations = useSessionRelations()
     // behind the sessions it draws nothing: a status change there must not rebuild every card
     const { statuses, running } = useAllSessionScreenStatuses(active)
@@ -174,7 +181,60 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const lead = useMemo(() => (filtered ? filterLeadBoard(fullLead, passes) : fullLead), [filtered, fullLead, passes])
     const columns = useMemo(() => statusBoard(filtered ? ids.filter(passes) : ids, stateOf), [filtered, ids, passes, stateOf])
 
-    const showSession = useCallback((id: string) => onShowSession(id), [onShowSession])
+    // A click opens the session beside the Board (fb-1203 cd60f1da: going there made the Board hard to use); Enter
+    // still goes to it, as «Go to session» does. One stable function: the App passes a new onShowSession each render,
+    // and the memoised cards would all render again with it.
+    const [peekId, setPeekId] = useState<string | null>(null)
+    const onShowSessionRef = useRef(onShowSession)
+    onShowSessionRef.current = onShowSession
+    const showSession = useCallback((id: string, byKeyboard: boolean) => {
+        if (byKeyboard) onShowSessionRef.current(id)
+        else setPeekId(id)
+    }, [])
+    const peekSession = peekId ? sessionById.get(peekId) ?? null : null
+    // the session ended or left the Board's list: its panel goes with it
+    useEffect(() => {
+        if (peekId && !peekSession) setPeekId(null)
+    }, [peekId, peekSession])
+    // the Board went behind (a session came on screen by any path): back on it, no panel (#262 review 5)
+    useEffect(() => {
+        if (!active) setPeekId(null)
+    }, [active])
+    /** Closes the panel and gives the focus back to the card it came from, so Enter and the arrows go on from there. */
+    const closePeek = useCallback(() => {
+        setPeekId(current => {
+            if (current) {
+                const id = CSS.escape(current)
+                window.requestAnimationFrame(() => {
+                    root.current?.querySelector<HTMLElement>(`[data-board-card="${id}"], [data-board-lane-head="${id}"], [data-board-chief="${id}"]`)?.focus()
+                })
+            }
+            return null
+        })
+    }, [])
+    // Esc with the focus on the Board (not in the panel, which closes itself) closes the panel — unless another layer
+    // (the inbox, a checklist, a menu) is open and the focus is on the body: that Esc is the layer's (#262 review 4)
+    useEffect(() => {
+        if (!active || !peekId) return
+        let layerOpenAtKeyDown = false
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return
+            const target = event.target as Node | null
+            if (target && target !== document.body && !root.current?.contains(target)) return
+            if ((!target || target === document.body) && layerOpenAtKeyDown) return
+            event.preventDefault()
+            closePeek()
+        }
+        const beforeAnyone = (event: KeyboardEvent): void => {
+            layerOpenAtKeyDown = event.key === 'Escape' && root.current !== null && otherLayerOpen(root.current)
+        }
+        window.addEventListener('keydown', beforeAnyone, true)
+        window.addEventListener('keydown', onKeyDown)
+        return () => {
+            window.removeEventListener('keydown', beforeAnyone, true)
+            window.removeEventListener('keydown', onKeyDown)
+        }
+    }, [active, peekId])
     // one object per choice, so the memoised cards skip the renders nothing changed for
     const laneDisplay = useMemo(() => ({ ...display, leadName: false }), [display])
 
@@ -200,6 +260,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             tabIndex={-1}
             data-board-page
             data-board-group={group}
+            data-board-peek={peekId ?? undefined}
             onContextMenu={onContextMenu}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
@@ -218,16 +279,33 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 agentCounts={agentCounts}
                 onClose={onClose}
             />
-            {!running ? (
-                // Main starts its status reader when the tab opens; until its first answer every card would read idle.
-                <div className="flex-1 min-h-0 px-4 py-8 text-center text-xs text-gray-500" data-board-loading>
-                    Loading…
+            <div className="flex-1 min-h-0 session-peek-row">
+                <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                    {!running ? (
+                        // Main starts its status reader when the tab opens; until its first answer every card would read idle.
+                        <div className="flex-1 min-h-0 px-4 py-8 text-center text-xs text-gray-500" data-board-loading>
+                            Loading…
+                        </div>
+                    ) : group === 'lead' ? (
+                        <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
+                    ) : (
+                        <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
+                    )}
                 </div>
-            ) : group === 'lead' ? (
-                <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
-            ) : (
-                <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
-            )}
+                {/* in front only — a Board behind draws nothing; its panel is cleared when it goes behind */}
+                {peekSession && active && (
+                    <SessionPeekPanel
+                        session={peekSession}
+                        state={stateOf(peekSession.id)}
+                        fontSize={fontSize}
+                        preferences={chatPreferences}
+                        onClose={closePeek}
+                        onGoToSession={id => { setPeekId(null); onShowSessionRef.current(id) }}
+                        onRename={onRenameSession}
+                        onSessionLink={onSessionLink}
+                    />
+                )}
+            </div>
         </div>
     )
 }

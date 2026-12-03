@@ -19,6 +19,46 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Board Agent ▾ — muse 세션이 「Shell (no agent)」로 센다
+- Discovered: 2026-12-03 fb-1203 Board 제보 172d3f35 고치며(#260), 이 Mac 실측(읽기만).
+- Evidence: 세션 68개 = claude 61 · agy 2 · Shell 5 — 그중 muse 3개(나머지 원격 hostname 1 · 셸 1). `utils/board.ts` `countBoardAgents` 는 `chatAgentOf`/`agentOfCommand` 가 아는 다섯(Claude Code·Codex·Antigravity·OpenCode·Shell)만 가른다. 제보 96bf17be 와 같은 줄기.
+- Why deferred: muse 를 에이전트로 볼지(로고·Chat·상태 점까지 갈지) 사람 결정.
+- Trigger: 96bf17be 처리 때 · muse 를 Agent ▾ 로 거르고 싶다는 제보.
+- Fix direction: 거르기만이면 `agentOfCommand` 에 muse 를 더하고 Agent ▾ 에 「Muse」 줄 — Chat·상태 점은 따로.
+- Owner: 없음
+
+### T150 「sessions show working and waiting」 — 3회 중 1회 working 0
+- Discovered: 2026-12-03 작업 세션 e2b3bf58 보고.
+- Evidence: `t150-system-monitor.spec.ts:60` — 3번 돌려 1번 working 0. WORK 모의 에이전트가 뜨기 전에 시험이 「go」를 보내는 경쟁으로 추정(확인 안 함).
+- Why deferred: 그 회차 범위 밖.
+- Trigger: T150 이 한 번 더 떨어질 때 · System Monitor 세션 수가 틀렸다는 제보.
+- Fix direction: 모의 에이전트의 시작 표식(`waitForBufferText`)을 기다린 뒤 go — 제품 쪽 경쟁이 아닌지 먼저 화면으로 확인.
+- Owner: 없음
+
+### Board·Map 세션 칸 — #262 리뷰 nit 셋(N2~N4)
+- Discovered: 2026-12-03 #262 2회차 독립 리뷰(`~/Downloads/_batches/fb-1203-app/reviews/pr262.md`).
+- Evidence: N2 — 메인 Chat 에서 받아쓴 글이 있을 때 칸이 보내면, 알림으로 비워진 메인 입력칸이 `dictation.boxEmptied()` 를 불러 받아쓰기 기록이 「edited-away」가 될 수 있다(드묾). N3 — Map 칸의 답 스레드는 `forkedAt` 만 넘기고 `threadView` 가 꺼져 「Show earlier」가 원본 `truncated` 기준으로 보이고 인용(`ThreadQuote`)이 없다. N4 — `App.tsx` 의 Autocron·Control API 경로가 같은 「terminal 전환 + peek」 코드를 `utils/showSessionTerminal.ts` 대신 직접 쓴다.
+- Why deferred: nit — 머지 판정을 막지 않음(팀장).
+- Trigger: 받아쓰기 기록에 edited-away 가 잘못 쌓인다는 제보 · Map 에서 스레드 칸 제보 · 터미널 전환 코드를 또 고칠 때.
+- Fix direction: N2 알림으로 비운 경우 `boxEmptied` 건너뛰기 · N3 `threadView={embedded || forkedAt !== undefined}` · N4 두 곳을 `showSessionTerminal` 로.
+- Owner: 없음
+
+### #260 Board·Map 세션 메뉴 — 빠진 시험 셋
+- Discovered: 2026-12-03 #260 1·2회차 독립 리뷰(`reviews/pr260.md` #10).
+- Evidence: 코드는 있으나 시험이 없다 — ① 체크된 채 0개가 된 에이전트를 풀 수 있는 분기(`&& !checked`)와 풀 때 포커스 복구 ② 탭 줄이 켜진 채 Board 메뉴 Delete 뒤 탭 이웃이 활성인지(착지 규칙 `tab`) ③ Map 알약 메뉴의 Delete·Go to Folder(T267 은 Board 카드만).
+- Why deferred: 같은 코드 경로를 Board 쪽 시험이 지나서 이번엔 안 더함.
+- Trigger: `PageSessionMenu`·`handleRemoveSession` 착지·`BoardMenu` 를 다시 고칠 때.
+- Fix direction: T267 에 ①② · T268 에 ③.
+- Owner: 없음
+
+### CI push 판이 러너를 못 받아 15분 뒤 failure — 같은 커밋 pull_request 판은 통과
+- Discovered: 2026-12-03 #260·#261 머지 전 CI 확인.
+- Evidence: #260 a5d596a push 판 47114480024 failure(13:19→13:34) · PR 판 47114493490 success(4분). #261 push 판 47117946444 failure(13:39→13:54, job `verify` 단계 0개 cancelled) · PR 판 47117961170 success. 같은 커밋인데 push 판만 러너를 못 받고 시간 초과.
+- Why deferred: 이 회차는 제보 고침 — CI 설정은 범위 밖, 머지 판단은 PR 판으로 했다.
+- Trigger: push 판 failure 로 main 이 빨간색이 될 때 · 러너 대기 시간이 또 15분을 채울 때.
+- Fix direction: 브랜치 push 와 PR 이 같은 커밋을 두 번 돌리지 않게(`push` 는 main 만, 브랜치는 `pull_request`) 또는 `concurrency` 로 같은 커밋 하나만 — macOS 러너 동시 한도부터 확인.
+- Owner: 없음
+
 ### T170 `@` 세션 메뉴 — 전체 스위트에서만 간헐 실패(Tab 고른 글이 다음 `fill` 뒤에 끼어듦)
 - Discovered: 2026-12-03 v1.43.0 릴리즈 빌드의 전체 스위트(2,292 통과 · 1 실패 · 45.4분).
 - Evidence: `t170-session-mentions.spec.ts:159` — Tab 으로 세션을 고른 직후 `composer.fill('@zeta')` 를 했는데 값이 `T170 kid old (climanager://session/170b0002) @zeta`. 같은 커밋(185eb52)에서 그 스펙만 `--workers=1 --repeat-each=3` → 21/21 통과. 부하 아래에서 고른 글을 넣는 처리가 다음 입력보다 늦게 도는 경쟁으로 보인다(제품에서도 빠르게 치면 같은 일이 날 수 있는지는 아직 확인 필요).

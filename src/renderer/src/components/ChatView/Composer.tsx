@@ -111,6 +111,11 @@ export interface ComposerProps {
     touch?: boolean
     /** Embedded thread views leave initial focus to their enclosing panel. */
     autoFocus?: boolean
+    /**
+     * Esc while the agent works stops it (default). Off in the panel beside the Board or the Map: there Esc closes the
+     * panel and Stop is its button only — a glance at another session must not interrupt it (#262 review 2).
+     */
+    escapeStops?: boolean
     placeholder?: string
     onSend(text: string, options?: ChatSendOptions): Promise<ChatSendResult>
     onInterrupt(): Promise<string | null>
@@ -136,7 +141,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => readDraft(sessionId))
@@ -191,8 +196,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return () => window.clearTimeout(timer)
     }, [sessionId])
 
-    // The view switch moved text in or out while this box was there (4b9cb0c2).
-    useEffect(() => onDraftReplaced(sessionId, (next) => setText(next)), [sessionId])
+    // The view switch moved text in or out while this box was there (4b9cb0c2), or the same session's other box (the
+    // main Chat and the panel beside the Board or the Map) changed it. One function, so this box's own saves skip it.
+    // The caret goes to the end and no `/`·`@` menu opens from text this box did not type: a hidden box with an old
+    // caret would read the other box's keys as a command and ask main for its list at every key (#262 review 2, N1).
+    const [hearDraft] = useState(() => (next: string) => {
+        setText(next)
+        setCaret(next.length)
+        setMenuDismissed(true)
+    })
+    useEffect(() => onDraftReplaced(sessionId, hearDraft), [sessionId, hearDraft])
 
     useEffect(() => {
         const element = box.current
@@ -208,7 +221,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const setDraft = useCallback(
         (next: string, nextCaret?: number) => {
             setText(next)
-            saveDraft(sessionId, next)
+            saveDraft(sessionId, next, hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
                 setCaret(nextCaret)
@@ -587,7 +600,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             if (onSendQueuedNow()) lastBoxSendAt.current = now
             return
         }
-        if (event.key === 'Escape' && working) {
+        if (event.key === 'Escape' && working && escapeStops) {
             event.preventDefault()
             event.stopPropagation()
             void stop()

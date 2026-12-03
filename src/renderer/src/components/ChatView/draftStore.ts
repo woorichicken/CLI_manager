@@ -21,8 +21,13 @@ export function readDraft(sessionId: string): string {
     return drafts[sessionId] ?? ''
 }
 
-/** The Composer's own keystrokes: saved, nobody told (the Composer already shows it). */
-export function saveDraft(sessionId: string, text: string): void {
+/**
+ * Saved, nobody told. A Composer's own keystrokes pass `from`, its own listener: the other Composers open on the
+ * same session hear it, that one does not (it already shows it). The same session can be on screen twice — its Chat
+ * in the main view and in the panel beside the Board or the Map — and without this the box not typed in keeps old
+ * text: a message sent from one would stay in the other and go out a second time (#262 review 1).
+ */
+export function saveDraft(sessionId: string, text: string, from?: Listener): void {
     if (text) drafts[sessionId] = text
     else delete drafts[sessionId]
     try {
@@ -30,6 +35,8 @@ export function saveDraft(sessionId: string, text: string): void {
     } catch {
         // storage blocked: the draft still lives in memory
     }
+    if (!from) return
+    for (const listener of listeners.get(sessionId) ?? []) if (listener !== from) listener(text)
 }
 
 /** From outside the Composer (the view switch): saved, and a mounted Composer shows it. */

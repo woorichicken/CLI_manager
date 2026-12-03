@@ -1,0 +1,30 @@
+import type { ChatThread } from '../../../shared/conversation'
+import type { SessionScreenState } from '../../../shared/types'
+
+/**
+ * The pure parts of the session panel beside the Board and the Map (fb-1203 cd60f1da · b943c54c,
+ * components/SessionPeekPanel.tsx).
+ */
+
+/** How many of the last lines a shell's panel shows. */
+export const SHELL_TAIL_LINES = 40
+
+/** The panel's status line, in the thread panel's three words: a finished-unseen or failed turn reads as idle there. */
+export function peekPanelStatus(state: SessionScreenState): ChatThread['status'] {
+    return state === 'waiting' ? 'waiting' : state === 'working' ? 'working' : 'idle'
+}
+
+/** A shell's last lines for its panel: the blank rows under the prompt dropped, then the last `max`. */
+export function shellTailLines(lines: readonly string[], max = SHELL_TAIL_LINES): string[] {
+    let end = lines.length
+    while (end > 0 && lines[end - 1].trim() === '') end--
+    return lines.slice(Math.max(0, end - max), end)
+}
+
+/**
+ * What a press on a Board card or a Map pill does: a mouse click opens the panel; a keyboard press (Enter or Space —
+ * `event.detail` 0) goes to the session as before, so the keyboard keeps its one-press way there.
+ */
+export function pressAction(detail: number): 'peek' | 'go' {
+    return detail === 0 ? 'go' : 'peek'
+}
