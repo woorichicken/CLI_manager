@@ -23,8 +23,8 @@ import type { SessionRelation, Workspace } from '../../src/shared/types'
  *   revoked while the folder is walked 401.
  */
 
-const ws = (id: string, name: string, createdAt: number, sessions: Array<{ id: string; name: string }>): Workspace =>
-    ({ id, name, path: `/tmp/${id}`, createdAt, sessions: sessions.map((s) => ({ ...s, createdAt })) }) as unknown as Workspace
+const ws = (id: string, name: string, createdAt: number, sessions: Array<{ id: string; name: string }>, isHome = false): Workspace =>
+    ({ id, name, path: `/tmp/${id}`, createdAt, ...(isHome ? { isHome } : {}), sessions: sessions.map((s) => ({ ...s, createdAt })) }) as unknown as Workspace
 
 test.describe('T260 phoneSessionMentions', () => {
     const ME = 'me-0001'
@@ -37,7 +37,9 @@ test.describe('T260 phoneSessionMentions', () => {
             { id: 'thread-1', name: 'Me · thread' },
             { id: 'early-2', name: 'Early two' }
         ]),
-        ws('w-mid', 'Mid', 20, [{ id: 'mid-1', name: 'Mid one' }])
+        ws('w-mid', 'Mid', 20, [{ id: 'mid-1', name: 'Mid one' }]),
+        // made last, loaded first: the renderer puts Home before the rest
+        ws('w-home', 'Home', 99, [{ id: 'home-1', name: 'Home shell' }], true)
     ]
     const relations: SessionRelation[] = [
         { from: ME, to: 'kid-1', kind: 'opened', at: 1 },
@@ -46,13 +48,13 @@ test.describe('T260 phoneSessionMentions', () => {
 
     test('the Mac’s group: Below first, viewed next, then load order; never itself or a thread', () => {
         const got = phoneSessionMentions({ workspaces, relations, recentSessions: ['mid-1'], sessionId: ME, query: '' })
-        expect(got.map((m) => m.id)).toEqual(['kid-1', 'mid-1', 'early-2', 'late-1'])
+        expect(got.map((m) => m.id)).toEqual(['kid-1', 'mid-1', 'home-1', 'early-2', 'late-1'])
         expect(got[0]).toMatchObject({ relation: 'below', workspace: 'Early' })
         // the same as the Mac's transport over the renderer's (load-ordered) workspaces
-        const sorted = [...workspaces].sort((a, b) => a.createdAt - b.createdAt)
+        const sorted = [workspaces[3], workspaces[1], workspaces[2], workspaces[0]]
         expect(got).toEqual(sessionMentionsFor({ relations, sessionId: ME, workspaces: sorted, viewedIds: ['mid-1'] }))
         // the stored array is not sorted in place
-        expect(workspaces.map((w) => w.id)).toEqual(['w-late', 'w-early', 'w-mid'])
+        expect(workspaces.map((w) => w.id)).toEqual(['w-late', 'w-early', 'w-mid', 'w-home'])
     })
 
     test('a query filters by session or workspace name', () => {
@@ -92,8 +94,18 @@ test.describe('T260 phoneFileNames', () => {
         fs.symlinkSync(path.join(project, 'missing'), path.join(project, 'notes-broken-link.md'))
         // a decomposed Korean name, as a Mac disk hands it
         touch(path.join(project, '노트-메모.md'.normalize('NFD')))
-        // the home folder's own key store
+        // the home folder's own key store, and one whose name has no dot (Library/Keychains)
         touch(path.join(home, '.ssh/notes-key'))
+        touch(path.join(home, 'Library/Keychains/notes-k.db'))
+        // links to files on the list by where they are, not by their own name
+        fs.symlinkSync(path.join(project, '.git/config'), path.join(project, 'notes-gitcfg.txt'))
+        fs.symlinkSync(path.join(project, '.secrets/notes-s.txt'), path.join(project, 'notes-secret-link.txt'))
+        // the app's data folder, without a dot in its name, inside the session's folder
+        touch(path.join(project, 'appdata/notes-app.txt'))
+        fs.symlinkSync(path.join(project, 'appdata/notes-app.txt'), path.join(project, 'notes-app-link.txt'))
+        // the session's folder behind a link, and a link to the home key store used as a session folder
+        fs.symlinkSync(project, path.join(base, 'project-link'))
+        fs.symlinkSync(path.join(home, '.ssh'), path.join(base, 'ssh-link'))
     })
     test.afterAll(() => fs.rmSync(base, { recursive: true, force: true }))
 
@@ -101,19 +113,42 @@ test.describe('T260 phoneFileNames', () => {
 
     test('names only, relative, the protected list and skipped folders left out', async () => {
         const got = await search('notes')
-        expect(got.sort()).toEqual(['.notes-dot.md', 'notes-alpha.md', 'notes-in-link.ts', 'src/notes-beta.ts'].sort())
+        // the dot file is not on the list (0010 step 7 judges, as on the Mac); links to listed files are out (below)
+        expect(got.sort()).toEqual(['.notes-dot.md', 'appdata/notes-app.txt', 'notes-alpha.md', 'notes-app-link.txt', 'notes-in-link.ts', 'src/notes-beta.ts'].sort())
         for (const name of got) expect(path.isAbsolute(name)).toBe(false)
         // `.env` itself never, the example that is written to be shared yes
         expect((await search('env')).sort()).toEqual(['.env.example'])
         expect(await search('id_rsa')).toEqual([])
         expect(await search('credentials')).toEqual([])
         expect(await search('pem')).toEqual([])
-        expect(await search('config')).toEqual([])
+    })
+
+    test('a folder on the list without a dot is not walked: the home key store, the app’s data folder', async () => {
+        expect(await phoneFileNames({ root: home, query: 'notes-k', home })).toEqual([])
+        // the same folder off the list: found (the judgement, not the dot, kept it out above)
+        expect(await phoneFileNames({ root: home, query: 'notes-k', home: path.join(base, 'elsewhere') })).toEqual(['Library/Keychains/notes-k.db'])
+        expect(await search('notes-app', { protectedPlaces: [path.join(project, 'appdata')] })).toEqual([])
+        expect((await search('notes-app')).sort()).toEqual(['appdata/notes-app.txt', 'notes-app-link.txt'])
+    })
+
+    test('links to a file on the list by its place: .git/config, a secrets folder, the app’s data folder', async () => {
+        expect(await search('gitcfg')).toEqual([])
+        expect(await search('secret-link')).toEqual([])
+        // the app's data folder behind a link: judged where it really is
+        fs.symlinkSync(path.join(project, 'appdata'), path.join(base, 'appdata-link'))
+        expect(await search('notes-app', { protectedPlaces: [path.join(base, 'appdata-link')] })).toEqual([])
+    })
+
+    test('the session’s folder behind a link: the same names; a link to a key store: nothing', async () => {
+        const viaLink = await phoneFileNames({ root: path.join(base, 'project-link'), query: 'notes-alpha', home })
+        expect(viaLink).toEqual(['notes-alpha.md'])
+        expect(await phoneFileNames({ root: path.join(base, 'project-link'), query: 'in-link', home })).toEqual(['notes-in-link.ts'])
+        expect(await phoneFileNames({ root: path.join(base, 'ssh-link'), query: 'notes', home })).toEqual([])
     })
 
     test('links: a file inside yes; outside, protected, a folder or broken no', async () => {
         const got = await search('link')
-        expect(got).toEqual(['notes-in-link.ts'])
+        expect(got.sort()).toEqual(['notes-app-link.txt', 'notes-in-link.ts'])
         expect(await search('deep')).toEqual([])
         expect(await search('out')).toEqual([])
     })
@@ -143,6 +178,12 @@ test.describe('T260 phoneFileNames', () => {
         expect(await phoneFileNames({ root: many, query: 'many', home })).toHaveLength(PHONE_FILE_NAME_RESULTS)
         expect(await phoneFileNames({ root: many, query: 'many', home, limit: 5 })).toHaveLength(5)
         expect(await phoneFileNames({ root: many, query: 'many', home, maxVisits: 7 })).toHaveLength(7)
+        // time, too: a search out of time stops with what it has (nothing, here)
+        expect(await phoneFileNames({ root: many, query: 'many', home, maxMs: 0 })).toEqual([])
+        // skipped folders count as entries looked at: a tree deeper than the bound stops
+        const deep = path.join(base, 'deep')
+        for (let i = 0; i < 10; i++) touch(path.join(deep, ...Array.from({ length: i + 1 }, (_, n) => `d${n}`), `deep-${i}.txt`))
+        expect((await phoneFileNames({ root: deep, query: 'deep-', home, maxVisits: 6 })).length).toBeLessThan(10)
     })
 })
 
@@ -208,6 +249,8 @@ test.describe('T260 phone server: GET /api/phone/chat/<id>/mentions|files', () =
             const drive = pairAs('drive', 'Phone')
             expect((await get(route, drive.cookie, { origin: 'https://evil.example' })).status).toBe(403)
             expect((await get(route, drive.cookie, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+            expect((await get(route, drive.cookie, { 'sec-fetch-site': 'same-site' })).status).toBe(403)
+            expect((await get(route, drive.cookie, { origin: 'null' })).status).toBe(403)
             expect((await get(route, drive.cookie, {}, 'nope')).status).toBe(404)
         }
         expect(asked).toEqual([])
@@ -232,6 +275,10 @@ test.describe('T260 phone server: GET /api/phone/chat/<id>/mentions|files', () =
         const f = await get('files', drive.cookie, {}, 's1', 'note')
         expect(await f.json()).toEqual({ files: ['notes.md', 'src/a.ts'] })
         expect(asked).toEqual(['mentions:s1:oth', 'files:s1:note'])
+        // a long query is cut, not searched for whole
+        asked.length = 0
+        await get('mentions', drive.cookie, {}, 's1', 'x'.repeat(500))
+        expect(asked).toEqual([`mentions:s1:${'x'.repeat(200)}`])
     })
 
     test('a device revoked while the folder is walked gets no names', async () => {

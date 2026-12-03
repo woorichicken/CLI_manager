@@ -1,5 +1,5 @@
 import type { Dirent } from 'fs'
-import { readdir, realpath, stat } from 'fs/promises'
+import { lstat, readdir, realpath, stat } from 'fs/promises'
 import path from 'path'
 import type { SessionMention } from '../../shared/conversation'
 import type { SessionRelation, Workspace } from '../../shared/types'
@@ -43,6 +43,12 @@ export const PHONE_FILE_NAME_RESULTS = 30
  * walk a home folder's whole Library — past this, the menu shows what was found so far.
  */
 export const PHONE_FILE_NAME_VISITS = 20_000
+/**
+ * How long one search may take. Entries counted are not time: a folder of a hundred thousand names, or a network mount
+ * that does not answer, holds a thread of the pool every async file call in main shares — and the box asks again at the
+ * next keystroke without the last one being stopped. Past this, the menu shows what was found so far.
+ */
+export const PHONE_FILE_NAME_MS = 2_000
 /** The folders the Mac's search skips (main `search-files`), and like it every folder whose name starts with a dot. */
 const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.turbo', '.cache', 'coverage'])
 
@@ -56,9 +62,14 @@ export interface PhoneFileNameSearch {
     protectedPlaces?: readonly string[]
     limit?: number
     maxVisits?: number
+    maxMs?: number
 }
 
 const form = (value: string): string => value.normalize('NFC')
+
+/** What a folder entry is; null for a socket, a FIFO, a device — or a Dirent that does not know. */
+const kindOf = (entry: { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }): 'folder' | 'file' | 'link' | null =>
+    entry.isDirectory() ? 'folder' : entry.isFile() ? 'file' : entry.isSymbolicLink() ? 'link' : null
 
 /**
  * Paths under the session's folder whose name or relative path holds `query` (any case), relative to it — the Mac's
@@ -74,6 +85,8 @@ export async function phoneFileNames(search: PhoneFileNameSearch): Promise<strin
     if (!wanted || !path.isAbsolute(search.root)) return []
     const limit = search.limit ?? PHONE_FILE_NAME_RESULTS
     const maxVisits = search.maxVisits ?? PHONE_FILE_NAME_VISITS
+    const deadline = Date.now() + (search.maxMs ?? PHONE_FILE_NAME_MS)
+    const outOfTime = (): boolean => Date.now() >= deadline
     const root = path.normalize(search.root)
     let realRoot: string
     try {
@@ -93,6 +106,7 @@ export async function phoneFileNames(search: PhoneFileNameSearch): Promise<strin
     const matches = (name: string, relative: string): boolean => form(name).toLowerCase().includes(wanted) || form(relative).toLowerCase().includes(wanted)
 
     const walk = async (relativeDir: string): Promise<void> => {
+        if (outOfTime()) return
         let entries: Dirent[]
         try {
             entries = await readdir(path.join(root, relativeDir), { withFileTypes: true })
@@ -100,19 +114,23 @@ export async function phoneFileNames(search: PhoneFileNameSearch): Promise<strin
             return
         }
         for (const entry of entries) {
-            if (found.length >= limit || visits >= maxVisits) return
+            if (found.length >= limit || visits >= maxVisits || outOfTime()) return
             visits++
             const relative = relativeDir ? path.join(relativeDir, entry.name) : entry.name
             const full = path.join(root, relative)
             // judged where the session names it and where it really is (the folder may sit behind a link) — after the
-            // cheap tests: the list's judgement is the costly part of a keystroke that matches nothing
+            // cheap tests: the list's judgement is the costly part of a keystroke that matches nothing. A file is judged
+            // itself (the guard); a folder on the list is not walked (speed — what is in it would be left out anyway)
             const onTheList = (): boolean => isProtected(full) || isProtected(path.join(realRoot, relative))
-            if (entry.isDirectory()) {
+            let kind = kindOf(entry)
+            // a file system that does not say what an entry is (DT_UNKNOWN — some network ones): ask the disk, without following a link
+            if (kind === null) kind = await lstat(full).then(kindOf, () => null)
+            if (kind === 'folder') {
                 if (SKIPPED_FOLDERS.has(entry.name) || entry.name.startsWith('.') || onTheList()) continue
                 await walk(relative)
-            } else if (entry.isFile()) {
+            } else if (kind === 'file') {
                 if (matches(entry.name, relative) && !onTheList()) found.push(form(relative))
-            } else if (entry.isSymbolicLink()) {
+            } else if (kind === 'link') {
                 if (!matches(entry.name, relative) || onTheList()) continue
                 let real: string
                 try {
