@@ -181,6 +181,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     // the phone's row went first at once (read again after the 200, not at the next poll)
     await expect.poll(async () => (await phoneOrder(phone)).slice(0, 2), { timeout: 3_000 }).toEqual([PIN, '|'])
     await shot(phone, 'pinned-390')
+    await shot(page, 'mac-pinned-1280')
 
     // —— Unpin ——
     await tap(cdp, phone, more(PIN))
@@ -205,6 +206,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     // the phone draws Alpha's heading and the row under it
     await expect.poll(async () => (await phoneOrder(phone)).slice(0, 2), { timeout: 3_000 }).toEqual([`#${ALPHA}`, MOVE])
     await shot(phone, 'moved-390')
+    await shot(page, 'mac-moved-1280')
 
     // —— and out again: ⋯ shows where it is, and No folder ——
     await tap(cdp, phone, more(MOVE))
