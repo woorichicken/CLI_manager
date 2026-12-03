@@ -124,6 +124,7 @@ view-only device keeps the read-only panel and sees 📝 only where a memo exist
   `hidden_text`, nothing written) — so `token=[REDACTED]` typed on another page is not swapped for a key.
 - **A lost answer.** A write that reached the Mac but whose answer the phone never got comes back next time
   as 409 `memo_changed` carrying the phone's own text; the phone takes that as saved, not as a conflict.
+  So does a read that finds the phone's own text on the Mac (r2) — it takes the version, no band.
 
 ## Consequences
 
