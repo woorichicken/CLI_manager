@@ -198,7 +198,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
     // The view switch moved text in or out while this box was there (4b9cb0c2), or the same session's other box (the
     // main Chat and the panel beside the Board or the Map) changed it. One function, so this box's own saves skip it.
-    const [hearDraft] = useState(() => (next: string) => setText(next))
+    // The caret goes to the end and no `/`·`@` menu opens from text this box did not type: a hidden box with an old
+    // caret would read the other box's keys as a command and ask main for its list at every key (#262 review 2, N1).
+    const [hearDraft] = useState(() => (next: string) => {
+        setText(next)
+        setCaret(next.length)
+        setMenuDismissed(true)
+    })
     useEffect(() => onDraftReplaced(sessionId, hearDraft), [sessionId, hearDraft])
 
     useEffect(() => {

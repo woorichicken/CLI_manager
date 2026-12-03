@@ -182,7 +182,7 @@ test('T274 Esc in the panel while the agent works closes the panel, stops nothin
 
 test('T274 the session on screen in Chat and in the panel: one draft (#262 review 1)', async () => {
     test.setTimeout(150_000)
-    const { page } = await launch()
+    const { app, page } = await launch()
     // the agent on screen in Chat, something typed in its box
     await page.locator(`[data-session-item="${AGENT}"]`).first().click()
     await page.getByTestId('view-toggle-chat').click()
@@ -201,4 +201,28 @@ test('T274 the session on screen in Chat and in the panel: one draft (#262 revie
     await peek(page, AGENT).getByTestId('chat-thread-open-session').click()
     await expect(board(page)).not.toHaveAttribute('data-active', 'true')
     await expect(mainComposer).toHaveValue('')
+
+    // The hidden main box hears the panel's keys but opens no menu of its own and searches nothing: before, its old
+    // caret read the panel's `@` as a file search and asked main at every key (#262 review 2, N1). The `@` search is
+    // the one that runs per key (`/` loads its list once per box, for colouring too); the panel's own asks once.
+    await mainComposer.fill('hello')
+    await page.locator('[data-page-tab="app:board"]').click()
+    await expect(board(page)).toHaveAttribute('data-active', 'true')
+    await card(page, AGENT).click()
+    await expect(composer).toHaveValue('hello')
+    await app.evaluate(({ ipcMain }) => {
+        const g = globalThis as unknown as { __t274Searches: number }
+        g.__t274Searches = 0
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
+        const original = handlers.get('search-files')!
+        handlers.set('search-files', (...args: unknown[]) => {
+            g.__t274Searches += 1
+            return original(...args)
+        })
+    })
+    await composer.fill('@t274')
+    await expect(peek(page, AGENT).getByTestId('chat-complete')).toBeVisible()
+    await page.waitForTimeout(800)
+    await expect(page.locator('[data-testid="chat-view"]:not([data-thread-embedded]) [data-testid="chat-complete"]')).toHaveCount(0)
+    expect(await app.evaluate(() => (globalThis as unknown as { __t274Searches: number }).__t274Searches)).toBe(1)
 })
