@@ -16,7 +16,8 @@ import { chooseSidebarView, closeApp, launchAppWithWorkspaces, type LaunchResult
  *  takes it out. A row low on the screen: its folders stay inside 390×844 and are what a finger lands on.
  *  A view-only device: no ⋯ at all, and the routes refuse it.
  *
- * T265_SHOTS=<dir> + T265_LABEL save captures before the checks (the old build's «before»).
+ * T265_SHOTS=<dir> + T265_LABEL save captures before the checks; T265_BEFORE=1 only captures the menu and a low
+ * row's menu, for the old build's «before».
  */
 
 const LABEL = process.env.T265_LABEL ?? 'run'
@@ -152,6 +153,17 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     await chooseSidebarView(page, 'list')
     const { phone, cdp } = await openPhone(app, `${base}/`, 't265-phone')
     await expect(phone.locator(row(PIN))).toBeVisible({ timeout: 15_000 })
+    if (process.env.T265_BEFORE === '1') {
+        // the old build's «before»: the plain menu, and a low row's menu (it hung past the screen's edge)
+        await tap(cdp, phone, more(PIN))
+        await shot(phone, 'menu-390')
+        await tap(cdp, phone, more(PIN))
+        const lowest = LOW[LOW.length - 1]
+        await phone.locator(row(lowest)).scrollIntoViewIfNeeded()
+        await tap(cdp, phone, more(lowest))
+        await shot(phone, 'low-row-390')
+        return
+    }
     // both folders empty: no heading drawn, nothing pinned
     expect((await phoneOrder(phone)).filter((x) => x.startsWith('#') || x === '|')).toEqual([])
 
@@ -205,6 +217,20 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     await expect(page.locator(`[data-session-folder="${ALPHA}"] [data-session-item="${MOVE}"]`)).toHaveCount(0, { timeout: 10_000 })
     await expect(page.locator(`[data-session-item="${MOVE}"]`).first()).toBeVisible()
     await expect.poll(async () => (await phoneOrder(phone)).some((x) => x.startsWith('#')), { timeout: 3_000 }).toBe(false)
+
+    // —— main checks the folder by id: a folder's name, or a session the Mac has not, moves nothing ——
+    const refused = await phone.evaluate(
+        async ({ move }) => {
+            const post = async (id: string, folderId: string) => {
+                const res = await fetch(`/api/phone/folder/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folderId }) })
+                return [res.status, ((await res.json()) as { error?: string }).error]
+            }
+            return [await post(move, 'Alpha'), await post('t265-no-such-session', 'sf-t265-alpha')]
+        },
+        { move: MOVE }
+    )
+    expect(refused).toEqual([[404, 'unknown_folder'], [404, 'unknown_session']])
+    expect(stored(userDataDir, MOVE)?.sessionFolderId).toBeUndefined()
 
     // —— a row low on the screen: its folders stay on the screen, under a finger ——
     const last = LOW[LOW.length - 1]

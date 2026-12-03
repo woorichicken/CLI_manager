@@ -144,7 +144,7 @@ in the list), the one it is in ticked, and «No folder» when it is in one.
   to a folder» and the like. No AI mark, no relation.
 - **Folders by id, never made.** The phone names a folder by the id it was given; one the Mac does not have is
   404 `unknown_folder` — main checks the id itself, because the Control API's move also takes a name (and can
-  make or find two). Making, renaming and deleting folders, moving a session to another workspace, and dragging
+  find two of them). Making, renaming and deleting folders, moving a session to another workspace, and dragging
   stay on the Mac. Copy Path stays out: it would send the Mac's absolute path to the phone.
 
 ## Consequences
