@@ -134,7 +134,10 @@ test.describe('T137 Related filter (33f92744)', () => {
         await page.keyboard.press('Home')
         await expect(option(page, 'all')).toHaveAttribute('aria-checked', 'true')
         await expect.poll(() => listedIds(page)).toEqual([...EXPECTED.all].sort())
-        await page.keyboard.press('ArrowLeft') // wraps to the last
+        await page.keyboard.press('ArrowLeft') // wraps to the last: Also related, since r3-pr5
+        await expect(option(page, 'also')).toHaveAttribute('aria-checked', 'true')
+        await expect(option(page, 'also')).toBeFocused()
+        await page.keyboard.press('ArrowLeft')
         await expect(option(page, 'below')).toHaveAttribute('aria-checked', 'true')
     })
 
@@ -166,7 +169,7 @@ test.describe('T137 Related filter (33f92744)', () => {
         // the tab, where the dialog was: the filter in its top row, Sort over the list
         const panel = await page.locator('[data-map-page]').boundingBox()
         expect(panel).not.toBeNull()
-        for (const selector of ['[data-related-filter-option="all"]', '[data-related-filter-option="below"]', '[data-related-order]']) {
+        for (const selector of ['[data-related-filter-option="all"]', '[data-related-filter-option="below"]', '[data-related-filter-option="also"]', '[data-related-order]']) {
             const box = await page.locator('[data-map-page]').locator(selector).boundingBox()
             expect(box, selector).not.toBeNull()
             expect(box!.x, selector).toBeGreaterThanOrEqual(panel!.x)

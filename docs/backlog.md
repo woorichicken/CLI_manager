@@ -19,19 +19,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
-### 에이전트 시각화 ①②③④ — 독립 리뷰가 남긴 nit 묶음(#235 #236 #237 #239 #241)
-- 본 묶음은 끝났다(2026-12-02 사람 결정 — 목업·결정 `~/Downloads/_batches/standup-1201/review-agent-viz/data.html`): ① #235 안 본 끝남 · ② #236 사이드바 스위치 셋·요약 띠 · ③ #237 View ▾ + Board 탭 · ④ #239 Map 탭 + Related 합침([`decisions/0017`](decisions/0017-related-moves-into-the-map-tab.md)) · 2회차 #241 헤더 Related 버튼 뺌(⌘⇧L·View ▾ 「Map →」만). 남은 것은 이 항목과 「폰 ↔ Mac 격차」 셋(Map 탭·Board 탭·요약 띠), 「끝났는데 아직 안 봄」 ⓐ·ⓒ·ⓓ(ⓑ 폰 목록 점과 ② 의 자리 판정은 r3 PR1 `feat/agent-viz-at-desk-phone-done` 에서 했다).
+### 에이전트 시각화 ①②③④ — 독립 리뷰가 남긴 nit 묶음의 남은 줄(#235 #236 #237 #239 #241)
+- 본 묶음은 끝났다(2026-12-02 사람 결정 — 목업·결정 `~/Downloads/_batches/standup-1201/review-agent-viz/data.html`). 자리 판정 한곳으로·폰 목록 점(ⓑ)은 r3 PR1 #244, 나머지 nit 은 r3-pr5 #249(`fix/agent-viz-review-nits`)가 고쳤다 — ① 포커스 직후 깜빡임·T68·`judged` 주석, ② 접힘·거르기·체크·스위치·이름·접힌 가지 error·done, ③ Board 직속 묶음·Loading·같은 peek·탭 끈 때 탭·설정 문구, ④ Map Esc·⌥·카드·memo·뒤 List·범례·둘째 선·「+N above」, 블라인드 QA 둘(헤더 ↰ = Around 위 칸 · 「Also related」 칸). 「다른 세션에서 ⌘⇧L 은 List」·「좁은 창 탭 약 110px」은 0017 대로 둔다. 남은 것은 아래 한 줄과 「폰 ↔ Mac 격차」 Map 탭(요약 띠는 #247, Board 는 #250), 「끝났는데 아직 안 봄」 ⓐ·ⓒ·ⓓ.
 - Discovered: 2026-12-02 에이전트 시각화 PR 셋의 독립 리뷰(서브에이전트 — 셋 다 important 0, ship-bar independent-verify).
-- Evidence:
-  - ① #235: 창 포커스를 옮긴 직후 1초쯤 초록이 깜빡일 수 있다(폴러 1초 틱) · T68(opt-in 성능)의 숨긴 창은 늘 「안 봄」이라 초록이 계속 켜진 채 잰다 · `SessionScreenStatus.ts` 의 `judged` 맵 주석이 `hasExited` 정리를 말하지 않는다.
-  - ② #236: 상태 거르기 중 Tree 접기를 누르면 `SidebarSessionTree` 의 `present`(접힌 id 정리)가 거른 줄만 보고 나머지 접힘 기억을 지운다 — 거르기를 풀면 접었던 가지가 펴진다 · 거른 상태의 수가 0 이 돼도 거르기가 저절로 안 풀린다(「Clear filter」만) · 거르는 동안 체크해 둔 세션이 말없이 고른 목록에서 빠진다 · Settings 스위치 셋이 첫 그림에서 한 번 깜빡인다 · 접힌 줄 이름이 가운데 말줄임(「T… ded lead」)이라 읽기 어렵다 · 목업 범위로 남긴 것: 접힌 가지 요약에 error·done 을 더할지(목업은 waiting 만) · Folders 보기의 요약 띠(지금 All sessions 만).
-  - ③ #237: Board 칸이 총괄 밑 자식 없는 팀장이면 카드 0장인 빈 칸(머리만)이 생기고, 총괄 바로 밑 작업 세션은 칸 머리로만 보인다 · `AllScreenStatuses.running` 을 만들기만 하고 읽지 않아 Board 를 연 첫 1초쯤 카드가 모두 idle 로 보인다 · `useBoardPeeks` 가 응답이 같아도 3초마다 새 `Map` 으로 setState 한다(메모가 막아 비용은 작다) · Settings 「Show Session Tabs」가 꺼져 있으면 Board 를 뒤로 보낸 뒤 탭이 안 보여 닫을 길이 View ▾ 로 다시 여는 것뿐이다(플러그인 탭도 같음) · Board 는 ② 스위치 「Mark finished sessions you have not seen」을 따르지 않는다(팀장 판정 — 사이드바 설정이라서. 설정 문구에 「사이드바」를 적을지는 열린 질문).
-  - ④ #239(Map 탭, 리뷰 두 갈래 — important 1 「페이지 탭 뒤 Chat 단축키」는 6be7bd8 에서 고침): Map 이 앞이고 다른 오버레이가 열린 채 포커스가 body 면 Esc 하나가 둘 다 닫을 수 있다(`MapPage.tsx` 창 keydown, 확신 낮음) · ⌥ 두 번 빠른 누름이 나란히 두 번 + 가운데로 · 맨 아래 노드의 호버 카드가 스크롤 영역을 키워 Around 배치가 다시 계산될 수 있다 · `MapCanvas`·알약에 memo 없음, 뒤에 둔 Map 탭도 상태마다 다시 그림, 호버마다 peek 즉시(디바운스 없음) · `RelatedList` 가 비활성 중에도 마운트돼 이름 거르기·체크·New session 창이 다시 열 때 남는다(주석과 어긋남) · T50 「Sort 기억」이 이제 메모리 상태만 본다(localStorage 왕복 아님) · 「+N above」가 위 행 알약과 9px · 범례에 beside 점선·자리 잃은 회색 점선이 없음 · 숲은 부모 하나만 그려 둘째 `opened` 선이 안 보인다(Around 는 보임) · 다른 세션에서 ⌘⇧L 은 Map 보기를 골라 둬도 List 로 연다(지시문대로) · 좁은 창에서 사이드바를 열면 탭이 약 110px(T40·T50·T137 은 사이드바를 닫고 잰다 — 0017 Consequences).
-  - ④ 2회차 #241(헤더 Related 버튼 뺌)의 블라인드 QA(codex, 수정 맥락 없음 — 관련 세션 5개를 약 1분 40초에 찾음, 처음엔 헤더 ↰ 부모 버튼·사이드바 우클릭을 먼저 봄)가 남긴 혼동 둘, 둘 다 #241 전부터 있던 표시: 손으로 넣은 짝이 부모 자리를 이기면(`splitTreeRelations`) 헤더 ↰ 는 연 세션(API lead)을 부모로 보이는데 Map Around 는 그 세션을 「Also related」·점선으로 그린다 · Around 거르개 칸 합(Above 3 + Beside 0 + Below 1)이 All 5 와 다르다 — Also related 칸이 없다. (옛 항목 「Related 버튼 숫자와 창 안 All N 이 다름」은 #241 에서 버튼이 없어져 지웠다 — 남은 수 차이는 이 거르개 칸 합이다.)
-  - ③ 의 「메인 창 닫힘·렌더러 죽음에 Board 이유(`boardTabOpen`)가 안 풀림」은 ④ Map PR(`feat/agent-viz-map`)에서 고쳤다 — `src/main/statusPollerReasons.ts` `clearTabs`, T233 유닛 · T234 「closing the main window stops the poller」(뺀 빌드에서 실패 확인).
-- Why deferred: 넷 다 머지 기준(T2 GO) 통과 뒤 나온 nit 이고, 기능이 틀리게 동작하지 않는다(깜빡임·빈 칸·정리 순서).
-- Trigger: 에이전트 시각화를 다시 만질 때(④ 뒤 다듬기 PR) · 같은 증상 제보.
-- Fix direction: ② 접힘 정리는 거르기 전 전체 줄로 · 거른 수 0 이면 풂 · 거르기 동안 체크는 유지 · ③ 빈 칸은 총괄 직속 리프를 「Not in a tree」 옆 묶음으로 · `running` 이 false 면 카드 자리 「Loading」 · peek 결과가 같으면 setState 안 함.
+- Evidence (남은 줄): ② #236 Folders 보기의 요약 띠(지금 All sessions 만) — 그 보기에서 거르기를 어떻게 할지(워크스페이스 묶음 안에서 거르기)부터 사람이 정해야 한다(2026-12-02 팀장).
+- Why deferred: 거르기 모양이 사람 결정.
+- Trigger: Folders 보기 거르기 모양이 정해질 때 · 같은 요청 제보.
+- Fix direction: 띠는 All sessions 와 같은 `SidebarStatusSummary` · 거르기는 워크스페이스 묶음 안에서 상태가 맞는 세션만.
 - Owner: 없음
 
 ### 메시지 태그 — 답·말에 태그/북마크를 달고 Chat 위에서 모아 보기 (fb-1201 952d50ec, 기능 요청)
@@ -118,20 +112,20 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — Map 탭·Related 목록이 폰에 없다(에이전트 시각화 ④)
+### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
 - Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
-- Evidence: Map 탭(`components/Map/MapPage.tsx`)과 그 안 Related 목록(`components/RelatedSessions/RelatedList.tsx`)은 렌더러 탭이라 폰 페이지(`phone.html`)에는 없다. 폰은 옛 Related 모달도 없었다 — 폰에서 「이 세션을 연 세션·연 세션」은 Tree 목록 들여쓰기(T153)로만 보인다.
-- Why deferred: ④ 범위가 Mac 탭까지(브리프 — 폰 Map 은 백로그로). 폰은 한 화면이라 지도보다 「Around 이 세션」 List 하나(위·옆·아래 묶음)가 맞는지부터 정해야 한다.
-- Trigger: 폰에서 세션 헤더로 관련 세션을 찾으려 한다는 말이 나올 때, 또는 폰 Board 를 할 때 같이.
-- Fix direction: 폰 서버가 이미 보내는 `tree`(사이드바와 같은 `sessionForestFor`)와 관계로 `utils/relatedSessions.ts` 의 `sessionTreeFor` 를 폰 렌더러에서 그대로 불러 세션 화면 ⋯ 에 「Related」 시트(묶음 셋, 누르면 그 세션). 지도 그리기(`utils/sessionMap.ts`)는 순수 함수라 필요하면 같이.
+- Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).
+- Why deferred: 폰은 한 화면이라 그린 지도보다 한 줄 목록이 읽힌다(사람 승인 2026-12-02 「폰 격차는 진행」 범위가 시트까지).
+- Trigger: 폰에서 세션 사이를 한눈에 보고 싶다(지도)는 말이 나올 때.
+- Fix direction: `utils/sessionMap.ts` 는 순수 함수라 폰 렌더러가 그대로 부를 수 있다 — 입력은 이미 있는 `/api/phone/sessions` 의 `tree` 와 관계(관계는 새 읽기 경로가 필요하다: 시트 경로는 한 세션 주위만 준다).
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 — Board 탭이 폰에 없다
-- Discovered: 2026-12-02 에이전트 시각화 ③ PR(Board 탭). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
-- Evidence: Board 는 렌더러 탭(`components/Board/BoardPage.tsx`)이라 폰 페이지(`phone.html`)에는 없다. 폰 목록은 상태 점만 있다(Mac 의 「끝났는데 안 봄」 `done` 은 r3 PR1 부터 초록 점으로 받는다 — `/api/phone/sessions` 의 `state`).
-- Why deferred: ③ 범위가 Mac 탭까지(사람 결정 — 폰 Board 는 백로그로). 폰은 한 화면이라 칸 여럿 대신 상태별 묶음 한 줄 목록이 맞는지부터 정해야 한다.
-- Trigger: ④ Map 탭이 들어간 뒤, 또는 폰에서 기다리는 세션을 못 찾는다는 말이 나올 때.
-- Fix direction: 폰 서버 `GET /api/phone/sessions` 응답에 이미 있는 상태로 「Needs you · Working · Idle」 묶음 목록을 폰 ☰ 에 — `utils/board.ts` 의 `statusBoard`·`leadBoard` 는 순수 함수라 폰 렌더러가 그대로 쓸 수 있다. `done` 은 이미 목록 `state` 에 있다(「Done, not seen」 칸에 그대로).
+### 폰 ↔ Mac 격차 — 폰 Board 줄에 마지막 줄·시각이 없다
+- Discovered: 2026-12-02 에이전트 시각화 r3 PR3(폰 Board — ☰ → Board, T244·T245). 목업 A-폰: `~/Downloads/_batches/standup-1201/review-agent-viz/shots/r2-phone.png`.
+- Evidence: 폰 Board(`src/renderer/src/phone/PhoneBoardPanel.tsx`)는 `/api/phone/sessions` 가 이미 주는 값(상태·이름·작업 영역·질문·오류)만 그린다. 목업 카드의 마지막 줄·시각·짧은 id 는 Mac Board 가 `peekSessions` 로 읽는 값이라 폰 응답에 없다. 팀장 칸(Group Lead)은 일부러 안 했다 — 폰은 한 화면이라 칸 여럿을 가로로 못 두고, 팀장별 묶음은 폰 목록의 Tree 가 이미 한다.
+- Why deferred: 이번 범위가 폰 렌더러만(서버 `src/main/phone/**` 변경 없음). 마지막 줄은 세션마다 화면을 읽는 비용이라 목록 폴링(3초)에 그대로 얹을지부터 재야 한다.
+- Trigger: 폰 Board 에서 「무엇을 하는지」가 안 보인다는 말이 나올 때.
+- Fix direction: Board 가 열려 있을 때만 부르는 따로 된 경로(`GET /api/phone/board` 등)로 Mac Board 의 peek 값(마지막 줄·`lastOutputAt`)을 가려서(`maskLine`) 준다 — 목록 응답은 그대로.
 - Owner: 없음
 
 ### Loop 등 따로 창 → 메인 탭 줄의 탭으로

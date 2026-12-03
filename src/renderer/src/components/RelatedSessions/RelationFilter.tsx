@@ -2,21 +2,27 @@ import { useRef, type KeyboardEvent } from 'react'
 import { RELATED_ORDERS, type RelatedEntry, type RelatedOrder, type SessionTree } from '../../utils/relatedSessions'
 
 /** Which part of the tree the Related list (Map tab) and its Map show (report 33f92744). `all` is the whole tree. */
-export type RelationFilterKey = 'all' | 'above' | 'beside' | 'below'
+export type RelationFilterKey = 'all' | 'above' | 'beside' | 'below' | 'also'
 
+/**
+ * One choice per part of the tree, so the parts add up to All. "Also related" was only under All, and a blind
+ * reader saw Above 3 + Beside 0 + Below 1 against All 5 and thought one was missing (r3-pr5).
+ */
 export const RELATION_FILTERS: Array<{ key: RelationFilterKey; label: string; hint: string }> = [
     { key: 'all', label: 'All', hint: 'Every related session' },
     { key: 'above', label: 'Above', hint: 'Sessions above this one: what opened it, and what opened that' },
     { key: 'beside', label: 'Beside', hint: 'Sessions under the same session as this one' },
-    { key: 'below', label: 'Below', hint: 'Sessions under this one, with their own children' }
+    { key: 'below', label: 'Below', hint: 'Sessions under this one, with their own children' },
+    { key: 'also', label: 'Also related', hint: 'Related to this session, but the tree places them under another session (a session dragged onto a row by hand sits only there)' }
 ]
 
-/** The rows a filter lists. "Also related" sits outside the tree, so only All has it. */
+/** The rows a filter lists. */
 export function entriesForFilter(tree: SessionTree, filter: RelationFilterKey): RelatedEntry[] {
     switch (filter) {
         case 'above': return tree.ancestors
         case 'beside': return tree.siblings
         case 'below': return tree.descendants
+        case 'also': return tree.other
         default: return [...tree.descendants, ...tree.ancestors, ...tree.siblings, ...tree.other]
     }
 }
@@ -63,7 +69,7 @@ interface RelationFilterProps {
 }
 
 /**
- * All · Above · Beside · Below, in the dialog's toolbar where the tabs used to be.
+ * All · Above · Beside · Below · Also related, in the dialog's toolbar where the tabs used to be.
  * A radio group: Tab reaches the chosen one, ← → (and Home / End) move the choice.
  */
 export function RelationFilter({ value, counts, onChange }: RelationFilterProps) {

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { RelationFilter, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
+import type { MapEdgeKind } from '../../utils/sessionMap'
+import { EDGE_STYLE } from './MapCanvas'
 
 export type MapView = 'list' | 'map'
 
@@ -23,6 +25,19 @@ interface MapToolbarProps {
     sessions: ReadonlyArray<{ id: string; name: string; workspaceName: string }>
     onClose: () => void
 }
+
+/**
+ * The legend's lines: the canvas's dash patterns, a shade lighter — the map's own greys are drawn for the dark canvas
+ * and would hardly show at 18px in the toolbar.
+ */
+const LEGEND: Record<MapEdgeKind, { kind: MapEdgeKind; label: string; hint: string; stroke: string }> = {
+    opened: { kind: 'opened', label: 'opened', hint: 'Its agent opened that session, or started working in it', stroke: '#8a8a96' },
+    hand: { kind: 'hand', label: 'added by hand', hint: 'Dragged onto a session in the sidebar, or added in the list', stroke: EDGE_STYLE.hand.stroke },
+    beside: { kind: 'beside', label: 'beside', hint: 'Under the same session as the one in the middle', stroke: '#8a8a96' },
+    aside: { kind: 'aside', label: 'set aside', hint: 'Opened it, but a session added by hand took the place above it', stroke: '#8a8a96' }
+}
+const LEGEND_ALL = [LEGEND.opened, LEGEND.hand, LEGEND.aside]
+const LEGEND_AROUND = [LEGEND.opened, LEGEND.hand, LEGEND.beside]
 
 const SEGMENT = 'flex items-center rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
 const segmentItem = (on: boolean): string =>
@@ -140,8 +155,15 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
                 <span className="text-[12px] text-gray-500" data-map-total>{total} sessions · who opened whom</span>
             )}
             <span className="ml-auto hidden min-[700px]:flex items-center gap-2.5 text-[11.5px] text-gray-500" data-map-legend>
-                <span>── opened</span>
-                <span className="text-violet-400">┄┄ added by hand</span>
+                {/* every line this view can draw (④): «beside» only around one session, «set aside» only on the whole map */}
+                {(aroundId ? LEGEND_AROUND : LEGEND_ALL).map(item => (
+                    <span key={item.kind} className="flex items-center gap-1" data-map-legend-item={item.kind} title={item.hint}>
+                        <svg width="18" height="6" aria-hidden>
+                            <line x1="0" y1="3" x2="18" y2="3" stroke={item.stroke} strokeWidth="1.5" strokeDasharray={EDGE_STYLE[item.kind].dash} />
+                        </svg>
+                        <span className={item.kind === 'hand' ? 'text-violet-400' : undefined}>{item.label}</span>
+                    </span>
+                ))}
             </span>
             <button type="button" onClick={onClose} className="ml-auto min-[700px]:ml-0 p-1 rounded text-gray-500 hover:text-white hover:bg-white/10" title="Close tab" aria-label="Close the Map tab">
                 <X size={13} />

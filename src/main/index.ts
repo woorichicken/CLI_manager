@@ -1331,6 +1331,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (window === mainWindow && statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
+    // «Seen» follows the main window's focus: judge the green dots at once, not on the next tick (#235 review)
+    window.on('focus', () => sessionScreenStatus.nudge())
+    window.on('blur', () => sessionScreenStatus.nudge())
     window.webContents.on('render-process-gone', (_event, details) => {
         clearPageTabReasons()
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
@@ -2611,6 +2614,7 @@ app.whenReady().then(async () => {
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
         unseenDone.setOnScreen(onScreen)
         phoneUnseenDone.setOnScreen(onScreen)
+        sessionScreenStatus.nudge()
     })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
     // with no tab turns it off. Other windows render the App as well and never count.

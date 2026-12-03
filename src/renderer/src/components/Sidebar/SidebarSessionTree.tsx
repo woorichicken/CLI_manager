@@ -10,6 +10,11 @@ type SessionListProps = Omit<React.ComponentProps<typeof SidebarSessionList>, 'e
 interface SidebarSessionTreeProps {
     forest: SessionForest
     listProps: SessionListProps
+    /**
+     * Every session the sidebar lists, before the role/tag or status filter. The fold list keeps the ids of these:
+     * a filtered forest holds only the matching rows, and pruning by it once forgot the folds of the rest (②).
+     */
+    knownIds?: ReadonlySet<string>
 }
 
 type Row = { session: TerminalSession; workspace: Workspace; depth: number }
@@ -69,7 +74,7 @@ function foldRows(rows: Row[], collapsed: Set<string>, activeSessionId: string |
  * click, right-click and drag-to-relate behave alike — labelled with the workspace path, cut at
  * the front so the last folder shows.
  */
-export function SidebarSessionTree({ forest, listProps }: SidebarSessionTreeProps) {
+export function SidebarSessionTree({ forest, listProps, knownIds }: SidebarSessionTreeProps) {
     const { activeSessionId, sessionStatuses, hooksSettings } = listProps
     const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
 
@@ -77,8 +82,8 @@ export function SidebarSessionTree({ forest, listProps }: SidebarSessionTreeProp
         const next = new Set(collapsed)
         if (next.has(sessionId)) next.delete(sessionId)
         else next.add(sessionId)
-        // Closed sessions are dropped here, so the stored list does not grow forever.
-        const present = new Set(forest.rows.map(row => row.session.id))
+        // Closed sessions are dropped here, so the stored list does not grow forever. Not the rows a filter hides.
+        const present = knownIds ?? new Set(forest.rows.map(row => row.session.id))
         const kept = [...next].filter(id => present.has(id))
         setCollapsed(new Set(kept))
         try {

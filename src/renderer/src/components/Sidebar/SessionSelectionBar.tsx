@@ -36,7 +36,10 @@ export function useSessionSelection(existingIds: ReadonlySet<string>) {
 }
 
 interface SessionSelectionBarProps {
+    /** The picked sessions on screen — what the buttons act on. */
     selected: string[]
+    /** Picked sessions a filter hides now: kept, not acted on, said so. */
+    hiddenCount?: number
     onShowSessions: (sessionIds: string[]) => void
     onClear: () => void
 }
@@ -48,7 +51,7 @@ interface SessionSelectionBarProps {
  * Side by side is the Related list's "Open side by side": split view holds
  * MAX_LINKED_SESSIONS, so it is off for more.
  */
-export function SessionSelectionBar({ selected, onShowSessions, onClear }: SessionSelectionBarProps) {
+export function SessionSelectionBar({ selected, hiddenCount = 0, onShowSessions, onClear }: SessionSelectionBarProps) {
     const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     useEffect(() => () => {
@@ -61,7 +64,7 @@ export function SessionSelectionBar({ selected, onShowSessions, onClear }: Sessi
         setCopied(null)
     }, [selectedKey])
 
-    if (selected.length === 0) return null
+    if (selected.length === 0 && hiddenCount === 0) return null
 
     const canSplit = selected.length >= 2 && selected.length <= MAX_LINKED_SESSIONS
     const copyIds = async () => {
@@ -92,9 +95,15 @@ export function SessionSelectionBar({ selected, onShowSessions, onClear }: Sessi
             }}
         >
             <div className="flex items-center gap-1.5">
-                <span data-testid="session-selection-count" className="text-gray-300 truncate min-w-0 mr-auto">
+                <span data-testid="session-selection-count" className="text-gray-300 truncate min-w-0">
                     {selected.length} selected
                 </span>
+                {hiddenCount > 0 && (
+                    <span data-testid="session-selection-hidden" className="shrink-0 text-gray-500" title="Picked, but the filter hides them: the buttons leave them out">
+                        · {hiddenCount} hidden by filter
+                    </span>
+                )}
+                <span className="mr-auto" />
                 <button
                     data-testid="session-selection-clear"
                     onClick={onClear}
@@ -117,9 +126,10 @@ export function SessionSelectionBar({ selected, onShowSessions, onClear }: Sessi
             </button>
             <button
                 data-testid="session-selection-copy"
+                disabled={selected.length === 0}
                 onClick={copyIds}
                 title="Copy the session IDs, one per line"
-                className="flex-1 min-w-0 truncate px-2 py-0.5 rounded border border-white/15 text-gray-300 hover:bg-white/5"
+                className="flex-1 min-w-0 truncate px-2 py-0.5 rounded border border-white/15 text-gray-300 hover:bg-white/5 disabled:opacity-40 disabled:hover:bg-transparent"
             >
                 {copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy IDs'}
             </button>

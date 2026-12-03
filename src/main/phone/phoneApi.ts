@@ -23,6 +23,7 @@ import {
     PHONE_MEMO_MAX_PAGES,
     type PhoneEndResponse,
     type PhoneMemoWriteResult,
+    type PhoneRelatedResponse,
     type PhoneRenameResponse,
     type PhoneUsageResponse
 } from '../../shared/phone'
@@ -96,6 +97,8 @@ export interface PhoneApiDeps {
     usage?(): Promise<PhoneUsageResponse>
     /** the session's memo pages, first page first (at least one); null for no such session. Absent: no memo route */
     readMemo?(sessionId: string): string[] | null
+    /** the sessions around one session, as the Mac's Map tab lists them (phoneRelated.ts); null for no such session. Absent: no related route */
+    readRelated?(sessionId: string): PhoneRelatedResponse | null
     /**
      * Stores the session's memo pages (page 1 is `memo`, the rest `memoPages`) and tells the Mac's window,
      * as the Control API's rename does: false for no such session. Absent: the memo stays read-only.
@@ -252,6 +255,21 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         }
         const reply: PhoneMemoWriteResult = { status: 'saved', revision: memoRevision(restored.pages) }
         send(res, 200, reply)
+        return
+    }
+
+    // The sessions around one session, read-only (the Mac's Map › Around › List). A view-only device reads them too:
+    // its list already names every session, and nothing here changes the Mac.
+    const related = /^\/api\/phone\/related\/([^/]+)$/.exec(path)
+    if (related && method === 'GET' && deps.readRelated) {
+        const sessionId = decodedSegment(related[1])
+        const body = sessionId === null ? null : deps.readRelated(sessionId)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (!body) {
+            send(res, 404, { error: 'unknown_session' })
+            return
+        }
+        send(res, 200, body)
         return
     }
 
