@@ -58,7 +58,8 @@ export function SessionScreen({
     onOpenSession,
     relatedOpen = false,
     onOpenRelated,
-    onCloseRelated
+    onCloseRelated,
+    onOpenThread
 }: {
     session: PhoneSession
     lens: SessionLens
@@ -84,6 +85,8 @@ export function SessionScreen({
     relatedOpen?: boolean
     onOpenRelated?: () => void
     onCloseRelated?: () => void
+    /** a thread chip under a reply: that thread's Chat, pushed on history so Back is this chat again (phone gap ③) */
+    onOpenThread?: (childId: string) => void
 }) {
     const [file, setFile] = useState<PhoneFileTarget | null>(null)
     // the phone's Back closes the panel. The entry holds the same address: a file's path stays out of the
@@ -230,6 +233,10 @@ export function SessionScreen({
                 )}
                 {view === 'chat' ? (
                     <ChatView
+                        // one Chat per session: the phone reuses this screen for every session, and a view carried
+                        // over would restore the next session's scroll against the last one's turns (Back to a
+                        // thread's parent landed at the top — T263)
+                        key={session.id}
                         sessionId={session.id}
                         transport={transport}
                         fontSize={15}
@@ -244,6 +251,7 @@ export function SessionScreen({
                         }}
                         turnPage={PHONE_CHAT_TURN_PAGE}
                         isThread={session.thread === true}
+                        onOpenThreadSession={onOpenThread}
                     />
                 ) : (
                     <>
