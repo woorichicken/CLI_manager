@@ -172,6 +172,8 @@ export function runsBetween(s: CronSchedule, from: number, to: number, cap = 50)
 export type MissedPolicy = 'once' | 'skip' | 'notify'
 export const MISSED_POLICIES: readonly MissedPolicy[] = ['once', 'skip', 'notify']
 export const DEFAULT_MISSED = { policy: 'once' as MissedPolicy, withinMinutes: 360 }
+/** `once` can reach back at most a week (the form asks in hours: 168). */
+export const WITHIN_MINUTES_MAX = 7 * 24 * 60
 
 /** A run counts as on time when we see it within this long of its minute (ticks are every 30 s). */
 export const ON_TIME_GRACE_MS = 2 * MINUTE_MS
