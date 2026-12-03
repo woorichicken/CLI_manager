@@ -104,15 +104,16 @@ export async function phoneFileNames(search: PhoneFileNameSearch): Promise<strin
             visits++
             const relative = relativeDir ? path.join(relativeDir, entry.name) : entry.name
             const full = path.join(root, relative)
-            // judged where the session names it and where it really is (the folder may sit behind a link)
-            if (isProtected(full) || isProtected(path.join(realRoot, relative))) continue
+            // judged where the session names it and where it really is (the folder may sit behind a link) — after the
+            // cheap tests: the list's judgement is the costly part of a keystroke that matches nothing
+            const onTheList = (): boolean => isProtected(full) || isProtected(path.join(realRoot, relative))
             if (entry.isDirectory()) {
-                if (SKIPPED_FOLDERS.has(entry.name) || entry.name.startsWith('.')) continue
+                if (SKIPPED_FOLDERS.has(entry.name) || entry.name.startsWith('.') || onTheList()) continue
                 await walk(relative)
             } else if (entry.isFile()) {
-                if (matches(entry.name, relative)) found.push(form(relative))
+                if (matches(entry.name, relative) && !onTheList()) found.push(form(relative))
             } else if (entry.isSymbolicLink()) {
-                if (!matches(entry.name, relative)) continue
+                if (!matches(entry.name, relative) || onTheList()) continue
                 let real: string
                 try {
                     real = await realpath(full)

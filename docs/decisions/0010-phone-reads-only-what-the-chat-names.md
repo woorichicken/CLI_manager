@@ -89,4 +89,5 @@ listed nothing (`searchFiles` was an empty array from the first day).
   link. A message the person sends with `@path` in it is a user turn, and if the chat draws that path as a link it is
   then named — what a typing device could already do by typing the path.
 - The `@` «Sessions» group (`…/mentions?q=`) is the Mac's (`sessionMentionsFor` over the stored workspaces,
-  relations and recently viewed ids); it holds names and ids the phone's list already shows, not files.
+  relations and recently viewed ids): every stored session, as the Mac's menu lists them — names and short ids,
+  not files.
