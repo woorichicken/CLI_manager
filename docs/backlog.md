@@ -137,14 +137,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 먼저 「새 판 있음」 표시만(하루 한 번 `git ls-remote`, 받지 않음 — 줄에 점·Check for update 강조). 자동 적용은 그다음, 플러그인마다 켜는 스위치 + `network`·`server` 가 바뀐 판은 자동 적용하지 않고 묻기. 0016 「Consequences」를 함께 고친다.
 - Owner: 없음
 
-### 플러그인 찾기 — Settings › Plugins 「Browse」(GitHub topic `climanager-plugin`)
-- Discovered: 2026-12-02 talk-plugin-market-1202 사람 요청 「어떤 플러그인이 있는지 모르고 사용하지 못함」 → 결정 「VS Code 처럼 스스로 게시 + 인증은 백로그 · 토픽 검색 좋고」(결정 0019).
-- Evidence: 설치는 폴더·GitHub 주소를 아는 사람만(`components/Plugins/PluginSettings.tsx:178-227`), 찾는 곳이 없다. 웹 문서(solhun-web-page `app/docs/plugins/content.ts`)는 작성 가이드뿐. GitHub 저장소 검색 `topic:` 은 로그인 없이 된다(분당 10회, `topic:paseo-plugin` 239개 — 12-02 실측). 코드 검색은 로그인 없으면 401.
-- Why deferred: 이번은 대화 세션(결정·백로그까지). 구현은 작업 세션으로.
-- Trigger: 지금 — 다음 작업 세션. 첫 항목이 있다(12-03): `woorichicken/auth-queue` — 로그인 없는 `topic:climanager-plugin` 검색 1건, 실데이터 시험 대상.
-- Fix direction: Settings › Plugins 에 Browse 칸 — 열거나 검색할 때만 main 이 `api.github.com/search/repositories?q=topic:climanager-plugin+<글>`(토큰 없음, 시작·타이머 없음). 줄 = 이름·소유자·설명(글로만)·별·최근 push·「Not reviewed」, 정렬 별(기본)·최근. 줄의 Install → 기존 `previewGithub`(커밋 고정·경고·파일 목록·승인 창) 그대로. 거절·오프라인·한도 초과는 칸 안 한 줄. 이미 설치한 저장소(`source.repo` — id 는 clone 뒤 매니페스트에서만 나온다)는 「Installed」. 시험: 유닛(응답 읽기·거절·한도) + 앱(가짜 검색 주소 env, 테스트 모드만 — `CLIMANAGER_TEST_PLUGIN_GIT_BASE` 와 같은 방식). `docs/architecture/plugins.md` 「Install and update」에 게시 규칙(topic + 루트 매니페스트) 한 줄, 웹 문서에도. 폰: 안 함 — 폰은 플러그인을 설치하지 않는다(0016 「Mac only」).
-- Owner: 없음
-
 ### 플러그인 검토·인증 — 차단 목록 → 검토 목록·검토 카드·인증 배지
 - Discovered: 2026-12-02 talk-plugin-market-1202 사람 결정 「다른 인증은 백로그」(결정 0019).
 - Evidence: Browse(위 항목)는 검토 없이 topic 만 본다. 비교한 운영 방식(배치 노트 `~/Downloads/_batches/talk-plugin-market-1202/notes.md`): Paseo = 저장소 + 실행 없는 사람·봇 검토 + 커밋/해시 고정 + `review` 카드(점수·확인한 것·쓰는 능력) + 손으로 고른 featured + 원작자 확인 뒤 삭제 / Raycast = 한 저장소 PR 검토 / VS Code = 스스로 게시 + 인증된 게시자(도메인·6개월·팀 심사).

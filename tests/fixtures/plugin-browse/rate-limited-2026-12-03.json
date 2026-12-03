@@ -1,0 +1,14 @@
+{
+  "status": 403,
+  "headers": {
+    "x-ratelimit-limit": "10",
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-used": "10",
+    "x-ratelimit-resource": "search",
+    "x-ratelimit-reset": "1796267688"
+  },
+  "body": {
+    "message": "API rate limit exceeded for 192.0.2.1. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)",
+    "documentation_url": "https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting"
+  }
+}
