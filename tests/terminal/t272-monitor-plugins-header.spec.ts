@@ -164,6 +164,7 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect.poll(() => runs(runLog), { timeout: 10_000 }).toBe(2)
     await expect(page.locator('[data-status-source="heavy"]')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[data-system-monitor-panel]')).toHaveAttribute('data-columns', '1')
+    await expect(monitor.getByText('Uptime', { exact: true })).toBeVisible({ timeout: 15_000 })
     const narrowMeters = (await page.locator('[data-system-monitor-meters]').boundingBox())!
     const narrowQueues = (await page.locator('[data-system-monitor-queues]').boundingBox())!
     expect(narrowMeters.width).toBeGreaterThanOrEqual(380)
