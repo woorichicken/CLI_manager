@@ -124,6 +124,8 @@ export class TerminalManager {
     private cliTracker: CLISessionTracker | null = null
     private pendingOutput: Map<string, PendingOutput> = new Map()
     private sizes: Map<string, { cols: number; rows: number }> = new Map()
+    /** ptys whose program has exited — they stay in `terminals` (the view keeps showing them) but their fd is closed. */
+    private exitedPtys: WeakSet<object> = new WeakSet()
     private history: TerminalHistoryProvider | null = null
     /** Ptys being spawned, so a second view asking at the same time waits instead of spawning again. */
     private spawning: Map<string, Promise<void>> = new Map()
@@ -356,12 +358,20 @@ export class TerminalManager {
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
             const ptyProcess = this.terminals.get(id)
-            if (ptyProcess) {
-                const { cols, rows } = clampPtySize(requestedCols, requestedRows)
+            // An exited program's pty fd is closed: resizing it throws EBADF into the renderer every time the
+            // ended session is shown or the window resized (qa-1203 346e0c05). There is nothing left to resize.
+            if (!ptyProcess || this.exitedPtys.has(ptyProcess)) return
+            const { cols, rows } = clampPtySize(requestedCols, requestedRows)
+            try {
                 ptyProcess.resize(cols, rows)
-                this.sizes.set(id, { cols, rows })
-                this.events.emit('resized', id, cols, rows)
+            } catch (error) {
+                // The program can exit between the check above and the ioctl — same closed fd. Anything else is
+                // unexpected: say so instead of hiding it.
+                if (!/EBADF|ESRCH/.test(String(error))) console.warn(`[terminal-resize] ${id}: ${String(error)}`)
+                return
             }
+            this.sizes.set(id, { cols, rows })
+            this.events.emit('resized', id, cols, rows)
         })
 
         ipcMain.handle('terminal-kill', (_, id: string) => {
@@ -823,6 +833,7 @@ export class TerminalManager {
         })
 
         ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
+            this.exitedPtys.add(ptyProcess)
             // Only report the pty we spawned: a kill-and-recreate with the same
             // id must not have the old process's exit mark the new one dead.
             if (this.terminals.get(id) === ptyProcess) {
