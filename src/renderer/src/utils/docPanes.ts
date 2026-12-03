@@ -66,3 +66,24 @@ export function splitAfterRemove(currentIds: readonly string[], activeIndex: num
     else if (removedIndex >= 0 && removedIndex <= activeIndex && activeIndex > 0) nextActive = activeIndex - 1
     return { kind: 'layout', sessionIds, activeIndex: nextActive }
 }
+
+/**
+ * The split after closing several panes at once — `splitAfterRemove` folded, so one layout comes out of one
+ * computation (closing them one by one from the same stale layout would let the last close undo the others).
+ */
+export function splitAfterRemoveAll(currentIds: readonly string[], activeIndex: number, removedIds: readonly string[], fallbackSessionId: string | null): SplitRemoveResult {
+    let result: SplitRemoveResult = { kind: 'layout', sessionIds: [...currentIds], activeIndex }
+    for (const id of removedIds) {
+        if (result.kind !== 'layout' || !result.sessionIds.includes(id)) continue
+        result = splitAfterRemove(result.sessionIds, result.activeIndex, id, fallbackSessionId)
+    }
+    return result
+}
+
+/** The split panes showing a plugin whose panel can no longer be shown (see `pluginsWithPanel`). */
+export function pluginPanesToClose(currentIds: readonly string[], panes: ReadonlyMap<string, DocPane>, canShow: ReadonlySet<string>): string[] {
+    return currentIds.filter((id) => {
+        const plugin = isDocPaneId(id) ? panes.get(id)?.plugin : undefined
+        return Boolean(plugin && !canShow.has(plugin.id))
+    })
+}

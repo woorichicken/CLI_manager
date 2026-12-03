@@ -13,22 +13,30 @@ interface PluginSplitPaneProps {
     onClose: () => void
     /** moves the panel out of the split into a tab of its own */
     onOpenAsTab: () => void
+    /** this pane's Restart: started, then ok or failed — a failed one keeps the pane open to show why */
+    onRestart?: (phase: 'start' | 'ok' | 'failed') => void
 }
 
 /** A plugin's panel in split view: the same header place as a document's pane, and its page below (decision 0016). */
-export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose, onOpenAsTab }: PluginSplitPaneProps) {
+export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose, onOpenAsTab, onRestart }: PluginSplitPaneProps) {
     const [reloadKey, setReloadKey] = useState(0)
     /** «Restart» (fb-1201 1b25118b) — as the tab page's: the server again, then the page */
     const [restart, setRestart] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
     const restartPlugin = (): void => {
         setRestart({ busy: true, error: null })
+        // before the call: main's change notice can reach the app before this answer does
+        onRestart?.('start')
         void window.api
             .restartPlugin(pluginId)
             .then((result) => {
                 setRestart({ busy: false, error: result.status === 'ok' ? null : result.message })
+                onRestart?.(result.status === 'ok' ? 'ok' : 'failed')
                 if (result.status === 'ok') setReloadKey((value) => value + 1)
             })
-            .catch((error: unknown) => setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' }))
+            .catch((error: unknown) => {
+                setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' })
+                onRestart?.('failed')
+            })
     }
     return (
         <div

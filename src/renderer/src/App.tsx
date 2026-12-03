@@ -72,9 +72,10 @@ import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
-import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
+import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
+import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
 
 /** Let the window settle before spending anything on a network check. */
@@ -354,10 +355,17 @@ function App() {
     // handleRemoveSession once the end is confirmed (a cancel never sets it), and held until the session is gone from
     // the list: a split pane leaves a render before the session does (#260 review 1).
     const keepPageForEnded = useRef<string | null>(null)
+    // A plugin's split panes closing because the plugin went off (report 6e3257ff) change what is on screen too, but the
+    // person is at the switch — in the Plugins tab or Settings — and that page stays in front. Set by the effect that
+    // closes them, read by the next render's screen-key effect, and cleared after every render (declared after it).
+    const keepPageForPluginPanes = useRef(false)
     useEffect(() => {
-        if (keepPageForEnded.current) return
+        if (keepPageForEnded.current || keepPageForPluginPanes.current) return
         pluginTabs.hide()
     }, [onScreenSessionKey, pluginTabs.hide])
+    useEffect(() => {
+        keepPageForPluginPanes.current = false
+    })
     // After the screen-key effect, so a removal that changes both in one render is still held there.
     useEffect(() => {
         const ended = keepPageForEnded.current
@@ -1061,9 +1069,10 @@ function App() {
         if (paneId && isDocPaneId(paneId) && docPanes.panes.get(paneId)?.plugin) handleRemoveFromSplit(paneId)
     }
 
-    const handleRemoveFromSplit = (sessionId: string) => {
+    const handleRemoveFromSplit = (sessionId: string) => removeFromSplit([sessionId])
+    const removeFromSplit = (ids: readonly string[]): void => {
         if (!splitLayout) return
-        const result = splitAfterRemove(splitLayout.sessionIds, activeSplitIndex, sessionId, docPanes.returnTo())
+        const result = splitAfterRemoveAll(splitLayout.sessionIds, activeSplitIndex, ids, docPanes.returnTo())
         if (result.kind === 'layout') {
             setSplitLayout({ ...splitLayout, sessionIds: result.sessionIds, sizes: undefined })
             setActiveSplitIndex(result.activeIndex)
@@ -1083,6 +1092,35 @@ function App() {
         setSplitLayout(null)
         setActiveSplitIndex(0)
     }
+
+    // A plugin turned off, removed, crashed or the global switch off: its split panes close, as its tab does
+    // (usePluginTabs). Left open, the pane kept a page that could no longer load and opening it again made a second.
+    // A pane whose own Restart failed (the plugin now broken or incompatible) stays, to show «Restart failed: …».
+    const [restartHeldPlugins, setRestartHeldPlugins] = useState<ReadonlySet<string>>(new Set())
+    const holdForRestart = useCallback((pluginId: string, phase: 'start' | 'ok' | 'failed' | 'closed') => {
+        setRestartHeldPlugins((current) => {
+            const hold = phase === 'start' || phase === 'failed'
+            if (current.has(pluginId) === hold) return current
+            const next = new Set(current)
+            if (hold) next.add(pluginId)
+            else next.delete(pluginId)
+            return next
+        })
+    }, [])
+    const panesCanShow = new Set([...pluginsWithPanel(pluginsOverview), ...pluginsKeptAfterFailedRestart(pluginsOverview, restartHeldPlugins)])
+    const pluginPanesGone = splitLayout ? pluginPanesToClose(splitLayout.sessionIds, docPanes.panes, panesCanShow).join(',') : ''
+    useEffect(() => {
+        if (!pluginPanesGone) return
+        keepPageForPluginPanes.current = true
+        const ids = pluginPanesGone.split(',')
+        for (const id of ids) {
+            const pluginId = docPanes.panes.get(id)?.plugin?.id
+            if (pluginId) holdForRestart(pluginId, 'closed')
+        }
+        removeFromSplit(ids)
+        // removeFromSplit reads this render's split; the key alone says when there is something to close
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pluginPanesGone])
 
     // Handle layout change (resize)
     const handleSplitLayoutChange = (layout: SplitTerminalLayout) => {
@@ -2399,7 +2437,11 @@ function App() {
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
                                                 onActivate={() => setActiveSplitIndex(index)}
-                                                onClose={() => handleRemoveFromSplit(sessionId)}
+                                                onClose={() => {
+                                                    holdForRestart(docPane.plugin!.id, 'closed')
+                                                    handleRemoveFromSplit(sessionId)
+                                                }}
+                                                onRestart={(phase) => holdForRestart(docPane.plugin!.id, phase)}
                                                 onOpenAsTab={() => {
                                                     handleRemoveFromSplit(sessionId)
                                                     pluginTabs.open(docPane.plugin!.id, docPane.plugin!.title)

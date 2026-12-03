@@ -99,6 +99,26 @@ export interface PluginsOverview {
     plugins: PluginStatus[]
 }
 
+/**
+ * The plugins whose panel can be shown now: the global switch on, a panel in the manifest, running or ready. A tab or
+ * a split pane of any other plugin (turned off, removed, crashed, the global switch off) closes — one rule for both
+ * (report 6e3257ff: the split pane used to stay, and opening it again made a second).
+ */
+export function pluginsWithPanel(overview: PluginsOverview): Set<string> {
+    if (!overview.enabled) return new Set()
+    return new Set(overview.plugins.filter((plugin) => plugin.panel && (plugin.state === 'running' || plugin.state === 'ready')).map((plugin) => plugin.id))
+}
+
+/**
+ * Of the plugins whose own split pane pressed Restart and saw it fail (`held`), the ones that are still just failed:
+ * broken or incompatible. Their pane stays to show «Restart failed: <reason>» (fb-1201 r3) instead of closing on it.
+ * Turned off, removed, crashed or the global switch off is not a failed restart — those close as before.
+ */
+export function pluginsKeptAfterFailedRestart(overview: PluginsOverview, held: ReadonlySet<string>): Set<string> {
+    if (!overview.enabled || held.size === 0) return new Set()
+    return new Set(overview.plugins.filter((plugin) => held.has(plugin.id) && (plugin.state === 'broken' || plugin.state === 'incompatible')).map((plugin) => plugin.id))
+}
+
 export interface PluginMentionItem {
     id: string
     label: string
