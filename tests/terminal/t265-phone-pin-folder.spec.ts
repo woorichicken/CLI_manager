@@ -89,6 +89,7 @@ const stored = (userDataDir: string, id: string): StoredSession | undefined =>
         .find((s) => s.id === id)
 
 /** the phone list's children in order: a row's session id, `|` for the pinned divider, `#<id>` for a folder heading */
+// checked within 1.5 s: the list polls every 3 s, so a row there that soon came from the read after the 200
 const phoneOrder = (phone: Page): Promise<string[]> =>
     phone.evaluate(() =>
         Array.from(document.querySelectorAll('[data-testid="phone-session-list"] [data-testid="phone-session-row"], [data-testid="phone-session-list"] [data-testid="phone-pinned-divider"], [data-testid="phone-session-list"] [data-testid="phone-list-folder"]')).map((el) => {
@@ -179,7 +180,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     // the Mac's sidebar moved it with no click there: first, the pinned line under it
     await expect.poll(async () => (await macOrder(page)).slice(0, 2), { timeout: 10_000 }).toEqual([PIN, '|'])
     // the phone's row went first at once (read again after the 200, not at the next poll)
-    await expect.poll(async () => (await phoneOrder(phone)).slice(0, 2), { timeout: 3_000 }).toEqual([PIN, '|'])
+    await expect.poll(async () => (await phoneOrder(phone)).slice(0, 2), { timeout: 1_500 }).toEqual([PIN, '|'])
     await shot(phone, 'pinned-390')
     await shot(page, 'mac-pinned-1280')
 
@@ -189,7 +190,9 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     await tap(cdp, phone, '[data-testid="phone-row-menu-pin"]')
     await expect.poll(() => stored(userDataDir, PIN)?.isPinned, { timeout: 10_000 }).toBeUndefined()
     await expect.poll(async () => (await macOrder(page)).includes('|'), { timeout: 10_000 }).toBe(false)
-    await expect.poll(async () => (await phoneOrder(phone)).includes('|'), { timeout: 3_000 }).toBe(false)
+    await expect.poll(async () => (await phoneOrder(phone)).includes('|'), { timeout: 1_500 }).toBe(false)
+    // back among the others in the Mac's order, not first any more
+    expect((await phoneOrder(phone))[0]).not.toBe(PIN)
 
     // —— Move to Folder ▸ Alpha (empty until now) ——
     await tap(cdp, phone, more(MOVE))
@@ -204,7 +207,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     // the Mac's All sessions draws it under Alpha's row, with no click there
     await expect(page.locator(`[data-session-folder="${ALPHA}"] [data-session-item="${MOVE}"]`)).toBeVisible({ timeout: 10_000 })
     // the phone draws Alpha's heading and the row under it
-    await expect.poll(async () => (await phoneOrder(phone)).slice(0, 2), { timeout: 3_000 }).toEqual([`#${ALPHA}`, MOVE])
+    await expect.poll(async () => (await phoneOrder(phone)).slice(0, 2), { timeout: 1_500 }).toEqual([`#${ALPHA}`, MOVE])
     await shot(phone, 'moved-390')
     await shot(page, 'mac-moved-1280')
 
@@ -218,7 +221,7 @@ test('T265 app: ⋯ → Pin to Top / Unpin and Move to Folder follow on the Mac 
     await expect.poll(() => stored(userDataDir, MOVE)?.sessionFolderId, { timeout: 10_000 }).toBeUndefined()
     await expect(page.locator(`[data-session-folder="${ALPHA}"] [data-session-item="${MOVE}"]`)).toHaveCount(0, { timeout: 10_000 })
     await expect(page.locator(`[data-session-item="${MOVE}"]`).first()).toBeVisible()
-    await expect.poll(async () => (await phoneOrder(phone)).some((x) => x.startsWith('#')), { timeout: 3_000 }).toBe(false)
+    await expect.poll(async () => (await phoneOrder(phone)).some((x) => x.startsWith('#')), { timeout: 1_500 }).toBe(false)
 
     // —— main checks the folder by id: a folder's name, or a session the Mac has not, moves nothing ——
     const refused = await phone.evaluate(

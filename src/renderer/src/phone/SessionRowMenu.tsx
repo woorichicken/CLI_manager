@@ -12,8 +12,7 @@ const MENU_OFFSET_PX = 40
 const MENU_OVERLAP_PX = 4
 /** room kept between the menu and the list's edge */
 const MENU_MARGIN_PX = 8
-/** never shorter than about three items, never taller than the CSS cap */
-const MENU_MIN_PX = 120
+/** never taller than the CSS cap */
 const MENU_MAX_PX = 480
 
 /**
@@ -72,6 +71,8 @@ export function SessionRowMenu({
     // list's bottom — a tap there lands outside and closes it. Measured once as it opens, before paint; the menu never
     // scrolls the list (that moved the head's View ▾ away from under a finger, T248). Taller than its side: it scrolls itself.
     const [place, setPlace] = useState<{ up: boolean; max: number } | null>(null)
+    // Measured as it opens and again when Move opens its folders (the menu grows): a menu that fit below may need
+    // to go over the row now. The side with more room wins once the menu no longer fits where it is.
     useLayoutEffect(() => {
         if (!open) {
             setPlace(null)
@@ -87,8 +88,9 @@ export function SessionRowMenu({
         const below = bottom - (row.top + MENU_OFFSET_PX) - MENU_MARGIN_PX
         const above = row.top + MENU_OVERLAP_PX - top - MENU_MARGIN_PX
         const up = menu.scrollHeight > below && above > below
-        setPlace({ up, max: Math.max(MENU_MIN_PX, Math.min(MENU_MAX_PX, up ? above : below)) })
-    }, [open])
+        // never past the list's edge: the room it has (scrolling inside itself), however little that is
+        setPlace({ up, max: Math.min(MENU_MAX_PX, Math.max(0, up ? above : below)) })
+    }, [open, foldersOpen])
     // Move's folders open inside the menu: keep the last one in the menu's own view
     useEffect(() => {
         const menu = list.current
@@ -96,7 +98,7 @@ export function SessionRowMenu({
         if (!foldersOpen || !menu || !last) return
         const end = last.offsetTop + last.offsetHeight
         if (end > menu.scrollTop + menu.clientHeight) menu.scrollTop = end - menu.clientHeight
-    }, [foldersOpen])
+    }, [foldersOpen, place])
     const change = (path: string, body: unknown, what: string): void => {
         if (busy) return
         setBusy(true)
@@ -108,6 +110,8 @@ export function SessionRowMenu({
             })
             .catch(() => {
                 if (openRef.current) setFailed(`Could not ${what} — try again.`)
+                // a folder or the session gone on the Mac meanwhile (404): read the list, so the menu stops offering it
+                onChanged?.()
             })
             .finally(() => setBusy(false))
     }
