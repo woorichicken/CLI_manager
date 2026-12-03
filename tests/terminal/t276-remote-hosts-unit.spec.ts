@@ -18,7 +18,7 @@ import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { sandbox } from './fixtures/fake-ssh-host'
 
 /**
- * T273 — Settings › Remote hosts, without Electron (decision 0020): how a target becomes an ssh destination and
+ * T276 — Settings › Remote hosts, without Electron (decision 0020): how a target becomes an ssh destination and
  * what it refuses, the stored list, lookups and the «off stops new sessions» rule, the Check against a fake host
  * (and that nothing but `loggedIn`/`authMethod` leaves it), and a port reaching every ssh the app runs.
  */
@@ -32,7 +32,7 @@ function memoryStore(initial: Record<string, unknown> = {}): { get(key: string):
 
 const entry = (over: Partial<RemoteHost> & Pick<RemoteHost, 'id' | 'name' | 'target'>): RemoteHost => ({ enabled: true, createdAt: 1, ...over })
 
-test.describe('T273 remote hosts — targets', () => {
+test.describe('T276 remote hosts — targets', () => {
     test('a target becomes the ssh destination: aliases as they are, a port as ssh:// URI', () => {
         const cases: Array<[string, string]> = [
             ['macmini', 'macmini'],
@@ -72,7 +72,7 @@ test.describe('T273 remote hosts — targets', () => {
     })
 })
 
-test.describe('T273 remote hosts — the list', () => {
+test.describe('T276 remote hosts — the list', () => {
     test('add, edit, turn off, delete; names unique ignoring case; folder cleared by an empty one', () => {
         const store = memoryStore()
         const changes: number[] = []
@@ -150,7 +150,7 @@ test.describe('T273 remote hosts — the list', () => {
     })
 })
 
-test.describe('T273 remote hosts — Check', () => {
+test.describe('T276 remote hosts — Check', () => {
     test('the answer is read after the sentinel; only the fields we ask for come back', () => {
         const parsed = parseRemoteHostCheck(['Welcome to the host', 'tmux=fake', CHECK_SENTINEL, 'tmux=tmux 3.8', 'claude=2.1.335 (Claude Code)', 'codex=-',
             'claudeLogin=true', 'claudeAuth=claude.ai', 'email=someone@example.com', 'tmux=second'].join('\n'))
@@ -207,7 +207,7 @@ test.describe('T273 remote hosts — Check', () => {
     })
 })
 
-test.describe('T273 remote hosts — Check timeout', () => {
+test.describe('T276 remote hosts — Check timeout', () => {
     test('a timed-out Check ends ssh and what ssh started (a ProxyCommand helper), not ssh alone', async () => {
         const box = sandbox({ tmux: false })
         try {
@@ -228,7 +228,7 @@ test.describe('T273 remote hosts — Check timeout', () => {
     })
 })
 
-test.describe('T273 remote hosts — a port reaches every ssh', () => {
+test.describe('T276 remote hosts — a port reaches every ssh', () => {
     test('the launcher, the tmux list and the kill all pass the ssh:// destination', async () => {
         const box = sandbox()
         try {
@@ -259,13 +259,13 @@ test.describe('T273 remote hosts — a port reaches every ssh', () => {
  * Opt-in: `REAL_REMOTE_HOST=<ssh alias>` (and `REAL_REMOTE_URI=ssh://user@host:22` for the port form) runs the
  * Check against a real machine with this Mac's ssh (passed against the Mac mini, 2026-12-03).
  */
-test.describe('T273 remote hosts — a real host', () => {
+test.describe('T276 remote hosts — a real host', () => {
     test.skip(!process.env.REAL_REMOTE_HOST, 'set REAL_REMOTE_HOST=<ssh alias>')
     test('Check reaches the host and reports tmux, claude and the login', async () => {
         test.setTimeout(90_000)
         for (const destination of [process.env.REAL_REMOTE_HOST!, ...(process.env.REAL_REMOTE_URI ? [process.env.REAL_REMOTE_URI] : [])]) {
             const result = await checkRemoteHost(destination)
-            console.log(`[T273 real] ${destination.replace(/^.*@/, '…@')}`, JSON.stringify(result))
+            console.log(`[T276 real] ${destination.replace(/^.*@/, '…@')}`, JSON.stringify(result))
             expect(result.connected, destination).toBe(true)
             expect(result.tmux).toMatch(/^tmux /)
             expect(['logged-in', 'logged-out', 'unknown']).toContain(result.claudeLogin)

@@ -177,15 +177,17 @@ test('T271 Map zoom: keys only with the focus in the Map, the buttons, ⌘ wheel
     await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="map"]').click()
     await expect(map).toHaveAttribute('data-active', 'true')
     expect(await zoomOf(page)).toBe(kept)
-    // a pill clicked at this zoom still goes to its session (below, after a reset, the keys go to the terminal)
-
-    // a pill still goes to its session at a zoom; behind the Map now, the keys zoom the terminal as before
-    await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
-    await expect(map).not.toHaveAttribute('data-active', 'true')
+    // a pill clicked at this zoom opens its session beside the map (fb-1203 b943c54c), and «Go to session» goes there;
+    // behind the Map now, the keys zoom the terminal as before
+    const goViaPanel = async (): Promise<void> => {
+        await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
+        await page.locator(`[data-session-peek="${LEAD}"] [data-testid="chat-thread-open-session"]`).click()
+        await expect(map).not.toHaveAttribute('data-active', 'true')
+    }
+    await goViaPanel()
     await page.locator('[data-page-tab="app:map"]').click()
     await page.locator('[data-map-zoom-reset]').click()
-    await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
-    await expect(map).not.toHaveAttribute('data-active', 'true')
+    await goViaPanel()
     await page.locator(`[data-session-id="${LEAD}"] .xterm`).click()
     await key(c, '=')
     await expect.poll(() => fontSize(page, LEAD)).toBeGreaterThan(startFont)

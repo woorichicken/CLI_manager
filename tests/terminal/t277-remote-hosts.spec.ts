@@ -8,20 +8,20 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { remoteTmuxSessionName } from '../../src/shared/remoteSession'
 
 /**
- * T274 — Settings › Remote hosts in the app (decision 0020), against a fake ssh host (`CLIMANAGER_TEST_SSH`).
+ * T277 — Settings › Remote hosts in the app (decision 0020), against a fake ssh host (`CLIMANAGER_TEST_SSH`).
  *
  * With no hosts, New session's Where offers «Add a remote host…», which opens the Settings tab. There: import an
  * ssh config alias (the file is only read), add one with a port, refuse a bad target and a taken name, Check (tmux,
  * claude, the login), edit, turn off. New session's Where lists only the hosts that are on and fills in the folder.
  * The Control API lists them, refuses a host that is off (also by its raw destination), still opens an alias in no
  * entry, and Checks. Turning off and deleting a host leaves the session open on it running.
- * `T274_SHOTS=<dir>` keeps captures; `T274_BEFORE=1` takes only the «before» captures (an older build) and stops.
+ * `T277_SHOTS=<dir>` keeps captures; `T277_BEFORE=1` takes only the «before» captures (an older build) and stops.
  */
 
 interface Discovery { url: string; token: string }
 
-const SHOTS = process.env.T274_SHOTS
-const BEFORE = process.env.T274_BEFORE === '1'
+const SHOTS = process.env.T277_SHOTS
+const BEFORE = process.env.T277_BEFORE === '1'
 
 async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
@@ -40,7 +40,7 @@ async function controlApi(home: string): Promise<<T = any>(method: string, route
     return async (method, route, body) => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't274' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't277' },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -48,7 +48,7 @@ async function controlApi(home: string): Promise<<T = any>(method: string, route
     }
 }
 
-test.describe('T274 remote hosts', () => {
+test.describe('T277 remote hosts', () => {
     let ctx: LaunchResult | undefined
     let box: Sandbox | undefined
     const temps: string[] = []
@@ -78,15 +78,15 @@ test.describe('T274 remote hosts', () => {
             'esac'
         ].join('\n'))
         chmodSync(path.join(box.bin, 'claude'), 0o755)
-        const macHome = temp('climanager-t274-home-')
+        const macHome = temp('climanager-t277-home-')
         fs.mkdirSync(path.join(macHome, '.ssh'))
         const sshConfig = 'Host *\n  ServerAliveInterval 30\nHost fakehost other-host\n  HostName 127.0.0.1\n'
         fs.writeFileSync(path.join(macHome, '.ssh', 'config'), sshConfig)
-        const apiHome = temp('climanager-t274-api-')
-        const folder = temp('climanager-t274-ws-')
+        const apiHome = temp('climanager-t277-api-')
+        const folder = temp('climanager-t277-ws-')
 
         ctx = await launchAppWithWorkspaces(
-            [{ id: 'ws-t274', name: 'T274 project', path: folder, sessions: [{ id: 's-local', name: 'T274 local' }] }],
+            [{ id: 'ws-t277', name: 'T277 project', path: folder, sessions: [{ id: 's-local', name: 'T277 local' }] }],
             {
                 settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
                 env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') }
@@ -193,7 +193,7 @@ test.describe('T274 remote hosts', () => {
             { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' } },
             { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' } }
         ])
-        const onPort = await api('POST', '/v1/sessions', { path: folder, host: 'Port host', name: 'T274 port' })
+        const onPort = await api('POST', '/v1/sessions', { path: folder, host: 'Port host', name: 'T277 port' })
         expect(onPort.status, JSON.stringify(onPort.json)).toBe(200)
         expect(onPort.json.session.remote).toEqual({ host: 'ssh://bob@fakehost:2200', cwd: null, hostId: portId, claudeAccount: null })
         const portSession = onPort.json.session.id as string
@@ -210,7 +210,7 @@ test.describe('T274 remote hosts', () => {
             expect(refused.json.error.code).toBe('host_disabled')
         }
         // an alias in no entry still opens (v1.43.0 callers); a listed host gives its folder
-        const unlisted = await api('POST', '/v1/sessions', { path: folder, host: 'other-host', name: 'T274 unlisted' })
+        const unlisted = await api('POST', '/v1/sessions', { path: folder, host: 'other-host', name: 'T277 unlisted' })
         expect(unlisted.status, JSON.stringify(unlisted.json)).toBe(200)
         expect(unlisted.json.session.remote).toEqual({ host: 'other-host', cwd: null, hostId: null, claudeAccount: null })
         const checked = await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}/check`)
@@ -230,11 +230,11 @@ test.describe('T274 remote hosts', () => {
         await expect(where.locator('option')).toHaveText(['This Mac', 'Fake host (ssh)'])
         await where.selectOption(fakeId)
         await expect(page.locator('[data-new-session-remote-cwd]')).toHaveValue('~/proj')
-        await page.locator('[data-related-new-name]').fill('T274 remote')
+        await page.locator('[data-related-new-name]').fill('T277 remote')
         await shot(page, 'after-dialog')
         await page.locator('[data-related-new-create]').click()
         await expect(page.locator('[data-new-session-dialog]')).toHaveCount(0)
-        const remoteId = await page.locator('[data-session-item]', { hasText: 'T274 remote' }).first().getAttribute('data-session-item')
+        const remoteId = await page.locator('[data-session-item]', { hasText: 'T277 remote' }).first().getAttribute('data-session-item')
         expect(storedSession(userDataDir, remoteId!).remote).toEqual({ host: 'fakehost', cwd: '~/proj', hostId: fakeId })
         await expect.poll(() => fs.readFileSync(box!.log, 'utf8'), { timeout: 15_000 }).toContain(`tmux-arg ${remoteTmuxSessionName(remoteId!)}`)
         await expect.poll(async () => (await api('POST', `/v1/sessions/${remoteId}/input`, { text: 'echo "AT-$(pwd)"' })).status, { timeout: 15_000 }).toBe(200)

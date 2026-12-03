@@ -100,19 +100,19 @@ token, a host restart or a new launch starts without one. The token files on hos
 
 ## Verification
 
-- `tests/terminal/t273-remote-hosts-unit.spec.ts` — target parsing (forms, each part's guard, ports), the store
+- `tests/terminal/t276-remote-hosts-unit.spec.ts` — target parsing (forms, each part's guard, ports), the store
   (add, rename, unique names, off, delete, 50), lookups, the Check script against a fake host (versions, login,
   nothing but `loggedIn`/`authMethod` leaving the host, ssh failure line), and a port reaching the launcher, the kill
   and the tmux list.
-- `tests/terminal/t274-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
+- `tests/terminal/t277-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
   Where lists enabled entries and prefills the folder; a session from an entry that is turned off and deleted keeps
   running; `/v1/hosts`, `host_disabled`, and an unlisted alias still opening.
-- `tests/terminal/t275-remote-claude-account-unit.spec.ts` — the account choice and its checks, `aswap status` read
+- `tests/terminal/t278-remote-claude-account-unit.spec.ts` — the account choice and its checks, `aswap status` read
   for the alias only, the choice decided once; on a fake host the token reaches the pane (a compound command and the
   shell after it) and is in no launcher, argv or log; a missing file or aswap starts without one; Check's token list.
   `REAL_REMOTE_HOST=<alias>`: each token logs in when read on the host, plain and in a real tmux whose server
-  environment keeps none (Mac mini, 2026-12-03: personal · solhun · work).
-- `tests/terminal/t276-remote-claude-account.spec.ts` — Settings (Follow aswap, one account, a bad name), Check's
+  environment keeps none (Mac mini, 2026-12-03: three tokens).
+- `tests/terminal/t279-remote-claude-account.spec.ts` — Settings (Follow aswap, one account, a bad name), Check's
   tokens, a new session following aswap and the open one keeping its token after a switch, aswap missing and a
   missing file, a forged account from the renderer ignored, a session made while agent-swap is asked not saved over, and no token value in config.json, the launchers,
   argv, the API or the screen.

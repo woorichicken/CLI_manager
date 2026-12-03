@@ -2,6 +2,7 @@ import React, { memo, useCallback, useEffect, useRef } from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
+import { pressAction } from '../../utils/sessionPeek'
 
 /** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
 export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
@@ -47,8 +48,10 @@ interface MapCanvasProps {
     notes?: MapCanvasNotes
     hoverId: string | null
     onHover: (id: string | null) => void
-    /** Click: go to the session (the tab goes to the back). */
+    /** Enter (a keyboard press): go to the session (the tab goes to the back). */
     onGo: (id: string) => void
+    /** Click: the session in a panel beside the map (fb-1203 b943c54c) — after the double-click wait, as before. */
+    onPeek: (id: string) => void
     /** ⌥ Click: beside the one on screen. */
     onBeside: (id: string) => void
     /** Double-click: the map around this session. */
@@ -94,10 +97,10 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * keyboard reaches them). A pill's border and dot are the session's state colour — the status poller's, never a peek.
  *
  * Click and double-click share the pill: a click waits MAP_CLICK_DELAY_MS to see whether a second press follows, so the
- * first half of a double-click does not leave for the session. ⌥ Click and Enter act at once. A waiting click is
+ * first half of a double-click does not open the session's panel. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onBeside, onCenter, card, zoom = 1 }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1 }: MapCanvasProps): React.ReactElement {
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
     const cancelPending = (): void => {
@@ -113,8 +116,8 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     })
 
     // The pills are memoised: their handlers stay the same functions and read the latest callbacks from here.
-    const latest = useRef({ onGo, onBeside, onCenter, onHover })
-    latest.current = { onGo, onBeside, onCenter, onHover }
+    const latest = useRef({ onGo, onPeek, onBeside, onCenter, onHover })
+    latest.current = { onGo, onPeek, onBeside, onCenter, onHover }
     const press = useCallback((event: React.MouseEvent, id: string): void => {
         if (event.altKey) {
             cancelPending()
@@ -122,8 +125,8 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
             if (event.detail < 2) latest.current.onBeside(id)
             return
         }
-        // a keyboard press (detail 0) has no second half to wait for
-        if (event.detail === 0) {
+        // a keyboard press (detail 0) has no second half to wait for, and goes to the session as before
+        if (pressAction(event.detail) === 'go') {
             latest.current.onGo(id)
             return
         }
@@ -131,7 +134,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
         if (event.detail >= 2) return
         const timer = window.setTimeout(() => {
             pendingClick.current = null
-            latest.current.onGo(id)
+            latest.current.onPeek(id)
         }, MAP_CLICK_DELAY_MS)
         pendingClick.current = { timer, id }
     }, [])

@@ -59,7 +59,16 @@ list (List) or as a small map (Map), with the relation filter shared.
 - At a narrow window with the sidebar open, the tab gets only the session area (about 110px at 390 wide); the
   modal covered the whole window. Tests that judged the 390 layout now close the sidebar first.
 - A mouse click on a map pill acts 260ms late (`MAP_CLICK_DELAY_MS`) so the first half of a double-click
-  («center the map here») does not leave for the session. ⌥ click and the keyboard act at once.
+  («center the map here») does not open the session. ⌥ click and the keyboard act at once.
+- **2026-12-03 (reports b943c54c · cd60f1da):** a mouse click on a map pill — and on a Board card — no longer leaves for
+  the session. It opens the session in a panel beside the page, the card Chat's reply threads use (resize, ✕, Esc),
+  with «Go to session» for the old move; an agent session's Chat can be read and sent from there, a shell's panel shows
+  its last lines only (a terminal there would resize the session's pty while its view is hidden — Terminal Rendering
+  Invariant 2). Enter on a pill or a card still goes to the session; ⌥ click and double-click are unchanged.
+  In the panel Esc closes the panel, even with the focus in its message box while the agent works: Stop there is the
+  panel's Stop button only — a glance at another session must not interrupt it (the session's own Chat still stops
+  on Esc). Reading a session in the panel is not «seeing» it: a finished turn keeps its green dot until the session
+  itself is on screen (as in a reply-thread panel).
 - On the Map, a pair the Control API made by first input (`connected`) is drawn like `opened` (solid), and a pair
   that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
   added by hand.

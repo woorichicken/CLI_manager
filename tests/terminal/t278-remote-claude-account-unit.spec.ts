@@ -20,7 +20,7 @@ import { runAgentSwapInLoginShell } from '../../src/main/phone/phoneUsage'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
 /**
- * T275 — a remote host's Claude account (decision 0020), without Electron: the entry's choice (none · follow
+ * T278 — a remote host's Claude account (decision 0020), without Electron: the entry's choice (none · follow
  * aswap · one name) and its checks, `aswap status --json` read for the active alias only, the account decided
  * once per new session, and on a fake host that the token is read inside the pane — it reaches the agent's
  * environment (a compound command and the shell after it too) and is in no launcher, argv or log. The Check
@@ -30,7 +30,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
 const SESSION_ID = 'a1b2c3d4-0000-4000-8000-000000000275'
 /** A made-up token, put together at run time (the secret scan reads test files too). */
-const fakeToken = (): string => ['sk', 'ant', 'oat01', 'T275', randomBytes(16).toString('hex')].join('-')
+const fakeToken = (): string => ['sk', 'ant', 'oat01', 'T278', randomBytes(16).toString('hex')].join('-')
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 const entry = (over: Partial<RemoteHost> & Pick<RemoteHost, 'id' | 'name' | 'target'>): RemoteHost => ({ enabled: true, createdAt: 1, ...over })
@@ -42,7 +42,7 @@ const statusJson = (alias: unknown): string => JSON.stringify({
     totalManagedAccounts: 3
 })
 
-test.describe('T275 Claude account — the host entry', () => {
+test.describe('T278 Claude account — the host entry', () => {
     test('none · follow aswap · one name; a bad name is refused; an edit keeps it unless changed', () => {
         const ok = (input: object) => checkRemoteHostInput({ name: 'Mini', target: 'macmini', ...input }, [])
         expect(ok({})).toMatchObject({ ok: true, fields: { name: 'Mini' } })
@@ -82,7 +82,7 @@ test.describe('T275 Claude account — the host entry', () => {
     })
 })
 
-test.describe('T275 Claude account — follow aswap', () => {
+test.describe('T278 Claude account — follow aswap', () => {
     test("only the active alias is read from `aswap status --json`; the list's shape and odd answers give none", () => {
         expect(aswapActiveAlias(statusJson('solhun'))).toBe('solhun')
         expect(aswapActiveAlias(statusJson('a b'))).toBeNull()
@@ -106,7 +106,7 @@ test.describe('T275 Claude account — follow aswap', () => {
     })
 
     test('the real command line in a real login sh: `aswap status --json`; none on PATH is exit 127', async () => {
-        const home = mkdtempSync(join(tmpdir(), 't275-home-'))
+        const home = mkdtempSync(join(tmpdir(), 't278-home-'))
         const bin = join(home, 'bin')
         mkdirSync(bin)
         const saved = { PATH: process.env.PATH, HOME: process.env.HOME, ENV: process.env.ENV }
@@ -160,7 +160,7 @@ async function runLauncher(box: Sandbox, target: RemoteTarget, lines: string[]):
     return { launcher: readFileSync(launcherPath, 'utf8'), output }
 }
 
-test.describe('T275 Claude account — the token is read on the host, inside the pane', () => {
+test.describe('T278 Claude account — the token is read on the host, inside the pane', () => {
     test('it reaches the agent (a compound command and the shell after it too) and is in no launcher, argv or log', async () => {
         const box = sandbox()
         try {
@@ -227,7 +227,7 @@ test.describe('T275 Claude account — the token is read on the host, inside the
     })
 })
 
-test.describe('T275 Claude account — Check lists the tokens', () => {
+test.describe('T278 Claude account — Check lists the tokens', () => {
     test('names re-checked, at most 12, each one\'s login; nothing of a token or the account leaves the host', async () => {
         expect(parseRemoteHostCheck([CHECK_SENTINEL, 'tmux=-', 'token.work=true', 'token.old=false', 'token.odd=', 'token.a;b=true', 'token.work=false',
             ...Array.from({ length: 20 }, (_, i) => `token.t${i}=true`)].join('\n'))?.claudeTokens).toEqual([
@@ -270,26 +270,26 @@ test.describe('T275 Claude account — Check lists the tokens', () => {
  * launcher uses log Claude in (read on the host) — plain and inside a real tmux, whose server environment keeps
  * no token — and the Check lists each token's login. Only `loggedIn` is read; no value is printed.
  */
-test.describe('T275 Claude account — a real host', () => {
+test.describe('T278 Claude account — a real host', () => {
     test.skip(!process.env.REAL_REMOTE_HOST, 'set REAL_REMOTE_HOST=<ssh alias>')
     test('each token logs in, read on the host; the tmux server keeps none; Check lists them', async () => {
         test.setTimeout(120_000)
         const host = process.env.REAL_REMOTE_HOST!
         const check = await checkRemoteHost(host)
-        console.log('[T275 real] tokens', JSON.stringify(check.claudeTokens))
+        console.log('[T278 real] tokens', JSON.stringify(check.claudeTokens))
         expect(check.connected).toBe(true)
         expect(check.claudeTokens?.length).toBeGreaterThan(0)
         expect(JSON.stringify(check)).not.toMatch(/sk-ant|@[a-z0-9-]+\.[a-z]{2,}/i)
         const name = check.claudeTokens![0].name
         const status = `claude auth status --json 2>/dev/null | grep -o '"loggedIn": *[a-z]*'`
         const lines = remoteClaudeAccountLines({ via: 'fixed', name }).join('\n')
-        const socket = 'climanager-t275'
-        const out = `/tmp/climanager-t275-${process.pid}`
+        const socket = 'climanager-t278'
+        const out = `/tmp/climanager-t278-${process.pid}`
         const script = [
             // plain, as the launcher's no-tmux path
             `(${lines}\n${status})`,
             // in a real tmux, as a new session's pane; the server's own environment must not hold the token
-            `tmux -L ${socket} -f /dev/null new-session -d -s t275 ${shQuote(`${lines}; ${status} > ${out}`)}`,
+            `tmux -L ${socket} -f /dev/null new-session -d -s t278 ${shQuote(`${lines}; ${status} > ${out}`)}`,
             'sleep 6',
             `cat ${out}; rm -f ${out}`,
             `tmux -L ${socket} show-environment -g 2>/dev/null | grep -c CLAUDE_CODE_OAUTH_TOKEN`,
@@ -297,7 +297,7 @@ test.describe('T275 Claude account — a real host', () => {
         ].join('\n')
         const result = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, `exec "$SHELL" -lc ${shQuote(script)}`], { encoding: 'utf8', timeout: 60_000 })
         const answer = result.stdout.trim().split('\n')
-        console.log('[T275 real]', name, answer)
+        console.log('[T278 real]', name, answer)
         expect(answer.slice(0, 2)).toEqual(['"loggedIn": true', '"loggedIn": true'])
         expect(answer[2]).toBe('0')
         expect(result.stdout + result.stderr).not.toMatch(/sk-ant/)
