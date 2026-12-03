@@ -123,6 +123,15 @@ test('T275 a Map pill opens its session beside the map (fb-1203 b943c54c)', asyn
     await page.locator('[data-map-view-option="map"]').click()
     await expect(peek(page)).toHaveCount(0)
 
+    // zoomed in (125%, #261): a pill click still opens the panel — the click lands on the scaled pill
+    await page.locator('[data-map-zoom-in]').click()
+    await page.locator('[data-map-zoom-in]').click()
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-map-zoom', '1.25')
+    await pill(page, KID).click()
+    await expect(peek(page, KID)).toBeVisible()
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await expect(page.locator('[data-map-canvas]')).toHaveAttribute('data-map-zoom', '1.25')
+
     // «Go to session» from the panel
     await pill(page, AGENT).click()
     await peek(page, AGENT).getByTestId('chat-thread-open-session').click()

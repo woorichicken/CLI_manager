@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { FolderOpen, Github, Puzzle, RotateCw, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { FolderOpen, Github, PanelTop, Puzzle, RotateCw, Trash2 } from 'lucide-react'
 import { installedGithubRepos, type PluginInstallPreview, type PluginPreviewResult, type PluginStatus } from '../../../../shared/plugins'
 import { usePlugins } from '../../hooks/usePlugins'
 import { GithubSpecPreview } from './GithubSpecPreview'
@@ -119,7 +119,12 @@ function PluginRow({ plugin, globalOn, onPreview }: { plugin: PluginStatus; glob
     )
 }
 
-export function PluginSettings() {
+/**
+ * `onOpenAsTab`: given in the Settings window only — «Open in a tab» moves this panel to the Plugins tab
+ * (fb-1203 49215849). The tab itself draws the panel without it.
+ */
+export function PluginSettings({ onOpenAsTab }: { onOpenAsTab?: () => string | void } = {}) {
+    const [tabNote, setTabNote] = useState<string | null>(null)
     const { overview } = usePlugins()
     const [spec, setSpec] = useState('')
     const [loading, setLoading] = useState(false)
@@ -127,6 +132,13 @@ export function PluginSettings() {
     const [preview, setPreview] = useState<PluginInstallPreview | null>(null)
     const [approving, setApproving] = useState(false)
     const [approveError, setApproveError] = useState<string | null>(null)
+    // A preview still waiting when the panel goes away (Settings closed, the Plugins tab closed) is cancelled, so a
+    // GitHub clone made for it does not stay behind (decision 0016: nothing is kept before approval)
+    const waiting = useRef<string | null>(null)
+    waiting.current = preview?.token ?? null
+    useEffect(() => () => {
+        if (waiting.current) void window.api.cancelPluginInstall(waiting.current)
+    }, [])
 
     const take = (result: Promise<PluginPreviewResult>, quiet = false): void => {
         setLoading(true)
@@ -166,12 +178,26 @@ export function PluginSettings() {
                 <div className="flex items-start justify-between gap-4">
                     <div>
                         <h3 className="text-sm font-semibold text-white mb-1">Plugins</h3>
+                        {tabNote && <p className="text-xs text-blue-300 mb-1" data-testid="plugins-open-tab-note">{tabNote}</p>}
                         <p className="text-xs text-gray-400">
                             Code someone wrote, run on this Mac with your account's rights — like a script you run in a terminal. Install only what you
                             would run yourself. Off: no plugin runs.
                         </p>
                     </div>
-                    <Toggle on={overview.enabled} onClick={() => void window.api.setPluginsEnabled(!overview.enabled)} testId="plugins-global" label="Turn on plugins" />
+                    <div className="flex items-center gap-3 shrink-0">
+                        {onOpenAsTab && (
+                            <button
+                                type="button"
+                                onClick={() => setTabNote(onOpenAsTab() || null)}
+                                data-testid="plugins-open-tab"
+                                className="px-2.5 py-1 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 flex items-center gap-1.5 whitespace-nowrap"
+                                title="Open plugins in a tab beside your sessions"
+                            >
+                                <PanelTop size={13} /> Open in a tab
+                            </button>
+                        )}
+                        <Toggle on={overview.enabled} onClick={() => void window.api.setPluginsEnabled(!overview.enabled)} testId="plugins-global" label="Turn on plugins" />
+                    </div>
                 </div>
             </div>
 
@@ -202,6 +228,12 @@ export function PluginSettings() {
                     <input
                         value={spec}
                         onChange={(event) => setSpec(event.target.value)}
+                        // Esc clears the words first; the next Esc leaves the Plugins tab (#261 review N3)
+                        onKeyDown={(event) => {
+                            if (event.key !== 'Escape' || event.nativeEvent.isComposing || !spec) return
+                            event.preventDefault()
+                            setSpec('')
+                        }}
                         placeholder="GitHub link, owner/repo or owner/repo@commit"
                         spellCheck={false}
                         className="flex-1 min-w-0 px-2 py-1.5 text-xs font-mono rounded bg-black/30 border border-white/10 text-gray-200 placeholder:text-gray-600 focus:outline-none focus:border-violet-500/60"

@@ -179,7 +179,8 @@ export function SplitTerminalHeader({
 
     // The single-view header's controls at its sizes (p-2, 16px icons, labelled toggles).
     function renderWideActions() {
-        const buttonClass = 'p-2 hover:bg-white/10 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+        // h-7 like the single-view header (fb-1203 0027b93a): every control the checklist chip's height
+        const buttonClass = 'h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
         return (
             <div className="flex items-center gap-2 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
                 {isAgentSession(session) && <SessionViewToggle sessionId={session.id} labels />}
@@ -199,7 +200,7 @@ export function SplitTerminalHeader({
                 <button onClick={handleSettingsClick} className={buttonClass} title="Settings">
                     <Settings size={16} className="text-gray-400" />
                 </button>
-                <button onClick={handleRemoveClick} className="p-2 hover:bg-red-500/20 rounded transition-colors" title="Remove from split">
+                <button onClick={handleRemoveClick} className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-red-500/20 rounded transition-colors" title="Remove from split">
                     <X size={16} className="text-gray-400 hover:text-red-400" />
                 </button>
             </div>

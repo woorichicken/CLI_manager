@@ -8,7 +8,7 @@ import {
 } from '../../src/main/systemMonitorInfo'
 
 /**
- * T150 — System Monitor popover, without Electron (fb-1117 9aebd089 · 67732aa2).
+ * T150 — System Monitor (now a tab), without Electron (fb-1117 9aebd089 · 67732aa2).
  *
  * Disk: real `df -kP` output from a Mac on 2026-11-17. `/` is the sealed system volume (11% used)
  * while the disk is 90% full; the popover read `/` and said 11Gi of 926Gi. The data volume's line

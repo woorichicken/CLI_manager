@@ -36,13 +36,17 @@ interface SettingsProps {
     onSave?: (settings: UserSettings) => void
     initialCategory?: SettingsCategory
     onResetOnboarding?: () => void
+    /** Plugins › «Open in a tab» (fb-1203 49215849): the App opens the Plugins tab */
+    onOpenPluginsTab?: () => void
 }
 
 /** How long the search keeps looking for a found setting's title while its tab draws (some load their parts). */
 const REVEAL_TRIES = 20
 const REVEAL_TRY_MS = 50
 
-export function Settings({ isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding }: SettingsProps) {
+export function Settings({ isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab }: SettingsProps) {
+    /** What was loaded on open, to tell whether «Open in a tab» may close the window without dropping an edit. */
+    const loadedRef = useRef<{ settings?: string; templates?: string; loop?: string }>({})
     const [settings, setSettings] = useState<UserSettings>({
         theme: 'dark',
         fontSize: 14,
@@ -105,6 +109,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         if (isOpen) {
             setActiveCategory(initialCategory)
             // Load settings from main process
+            loadedRef.current = {}
             window.api.getSettings().then((loadedSettings: UserSettings) => {
                 if (loadedSettings) {
                     // Auto-fix: trim custom editor path if it has whitespace
@@ -118,6 +123,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                     }
 
                     setSettings(cleanedSettings)
+                    loadedRef.current.settings = JSON.stringify(cleanedSettings)
                     // Check if current shell is a custom path
                     setIsCustomShell(!standardShells.includes(loadedSettings.defaultShell))
                     // Check if current editor is custom
@@ -139,13 +145,17 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             })
 
             // Load templates
-            window.api.getTemplates().then(setTemplates).catch(() => {
+            window.api.getTemplates().then((loaded) => {
+                loadedRef.current.templates = JSON.stringify(loaded)
+                setTemplates(loaded)
+            }).catch(() => {
                 // If getTemplates is not available, use empty array
             })
 
             // Load loop detection config
             window.api.getLoopConfig().then((result) => {
                 if (result?.success && result.data) {
+                    loadedRef.current.loop = JSON.stringify(result.data)
                     setLoopConfig(result.data)
                 }
             }).catch(() => {
@@ -1451,7 +1461,20 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                 </div>
                             )}
 
-                            {activeCategory === 'plugins' && <PluginSettings />}
+                            {activeCategory === 'plugins' && (
+                                <PluginSettings
+                                    onOpenAsTab={onOpenPluginsTab ? () => {
+                                        onOpenPluginsTab()
+                                        const loaded = loadedRef.current
+                                        const edited = (loaded.settings !== undefined && loaded.settings !== JSON.stringify(settings))
+                                            || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
+                                            || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
+                                        // an unsaved edit elsewhere in Settings stays: the tab opens behind, Save or Cancel shows it
+                                        if (edited) return 'Opened in a tab. Save or Cancel your other changes to see it.'
+                                        onClose()
+                                    } : undefined}
+                                />
+                            )}
 
                             {activeCategory === 'phone' && (
                                 <PhoneSettings

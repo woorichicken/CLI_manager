@@ -4,7 +4,7 @@ import { QueueActionResult, StatusAction, StatusCommandResult, StatusReport, Sta
 
 /**
  * Status panel — runs the user's `statusCommand` when the System Monitor opens and hands its JSON
- * (StatusReport v1) to the popover. No background polling: like the rest of the popover, it costs
+ * (StatusReport v1) to the System Monitor tab. No background polling: like the rest of that tab, it costs
  * nothing until someone looks.
  *
  * The app ships to other people, so it knows only the report's shape — which queues exist is the
@@ -145,7 +145,7 @@ export function runStatusAction(
 }
 
 export interface StatusService {
-    /** The report the popover and `GET /v1/queues` show. Concurrent callers share one run. */
+    /** The report the System Monitor tab and `GET /v1/queues` show. Concurrent callers share one run. */
     report(): Promise<StatusCommandResult>
     /** Runs one action after a fresh report confirms the row still offers it. */
     act(source: string, item: string, action: string): Promise<QueueActionResult>
