@@ -55,6 +55,11 @@ interface MapCanvasProps {
     onCenter: (id: string) => void
     /** The hovered node's card, placed by the canvas. */
     card?: React.ReactNode
+    /**
+     * Drawn this much larger or smaller (fb-1203 942dddd9). The layout stays the same — the drawing is scaled and the
+     * box it takes in the scroll area grows with it, so the page scrolls over a zoomed map.
+     */
+    zoom?: number
 }
 
 function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string): string {
@@ -92,7 +97,7 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * first half of a double-click does not leave for the session. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onBeside, onCenter, card }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onBeside, onCenter, card, zoom = 1 }: MapCanvasProps): React.ReactElement {
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
     const cancelPending = (): void => {
@@ -162,7 +167,11 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     }
 
     return (
-        <div className="relative shrink-0" style={{ width: layout.width, height }} data-map-canvas>
+        <div className="relative shrink-0" style={{ width: layout.width * zoom, height: height * zoom }} data-map-canvas data-map-zoom={zoom}>
+        <div
+            className="absolute left-0 top-0"
+            style={{ width: layout.width, height, transform: zoom === 1 ? undefined : `scale(${zoom})`, transformOrigin: '0 0' }}
+        >
             <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={height} aria-hidden>
                 {layout.edges.map(drawEdge)}
             </svg>
@@ -212,6 +221,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
                     {card}
                 </div>
             )}
+        </div>
         </div>
     )
 }

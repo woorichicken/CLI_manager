@@ -173,3 +173,78 @@ export function tabsToClose(ids: string[], id: string, scope: TabCloseScope): st
     const index = ids.indexOf(id)
     return index < 0 ? [] : ids.slice(index + 1)
 }
+
+/**
+ * Where a page tab (Board, Map, System Monitor, Plugins, a plugin's page) sits among the session tabs after the person
+ * dragged it there (fb-1203 d9eeace2). Memory only — never in the stored `sessionTabs`: after a restart the page tabs
+ * are closed anyway. A page tab without a slot sits after the session tabs, where it opens.
+ *
+ * The session tabs around it can change while it stays: a preview tab is replaced in place by another session, a tab
+ * closes, a new one opens. So the slot keeps both neighbours and the count before it, read in that order.
+ */
+export interface PageTabSlot {
+    /** The session tab right before it; null = first in the row. */
+    after: string | null
+    /** The session tab right after it; null = after every session tab. */
+    before: string | null
+    /** How many session tabs were before it — the last resort when both neighbours are gone. */
+    index: number
+}
+
+export type TabRowItem = { kind: 'session'; id: string } | { kind: 'page'; id: string }
+
+/** How many session tabs come before the page, by the first neighbour still open, else by the count. */
+function slotPosition(sessionIds: string[], slot: PageTabSlot | undefined): number {
+    if (!slot) return sessionIds.length
+    if (slot.after === null) return 0
+    const after = sessionIds.indexOf(slot.after)
+    if (after >= 0) return after + 1
+    if (slot.before !== null) {
+        const before = sessionIds.indexOf(slot.before)
+        if (before >= 0) return before
+    }
+    return Math.max(0, Math.min(sessionIds.length, slot.index))
+}
+
+/**
+ * The tab row left to right: the session tabs in their order, each page tab at its slot. Page tabs in the same place
+ * keep the order they are listed in; those without a slot come last.
+ */
+export function tabRow(sessionIds: string[], pages: ReadonlyArray<{ id: string; slot?: PageTabSlot }>): TabRowItem[] {
+    const placed = pages.map((page) => ({ id: page.id, at: slotPosition(sessionIds, page.slot), free: !page.slot }))
+    const row: TabRowItem[] = []
+    for (let at = 0; at <= sessionIds.length; at++) {
+        for (const page of placed) if (page.at === at && !page.free) row.push({ kind: 'page', id: page.id })
+        if (at < sessionIds.length) row.push({ kind: 'session', id: sessionIds[at] })
+    }
+    for (const page of placed) if (page.free) row.push({ kind: 'page', id: page.id })
+    return row
+}
+
+/** Moves `id` to `toIndex` in the row (the index in the row without it, as `moveSessionTab`). */
+export function moveInTabRow(row: TabRowItem[], id: string, toIndex: number): TabRowItem[] {
+    const item = row.find((entry) => entry.id === id)
+    if (!item) return row
+    const rest = row.filter((entry) => entry.id !== id)
+    const at = Math.max(0, Math.min(rest.length, toIndex))
+    return [...rest.slice(0, at), item, ...rest.slice(at)]
+}
+
+/**
+ * A row back into its two lists: the session tabs' order, and each page tab's slot in row order — what the row keeps
+ * after a drag. A page that ends up after every session tab still gets a slot: it was placed there on purpose.
+ */
+export function splitTabRow(row: TabRowItem[]): { sessionIds: string[]; pages: Array<{ id: string; slot: PageTabSlot }> } {
+    const sessionIds = row.filter((entry) => entry.kind === 'session').map((entry) => entry.id)
+    const pages: Array<{ id: string; slot: PageTabSlot }> = []
+    let before = 0
+    row.forEach((entry, at) => {
+        if (entry.kind === 'session') {
+            before++
+            return
+        }
+        const next = row.slice(at + 1).find((other) => other.kind === 'session')
+        pages.push({ id: entry.id, slot: { after: before > 0 ? sessionIds[before - 1] : null, before: next?.id ?? null, index: before } })
+    })
+    return { sessionIds, pages }
+}

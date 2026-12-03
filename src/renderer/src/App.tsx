@@ -34,7 +34,8 @@ import { ParentSessionButton, SessionHistoryButtons } from './components/Session
 import { useSessionHistory } from './hooks/useSessionHistory'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
-import { SystemMonitorPopover } from './components/SystemMonitorPopover'
+import { SystemMonitorPage } from './components/SystemMonitorPage'
+import { PluginsPage } from './components/Plugins/PluginsPage'
 import { Onboarding } from './components/Onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
@@ -63,10 +64,11 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
+import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
@@ -135,8 +137,6 @@ function App() {
     const [diffModalOpen, setDiffModalOpen] = useState(false)
     const [fileSearchOpen, setFileSearchOpen] = useState(false)
     const [fileSearchMode, setFileSearchMode] = useState<'files' | 'content'>('files')
-    const [showMonitor, setShowMonitor] = useState(false)
-    const monitorButtonRef = useRef<HTMLButtonElement>(null)
 
     // Session memo refs (keyed by session ID)
     const memoRefsMap = useRef<Map<string, SessionMemoHandle>>(new Map())
@@ -664,8 +664,8 @@ function App() {
     // settings.fontSize는 UI용이므로 별도의 terminalFontSize 상태를 조절
     useEffect(() => {
         const cleanup = window.api.onTerminalZoom((key: string) => {
-            // a document with the focus zooms itself, not the terminals (5c6ddf8f)
-            if (zoomFocusedDocument(key)) return
+            // a document or the Map with the focus zooms itself, not the terminals (5c6ddf8f · fb-1203 942dddd9)
+            if (zoomFocusedDocument(key) || zoomFocusedMap(key)) return
             // Cmd/Ctrl + = 또는 + (확대)
             if (key === '=' || key === '+') {
                 setTerminalFontSize(prev => Math.min(prev + FONT_SIZE_STEP, MAX_FONT_SIZE))
@@ -2063,6 +2063,8 @@ function App() {
                         )}
                     </div>
                     {/* A row wider than the header scrolls sideways (no bar) instead of covering the left side */}
+                    {/* Every control here is h-7 (28px), the checklist chip's height, so the row lines up (fb-1203 0027b93a);
+                        the split view's low row (h-6) keeps its own small sizes */}
                     <div className="flex items-center gap-2 no-drag min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
                         {/* Terminal | Chat — first on the right, where the button row never covers it (found-defects:
                             at 390 the row pushes into the left group). Read the live session: cliToolName arrives
@@ -2097,6 +2099,7 @@ function App() {
                                 compact={Boolean(splitLayout)}
                                 blockedReason={docPanes.blockedReason}
                                 onOpenTab={pluginTabs.open}
+                                onManage={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                                 onOpenPanel={(pluginId, title) => docPanes.placeBeside({ path: '', plugin: { id: pluginId, title } })}
                             />
                         )}
@@ -2111,7 +2114,7 @@ function App() {
                                             setFileSearchOpen(true)
                                         }
                                     }}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
                                     title={hint('Search Files', 'fileSearch')}
                                     disabled={!activeWorkspace}
                                 >
@@ -2121,7 +2124,7 @@ function App() {
                                 {showHeaderButton('sourceControl') && (
                                 <button
                                     onClick={() => setGitPanelOpen(true)}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
                                     title="Source Control"
                                 >
                                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400">
@@ -2137,7 +2140,7 @@ function App() {
                                     onClick={() => {
                                         if (activeWorkspace) setDiffModalOpen(true)
                                     }}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed"
                                     title="Review Diff"
                                     disabled={!activeWorkspace}
                                 >
@@ -2153,7 +2156,7 @@ function App() {
                                             console.error('Failed to open Loop Dashboard:', err)
                                         }
                                     }}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
                                     title="Open Loop Dashboard"
                                 >
                                     <Repeat size={16} className="text-gray-400" />
@@ -2161,9 +2164,9 @@ function App() {
                                 )}
                                 {showHeaderButton('systemMonitor') && (
                                 <button
-                                    ref={monitorButtonRef}
-                                    onClick={() => setShowMonitor(prev => !prev)}
-                                    className={`p-2 hover:bg-white/10 rounded transition-colors no-drag ${showMonitor ? 'bg-white/10' : ''}`}
+                                    // a tab now (fb-1203 b5891d5d): opens it, or sends it back when it is in front
+                                    onClick={() => pluginTabs.activeId === MONITOR_TAB_ID ? pluginTabs.hide() : pluginTabs.open(MONITOR_TAB_ID, 'System Monitor')}
+                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === MONITOR_TAB_ID ? 'bg-white/10' : ''}`}
                                     title="System Monitor"
                                 >
                                     <Monitor size={16} className="text-gray-400" />
@@ -2171,7 +2174,7 @@ function App() {
                                 )}
                                 <button
                                     onClick={() => handleOpenSettings('general')}
-                                    className="p-2 hover:bg-white/10 rounded transition-colors no-drag"
+                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
                                     title={hint('Settings', 'toggleSettings')}
                                 >
                                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-gray-400">
@@ -2200,13 +2203,14 @@ function App() {
                         compact={Boolean(splitLayout)}
                         // a renamed tab is one the person means to keep
                         onRename={(id, name) => { sessionTabs.keepTab(id); return renameSessionById(id, name) }}
-                        pages={pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, title: tab.title }))}
+                        pages={pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, title: tab.title, slot: tab.slot }))}
                         activePageId={pluginTabs.activeId}
                         onSelectPage={(pluginId) => {
                             const tab = pluginTabs.tabs.find((entry) => entry.pluginId === pluginId)
                             if (tab) pluginTabs.open(tab.pluginId, tab.title)
                         }}
                         onClosePage={pluginTabs.close}
+                        onArrangePages={pluginTabs.arrange}
                     />
                 )}
                 {/* With no tab yet the row's height stays reserved. Hidden terminals take their pty size from this
@@ -2294,6 +2298,18 @@ function App() {
                                 }}
                                 onShowBeside={showBeside}
                                 onBack={pluginTabs.hide}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                            />
+                        ) : tab.pluginId === MONITOR_TAB_ID ? (
+                            <SystemMonitorPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                            />
+                        ) : tab.pluginId === PLUGINS_TAB_ID ? (
+                            <PluginsPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
@@ -2666,19 +2682,12 @@ function App() {
                 />
             </div>
 
-            {/* System Monitor Popover */}
-            {showMonitor && (
-                <SystemMonitorPopover
-                    anchorRef={monitorButtonRef}
-                    onClose={() => setShowMonitor(false)}
-                />
-            )}
-
             {/* Settings Modal */}
             <Settings
                 isOpen={settingsOpen}
                 onClose={() => setSettingsOpen(false)}
                 onSave={handleSaveSettings}
+                onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                 initialCategory={settingsCategory}
                 onResetOnboarding={() => {
                     setShowOnboarding(true)

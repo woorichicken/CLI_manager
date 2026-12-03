@@ -51,7 +51,7 @@ export function ParentSessionButton({ parents, onShow }: ParentSessionButtonProp
     return (
         <button
             onClick={() => onShow(parent.id)}
-            className="flex items-center gap-1 max-w-[180px] px-2 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors no-drag"
+            className="flex items-center gap-1 max-w-[180px] px-2 h-7 shrink-0 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors no-drag"
             title={`Go to the session above this one: ${parent.name}`}
             data-parent-session={parent.id}
         >

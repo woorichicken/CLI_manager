@@ -15,6 +15,8 @@ import { RelatedList } from '../RelatedSessions/RelatedList'
 import { MapCanvas } from './MapCanvas'
 import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
+import { MapZoomControls } from './MapZoomControls'
+import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
 
 /**
  * How long a pointer rests on a pill before its card reads the session's last line. Without it, sweeping across the
@@ -146,6 +148,55 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         observer.observe(body)
         return () => observer.disconnect()
     }, [around, scope.view])
+    // Zoom (fb-1203 942dddd9): drawn larger or smaller, laid out the same — the layout above never sees it
+    const [zoom, setZoomState] = useState(rememberedMapZoom)
+    /** The point to hold still while a wheel zoom lands: the pointer's place in the scroll box, and the zoom it left. */
+    const anchor = useRef<{ x: number; y: number; from: number } | null>(null)
+    const setZoom = useCallback((next: number, at?: { x: number; y: number }) => {
+        setZoomState((current) => {
+            if (next === current) return current
+            const body = bodyRef.current
+            // the buttons and keys hold the middle of what is on screen
+            anchor.current = { ...(at ?? { x: (body?.clientWidth ?? 0) / 2, y: (body?.clientHeight ?? 0) / 2 }), from: current }
+            rememberMapZoom(next)
+            return next
+        })
+    }, [])
+    const zoomRef = useRef(zoom)
+    zoomRef.current = zoom
+    useLayoutEffect(() => {
+        const body = bodyRef.current
+        const held = anchor.current
+        anchor.current = null
+        if (!body || !held) return
+        body.scrollLeft = scrollKeepingPoint(body.scrollLeft, held.x, held.from, zoom)
+        body.scrollTop = scrollKeepingPoint(body.scrollTop, held.y, held.from, zoom)
+    }, [zoom])
+    const showsCanvas = !(around && tree && scope.view === 'list')
+    // ⌘+ / ⌘- / ⌘0 reach the Map only while the focus is in it and the map is drawn (not the List)
+    useEffect(() => {
+        const page = root.current
+        if (!active || !showsCanvas || !page) return
+        setMapZoomTarget({ root: page, zoom: (key) => {
+            const next = nextMapZoom(zoomRef.current, key)
+            if (next !== null) setZoom(next)
+        } })
+        return () => setMapZoomTarget(null)
+    }, [active, showsCanvas, setZoom])
+    // ⌘ wheel or a pinch (ctrlKey): native and not passive, or the page could not stop the scroll
+    useEffect(() => {
+        const body = bodyRef.current
+        if (!active || !showsCanvas || !body) return
+        const onWheel = (event: WheelEvent): void => {
+            if (!event.metaKey && !event.ctrlKey) return
+            event.preventDefault()
+            const box = body.getBoundingClientRect()
+            setZoom(wheelMapZoom(zoomRef.current, event.deltaY), { x: event.clientX - box.left, y: event.clientY - box.top })
+        }
+        body.addEventListener('wheel', onWheel, { passive: false })
+        return () => body.removeEventListener('wheel', onWheel)
+    }, [active, showsCanvas, setZoom, around, scope.view])
+
     const aroundLayout = useMemo(
         () => (around && tree && scope.view === 'map' ? aroundMapLayout(tree, around, filter, bodyWidth) : null),
         [around, tree, scope.view, filter, bodyWidth]
@@ -260,7 +311,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         onGo: go,
         onBeside: props.onShowBeside,
         onCenter: center,
-        card: card ? <MapNodeCard model={card} /> : undefined
+        card: card ? <MapNodeCard model={card} /> : undefined,
+        zoom
     }
 
     return (
@@ -308,6 +360,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                     escapeRef={escapeRef}
                 />
             ) : (
+                <div className="relative flex-1 min-h-0 flex flex-col">
                 <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll>
                     {aroundLayout ? (
                         <MapCanvas
@@ -323,9 +376,14 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                         <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                     )}
                 </div>
+                <MapZoomControls zoom={zoom} onZoom={(key) => {
+                    const next = nextMapZoom(zoom, key)
+                    if (next !== null) setZoom(next)
+                }} />
+                </div>
             )}
             <div className="shrink-0 px-4 py-1.5 border-t border-white/10 text-[11px] text-gray-500 truncate" data-map-status>
-                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Esc goes back to the session tab
+                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · ⌘+ ⌘- or ⌘ scroll to zoom · Esc goes back to the session tab
             </div>
         </div>
     )

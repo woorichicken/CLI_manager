@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PluginsOverview } from '../../../shared/plugins'
 import type { AppPageTabWithStatus } from '../../../shared/types'
+import type { PageTabSlot } from '../../../shared/sessionTabs'
 
 export interface PluginTab {
     /** The plugin's id, or an app page's id (`app:…` — a plugin id cannot hold a colon) */
     pluginId: string
     title: string
+    /**
+     * Where the person dragged it among the session tabs (fb-1203 d9eeace2). Memory only, like the tab itself;
+     * absent = after the session tabs, where a page tab opens.
+     */
+    slot?: PageTabSlot
 }
 
 /**
@@ -14,6 +20,10 @@ export interface PluginTab {
  */
 export const BOARD_TAB_ID = 'app:board'
 export const MAP_TAB_ID = 'app:map'
+/** The System Monitor as a tab (fb-1203 b5891d5d) — it was a popover under its header button. */
+export const MONITOR_TAB_ID = 'app:monitor'
+/** Settings › Plugins as a tab (fb-1203 49215849) — the Settings window stays a Save/Cancel window. */
+export const PLUGINS_TAB_ID = 'app:plugins'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
@@ -55,6 +65,8 @@ export interface PluginTabsApi {
     close: (pluginId: string) => void
     /** Sends the page to the back — a session tab, a sidebar row or a link shows a session. */
     hide: () => void
+    /** A drag in the tab row placed page tabs among the sessions: their new order and places (fb-1203 d9eeace2). */
+    arrange: (slots: Array<{ id: string; slot: PageTabSlot }>) => void
 }
 
 /**
@@ -92,6 +104,19 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
 
     const hide = useCallback(() => setActiveId(null), [])
 
+    const arrange = useCallback((slots: Array<{ id: string; slot: PageTabSlot }>) => {
+        setTabs((current) => {
+            const byId = new Map(current.map((tab) => [tab.pluginId, tab]))
+            const placed = slots.flatMap(({ id, slot }) => {
+                const tab = byId.get(id)
+                return tab ? [{ ...tab, slot }] : []
+            })
+            // a tab the drag did not know about (opened mid-drag) keeps its place at the end
+            const rest = current.filter((tab) => !slots.some((entry) => entry.id === tab.pluginId))
+            return [...placed, ...rest]
+        })
+    }, [])
+
     useEffect(() => {
         const onRequest = (event: Event): void => {
             const detail = (event as CustomEvent<{ id?: unknown; title?: unknown }>).detail
@@ -101,5 +126,5 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
     }, [open])
 
-    return { tabs, activeId, open, close, hide }
+    return { tabs, activeId, open, close, hide, arrange }
 }

@@ -1,35 +1,51 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { createPortal } from 'react-dom'
-import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw, X } from 'lucide-react'
+import { Cpu, MemoryStick, HardDrive, Battery, Clock, Terminal, RefreshCw, X, Monitor } from 'lucide-react'
 import { SystemInfo } from '../../../shared/types'
-import { MENU_Z_INDEX } from '../constants/styles'
+import { usePageTabFocus } from '../hooks/usePageTabFocus'
 import { StatusPanelSection } from './StatusPanelSection'
 
+/** The meters' column; the queues need more room beside them (T157). */
 const WIDTH = 260
-// Queue rows carry a name, a state and a summary on one line — they need more room than the meters.
 const WIDTH_WITH_STATUS = 380
 
-interface SystemMonitorPopoverProps {
-    anchorRef: React.RefObject<HTMLButtonElement | null>
+interface SystemMonitorPageProps {
+    /** in front of the sessions; behind, the page reads nothing (no system info, no status command) */
+    active: boolean
     onClose: () => void
 }
 
 /**
- * System Monitor Popover
+ * The System Monitor as a tab (fb-1203 b5891d5d — it was a popover under its header button): CPU, RAM, Disk, Battery,
+ * Uptime, the sessions now, and the status command's queues (T157 · T158).
  *
- * Shows CPU, RAM, Disk, Battery, Uptime, and Terminal info.
- * Data is fetched on-demand when the popover opens (no background polling).
+ * Read on demand, as the popover was: when the tab comes to the front and on Refresh — never on a timer, and nothing
+ * while it is behind the sessions (the body unmounts then).
  */
-export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopoverProps) {
+export function SystemMonitorPage({ active, onClose }: SystemMonitorPageProps) {
+    const root = useRef<HTMLDivElement>(null)
+    usePageTabFocus(root, active)
+    return (
+        <div
+            ref={root}
+            tabIndex={-1}
+            data-system-monitor-page
+            data-active={active ? 'true' : undefined}
+            aria-hidden={!active}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+        >
+            {active && <SystemMonitorBody onClose={onClose} />}
+        </div>
+    )
+}
+
+function SystemMonitorBody({ onClose }: { onClose: () => void }) {
     const [info, setInfo] = useState<SystemInfo | null>(null)
     const [loading, setLoading] = useState(true)
-    const popoverRef = useRef<HTMLDivElement>(null)
     const [statusRefreshKey, setStatusRefreshKey] = useState(0)
     const [hasStatus, setHasStatus] = useState(false)
     const width = hasStatus ? WIDTH_WITH_STATUS : WIDTH
     const handleStatusConfigured = useCallback((configured: boolean) => setHasStatus(configured), [])
 
-    // Fetch system info when popover opens
     const fetchInfo = async () => {
         setLoading(true)
         try {
@@ -46,77 +62,35 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
         fetchInfo()
     }, [])
 
-    // Close on outside click
-    useEffect(() => {
-        const handleClick = (e: MouseEvent) => {
-            if (
-                popoverRef.current && !popoverRef.current.contains(e.target as Node) &&
-                anchorRef.current && !anchorRef.current.contains(e.target as Node)
-            ) {
-                onClose()
-            }
-        }
-        // Delay to avoid immediate close from the same click that opened it
-        const timer = setTimeout(() => {
-            window.addEventListener('click', handleClick)
-        }, 0)
-        return () => {
-            clearTimeout(timer)
-            window.removeEventListener('click', handleClick)
-        }
-    }, [onClose, anchorRef])
-
-    // Close on Escape
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose()
-        }
-        window.addEventListener('keydown', handleKeyDown)
-        return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [onClose])
-
-    // Calculate popover position based on anchor button
-    const getPosition = () => {
-        if (!anchorRef.current) return { top: 0, left: 0 }
-        const rect = anchorRef.current.getBoundingClientRect()
-        return {
-            top: rect.bottom + 6,
-            // Right edge stays near the button; clamp so a wide popover never leaves the window.
-            left: Math.max(8, Math.min(rect.left - (width - 60) + rect.width, window.innerWidth - width - 8))
-        }
-    }
-
-    const pos = getPosition()
-
-    return createPortal(
-        <div
-            ref={popoverRef}
-            className="fixed bg-[#1e1e20] border border-white/10 rounded-lg shadow-xl backdrop-blur-md"
-            style={{ top: pos.top, left: pos.left, width, zIndex: MENU_Z_INDEX }}
-            onClick={e => e.stopPropagation()}
-        >
-            {/* Header */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-white/10">
-                <span className="text-xs font-semibold text-gray-300">System Monitor</span>
-                <div className="flex items-center gap-1">
-                    <button
-                        onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
-                        disabled={loading}
-                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
-                        title="Refresh"
-                    >
-                        <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
-                    </button>
-                    <button
-                        onClick={onClose}
-                        className="p-1 hover:bg-white/10 rounded transition-colors"
-                        title="Close"
-                    >
-                        <X size={12} className="text-gray-400" />
-                    </button>
+    return (
+        <>
+            <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs">
+                    <Monitor size={12} className="shrink-0 text-blue-300" />
+                    <span className="truncate text-gray-200">System Monitor</span>
                 </div>
+                <button
+                    onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
+                    disabled={loading}
+                    className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
+                    title="Refresh"
+                >
+                    <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                    onClick={onClose}
+                    className="p-1 hover:bg-white/10 rounded transition-colors"
+                    title="Close tab"
+                >
+                    <X size={12} className="text-gray-400" />
+                </button>
             </div>
-
+            <div className="flex-1 min-h-0 overflow-auto p-4">
+            <div
+                data-system-monitor-panel
+                className="mx-auto max-w-full bg-[#1e1e20] border border-white/10 rounded-lg"
+                style={{ width }}
+            >
             {/* Content */}
             <div className="p-3 space-y-3">
                 {loading && !info ? (
@@ -212,8 +186,9 @@ export function SystemMonitorPopover({ anchorRef, onClose }: SystemMonitorPopove
             </div>
 
             <StatusPanelSection refreshKey={statusRefreshKey} onConfiguredChange={handleStatusConfigured} />
-        </div>,
-        document.body
+            </div>
+            </div>
+        </>
     )
 }
 
