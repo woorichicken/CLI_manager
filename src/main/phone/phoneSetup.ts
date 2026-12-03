@@ -57,6 +57,10 @@ export interface PhoneSetupDeps {
     writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
+    /** Pin to Top / Unpin (ControlApiService.setSessionPinned — the sidebar follows): false for no such session */
+    pinSession?(sessionId: string, pinned: boolean): boolean
+    /** the Control API's move into a session folder (by id) or out (`null`): the sidebar follows */
+    moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
     hookStatus(id: string): AgentStatusUpdate | null
     /** the API error a Claude session's last turn ended on (the sidebar's red dot, fb-1123 3239a243) */
     lastTurnError?(id: string): string | null
@@ -216,6 +220,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             sessionFolders: grouped.folders
                 .filter((group) => group.rows.some(({ session }) => !threads.has(session.id)))
                 .map(({ folder }) => ({ id: folder.id, name: folder.name })),
+            // every folder, empty ones too: where «Move to Folder» may send a row (decision 0009 amendment 2026-12-03)
+            ...(deps.moveSessionToFolder ? { allSessionFolders: sessionFolders.map((folder) => ({ id: folder.id, name: folder.name })) } : {}),
             ...(forest
                 ? {
                       tree: {
@@ -304,6 +310,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
+        ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
+        ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

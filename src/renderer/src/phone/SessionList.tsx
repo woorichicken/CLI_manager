@@ -15,7 +15,8 @@ import { keepLayout, PhoneListViewMenu, readLayout, type ListLayout } from './Ph
  * only draws it — it never sorts. Like the Mac it marks where each session folder starts and
  * puts a line under the pinned sessions; each row carries its workspace's name. A dot says
  * working (blue) or waiting for you (amber, with the question). A press held on a row renames it
- * (SessionRow, ebf8dec6), and its ⋯ shows the same and the memo (f683eafe); no create or delete.
+ * (SessionRow, ebf8dec6), and its ⋯ shows the same and the memo (f683eafe), Pin to Top and Move to Folder
+ * (decision 0009 amendment 2026-12-03); no create or delete.
  * Its head's `View ▾` picks List or Tree — Tree only where the Mac offers it, the same forest (7c4165af, phone-gap-1202) —
  * and in List one button folds or unfolds every session folder at once, as the Mac's (09aa3d01). Under the head, the status
  * line (agent visualisation ②): the Mac sidebar's order — View ▾, then the summary, then the list.
@@ -62,7 +63,8 @@ export function SessionList({
     canRename = false,
     onOpen,
     onRenamed,
-    onEnded
+    onEnded,
+    onChanged
 }: {
     data: PhoneSessionsResponse | null
     activeId: string | null
@@ -73,6 +75,8 @@ export function SessionList({
     onRenamed?: (id: string, name: string) => void
     /** the Mac closed this session (End session, f683eafe r2): drop it before the next list poll */
     onEnded?: (id: string) => void
+    /** a pin or a folder move the Mac kept: read the list now, not at the next poll (main orders it) */
+    onChanged?: () => void
 }) {
     const [renamingId, setRenamingId] = useState<string | null>(null)
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
@@ -300,6 +304,8 @@ export function SessionList({
                                     setMenuId(null)
                                     setEndSession(line.session)
                                 }}
+                                folders={data?.allSessionFolders}
+                                onChanged={onChanged}
                             />
                         )}
                     </div>

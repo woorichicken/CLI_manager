@@ -470,6 +470,10 @@ export function PhoneApp() {
     const endedFromList = (id: string): void => {
         setData((current) => (current ? { ...current, sessions: current.sessions.filter((s) => s.id !== id) } : current))
     }
+    // pinned or moved from the list (decision 0009 amendment 2026-12-03): main orders the list, so read it now
+    const changedFromList = (): void => {
+        void getSessions().then(setData).catch(() => undefined)
+    }
     // A session link in the chat (b2020233): the phone shows one session, so the first one the link names
     // that this list holds. Refs are full ids or their first 8+ characters, as on the Mac (sessionLink.ts).
     const openSessionLink = (uri: string): void => {
@@ -587,7 +591,7 @@ export function PhoneApp() {
                         <span className="phone-dock-entry-label">Usage</span>
                         <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
                     </button>
-                    <SessionList data={data} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} />
+                    <SessionList data={data} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} />
                 </aside>
             )}
             {!wide && session && drawer && <div className="phone-scrim" onClick={() => setDrawer(false)} data-testid="phone-scrim" />}

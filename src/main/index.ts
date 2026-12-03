@@ -4535,6 +4535,20 @@ app.whenReady().then(async () => {
                 throw error
             }
         },
+        // decision 0009 amendment 2026-12-03: Pin to Top and the session folders from the phone's row ⋯ —
+        // the same store fields and window event as the sidebar's and the Control API's
+        pinSession: (id, pinned) => controlApiService.setSessionPinned(id, pinned),
+        moveSessionToFolder: (id, folderId) => {
+            // by id only: the Control API's move also takes a name (and can find two) — the phone names an id it was given
+            if (folderId !== null && !sessionFolders.list().some((folder) => folder.id === folderId)) return 'unknown_folder'
+            try {
+                controlApiService.moveSessionToFolder(id, folderId)
+                return 'moved'
+            } catch (error) {
+                if (error instanceof ControlApiError && error.status === 404) return 'unknown_session'
+                throw error
+            }
+        },
         hookStatus: (id) => agentStatusResolver.getStatus(id),
         lastTurnError: lastTurnApiError,
         unseenDone: phoneUnseenDone,

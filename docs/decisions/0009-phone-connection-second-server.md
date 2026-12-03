@@ -126,6 +126,27 @@ view-only device keeps the read-only panel and sees 📝 only where a memo exist
   as 409 `memo_changed` carrying the phone's own text; the phone takes that as saved, not as a conflict.
   So does a read that finds the phone's own text on the Mac (r2) — it takes the version, no band.
 
+## Amendment 2026-12-03 — the phone may pin a session and move it between session folders
+
+The person, 2026-12-03, on the phone gaps: 「나머지는 맥북이랑 동기화 된다고 보면 되고, 추천대로 — 이렇게 진행해줘」
+(«the rest: take it that it syncs with the MacBook; as recommended») — item ② of that batch was Pin and the
+session folders, `drive` devices only. The row's ⋯ menu has «Pin to Top» / «Unpin» and «Move to Folder ▸», which
+opens the Mac's session folders in place (a phone has no hover): every folder, empty ones too (`allSessionFolders`
+in the list), the one it is in ticked, and «No folder» when it is in one.
+
+- **Routes.** `POST /api/phone/pin/<id>` `{ pinned: boolean }` and `POST /api/phone/folder/<id>` `{ folderId:
+  string | null }`. Like rename and end: `drive` only (403 `view_only`), the Host/Origin checks as every POST, the
+  device asked again after the body (401), an unknown or broken id 404. Pin is a set, never a toggle — the phone
+  acts on a polled row, so a stale row or a double tap keeps its intent.
+- **The Mac follows without a click.** Pin goes through `ControlApiService.setSessionPinned` (`isPinned`, gone
+  when unpinned — what the sidebar's own toggle stores) and the session's `updated` event; the folder through the
+  Control API's `moveSessionToFolder`. The event log records `phone-input` «pinned the session», «moved the session
+  to a folder» and the like. No AI mark, no relation.
+- **Folders by id, never made.** The phone names a folder by the id it was given; one the Mac does not have is
+  404 `unknown_folder` — main checks the id itself, because the Control API's move also takes a name (and can
+  make or find two). Making, renaming and deleting folders, moving a session to another workspace, and dragging
+  stay on the Mac. Copy Path stays out: it would send the Mac's absolute path to the phone.
+
 ## Consequences
 
 - While on, a port listens on loopback and the Mac answers phones on the tailnet. The sidebar shows

@@ -162,7 +162,7 @@ test('T210 app: the red dot, Back to Chat, Copy Session ID and «Collapse work»
         await app.evaluate(({ clipboard }) => clipboard.writeText('t210-before'))
         await tap(cdp, phone, `[data-testid="phone-row-more"][data-session-id="${PEEK_ID}"]`)
         const menu = phone.locator(`[data-testid="phone-row-menu"][data-session-id="${PEEK_ID}"]`)
-        await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'Memo', 'End session'])
+        await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Pin to Top', 'Copy Session ID', 'Memo', 'End session'])
         await shot(phone, 'menu-390')
         await tap(cdp, phone, '[data-testid="phone-row-menu-copy-id"]')
         await expect.soft(phone.getByTestId('phone-row-menu-copy-id')).toHaveText('Copied')

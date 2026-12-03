@@ -25,6 +25,8 @@ import {
     PHONE_MEMO_MAX_PAGES,
     type PhoneEndResponse,
     type PhoneMemoWriteResult,
+    type PhoneMoveFolderResponse,
+    type PhonePinResponse,
     type PhoneRelatedResponse,
     type PhoneRenameResponse,
     type PhoneUsageResponse
@@ -121,6 +123,16 @@ export interface PhoneApiDeps {
      * closed, false for no such session. `by` names the phone for the Mac's notice. Absent: no end route.
      */
     endSession?(sessionId: string, by: string): boolean
+    /**
+     * Pin to Top / Unpin, as the Mac sidebar's: sets (never toggles — the phone acts on a polled row) and tells
+     * the Mac's window. False for no such session. Absent: no pin route (decision 0009 amendment 2026-12-03).
+     */
+    pinSession?(sessionId: string, pinned: boolean): boolean
+    /**
+     * Into one of the Mac's session folders (by id only — never made here) or out of it (`null`), as the Control
+     * API's move does: the Mac's window follows. Absent: no folder route (decision 0009 amendment 2026-12-03).
+     */
+    moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
     /** the Chat box's `@` «Sessions» group, as the Mac's lists it (phoneMentions.ts). Absent: an empty group */
@@ -346,6 +358,58 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             return
         }
         const reply: PhoneEndResponse = { status: 'ended' }
+        send(res, 200, reply)
+        return
+    }
+
+    // Pin to Top / Unpin (decision 0009 amendment 2026-12-03): a label on the Mac's sidebar like a rename —
+    // it changes the Mac, so drive devices only. A set, not a toggle: a double tap or a stale row keeps its intent.
+    const pinRoute = /^\/api\/phone\/pin\/([^/]+)$/.exec(path)
+    if (pinRoute && method === 'POST' && deps.pinSession) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to pin.' })
+            return
+        }
+        const sessionId = decodedSegment(pinRoute[1])
+        const body = await readJson(req)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (typeof body?.pinned !== 'boolean') {
+            send(res, 400, { error: 'bad_request', message: 'pinned must be true or false.' })
+            return
+        }
+        if (sessionId === null || !deps.pinSession(sessionId, body.pinned)) {
+            send(res, 404, { error: 'unknown_session' })
+            return
+        }
+        deps.recordPhoneInput(sessionId, body.pinned ? 'pinned the session' : 'unpinned the session')
+        const reply: PhonePinResponse = { pinned: body.pinned }
+        send(res, 200, reply)
+        return
+    }
+
+    // Into a session folder the Mac has, or out of it (decision 0009 amendment 2026-12-03): drive devices only.
+    // The phone never makes, renames or deletes a folder — an id it names that the Mac has not is a 404.
+    const folderRoute = /^\/api\/phone\/folder\/([^/]+)$/.exec(path)
+    if (folderRoute && method === 'POST' && deps.moveSessionToFolder) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to move a session.' })
+            return
+        }
+        const sessionId = decodedSegment(folderRoute[1])
+        const body = await readJson(req)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        const folderId: unknown = body?.folderId
+        if (folderId !== null && (typeof folderId !== 'string' || !folderId)) {
+            send(res, 400, { error: 'bad_request', message: 'folderId must be a session folder id, or null for No folder.' })
+            return
+        }
+        const moved = sessionId === null ? 'unknown_session' : deps.moveSessionToFolder(sessionId, folderId)
+        if (moved !== 'moved') {
+            send(res, 404, { error: moved })
+            return
+        }
+        deps.recordPhoneInput(sessionId!, folderId === null ? 'took the session out of its folder' : 'moved the session to a folder')
+        const reply: PhoneMoveFolderResponse = { sessionFolderId: folderId }
         send(res, 200, reply)
         return
     }
