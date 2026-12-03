@@ -35,6 +35,10 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         // `-O exit` asks a kept connection to close (RemoteTranscripts.dropConnections): nothing here to close
         'tty=""; while [ $# -gt 0 ]; do case "$1" in -t) tty=1; shift ;; -o) shift 2 ;; -O) exit 0 ;; *) break ;; esac; done',
         'host=$1; shift',
+        // a real ssh still connecting ends with 130 on SIGINT/SIGTERM. Without a trap, /bin/sh (bash) drops a SIGINT
+        // that lands while a foreground child (the hold loop's `sleep`) exits normally — the held ssh never ended and
+        // T236's stale-connection test failed 2 in 6 (2026-12-03)
+        "trap 'exit 130' INT TERM",
         'printf "ssh %s\\n" "$host" >> "$log"',
         // a terminal's ssh (the launcher's, with -t) — the Chat's sync ssh has none
         '[ -n "$tty" ] && printf "ssh-t %s\\n" "$host" >> "$log"',
