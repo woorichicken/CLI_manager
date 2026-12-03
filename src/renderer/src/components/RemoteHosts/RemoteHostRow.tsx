@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2, Server } from 'lucide-react'
 import { remoteHostDestination, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
@@ -75,8 +75,14 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
         return () => clearTimeout(timer)
     }, [confirmDelete])
 
-    // an edited target makes an old answer about another machine
-    useEffect(() => setCheck(null), [host.target])
+    // Each Check gets a number; an answer whose number is not the latest is dropped. An edited target makes an
+    // old answer — and one still on its way — about another machine (independent review 2026-12-03).
+    const checkRun = useRef(0)
+    useEffect(() => {
+        checkRun.current += 1
+        setCheck(null)
+        setChecking(false)
+    }, [host.target])
 
     if (editing) {
         return (
@@ -88,12 +94,13 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
 
     const runCheck = (): void => {
         if (checking) return
+        const run = ++checkRun.current
         setChecking(true)
         setCheck(null)
         void window.api.checkRemoteHost(host.id)
-            .then(setCheck)
-            .catch(() => setCheck({ connected: false, error: 'The check did not finish.', tookMs: 0 }))
-            .finally(() => setChecking(false))
+            .then((result) => { if (run === checkRun.current) setCheck(result) })
+            .catch(() => { if (run === checkRun.current) setCheck({ connected: false, error: 'The check did not finish.', tookMs: 0 }) })
+            .finally(() => { if (run === checkRun.current) setChecking(false) })
     }
 
     const buttonClass = 'px-2 py-1 text-[11px] rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-50'

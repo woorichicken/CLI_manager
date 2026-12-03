@@ -207,6 +207,27 @@ test.describe('T266 remote hosts — Check', () => {
     })
 })
 
+test.describe('T266 remote hosts — Check timeout', () => {
+    test('a timed-out Check ends ssh and what ssh started (a ProxyCommand helper), not ssh alone', async () => {
+        const box = sandbox({ tmux: false })
+        try {
+            const helperPid = join(box.root, 'helper.pid')
+            const slowSsh = join(box.root, 'slow-ssh')
+            // an ssh whose proxy helper never answers: the helper is its child, as ssh's ProxyCommand is
+            writeFileSync(slowSsh, `#!/bin/sh\nsleep 60 &\necho $! > ${shQuote(helperPid)}\nsleep 60\n`)
+            chmodSync(slowSsh, 0o755)
+            const result = await checkRemoteHost('slowhost', { sshBinary: slowSsh, timeoutMs: 800 })
+            expect(result).toMatchObject({ connected: false, error: 'No answer within 1 s.' })
+            const pid = Number(readFileSync(helperPid, 'utf8').trim())
+            expect(pid).toBeGreaterThan(0)
+            const alive = (): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+            await expect.poll(alive, { timeout: 5_000 }).toBe(false)
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+})
+
 test.describe('T266 remote hosts — a port reaches every ssh', () => {
     test('the launcher, the tmux list and the kill all pass the ssh:// destination', async () => {
         const box = sandbox()

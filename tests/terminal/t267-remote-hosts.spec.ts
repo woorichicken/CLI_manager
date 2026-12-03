@@ -170,11 +170,19 @@ test.describe('T267 remote hosts', () => {
         await expect(row(portId).getByTestId('remote-host-check-result')).toHaveAttribute('data-connected', 'false', { timeout: 20_000 })
         fs.rmSync(path.join(box.root, 'fail-hosts'))
 
-        // Edit: the port changes, the rest stays.
+        // Edit: the port changes, the rest stays. A Check still on its way when the target changes never shows its
+        // answer under the new target (independent review 2026-12-03).
+        fs.writeFileSync(path.join(box.root, 'ssh-hold'), '')
+        await row(portId).getByTestId('remote-host-check').click()
+        await expect(row(portId).getByTestId('remote-host-check')).toHaveText('Checking…')
         await row(portId).getByTestId('remote-host-edit').click()
         await page.getByTestId('remote-host-target').fill('bob@fakehost:2200')
         await page.getByTestId('remote-host-save').click()
         await expect(row(portId).getByTestId('remote-host-row-target')).toHaveText('bob@fakehost:2200')
+        fs.rmSync(path.join(box.root, 'ssh-hold'))
+        await page.waitForTimeout(2_000)
+        await expect(row(portId).getByTestId('remote-host-check-result')).toHaveCount(0)
+        await expect(row(portId).getByTestId('remote-host-check')).toHaveText('Check')
         expect(hosts()[1]).toMatchObject({ id: portId, name: 'Port host', target: 'bob@fakehost:2200', enabled: true })
 
         // The API: the list, a session on the port host (the URI reaches ssh), then that host turned off.

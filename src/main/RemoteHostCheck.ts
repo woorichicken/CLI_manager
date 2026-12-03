@@ -77,6 +77,19 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
     }
 }
 
+/** SIGTERM to a Check's process group, then SIGKILL to whatever is left a moment later. */
+function endGroup(pid: number | undefined): void {
+    if (!pid) return
+    const signal = (name: NodeJS.Signals): void => {
+        try { process.kill(-pid, name) } catch { /* already gone */ }
+    }
+    signal('SIGTERM')
+    setTimeout(() => signal('SIGKILL'), GROUP_KILL_GRACE_MS).unref()
+}
+
+/** How long a timed-out Check's process group has after SIGTERM before SIGKILL. */
+const GROUP_KILL_GRACE_MS = 2_000
+
 export interface RemoteHostCheckOptions {
     sshBinary?: string
     timeoutMs?: number
@@ -106,9 +119,14 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
             '-o', `ConnectTimeout=${CHECK_CONNECT_TIMEOUT_SECONDS}`,
             destination,
             remoteHostCheckCommand()
-        ], { stdio: ['ignore', 'pipe', 'pipe'] })
+        ], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            // its own process group: on a timeout the whole group ends — ssh and what it started (a ProxyCommand
+            // helper outlived a SIGTERM to ssh alone, independent review 2026-12-03)
+            detached: true
+        })
         const timer = setTimeout(() => {
-            child.kill('SIGTERM')
+            endGroup(child.pid)
             finish({ connected: false, error: `No answer within ${Math.round((options.timeoutMs ?? CHECK_TIMEOUT_MS) / 1000)} s.` })
         }, options.timeoutMs ?? CHECK_TIMEOUT_MS)
         child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 64_000) stdout += chunk.toString('utf8') })

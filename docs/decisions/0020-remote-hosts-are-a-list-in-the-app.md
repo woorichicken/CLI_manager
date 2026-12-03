@@ -46,7 +46,7 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   nothing else.
 - **Check** (Settings, `POST /v1/hosts/:host/check`, MCP `check_host`) runs only when asked: one ssh with
   `BatchMode=yes` (a password prompt fails instead of hanging) and `ConnectTimeout=10`, the host's login shell, output
-  after a sentinel line. It reports connection, tmux, `claude` and `codex` versions, and Claude's login — the host
+  after a sentinel line; a timeout ends ssh's whole process group (a ProxyCommand helper too). It reports connection, tmux, `claude` and `codex` versions, and Claude's login — the host
   prints only `loggedIn` and `authMethod` from `claude auth status`; the email and org stay there. Over ssh the
   keychain is locked, so a Mac host reads «Not logged in» unless a setup token is in place (Mac mini, 2026-12-03:
   `loggedIn: false`, `authMethod: none`). A failed connection shows ssh's last line, masked.
