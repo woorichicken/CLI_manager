@@ -170,6 +170,14 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
 /** Group: Status — Needs you · Done, not seen · Working · Idle, long columns folded into 「+N more」. */
 export function StatusColumns({ columns, cards, display, onShow }: LanesProps & { columns: StatusColumn[] }): React.ReactElement {
     const [expanded, setExpanded] = useState<Set<string>>(new Set())
+    // a filter that leaves nothing says so, as the Lead group does (QA 12-03 45c5863b) — four empty columns read as «still loading»
+    if (columns.every(column => column.ids.length === 0)) {
+        return (
+            <div className="flex-1 min-h-0 overflow-auto px-3.5 py-2.5" data-board-scroll data-board-group-body="status">
+                <div className="text-xs text-gray-500 px-1 py-6" data-board-empty>No sessions match.</div>
+            </div>
+        )
+    }
     return (
         <div className="flex-1 min-h-0 overflow-auto px-3.5 py-2.5" data-board-scroll data-board-group-body="status">
             <div className="flex gap-2 items-start">
