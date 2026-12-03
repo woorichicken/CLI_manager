@@ -17,6 +17,7 @@ import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
+import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import type { ChatPreferences } from '../../../../shared/conversation'
 
 /**
@@ -24,16 +25,6 @@ import type { ChatPreferences } from '../../../../shared/conversation'
  * map asked main for a peek at every pill passed (④); the card shows at once, its line follows.
  */
 const HOVER_PEEK_DELAY_MS = 150
-
-/**
- * Layers of the app outside this page that take Esc themselves — a popover, a panel, a menu, a dialog. With one open
- * and the focus on the body, Esc is theirs: the page must not also go back (④).
- */
-const OTHER_ESCAPE_LAYERS = '[aria-modal="true"], [role="dialog"], [role="menu"], [data-file-preview], [data-testid="inbox-popover"], [data-testid="checklist-panel"], .fixed.inset-0'
-
-function otherLayerOpen(page: HTMLElement): boolean {
-    return Array.from(document.querySelectorAll<HTMLElement>(OTHER_ESCAPE_LAYERS)).some(layer => !page.contains(layer) && !layer.contains(page))
-}
 
 /** What the Map tab shows: every session, or one session in the middle as a list or a map. Kept by the App. */
 export interface MapScope {
@@ -266,16 +257,29 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     // A click opens the session in a panel beside the map (fb-1203 b943c54c); Enter and «Go to session» still go there.
     const [panelId, setPanelId] = useState<string | null>(null)
     const panelSession = panelId ? index.get(panelId)?.session ?? null : null
+    // a reply thread (an `opened` pair with a reply anchor — threadSessionIds) opens at its fork, as in Chat
+    const panelForkedAt = panelId
+        ? relations.find(relation => !relation.dismissed && relation.kind === 'opened' && relation.anchor && relation.to === panelId)?.at
+        : undefined
     // the session ended or left the map: its panel goes with it
     useEffect(() => {
         if (panelId && !panelSession) setPanelId(null)
     }, [panelId, panelSession])
-    // Around › List draws no panel: leaving the map for the list closes it
+    // Around › List draws no panel: leaving the map for the list closes it; so does the Map going behind (#262 review 5)
     const listShown = Boolean(around && tree && scope.view === 'list')
     useEffect(() => {
-        if (listShown) setPanelId(null)
-    }, [listShown])
-    closePeekRef.current = panelId ? () => { setPanelId(null); return true } : null
+        if (listShown || !active) setPanelId(null)
+    }, [listShown, active])
+    /** Closes the panel and gives the focus back to the pill it came from (#262 review 6). */
+    const closePanel = (): void => {
+        if (!panelId) return
+        const id = CSS.escape(panelId)
+        setPanelId(null)
+        window.requestAnimationFrame(() => {
+            root.current?.querySelector<HTMLElement>(`[data-map-node="${id}"]`)?.focus()
+        })
+    }
+    closePeekRef.current = panelId ? () => { closePanel(); return true } : null
 
     const canvasHandlers = {
         active,
@@ -361,15 +365,15 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                             <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                         )}
                     </div>
-                    {/* only in front: behind, the session's own Chat may be on screen, and two Chats would read and send for it */}
+                    {/* in front only — a Map behind draws nothing; its panel is cleared when it goes behind */}
                     {panelSession && active && (
                         <SessionPeekPanel
                             session={panelSession}
                             state={stateOf(panelSession.id)}
-                            active={active}
+                            forkedAt={panelForkedAt}
                             fontSize={props.fontSize}
                             preferences={props.chatPreferences}
-                            onClose={() => setPanelId(null)}
+                            onClose={closePanel}
                             onGoToSession={id => { setPanelId(null); props.onShowSessions([id]) }}
                             onRename={props.onRenameSession}
                             onSessionLink={props.onSessionLink}

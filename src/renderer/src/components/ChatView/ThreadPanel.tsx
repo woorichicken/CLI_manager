@@ -7,25 +7,27 @@ const STATUS_WORDS: Record<ChatThread['status'], string> = { working: 'Working',
 
 /** The panel's width the person dragged to (fb-1117 9a135707); absent: the default clamp in chat.css. */
 export const THREAD_PANEL_WIDTH_KEY = 'chat-thread-panel-width'
+/** The session panel beside the Board or the Map keeps its own width (#262 review 9): its page is not a chat. */
+export const SESSION_PANEL_WIDTH_KEY = 'session-peek-panel-width'
 export const THREAD_PANEL_MIN_WIDTH = 300
 export const THREAD_PANEL_MAX_WIDTH = 960
 /** What the chat beside it keeps at least; chat.css clamps the saved width to this too, when the window narrows. */
 export const THREAD_PANEL_MAIN_MIN_WIDTH = 360
 const KEY_STEP = 24
 
-function savedWidth(): number | null {
+function savedWidth(key: string): number | null {
     try {
-        const value = Number(window.localStorage.getItem(THREAD_PANEL_WIDTH_KEY))
+        const value = Number(window.localStorage.getItem(key))
         return Number.isFinite(value) && value >= THREAD_PANEL_MIN_WIDTH ? Math.min(value, THREAD_PANEL_MAX_WIDTH) : null
     } catch {
         return null
     }
 }
 
-function saveWidth(width: number | null): void {
+function saveWidthAt(key: string, width: number | null): void {
     try {
-        if (width === null) window.localStorage.removeItem(THREAD_PANEL_WIDTH_KEY)
-        else window.localStorage.setItem(THREAD_PANEL_WIDTH_KEY, String(Math.round(width)))
+        if (width === null) window.localStorage.removeItem(key)
+        else window.localStorage.setItem(key, String(Math.round(width)))
     } catch {
         // a blocked storage only loses the width for the next panel
     }
@@ -115,7 +117,9 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
     children: ReactNode
 }) {
     const panel = useRef<HTMLElement>(null)
-    const [width, setWidth] = useState<number | null>(savedWidth)
+    const widthKey = session ? SESSION_PANEL_WIDTH_KEY : THREAD_PANEL_WIDTH_KEY
+    const [width, setWidth] = useState<number | null>(() => savedWidth(widthKey))
+    const saveWidth = (next: number | null): void => saveWidthAt(widthKey, next)
     const [dragging, setDragging] = useState(false)
     useLayoutEffect(() => {
         panel.current?.focus({ preventScroll: true })

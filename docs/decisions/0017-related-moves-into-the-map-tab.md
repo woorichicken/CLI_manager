@@ -65,6 +65,10 @@ list (List) or as a small map (Map), with the relation filter shared.
   with «Go to session» for the old move; an agent session's Chat can be read and sent from there, a shell's panel shows
   its last lines only (a terminal there would resize the session's pty while its view is hidden — Terminal Rendering
   Invariant 2). Enter on a pill or a card still goes to the session; ⌥ click and double-click are unchanged.
+  In the panel Esc closes the panel, even with the focus in its message box while the agent works: Stop there is the
+  panel's Stop button only — a glance at another session must not interrupt it (the session's own Chat still stops
+  on Esc). Reading a session in the panel is not «seeing» it: a finished turn keeps its green dot until the session
+  itself is on screen (as in a reply-thread panel).
 - On the Map, a pair the Control API made by first input (`connected`) is drawn like `opened` (solid), and a pair
   that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
   added by hand.

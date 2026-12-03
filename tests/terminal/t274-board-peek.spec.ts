@@ -8,8 +8,10 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  * T274 — fb-1203 cd60f1da 「눌렀을때 이동하는게 아니라 옆에 쓰레드 혹은 모달로」: a Board card click opens that session
  * beside the Board, in the thread panel's card, instead of leaving the Board.
  *
- * An agent session's panel is its Chat: no focus taken (Esc on the Board closes the panel and stops nothing), a message
- * sent from it reaches the agent once, ✕ closes it. A shell's panel is its last lines, no terminal (a terminal there
+ * An agent session's panel is its Chat: its box takes no focus; Esc and ✕ close the panel and give the focus back to the
+ * card; a message sent from it reaches the agent once; Esc in its box while the agent works closes the panel and stops
+ * nothing (#262 review 2); the session on screen in Chat and in the panel share one draft (#262 review 1).
+ * A shell's panel is its last lines, masked, no terminal (a terminal there
  * would resize the hidden pty — Terminal Rendering Invariant 2). «Go to session» goes there and the panel does not come
  * back with the Board; Enter on a card goes straight there as before.
  *
@@ -54,8 +56,7 @@ async function openBoard(page: Page): Promise<void> {
     await expect(page.locator('[data-board-loading]')).toHaveCount(0, { timeout: 15_000 })
 }
 
-test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', async () => {
-    test.setTimeout(150_000)
+async function launch(): Promise<{ app: LaunchResult['app']; page: Page }> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t274-'))
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
@@ -66,7 +67,7 @@ test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', 
     ctx = await launchAppWithWorkspaces(
         [{ id: 'w-t274', name: 'T274 board', path: project, sessions: [
             { id: HOME, name: 'T274 home' },
-            { id: AGENT, name: 'T274 agent', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` },
+            { id: AGENT, name: 'T274 agent', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 5000` },
             { id: SHELL, name: 'T274 shell' }
         ] }],
         {
@@ -81,8 +82,17 @@ test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', 
     // a line the shell's panel must show
     await writeToTerminal(page, SHELL, 'echo T274-TAIL-$((40+2))\r')
     await waitForBufferText(page, SHELL, 'T274-TAIL-42', 10_000)
+    // a secret-shaped line: the panel shows it masked (built by the shell — no key in this file)
+    await writeToTerminal(page, SHELL, 'echo T274-KEY sk-$(printf %024d 7)\r')
+    await waitForBufferText(page, SHELL, 'T274-KEY sk-0000', 10_000)
     await page.locator(`[data-session-item="${HOME}"]`).first().click()
 
+    return { app, page }
+}
+
+test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', async () => {
+    test.setTimeout(150_000)
+    const { page } = await launch()
     await openBoard(page)
     await card(page, AGENT).click()
     if (BEFORE_ONLY) {
@@ -99,16 +109,17 @@ test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', 
     const box = await peek(page, AGENT).boundingBox()
     expect(box!.x).toBeGreaterThan(640)
     expect(box!.x + box!.width).toBeLessThanOrEqual(1280)
-    // a mouse-opened panel takes no focus: the Esc below is the Board's, not a Stop in the panel's Chat
+    // the panel takes the focus, not its message box: no key typed by habit lands in the agent
     const composer = peek(page, AGENT).getByTestId('chat-composer')
     await expect(composer).toBeVisible()
     await expect(composer).not.toBeFocused()
     await shot(page, 'board-panel')
 
+    // Esc closes the panel; the focus goes back to the card it came from (Enter goes on from there)
     await page.keyboard.press('Escape')
     await expect(peek(page)).toHaveCount(0)
     await expect(board(page)).toHaveAttribute('data-active', 'true')
-    expect(await termText(page, AGENT)).not.toContain('INTERRUPTED')
+    await expect(card(page, AGENT)).toBeFocused()
 
     // sending from the panel reaches the agent, once
     await card(page, AGENT).click()
@@ -118,9 +129,10 @@ test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', 
     await page.waitForTimeout(800)
     expect((await termText(page, AGENT)).match(/ANSWER\[\d+\]/g)).toEqual(['ANSWER[1]'])
     await expect(board(page)).toHaveAttribute('data-active', 'true')
-    // ✕ closes it
+    // ✕ closes it too, the focus back on the card
     await peek(page, AGENT).getByTestId('chat-thread-panel-close').click()
     await expect(peek(page)).toHaveCount(0)
+    await expect(card(page, AGENT)).toBeFocused()
 
     // a shell: its last lines, no terminal in the panel
     await card(page, SHELL).click()
@@ -128,6 +140,8 @@ test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', 
     await expect(page.locator(`[data-session-peek-tail="${SHELL}"]`)).toContainText('T274-TAIL-42', { timeout: 8000 })
     await expect(peek(page, SHELL).locator('.xterm')).toHaveCount(0)
     await expect(peek(page, SHELL).getByTestId('chat-view')).toHaveCount(0)
+    await expect(page.locator(`[data-session-peek-tail="${SHELL}"]`)).toContainText('T274-KEY [REDACTED]')
+    await expect(page.locator(`[data-session-peek-tail="${SHELL}"]`)).not.toContainText('sk-0000')
     await shot(page, 'shell-panel')
 
     // «Go to session»: there, the Board behind; back on the Board the panel is closed
@@ -144,4 +158,47 @@ test('T274 a Board card opens its session beside the Board (fb-1203 cd60f1da)', 
     await expect(board(page)).not.toHaveAttribute('data-active', 'true')
     await expect(page.locator(`[data-session-tab="${AGENT}"]`)).toHaveAttribute('data-active', 'true')
     await expect(peek(page)).toHaveCount(0)
+})
+
+test('T274 Esc in the panel while the agent works closes the panel, stops nothing (#262 review 2)', async () => {
+    test.setTimeout(150_000)
+    const { page } = await launch()
+    await openBoard(page)
+    await card(page, AGENT).click()
+    const composer = peek(page, AGENT).getByTestId('chat-composer')
+    await composer.fill('work for a while')
+    await composer.press('Enter')
+    await waitForBufferText(page, AGENT, 'ANSWER[1]: work for a while', 10_000)
+    // working, the focus in the panel's box: Esc closes the panel — Stop is the panel's button only (the session's own
+    // Chat still stops on Esc)
+    await expect(peek(page, AGENT).getByTestId('chat-stop')).toBeVisible({ timeout: 5000 })
+    await expect(composer).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(peek(page)).toHaveCount(0)
+    await page.waitForTimeout(1000)
+    expect(await termText(page, AGENT)).not.toContain('INTERRUPTED')
+    await expect(board(page)).toHaveAttribute('data-active', 'true')
+})
+
+test('T274 the session on screen in Chat and in the panel: one draft (#262 review 1)', async () => {
+    test.setTimeout(150_000)
+    const { page } = await launch()
+    // the agent on screen in Chat, something typed in its box
+    await page.locator(`[data-session-item="${AGENT}"]`).first().click()
+    await page.getByTestId('view-toggle-chat').click()
+    const mainComposer = page.locator('[data-testid="chat-view"]:not([data-thread-embedded]) [data-testid="chat-composer"]')
+    await expect(mainComposer).toBeVisible({ timeout: 15_000 })
+    await mainComposer.fill('one draft for both')
+    // the same session in the panel: the same draft; sent from there, the main box is empty too — before, it kept the
+    // text and Enter there sent it a second time
+    await openBoard(page)
+    await card(page, AGENT).click()
+    const composer = peek(page, AGENT).getByTestId('chat-composer')
+    await expect(composer).toHaveValue('one draft for both')
+    await composer.press('Enter')
+    await waitForBufferText(page, AGENT, 'ANSWER[1]: one draft for both', 10_000)
+    await expect(composer).toHaveValue('')
+    await peek(page, AGENT).getByTestId('chat-thread-open-session').click()
+    await expect(board(page)).not.toHaveAttribute('data-active', 'true')
+    await expect(mainComposer).toHaveValue('')
 })

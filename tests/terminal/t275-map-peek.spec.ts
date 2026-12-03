@@ -95,11 +95,13 @@ test('T275 a Map pill opens its session beside the map (fb-1203 b943c54c)', asyn
         await page.screenshot({ path: path.join(SHOTS, `${LABEL}-map-panel.png`) })
     }
 
-    // Esc: the panel first, the Map stays; the next Esc goes back to the session tab
-    await pill(page, AGENT).focus()
+    // Esc with the focus in the panel: the panel first, the Map stays, the focus back on the pill; the next Esc goes
+    // back to the session tab
+    await expect(peek(page, AGENT)).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(peek(page)).toHaveCount(0)
     await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await expect(pill(page, AGENT)).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(mapPage(page)).not.toHaveAttribute('data-active', 'true')
 

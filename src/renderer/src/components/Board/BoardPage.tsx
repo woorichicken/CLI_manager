@@ -34,6 +34,7 @@ import type { BoardCardModel } from './BoardCard'
 import { LeadLanes, StatusColumns } from './BoardLanes'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
+import { otherLayerOpen } from '../../utils/pageEscapeLayers'
 import { BoardToolbar } from './BoardToolbar'
 
 const GROUP_KEY = 'board-group'
@@ -195,18 +196,44 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     useEffect(() => {
         if (peekId && !peekSession) setPeekId(null)
     }, [peekId, peekSession])
-    // Esc with the focus on the Board (not in the panel, which closes itself) closes the panel
+    // the Board went behind (a session came on screen by any path): back on it, no panel (#262 review 5)
+    useEffect(() => {
+        if (!active) setPeekId(null)
+    }, [active])
+    /** Closes the panel and gives the focus back to the card it came from, so Enter and the arrows go on from there. */
+    const closePeek = useCallback(() => {
+        setPeekId(current => {
+            if (current) {
+                const id = CSS.escape(current)
+                window.requestAnimationFrame(() => {
+                    root.current?.querySelector<HTMLElement>(`[data-board-card="${id}"], [data-board-lane-head="${id}"], [data-board-chief="${id}"]`)?.focus()
+                })
+            }
+            return null
+        })
+    }, [])
+    // Esc with the focus on the Board (not in the panel, which closes itself) closes the panel — unless another layer
+    // (the inbox, a checklist, a menu) is open and the focus is on the body: that Esc is the layer's (#262 review 4)
     useEffect(() => {
         if (!active || !peekId) return
+        let layerOpenAtKeyDown = false
         const onKeyDown = (event: KeyboardEvent): void => {
             if (event.key !== 'Escape' || event.defaultPrevented) return
             const target = event.target as Node | null
             if (target && target !== document.body && !root.current?.contains(target)) return
+            if ((!target || target === document.body) && layerOpenAtKeyDown) return
             event.preventDefault()
-            setPeekId(null)
+            closePeek()
         }
+        const beforeAnyone = (event: KeyboardEvent): void => {
+            layerOpenAtKeyDown = event.key === 'Escape' && root.current !== null && otherLayerOpen(root.current)
+        }
+        window.addEventListener('keydown', beforeAnyone, true)
         window.addEventListener('keydown', onKeyDown)
-        return () => window.removeEventListener('keydown', onKeyDown)
+        return () => {
+            window.removeEventListener('keydown', beforeAnyone, true)
+            window.removeEventListener('keydown', onKeyDown)
+        }
     }, [active, peekId])
     // one object per choice, so the memoised cards skip the renders nothing changed for
     const laneDisplay = useMemo(() => ({ ...display, leadName: false }), [display])
@@ -265,15 +292,14 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                         <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
                     )}
                 </div>
-                {/* only in front: behind, the session's own Chat may be on screen, and two Chats would read and send for it */}
+                {/* in front only — a Board behind draws nothing; its panel is cleared when it goes behind */}
                 {peekSession && active && (
                     <SessionPeekPanel
                         session={peekSession}
                         state={stateOf(peekSession.id)}
-                        active={active}
                         fontSize={fontSize}
                         preferences={chatPreferences}
-                        onClose={() => setPeekId(null)}
+                        onClose={closePeek}
                         onGoToSession={id => { setPeekId(null); onShowSessionRef.current(id) }}
                         onRename={onRenameSession}
                         onSessionLink={onSessionLink}

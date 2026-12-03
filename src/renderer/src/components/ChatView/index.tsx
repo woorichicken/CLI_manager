@@ -176,7 +176,10 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
 export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
-    const [limit, setLimit] = useState(() => scrollMemory.get(sessionId)?.limit ?? firstTurns)
+    // The panel beside the Board or the Map keeps its own place: the same session's Chat may be open in the main
+    // view at once, and the narrow panel's scroll and page must not become where that one reopens (#262 review 1).
+    const scrollKey = inPanel ? `peek:${sessionId}` : sessionId
+    const [limit, setLimit] = useState(() => scrollMemory.get(scrollKey)?.limit ?? firstTurns)
     const { snapshot: sourceSnapshot, refresh } = useConversation(baseTransport, sessionId, limit)
     const remoteHost = sourceSnapshot?.remoteHost
     const transport = useMemo(() => (remoteHost ? remoteTransport(baseTransport, remoteHost) : baseTransport), [baseTransport, remoteHost])
@@ -326,7 +329,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
 
     // Opening a chat starts where it was left, or at its end.
     useEffect(() => {
-        const remembered = scrollMemory.get(sessionId)
+        const remembered = scrollMemory.get(scrollKey)
         pinned.current = remembered?.pinned ?? true
         setLimit(remembered?.limit ?? firstTurns)
         earlierAnchor.current = null
@@ -361,7 +364,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         }
         if (restored.current !== sessionId) {
             restored.current = sessionId
-            const remembered = scrollMemory.get(sessionId)
+            const remembered = scrollMemory.get(scrollKey)
             if (remembered && !remembered.pinned) {
                 element.scrollTop = remembered.top
                 setShowJump(true)
@@ -378,7 +381,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         pinned.current = atBottom
         setShowJump(!atBottom)
         measureLastSaid()
-        scrollMemory.set(sessionId, { top: element.scrollTop, pinned: atBottom, limit: limitRef.current })
+        scrollMemory.set(scrollKey, { top: element.scrollTop, pinned: atBottom, limit: limitRef.current })
     }
 
     const jumpToEnd = (): void => {
@@ -911,6 +914,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             preferences={preferences}
                             touch={touch}
                             autoFocus={!panelLike}
+                            escapeStops={!inPanel}
                             placeholder={placeholder}
                             onSend={sendText}
                             onInterrupt={interrupt}

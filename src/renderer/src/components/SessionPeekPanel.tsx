@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatPreferences } from '../../../shared/conversation'
 import type { SessionScreenState, TerminalSession } from '../../../shared/types'
 import { ChatView } from './ChatView'
 import { ThreadPanel } from './ChatView/ThreadPanel'
 import { electronChatTransport } from '../utils/electronChatTransport'
 import { isAgentSession } from '../utils/agentSession'
+import { showSessionTerminal } from '../utils/showSessionTerminal'
 import { peekPanelStatus, shellTailLines } from '../utils/sessionPeek'
 
 /**
@@ -16,12 +17,17 @@ import { peekPanelStatus, shellTailLines } from '../utils/sessionPeek'
 
 /** How often a shell's last lines are read again while the panel shows them. */
 const SHELL_TAIL_REFRESH_MS = 3000
+/** How near the bottom still counts as reading the newest line. */
+const STICK_TO_BOTTOM_PX = 24
 
 interface SessionPeekPanelProps {
     session: TerminalSession
     state: SessionScreenState
-    /** the page is in front — a page behind reads nothing */
-    active: boolean
+    /**
+     * A reply thread's fork time (its `opened` relation's `at`): its Chat shows only what came after the fork, as the
+     * thread panel does — the forked conversation copies the parent's (#262 review 10). The Map can reach threads.
+     */
+    forkedAt?: number
     fontSize?: number
     preferences?: ChatPreferences
     onClose: () => void
@@ -30,7 +36,7 @@ interface SessionPeekPanelProps {
     onSessionLink?: (uri: string) => void
 }
 
-export function SessionPeekPanel({ session, state, active, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
+export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
     const agent = isAgentSession(session)
     return (
         <ThreadPanel
@@ -48,22 +54,33 @@ export function SessionPeekPanel({ session, state, active, fontSize, preferences
                     fontSize={fontSize}
                     preferences={preferences}
                     inPanel
+                    forkedAt={forkedAt}
+                    isThread={forkedAt !== undefined}
                     onSessionLink={onSessionLink}
-                    // what only the terminal can show (a picker, /config): go to the session, where it is
-                    onOpenTerminal={() => onGoToSession(session.id)}
+                    // what only the terminal can show (a picker, /config): its terminal, with Back to Chat, on screen —
+                    // as the session's own Chat does (#262 review 3)
+                    onOpenTerminal={(command) => {
+                        showSessionTerminal(session.id, command)
+                        onGoToSession(session.id)
+                    }}
                 />
             ) : (
-                <ShellTail key={session.id} sessionId={session.id} active={active} />
+                <ShellTail key={session.id} sessionId={session.id} />
             )}
         </ThreadPanel>
     )
 }
 
-/** A shell's last lines, masked as a feedback report masks them (secrets, the home folder), read again every few seconds. */
-function ShellTail({ sessionId, active }: { sessionId: string; active: boolean }): React.ReactElement {
+/**
+ * A shell's last lines, masked as a feedback report masks them (secrets, the home folder), read again every few seconds.
+ * Drawn only while its page is in front (the page unmounts it behind), so the reading stops with it. Kept at the bottom,
+ * where the newest line is, unless the person scrolled up to read (#262 review 7).
+ */
+function ShellTail({ sessionId }: { sessionId: string }): React.ReactElement {
     const [lines, setLines] = useState<string[] | null>(null)
+    const box = useRef<HTMLDivElement>(null)
+    const atBottom = useRef(true)
     useEffect(() => {
-        if (!active) return
         let gone = false
         const read = (): void => {
             void window.api.feedbackTerminalContext(sessionId).then(
@@ -77,9 +94,17 @@ function ShellTail({ sessionId, active }: { sessionId: string; active: boolean }
             gone = true
             window.clearInterval(timer)
         }
-    }, [sessionId, active])
+    }, [sessionId])
+    useLayoutEffect(() => {
+        const element = box.current
+        if (element && atBottom.current) element.scrollTop = element.scrollHeight
+    }, [lines])
+    const onScroll = (): void => {
+        const element = box.current
+        if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_TO_BOTTOM_PX
+    }
     return (
-        <div className="session-peek-tail" data-session-peek-tail={sessionId}>
+        <div ref={box} className="session-peek-tail" data-session-peek-tail={sessionId} onScroll={onScroll}>
             <div className="session-peek-tail-note">No chat for this session — its last lines. Go to session to type in it.</div>
             {lines === null ? 'Reading…' : lines.length === 0 ? 'Nothing printed yet.' : lines.join('\n')}
         </div>
