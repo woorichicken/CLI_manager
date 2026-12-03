@@ -3,7 +3,7 @@
  * list instead of read from ~/.ssh/config. Pure — no Node APIs — so main, the Control API and the renderer
  * check and look up entries with the same rules.
  */
-import { isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
+import { isValidClaudeAccountName, isValidRemoteCwd, isValidRemoteHost, parseSshUri } from './remoteSession'
 
 export interface RemoteHost {
     id: string
@@ -17,8 +17,25 @@ export interface RemoteHost {
     enabled: boolean
     createdAt: number
     updatedAt?: number
-    // Later: the Claude account this host's sessions use (a setup-token file on the host, passed by the
-    // launcher as CLAUDE_CODE_OAUTH_TOKEN) — it belongs here, on the entry.
+    /**
+     * The Claude account new sessions on this host log in as (decision 0020). Unset = none: the agent uses
+     * whatever login the host has. The token itself is a file on the host; the app keeps only this choice.
+     */
+    claudeAccount?: RemoteHostClaudeAccount
+}
+
+/** None, the account agent-swap has active on this Mac when a session starts, or one name. */
+export type RemoteHostClaudeAccount = { mode: 'aswap' } | { mode: 'fixed'; name: string }
+
+/** Reads an entry's account choice; `none`, unset and anything malformed are none. */
+export function readRemoteHostClaudeAccount(value: unknown): RemoteHostClaudeAccount | undefined | 'bad' {
+    if (value === undefined || value === null) return undefined
+    if (typeof value !== 'object') return 'bad'
+    const raw = value as Record<string, unknown>
+    if (raw.mode === 'none') return undefined
+    if (raw.mode === 'aswap') return { mode: 'aswap' }
+    if (raw.mode === 'fixed') return isValidClaudeAccountName(raw.name) ? { mode: 'fixed', name: raw.name } : 'bad'
+    return 'bad'
 }
 
 /** How many hosts the list keeps. */
@@ -53,13 +70,15 @@ export function remoteHostDestination(target: unknown): string | null {
 }
 
 /** Why an entry cannot be saved, or null. */
-export type RemoteHostInputError = 'bad_name' | 'name_taken' | 'bad_target' | 'bad_cwd' | 'too_many'
+export type RemoteHostInputError = 'bad_name' | 'name_taken' | 'bad_target' | 'bad_cwd' | 'bad_account' | 'too_many'
 
 export interface RemoteHostInput {
     name?: unknown
     target?: unknown
     defaultCwd?: unknown
     enabled?: unknown
+    /** `{ mode: 'none' | 'aswap' }` or `{ mode: 'fixed', name }` */
+    claudeAccount?: unknown
 }
 
 /** A person-facing line for each error (Settings shows it under the form). */
@@ -68,6 +87,7 @@ export const REMOTE_HOST_ERROR_TEXT: Record<RemoteHostInputError, string> = {
     name_taken: 'Another host already has this name.',
     bad_target: 'Use an ssh alias, user@host, host:port or user@host:port — letters, digits, . _ - only, not starting with -.',
     bad_cwd: 'The folder must be one line.',
+    bad_account: 'An account name is letters, digits, _ and - only — the part after token- in the file name.',
     too_many: `The list keeps at most ${MAX_REMOTE_HOSTS} hosts.`
 }
 
@@ -79,7 +99,7 @@ export function checkRemoteHostInput(
     input: RemoteHostInput,
     existing: RemoteHost[],
     current?: RemoteHost
-): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string } } | { ok: false; error: RemoteHostInputError } {
+): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount } } | { ok: false; error: RemoteHostInputError } {
     if (!current && existing.length >= MAX_REMOTE_HOSTS) return { ok: false, error: 'too_many' }
     const rawName = input.name === undefined && current ? current.name : input.name
     const name = typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ').trim() : ''
@@ -98,7 +118,9 @@ export function checkRemoteHostInput(
         if (cwd && cwd !== '~') defaultCwd = cwd
     }
     const enabled = typeof input.enabled === 'boolean' ? input.enabled : current ? current.enabled : true
-    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}) } }
+    const claudeAccount = input.claudeAccount === undefined && current ? current.claudeAccount : readRemoteHostClaudeAccount(input.claudeAccount)
+    if (claudeAccount === 'bad') return { ok: false, error: 'bad_account' }
+    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}) } }
 }
 
 /** Reads the stored list defensively: entries that are not whole are dropped (config.json can be edited by hand). */
@@ -118,6 +140,10 @@ export function readRemoteHosts(value: unknown): RemoteHost[] {
             target: String(entry.target),
             ...(typeof entry.defaultCwd === 'string' && isValidRemoteCwd(entry.defaultCwd) && entry.defaultCwd ? { defaultCwd: entry.defaultCwd } : {}),
             enabled: entry.enabled !== false,
+            ...(() => {
+                const account = readRemoteHostClaudeAccount(entry.claudeAccount)
+                return account && account !== 'bad' ? { claudeAccount: account } : {}
+            })(),
             createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
             ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {})
         })
@@ -159,6 +185,11 @@ export interface RemoteHostCheckResult {
     claudeLogin?: 'logged-in' | 'logged-out' | 'unknown'
     /** `authMethod` from `claude auth status` (`claude.ai`, `none`, …) — the email and org stay on the host */
     claudeAuthMethod?: string
+    /**
+     * The setup tokens on the host (`~/.config/climanager-tokens/token-<name>`) and whether each logs Claude in —
+     * from `claude auth status` run with that token; its value never leaves the host. Unset when the host has none.
+     */
+    claudeTokens?: { name: string; loggedIn: boolean | null }[]
     /** how long the check took, ms */
     tookMs: number
 }
@@ -171,7 +202,7 @@ export interface RemoteHostCheckResult {
 export function resolveNewSessionHost(
     hosts: RemoteHost[],
     request: { hostId?: unknown; host?: unknown }
-): { ok: true; host: string; hostId?: string; defaultCwd?: string } | { ok: false; error: 'unknown_host' | 'host_disabled' } {
+): { ok: true; host: string; hostId?: string; defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount } | { ok: false; error: 'unknown_host' | 'host_disabled' } {
     let entry: RemoteHost | undefined
     if (typeof request.hostId === 'string' && request.hostId) {
         entry = hosts.find((host) => host.id === request.hostId)
@@ -185,7 +216,13 @@ export function resolveNewSessionHost(
     if (!entry.enabled) return { ok: false, error: 'host_disabled' }
     const destination = remoteHostDestination(entry.target)
     if (!destination) return { ok: false, error: 'unknown_host' }
-    return { ok: true, host: destination, hostId: entry.id, ...(entry.defaultCwd ? { defaultCwd: entry.defaultCwd } : {}) }
+    return {
+        ok: true,
+        host: destination,
+        hostId: entry.id,
+        ...(entry.defaultCwd ? { defaultCwd: entry.defaultCwd } : {}),
+        ...(entry.claudeAccount ? { claudeAccount: entry.claudeAccount } : {})
+    }
 }
 
 /** What Settings gets back from an add or an edit: the saved entry, or a line saying why not. */

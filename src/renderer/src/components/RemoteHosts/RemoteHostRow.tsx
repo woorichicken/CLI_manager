@@ -55,6 +55,16 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
             <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
             <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
             {result.claude && <CheckLine line="login" label="Claude login" value={login} tone={result.claudeLogin === 'logged-in' ? 'ok' : 'warn'} />}
+            {result.claude && (
+                <CheckLine
+                    line="tokens"
+                    label="Setup tokens"
+                    value={result.claudeTokens?.length
+                        ? result.claudeTokens.map((token) => `${token.name} ${token.loggedIn === true ? '✓' : token.loggedIn === false ? '✗ not logged in' : '?'}`).join(' · ')
+                        : 'None in ~/.config/climanager-tokens'}
+                    tone={result.claudeTokens?.length ? (result.claudeTokens.every((token) => token.loggedIn === true) ? 'ok' : 'warn') : 'warn'}
+                />
+            )}
         </div>
     )
 }
@@ -116,6 +126,11 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                     <p className="text-[11px] text-gray-500 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
                         {host.target}{host.defaultCwd ? ` · ${host.defaultCwd}` : ''}
                     </p>
+                    {host.claudeAccount && (
+                        <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-account">
+                            Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap' : host.claudeAccount.name}
+                        </p>
+                    )}
                 </div>
                 <Toggle on={host.enabled} label={`${host.enabled ? 'Turn off' : 'Turn on'} ${host.name}`} onClick={() => void window.api.updateRemoteHost(host.id, { enabled: !host.enabled })} />
             </div>

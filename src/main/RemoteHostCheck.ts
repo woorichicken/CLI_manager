@@ -1,7 +1,7 @@
 import { spawn } from 'child_process'
 import { homedir, userInfo } from 'os'
 import type { RemoteHostCheckResult } from '../shared/remoteHosts'
-import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
+import { REMOTE_CLAUDE_TOKEN_DIR, isValidClaudeAccountName, isValidRemoteHost, shQuote } from '../shared/remoteSession'
 import { maskSecretLines } from './maskSecrets'
 
 /** ssh gives up on a host that does not answer within this (only for the Check — never the launcher, decision 0018). */
@@ -12,6 +12,8 @@ export const CHECK_TIMEOUT_MS = 25_000
 export const CHECK_SENTINEL = '__CLIM_HOST_CHECK__'
 
 const MAX_VALUE = 120
+/** At most this many setup tokens are tried (each is one `claude auth status`). */
+export const CHECK_MAX_TOKENS = 12
 
 /**
  * The script the host's login shell runs for a Check: one `key=value` line each, `-` when a program is not
@@ -30,6 +32,19 @@ export function remoteHostCheckScript(): string {
         `  s=$(claude auth status --json 2>/dev/null)`,
         `  printf 'claudeLogin=%s\\n' "$(printf '%s' "$s" | grep -o '"loggedIn": *[a-z]*' | head -n 1 | sed 's/.*: *//')"`,
         `  printf 'claudeAuth=%s\\n' "$(printf '%s' "$s" | grep -o '"authMethod": *"[A-Za-z0-9._-]*"' | head -n 1 | sed 's/.*: *"//; s/"$//')"`,
+        'fi',
+        // setup tokens (decision 0020): each one's name and whether Claude logs in with it. The value goes into
+        // claude's environment only; nothing of it is printed. `ls` and not a glob: zsh fails a glob that matches nothing.
+        `if [ -d "$HOME"/${REMOTE_CLAUDE_TOKEN_DIR} ]; then`,
+        `  ls -1 "$HOME"/${REMOTE_CLAUDE_TOKEN_DIR} 2>/dev/null | grep '^token-' | head -n ${CHECK_MAX_TOKENS} | while IFS= read -r b; do`,
+        '    n=${b#token-}',
+        `    case "$n" in ''|*[!A-Za-z0-9_-]*) continue ;; esac`,
+        `    f="$HOME"/${REMOTE_CLAUDE_TOKEN_DIR}/"$b"`,
+        '    [ -f "$f" ] || continue',
+        '    l=',
+        `    command -v claude >/dev/null 2>&1 && l=$(CLAUDE_CODE_OAUTH_TOKEN="$(cat "$f")" claude auth status --json 2>/dev/null | grep -o '"loggedIn": *[a-z]*' | head -n 1 | sed 's/.*: *//')`,
+        `    printf 'token.%s=%s\\n' "$n" "$l"`,
+        '  done',
         'fi',
         'exit 0'
     ].join('\n')
@@ -66,6 +81,14 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
         if (value === undefined) return undefined
         return value === '-' || value === '' ? null : value
     }
+    const tokens: { name: string; loggedIn: boolean | null }[] = []
+    for (const line of lines.slice(start + 1)) {
+        // names are checked again here: a host's output is not trusted
+        const match = /^token\.([^=]+)=(.*)$/.exec(line.trim())
+        if (!match || !isValidClaudeAccountName(match[1]) || tokens.some((token) => token.name === match[1])) continue
+        tokens.push({ name: match[1], loggedIn: match[2] === 'true' ? true : match[2] === 'false' ? false : null })
+        if (tokens.length >= CHECK_MAX_TOKENS) break
+    }
     const login = values.get('claudeLogin')
     const auth = values.get('claudeAuth')
     return {
@@ -73,7 +96,8 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
         claude: program('claude'),
         codex: program('codex'),
         claudeLogin: login === 'true' ? 'logged-in' : login === 'false' ? 'logged-out' : 'unknown',
-        ...(auth && /^[A-Za-z0-9._-]+$/.test(auth) ? { claudeAuthMethod: auth } : {})
+        ...(auth && /^[A-Za-z0-9._-]+$/.test(auth) ? { claudeAuthMethod: auth } : {}),
+        ...(tokens.length ? { claudeTokens: tokens } : {})
     }
 }
 

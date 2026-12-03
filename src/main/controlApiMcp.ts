@@ -297,13 +297,13 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_hosts',
         description:
-            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, and whether each is on. Pass a host's id or name as open_session's host. Hosts that are off open no new sessions.",
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
         name: 'check_host',
         description:
-            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, and whether Claude is logged in on it. Takes up to about 25 seconds.",
+            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, and the setup tokens there by name with whether each logs in (values never leave the host). Takes up to about 25 seconds.",
         inputSchema: {
             type: 'object',
             properties: { host: { type: 'string', description: "The host's id or name (or its target)." } },

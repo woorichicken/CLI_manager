@@ -1,0 +1,249 @@
+import { test, expect, Page } from '@playwright/test'
+import { createHash, randomBytes } from 'crypto'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { launchAppWithWorkspaces, closeApp, LaunchResult, chooseSidebarView } from './helpers'
+import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+import { REMOTE_CLAUDE_TOKEN_DIR, shQuote } from '../../src/shared/remoteSession'
+
+/**
+ * T276 — a remote host's Claude account in the app (decision 0020): a fake ssh host (`CLIMANAGER_TEST_SSH`) with
+ * setup tokens, and a fake agent-swap (`CLIMANAGER_AGENT_SWAP_FAKE`, test mode only).
+ *
+ * Settings: set a host to «Follow aswap», another to one account; Check lists the host's tokens with each one's
+ * login. A new session (the dialog and the API) gets the account agent-swap has active then — switching aswap
+ * changes the next session, not the open one, whose agent keeps its token. No aswap, or a name with no file on
+ * the host: the session opens without an account and says why. No token value is in config.json, the launchers,
+ * the ssh/tmux argv, the API's answers or the screen.
+ * `T276_SHOTS=<dir>` keeps captures; `T276_BEFORE=1` takes only the «before» captures (an older build) and stops.
+ */
+
+interface Discovery { url: string; token: string }
+
+const SHOTS = process.env.T276_SHOTS
+const BEFORE = process.env.T276_BEFORE === '1'
+const fakeToken = (): string => ['sk', 'ant', 'oat01', 'T276', randomBytes(16).toString('hex')].join('-')
+const sha = (value: string): string => createHash('sha256').update(value).digest('hex')
+
+async function shot(page: Page, name: string): Promise<void> {
+    if (!SHOTS) return
+    fs.mkdirSync(SHOTS, { recursive: true })
+    await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
+}
+
+const stored = (userDataDir: string): any => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
+const storedSession = (userDataDir: string, id: string): any =>
+    (stored(userDataDir).workspaces as Array<{ sessions: any[] }>).flatMap(w => w.sessions).find(s => s.id === id)
+
+/** Every file under a folder, read as text — to show a value is in none of them. */
+function allText(dir: string): string {
+    if (!fs.existsSync(dir)) return ''
+    return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => { try { return fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8') } catch { return '' } })
+        .join('\n')
+}
+
+async function controlApi(home: string): Promise<<T = any>(method: string, route: string, body?: unknown) => Promise<{ status: number; json: T; text: string }>> {
+    const file = path.join(home, 'control-api.json')
+    await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
+    const discovery = JSON.parse(fs.readFileSync(file, 'utf-8')) as Discovery
+    return async (method, route, body) => {
+        const res = await fetch(discovery.url + route, {
+            method,
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't276' },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        })
+        const text = await res.text()
+        return { status: res.status, json: text ? JSON.parse(text) : null, text }
+    }
+}
+
+test.describe('T276 remote Claude account', () => {
+    let ctx: LaunchResult | undefined
+    let box: Sandbox | undefined
+    const temps: string[] = []
+    const temp = (prefix: string): string => {
+        const made = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+        temps.push(made)
+        return made
+    }
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = undefined
+        if (box) fs.rmSync(box.root, { recursive: true, force: true })
+        box = undefined
+        for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true })
+    })
+
+    test('follow aswap and one account: Settings, Check, new sessions get the token as env only; open ones keep theirs', async () => {
+        test.setTimeout(180_000)
+        box = sandbox()
+        const tokens = { work: fakeToken(), personal: fakeToken() }
+        const tokenDir = path.join(box.home, REMOTE_CLAUDE_TOKEN_DIR)
+        fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 })
+        for (const [name, value] of Object.entries(tokens)) fs.writeFileSync(path.join(tokenDir, `token-${name}`), `${value}\n`, { mode: 0o600 })
+        // the host's claude: logged in only with the work token (personal's is «expired»); its answer names the account
+        fs.writeFileSync(path.join(box.home, 'good'), tokens.work)
+        fs.writeFileSync(path.join(box.bin, 'claude'), [
+            '#!/bin/sh',
+            'case "$1" in',
+            '  --version) echo "2.1.999 (Claude Code)" ;;',
+            `  auth) if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ "$CLAUDE_CODE_OAUTH_TOKEN" = "$(cat "$HOME/good")" ]; then printf '{"loggedIn": true, "authMethod": "oauth_token", "email": "w@example.com"}\\n'; else printf '{"loggedIn": false, "authMethod": "none"}\\n'; fi ;;`,
+            'esac'
+        ].join('\n'), { mode: 0o755 })
+
+        // agent-swap on this Mac: a fake login shell answering `aswap status --json` from a file the test switches
+        const swap = temp('climanager-t276-swap-')
+        const statusFile = path.join(swap, 'status.json')
+        const setActive = (alias: string): void => fs.writeFileSync(statusFile, JSON.stringify({ schemaVersion: 1, active: { number: 1, alias, email: 'a@example.com' }, totalManagedAccounts: 2 }))
+        setActive('work')
+        const fakeShell = path.join(swap, 'fake-login-shell')
+        fs.writeFileSync(fakeShell, [
+            '#!/bin/sh',
+            `[ -f ${shQuote(path.join(swap, 'gone'))} ] && exit 127`,
+            `case "$3" in *"aswap status --json"*) cat ${shQuote(statusFile)} ;; *) exit 9 ;; esac`
+        ].join('\n'), { mode: 0o755 })
+
+        // a Mac home of its own: no ssh config of the person's is read or shown
+        const macHome = temp('climanager-t276-home-')
+        const apiHome = temp('climanager-t276-api-')
+        const folder = temp('climanager-t276-ws-')
+        ctx = await launchAppWithWorkspaces(
+            [{ id: 'ws-t276', name: 'T276 project', path: folder, sessions: [{ id: 's-local', name: 'T276 local' }] }],
+            {
+                settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+                config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'fakehost', enabled: true, createdAt: 1 }] },
+                env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_AGENT_SWAP_FAKE: fakeShell }
+            }
+        )
+        const { page, userDataDir } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await chooseSidebarView(page, 'list')
+        const api = await controlApi(apiHome)
+
+        await page.locator('button[title^="Settings"]').first().click()
+        await page.locator('.w-\\[800px\\]').getByTestId('settings-category-remote-hosts').click()
+        const row = page.locator('[data-remote-host="h-mini"]')
+        await expect(row).toBeVisible()
+        await shot(page, 'before-settings')
+        if (BEFORE) {
+            await row.getByTestId('remote-host-edit').click()
+            await page.waitForTimeout(300)
+            await shot(page, 'before-form')
+            return
+        }
+
+        // Settings: the help, then «Follow aswap» on Mini
+        await expect(page.getByTestId('remote-hosts-account-help')).toContainText('claude setup-token')
+        await row.getByTestId('remote-host-edit').click()
+        await expect(page.getByTestId('remote-host-account')).toHaveValue('none')
+        await page.getByTestId('remote-host-account').selectOption('aswap')
+        await expect(page.getByTestId('remote-host-account-hint')).toContainText('agent-swap has active')
+        await shot(page, 'after-form-aswap')
+        await page.getByTestId('remote-host-save').click()
+        await expect(page.getByTestId('remote-host-form')).toHaveCount(0)
+        await expect(row.getByTestId('remote-host-row-account')).toHaveText('Claude: follows aswap')
+        expect(stored(userDataDir).remoteHosts[0].claudeAccount).toEqual({ mode: 'aswap' })
+
+        // a second host on one account: a bad name cannot be saved
+        await page.getByTestId('remote-host-add').click()
+        await page.getByTestId('remote-host-name').fill('Mini work')
+        await page.getByTestId('remote-host-target').fill('fakehost:22')
+        await page.getByTestId('remote-host-account').selectOption('fixed')
+        await page.getByTestId('remote-host-account-name').fill('work;rm')
+        await expect(page.getByTestId('remote-host-save')).toBeDisabled()
+        await page.getByTestId('remote-host-account-name').fill('work')
+        await expect(page.getByTestId('remote-host-account-hint')).toContainText('token-work on the host')
+        await page.getByTestId('remote-host-save').click()
+        await expect(page.getByTestId('remote-host-form')).toHaveCount(0)
+        const workId = stored(userDataDir).remoteHosts[1].id as string
+        expect(stored(userDataDir).remoteHosts[1].claudeAccount).toEqual({ mode: 'fixed', name: 'work' })
+
+        // Check: the tokens by name, each one's login — no value, no email
+        await row.getByTestId('remote-host-check').click()
+        const tokenLine = row.locator('[data-line="tokens"]')
+        await expect(tokenLine).toContainText('personal ✗ not logged in · work ✓', { timeout: 20_000 })
+        await expect(tokenLine).toHaveAttribute('data-tone', 'warn')
+        await shot(page, 'after-check')
+        const bodyText = await page.locator('body').innerText()
+        for (const value of Object.values(tokens)) expect(bodyText).not.toContain(value)
+        expect(bodyText).not.toContain('example.com')
+
+        // the API shows the choice only
+        const listed = await api('GET', '/v1/hosts')
+        expect(listed.json.hosts.map((h: any) => h.claudeAccount)).toEqual([{ mode: 'aswap' }, { mode: 'fixed', name: 'work' }])
+        const checked = await api('POST', '/v1/hosts/Mini/check')
+        expect(checked.json.check.claudeTokens).toEqual([{ name: 'personal', loggedIn: false }, { name: 'work', loggedIn: true }])
+
+        // New session (the dialog) on Mini while aswap has «work» active
+        await page.locator('.w-\\[800px\\] button', { hasText: 'Cancel' }).last().click()
+        await page.getByTestId('all-sessions-new-session').click()
+        const where = page.locator('[data-new-session-host]')
+        await expect(where.locator('option')).toHaveText(['This Mac', 'Mini (ssh)', 'Mini work (ssh)'])
+        await where.selectOption('h-mini')
+        await page.locator('[data-related-new-name]').fill('T276 first')
+        await page.locator('[data-related-new-create]').click()
+        await expect(page.locator('[data-new-session-dialog]')).toHaveCount(0)
+        const firstId = (await page.locator('[data-session-item]', { hasText: 'T276 first' }).first().getAttribute('data-session-item'))!
+        expect(storedSession(userDataDir, firstId).remote.claudeAccount).toEqual({ via: 'aswap', name: 'work' })
+
+        // the shell in the pane (after the account lines) has the token: a hash proves it without printing it
+        const hashOf = async (id: string, file: string): Promise<string> => {
+            const out = path.join(box!.home, file)
+            await expect.poll(async () => (await api('POST', `/v1/sessions/${id}/input`, { text: `printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | shasum -a 256 | cut -c1-64 > ${shQuote(out)}` })).status, { timeout: 15_000 }).toBe(200)
+            await expect.poll(() => fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '', { timeout: 10_000 }).toMatch(/^[0-9a-f]{64}$/)
+            return fs.readFileSync(out, 'utf8').trim()
+        }
+        expect(await hashOf(firstId, 'first-1')).toBe(sha(tokens.work))
+
+        // aswap switches to «personal»: the next session follows, the open one keeps «work»
+        setActive('personal')
+        const second = await api('POST', '/v1/sessions', { path: folder, host: 'Mini', name: 'T276 second' })
+        expect(second.status).toBe(200)
+        expect(second.json.session.remote.claudeAccount).toEqual({ via: 'aswap', name: 'personal', note: null })
+        expect(await hashOf(second.json.session.id, 'second')).toBe(sha(tokens.personal))
+        expect(await hashOf(firstId, 'first-2')).toBe(sha(tokens.work))
+        expect(storedSession(userDataDir, firstId).remote.claudeAccount).toEqual({ via: 'aswap', name: 'work' })
+
+        // one account, whatever aswap says
+        const fixed = await api('POST', '/v1/sessions', { path: folder, host: workId, name: 'T276 fixed' })
+        expect(fixed.json.session.remote.claudeAccount).toEqual({ via: 'fixed', name: 'work', note: null })
+        expect(await hashOf(fixed.json.session.id, 'fixed')).toBe(sha(tokens.work))
+
+        // aswap missing: the session opens anyway, without an account, and says why (API note, a line in the pane)
+        fs.writeFileSync(path.join(swap, 'gone'), '')
+        const noSwap = await api('POST', '/v1/sessions', { path: folder, host: 'Mini', name: 'T276 no aswap' })
+        expect(noSwap.status).toBe(200)
+        expect(noSwap.json.session.remote.claudeAccount).toEqual({ via: 'aswap', name: null, note: 'aswap_missing' })
+        expect(noSwap.json.note).toContain('Started without a Claude account: agent-swap (aswap) is not installed on this Mac.')
+        expect(await hashOf(noSwap.json.session.id, 'noswap')).toBe(sha(''))
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${noSwap.json.session.id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 10_000 })
+            .toContain('[CLI Manager] Claude account: agent-swap (aswap) is not installed on this Mac — this session has none.')
+        fs.rmSync(path.join(swap, 'gone'))
+
+        // a name with no file on the host: the same, said by the host
+        setActive('solhun')
+        const noFile = await api('POST', '/v1/sessions', { path: folder, host: 'Mini', name: 'T276 no file' })
+        expect(noFile.json.session.remote.claudeAccount).toEqual({ via: 'aswap', name: 'solhun', note: null })
+        expect(await hashOf(noFile.json.session.id, 'nofile')).toBe(sha(''))
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${noFile.json.session.id}/output?mode=tail`)).json?.lines?.join('\n') ?? '', { timeout: 10_000 })
+            .toContain('no ~/.config/climanager-tokens/token-solhun on this host')
+
+        // a host with no account runs as before
+        const plain = await api('POST', '/v1/sessions', { path: folder, host: 'other-host', name: 'T276 plain' })
+        expect(plain.json.session.remote.claudeAccount).toBeNull()
+
+        // the dialog cannot hand main an account: the entry decides
+        const forged = await page.evaluate(async () => (window as any).api.addSession('ws-t276', 'regular', undefined, undefined, 'T276 forged', undefined, { hostId: 'h-mini', claudeAccount: { via: 'fixed', name: 'personal' } }))
+        expect(forged.success).toBe(true)
+        expect(storedSession(userDataDir, forged.data.id).remote.claudeAccount).toEqual({ via: 'aswap', name: 'solhun' })
+
+        // no token value anywhere the app writes or says: config.json, launchers, ssh/tmux argv, API answers, screen
+        const everywhere = [allText(userDataDir), allText(apiHome), fs.readFileSync(box.log, 'utf8'), listed.text, checked.text, second.text, fixed.text,
+            await page.locator('body').innerText()].join('\n')
+        for (const value of Object.values(tokens)) expect(everywhere).not.toContain(value)
+        expect(allText(path.join(apiHome, 'remote'))).toContain('token-work')
+    })
+})

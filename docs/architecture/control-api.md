@@ -140,6 +140,12 @@ in Settings.
 - A target with a port (`user@host:2222`) is stored and passed as ssh's URI form, `ssh://user@host:2222`; sessions report
   that as `remote.host`.
 - Turning an entry off or deleting it does nothing to sessions already open on it.
+- **Claude account.** `GET /v1/hosts` gives each entry's `claudeAccount`: `{ mode: 'none' }`, `{ mode: 'aswap' }` or
+  `{ mode: 'fixed', name }`. Opening a session on an entry decides its account once (Follow aswap asks agent-swap on this
+  Mac which account is active); the session's `remote.claudeAccount` is `{ via, name, note }` — `name` null and `note`
+  (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
+  response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
+  file on the host; no value passes through the API. Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
 
 ## Inbox
 

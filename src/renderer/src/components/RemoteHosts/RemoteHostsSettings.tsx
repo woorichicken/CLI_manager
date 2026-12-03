@@ -78,6 +78,17 @@ export function RemoteHostsSettings() {
                 </ul>
             </div>
 
+            <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="remote-hosts-account-help">
+                <h3 className="text-sm font-semibold text-white">Claude account</h3>
+                <p className="text-xs text-gray-400">
+                    Over ssh a Mac's keychain is locked, so Claude there logs in with a setup token. Make one with{' '}
+                    <code className="font-mono text-gray-300">claude setup-token</code> and save it on the host as{' '}
+                    <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the
+                    name is the agent-swap alias. The token stays on the host — the app keeps only the name. An account applies to sessions
+                    started after it is set; open sessions keep theirs.
+                </p>
+            </div>
+
             {aliases.length > 0 && (
                 <div className="space-y-2" data-testid="remote-hosts-import">
                     <h3 className="text-sm font-semibold text-white">Import from ssh config</h3>

@@ -1,6 +1,6 @@
 ---
-description: When changing Settings › Remote hosts, where the New session dialog's Where gets its hosts, what turning a host off or deleting it does to sessions, how a host's port and user reach ssh, the Control API's `/v1/hosts`, or the host Check
-authority: Rationale for keeping remote hosts as the app's own list (not ~/.ssh/config), and for turning off and deleting stopping only new sessions
+description: When changing Settings › Remote hosts, where the New session dialog's Where gets its hosts, what turning a host off or deleting it does to sessions, how a host's port and user reach ssh, a host's Claude account (setup-token files, Follow aswap), the Control API's `/v1/hosts`, or the host Check
+authority: Rationale for keeping remote hosts as the app's own list (not ~/.ssh/config), for turning off and deleting stopping only new sessions, and for a host's Claude account being a token file the host reads, chosen once per new session
 status: active
 owner: maintainer
 last-reviewed: 2026-12-03
@@ -52,15 +52,43 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   `loggedIn: false`, `authMethod: none`). A failed connection shows ssh's last line, masked.
 - **Editing is the person's.** The Control API and MCP read the list and run Check; adding, editing and deleting are
   Settings only (0007's rule: an AI does not remove what the person added).
-- **Later, not now:** a per-host Claude account (a setup-token file on the host the launcher passes as
-  `CLAUDE_CODE_OAUTH_TOKEN`) belongs on the entry; the schema has room for it.
+- **Claude account (2026-12-03, the person: «automatic switching has to be connected»).** An entry chooses
+  `claudeAccount`: none (unset — the host's own login), `{ mode: 'aswap' }` or `{ mode: 'fixed', name }`. Over ssh a
+  Mac's keychain is locked, so Claude there logs in only through `CLAUDE_CODE_OAUTH_TOKEN` (Mac mini, measured).
+  - **The token stays on the host** as `~/.config/climanager-tokens/token-<name>` (0600, from `claude setup-token`;
+    the README says how). The app stores the name only. Names are `[A-Za-z0-9_-]{1,64}`, checked on save, when a
+    stored session is read, and again before a name is put in a script — a name is the only thing of the account
+    that reaches a shell line.
+  - **Read inside the pane.** The tmux session's command starts with
+    `if [ -r "$HOME"/…/token-<name> ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat …)"; else printf <a line>; fi`.
+    Not in the script before tmux: there the value would be in tmux's argv, and for a tmux server that starts then,
+    in the server's environment every later session on our socket inherits. Not `tmux -e`/`set-environment` (argv
+    again). `export`, not a `VAR=… cmd` prefix: a template like `glm-on && cldy`, and the shell left when the agent
+    exits, keep it. The cost: that pane's shell holds the token for the session's life. Without tmux the same line
+    runs before the command, and again on every reconnect.
+  - **Decided once, when the session is made** (the dialog's `add-session` and the API's `open_session` share one
+    function): a fixed name as is; «Follow aswap» runs `aswap status --json` in this Mac's login shell (the phone's
+    path and 10 s limit) and takes `active.alias` — nothing else of the answer is read or kept. The session stores
+    `remote.claudeAccount = { via, name }`; a relaunch, a reconnect and an app restart read that, never aswap again.
+    tmux's `new-session -A` runs no command when the session is there, so a reattach keeps the account it started
+    with. **Switching accounts in agent-swap changes new sessions only**; an open one keeps its account until it
+    ends. Editing the entry changes nothing that is open (as for the rest of the entry).
+  - **Never blocks a session.** No aswap on this Mac (exit 127), no answer, or no named active account: the session
+    opens without one and keeps the reason (`note`) — the API's `note`, and a line in the pane. A name with no file on
+    the host is known only there: the pane says so and the agent starts logged out.
+  - **Check** also lists the host's `token-*` by name with whether each logs in (`claude auth status` run with it,
+    `loggedIn` only — at most 12; three took under a second on the Mac mini). The Control API shows an entry's
+    choice and a session's `{ via, name, note }` — a name is not a secret; no value exists in the app to show.
+  - Attaching to a tmux session that already runs (0018 ④) runs nothing of ours, so it takes no account.
 
 ## Consequences
 
 - A port or user no longer needs an ssh config edit. Keys, `ProxyJump` and the like still do.
 - The list can disagree with ssh config (an alias renamed there). Check shows it; nothing syncs.
 - A host turned off still runs its sessions — turning it off is «don't offer it», not «disconnect».
-- The phone makes no sessions (0009), so it needs no list; its host tag reads the destination's host name.
+- The phone makes no sessions (0009), so it needs no list and chooses no account; its host tag reads the destination's host name.
+- A token on the host is as safe as that user's home there: anyone who can read `~/.config/climanager-tokens` or the
+  pane's environment as that user has it. Rotating one is replacing the file; sessions started after it use the new one.
 
 ## Reversal
 
@@ -77,3 +105,12 @@ Reverting removes the Settings tab and `/v1/hosts`; the dialog would read ssh co
 - `tests/terminal/t274-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
   Where lists enabled entries and prefills the folder; a session from an entry that is turned off and deleted keeps
   running; `/v1/hosts`, `host_disabled`, and an unlisted alias still opening.
+- `tests/terminal/t275-remote-claude-account-unit.spec.ts` — the account choice and its checks, `aswap status` read
+  for the alias only, the choice decided once; on a fake host the token reaches the pane (a compound command and the
+  shell after it) and is in no launcher, argv or log; a missing file or aswap starts without one; Check's token list.
+  `REAL_REMOTE_HOST=<alias>`: each token logs in when read on the host, plain and in a real tmux whose server
+  environment keeps none (Mac mini, 2026-12-03: personal · solhun · work).
+- `tests/terminal/t276-remote-claude-account.spec.ts` — Settings (Follow aswap, one account, a bad name), Check's
+  tokens, a new session following aswap and the open one keeping its token after a switch, aswap missing and a
+  missing file, a forged account from the renderer ignored, and no token value in config.json, the launchers,
+  argv, the API or the screen.

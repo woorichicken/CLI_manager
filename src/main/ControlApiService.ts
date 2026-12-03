@@ -1,5 +1,5 @@
-import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
-import { findRemoteHost, remoteHostDestination, resolveNewSessionHost, type RemoteHost, type RemoteHostCheckResult } from '../shared/remoteHosts'
+import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
+import { findRemoteHost, remoteHostDestination, resolveNewSessionHost, type RemoteHost, type RemoteHostCheckResult, type RemoteHostClaudeAccount } from '../shared/remoteHosts'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -214,7 +214,7 @@ export interface ApiSession {
     /** Session folder of the sidebar's All sessions view it sits in, or null. */
     sessionFolder: { id: string; name: string } | null
     /** The machine it runs on over ssh (decision 0018), or null for this Mac. */
-    remote: { host: string; cwd: string | null; hostId: string | null } | null
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null } | null
     /**
      * Every page of the memo pad, first page first — always at least one. `memoPages[0]` is `memo`.
      * (The store keeps pages from the second on in `memoPages`; this field counts from the first,
@@ -504,6 +504,8 @@ export interface ControlApiDeps {
     remoteHosts?: () => RemoteHost[]
     /** One Check of a host (ssh, BatchMode) — `POST /v1/hosts/:host/check`. Absent: 503. */
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
+    /** The account a new remote session on an entry starts with (decision 0020) — never throws. */
+    remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
     /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
@@ -726,21 +728,30 @@ export class ControlApiService {
             let host: unknown = input.host
             let hostId: string | undefined
             let cwd: unknown = input.remoteCwd
+            let accountChoice: RemoteHostClaudeAccount | undefined
             if (typeof input.host === 'string') {
                 const resolved = resolveNewSessionHost(this.deps.remoteHosts?.() ?? [], { host: input.host })
                 if (!resolved.ok) throw new ControlApiError(409, 'host_disabled', `${input.host} is turned off in Settings › Remote hosts. Turn it on there to open sessions on it.`)
                 host = resolved.host
                 hostId = resolved.hostId
+                accountChoice = resolved.claudeAccount
                 if (cwd === undefined && resolved.defaultCwd) cwd = resolved.defaultCwd
             }
             const target = normalizeRemoteTarget({ host, hostId, cwd, command })
             if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
+            // an unlisted destination has no entry, so no account; an entry's choice is resolved now, once
+            if (accountChoice && this.deps.remoteClaudeAccount) {
+                const account = await this.deps.remoteClaudeAccount(accountChoice)
+                if (account) target.claudeAccount = account
+            }
             remote = target
         } else if (input.remoteCwd !== undefined) {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
+        // an account never stops a session: when «Follow aswap» could not choose one, the caller hears why
+        if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
 
         let newFolder: WorkspaceFolder | undefined
         if (created) {
@@ -2116,7 +2127,9 @@ export class ControlApiService {
             orchestrator: this.describeOrchestrator(session.id),
             openedBy: this.openedBy.get(session.id) ?? null,
             sessionFolder: this.sessionFolderOf(session),
-            remote: session.remote ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null } : null,
+            remote: session.remote
+                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount) }
+                : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
             tags: session.tags ?? []
@@ -2254,6 +2267,8 @@ export interface ApiRemoteHost {
     destination: string | null
     defaultCwd: string | null
     enabled: boolean
+    /** Which Claude account new sessions there use — the choice only; tokens stay on the host. */
+    claudeAccount: { mode: 'none' } | { mode: 'aswap' } | { mode: 'fixed'; name: string }
 }
 
 function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
@@ -2263,6 +2278,18 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         target: host.target,
         destination: remoteHostDestination(host.target),
         defaultCwd: host.defaultCwd ?? null,
-        enabled: host.enabled
+        enabled: host.enabled,
+        claudeAccount: host.claudeAccount ?? { mode: 'none' }
     }
+}
+
+/** The account a remote session started with: its name and how it was chosen, or why it has none. */
+export interface ApiRemoteClaudeAccount {
+    via: 'aswap' | 'fixed'
+    name: string | null
+    note: string | null
+}
+
+function toApiClaudeAccount(account: RemoteClaudeAccount | undefined): ApiRemoteClaudeAccount | null {
+    return account ? { via: account.via, name: account.name ?? null, note: account.note ?? null } : null
 }

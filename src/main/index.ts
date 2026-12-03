@@ -88,7 +88,8 @@ import { RemoteTranscripts } from './RemoteTranscripts'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
-import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostInput } from '../shared/remoteHosts'
+import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
+import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { checkRemoteHost } from './RemoteHostCheck'
 
@@ -518,6 +519,17 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
+/**
+ * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
+ * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
+ */
+const agentSwapStatusRun = process.env.CLIMANGER_TEST_USERDATA
+    ? process.env.CLIMANAGER_AGENT_SWAP_FAKE
+        ? runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE, undefined, 'status')
+        : () => Promise.reject(new Error('agent-swap is not asked in tests'))
+    : runAgentSwapInLoginShell(undefined, undefined, 'status')
+/** The account a new remote session starts with (decision 0020). Attaching runs no command there, so it gets none. */
+const remoteClaudeAccountFor = (choice: RemoteHostClaudeAccount | undefined) => chooseRemoteClaudeAccount(choice, agentSwapStatusRun)
 
 // Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
 // session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
@@ -625,6 +637,7 @@ const controlApiService = new ControlApiService({
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
+    remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -2312,11 +2325,16 @@ app.whenReady().then(async () => {
             if (!resolved.ok) {
                 return { success: false, error: resolved.error === 'host_disabled' ? 'That host is turned off in Settings › Remote hosts' : 'That host is not in Settings › Remote hosts', errorType: 'UNKNOWN_ERROR' }
             }
-            const target = normalizeRemoteTarget({ ...(remoteRequest as object), host: resolved.host, hostId: resolved.hostId, command: initialCommand })
+            // the account is the entry's to decide, never the renderer's
+            const target = normalizeRemoteTarget({ ...(remoteRequest as object), host: resolved.host, hostId: resolved.hostId, command: initialCommand, claudeAccount: undefined })
             if (!target) return { success: false, error: 'Not a valid ssh host or remote folder', errorType: 'UNKNOWN_ERROR' }
             // attaching (④): never to a tmux session another stored session shows — two windows fight over its size
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
+            }
+            if (!target.tmux) {
+                const account = await remoteClaudeAccountFor(resolved.claudeAccount)
+                if (account) target.claudeAccount = account
             }
             remote = target
         }

@@ -20,6 +20,8 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
     const [name, setName] = useState(host?.name ?? initialTarget ?? '')
     const [target, setTarget] = useState(host?.target ?? initialTarget ?? '')
     const [cwd, setCwd] = useState(host?.defaultCwd ?? '')
+    const [accountMode, setAccountMode] = useState<'none' | 'aswap' | 'fixed'>(host?.claudeAccount?.mode ?? 'none')
+    const [accountName, setAccountName] = useState(host?.claudeAccount?.mode === 'fixed' ? host.claudeAccount.name : '')
     const [error, setError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
     const destination = remoteHostDestination(target)
@@ -29,7 +31,8 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
         setSaving(true)
         setError(null)
         try {
-            const result = await onSave({ name, target, defaultCwd: cwd })
+            const claudeAccount = accountMode === 'fixed' ? { mode: 'fixed', name: accountName.trim() } : { mode: accountMode }
+            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount })
             if (result.ok) onDone()
             else setError(result.message)
         } catch {
@@ -61,7 +64,39 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                 <input id="remote-host-target" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="macmini · user@host · user@host:2222" className={`${fieldClass} font-mono`} data-testid="remote-host-target" spellCheck={false} />
                 <label className="text-[11px] text-gray-500" htmlFor="remote-host-cwd">Default folder</label>
                 <input id="remote-host-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~" className={`${fieldClass} font-mono`} data-testid="remote-host-cwd" spellCheck={false} />
+                <label className="text-[11px] text-gray-500" htmlFor="remote-host-account">Claude account</label>
+                <div className="flex items-center gap-2 min-w-0">
+                    <select
+                        id="remote-host-account"
+                        value={accountMode}
+                        onChange={(e) => setAccountMode(e.target.value as 'none' | 'aswap' | 'fixed')}
+                        className={`${fieldClass} shrink-0`}
+                        data-testid="remote-host-account"
+                    >
+                        <option value="none">None — the host's own login</option>
+                        <option value="aswap">Follow aswap on this Mac</option>
+                        <option value="fixed">One account</option>
+                    </select>
+                    {accountMode === 'fixed' && (
+                        <input
+                            value={accountName}
+                            onChange={(e) => setAccountName(e.target.value)}
+                            placeholder="work"
+                            aria-label="Account name"
+                            className={`${fieldClass} flex-1 font-mono`}
+                            data-testid="remote-host-account-name"
+                            spellCheck={false}
+                        />
+                    )}
+                </div>
             </div>
+            {accountMode !== 'none' && (
+                <p className="text-[11px] text-gray-500" data-testid="remote-host-account-hint">
+                    {accountMode === 'aswap'
+                        ? 'A new session uses the account agent-swap has active on this Mac when it starts — its token file token-<alias> on the host. Open sessions keep theirs.'
+                        : `New sessions use ~/.config/climanager-tokens/token-${accountName.trim() || '<name>'} on the host.`}
+                </p>
+            )}
             <p className="text-[11px] text-gray-500 font-mono truncate" data-testid="remote-host-destination">
                 {target.trim() === '' ? 'Keys and jump hosts stay in ~/.ssh/config.' : destination ? `ssh ${destination}` : 'Not an ssh target this app accepts.'}
             </p>
@@ -72,7 +107,7 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                 </button>
                 <button
                     type="submit"
-                    disabled={saving || !name.trim() || !destination}
+                    disabled={saving || !name.trim() || !destination || (accountMode === 'fixed' && !/^[A-Za-z0-9_-]{1,64}$/.test(accountName.trim()))}
                     className="px-2.5 py-1 rounded text-xs text-white bg-blue-600 hover:bg-blue-500 disabled:bg-white/5 disabled:text-gray-500"
                     data-testid="remote-host-save"
                 >
