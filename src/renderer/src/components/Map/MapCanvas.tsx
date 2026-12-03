@@ -17,15 +17,18 @@ const BEND = 44
 /** A line drawn across the layers (a pair set aside) bulges out to the right of both pills. */
 const BULGE = 110
 /**
- * Room the hover card takes below its pill. A card that would reach past the canvas's bottom opens upward instead:
+ * Room the hover card takes below its pill (the card measures 187 since #262 gave it a fourth hint row; it was 168 at 170). A card that would reach past the canvas's bottom opens upward instead:
  * spilling over it grew the scroll area, the scroll bar took width and Around laid itself out again (④).
  */
-const CARD_HEIGHT = 170
+const CARD_HEIGHT = 192
 /**
  * The canvas is never shorter than a card plus a little: a session alone (Around with no relations) lays out 66px
  * tall, and a card opening upward from there went past the canvas's top and was cut off (#249 review).
  */
 const MIN_CANVAS_HEIGHT = CARD_HEIGHT + 8
+/** The card's width (MapNodeCard `w-[264px]`): the canvas is never narrower, so a card always fits inside it. */
+const CARD_WIDTH = 264
+const CARD_GAP = 10
 
 export interface MapCanvasNotes {
     /** «+N below» under a lower node (Around). */
@@ -148,6 +151,13 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
 
     const hovered = hoverId ? byId.get(hoverId) : undefined
     const height = Math.max(layout.height, MIN_CANVAS_HEIGHT)
+    // The box the map takes on screen. A zoomed-out map is still as tall as a card, which is drawn at its own size.
+    const boxWidth = Math.max(layout.width * zoom, CARD_WIDTH)
+    const boxHeight = Math.max(height * zoom, MIN_CANVAS_HEIGHT)
+    // The hovered pill in screen pixels (the layout is in unzoomed ones).
+    const nodeLeft = hovered ? hovered.x * zoom : 0
+    const nodeRight = hovered ? (hovered.x + hovered.width) * zoom : 0
+    const nodeTop = hovered ? hovered.y * zoom : 0
     const drawEdge = (edge: MapEdge, index: number): React.ReactNode => {
         const a = byId.get(edge.from)
         const b = byId.get(edge.to)
@@ -172,7 +182,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     return (
         // a right-click drops a click still waiting for its second half: the menu would open, then the wait end and
         // leave for the session under it (#260 review 4)
-        <div className="relative shrink-0" style={{ width: layout.width * zoom, height: height * zoom }} data-map-canvas data-map-zoom={zoom} onContextMenuCapture={cancelPending}>
+        <div className="relative shrink-0" style={{ width: boxWidth, height: boxHeight }} data-map-canvas data-map-zoom={zoom} onContextMenuCapture={cancelPending}>
         <div
             className="absolute left-0 top-0"
             style={{ width: layout.width, height, transform: zoom === 1 ? undefined : `scale(${zoom})`, transformOrigin: '0 0' }}
@@ -209,24 +219,29 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
                     onHover={hover}
                 />
             ))}
-            {hovered && card && (
-                <div
-                    className="absolute z-10 pointer-events-none"
-                    data-map-card-place={hovered.y + 4 + CARD_HEIGHT > height ? 'up' : 'down'}
-                    style={{
-                        ...(hovered.x + hovered.width + 280 > layout.width
-                            ? { right: layout.width - hovered.x + 10 }
-                            : { left: hovered.x + hovered.width + 10 }),
-                        // near the bottom it opens upward, never past the top
-                        ...(hovered.y + 4 + CARD_HEIGHT > height
-                            ? { bottom: Math.max(0, Math.min(height - hovered.y - 4, height - CARD_HEIGHT)) }
-                            : { top: hovered.y + 4 })
-                    }}
-                >
-                    {card}
-                </div>
-            )}
         </div>
+        {/* The card stays outside the scaled layer: it is placed by the zoomed pill but is drawn at its own size, so a
+            zoom changes where it opens, not how large its words are (QA 12-03 893820ca: 528px at 200%, cut off at 300%). */}
+        {hovered && card && (
+            <div
+                className="absolute z-10 pointer-events-none"
+                data-map-card-place={nodeTop + 4 + CARD_HEIGHT > boxHeight ? 'up' : 'down'}
+                style={{
+                    // to the pill's right; its left when the right is short; clamped into the canvas when neither has room
+                    ...(nodeRight + CARD_GAP + CARD_WIDTH <= boxWidth
+                        ? { left: nodeRight + CARD_GAP }
+                        : nodeLeft - CARD_GAP - CARD_WIDTH >= 0
+                            ? { left: nodeLeft - CARD_GAP - CARD_WIDTH }
+                            : { left: Math.max(0, Math.min(nodeRight + CARD_GAP, boxWidth - CARD_WIDTH)) }),
+                    // near the bottom it opens upward, never past the top
+                    ...(nodeTop + 4 + CARD_HEIGHT > boxHeight
+                        ? { bottom: Math.max(0, Math.min(boxHeight - nodeTop - 4, boxHeight - CARD_HEIGHT)) }
+                        : { top: nodeTop + 4 })
+                }}
+            >
+                {card}
+            </div>
+        )}
         </div>
     )
 }
