@@ -149,7 +149,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Discovered: 2026-12-02 talk-plugin-market-1202 사람 요청 「어떤 플러그인이 있는지 모르고 사용하지 못함」 → 결정 「VS Code 처럼 스스로 게시 + 인증은 백로그 · 토픽 검색 좋고」(결정 0019).
 - Evidence: 설치는 폴더·GitHub 주소를 아는 사람만(`components/Plugins/PluginSettings.tsx:178-227`), 찾는 곳이 없다. 웹 문서(solhun-web-page `app/docs/plugins/content.ts`)는 작성 가이드뿐. GitHub 저장소 검색 `topic:` 은 로그인 없이 된다(분당 10회, `topic:paseo-plugin` 239개 — 12-02 실측). 코드 검색은 로그인 없으면 401.
 - Why deferred: 이번은 대화 세션(결정·백로그까지). 구현은 작업 세션으로.
-- Trigger: 지금 — 다음 작업 세션.
+- Trigger: 지금 — 다음 작업 세션. 첫 항목이 있다(12-03): `woorichicken/auth-queue` — 로그인 없는 `topic:climanager-plugin` 검색 1건, 실데이터 시험 대상.
 - Fix direction: Settings › Plugins 에 Browse 칸 — 열거나 검색할 때만 main 이 `api.github.com/search/repositories?q=topic:climanager-plugin+<글>`(토큰 없음, 시작·타이머 없음). 줄 = 이름·소유자·설명(글로만)·별·최근 push·「Not reviewed」, 정렬 별(기본)·최근. 줄의 Install → 기존 `previewGithub`(커밋 고정·경고·파일 목록·승인 창) 그대로. 거절·오프라인·한도 초과는 칸 안 한 줄. 이미 설치한 저장소(`source.repo` — id 는 clone 뒤 매니페스트에서만 나온다)는 「Installed」. 시험: 유닛(응답 읽기·거절·한도) + 앱(가짜 검색 주소 env, 테스트 모드만 — `CLIMANAGER_TEST_PLUGIN_GIT_BASE` 와 같은 방식). `docs/architecture/plugins.md` 「Install and update」에 게시 규칙(topic + 루트 매니페스트) 한 줄, 웹 문서에도. 폰: 안 함 — 폰은 플러그인을 설치하지 않는다(0016 「Mac only」).
 - Owner: 없음
 
@@ -162,10 +162,10 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Owner: 없음
 
 ### 플러그인 설치 — 저장소 하위 폴더의 매니페스트를 못 읽는다
-- Discovered: 2026-12-02 talk-plugin-market-1202 — 첫 공개 후보 auth-queue 가 `plugin/` 하위 폴더에 있다(`~/Downloads/auth-queue-oss/plugin/climanager-plugin.json`).
+- Discovered: 2026-12-02 talk-plugin-market-1202 — 첫 공개 후보 auth-queue 가 `plugin/` 하위 폴더에 있었다.
 - Evidence: `PluginInstaller.previewGithub` 는 clone 루트의 `climanager-plugin.json` 만 읽는다(`readManifestIn(staging)`), `parseGithubSpec` 은 `…/tree/<ref>/<path>` 의 경로를 ref 로 붙인다.
-- Why deferred: 지금 공개 플러그인 0개 — 첫 후보가 루트로 옮기면 된다.
-- Trigger: 하위 폴더 플러그인을 Browse 에 올리고 싶다는 요청, 또는 두 번째 그런 저장소.
+- Why deferred: 12-03 사람 결정 「스킬 가이드에 올리면」 — 코드 대신 작성 가이드(`climanager-plugin` 스킬 5번 「공유·게시」)에 「매니페스트는 저장소 맨 위, 하위 폴더 파일은 `plugin/server.mjs` 처럼 경로로 가리킨다」를 적었다. auth-queue 는 그렇게 공개했다(`woorichicken/auth-queue` — 맨 위 매니페스트 + `plugin/…` 경로, 저장소 전체가 복사돼 `../scripts` import 도 산다). 매니페스트 검사는 앱 `parsePluginManifest` 로 통과.
+- Trigger: 맨 위에 매니페스트를 둘 수 없는 저장소(한 저장소에 플러그인 여럿 · 모노레포)를 올리고 싶다는 요청.
 - Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
 - Owner: 없음
 
