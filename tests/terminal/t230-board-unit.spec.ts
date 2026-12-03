@@ -53,8 +53,25 @@ test.describe('T230 board — lanes', () => {
     test('a chief goes in the strip and each session it opened gets a lane; loose sessions most urgent first', () => {
         const board = leadBoard(ROWS, ['x1', 'x2', 'x3'], stateOf)
         expect(board.chiefs).toEqual(['chief'])
-        expect(board.lanes.map(lane => lane.leadId)).toEqual(['L1', 'L2', 'L3'])
+        // L3 opened nothing: no empty lane, a card in the chief's group (r3-pr5 ③)
+        expect(board.lanes.map(lane => lane.leadId)).toEqual(['L1', 'L2'])
+        expect(board.direct).toEqual([{ chiefId: 'chief', ids: ['L3'] }])
         expect(board.loose).toEqual(['x3', 'x2', 'x1'])
+    })
+
+    test("a chief's sessions that opened nothing go together, most urgent first, after the lanes (r3-pr5 ③)", () => {
+        const rows: BoardTreeRow[] = [
+            { id: 'c', depth: 0 }, { id: 'l1', depth: 1 }, { id: 'w1', depth: 2 },
+            { id: 'solo-a', depth: 1 }, { id: 'solo-b', depth: 1 }
+        ]
+        const board = leadBoard(rows, [], id => (id === 'solo-b' ? 'waiting' : 'idle'))
+        expect(board.lanes.map(lane => lane.leadId)).toEqual(['l1'])
+        expect(board.direct).toEqual([{ chiefId: 'c', ids: ['solo-b', 'solo-a'] }])
+        // the filter keeps a group with a card that passes and drops one with none
+        expect(filterLeadBoard(board, id => id === 'solo-a').direct).toEqual([{ chiefId: 'c', ids: ['solo-a'] }])
+        expect(filterLeadBoard(board, id => id === 'w1').direct).toEqual([])
+        // no lane, so no lead to name
+        expect(leadIndex(board).get('solo-a')).toBeUndefined()
     })
 
     test('cards in a lane: waiting > error > done > working > idle; a helper stays under its parent, indented', () => {
@@ -67,7 +84,7 @@ test.describe('T230 board — lanes', () => {
             { id: 'w21', depth: 0 }, { id: 'w21a', depth: 1 }, { id: 'w22', depth: 0 }
         ])
         expect(board.lanes[1].members).toEqual(['w21', 'w21a', 'w22'])
-        expect(board.lanes[2].cards).toEqual([])
+        expect(board.lanes).toHaveLength(2)
     })
 
     test('a two-level tree (root → workers) is one lane, not a row of empty lanes', () => {
@@ -85,7 +102,8 @@ test.describe('T230 board — lanes', () => {
         ]
         const board = leadBoard(rows, [], () => 'idle')
         expect(board.chiefs).toEqual(['c1', 'c2'])
-        expect(board.lanes.map(lane => lane.leadId)).toEqual(['l1', 'solo', 'l2', 'l3'])
+        expect(board.lanes.map(lane => lane.leadId)).toEqual(['l1', 'solo', 'l2'])
+        expect(board.direct).toEqual([{ chiefId: 'c2', ids: ['l3'] }])
     })
 
     test('equal urgency keeps the tree order (stable)', () => {

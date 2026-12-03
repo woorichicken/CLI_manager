@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useRef, useSyncExternalStore } from 'react'
 import { SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../../../shared/types'
 
 /**
@@ -152,7 +152,15 @@ export function useSessionIdsInState(state: SessionScreenState | null, sessionId
     return useMemo(() => (state === null ? null : new Set(key ? key.split('\n') : [])), [state, key])
 }
 
-/** Every session's status whatever the sidebar setting — only while main runs the poller (the Board asks it to). */
-export function useAllSessionScreenStatuses(): AllScreenStatuses {
-    return useSyncExternalStore(subscribe, () => all)
+/**
+ * Every session's status whatever the sidebar setting — only while main runs the poller (the Board asks it to).
+ * `live` false (a Board or Map tab behind the sessions) holds the last value: nothing is drawn there, so a dot
+ * changing must not re-render the whole page (④). It reads the store again as soon as it is live.
+ */
+export function useAllSessionScreenStatuses(live = true): AllScreenStatuses {
+    const held = useRef(all)
+    return useSyncExternalStore(subscribe, () => {
+        if (live) held.current = all
+        return held.current
+    })
 }

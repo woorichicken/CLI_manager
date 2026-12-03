@@ -163,8 +163,14 @@ test.describe('T226 sidebar status summary', () => {
             return
         }
 
-        // the line: counts of what the list shows, a 0 dim and not pressable
-        await expect(pill(page, 'waiting')).toHaveAttribute('data-count', '2', { timeout: 10_000 })
+        // the line: counts of what the list shows, a 0 dim and not pressable (main's own judgement first: a slow machine
+        // settles late, and a wrong count then names the session)
+        const states = () => page.evaluate(async () => {
+            const message = await (window as unknown as { api: { getSessionScreenStatuses: () => Promise<{ changes: Array<{ sessionId: string; state: string; question?: string | null }> }> } }).api.getSessionScreenStatuses()
+            return Object.fromEntries(message.changes.map((c) => [c.sessionId, c.state + (c.question ? `: ${c.question}` : '')]))
+        })
+        await expect.poll(states, { timeout: 20_000 }).toMatchObject({ [ASK]: expect.stringMatching(/^waiting/), [ASK2]: expect.stringMatching(/^waiting/), [DONE]: 'done', [WORK]: 'working' })
+        await expect(pill(page, 'waiting'), JSON.stringify(await states())).toHaveAttribute('data-count', '2', { timeout: 10_000 })
         await expect(pill(page, 'done')).toHaveAttribute('data-count', '1')
         await expect(pill(page, 'error')).toHaveAttribute('data-count', '0')
         await expect(pill(page, 'error')).toBeDisabled()
@@ -193,12 +199,13 @@ test.describe('T226 sidebar status summary', () => {
         await expect.poll(async () => (await treeRows(page)).length).toBe(total)
         await expect(pill(page, 'waiting')).toHaveAttribute('aria-pressed', 'false')
 
-        // done only: opening the one finished session takes it out of the filter (it has been seen)
+        // done only: opening the one finished session takes it out of the filter (it has been seen) — and with none
+        // left the filter lets go by itself, rather than an empty list with only «Clear filter» (r3-pr5 ②)
         await pill(page, 'done').click()
         await expect.poll(async () => await treeRows(page)).toEqual([DONE])
         await page.locator(`[data-session-item="${DONE}"]`).click()
-        await expect(page.getByTestId('all-sessions-filter-empty')).toBeVisible({ timeout: 10_000 })
-        await page.getByTestId('all-sessions-filter-empty').getByRole('button', { name: 'Clear filter' }).click()
+        await expect(summary(page)).not.toHaveAttribute('data-filter', 'done', { timeout: 10_000 })
+        await expect(page.getByTestId('all-sessions-filter-empty')).toHaveCount(0)
         await expect.poll(async () => (await treeRows(page)).length).toBe(total)
 
         // the worst case written into the real line: no overflow, the last letter inside — 256, 340, 390
