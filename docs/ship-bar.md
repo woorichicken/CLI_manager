@@ -125,7 +125,7 @@
     },
     "ci-green": {
       "where": "manual",
-      "desc": "이 커밋의 PR CI(typecheck·build·시크릿·위생·audit critical·터미널 시험 9종)가 초록 — `gh pr checks <PR>`. 취소(25분 시간 초과)는 초록이 아니다"
+      "desc": "이 커밋의 PR CI(typecheck·build·시크릿·위생·audit critical·터미널 시험 9종)가 초록 — `gh pr checks <PR>`. 취소(25분 시간 초과)는 초록이 아니다. PR 이 없거나 Actions 를 못 쓰면 로컬 CI 로 갈음한다 — 다른 macOS 기계(맥미니)에서 깨끗이 clone 한 이 커밋으로 ci.yml 단계를 같은 순서·같은 판(Node 22 · pnpm 10)으로 전부 돌리고(시험 9종 포함, 하나라도 빠지면 미증명), main 을 머지한 커밋이어야 한다. record note 에 「local CI」·기계·단계별 종료코드·로그 경로"
     },
     "e2e-changed": {
       "where": "manual",
@@ -229,3 +229,4 @@
 | 날짜 | 무엇을 | 왜 |
 | --- | --- | --- |
 | 2026-11-16 | 처음 세움 — inventory 초안에 CLImanger 관문(PR CI · 바뀐 영역 E2E · 불변식 시험)과 T3 경로·단어를 더함 | 사용자 요청 「수정 사항 자동 반영 가능하도록」 |
+| 2026-12-03 | `ci-green` 을 로컬 CI(맥미니에서 ci.yml 단계 전부)로도 채울 수 있게 함 — 기준은 낮추지 않음: 단계·판·시험 9종이 같아야 하고 main 머지본이어야 한다 | 사용자 결정 「맥미니 CI 인정」 — PR 전이나 GitHub Actions 를 못 쓸 때도 판정하려고. 12-03 맥미니 시험 실행에서 ci.yml 단계가 SSH 로 그대로 돌았다(T31 Electron 포함) |
