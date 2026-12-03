@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { PluginsOverview } from '../../../shared/plugins'
+import { pluginsWithPanel, type PluginsOverview } from '../../../shared/plugins'
 import type { AppPageTabWithStatus } from '../../../shared/types'
 import type { PageTabSlot } from '../../../shared/sessionTabs'
 
@@ -80,11 +80,7 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
     const [activeId, setActiveId] = useState<string | null>(null)
 
     useEffect(() => {
-        const canShow = new Set(
-            overview.enabled
-                ? overview.plugins.filter((plugin) => plugin.panel && (plugin.state === 'running' || plugin.state === 'ready')).map((plugin) => plugin.id)
-                : []
-        )
+        const canShow = pluginsWithPanel(overview)
         setTabs((current) => {
             const kept = current.filter((tab) => isAppPageTab(tab.pluginId) || canShow.has(tab.pluginId))
             return kept.length === current.length ? current : kept
