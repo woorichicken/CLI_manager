@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### ship-bar classify 가 Control API 입력 길 변경을 T2 로 본다
+- Discovered: 2026-12-04 qa-1203 PR #266(`src/main/ControlApiService.ts` 의 입력 줄 세우기).
+- Evidence: 58c1b0f 에서 `ship-bar.mjs check --base origin/main` 첫 줄이 「등급 T2」·판정 GO. `docs/ship-bar.md` 13줄은 「AI 가 셸에 입력하는 길(Control API)」을 T3(사람 승인 뒤 머지)로 적는다.
+- Why deferred: 이번엔 손으로 T3 로 다뤘다(PR 까지만). 분류 규칙 고침은 ship-bar 설정 범위.
+- Trigger: 다른 세션이 Control API 변경에서 GO 를 보고 스스로 머지하려 할 때 — 그 전에.
+- Fix direction: inventory 의 T3 경로에 `src/main/ControlApiService.ts`·`ControlApiServer.ts`·`controlApiMcp.ts` 를 더하고 classify 로 T3 가 나오는지 확인.
+- Owner: 없음
+
 ### Chat Stop 뒤에도 대기열이 다음 글을 이어 보낸다
 - Discovered: 2026-12-03 qa-1203 탐색(세션 A, A7-1 캡처 runs/A-mac/shots/A7-1-after-stop.png).
 - Evidence: 일하는 중 대기 글 3개 → Stop → 턴이 끝나자 대기 글이 하나씩 그대로 나감. `ConversationService.drainQueue` 에 Stop 구분이 없다. 실제 Claude Code 의 Esc 는 대기 글을 입력칸으로 돌린다.
