@@ -285,10 +285,12 @@ test.describe('T231 board tab', () => {
         await expect(page.locator('[data-board-card]')).toHaveCount(2)
         await page.locator('[data-board-pill="waiting"]').click()
 
-        // Agent ▾ lists the agents in use; Codex keeps the two Codex cards (and the lanes they sit in, headers only).
+        // Agent ▾ lists all five, the unused ones greyed out (fb-1203 172d3f35 — T267); Codex keeps the two Codex cards
+        // (and the lanes they sit in, headers only).
         const allCards = await page.locator('[data-board-card]').count()
         await page.locator('[data-board-menu="agent"]').click()
-        expect(await page.locator('[data-board-menu-list="agent"] [data-board-menu-item]').evaluateAll(els => els.map(el => el.getAttribute('data-board-menu-item')))).toEqual(['claude', 'codex', 'none'])
+        expect(await page.locator('[data-board-menu-list="agent"] [data-board-menu-item]').evaluateAll(els => els.map(el => el.getAttribute('data-board-menu-item')))).toEqual(['claude', 'codex', 'agy', 'opencode', 'none'])
+        await expect(page.locator('[data-board-menu-list="agent"] [data-board-menu-item="agy"]')).toBeDisabled()
         await page.locator('[data-board-menu-list="agent"] [data-board-menu-item="codex"]').click()
         await page.keyboard.press('Escape')
         expect((await page.locator('[data-board-card]').evaluateAll(els => els.map(el => el.getAttribute('data-board-card')))).sort()).toEqual(['b-w15', 'b-w33'])

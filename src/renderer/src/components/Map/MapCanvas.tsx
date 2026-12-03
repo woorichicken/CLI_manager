@@ -162,7 +162,9 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     }
 
     return (
-        <div className="relative shrink-0" style={{ width: layout.width, height }} data-map-canvas>
+        // a right-click drops a click still waiting for its second half: the menu would open, then the wait end and
+        // leave for the session under it (#260 review 4)
+        <div className="relative shrink-0" style={{ width: layout.width, height }} data-map-canvas onContextMenuCapture={cancelPending}>
             <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={height} aria-hidden>
                 {layout.edges.map(drawEdge)}
             </svg>

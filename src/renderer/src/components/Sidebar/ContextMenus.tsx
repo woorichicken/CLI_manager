@@ -695,6 +695,11 @@ interface SessionContextMenuProps {
     onSetRole: (role: SessionWorkRole | null) => void
     onEditLabels: () => void
     onClose: () => void
+    /**
+     * Each item's shortcut at its right edge (default). Off where the keys do something else — over a page tab (Board ·
+     * Map) ⌘W closes the tab and ⌘K clears nothing (#260 review 6).
+     */
+    showShortcuts?: boolean
 }
 
 /**
@@ -720,11 +725,13 @@ export function SessionContextMenu({
     tagCount,
     onSetRole,
     onEditLabels,
-    onClose
+    onClose,
+    showShortcuts = true
 }: SessionContextMenuProps) {
     const menuRef = useCloseOnOutside(onClose)
     const keys = useShortcutKeys()
     const shortcut = (action: ShortcutAction): React.ReactElement | null => {
+        if (!showShortcuts) return null
         const label = keys(action)
         return label ? <span className="ml-auto pl-3 text-[10px] text-gray-500 shrink-0" data-menu-shortcut>{label}</span> : null
     }
@@ -756,7 +763,7 @@ export function SessionContextMenu({
                     onClear()
                     onClose()
                 }}
-                title="Clear scrollback buffer (⌘K)"
+                title={showShortcuts ? 'Clear scrollback buffer (⌘K)' : 'Clear scrollback buffer'}
             >
                 <Eraser size={12} className="text-gray-400 shrink-0" />
                 <span className="truncate">Clear Terminal</span>
