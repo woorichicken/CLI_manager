@@ -23,7 +23,8 @@ test.afterEach(async () => {
     ctx = null
 })
 
-const popover = (page: Page) => page.locator('div.fixed', { hasText: 'Uptime' }).last()
+// fb-1203 b5891d5d: the System Monitor is a tab now; its card keeps the popover's widths
+const popover = (page: Page) => page.locator('[data-system-monitor-panel]')
 const shots = (): string | undefined => {
     const dir = process.env.T157_SHOTS
     if (dir) fs.mkdirSync(dir, { recursive: true })

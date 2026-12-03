@@ -53,8 +53,8 @@ async function ticks(app: LaunchResult['app']): Promise<number> {
     return app.evaluate(() => ((globalThis as { __sessionScreenStatusTicks?: unknown[] }).__sessionScreenStatusTicks ?? []).length)
 }
 
-// Found by its text, not the new attributes, so the before capture works on the old popover too.
-const popover = (page: Page) => page.locator('div.fixed', { hasText: 'Uptime' }).last()
+// fb-1203 b5891d5d: the System Monitor is a tab now; its card keeps the popover's widths
+const popover = (page: Page) => page.locator('[data-system-monitor-panel]')
 
 test.describe('T150 system monitor popover', () => {
     test('disk is the data volume in Finder units; sessions show working and waiting right now', async () => {
