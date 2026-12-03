@@ -946,8 +946,12 @@ export function Sidebar({
             || (target instanceof HTMLInputElement && target.type !== 'checkbox')
         if (e.key !== 'Escape' || typing) return
         // the pick first, then the status summary's filter
-        if (pickedSessionIds.length > 0) clearSessionSelection()
-        else if (statusFilter) setStatusFilter(null)
+        if (pickedSessionIds.length > 0) {
+            clearSessionSelection()
+            // The check box that held the keyboard goes away with the pick (QA 12-03 ecaa40b5): without a place to
+            // keep it, focus drops to <body> and the next Esc never reaches the status filter below.
+            if (target instanceof HTMLInputElement) sessionListScrollRef.current?.focus({ preventScroll: true })
+        } else if (statusFilter) setStatusFilter(null)
     }
 
     // View ▾ (view-filter-1127): Folders is the view mode; List and Tree are All sessions in that layout.
@@ -1515,7 +1519,8 @@ export function Sidebar({
                     <div
                         data-testid="sidebar-all-sessions"
                         ref={allSessionsListRef}
-                        className="flex-1 overflow-y-auto px-2 pb-2"
+                        tabIndex={-1}
+                        className="flex-1 overflow-y-auto px-2 pb-2 outline-none"
                         onKeyDown={clearSelectionOnEscape}
                         onMouseEnter={() => { pointerInSessionListRef.current = true }}
                         onMouseLeave={() => {
