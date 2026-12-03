@@ -15,6 +15,7 @@ import { RelatedList } from '../RelatedSessions/RelatedList'
 import { MapCanvas } from './MapCanvas'
 import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
+import { requestPageSessionMenu } from '../PageSessionMenu'
 
 /**
  * How long a pointer rests on a pill before its card reads the session's last line. Without it, sweeping across the
@@ -263,6 +264,16 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         card: card ? <MapNodeCard model={card} /> : undefined
     }
 
+    // Right-click on a pill: the sidebar row's session menu (fb-1203 6d9a9b3b), drawn by the App. The pill's hover
+    // card closes first — it would sit under the menu.
+    const onContextMenu = (event: React.MouseEvent): void => {
+        const id = (event.target as Element).closest<HTMLElement>('[data-map-node]')?.dataset.mapNode
+        if (!id) return
+        event.preventDefault()
+        setHoverId(null)
+        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id })
+    }
+
     return (
         <div
             ref={root}
@@ -308,7 +319,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                     escapeRef={escapeRef}
                 />
             ) : (
-                <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll>
+                <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll onContextMenu={onContextMenu}>
                     {aroundLayout ? (
                         <MapCanvas
                             layout={aroundLayout}
@@ -325,7 +336,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 </div>
             )}
             <div className="shrink-0 px-4 py-1.5 border-t border-white/10 text-[11px] text-gray-500 truncate" data-map-status>
-                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Esc goes back to the session tab
+                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab
             </div>
         </div>
     )

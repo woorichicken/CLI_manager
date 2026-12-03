@@ -1,9 +1,8 @@
 import React from 'react'
 import { ChevronDown, Columns3, Eye, X } from 'lucide-react'
 import type { SessionScreenState } from '../../../../shared/types'
-import type { AgentCli } from '../../../../shared/gettingStarted'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS } from '../../../../shared/sessionLabels'
-import { BOARD_DISPLAY_KEYS, type BoardDisplay, type BoardFilter, type BoardGroup, type BoardStateFilter } from '../../utils/board'
+import { BOARD_AGENT_CHOICES, BOARD_DISPLAY_KEYS, type BoardAgentChoice, type BoardDisplay, type BoardFilter, type BoardGroup, type BoardStateFilter } from '../../utils/board'
 import { BoardMenuButton } from './BoardMenu'
 
 const DISPLAY_LABELS: Record<keyof BoardDisplay, { label: string; hint?: string }> = {
@@ -21,7 +20,7 @@ const DISPLAY_LABELS: Record<keyof BoardDisplay, { label: string; hint?: string 
 }
 const LANE_HEADER_KEYS: Array<keyof BoardDisplay> = ['progressBar', 'counts']
 
-const AGENT_LABELS: Record<AgentCli | 'none', string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', none: 'Shell (no agent)' }
+const AGENT_LABELS: Record<BoardAgentChoice, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', none: 'Shell (no agent)' }
 
 const PILLS: Array<{ state: BoardStateFilter; label: string; tone: string }> = [
     { state: 'waiting', label: 'waiting', tone: 'text-amber-300 border-amber-400/45 bg-amber-400/10' },
@@ -38,29 +37,26 @@ interface BoardToolbarProps {
     counts: Record<SessionScreenState, number>
     filter: BoardFilter
     onFilter: React.Dispatch<React.SetStateAction<BoardFilter>>
-    layout: 'board' | 'list'
-    onLayout: (layout: 'board' | 'list') => void
     group: BoardGroup
     onGroup: (group: BoardGroup) => void
     display: BoardDisplay
     onToggleDisplay: (key: keyof BoardDisplay) => void
     onResetDisplay: () => void
-    /** the agents the board's sessions use, `none` for a shell — the Agent ▾ choices */
-    agents: Array<AgentCli | 'none'>
+    /** how many sessions each agent has (`none` = a shell) — Agent ▾ lists all five, the empty ones greyed out */
+    agentCounts: Record<BoardAgentChoice, number>
     onClose: () => void
 }
 
 /**
- * The Board's top row (mock A, r5): title and count · waiting · error · not seen pills (they filter) · Board | List ·
- * Group ▾ · Agent ▾ · Role ▾ · the eye menu (what cards show, saved per group) · close.
+ * The Board's top row (mock A, r5): title and count · waiting · error · not seen pills (they filter) · Group ▾ ·
+ * Agent ▾ · Role ▾ · the eye menu (what cards show, saved per group) · close. The Board | List switch went (fb-1203
+ * fbb437b1): one column of cards said less than the lanes and the status columns.
  */
-export function BoardToolbar({ total, counts, filter, onFilter, layout, onLayout, group, onGroup, display, onToggleDisplay, onResetDisplay, agents, onClose }: BoardToolbarProps): React.ReactElement {
+export function BoardToolbar({ total, counts, filter, onFilter, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts, onClose }: BoardToolbarProps): React.ReactElement {
     const setFilter = onFilter
-    const setLayout = onLayout
     const setGroup = onGroup
     const toggleDisplay = onToggleDisplay
     const resetDisplay = onResetDisplay
-    const usedAgents = agents
     // wraps on a narrow window: the controls go to a second line rather than over the pills
     return (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3.5 py-2.5 border-b border-white/10 shrink-0 min-w-0" data-board-bar>
@@ -86,43 +82,31 @@ export function BoardToolbar({ total, counts, filter, onFilter, layout, onLayout
                 })}
             </div>
             <div className="ml-auto flex items-center gap-1.5 shrink-0" data-board-controls>
-                <div className="flex border border-white/10 rounded-md overflow-hidden text-xs" role="radiogroup" aria-label="Layout">
-                    {(['board', 'list'] as const).map(option => (
-                        <button
-                            key={option}
-                            type="button"
-                            role="radio"
-                            aria-checked={layout === option}
-                            data-board-layout={option}
-                            onClick={() => setLayout(option)}
-                            className={`px-2.5 py-[3px] ${layout === option ? 'bg-[#22222b] text-gray-100' : 'text-gray-400 hover:text-gray-200'}`}
-                        >
-                            {option === 'board' ? 'Board' : 'List'}
-                        </button>
-                    ))}
-                </div>
-                {layout === 'board' && (
-                    <BoardMenuButton
-                        id="group"
-                        ariaLabel={`Group: ${group === 'lead' ? 'Lead' : 'Status'}`}
-                        label={<>Group: <b className="text-gray-100 font-medium">{group === 'lead' ? 'Lead' : 'Status'}</b> <ChevronDown size={11} /></>}
-                        kind="radio"
-                        width={170}
-                        sections={[{ items: [
-                            { key: 'lead', label: 'Lead', checked: group === 'lead', hint: 'a lane per lead' },
-                            { key: 'status', label: 'Status', checked: group === 'status', hint: 'what each needs' }
-                        ] }]}
-                        onToggle={key => setGroup(key === 'status' ? 'status' : 'lead')}
-                    />
-                )}
+                <BoardMenuButton
+                    id="group"
+                    ariaLabel={`Group: ${group === 'lead' ? 'Lead' : 'Status'}`}
+                    label={<>Group: <b className="text-gray-100 font-medium">{group === 'lead' ? 'Lead' : 'Status'}</b> <ChevronDown size={11} /></>}
+                    kind="radio"
+                    width={170}
+                    sections={[{ items: [
+                        { key: 'lead', label: 'Lead', checked: group === 'lead', hint: 'a lane per lead' },
+                        { key: 'status', label: 'Status', checked: group === 'status', hint: 'what each needs' }
+                    ] }]}
+                    onToggle={key => setGroup(key === 'status' ? 'status' : 'lead')}
+                />
                 <BoardMenuButton
                     id="agent"
                     ariaLabel="Filter by agent"
                     label={<>Agent{filter.agents.length > 0 ? ` · ${filter.agents.length}` : ''} <ChevronDown size={11} /></>}
                     kind="check"
                     active={filter.agents.length > 0}
-                    width={190}
-                    sections={[{ items: usedAgents.map(agent => ({ key: agent, label: AGENT_LABELS[agent], checked: filter.agents.includes(agent) })) }]}
+                    width={210}
+                    // All five, each with its count. An agent no session uses is greyed out and cannot be picked —
+                    // unless it is already ticked (sessions changed under the filter): it must stay clickable to untick.
+                    sections={[{ items: BOARD_AGENT_CHOICES.map(agent => {
+                        const checked = filter.agents.includes(agent)
+                        return { key: agent, label: AGENT_LABELS[agent], hint: String(agentCounts[agent]), checked, disabled: agentCounts[agent] === 0 && !checked }
+                    }) }]}
                     onToggle={key => setFilter(current => ({ ...current, agents: toggleIn(current.agents, key) }))}
                 />
                 <BoardMenuButton

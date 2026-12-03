@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
-import { agentOfCommand, AGENT_CLIS, type AgentCli } from '../../../../shared/gettingStarted'
+import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
@@ -10,6 +10,7 @@ import { sessionForestFor, unlistedSessionIds, withoutThreadSessions } from '../
 import { orderForAllSessions, sessionsInSidebarOrder } from '../../utils/sessionNavigation'
 import {
     boardDisplayStorageKey,
+    countBoardAgents,
     countStates,
     defaultBoardDisplay,
     EMPTY_BOARD_FILTER,
@@ -30,11 +31,15 @@ import {
     type BoardGroup
 } from '../../utils/board'
 import type { BoardCardModel } from './BoardCard'
-import { BoardList, LeadLanes, StatusColumns } from './BoardLanes'
+import { LeadLanes, StatusColumns } from './BoardLanes'
+import { requestPageSessionMenu } from '../PageSessionMenu'
 import { BoardToolbar } from './BoardToolbar'
 
 const GROUP_KEY = 'board-group'
-const LAYOUT_KEY = 'board-layout'
+// `board-layout` (Board | List) is no longer read: the List view went (fb-1203 fbb437b1), so a saved `list` opens the board.
+
+/** What a right-click on the Board opens the session menu for: a card, a lane's lead, a chief's row. */
+const SESSION_TARGET = '[data-board-card], [data-board-lane-head], [data-board-chief]'
 
 function readStorage(key: string): string | null {
     try {
@@ -79,7 +84,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const { statuses, running } = useAllSessionScreenStatuses(active)
 
     const [group, setGroupState] = useState<BoardGroup>(() => parseBoardGroup(readStorage(GROUP_KEY)))
-    const [layout, setLayoutState] = useState<'board' | 'list'>(() => (readStorage(LAYOUT_KEY) === 'list' ? 'list' : 'board'))
     const [display, setDisplay] = useState<BoardDisplay>(() => parseBoardDisplay(readStorage(boardDisplayStorageKey(group)), group))
     const [filter, setFilter] = useState<BoardFilter>(EMPTY_BOARD_FILTER)
 
@@ -88,10 +92,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
         writeStorage(GROUP_KEY, next)
         // each grouping keeps its own eye-menu choices
         setDisplay(parseBoardDisplay(readStorage(boardDisplayStorageKey(next)), next))
-    }
-    const setLayout = (next: 'board' | 'list'): void => {
-        setLayoutState(next)
-        writeStorage(LAYOUT_KEY, next)
     }
     const toggleDisplay = (key: keyof BoardDisplay): void => {
         setDisplay(current => {
@@ -173,29 +173,34 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const filtered = isFilterActive(filter)
     const lead = useMemo(() => (filtered ? filterLeadBoard(fullLead, passes) : fullLead), [filtered, fullLead, passes])
     const columns = useMemo(() => statusBoard(filtered ? ids.filter(passes) : ids, stateOf), [filtered, ids, passes, stateOf])
-    const listIds = useMemo(() => columns.flatMap(column => column.ids), [columns])
 
     const showSession = useCallback((id: string) => onShowSession(id), [onShowSession])
     // one object per choice, so the memoised cards skip the renders nothing changed for
     const laneDisplay = useMemo(() => ({ ...display, leadName: false }), [display])
-    const listDisplay = useMemo(() => ({ ...display, leadName: true }), [display])
 
     // The terminal under the page keeps no keyboard while the page is in front (as PluginTabPage).
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
 
-    const usedAgents = useMemo(() => {
-        const found = new Set<string>()
-        for (const card of cards.values()) found.add(card.agent ?? 'none')
-        return [...AGENT_CLIS, 'none'].filter(agent => found.has(agent)) as Array<AgentCli | 'none'>
-    }, [cards])
+    const agentCounts = useMemo(() => countBoardAgents([...cards.values()].map(card => card.agent)), [cards])
+
+    // Right-click on a card: the sidebar row's session menu (fb-1203 6d9a9b3b), drawn by the App. One listener on the
+    // page rather than a prop on every card — the memoised cards keep their props.
+    const onContextMenu = (event: React.MouseEvent): void => {
+        const target = (event.target as Element).closest<HTMLElement>(SESSION_TARGET)
+        const id = target?.dataset.boardCard ?? target?.dataset.boardLaneHead ?? target?.dataset.boardChief
+        if (!id) return
+        event.preventDefault()
+        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id })
+    }
 
     return (
         <div
             ref={root}
             tabIndex={-1}
             data-board-page
-            data-board-group={layout === 'list' ? 'list' : group}
+            data-board-group={group}
+            onContextMenu={onContextMenu}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
@@ -205,14 +210,12 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 counts={counts}
                 filter={filter}
                 onFilter={setFilter}
-                layout={layout}
-                onLayout={setLayout}
                 group={group}
                 onGroup={setGroup}
                 display={display}
                 onToggleDisplay={toggleDisplay}
                 onResetDisplay={resetDisplay}
-                agents={usedAgents}
+                agentCounts={agentCounts}
                 onClose={onClose}
             />
             {!running ? (
@@ -220,8 +223,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 <div className="flex-1 min-h-0 px-4 py-8 text-center text-xs text-gray-500" data-board-loading>
                     Loading…
                 </div>
-            ) : layout === 'list' ? (
-                <BoardList ids={listIds} cards={cards} display={listDisplay} onShow={showSession} />
             ) : group === 'lead' ? (
                 <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
             ) : (

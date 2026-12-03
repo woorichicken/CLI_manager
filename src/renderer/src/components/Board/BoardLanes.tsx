@@ -201,17 +201,3 @@ export function StatusColumns({ columns, cards, display, onShow }: LanesProps & 
         </div>
     )
 }
-
-/** Board | List — the same cards in one column, most urgent first. */
-export function BoardList({ ids, cards, display, onShow }: LanesProps & { ids: string[] }): React.ReactElement {
-    return (
-        <div className="flex-1 min-h-0 overflow-auto px-3.5 py-2.5" data-board-scroll data-board-group-body="list">
-            <div className="flex flex-col gap-1.5 max-w-[760px]">
-                {ids.map(id => {
-                    const model = cards.get(id)
-                    return model ? <BoardCard key={id} card={model} display={display} shortId={shortSessionId(id)} onShow={onShow} /> : null
-                })}
-            </div>
-        </div>
-    )
-}

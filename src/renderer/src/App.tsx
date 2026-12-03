@@ -65,6 +65,8 @@ import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
 import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
+import { PageSessionMenuHost } from './components/PageSessionMenu'
+import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { useDocPanes } from './hooks/useDocPanes'
@@ -347,8 +349,17 @@ function App() {
     // A session coming on screen by any path (a new session, a link, a split) sends a plugin page to the back. Session ids
     // only: moving a split pane's plugin into a tab leaves the sessions as they were, so the new tab stays in front.
     const onScreenSessionKey = (splitLayout ? sessionPaneIds(splitLayout.sessionIds) : viewedSessionId ? [viewedSessionId] : []).join(',')
+    // Ending the session on screen from a Board card's or a Map pill's menu brings its neighbour on screen; the page
+    // the person is working in stays in front for that one change (fb-1203 6d9a9b3b). Set only for a session on screen,
+    // read once: a cancelled end leaves the session, and the next change sends the page back as usual.
+    const keepPageForEnded = useRef<string | null>(null)
     useEffect(() => {
+        const ended = keepPageForEnded.current
+        keepPageForEnded.current = null
+        if (ended && !sessionOwnerById.has(ended)) return
         pluginTabs.hide()
+    // the owners are read for the render the key changed in; a change of theirs alone must not send the page back
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [onScreenSessionKey, pluginTabs.hide])
     // What the person can see, for the sidebar's "Finished — not viewed yet" dot: nothing while a plugin's tab covers
     // the sessions. Sent only when it changes; main listens to the main window alone.
@@ -1940,6 +1951,23 @@ function App() {
 
             {/* Mounted here, not in the sidebar: a tab's menu opens it while the sidebar is closed. */}
             <SessionLabelsHost sessions={labelSessions} onSave={handleSetSessionLabels} />
+            {/* The sidebar row's session menu for a Board card or a Map pill (fb-1203 6d9a9b3b) — works with the sidebar closed. */}
+            <PageSessionMenuHost
+                workspaces={workspaces}
+                relations={sessionRelations}
+                onTogglePin={(workspaceId, sessionId) => { void handleToggleSessionPin(workspaceId, sessionId) }}
+                onSetRole={(sessionId, role) => { void handleSetSessionLabels(sessionId, { role }) }}
+                onRename={renameSessionById}
+                onEnd={(workspaceId, sessionId) => {
+                    const onScreen = splitLayout ? sessionPaneIds(splitLayout.sessionIds).includes(sessionId) : viewedSessionId === sessionId
+                    if (onScreen && pluginTabs.activeId) keepPageForEnded.current = sessionId
+                    void handleRemoveSession(workspaceId, sessionId)
+                }}
+                onGoToFolder={(workspaceId, sessionId) => {
+                    setIsSidebarOpen(true)
+                    requestGoToFolder({ workspaceId, sessionId })
+                }}
+            />
             {isSidebarOpen && (
                 <Sidebar
                     workspaces={sortedWorkspaces}

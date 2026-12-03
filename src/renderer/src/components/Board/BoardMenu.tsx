@@ -2,12 +2,17 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MENU_Z_INDEX } from '../../constants/styles'
 
+/** The items ↑/↓ and the first focus land on: a greyed-out one is passed over. */
+const ENABLED_ITEM = '[data-board-menu-item]:not(:disabled)'
+
 export interface BoardMenuItem {
     key: string
     label: string
     checked: boolean
     /** faint words at the right (`or question`, `↳ 1/3`) */
     hint?: string
+    /** greyed out and skipped by ↑/↓ (Agent ▾'s agents with no session) */
+    disabled?: boolean
 }
 
 export interface BoardMenuSection {
@@ -126,14 +131,14 @@ function BoardMenuList({ id, anchor, sections, kind, alignRight, width, onToggle
         const left = alignRight ? box.right - menu.offsetWidth : box.left
         menu.style.left = `${Math.max(margin, Math.min(left, window.innerWidth - menu.offsetWidth - margin))}px`
         menu.style.top = `${Math.min(box.bottom + 6, window.innerHeight - menu.offsetHeight - margin)}px`
-        menu.querySelector<HTMLElement>('[data-board-menu-item]')?.focus()
+        menu.querySelector<HTMLElement>(ENABLED_ITEM)?.focus()
     }, [anchor, alignRight])
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
         const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
         if (!step) return
         e.preventDefault()
-        const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[data-board-menu-item]') ?? [])
+        const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(ENABLED_ITEM) ?? [])
         if (items.length === 0) return
         const at = items.indexOf(document.activeElement as HTMLElement)
         items[(at + step + items.length) % items.length].focus()
@@ -158,8 +163,12 @@ function BoardMenuList({ id, anchor, sections, kind, alignRight, width, onToggle
                             role={kind === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'}
                             aria-checked={item.checked}
                             data-board-menu-item={item.key}
+                            disabled={item.disabled}
+                            aria-disabled={item.disabled || undefined}
                             onClick={() => onToggle(item.key)}
-                            className={`w-full flex items-center gap-2 px-2 py-[5px] rounded-[5px] text-left outline-none hover:bg-white/10 focus:bg-white/10 ${item.checked ? 'text-gray-100' : 'text-gray-400'}`}
+                            className={`w-full flex items-center gap-2 px-2 py-[5px] rounded-[5px] text-left outline-none ${
+                                item.disabled ? 'opacity-40 cursor-default' : 'hover:bg-white/10 focus:bg-white/10'
+                            } ${item.checked ? 'text-gray-100' : 'text-gray-400'}`}
                         >
                             <span className={`w-3.5 h-3.5 rounded inline-flex items-center justify-center text-[10px] shrink-0 border ${
                                 item.checked ? 'bg-blue-500 border-blue-500 text-white' : 'border-[#4a4a54]'
