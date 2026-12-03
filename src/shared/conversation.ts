@@ -595,8 +595,8 @@ export interface ChatTransport {
     /** Files under the session's folder whose name or path matches, as paths relative to it. */
     searchFiles(sessionId: string, query: string): Promise<string[]>
     /**
-     * The sessions the `@` menu offers, related ones first (89755e23). Absent on a transport that does not
-     * know the app's sessions (the phone for now): the menu then lists files only.
+     * The sessions the `@` menu offers, related ones first (89755e23). The phone asks main, which builds the same
+     * list from the stored values (phoneMentions.ts). Absent: the menu lists files only.
      */
     listSessionMentions?(sessionId: string, query: string): Promise<SessionMention[]>
     /**

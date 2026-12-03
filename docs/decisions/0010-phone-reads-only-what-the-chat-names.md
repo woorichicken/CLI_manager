@@ -1,9 +1,9 @@
 ---
-description: When changing which files a phone may read, the protected list, what a view-only device may open, or how the phone's file panel opens and closes
+description: When changing which files a phone may read, the protected list, what a view-only device may open, which file names the phone's `@` menu lists, or how the phone's file panel opens and closes
 authority: Rationale for the phone's file routes — the chat's links as the grant, the eight steps, the protected list and who is left out
 status: active
 owner: maintainer
-last-reviewed: 2026-11-07
+last-reviewed: 2026-12-03
 ---
 
 # 0010. A phone reads only the files its chat names
@@ -66,3 +66,28 @@ home, 116 in the temp folder, none elsewhere. 2,037 (59%) no longer exist. 6 of 
   in home, so it needs its own decision.
 - If a watching device needs files: the role check at step 1, and `canOpenFiles` in `SessionScreen`.
 - If a video should play in place: range requests on the raw route (there are none; `<video>` needs them).
+
+## Amendment 2026-12-03 — the `@` menu lists file names
+
+The person, 2026-12-03, on the phone gap list: 「나머지는 맥북이랑 동기화 된다고 보면 되고, 추천대로」 — the
+recommendation being: `@` finds files by **name only**, the protected list left out. Until now the phone's `@`
+listed nothing (`searchFiles` was an empty array from the first day).
+
+- **Names, not bytes.** `GET /api/phone/chat/<id>/files?q=` (`phone/phoneMentions.ts` `phoneFileNames`) answers the
+  relative paths under the session's folder whose name or path holds the query — the Mac's `@` search, the same
+  folders skipped (`.git`, `node_modules`, `dist`, … and every folder starting with a dot), the same 30 results.
+  Nothing reads what a file holds. The folder is the stored session's (`cwd`, else its workspace's), never the request's.
+- **The protected list applies to the list too**, on the name as the folder names it and as the disk does: `.env`
+  (not `.env.example`), keys, credentials, a secrets folder, `.git/config`, the home folder's key stores, this app's
+  data folder. A link is listed only when it leads to a file inside the session's folder that is not on the list; a
+  linked folder is never walked. Not every dot file is on the list (`.gitignore` is not): the list is step 7's, unchanged.
+- **Bounded**: 20,000 entries looked at and 2 seconds per keystroke at most (the Mac's search has no bound); past
+  either the menu shows what was found so far. Names come back composed (NFC).
+- **A view-only device gets an empty list**, as it gets no files. Another site's page gets 403 (`Origin`,
+  `Sec-Fetch-Site` — the file routes' rule; the server checks the origin of writes only).
+- **Putting a name in the box grants nothing.** Opening it is still step 4: the conversation must show the path as a
+  link. A message the person sends with `@path` in it is a user turn, and if the chat draws that path as a link it is
+  then named — what a typing device could already do by typing the path.
+- The `@` «Sessions» group (`…/mentions?q=`) is the Mac's (`sessionMentionsFor` over the stored workspaces,
+  relations and recently viewed ids): every stored session, as the Mac's menu lists them — names and short ids,
+  not files.
