@@ -2311,6 +2311,10 @@ function App() {
                                 showPlayground={settings.showPlayground ?? true}
                                 onShowSession={(id) => showSessions([id])}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
+                                fontSize={settings.fontSize}
+                                chatPreferences={settings.chat}
+                                onRenameSession={renameSessionById}
+                                onSessionLink={handleSessionLink}
                             />
                         ) : tab.pluginId === MAP_TAB_ID ? (
                             <MapPage
@@ -2335,6 +2339,10 @@ function App() {
                                 onShowBeside={showBeside}
                                 onBack={pluginTabs.hide}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
+                                fontSize={settings.fontSize}
+                                chatPreferences={settings.chat}
+                                onRenameSession={renameSessionById}
+                                onSessionLink={handleSessionLink}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage

@@ -10,12 +10,14 @@ import {
     type LeadBoard,
     type StatusColumn
 } from '../../utils/board'
+import { pressAction } from '../../utils/sessionPeek'
 import { BOARD_STATE_COLOURS, BoardCard, BoardStatusIcon, type BoardCardModel } from './BoardCard'
 
 interface LanesProps {
     cards: ReadonlyMap<string, BoardCardModel>
     display: BoardDisplay
-    onShow: (id: string) => void
+    /** a press on a card: `byKeyboard` for Enter or Space (event.detail 0) — see BoardPage */
+    onShow: (id: string, byKeyboard: boolean) => void
 }
 
 const stateOfCards = (cards: ReadonlyMap<string, BoardCardModel>) => (id: string): SessionScreenState => cards.get(id)?.state ?? 'idle'
@@ -34,7 +36,7 @@ function Header({ card, members, display, stateOf, onShow }: {
     members: string[]
     display: BoardDisplay
     stateOf: (id: string) => SessionScreenState
-    onShow: (id: string) => void
+    onShow: (id: string, byKeyboard: boolean) => void
 }): React.ReactElement {
     const counts = countStates(members, stateOf)
     // finished = done (unseen) + idle, as the cards' ↳ — 「done」 is kept for the unseen ones only (the sidebar's green)
@@ -47,8 +49,8 @@ function Header({ card, members, display, stateOf, onShow }: {
             type="button"
             data-board-lane-head={card.id}
             data-state={card.state}
-            onClick={() => onShow(card.id)}
-            title={`${card.name}\nClick to go to the session · Right-click for its menu`}
+            onClick={event => onShow(card.id, pressAction(event.detail) === 'go')}
+            title={`${card.name}\nClick to open it beside the Board · Enter to go to the session · Right-click for its menu`}
             className={`block text-left rounded-lg border bg-[#17171d] px-2 py-[7px] hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${tone}`}
         >
             <div className="flex items-center gap-1.5 font-semibold text-[12.5px] text-gray-100 min-w-0">
@@ -78,14 +80,14 @@ function Header({ card, members, display, stateOf, onShow }: {
     )
 }
 
-function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: BoardDisplay; onShow: (id: string) => void }): React.ReactElement {
+function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: BoardDisplay; onShow: (id: string, byKeyboard: boolean) => void }): React.ReactElement {
     return (
         <button
             type="button"
             data-board-chief={card.id}
             data-state={card.state}
-            onClick={() => onShow(card.id)}
-            title={`${card.name}\nClick to go to the session · Right-click for its menu`}
+            onClick={event => onShow(card.id, pressAction(event.detail) === 'go')}
+            title={`${card.name}\nClick to open it beside the Board · Enter to go to the session · Right-click for its menu`}
             className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-white/10 bg-[#15151b] text-left min-w-0 hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
         >
             {display.statusIcon && <BoardStatusIcon state={card.state} />}

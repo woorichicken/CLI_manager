@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
-import { chatAgentOf } from '../../../../shared/conversation'
+import { chatAgentOf, type ChatPreferences } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
@@ -33,6 +33,7 @@ import {
 import type { BoardCardModel } from './BoardCard'
 import { LeadLanes, StatusColumns } from './BoardLanes'
 import { requestPageSessionMenu } from '../PageSessionMenu'
+import { SessionPeekPanel } from '../SessionPeekPanel'
 import { BoardToolbar } from './BoardToolbar'
 
 const GROUP_KEY = 'board-group'
@@ -65,9 +66,14 @@ interface BoardPageProps {
     folders: WorkspaceFolder[]
     showWorktrees: boolean
     showPlayground: boolean
-    /** shows a session (the Board goes to the back) */
+    /** shows a session (the Board goes to the back) — Enter on a card, «Go to session» in its panel */
     onShowSession: (id: string) => void
     onClose: () => void
+    /** the session panel's chat (fb-1203 cd60f1da): the terminals' font size and the Chat settings */
+    fontSize?: number
+    chatPreferences?: ChatPreferences
+    onRenameSession?: (id: string, name: string) => Promise<boolean>
+    onSessionLink?: (uri: string) => void
 }
 
 /**
@@ -78,7 +84,7 @@ interface BoardPageProps {
  * come from main's status poller (the store), which runs while this tab is open even with the sidebar's dots off;
  * the last line and time from a peek every few seconds, only while the page is in front.
  */
-export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose }: BoardPageProps): React.ReactElement {
+export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink }: BoardPageProps): React.ReactElement {
     const relations = useSessionRelations()
     // behind the sessions it draws nothing: a status change there must not rebuild every card
     const { statuses, running } = useAllSessionScreenStatuses(active)
@@ -174,7 +180,34 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const lead = useMemo(() => (filtered ? filterLeadBoard(fullLead, passes) : fullLead), [filtered, fullLead, passes])
     const columns = useMemo(() => statusBoard(filtered ? ids.filter(passes) : ids, stateOf), [filtered, ids, passes, stateOf])
 
-    const showSession = useCallback((id: string) => onShowSession(id), [onShowSession])
+    // A click opens the session beside the Board (fb-1203 cd60f1da: going there made the Board hard to use); Enter
+    // still goes to it, as «Go to session» does. One stable function: the App passes a new onShowSession each render,
+    // and the memoised cards would all render again with it.
+    const [peekId, setPeekId] = useState<string | null>(null)
+    const onShowSessionRef = useRef(onShowSession)
+    onShowSessionRef.current = onShowSession
+    const showSession = useCallback((id: string, byKeyboard: boolean) => {
+        if (byKeyboard) onShowSessionRef.current(id)
+        else setPeekId(id)
+    }, [])
+    const peekSession = peekId ? sessionById.get(peekId) ?? null : null
+    // the session ended or left the Board's list: its panel goes with it
+    useEffect(() => {
+        if (peekId && !peekSession) setPeekId(null)
+    }, [peekId, peekSession])
+    // Esc with the focus on the Board (not in the panel, which closes itself) closes the panel
+    useEffect(() => {
+        if (!active || !peekId) return
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return
+            const target = event.target as Node | null
+            if (target && target !== document.body && !root.current?.contains(target)) return
+            event.preventDefault()
+            setPeekId(null)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [active, peekId])
     // one object per choice, so the memoised cards skip the renders nothing changed for
     const laneDisplay = useMemo(() => ({ ...display, leadName: false }), [display])
 
@@ -200,6 +233,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             tabIndex={-1}
             data-board-page
             data-board-group={group}
+            data-board-peek={peekId ?? undefined}
             onContextMenu={onContextMenu}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
@@ -218,16 +252,34 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 agentCounts={agentCounts}
                 onClose={onClose}
             />
-            {!running ? (
-                // Main starts its status reader when the tab opens; until its first answer every card would read idle.
-                <div className="flex-1 min-h-0 px-4 py-8 text-center text-xs text-gray-500" data-board-loading>
-                    Loading…
+            <div className="flex-1 min-h-0 session-peek-row">
+                <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                    {!running ? (
+                        // Main starts its status reader when the tab opens; until its first answer every card would read idle.
+                        <div className="flex-1 min-h-0 px-4 py-8 text-center text-xs text-gray-500" data-board-loading>
+                            Loading…
+                        </div>
+                    ) : group === 'lead' ? (
+                        <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
+                    ) : (
+                        <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
+                    )}
                 </div>
-            ) : group === 'lead' ? (
-                <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
-            ) : (
-                <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
-            )}
+                {/* only in front: behind, the session's own Chat may be on screen, and two Chats would read and send for it */}
+                {peekSession && active && (
+                    <SessionPeekPanel
+                        session={peekSession}
+                        state={stateOf(peekSession.id)}
+                        active={active}
+                        fontSize={fontSize}
+                        preferences={chatPreferences}
+                        onClose={() => setPeekId(null)}
+                        onGoToSession={id => { setPeekId(null); onShowSessionRef.current(id) }}
+                        onRename={onRenameSession}
+                        onSessionLink={onSessionLink}
+                    />
+                )}
+            </div>
         </div>
     )
 }

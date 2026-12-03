@@ -360,15 +360,27 @@ test.describe('T231 board tab', () => {
         await expect(board(page)).toHaveAttribute('data-board-group', 'status')
         await expect(card(page, ASK1).locator('[data-board-card-id]')).toBeVisible({ timeout: 10_000 })
 
-        // A card shows its session; the Board goes behind but its tab stays.
+        // A card click opens the session beside the Board (fb-1203 cd60f1da); «Go to session» shows it — the Board goes
+        // behind but its tab stays.
         await card(page, BUSY1).click()
+        await expect(page.locator(`[data-session-peek="${BUSY1}"]`)).toBeVisible()
+        await expect(board(page)).toHaveAttribute('data-active', 'true')
+        await page.locator(`[data-session-peek="${BUSY1}"] [data-testid="chat-thread-open-session"]`).click()
         await expect(board(page)).not.toHaveAttribute('data-active', 'true')
         await expect(page.locator('[data-page-tab="app:board"]')).not.toHaveAttribute('data-active', 'true')
         await expect(page.locator(`[data-session-tab="${BUSY1}"]`)).toHaveAttribute('data-active', 'true')
-        // the same card again from the Board, when its session is already the one on screen, still shows it
+        // the same card again from the Board, when its session is already the one on screen: Enter still shows it, and
+        // so does «Go to session» in its panel
+        await page.locator('[data-page-tab="app:board"]').click()
+        await expect(board(page)).toHaveAttribute('data-active', 'true')
+        await expect(page.locator('[data-session-peek]')).toHaveCount(0)
+        await card(page, BUSY1).focus()
+        await page.keyboard.press('Enter')
+        await expect(board(page)).not.toHaveAttribute('data-active', 'true')
         await page.locator('[data-page-tab="app:board"]').click()
         await expect(board(page)).toHaveAttribute('data-active', 'true')
         await card(page, BUSY1).click()
+        await page.locator(`[data-session-peek="${BUSY1}"] [data-testid="chat-thread-open-session"]`).click()
         await expect(board(page)).not.toHaveAttribute('data-active', 'true')
 
         // View ▾ › Board again, by keyboard: the same tab comes to the front (still one).

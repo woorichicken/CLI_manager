@@ -16,6 +16,8 @@ import { MapCanvas } from './MapCanvas'
 import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
 import { requestPageSessionMenu } from '../PageSessionMenu'
+import { SessionPeekPanel } from '../SessionPeekPanel'
+import type { ChatPreferences } from '../../../../shared/conversation'
 
 /**
  * How long a pointer rests on a pill before its card reads the session's last line. Without it, sweeping across the
@@ -60,6 +62,11 @@ interface MapPageProps {
     /** Esc: back to the session tab (the Map stays in the row). */
     onBack: () => void
     onClose: () => void
+    /** the session panel's chat (fb-1203 b943c54c): the terminals' font size and the Chat settings */
+    fontSize?: number
+    chatPreferences?: ChatPreferences
+    onRenameSession?: (id: string, name: string) => Promise<boolean>
+    onSessionLink?: (uri: string) => void
 }
 
 /**
@@ -81,6 +88,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     const [recentIds, setRecentIds] = useState<string[]>([])
     const [hoverId, setHoverId] = useState<string | null>(null)
     const escapeRef = useRef<(() => boolean) | null>(null)
+    /** Closes the session panel when one is open — Esc's second step, after the list's layers. */
+    const closePeekRef = useRef<(() => boolean) | null>(null)
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
 
@@ -232,6 +241,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             event.preventDefault()
             event.stopPropagation()
             if (escapeRef.current?.()) return
+            // a session's panel beside the map closes first; the next Esc goes back
+            if (closePeekRef.current?.()) return
             onBackRef.current()
         }
         const beforeAnyone = (event: KeyboardEvent): void => {
@@ -252,6 +263,20 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     const onShowSessionsRef = useRef(props.onShowSessions)
     onShowSessionsRef.current = props.onShowSessions
     const go = useCallback((id: string) => onShowSessionsRef.current([id]), [])
+    // A click opens the session in a panel beside the map (fb-1203 b943c54c); Enter and «Go to session» still go there.
+    const [panelId, setPanelId] = useState<string | null>(null)
+    const panelSession = panelId ? index.get(panelId)?.session ?? null : null
+    // the session ended or left the map: its panel goes with it
+    useEffect(() => {
+        if (panelId && !panelSession) setPanelId(null)
+    }, [panelId, panelSession])
+    // Around › List draws no panel: leaving the map for the list closes it
+    const listShown = Boolean(around && tree && scope.view === 'list')
+    useEffect(() => {
+        if (listShown) setPanelId(null)
+    }, [listShown])
+    closePeekRef.current = panelId ? () => { setPanelId(null); return true } : null
+
     const canvasHandlers = {
         active,
         names,
@@ -259,6 +284,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         hoverId,
         onHover: setHoverId,
         onGo: go,
+        onPeek: setPanelId,
         onBeside: props.onShowBeside,
         onCenter: center,
         card: card ? <MapNodeCard model={card} /> : undefined
@@ -319,24 +345,42 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                     escapeRef={escapeRef}
                 />
             ) : (
-                <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto" data-map-scroll onContextMenu={onContextMenu}>
-                    {aroundLayout ? (
-                        <MapCanvas
-                            layout={aroundLayout}
-                            nodeHeight={AROUND_NODE_HEIGHT}
-                            centerId={around ?? undefined}
-                            notes={{ below: aroundLayout.belowNotes, above: aroundLayout.aboveNote }}
-                            {...canvasHandlers}
+                <div className="flex-1 min-h-0 session-peek-row">
+                    <div ref={bodyRef} className="flex-1 min-w-0 min-h-0 overflow-auto" data-map-scroll onContextMenu={onContextMenu}>
+                        {aroundLayout ? (
+                            <MapCanvas
+                                layout={aroundLayout}
+                                nodeHeight={AROUND_NODE_HEIGHT}
+                                centerId={around ?? undefined}
+                                notes={{ below: aroundLayout.belowNotes, above: aroundLayout.aboveNote }}
+                                {...canvasHandlers}
+                            />
+                        ) : forest && forest.nodes.length > 0 ? (
+                            <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop }} {...canvasHandlers} />
+                        ) : (
+                            <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
+                        )}
+                    </div>
+                    {/* only in front: behind, the session's own Chat may be on screen, and two Chats would read and send for it */}
+                    {panelSession && active && (
+                        <SessionPeekPanel
+                            session={panelSession}
+                            state={stateOf(panelSession.id)}
+                            active={active}
+                            fontSize={props.fontSize}
+                            preferences={props.chatPreferences}
+                            onClose={() => setPanelId(null)}
+                            onGoToSession={id => { setPanelId(null); props.onShowSessions([id]) }}
+                            onRename={props.onRenameSession}
+                            onSessionLink={props.onSessionLink}
                         />
-                    ) : forest && forest.nodes.length > 0 ? (
-                        <MapCanvas layout={forest} nodeHeight={FOREST_NODE_HEIGHT} notes={{ looseTop: forest.looseTop }} {...canvasHandlers} />
-                    ) : (
-                        <div className="px-4 py-8 text-center text-xs text-gray-500" data-map-empty>No sessions yet.</div>
                     )}
                 </div>
             )}
             <div className="shrink-0 px-4 py-1.5 border-t border-white/10 text-[11px] text-gray-500 truncate" data-map-status>
-                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it{around && tree && scope.view === 'list' ? '' : ' · Right-click for its menu'} · Esc goes back to the session tab
+                {around && tree && scope.view === 'list'
+                    ? 'Click a session to go there · Esc goes back to the session tab'
+                    : 'Click a session to open it beside the map · Enter to go there · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
             </div>
         </div>
     )

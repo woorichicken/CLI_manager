@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { ExternalLink, MessagesSquare, X } from 'lucide-react'
+import { ExternalLink, MessageSquareText, MessagesSquare, X } from 'lucide-react'
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadDisplayName } from './threadTurns'
 
@@ -101,12 +101,17 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
     )
 }
 
-/** A shell around a child ChatView: keeping it as children avoids a recursive view import. */
-export function ThreadPanel({ thread, onClose, onOpenSession, onRename, children }: {
-    thread: ChatThread
+/**
+ * A shell around a child ChatView: keeping it as children avoids a recursive view import. The Board's and the Map's
+ * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
+ */
+export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, children }: {
+    thread: Pick<ChatThread, 'childId' | 'name' | 'status'>
     onClose: () => void
     onOpenSession?: () => void
     onRename?: (name: string) => Promise<boolean>
+    /** a whole session beside a page tab, not a reply thread */
+    session?: boolean
     children: ReactNode
 }) {
     const panel = useRef<HTMLElement>(null)
@@ -171,10 +176,11 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, children
             className="chat-thread-panel"
             data-testid="chat-thread-panel"
             data-session-id={thread.childId}
+            data-session-peek={session ? thread.childId : undefined}
             data-resized={width === null ? undefined : 'true'}
             data-dragging={dragging ? 'true' : undefined}
             style={style}
-            aria-label={`Thread: ${thread.name}`}
+            aria-label={`${session ? 'Session' : 'Thread'}: ${thread.name}`}
             tabIndex={-1}
             onKeyDown={(event) => {
                 if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -188,7 +194,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, children
                 data-testid="chat-thread-panel-resize"
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize thread panel"
+                aria-label={session ? 'Resize session panel' : 'Resize thread panel'}
                 aria-valuemin={THREAD_PANEL_MIN_WIDTH}
                 aria-valuemax={THREAD_PANEL_MAX_WIDTH}
                 aria-valuenow={width ?? undefined}
@@ -200,14 +206,14 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, children
             />
             <header className="chat-thread-panel-header">
                 <div className="chat-thread-panel-title">
-                    <MessagesSquare size={15} aria-hidden="true" />
+                    {session ? <MessageSquareText size={15} aria-hidden="true" /> : <MessagesSquare size={15} aria-hidden="true" />}
                     <ThreadName name={thread.name} onRename={onRename} />
                 </div>
                 <div className="chat-thread-panel-actions">
-                    {onOpenSession && <button type="button" className="chat-thread-open-session" data-testid="chat-thread-open-session" onClick={onOpenSession} title="Open as session">
-                        <ExternalLink size={12} aria-hidden="true" /> Open as session
+                    {onOpenSession && <button type="button" className="chat-thread-open-session" data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
+                        <ExternalLink size={12} aria-hidden="true" /> {session ? 'Go to session' : 'Open as session'}
                     </button>}
-                    <button type="button" className="chat-thread-panel-close" data-testid="chat-thread-panel-close" title="Close thread" aria-label="Close thread" onClick={onClose}>
+                    <button type="button" className="chat-thread-panel-close" data-testid="chat-thread-panel-close" title={session ? 'Close (Esc)' : 'Close thread'} aria-label={session ? 'Close session panel' : 'Close thread'} onClick={onClose}>
                         <X size={16} aria-hidden="true" />
                     </button>
                 </div>

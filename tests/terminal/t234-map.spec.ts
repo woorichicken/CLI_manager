@@ -197,8 +197,12 @@ test('T234 View ▾ › Map: every session in layers, the card, click / double-c
     await expect(page.locator('[data-map-page] [data-map-node]')).toHaveCount(1 + 1 + 2 + 2)
     await shot(ctx, 'map-around', 1280)
 
-    // click: goes to the session, the tab goes behind (after the double-click wait)
+    // click: opens the session beside the map (after the double-click wait — fb-1203 b943c54c); «Go to session» goes
+    // there and the tab goes behind
     await node(page, W31).click()
+    await expect(page.locator(`[data-session-peek="${W31}"]`)).toBeVisible()
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await page.locator(`[data-session-peek="${W31}"] [data-testid="chat-thread-open-session"]`).click()
     await expect(mapPage(page)).not.toHaveAttribute('data-active', 'true')
     await expect.poll(() => visibleTerminal(page)).toEqual([W31])
 

@@ -70,6 +70,12 @@ export interface ChatViewProps {
     forkedAt?: number
     /** A thread uses the same chat, without a second command-bus listener or another thread panel. */
     embedded?: boolean
+    /**
+     * Drawn in a page's side panel — the Board's or the Map's session panel (fb-1203 cd60f1da · b943c54c): like a
+     * thread's (no command-bus listener, no panel of its own, no Reply in thread, no autofocus) but a whole
+     * conversation, so the thread-only empty states and «Show earlier replies» stay off.
+     */
+    inPanel?: boolean
     placeholder?: string
     onOpenSessionTerminal?: (sessionId: string, command?: string) => void
     /** Rename a session from the chat — the thread panel's name (b808043e). Absent: the name is only shown. */
@@ -167,7 +173,7 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
     return wrapped
 }
 
-export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession }: ChatViewProps) {
+export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, inPanel = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
     const [limit, setLimit] = useState(() => scrollMemory.get(sessionId)?.limit ?? firstTurns)
@@ -224,7 +230,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const threadsAsSessions = onOpenThreadSession !== undefined
     // The pane beside the chat, its selection and the sidebar's Threads list are the Mac's. The phone (one screen)
     // passes onOpenThreadSession instead; a touch screen without it has no way to show a thread, so no chips either.
-    const sidePanel = !embedded && !touch && !threadsAsSessions
+    // a thread's pane and a page's panel both: no second command-bus listener, no panel inside the panel
+    const panelLike = embedded || inPanel
+    const sidePanel = !panelLike && !touch && !threadsAsSessions
     const openThreadSessionRef = useRef(onOpenThreadSession)
     openThreadSessionRef.current = onOpenThreadSession
     const openThreadAsSession = useCallback((childId: string): void => openThreadSessionRef.current?.(childId), [])
@@ -232,7 +240,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         setThreads([])
         setThreadsLoaded(false)
         // a thread shows no chips of its own (12bf830d): nothing to read or watch
-        if (embedded || isThread || !(sidePanel || threadsAsSessions) || !transport.getThreads) return
+        if (panelLike || isThread || !(sidePanel || threadsAsSessions) || !transport.getThreads) return
         let alive = true
         let revision = 0
         const load = (): void => {
@@ -254,7 +262,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             refreshThreads.current = null
             off?.()
         }
-    }, [sessionId, transport, sidePanel, threadsAsSessions, embedded, isThread])
+    }, [sessionId, transport, sidePanel, threadsAsSessions, panelLike, isThread])
     const openThread = useCallback((childId: string): void => {
         setOpenThread(sessionId, childId)
         setSelectedThreadId(childId)
@@ -401,7 +409,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // The app's shortcuts reach this session's chat through the bus (App → sendChatCommand).
     useEffect(
         () => {
-            if (embedded) return
+            if (panelLike) return
             return onChatCommand(sessionId, (command) => {
                 if (command === 'focus') composer.current?.focus()
                 else if (command === 'dictation') composer.current?.toggleDictation()
@@ -409,7 +417,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 else page(command === 'pageUp' ? -1 : 1)
             })
         },
-        [sessionId, page, embedded]
+        [sessionId, page, panelLike]
     )
 
     // The rail needs room beside the column.
@@ -596,7 +604,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             setForkTarget(target)
         } else submitFork({ ...target, scope: 'whole', message: '', quote: false })
     }, [submitFork, touch])
-    const openFork = transport.fork && !readOnly && !embedded && !isThread ? forkFromTurn : undefined
+    const openFork = transport.fork && !readOnly && !panelLike && !isThread ? forkFromTurn : undefined
     // closing the dialog gives the keyboard back to where it was (the message box, its caret and draft untouched)
     const closeFork = useCallback((): void => {
         setForkTarget(null)
@@ -748,7 +756,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 data-testid="chat-view"
                 data-session-id={sessionId}
                 data-touch={touch ? 'true' : undefined}
-                data-thread-embedded={embedded ? 'true' : undefined}
+                data-thread-embedded={panelLike ? 'true' : undefined}
                 style={{ fontSize: `${fontSize}px` }}
                 onKeyDownCapture={(event) => {
                     if ((event.target as HTMLElement).closest('.chat-view') !== event.currentTarget) return
@@ -902,7 +910,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             onCancelPick={() => setPicked(null)}
                             preferences={preferences}
                             touch={touch}
-                            autoFocus={!embedded}
+                            autoFocus={!panelLike}
                             placeholder={placeholder}
                             onSend={sendText}
                             onInterrupt={interrupt}

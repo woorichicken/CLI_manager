@@ -128,6 +128,8 @@ test.describe('T268 map session menu', () => {
         await page.waitForTimeout(700)
         await expect(sessionMenu(page)).toBeVisible()
         await expect(map(page)).toHaveAttribute('data-active', 'true')
+        // the waiting click went nowhere: no session panel beside the map either (fb-1203 b943c54c)
+        await expect(page.locator('[data-session-peek]')).toHaveCount(0)
         await page.keyboard.press('Escape')
         await expect(map(page)).toHaveAttribute('data-active', 'true')
     })
