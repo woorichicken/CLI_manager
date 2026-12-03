@@ -23,14 +23,16 @@ interface TextRun {
  */
 function textRuns(turn: HTMLElement): TextRun[] {
     const runs: TextRun[] = []
-    // The box a line of text lives in: the nearest ancestor that is not inline. By the computed style, not the tag —
+    // The box a line of text lives in: the nearest ancestor that is block-level. By the computed style, not the tag —
     // a <span class="block"> or a flex item starts a new line as much as a <p> does (PromptCard's option label).
     const boxes = new WeakMap<Element, Element | null>()
     const boxOf = (element: Element | null): Element | null => {
         if (!element) return null
         if (boxes.has(element)) return boxes.get(element) ?? null
+        // inline-block / inline-flex (a file link, a chip, a button) sit inside the line: only the block-level kinds
+        // (block · flex · grid · table* · list-item · flow-root) are line edges
         const display = getComputedStyle(element).display
-        const box = display === 'inline' || display === 'contents' ? boxOf(element.parentElement) : element
+        const box = display.startsWith('inline') || display === 'contents' ? boxOf(element.parentElement) : element
         boxes.set(element, box)
         return box
     }

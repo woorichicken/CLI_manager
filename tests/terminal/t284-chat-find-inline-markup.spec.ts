@@ -82,9 +82,14 @@ test('T284 cbf35f46: ⌘F finds «needle» across bold, italic and inline code �
     await page.evaluate(() => {
         const turn = document.createElement('div')
         turn.className = 'chat-turn'
-        turn.innerHTML = '<span style="display:block">ne</span><span style="display:flex">edle</span><span style="display:block">zz</span><span style="display:block">qq</span>'
+        turn.innerHTML = '<p>edited <span style="display:inline-block">src/a.ts</span> to fix, a <button style="display:inline-flex">chip</button>s ok</p><span style="display:block">ne</span><span style="display:flex">edle</span><span style="display:block">zz</span><span style="display:block">qq</span>'
         document.querySelector('[data-testid="chat-view"][data-session-id]:not([data-thread-embedded]) [data-testid="chat-scroll"]')!.appendChild(turn)
     })
+    // an inline-block (file link) or inline-flex (chip) inside a sentence does not cut the line
+    await chat.getByTestId('chat-find-input').fill('a.ts to fix')
+    await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 1')
+    await chat.getByTestId('chat-find-input').fill('a chipS')
+    await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 1')
     await chat.getByTestId('chat-find-input').fill('zzqq')
     await expect(chat.getByTestId('chat-find-count')).toHaveText('No match')
     await chat.getByTestId('chat-find-input').fill('needle')
