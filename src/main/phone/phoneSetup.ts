@@ -259,6 +259,9 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
     const sessionFileNames = async (id: string, query: string): Promise<string[]> => {
         for (const workspace of workspaces()) {
             const session = workspace.sessions?.find((s) => s.id === id)
+            // a remote session's files are on its host (0018): this Mac's names would point its agent at nothing.
+            // The Chat's remoteTransport hides them too, but only once the first snapshot has said «remote» (review)
+            if (session?.remote) return []
             if (session) return phoneFileNames({ root: session.cwd || workspace.path, query, home: os.homedir(), protectedPlaces: [deps.userDataDir] })
         }
         return []

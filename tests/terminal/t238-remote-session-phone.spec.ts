@@ -107,6 +107,13 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
     const sessions = await phone.evaluate(async () => ((await (await fetch('/api/phone/sessions')).json()) as { sessions: PhoneSession[] }).sessions)
     expect(sessions.find((s) => s.id === 's-t238-remote')).toMatchObject({ host: 'fakehost', hostState: 'connected', agent: 'claude' })
     expect(sessions.find((s) => s.id === 's-t238-local')?.host).toBeUndefined()
+    // the `@` file names: a remote session's files are on its host — the server gives none, even before the Chat's
+    // first snapshot has said «remote» (review 12-03); a local session in the same folder still gets this Mac's
+    fs.writeFileSync(path.join(folder, 'notes-t238.md'), 'x')
+    const fileNames = (id: string) => phone.evaluate(async (sessionId) =>
+        ((await (await fetch(`/api/phone/chat/${encodeURIComponent(sessionId)}/files?q=notes-t238`)).json()) as { files: string[] }).files, id)
+    expect(await fileNames('s-t238-local')).toContain('notes-t238.md')
+    expect(await fileNames('s-t238-remote')).toEqual([])
     const tag = phone.locator(`${row} [data-testid="phone-host-tag"]`)
     await expect(tag).toHaveText('fakehost')
     await expect(tag).toHaveAttribute('data-remote-state', 'connected')
