@@ -3,13 +3,14 @@ description: When adding a way to find plugins (Settings › Plugins › Browse)
 authority: Rationale for finding plugins by a self-published GitHub topic, unreviewed, before any reviewed index
 status: active
 owner: maintainer
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-03
 ---
 
 # 0019. Plugins are found by a GitHub topic — self-published, not reviewed
 
-**Code status: not built as of 2026-12-02** — the Browse pane below is the decided design; the work is the backlog item
-「플러그인 찾기 — Settings › Plugins 「Browse」」.
+**Code status: built 2026-12-03** — `src/main/plugins/pluginBrowse.ts` (the search, signed out) and
+`src/renderer/src/components/Plugins/PluginBrowse.tsx` (the pane, closed until opened). Tests T257 (unit) · T258 (app; `REAL_GITHUB=1`
+runs it once against GitHub).
 
 Replaces the first line of [0016](0016-plugins-run-trusted-beside-the-app.md)'s Reversal ("a reviewed index before anything that
 installs from a search"). Everything else in 0016 — the process beside the app, the isolated frame, the commit pin, the approval
@@ -64,8 +65,8 @@ publish themselves; verification comes later.
   the pane says so and the folder/GitHub fields above it still work.
 - Opening Browse sends the person's IP and the typed words to GitHub — the first request the app makes about plugins without
   being given an address. It happens only on the person's action and the pane states where the request goes.
-- A plugin kept in a subfolder of a larger repository (as auth-queue is) cannot be listed until the installer reads a manifest
-  below the root.
+- A plugin kept in a subfolder of a larger repository cannot be listed until the installer reads a manifest below the root. The
+  first listed plugin, `woorichicken/auth-queue` (2026-12-03), keeps its manifest at the root and points at `plugin/…` paths.
 - Stars and recency are GitHub's numbers, not install counts; the app does not count installs.
 
 ## Reversal

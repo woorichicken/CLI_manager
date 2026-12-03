@@ -123,6 +123,18 @@ export function PhoneApp() {
         return () => window.clearTimeout(timer)
     }, [connected])
     const [data, setData] = useState<PhoneSessionsResponse | null>(null)
+    // List reads can cross: a poll that left before a pin or a folder move can land after the read that followed it
+    // and put the row back where it was for a poll's length. Each read takes a number as it leaves; one that comes
+    // back older than the list already shown is dropped (phone-gap ②, independent review).
+    const listSeq = useRef(0)
+    const shownSeq = useRef(0)
+    const readList = useCallback(async (): Promise<PhoneSessionsResponse | null> => {
+        const seq = ++listSeq.current
+        const next = await getSessions()
+        if (seq < shownSeq.current) return null
+        shownSeq.current = seq
+        return next
+    }, [])
     // the box paints a picked `@` session — name and link — blue by its name (a9ed0f1c, mentionNameFor): on the Mac
     // App fills that catalog from its state; here the list's rows are the sessions the phone knows by name
     useEffect(() => {
@@ -203,9 +215,9 @@ export function PhoneApp() {
         let stopped = false
         const load = (): void => {
             if (document.visibilityState !== 'visible') return
-            getSessions()
+            readList()
                 .then((next) => {
-                    if (!stopped) {
+                    if (next && !stopped) {
                         setData(next)
                         setOffline(false)
                         // another session asked or finished a long turn while this page is open
@@ -229,7 +241,7 @@ export function PhoneApp() {
             window.clearInterval(timer)
             document.removeEventListener('visibilitychange', load)
         }
-    }, [me, loadMe])
+    }, [me, loadMe, readList])
 
     // Back after a while away: say so until the list is read again, so the old screen is not taken
     // for the current one (e05bf978 · 24ab5ab1). The chat reads itself again on its own (phoneChatTransport).
@@ -247,9 +259,9 @@ export function PhoneApp() {
             if (!away) return
             setRefreshing(true)
             const shown = Date.now()
-            getSessions()
+            readList()
                 .then((next) => {
-                    if (stopped) return
+                    if (stopped || !next) return
                     setData(next)
                     setOffline(false)
                 })
@@ -266,7 +278,7 @@ export function PhoneApp() {
             document.removeEventListener('visibilitychange', visibility)
             window.removeEventListener('pageshow', visibility)
         }
-    }, [me])
+    }, [me, readList])
 
     const navigate = useCallback((sessionId: string | null, view: SessionLens | null, replace = false) => {
         const params = new URLSearchParams()
@@ -470,6 +482,12 @@ export function PhoneApp() {
     const endedFromList = (id: string): void => {
         setData((current) => (current ? { ...current, sessions: current.sessions.filter((s) => s.id !== id) } : current))
     }
+    // pinned or moved from the list (decision 0009 amendment 2026-12-03): main orders the list, so read it now
+    const changedFromList = (): void => {
+        void readList()
+            .then((next) => next && setData(next))
+            .catch(() => undefined)
+    }
     // A session link in the chat (b2020233): the phone shows one session, so the first one the link names
     // that this list holds. Refs are full ids or their first 8+ characters, as on the Mac (sessionLink.ts).
     const openSessionLink = (uri: string): void => {
@@ -477,6 +495,15 @@ export function PhoneApp() {
         for (const ref of refs) {
             const target = data?.sessions.find((s) => s.id.toLowerCase().startsWith(ref))
             if (target) return open(target)
+        }
+    }
+    // a thread chip under a reply (phone gap ③): the thread's own Chat, pushed so Back is the parent chat. A thread
+    // forked a moment ago may not be in the list yet (it polls every few seconds): go there and read the list now.
+    const openThread = (childId: string): void => {
+        setDrawer(false)
+        navigate(childId, 'chat')
+        if (!data?.sessions.some((s) => s.id === childId)) {
+            void getSessions().then(setData).catch(() => undefined)
         }
     }
     const dockPanelOpen = route.dockPanel && me.dock === true
@@ -578,7 +605,7 @@ export function PhoneApp() {
                         <span className="phone-dock-entry-label">Usage</span>
                         <ChevronRight size={15} className="phone-dock-entry-icon" aria-hidden="true" />
                     </button>
-                    <SessionList data={data} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} />
+                    <SessionList data={data} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} />
                 </aside>
             )}
             {!wide && session && drawer && <div className="phone-scrim" onClick={() => setDrawer(false)} data-testid="phone-scrim" />}
@@ -602,6 +629,7 @@ export function PhoneApp() {
                         relatedOpen={relatedOpen}
                         onOpenRelated={openRelated}
                         onCloseRelated={closeRelated}
+                        onOpenThread={openThread}
                         onMenu={() => setDrawer(true)}
                         onLens={(next) => {
                             rememberLens(session.id, next)

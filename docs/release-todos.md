@@ -36,6 +36,13 @@ whose version has shipped, then deletes them in a commit that says what was done
     `host` / `remoteCwd`, shows `remote.host` in `sessions`, and `--help` / `SKILL.md` / `references/app.md` say which
     app version (`앱 1.42+` or whatever ships it), that the host's tmux keeps it alive, and that Chat is not there yet.
   - **Not before**: an older app ignores `host` and opens the session **on this Mac** — the command would run locally.
+- **The web guide should say how a plugin gets listed in Browse** (branch `feat/plugin-browse-1203`, decision 0019)
+  - **Waits for**: the release that carries Settings › Plugins › Browse — check: the installed app's Settings › Plugins has a
+    Browse section with 「Find plugins」.
+  - **Do**: solhun-web-page `app/docs/plugins/content.ts` — a 「Share it」 part: a public repository, `climanager-plugin.json` at the
+    root (subfolder files by path, e.g. `plugin/server.mjs`), the GitHub topic `climanager-plugin`; nobody reviews it, people
+    install it through the approval dialog. Same words as `docs/architecture/plugins.md` 「Browse」.
+  - **Not before**: an older app has no Browse; the page would tell authors their plugin shows up somewhere it does not.
 
 - **`clim turns` · `loops` · `usage` need the release to be 1.40.0 or later** (PR #224 282b2bc, cli-gap-1129)
   - **Waits for**: the release with `GET /v1/sessions/:id/turns`, `GET /v1/loops`, `GET /v1/usage` — check: `clim loops`

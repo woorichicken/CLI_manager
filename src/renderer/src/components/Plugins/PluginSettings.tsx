@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { FolderOpen, Github, Puzzle, RotateCw, Trash2 } from 'lucide-react'
-import type { PluginInstallPreview, PluginPreviewResult, PluginStatus } from '../../../../shared/plugins'
+import { installedGithubRepos, type PluginInstallPreview, type PluginPreviewResult, type PluginStatus } from '../../../../shared/plugins'
 import { usePlugins } from '../../hooks/usePlugins'
 import { GithubSpecPreview } from './GithubSpecPreview'
+import { PluginBrowse } from './PluginBrowse'
 import { PluginInstallDialog } from './PluginInstallDialog'
 
 /**
@@ -222,6 +223,16 @@ export function PluginSettings() {
                     it runs the files it ships.
                 </p>
             </div>
+
+            <PluginBrowse
+                installed={installedGithubRepos(overview.plugins)}
+                onInstall={(repo) => {
+                    // the same install as the GitHub field: default branch, pinned, approval dialog; a refusal shows on the row
+                    const result = window.api.previewPluginGithub(repo)
+                    take(result, true)
+                    return result
+                }}
+            />
 
             <div>
                 <h3 className="text-sm font-semibold text-white mb-2">Installed</h3>

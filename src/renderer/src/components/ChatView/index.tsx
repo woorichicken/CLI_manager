@@ -79,6 +79,12 @@ export interface ChatViewProps {
      * thread» under its answers and no thread chips, so a thread does not grow threads of its own (12bf830d).
      */
     isThread?: boolean
+    /**
+     * A thread chip under a reply opens that thread as its own session here (the phone page, phone gap ③): the
+     * phone is one screen, so there is no thread pane beside the chat — Back returns to this chat. Absent: the
+     * chip opens the pane on the right (the Mac).
+     */
+    onOpenThreadSession?: (childId: string) => void
     /** Drawn first in the conversation's column, scrolling with it — a thread's quoted reply (271a1e32). */
     lead?: ReactNode
 }
@@ -161,7 +167,7 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
     return wrapped
 }
 
-export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead }: ChatViewProps) {
+export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, fontSize = 14, preferences = {}, touch = false, readOnly = false, canOpenFiles = true, onSessionLink, turnPage, forkedAt, embedded = false, placeholder, onOpenSessionTerminal, onRenameSession, isThread = false, lead, onOpenThreadSession }: ChatViewProps) {
     const firstTurns = turnPage ?? CHAT_TURN_LIMIT
     const moreTurns = turnPage ?? MORE_TURNS
     const [limit, setLimit] = useState(() => scrollMemory.get(sessionId)?.limit ?? firstTurns)
@@ -214,10 +220,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [sessionId])
     const refreshThreads = useRef<(() => void) | null>(null)
     const forkReturnFocus = useRef<HTMLElement | null>(null)
+    /** chips open the thread as a session of its own (the phone) rather than in the pane beside the chat */
+    const threadsAsSessions = onOpenThreadSession !== undefined
+    // The pane beside the chat, its selection and the sidebar's Threads list are the Mac's. The phone (one screen)
+    // passes onOpenThreadSession instead; a touch screen without it has no way to show a thread, so no chips either.
+    const sidePanel = !embedded && !touch && !threadsAsSessions
+    const openThreadSessionRef = useRef(onOpenThreadSession)
+    openThreadSessionRef.current = onOpenThreadSession
+    const openThreadAsSession = useCallback((childId: string): void => openThreadSessionRef.current?.(childId), [])
     useEffect(() => {
         setThreads([])
         setThreadsLoaded(false)
-        if (touch || embedded || !transport.getThreads) return
+        // a thread shows no chips of its own (12bf830d): nothing to read or watch
+        if (embedded || isThread || !(sidePanel || threadsAsSessions) || !transport.getThreads) return
         let alive = true
         let revision = 0
         const load = (): void => {
@@ -239,13 +254,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             refreshThreads.current = null
             off?.()
         }
-    }, [sessionId, transport, touch, embedded])
+    }, [sessionId, transport, sidePanel, threadsAsSessions, embedded, isThread])
     const openThread = useCallback((childId: string): void => {
         setOpenThread(sessionId, childId)
         setSelectedThreadId(childId)
     }, [sessionId])
     // The sidebar's Threads list opens a panel in a view that is already on screen.
-    useEffect(() => embedded || touch ? undefined : onOpenThreadChange(sessionId, setSelectedThreadId), [sessionId, embedded, touch])
+    useEffect(() => sidePanel ? onOpenThreadChange(sessionId, setSelectedThreadId) : undefined, [sessionId, sidePanel])
     const closeThread = useCallback((): void => {
         // a reveal still waiting for this panel goes with it — it must not move the chat later
         clearThreadReveal(sessionId)
@@ -253,7 +268,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         setSelectedThreadId(null)
         window.setTimeout(() => composer.current?.focus(), 0)
     }, [sessionId])
-    const selectedThread = !embedded && !touch ? threads.find((thread) => thread.childId === selectedThreadId) : undefined
+    const selectedThread = sidePanel ? threads.find((thread) => thread.childId === selectedThreadId) : undefined
     /** a fork's «Show» pressed before the new thread reached the list (551ee952) */
     const [showingFork, setShowingFork] = useState<string | null>(null)
     useEffect(() => {
@@ -279,7 +294,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [showingFork])
     /** «Show» on a new fork: its thread panel beside this chat (551ee952), not a jump to the session. */
     const showFork = useCallback((childId: string): void => {
-        if (embedded || touch || !transport.getThreads) {
+        if (!sidePanel || !transport.getThreads) {
             onSessionLink?.(`climanager://session/${childId}`)
             return
         }
@@ -289,7 +304,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         }
         setShowingFork(childId)
         refreshThreads.current?.()
-    }, [embedded, touch, transport, threads, openThread, onSessionLink])
+    }, [sidePanel, transport, threads, openThread, onSessionLink])
     const [railRoom, setRailRoom] = useState(false)
     /** the person's last message has scrolled off the top (edf2aef3) */
     const [lastAbove, setLastAbove] = useState(false)
@@ -696,11 +711,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         revealTurn(Number(turn.dataset.turnIndex))
     }
     // a thread opened from the sidebar's Threads list: its parent reply, shown and lit (fb-1201 9f8c6615). The
-    // phone has no Threads list (touch), a thread's own pane none either (embedded).
+    // phone has no Threads list and no pane (sidePanel false), a thread's own pane none either (embedded).
     const [revealAsked, setRevealAsked] = useState(0)
-    useEffect(() => (embedded || touch ? undefined : onThreadRevealRequest(sessionId, () => setRevealAsked((n) => n + 1))), [sessionId, embedded, touch])
+    useEffect(() => (sidePanel ? onThreadRevealRequest(sessionId, () => setRevealAsked((n) => n + 1)) : undefined), [sessionId, sidePanel])
     useEffect(() => {
-        if (embedded || touch || !selectedThread || !sourceSnapshot) return
+        if (!sidePanel || !selectedThread || !sourceSnapshot) return
         if (pendingThreadReveal(sessionId) !== selectedThread.childId) return
         const reply = replyForThread(sourceSnapshot, selectedThread)
         if (reply) {
@@ -718,7 +733,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         const wanted = selectedThread.turnIndex !== undefined ? sourceSnapshot.totalTurns - selectedThread.turnIndex + 1 : loaded + moreTurns
         setLimit((current) => Math.max(current, Math.min(sourceSnapshot.totalTurns, wanted)))
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedThread, sourceSnapshot, sessionId, embedded, touch, revealAsked])
+    }, [selectedThread, sourceSnapshot, sessionId, sidePanel, revealAsked])
     const quotedReply = useMemo(() => {
         if (!selectedThread || !sourceSnapshot) return ''
         const reply = replyForThread(sourceSnapshot, selectedThread)
@@ -808,7 +823,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={!embedded && !touch && !isThread ? openThread : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} onlyMine={onlyMine} hiddenTurns={hiddenTurns} apiReplies={apiReplies} hideOtherSessions={hideOtherSessions} />
+                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} onlyMine={onlyMine} hiddenTurns={hiddenTurns} apiReplies={apiReplies} hideOtherSessions={hideOtherSessions} />
                         )}
                         {sent.length > 0 && (
                             <div className="chat-sent" data-testid="chat-sent-waiting">
@@ -928,7 +943,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 {forkProgress && (
                     <ForkNotice
                         progress={forkProgress}
-                        onShow={onSessionLink || (!embedded && !touch && transport.getThreads) ? showFork : undefined}
+                        onShow={onSessionLink || (sidePanel && transport.getThreads) ? showFork : undefined}
                         onDismiss={dismissFork}
                     />
                 )}

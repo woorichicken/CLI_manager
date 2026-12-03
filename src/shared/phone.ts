@@ -119,6 +119,16 @@ export interface PhoneRenameResponse {
     name: string
 }
 
+/** POST /api/phone/pin/<sessionId> `{ pinned }` — whether the Mac keeps it at the top of All sessions now */
+export interface PhonePinResponse {
+    pinned: boolean
+}
+
+/** POST /api/phone/folder/<sessionId> `{ folderId }` — the session folder it is in now; null = No folder */
+export interface PhoneMoveFolderResponse {
+    sessionFolderId: string | null
+}
+
 /** GET /api/phone/memo/<sessionId> — the session's memo pad, first page first (84188aa0) */
 export interface PhoneMemoResponse {
     /** always at least one; lines go through maskSecrets as every text leaving the Mac does */
@@ -187,6 +197,12 @@ export interface PhoneSessionsResponse {
     sessions: PhoneSession[]
     /** the All sessions folders, in order — the phone marks where each one's sessions start */
     sessionFolders: Array<{ id: string; name: string }>
+    /**
+     * Every session folder the Mac has, in its order — empty ones too, which `sessionFolders` leaves out (no
+     * heading to draw). The row ⋯ «Move to Folder» offers these (phone-gap-1202, decision 0009 amendment
+     * 2026-12-03). Absent: an older Mac — no Move to Folder.
+     */
+    allSessionFolders?: Array<{ id: string; name: string }>
     /**
      * The Mac's All sessions Tree (7c4165af), made by the sidebar's own `sessionForestFor`: rows each
      * under its parent (`depth` 0 = a root), then the sessions in no tree. Absent while the Mac's
@@ -449,7 +465,11 @@ export const PHONE_API = {
     /** POST `/api/phone/rename/<sessionId>` `{ name }`: the sidebar name (drive devices) */
     rename: '/api/phone/rename',
     /** POST `/api/phone/end/<sessionId>`: close the session on the Mac (drive devices, f683eafe r2) */
-    end: '/api/phone/end'
+    end: '/api/phone/end',
+    /** POST `/api/phone/pin/<sessionId>` `{ pinned: boolean }`: Pin to Top / Unpin (drive devices) */
+    pin: '/api/phone/pin',
+    /** POST `/api/phone/folder/<sessionId>` `{ folderId: string | null }`: into a session folder, or out (drive devices) */
+    folder: '/api/phone/folder'
 } as const
 
 /** One limit window. `resetsAt` is ISO-8601 (UTC). */

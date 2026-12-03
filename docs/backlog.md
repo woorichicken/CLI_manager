@@ -115,12 +115,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: ① `secondEsc` 가 보냈는지 돌려주고 못 보냈으면 `not_stopped` ② 루프 뒤에 저장하고 터미널마다 try/catch ③ `Array.from(title)` 로 자르기 ④ 앱 저장소를 읽을 수 있고 `OPENCODE_DB`·`XDG_DATA_HOME` 이 없을 때만 지움 ⑤ `opencodeStartCommand` 규칙으로 만들기.
 - Owner: 없음
 
-### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 검색으로만 닿는다
+### 폰 ↔ Mac 격차 첫 묶음 ③ — 답 스레드가 폰에서는 칩과 검색으로만 닿는다(☰ Threads 목록이 없다)
 - Discovered: 2026-11-28 phone-parity-1128(위와 같음).
-- Evidence: 폰 세션 목록은 답 스레드를 뺀다(`phone/sessionListLines.ts:25`, Mac 사이드바와 같은 규칙 1b965ad1). Mac 은 대신 답 아래 칩·옆 스레드 칸·Threads 목록(💬)으로 닿는데, 폰은 셋 다 없다 — `ChatTransport.getThreads`·`subscribeThreads` 미구현이고 `ChatView/index.tsx:182·242` 가 `touch` 면 끈다(이유 주석 없음). Fork(모달)는 폰에도 있어서 폰에서 만든 스레드가 목록에서 바로 사라진다.
-- Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩을 누르면 무엇을 여는지 정해야 한다.
-- Trigger: 첫 묶음 ② 다음, 또는 폰에서 스레드를 못 찾는다는 제보.
-- Fix direction: 칩 먼저 — 폰 서버에 `GET …/threads`(main `chatThreads.ts` 그대로) + 바뀔 때 알림을 대화 소켓에 얹고, `touch` 에서는 칩을 누르면 그 스레드 세션 Chat 으로 간다(뒤로 가기 = 부모). ☰ 의 Threads 목록은 그 뒤. `touch` 분기를 남기면 이유를 주석에.
+- Evidence: 폰 세션 목록은 답 스레드를 뺀다(`phone/sessionListLines.ts:25`, Mac 사이드바와 같은 규칙 1b965ad1). 답 아래 칩은 2026-12-03 phone-gap-1202 에서 들어갔다(T262·T263 — 칩을 누르면 그 스레드 세션의 Chat, 뒤로 = 부모). 남은 것은 Mac 사이드바 💬 Threads 목록(앱 전체 스레드·waiting 배지)의 폰 짝 — 지금 폰에서 「어디서 나를 기다리는 스레드가 있나」는 부모 Chat 을 하나씩 열어야 보인다.
+- Why deferred: 폰은 한 화면이라 「옆 칸」을 그대로 못 쓴다 — 칩부터 했다(사람 11-28 순서).
+- Trigger: 폰에서 스레드를 못 찾는다는 제보, 또는 다음 격차 묶음을 고를 때.
+- Fix direction: ☰ 서랍에 Threads 줄 → 대화 위 패널(Board·Dock 과 같은 틀), 데이터는 main `chat-threads-all`(`allChatThreads` + 인용)을 폰 라우트로. 줄을 누르면 칩과 같은 길(`onOpenThreadSession` — 그 스레드 Chat 으로 push).
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
@@ -163,14 +163,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 먼저 「새 판 있음」 표시만(하루 한 번 `git ls-remote`, 받지 않음 — 줄에 점·Check for update 강조). 자동 적용은 그다음, 플러그인마다 켜는 스위치 + `network`·`server` 가 바뀐 판은 자동 적용하지 않고 묻기. 0016 「Consequences」를 함께 고친다.
 - Owner: 없음
 
-### 플러그인 찾기 — Settings › Plugins 「Browse」(GitHub topic `climanager-plugin`)
-- Discovered: 2026-12-02 talk-plugin-market-1202 사람 요청 「어떤 플러그인이 있는지 모르고 사용하지 못함」 → 결정 「VS Code 처럼 스스로 게시 + 인증은 백로그 · 토픽 검색 좋고」(결정 0019).
-- Evidence: 설치는 폴더·GitHub 주소를 아는 사람만(`components/Plugins/PluginSettings.tsx:178-227`), 찾는 곳이 없다. 웹 문서(solhun-web-page `app/docs/plugins/content.ts`)는 작성 가이드뿐. GitHub 저장소 검색 `topic:` 은 로그인 없이 된다(분당 10회, `topic:paseo-plugin` 239개 — 12-02 실측). 코드 검색은 로그인 없으면 401.
-- Why deferred: 이번은 대화 세션(결정·백로그까지). 구현은 작업 세션으로.
-- Trigger: 지금 — 다음 작업 세션. 첫 항목이 있다(12-03): `woorichicken/auth-queue` — 로그인 없는 `topic:climanager-plugin` 검색 1건, 실데이터 시험 대상.
-- Fix direction: Settings › Plugins 에 Browse 칸 — 열거나 검색할 때만 main 이 `api.github.com/search/repositories?q=topic:climanager-plugin+<글>`(토큰 없음, 시작·타이머 없음). 줄 = 이름·소유자·설명(글로만)·별·최근 push·「Not reviewed」, 정렬 별(기본)·최근. 줄의 Install → 기존 `previewGithub`(커밋 고정·경고·파일 목록·승인 창) 그대로. 거절·오프라인·한도 초과는 칸 안 한 줄. 이미 설치한 저장소(`source.repo` — id 는 clone 뒤 매니페스트에서만 나온다)는 「Installed」. 시험: 유닛(응답 읽기·거절·한도) + 앱(가짜 검색 주소 env, 테스트 모드만 — `CLIMANAGER_TEST_PLUGIN_GIT_BASE` 와 같은 방식). `docs/architecture/plugins.md` 「Install and update」에 게시 규칙(topic + 루트 매니페스트) 한 줄, 웹 문서에도. 폰: 안 함 — 폰은 플러그인을 설치하지 않는다(0016 「Mac only」).
-- Owner: 없음
-
 ### 플러그인 검토·인증 — 차단 목록 → 검토 목록·검토 카드·인증 배지
 - Discovered: 2026-12-02 talk-plugin-market-1202 사람 결정 「다른 인증은 백로그」(결정 0019).
 - Evidence: Browse(위 항목)는 검토 없이 topic 만 본다. 비교한 운영 방식(배치 노트 `~/Downloads/_batches/talk-plugin-market-1202/notes.md`): Paseo = 저장소 + 실행 없는 사람·봇 검토 + 커밋/해시 고정 + `review` 카드(점수·확인한 것·쓰는 능력) + 손으로 고른 featured + 원작자 확인 뒤 삭제 / Raycast = 한 저장소 PR 검토 / VS Code = 스스로 게시 + 인증된 게시자(도메인·6개월·팀 심사).
@@ -197,13 +189,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 폰 ↔ Mac 격차 — 아직 정하지 않은 줄(폰에 필요한지부터)
 - Discovered: 2026-11-28 phone-parity-1128 격차표(`~/Downloads/_batches/phone-parity-1128/eli5-phone-parity.html` 4번 패널 — 로컬, 커밋 안 함).
-- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기·옮기기(보기·접기만) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
+- Evidence(origin/main 307ee78): 폰에 없는 것 — ~~`@` 파일 찾기~~(2026-12-03 이름만·금지 목록 뺌으로 넣음 — 0010 고침, T260·T261) · 세션 폴더 만들기(옮기기는 2026-12-03 넣음 — T264·T265) · Related 창 · Autocron·Loop·Git·Diff·포트. 이미 따로 적힌 것: 「세션 역할·태그 2차」 · 「폰 받아쓰기」 · 「폰에서 Mac 인박스 보기·바로 답」(A2UI 카드 #207 도 인박스에 얹힌다) · 「폰 페이지 — Mac 기능 전반」(체크리스트).
 - 2회차(11-28, 사람 「꽤 다른점이 있었는데」 → 「이건 수정하면 될거 같은데」): 빨간 점 · 「Collapse work」 · Back to Chat 띠 · 줄 ⋯ Copy Session ID 는 고쳤다(T210). 남은 것:
   - **터미널 링크(http·세션 링크)** — Mac 은 `@xterm/addon-web-links`(`TerminalView.tsx`), 폰 `usePhoneTerminal.ts` 엔 없다. 그냥 붙이면 안 된다: 폰 터미널은 `transform: scale()` 로 그려져(`PhoneTerminal.tsx` `phone-term-host`) xterm 의 칸 계산(`getCoordsRelativeToElement` — `getBoundingClientRect` 를 축소 안 한 칸 폭으로 나눈다)이 틀린 칸을 짚고, 「화면 폭으로 감싸기」·위 히스토리 칸은 xterm 이 아니라 따로 그린다. 세 보기에서 탭 → 칸 → 링크를 직접 풀어야 해서 M. 파일 경로 링크는 0010 밖.
-  - **고정(Pin)·세션 폴더로 옮기기** — 폰의 새 쓰기라 결정 0009 고침(이름·끝내기처럼)이 먼저. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
+  - ~~**고정(Pin)·세션 폴더로 옮기기**~~ — 2026-12-03 phone-gap-1202 에서 넣음(결정 0009 고침, T264·T265 — 줄 ⋯ Pin to Top·Move to Folder ▸, drive 만). 폴더 만들기·이름·지우기·워크스페이스 옮기기·끌어 놓기는 Mac 만으로 둔다. Copy Path 는 Mac 절대 경로가 폰으로 나가서 안 한다(Dock 도 경로를 안 보낸다).
   - **인박스 요청 → 폰 알림·목록 점** — `PhonePush.onStatus` 는 질문·턴 끝만. 아래 「폰에서 Mac 인박스 보기·바로 답」(사람 11-06 「일단 백로그로」)에 함께 묶는다.
   - **헤더 ‹ › 뒤로·앞으로 · 상위 세션 바로가기 · Search Files · System Monitor(줄 관리)** — 폰은 한 화면이라 ‹ › 는 브라우저 뒤로 가기와 겹친다. Search Files 는 0010(대화가 이름 댄 파일만), 줄 관리는 0014 범위라 결정이 먼저.
-- Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. (`@` 파일·`@` 세션은 2026-12-03 phone-gap-1202 에서 닫음.)
+- Why deferred: 사람이 고른 첫 묶음(②·③ 과 agy) 밖. (`@` 파일·`@` 세션·고정·폴더로 옮기기는 2026-12-03 phone-gap-1202 에서 닫음.)
 - Trigger: 사람이 그 줄을 폰에서 찾거나, 첫 묶음이 끝났을 때 이 목록에서 다음을 고른다.
 - Fix direction: 하나씩 이 항목에서 떼어 제 항목으로 옮긴다. 새 기능 PR 은 `.claude/rules/phone-parity-checklist.md` 의 「폰:」 한 줄을 적는다.
 - Owner: 없음

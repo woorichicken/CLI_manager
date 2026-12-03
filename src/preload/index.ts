@@ -7,7 +7,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -508,6 +508,7 @@ const api = {
     choosePluginFolder: (): Promise<string | null> => ipcRenderer.invoke('plugins-choose-folder'),
     previewPluginFolder: (folder: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-preview-folder', folder),
     previewPluginGithub: (spec: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-preview-github', spec),
+    browsePlugins: (query: string, sort: PluginBrowseSort): Promise<PluginBrowseResult> => ipcRenderer.invoke('plugins-browse', query, sort),
     checkPluginUpdate: (id: string): Promise<PluginPreviewResult> => ipcRenderer.invoke('plugins-check-update', id),
     approvePluginInstall: (token: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-approve', token),
     cancelPluginInstall: (token: string): Promise<void> => ipcRenderer.invoke('plugins-cancel', token),

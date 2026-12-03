@@ -17,7 +17,7 @@ import type { PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsage
 import type { AgentStatusUpdate, AppConfig, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
 import { DEFAULT_PHONE } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
-import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors } from '../../shared/conversation'
+import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
@@ -60,6 +60,10 @@ export interface PhoneSetupDeps {
     writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
+    /** Pin to Top / Unpin (ControlApiService.setSessionPinned — the sidebar follows): false for no such session */
+    pinSession?(sessionId: string, pinned: boolean): boolean
+    /** the Control API's move into a session folder (by id) or out (`null`): the sidebar follows */
+    moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
     hookStatus(id: string): AgentStatusUpdate | null
     /** the API error a Claude session's last turn ended on (the sidebar's red dot, fb-1123 3239a243) */
     lastTurnError?(id: string): string | null
@@ -77,6 +81,11 @@ export interface PhoneSetupDeps {
     recentSessions(): string[]
     /** the Related sessions pairs (SessionRelations) — the phone's Tree is the sidebar's (7c4165af) */
     sessionRelations?(): SessionRelation[]
+    /**
+     * The chips under a reply (phone gap ③): `read` is the Mac's `chat-threads` answer, `subscribe` its 1-second
+     * tick for one parent (returns the stop). Absent: the phone has no threads route and its socket says nothing of them.
+     */
+    chatThreads?: { read(sessionId: string): ChatThread[]; subscribe(sessionId: string, onChange: () => void): () => void }
     /** sessions orchestrating through the Control API — the Mac row's crown (59886f9c) */
     masterSessionIds?(): string[]
     /** the ids in the order the sidebar draws sessions, as the renderer last reported it (null before it has) */
@@ -217,6 +226,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             sessionFolders: grouped.folders
                 .filter((group) => group.rows.some(({ session }) => !threads.has(session.id)))
                 .map(({ folder }) => ({ id: folder.id, name: folder.name })),
+            // every folder, empty ones too: where «Move to Folder» may send a row (decision 0009 amendment 2026-12-03)
+            ...(deps.moveSessionToFolder ? { allSessionFolders: sessionFolders.map((folder) => ({ id: folder.id, name: folder.name })) } : {}),
             ...(forest
                 ? {
                       tree: {
@@ -308,6 +319,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
         ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
+        ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
+        ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
@@ -340,6 +353,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         onDeviceRevoked: (deviceId) => {
             queueHooks.deviceRevoked(deviceId)
         },
+        ...(deps.chatThreads ? { chatThreads: deps.chatThreads.read, subscribeThreads: deps.chatThreads.subscribe } : {}),
         subscribeConversation: (sessionId, onChange) => {
             deps.conversation.subscribe(sessionId)
             const off = phoneConversationListeners.add(sessionId, onChange)

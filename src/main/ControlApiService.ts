@@ -1259,6 +1259,25 @@ export class ControlApiService {
     }
 
     /**
+     * Pin to Top / Unpin, as the sidebar's menu stores it (`isPinned`, gone when unpinned). Sets rather than
+     * toggles, and tells the window (`updated`) so the sidebar moves the row without a click — the phone's
+     * row ⋯ (decision 0009 amendment 2026-12-03). A label change: no AI mark, no relation. False for no such session.
+     */
+    setSessionPinned(sessionId: string, pinned: boolean): boolean {
+        const workspaces = this.workspaces()
+        for (const workspace of workspaces) {
+            const session = workspace.sessions.find((s) => s.id === sessionId)
+            if (!session) continue
+            if (pinned) session.isPinned = true
+            else delete session.isPinned
+            this.deps.store.set('workspaces', workspaces)
+            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            return true
+        }
+        return false
+    }
+
+    /**
      * Sets a session's role and/or tags (decision 0015). Omitted keys stay, `role: null` clears,
      * `tags` replaces the list. A label change like a rename: no AI mark, no relation.
      */
