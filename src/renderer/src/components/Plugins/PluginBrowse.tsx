@@ -166,7 +166,7 @@ export function PluginBrowse({ installed, onInstall }: { installed: Set<string>;
                             // never disabled while a search runs: a disabled default button blocks the form's Enter, so a
                             // new search typed meanwhile was ignored (report c34dad78). The newest ticket wins (`latest`).
                             aria-busy={loading}
-                            className="px-3 py-1.5 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 disabled:opacity-50" data-testid="plugin-browse-search">
+                            className="px-3 py-1.5 text-xs rounded bg-white/10 hover:bg-white/15 text-gray-200 aria-busy:opacity-50" data-testid="plugin-browse-search">
                             Search
                         </button>
                     </form>

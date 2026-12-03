@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { activateSession, closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow } from './helpers'
-import { pluginsWithPanel, type PluginStatus, type PluginsOverview } from '../../src/shared/plugins'
+import { pluginsKeptAfterFailedRestart, pluginsWithPanel, type PluginStatus, type PluginsOverview } from '../../src/shared/plugins'
 import { pluginPanesToClose, splitAfterRemoveAll, type DocPane } from '../../src/renderer/src/utils/docPanes'
 
 /**
@@ -46,6 +46,20 @@ test.describe('T282 unit', () => {
         expect([...pluginsWithPanel(overview)].sort()).toEqual(['ready', 'run'])
         expect([...pluginsWithPanel({ ...overview, enabled: false })]).toEqual([])
         expect([...pluginsWithPanel({ enabled: true, plugins: [] })]).toEqual([])
+    })
+
+    test('pluginsKeptAfterFailedRestart: a held plugin stays only while broken or incompatible', () => {
+        const overview: PluginsOverview = {
+            enabled: true,
+            plugins: [status('broken', 'broken'), status('incompatible', 'incompatible'), status('off', 'off'), status('crashed', 'crashed'), status('run', 'running'), status('free', 'broken')]
+        }
+        const held = new Set(['broken', 'incompatible', 'off', 'crashed', 'run', 'gone'])
+        expect([...pluginsKeptAfterFailedRestart(overview, held)].sort()).toEqual(['broken', 'incompatible'])
+        // not held (its Restart was not pressed in its pane) → closes as before
+        expect(pluginsKeptAfterFailedRestart(overview, held).has('free')).toBe(false)
+        // the global switch off closes even a held one
+        expect([...pluginsKeptAfterFailedRestart({ ...overview, enabled: false }, held)]).toEqual([])
+        expect([...pluginsKeptAfterFailedRestart(overview, new Set())]).toEqual([])
     })
 
     test('pluginPanesToClose: only plugin panes whose plugin cannot show', () => {
@@ -159,7 +173,19 @@ test('T282 a plugin split pane closes with its plugin: global switch, its own sw
     await expect(todo).toHaveText('Write the release notes', { timeout: 10_000 })
     await expect(pane).toHaveCount(1)
 
-    // ---- the plugin's own switch in Settings ---------------------------------------------------------
+    // ---- the pane's own Restart fails (a broken manifest): the pane stays and says why (fb-1201 r3) ----------
+    const manifestFile = path.join(plugin, 'climanager-plugin.json')
+    const manifest = fs.readFileSync(manifestFile, 'utf8')
+    fs.writeFileSync(manifestFile, '{ not json')
+    const restart = pane.getByTestId('plugin-pane-restart')
+    await restart.click()
+    await expect(restart).toHaveAttribute('data-state', 'failed', { timeout: 10_000 })
+    await expect(restart).toHaveAttribute('title', /^Restart failed: /)
+    await page.waitForTimeout(800)
+    await expect(pane, 'a failed Restart keeps its pane').toHaveCount(1)
+    await shot(page, 'restart-failed')
+
+    // ---- the plugin's own switch in Settings — closes the pane, even the failed one ------------------
     await page.locator('button[title^="Settings"]').first().click()
     const modal = page.locator('.w-\\[800px\\]')
     await modal.getByTestId('settings-category-plugins').click()
@@ -167,6 +193,7 @@ test('T282 a plugin split pane closes with its plugin: global switch, its own sw
     await row.getByTestId('plugin-toggle').click()
     await expect(row).toHaveAttribute('data-state', 'off')
     await expect(pane, 'the pane closes with its plugin').toHaveCount(0, { timeout: 5_000 })
+    fs.writeFileSync(manifestFile, manifest)
     await row.getByTestId('plugin-toggle').click()
     await expect(row).toHaveAttribute('data-state', 'running')
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()

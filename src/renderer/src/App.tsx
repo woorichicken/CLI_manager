@@ -75,7 +75,7 @@ import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
-import { pluginsWithPanel } from '../../shared/plugins'
+import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
 
 /** Let the window settle before spending anything on a network check. */
@@ -1095,11 +1095,29 @@ function App() {
 
     // A plugin turned off, removed, crashed or the global switch off: its split panes close, as its tab does
     // (usePluginTabs). Left open, the pane kept a page that could no longer load and opening it again made a second.
-    const pluginPanesGone = splitLayout ? pluginPanesToClose(splitLayout.sessionIds, docPanes.panes, pluginsWithPanel(pluginsOverview)).join(',') : ''
+    // A pane whose own Restart failed (the plugin now broken or incompatible) stays, to show «Restart failed: …».
+    const [restartHeldPlugins, setRestartHeldPlugins] = useState<ReadonlySet<string>>(new Set())
+    const holdForRestart = useCallback((pluginId: string, phase: 'start' | 'ok' | 'failed' | 'closed') => {
+        setRestartHeldPlugins((current) => {
+            const hold = phase === 'start' || phase === 'failed'
+            if (current.has(pluginId) === hold) return current
+            const next = new Set(current)
+            if (hold) next.add(pluginId)
+            else next.delete(pluginId)
+            return next
+        })
+    }, [])
+    const panesCanShow = new Set([...pluginsWithPanel(pluginsOverview), ...pluginsKeptAfterFailedRestart(pluginsOverview, restartHeldPlugins)])
+    const pluginPanesGone = splitLayout ? pluginPanesToClose(splitLayout.sessionIds, docPanes.panes, panesCanShow).join(',') : ''
     useEffect(() => {
         if (!pluginPanesGone) return
         keepPageForPluginPanes.current = true
-        removeFromSplit(pluginPanesGone.split(','))
+        const ids = pluginPanesGone.split(',')
+        for (const id of ids) {
+            const pluginId = docPanes.panes.get(id)?.plugin?.id
+            if (pluginId) holdForRestart(pluginId, 'closed')
+        }
+        removeFromSplit(ids)
         // removeFromSplit reads this render's split; the key alone says when there is something to close
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pluginPanesGone])
@@ -2419,7 +2437,11 @@ function App() {
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
                                                 onActivate={() => setActiveSplitIndex(index)}
-                                                onClose={() => handleRemoveFromSplit(sessionId)}
+                                                onClose={() => {
+                                                    holdForRestart(docPane.plugin!.id, 'closed')
+                                                    handleRemoveFromSplit(sessionId)
+                                                }}
+                                                onRestart={(phase) => holdForRestart(docPane.plugin!.id, phase)}
                                                 onOpenAsTab={() => {
                                                     handleRemoveFromSplit(sessionId)
                                                     pluginTabs.open(docPane.plugin!.id, docPane.plugin!.title)
