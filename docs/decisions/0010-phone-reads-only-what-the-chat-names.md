@@ -81,8 +81,8 @@ listed nothing (`searchFiles` was an empty array from the first day).
   (not `.env.example`), keys, credentials, a secrets folder, `.git/config`, the home folder's key stores, this app's
   data folder. A link is listed only when it leads to a file inside the session's folder that is not on the list; a
   linked folder is never walked. Not every dot file is on the list (`.gitignore` is not): the list is step 7's, unchanged.
-- **Bounded**: 20,000 entries looked at per keystroke at most (the Mac's search has no bound); past it the menu shows
-  what was found so far. Names come back composed (NFC).
+- **Bounded**: 20,000 entries looked at and 2 seconds per keystroke at most (the Mac's search has no bound); past
+  either the menu shows what was found so far. Names come back composed (NFC).
 - **A view-only device gets an empty list**, as it gets no files. Another site's page gets 403 (`Origin`,
   `Sec-Fetch-Site` — the file routes' rule; the server checks the origin of writes only).
 - **Putting a name in the box grants nothing.** Opening it is still step 4: the conversation must show the path as a
