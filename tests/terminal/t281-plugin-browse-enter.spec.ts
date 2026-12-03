@@ -83,6 +83,11 @@ async function raceRound(page: Page, browse: Locator, search: SearchServer, labe
     await input.press('Enter')
     await expect.poll(() => search.words.slice(before.words).includes('slow'), { message: `${label}: the slow search reached the server` }).toBe(true)
     await expect(browse.getByTestId('plugin-browse-status'), `${label}: the slow search is still waiting`).toBeVisible()
+    // Enter again on the same words while they are on their way asks nothing more (decision 0019: as few requests as can be)
+    await input.press('Enter')
+    await input.press('Enter')
+    await page.waitForTimeout(300)
+    expect(search.words.slice(before.words).filter((typed) => typed === 'slow'), `${label}: one request for the same words`).toHaveLength(1)
     await input.fill('fast')
     await input.press('Enter')
     await expect

@@ -71,8 +71,14 @@ export function PluginBrowse({ installed, onInstall }: { installed: Set<string>;
     const [result, setResult] = useState<PluginBrowseResult | null>(null)
     // only the newest search's answer is shown — an older one that arrives late is dropped
     const latest = useRef(0)
+    // the search on its way (words and order): Enter again on the same one asks GitHub nothing more — the Search
+    // button is no longer disabled while a search runs, so this keeps a held or repeated Enter to one request
+    const inFlight = useRef<string | null>(null)
 
     const search = (typed: string, order: PluginBrowseSort): void => {
+        const key = `${order}\n${typed}`
+        if (inFlight.current === key) return
+        inFlight.current = key
         const ticket = ++latest.current
         setLoading(true)
         void window.api
@@ -81,7 +87,9 @@ export function PluginBrowse({ installed, onInstall }: { installed: Set<string>;
                 if (ticket === latest.current) setResult(answer)
             })
             .finally(() => {
-                if (ticket === latest.current) setLoading(false)
+                if (ticket !== latest.current) return
+                inFlight.current = null
+                setLoading(false)
             })
     }
 
@@ -100,6 +108,7 @@ export function PluginBrowse({ installed, onInstall }: { installed: Set<string>;
                     onClick={() => {
                         if (open) {
                             latest.current++
+                            inFlight.current = null
                             setOpen(false)
                             setLoading(false)
                             return

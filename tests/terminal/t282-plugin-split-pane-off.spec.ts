@@ -172,6 +172,27 @@ test('T282 a plugin split pane closes with its plugin: global switch, its own sw
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(modal).toHaveCount(0)
 
+    // ---- the pane alone in the split (its session taken out), then off: the screen goes back to the session
+    // underneath, yet the Plugins tab the person switched it off in stays in front ----------------------------
+    await openPanel()
+    await page.locator(`[data-pane-header="${sessionId}"] button[title="Remove from split"]`).first().click()
+    await expect(page.locator('[data-doc-pane]')).toHaveCount(1)
+    await expect(terminal).toBeHidden()
+    await openPluginsTab()
+    await global.click()
+    await expect(global).toHaveAttribute('aria-checked', 'false')
+    await expect(pane).toHaveCount(0, { timeout: 5_000 })
+    await page.waitForTimeout(500)
+    await expect(pluginsTab, 'the Plugins tab stays in front when the session comes back on screen').toHaveAttribute('data-active', 'true')
+    // the session coming back may reach for the keyboard; the page tab keeps it (usePageTabFocus brings it to the page)
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[data-plugins-page]'))), 'the keyboard stays in the Plugins tab').toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(terminal, 'the session the pane was put beside').toBeVisible()
+    await pluginsTab.click()
+    await global.click()
+    await expect(pluginsPage.locator('[data-plugin-row="hello-todos"]')).toHaveAttribute('data-state', 'running')
+    await page.keyboard.press('Escape')
+
     // ---- Remove ---------------------------------------------------------------------------------------
     await openPanel()
     await openPluginsTab()
