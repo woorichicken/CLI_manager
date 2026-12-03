@@ -7,25 +7,83 @@ const CURRENT_HIGHLIGHT = 'chat-find-current'
 /** Enough for any one conversation on screen; more would only slow the typing. */
 const MAX_MATCHES = 2000
 
+/** Elements that start a new line of text: a match never reaches across one (`ne` at the end of a paragraph + `edle`). */
+const BLOCK_SELECTOR = 'p, li, ul, ol, td, th, tr, table, pre, blockquote, h1, h2, h3, h4, h5, h6, div, section, article, dl, dt, dd, details, summary, figure, hr'
+/** What the view draws for the turn's own chrome, not for its words. */
+const NOT_SEARCHED = 'button[data-testid="chat-copy-mine"], .chat-turn-foot'
+
+/** Text nodes read as one line: what the person sees between two block edges (or two line breaks). */
+interface TextRun {
+    nodes: Text[]
+    text: string
+}
+
+/**
+ * The text a turn draws, in runs of inline text. Bold, italic and inline code split a sentence into several text nodes
+ * (`ne<strong>ed</strong>le`); a run joins them, so a match may start in one and end in another — what a browser's find does
+ * (QA 12-03 cbf35f46: «needle» was 3 on screen and 1 found).
+ */
+function textRuns(turn: HTMLElement): TextRun[] {
+    const runs: TextRun[] = []
+    let current: TextRun | null = null
+    let block: Element | null = null
+    let lineBreak = false
+    const walker = document.createTreeWalker(turn, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+        acceptNode: (node) => (node instanceof Element && node.matches(NOT_SEARCHED) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+    })
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node instanceof Element) {
+            if (node.tagName === 'BR') lineBreak = true
+            continue
+        }
+        const text = node as Text
+        const parent = text.parentElement
+        const nodeBlock = parent?.closest(BLOCK_SELECTOR) ?? null
+        if (!current || lineBreak || nodeBlock !== block) {
+            current = { nodes: [], text: '' }
+            runs.push(current)
+            block = nodeBlock
+            lineBreak = false
+        }
+        current.nodes.push(text)
+        // lower-casing a few letters changes their length: those words are matched as they are, so offsets stay the node's own
+        const value = text.nodeValue ?? ''
+        const lower = value.toLowerCase()
+        current.text += lower.length === value.length ? lower : value
+    }
+    return runs
+}
+
+/** The place `offset` characters into a run: the text node and the offset inside it (a node's end belongs to the next). */
+function placeInRun(run: TextRun, offset: number, atEnd: boolean): { node: Text; offset: number } {
+    let passed = 0
+    for (const node of run.nodes) {
+        const length = (node.nodeValue ?? '').length
+        if (offset < passed + length || (atEnd && offset === passed + length)) return { node, offset: offset - passed }
+        passed += length
+    }
+    const last = run.nodes[run.nodes.length - 1]
+    return { node: last, offset: (last.nodeValue ?? '').length }
+}
+
 /**
  * Where `query` is in the turns on screen (fb-1201 69b80649 — «search the content too»): text ranges, in reading
  * order, case-insensitive. Read from what the view draws, so it finds what the person can see — a folded work block's
- * rows and turns not loaded yet («Show earlier») are not searched.
+ * rows and turns not loaded yet («Show earlier») are not searched. A match may span the text nodes that bold, italic
+ * and inline code split a line into; it never spans two lines.
  */
 export function findInTurns(root: HTMLElement, query: string): Range[] {
     const wanted = query.trim().toLowerCase()
     if (!wanted) return []
     const ranges: Range[] = []
     for (const turn of Array.from(root.querySelectorAll<HTMLElement>('.chat-turn'))) {
-        const walker = document.createTreeWalker(turn, NodeFilter.SHOW_TEXT, {
-            acceptNode: (node) => ((node.parentElement?.closest('button[data-testid="chat-copy-mine"], .chat-turn-foot') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT))
-        })
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            const text = (node.nodeValue ?? '').toLowerCase()
-            for (let at = text.indexOf(wanted); at !== -1; at = text.indexOf(wanted, at + wanted.length)) {
+        for (const run of textRuns(turn)) {
+            for (let at = run.text.indexOf(wanted); at !== -1; at = run.text.indexOf(wanted, at + wanted.length)) {
+                const from = placeInRun(run, at, false)
+                const to = placeInRun(run, at + wanted.length, true)
                 const range = document.createRange()
-                range.setStart(node, at)
-                range.setEnd(node, at + wanted.length)
+                range.setStart(from.node, from.offset)
+                range.setEnd(to.node, to.offset)
                 ranges.push(range)
                 if (ranges.length >= MAX_MATCHES) return ranges
             }
