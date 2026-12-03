@@ -212,6 +212,8 @@ export function PhoneMemoPanel({
         getJson<PhoneMemoResponse>(`${PHONE_API.memo}/${encodeURIComponent(sessionId)}`)
             .then((body) => {
                 if (sessionRef.current !== asked || seq !== pullSeqRef.current) return
+                // a refusal that carries a status (a device unpaired meanwhile) is not a pad: treated as a failed read
+                if (!Array.isArray(body?.pages) || typeof body?.revision !== 'string') throw new Error('not a memo')
                 const box = textareaRef.current
                 const verdict = judgeMemoPull(
                     {
@@ -483,6 +485,10 @@ export function PhoneMemoPanel({
     }
 
     const typing = writable && (editing || page === '')
+    // the textarea can go without a blur or compositionend (a page turned mid-syllable): no composition is left behind
+    useEffect(() => {
+        if (!typing) composingRef.current = false
+    }, [typing])
 
     return (
         <section className="phone-memo" data-testid="phone-memo-panel" data-writable={canWrite ? 'true' : 'false'} aria-label={`Memo — ${name}`}>
