@@ -103,6 +103,7 @@ test.describe('T276 remote Claude account', () => {
         fs.writeFileSync(fakeShell, [
             '#!/bin/sh',
             `[ -f ${shQuote(path.join(swap, 'gone'))} ] && exit 127`,
+            `[ -f ${shQuote(path.join(swap, 'slow'))} ] && sleep 2`,
             `case "$3" in *"aswap status --json"*) cat ${shQuote(statusFile)} ;; *) exit 9 ;; esac`
         ].join('\n'), { mode: 0o755 })
 
@@ -239,6 +240,20 @@ test.describe('T276 remote Claude account', () => {
         const forged = await page.evaluate(async () => (window as any).api.addSession('ws-t276', 'regular', undefined, undefined, 'T276 forged', undefined, { hostId: 'h-mini', claudeAccount: { via: 'fixed', name: 'personal' } }))
         expect(forged.success).toBe(true)
         expect(storedSession(userDataDir, forged.data.id).remote.claudeAccount).toEqual({ via: 'aswap', name: 'solhun' })
+
+        // a session made while «Follow aswap» waits on agent-swap is not saved over (independent review 2026-12-03)
+        fs.writeFileSync(path.join(swap, 'slow'), '')
+        const [slowA, quickB] = await page.evaluate(async () => {
+            const api = (window as any).api
+            const a = api.addSession('ws-t276', 'regular', undefined, undefined, 'T276 slow A', undefined, { hostId: 'h-mini' })
+            await new Promise((resolve) => setTimeout(resolve, 300))
+            const b = await api.addSession('ws-t276', 'regular', undefined, undefined, 'T276 quick B')
+            return [await a, b]
+        })
+        fs.rmSync(path.join(swap, 'slow'))
+        expect(slowA.success && quickB.success).toBe(true)
+        expect(storedSession(userDataDir, slowA.data.id)).toBeTruthy()
+        expect(storedSession(userDataDir, quickB.data.id)).toBeTruthy()
 
         // no token value anywhere the app writes or says: config.json, launchers, ssh/tmux argv, API answers, screen
         const everywhere = [allText(userDataDir), allText(apiHome), fs.readFileSync(box.log, 'utf8'), listed.text, checked.text, second.text, fixed.text,

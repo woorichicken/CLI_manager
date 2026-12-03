@@ -95,6 +95,8 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
 Reverting removes the Settings tab and `/v1/hosts`; the dialog would read ssh config again. Left behind: the
 `remoteHosts` key (ignored), and sessions whose `remote.host` is an `ssh://…:port` URI — an older app's
 `isValidRemoteHost` refuses it, so those sessions cannot start their launcher until deleted or the feature returns.
+An older app drops a stored `remote.claudeAccount` when it reads the session: tmux sessions already running keep their
+token, a host restart or a new launch starts without one. The token files on hosts stay where the person put them.
 
 ## Verification
 
@@ -112,5 +114,5 @@ Reverting removes the Settings tab and `/v1/hosts`; the dialog would read ssh co
   environment keeps none (Mac mini, 2026-12-03: personal · solhun · work).
 - `tests/terminal/t276-remote-claude-account.spec.ts` — Settings (Follow aswap, one account, a bad name), Check's
   tokens, a new session following aswap and the open one keeping its token after a switch, aswap missing and a
-  missing file, a forged account from the renderer ignored, and no token value in config.json, the launchers,
+  missing file, a forged account from the renderer ignored, a session made while agent-swap is asked not saved over, and no token value in config.json, the launchers,
   argv, the API or the screen.

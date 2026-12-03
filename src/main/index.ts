@@ -2310,10 +2310,7 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
-        const workspaces = store.get('workspaces') as Workspace[]
-        const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
-
-        if (!workspace) return null
+        if (!(store.get('workspaces') as Workspace[]).some((w: Workspace) => w.id === workspaceId)) return null
 
         // A remote session (decision 0018): the template's command runs on the host, so it moves into the
         // target and nothing is typed locally but the launcher.
@@ -2352,6 +2349,12 @@ app.whenReady().then(async () => {
         const templates = (store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
         // the + menu's built-in Claude Code / Codex rows count as templates too (no logo — the plain icon)
         const knownTemplateId = typeof templateId === 'string' && (templates.some(t => t.id === templateId) || BUILTIN_AGENT_TEMPLATES.some(t => t.id === templateId)) ? templateId : undefined
+
+        // Read after every await above (agent-swap for «Follow aswap», the shell aliases): a session made meanwhile is
+        // in the store, and a list read before the wait would be saved over it (independent review 2026-12-03)
+        const workspaces = store.get('workspaces') as Workspace[]
+        const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
+        if (!workspace) return null
 
         const newSession: TerminalSession = {
             id: uuidv4(),
