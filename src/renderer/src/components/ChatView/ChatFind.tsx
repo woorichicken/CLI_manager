@@ -7,8 +7,6 @@ const CURRENT_HIGHLIGHT = 'chat-find-current'
 /** Enough for any one conversation on screen; more would only slow the typing. */
 const MAX_MATCHES = 2000
 
-/** Elements that start a new line of text: a match never reaches across one (`ne` at the end of a paragraph + `edle`). */
-const BLOCK_SELECTOR = 'p, li, ul, ol, td, th, tr, table, pre, blockquote, h1, h2, h3, h4, h5, h6, div, section, article, dl, dt, dd, details, summary, figure, hr'
 /** What the view draws for the turn's own chrome, not for its words. */
 const NOT_SEARCHED = 'button[data-testid="chat-copy-mine"], .chat-turn-foot'
 
@@ -25,6 +23,17 @@ interface TextRun {
  */
 function textRuns(turn: HTMLElement): TextRun[] {
     const runs: TextRun[] = []
+    // The box a line of text lives in: the nearest ancestor that is not inline. By the computed style, not the tag —
+    // a <span class="block"> or a flex item starts a new line as much as a <p> does (PromptCard's option label).
+    const boxes = new WeakMap<Element, Element | null>()
+    const boxOf = (element: Element | null): Element | null => {
+        if (!element) return null
+        if (boxes.has(element)) return boxes.get(element) ?? null
+        const display = getComputedStyle(element).display
+        const box = display === 'inline' || display === 'contents' ? boxOf(element.parentElement) : element
+        boxes.set(element, box)
+        return box
+    }
     let current: TextRun | null = null
     let block: Element | null = null
     let lineBreak = false
@@ -38,7 +47,7 @@ function textRuns(turn: HTMLElement): TextRun[] {
         }
         const text = node as Text
         const parent = text.parentElement
-        const nodeBlock = parent?.closest(BLOCK_SELECTOR) ?? null
+        const nodeBlock = boxOf(parent)
         if (!current || lineBreak || nodeBlock !== block) {
             current = { nodes: [], text: '' }
             runs.push(current)

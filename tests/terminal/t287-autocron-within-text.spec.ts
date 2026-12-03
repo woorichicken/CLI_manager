@@ -37,11 +37,18 @@ test('T287 04340d89: a bad «if within» value is explained in hours, the limit 
         }
         await expect(loop.getByTestId('autocron-item')).toHaveCount(0)
 
-        await within.fill('168')
+        // the box is hidden for skip: what is left in it is not sent, so an empty box cannot bring the server's words back
+        await within.fill('')
+        await loop.getByTestId('autocron-missed').selectOption('skip')
         await loop.getByTestId('autocron-save').click()
         await expect(loop.getByTestId('autocron-detail')).toContainText('T287 within')
         await expect(loop.getByTestId('autocron-item')).toHaveCount(1)
+        await loop.getByTestId('autocron-detail').getByRole('button', { name: 'Edit' }).click()
+        await loop.getByTestId('autocron-missed').selectOption('once')
+        await loop.getByTestId('autocron-form').locator('input[type="number"]').fill('168')
+        await loop.getByTestId('autocron-save').click()
         await expect(loop.getByTestId('autocron-detail')).toContainText('within 168 h')
+        await expect(loop.getByTestId('autocron-item')).toHaveCount(1)
     } finally {
         if (ctx) await closeApp(ctx)
         fs.rmSync(home, { recursive: true, force: true })

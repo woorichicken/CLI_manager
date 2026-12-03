@@ -106,11 +106,13 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     const save = async (runNow: boolean) => {
         setError(null)
         // The box asks in hours; the server's own message speaks minutes and field names (QA 12-03 04340d89)
-        const withinMinutes = Math.round(Number(withinHours) * 60)
-        if (policy === 'once' && (!withinHours.trim() || !Number.isFinite(withinMinutes) || withinMinutes < 1 || withinMinutes > WITHIN_MINUTES_MAX)) {
+        // The box only shows (and only counts) with «once»: for skip / notify what is left in it is not sent.
+        const typedMinutes = Math.round(Number(withinHours) * 60)
+        if (policy === 'once' && (!withinHours.trim() || !Number.isFinite(typedMinutes) || typedMinutes < 1 || typedMinutes > WITHIN_MINUTES_MAX)) {
             setError(`"If within" must be between 1 and ${WITHIN_MINUTES_MAX / 60} hours.`)
             return
         }
+        const withinMinutes = policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes)
         setSaving(true)
         const input: CronInput = {
             name,

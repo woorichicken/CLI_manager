@@ -77,4 +77,16 @@ test('T284 cbf35f46: ⌘F finds «needle» across bold, italic and inline code �
     // case is ignored, and one that starts inside bold and ends in plain text counts
     await chat.getByTestId('chat-find-input').fill('EDLE BETA')
     await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 1')
+
+    // a box that is not a <p> but draws as a block (a <span class="block">, a flex item — PromptCard's option label) is a line edge too
+    await page.evaluate(() => {
+        const turn = document.createElement('div')
+        turn.className = 'chat-turn'
+        turn.innerHTML = '<span style="display:block">ne</span><span style="display:flex">edle</span><span style="display:block">zz</span><span style="display:block">qq</span>'
+        document.querySelector('[data-testid="chat-view"][data-session-id]:not([data-thread-embedded]) [data-testid="chat-scroll"]')!.appendChild(turn)
+    })
+    await chat.getByTestId('chat-find-input').fill('zzqq')
+    await expect(chat.getByTestId('chat-find-count')).toHaveText('No match')
+    await chat.getByTestId('chat-find-input').fill('needle')
+    await expect(chat.getByTestId('chat-find-count')).toHaveText('1 / 4')
 })

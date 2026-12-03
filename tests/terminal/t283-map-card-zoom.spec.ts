@@ -58,7 +58,8 @@ test('T283 the Map hover card keeps its size at every zoom and stays inside the 
     const seen: string[] = []
     for (const zoom of [0.5, 1, 1.25, 2, 3]) {
         await zoomTo(page, zoom)
-        for (const id of ['k-parent', 'k-a']) {
+        // k-b is the lowest pill: its card opens upward and ends at the pill's bottom
+        for (const id of ['k-parent', 'k-a', 'k-b']) {
             await page.mouse.move(5, 5)
             await page.locator(`[data-map-page] [data-map-node="${id}"]`).scrollIntoViewIfNeeded()
             await page.locator(`[data-map-page] [data-map-node="${id}"]`).hover()
