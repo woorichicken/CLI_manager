@@ -5,6 +5,7 @@ import { SCREEN_STATUS_COLORS, screenStatusTitle } from '../Sidebar/SessionItem'
 import { SessionTabMenu, type SessionTabMenuActions } from './SessionTabMenu'
 import { PageTab } from './PageTab'
 import { RemoteHostMark } from '../RemoteHostMark'
+import { moveInTabRow, splitTabRow, tabRow, type PageTabSlot } from '../../../../shared/sessionTabs'
 
 export interface SessionTabEntry {
     id: string
@@ -32,12 +33,17 @@ interface SessionTabBarProps {
     compact?: boolean
     /** Rename a tab's session in place: right-click › Rename, or a double-click (13968765). */
     onRename?: (id: string, name: string) => Promise<boolean>
-    /** App pages that are not sessions (a plugin's panel, decision 0016), after the session tabs. */
-    pages?: { id: string; title: string }[]
+    /**
+     * App pages that are not sessions (a plugin's panel, decision 0016; the Board, the Map …): after the session tabs,
+     * or where the person dragged them (`slot`, fb-1203 d9eeace2).
+     */
+    pages?: { id: string; title: string; slot?: PageTabSlot }[]
     /** The page in front of the sessions — then no session tab is the active one. */
     activePageId?: string | null
     onSelectPage?: (id: string) => void
     onClosePage?: (id: string) => void
+    /** A drag moved a page tab, or moved a session tab past one: the page tabs' new order and places. */
+    onArrangePages?: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
 }
 
 /**
@@ -56,7 +62,7 @@ export const RENAME_FOCUS_GRACE_MS = 600
  * 200px); when they do not fit the row scrolls sideways (wheel, trackpad) and the tab on screen is
  * scrolled into view.
  */
-export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage }: SessionTabBarProps): React.ReactElement | null {
+export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, onMove, menu, compact = false, onRename, pages = [], activePageId = null, onSelectPage, onClosePage, onArrangePages }: SessionTabBarProps): React.ReactElement | null {
     const rowRef = useRef<HTMLDivElement>(null)
     const [dropIndex, setDropIndexState] = useState<number | null>(null)
     // The drop reads the ref: dragover and drop can come before a render in between.
@@ -83,6 +89,12 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
         return () => observer.disconnect()
     }, [activeId, tabs.length])
 
+    const showPages = Boolean(onSelectPage && onClosePage)
+    // One row, session tabs and page tabs mixed: a page tab sits where it was dragged (fb-1203 d9eeace2)
+    const row = tabRow(tabs.map((tab) => tab.id), showPages ? pages : [])
+    const tabById = new Map(tabs.map((tab) => [tab.id, tab]))
+    const pageById = new Map(pages.map((page) => [page.id, page]))
+
     const dropAt = (event: React.DragEvent, index: number): void => {
         if (!event.dataTransfer.types.includes(TAB_DRAG_TYPE)) return
         event.preventDefault()
@@ -97,10 +109,31 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
         setDropIndex(null)
         if (!id || target === null || !event.dataTransfer.types.includes(TAB_DRAG_TYPE)) return
         event.preventDefault()
-        const from = tabs.findIndex((tab) => tab.id === id)
+        const from = row.findIndex((entry) => entry.id === id)
+        if (from < 0) return
         // Dropping after its own place moves it one less, since it leaves its slot first.
-        onMove(id, from >= 0 && from < target ? target - 1 : target)
+        const next = moveInTabRow(row, id, from < target ? target - 1 : target)
+        // dropped where it was: nothing moved, so a page tab nobody placed stays unplaced (#261 review)
+        if (next.every((entry, at) => entry.id === row[at].id)) {
+            if (row[from].kind === 'session') onMove(id, tabs.findIndex((tab) => tab.id === id))
+            return
+        }
+        // a page tab nobody dragged yet stays where pages open (after the session tabs)
+        const split = splitTabRow(next, new Set(pages.filter((page) => !page.slot && page.id !== id).map((page) => page.id)))
+        if (row[from].kind === 'session') {
+            // the session list's own index — the row's index counts the page tabs too
+            onMove(id, split.sessionIds.indexOf(id))
+        }
+        if (split.pages.length > 0 && onArrangePages) onArrangePages(split.pages)
     }
+
+    const startDrag = (event: React.DragEvent, id: string): void => {
+        draggingRef.current = id
+        // only the tab type: a session id here would light up the split-view drop zone
+        event.dataTransfer.setData(TAB_DRAG_TYPE, id)
+        event.dataTransfer.effectAllowed = 'move'
+    }
+    const endDrag = (): void => { draggingRef.current = null; setDropIndex(null) }
 
     return (
         <div
@@ -115,14 +148,38 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
             onDragOver={(event) => { if (event.dataTransfer.types.includes(TAB_DRAG_TYPE)) event.preventDefault() }}
             onDrop={finishDrop}
         >
-            {tabs.map((tab, index) => (
+            {row.map((entry, index) => {
+                const dropBefore = dropIndex === index
+                const dropAfter = dropIndex === row.length && index === row.length - 1
+                if (entry.kind === 'page') {
+                    const page = pageById.get(entry.id)
+                    if (!page || !onSelectPage || !onClosePage) return null
+                    return (
+                        <PageTab
+                            key={page.id}
+                            id={page.id}
+                            title={page.title}
+                            active={page.id === activePageId}
+                            onSelect={onSelectPage}
+                            onClose={onClosePage}
+                            dropBefore={dropBefore}
+                            dropAfter={dropAfter}
+                            onDragStart={(event) => startDrag(event, page.id)}
+                            onDragOver={(event) => dropAt(event, index)}
+                            onDragEnd={endDrag}
+                        />
+                    )
+                }
+                const tab = tabById.get(entry.id)
+                if (!tab) return null
+                return (
                 <SessionTab
                     key={tab.id}
                     tab={tab}
                     active={tab.id === activeId}
                     visible={visibleIds.includes(tab.id)}
-                    dropBefore={dropIndex === index}
-                    dropAfter={dropIndex === tabs.length && index === tabs.length - 1}
+                    dropBefore={dropBefore}
+                    dropAfter={dropAfter}
                     onSelect={onSelect}
                     onClose={onClose}
                     renaming={renamingId === tab.id}
@@ -132,22 +189,16 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
                         const next = name?.trim()
                         if (onRename && next && next !== tab.name) void onRename(tab.id, next)
                     }}
-                    onDragStart={(event) => {
-                        draggingRef.current = tab.id
-                        event.dataTransfer.setData(TAB_DRAG_TYPE, tab.id)
-                        event.dataTransfer.effectAllowed = 'move'
-                    }}
+                    onDragStart={(event) => startDrag(event, tab.id)}
                     onDragOver={(event) => dropAt(event, index)}
-                    onDragEnd={() => { draggingRef.current = null; setDropIndex(null) }}
+                    onDragEnd={endDrag}
                     onContextMenu={(event) => {
                         event.preventDefault()
                         if (menu) setMenuAt({ id: tab.id, x: event.clientX, y: event.clientY })
                     }}
                 />
-            ))}
-            {onSelectPage && onClosePage && pages.map((page) => (
-                <PageTab key={page.id} id={page.id} title={page.title} active={page.id === activePageId} onSelect={onSelectPage} onClose={onClosePage} />
-            ))}
+                )
+            })}
             {/* Tabs take what they need; the rest of the row stays empty. */}
             <div className="flex-1 min-w-4" />
             {menu && menuAt && tabs.some((tab) => tab.id === menuAt.id) && (

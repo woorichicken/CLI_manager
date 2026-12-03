@@ -1,7 +1,7 @@
 import type { SystemInfo } from '../shared/types'
 
 /**
- * Pure parts of the System Monitor popover (header button), kept free of Electron and
+ * Pure parts of the System Monitor tab (header button — a popover before fb-1203), kept free of Electron and
  * child_process so tests can feed them real command output.
  */
 
@@ -80,7 +80,7 @@ export interface SessionActivityHook {
 
 /**
  * How many sessions are working on a turn or waiting for the person right now, read once
- * when the popover opens (no polling). Same rule as the sidebar status dots
+ * when the System Monitor tab comes to the front (no polling). Same rule as the sidebar status dots
  * (SessionScreenStatusPoller.judge): a question — on screen or from a hook — is waiting,
  * otherwise a busy screen or a running hook is working.
  */
@@ -117,7 +117,7 @@ const round1 = (value: number): number => Math.round(value * 10) / 10
 /**
  * CPU use between two `os.cpus()` readings, as a whole and per core (fb-1129 2eef9f1a).
  *
- * The popover used to run `top -l 1`: one sample, so its percentages come from a very short window and jump
+ * The monitor used to run `top -l 1`: one sample, so its percentages come from a very short window and jump
  * from run to run (three back-to-back runs on an Apple M5 printed 45 %, 67 % and 35 % busy while the Mac sat
  * idle). The counters from two readings half a second apart are an average over a real window, and they give
  * each core's own figure. user = user + nice, sys = sys + irq, idle = idle; total = user + sys.
@@ -158,7 +158,7 @@ export function cpuUsageBetween(
 /**
  * Apple Silicon splits its cores into performance and efficiency levels: `sysctl -n hw.perflevel0.logicalcpu
  * hw.perflevel1.logicalcpu` prints one number per line (level 0 is the fast one). Anything else — an Intel Mac
- * prints an error for these keys, an old output has one line — gives null and the popover shows the plain count.
+ * prints an error for these keys, an old output has one line — gives null and the monitor shows the plain count.
  */
 export function parsePerfLevels(sysctlOutput: string): { performance: number; efficiency: number } | null {
     const lines = sysctlOutput.trim().split('\n').map((line) => line.trim())

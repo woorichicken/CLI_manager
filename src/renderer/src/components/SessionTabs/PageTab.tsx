@@ -1,9 +1,17 @@
 import React from 'react'
-import { Columns3, Puzzle, Share2, X } from 'lucide-react'
-import { isAppPageTab, MAP_TAB_ID } from '../../hooks/usePluginTabs'
+import { Columns3, Monitor, Puzzle, Share2, X, type LucideIcon } from 'lucide-react'
+import { BOARD_TAB_ID, isAppPageTab, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 
 /** Same width rule as a session tab (SessionTabBar's TAB_WIDTH). */
 const TAB_WIDTH = 'flex-none min-w-[80px] max-w-[200px]'
+
+/** The app's own pages: icon and the tooltip's second half. One table for the tab and its page (fb-1203). */
+export const APP_PAGES: Readonly<Record<string, { icon: LucideIcon; about: string }>> = {
+    [BOARD_TAB_ID]: { icon: Columns3, about: 'every session as a card' },
+    [MAP_TAB_ID]: { icon: Share2, about: 'who opened whom' },
+    [MONITOR_TAB_ID]: { icon: Monitor, about: "this Mac's CPU, memory, disk and queues" },
+    [PLUGINS_TAB_ID]: { icon: Puzzle, about: 'install, browse and turn plugins on or off' }
+}
 
 interface PageTabProps {
     id: string
@@ -11,23 +19,35 @@ interface PageTabProps {
     active: boolean
     onSelect: (id: string) => void
     onClose: (id: string) => void
+    /** Drag it among the session tabs (fb-1203 d9eeace2) — the row reads the drop, as for a session tab. */
+    onDragStart?: (event: React.DragEvent) => void
+    onDragOver?: (event: React.DragEvent) => void
+    onDragEnd?: () => void
+    dropBefore?: boolean
+    dropAfter?: boolean
 }
 
 /**
- * A tab for an app page that is not a session — a plugin's panel (decision 0016) or the app's own Board (`app:board`,
- * agent visualisation ③) and Map (`app:map`, ④). It sits after the session tabs: no drag, no rename, no menu, and closing it stops nothing
- * (the plugin keeps running; the Board's sessions are untouched).
+ * A tab for an app page that is not a session — a plugin's panel (decision 0016) or one of the app's own pages
+ * (APP_PAGES: Board, Map, System Monitor, Plugins). It opens after the session tabs and can be dragged anywhere among
+ * them (the place is kept in memory only); no rename, no menu, and closing it stops nothing (the plugin keeps running;
+ * the Board's sessions are untouched).
  */
-export function PageTab({ id, title, active, onSelect, onClose }: PageTabProps): React.ReactElement {
+export function PageTab({ id, title, active, onSelect, onClose, onDragStart, onDragOver, onDragEnd, dropBefore = false, dropAfter = false }: PageTabProps): React.ReactElement {
     const appPage = isAppPageTab(id)
-    const map = id === MAP_TAB_ID
+    const known = APP_PAGES[id]
+    const Icon = known?.icon ?? (appPage ? Columns3 : Puzzle)
     return (
         <div
             data-page-tab={id}
             data-active={active ? 'true' : undefined}
             role="tab"
             aria-selected={active}
-            title={map ? `${title} — who opened whom` : appPage ? `${title} — every session as a card` : `${title} — a plugin's page`}
+            title={known ? `${title} — ${known.about}` : appPage ? title : `${title} — a plugin's page`}
+            draggable={Boolean(onDragStart)}
+            onDragStart={onDragStart}
+            onDragOver={onDragOver}
+            onDragEnd={onDragEnd}
             onClick={() => onSelect(id)}
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(id) } }}
             onMouseDown={(event) => { if (event.button === 1) event.preventDefault() }}
@@ -36,7 +56,9 @@ export function PageTab({ id, title, active, onSelect, onClose }: PageTabProps):
             }`}
         >
             {active && <span className={`absolute left-0 right-0 top-0 h-0.5 ${appPage ? 'bg-blue-400' : 'bg-violet-400'}`} aria-hidden />}
-            {map ? <Share2 size={12} className="shrink-0 text-blue-300" /> : appPage ? <Columns3 size={12} className="shrink-0 text-blue-300" /> : <Puzzle size={12} className="shrink-0 text-violet-300" />}
+            {dropBefore && <span className="absolute left-0 top-1 bottom-1 w-0.5 bg-blue-400" aria-hidden />}
+            {dropAfter && <span className="absolute right-0 top-1 bottom-1 w-0.5 bg-blue-400" aria-hidden />}
+            <Icon size={12} className={`shrink-0 ${appPage ? 'text-blue-300' : 'text-violet-300'}`} />
             <span className="truncate flex-1 min-w-0" data-page-tab-name>{title}</span>
             <button
                 type="button"

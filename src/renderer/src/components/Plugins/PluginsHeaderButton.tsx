@@ -12,6 +12,8 @@ interface PluginsHeaderButtonProps {
     blockedReason: string | null
     /** the split view's low header row */
     compact?: boolean
+    /** «Manage plugins…» at the menu's foot: Settings › Plugins as a tab (fb-1203 49215849) */
+    onManage?: () => void
 }
 
 /**
@@ -20,7 +22,7 @@ interface PluginsHeaderButtonProps {
  * one that runs has a panel — with nothing to open, the header keeps its old buttons. Settings › Sidebar › Header
  * buttons hides it like the others.
  */
-export function PluginsHeaderButton({ overview, onOpenTab, onOpenPanel, blockedReason, compact = false }: PluginsHeaderButtonProps) {
+export function PluginsHeaderButton({ overview, onOpenTab, onOpenPanel, blockedReason, compact = false, onManage }: PluginsHeaderButtonProps) {
     const [open, setOpen] = useState(false)
     const root = useRef<HTMLDivElement>(null)
     const menuRef = useRef<HTMLDivElement>(null)
@@ -59,7 +61,7 @@ export function PluginsHeaderButton({ overview, onOpenTab, onOpenPanel, blockedR
                     setAnchor({ top: rect.bottom + 4, right: window.innerWidth - rect.right })
                     setOpen((value) => !value)
                 }}
-                className={`${compact ? 'p-1' : 'p-2'} hover:bg-white/10 rounded transition-colors ${open ? 'bg-white/10' : ''}`}
+                className={`${compact ? 'p-1' : 'h-7 w-7 flex items-center justify-center'} hover:bg-white/10 rounded transition-colors ${open ? 'bg-white/10' : ''}`}
                 title="Plugin panels"
                 aria-expanded={open}
             >
@@ -106,6 +108,23 @@ export function PluginsHeaderButton({ overview, onOpenTab, onOpenPanel, blockedR
                             </button>
                         </div>
                     ))}
+                    {onManage && (
+                        <>
+                            <div className="my-1 border-t border-white/10" />
+                            <button
+                                type="button"
+                                role="menuitem"
+                                data-plugins-manage
+                                onClick={() => {
+                                    setOpen(false)
+                                    onManage()
+                                }}
+                                className="w-full text-left px-3 py-1.5 text-sm text-gray-300 hover:bg-white/10"
+                            >
+                                Manage plugins…
+                            </button>
+                        </>
+                    )}
                 </div>,
                 document.body
             )}
