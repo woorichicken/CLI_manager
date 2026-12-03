@@ -3,7 +3,9 @@
  * --glass-panel-bg) so it follows the light theme too. Shapes follow ovis ChatView.css
  * (MIT) loosely — written anew for this app, not copied.
  */
-.chat-view {
+/* The tokens are shared with the Board's and the Map's session panel row (fb-1203 cd60f1da · b943c54c), which holds a
+   thread-panel card outside any chat view. */
+.chat-view, .session-peek-row {
     --chat-bg: var(--glass-panel-bg, #1e1e20);
     --chat-fg: var(--text-primary, #e0e0e0);
     --chat-dim: var(--text-secondary, #a0a0a0);
@@ -23,6 +25,8 @@
     --hl-meta: #89ddff;
     --hl-inserted: #7ee787;
     --hl-deleted: #ff7b72;
+}
+.chat-view {
     position: absolute;
     inset: 0;
     /* over the terminal and its scroll buttons (z-40), under the memo (z-46) and the Grid overlay (z-50) */
@@ -80,13 +84,19 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 /* the child chat's own background stays inside the card's rounded bottom corners */
 .chat-thread-body { position: relative; flex: 1; min-height: 0; min-width: 0; border-radius: 0 0 9px 9px; overflow: hidden; }
 .chat-thread-body > .chat-view[data-thread-embedded] { inset: 0; }
+/* A page tab's body with a session panel beside it (Board · Map): the same card as a thread's, the page's content on
+   the left. The container query below lays the card over the content when the row is narrow, as in a chat. */
+.session-peek-row { position: relative; display: flex; flex-direction: row; gap: 10px; container-type: inline-size; container-name: chat-layout; color: var(--chat-fg); }
+.session-peek-row > .chat-thread-panel { z-index: 5; }
+.session-peek-tail { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.5; color: var(--chat-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-peek-tail-note { margin-bottom: 8px; font-family: inherit; color: var(--chat-faint); }
 @container chat-layout (max-width: 759px) {
     .chat-thread-panel, .chat-thread-panel[data-resized] { position: absolute; inset: 0; width: 100%; min-width: 0; max-width: none; margin: 0; border: none; border-radius: 0; z-index: 33; }
     .chat-thread-body { border-radius: 0; }
     /* the panel covers the chat here: nothing to resize */
     .chat-thread-panel-resize { display: none; }
 }
-:root.light .chat-view {
+:root.light .chat-view, :root.light .session-peek-row {
     --chat-soft: rgba(0, 0, 0, 0.04);
     --chat-bubble: rgba(59, 130, 246, 0.12);
     --chat-pinned-bg: #e4edfb;

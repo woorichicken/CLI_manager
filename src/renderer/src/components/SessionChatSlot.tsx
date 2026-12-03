@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { ChatView, forgetReturnedPrompt } from './ChatView'
 import { setSessionPeek, setSessionViewMode, useSessionPeek, useSessionViewMode } from '../hooks/useSessionViewMode'
 import { electronChatTransport } from '../utils/electronChatTransport'
+import { showSessionTerminal } from '../utils/showSessionTerminal'
 
 /**
  * The Chat view over one session's terminal, when that session is switched to
@@ -73,14 +74,7 @@ export function SessionChatSlot({
                 if (command) setSessionPeek(childId, command)
                 onSessionLink?.(`climanager://session/${childId}`)
             }}
-            onOpenTerminal={(command) => {
-                setSessionViewMode(sessionId, 'terminal')
-                if (command) setSessionPeek(sessionId, command)
-                // the keys go where the person now looks
-                window.setTimeout(() => {
-                    document.querySelector<HTMLTextAreaElement>(`[data-session-id="${CSS.escape(sessionId)}"] .xterm-helper-textarea`)?.focus()
-                }, 50)
-            }}
+            onOpenTerminal={(command) => showSessionTerminal(sessionId, command)}
         />
     )
 }
