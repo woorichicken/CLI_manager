@@ -10,6 +10,7 @@ import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import { memoRevision, phoneMemoView, restorePhoneMemo } from '../../src/main/phone/phoneMemo'
 import { MASK, maskSecretLines } from '../../src/main/maskSecrets'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { judgeMemoPull, memoWriteSurvives, type MemoPullState } from '../../src/renderer/src/phone/PhoneMemoPanel'
 import { PHONE_MEMO_MAX_PAGE_CHARS, PHONE_MEMO_MAX_PAGES, type PhoneMemoResponse, type PhoneMemoWriteResult } from '../../src/shared/phone'
 
 /**
@@ -24,6 +25,11 @@ import { PHONE_MEMO_MAX_PAGE_CHARS, PHONE_MEMO_MAX_PAGES, type PhoneMemoResponse
  *  `hidden_text` — none of these write. A good write is stored once, logged once without its text, and the
  *  Mac's text behind every mask survives: a hidden page the phone did not touch, after a page before it was
  *  deleted, and a `~/…` line back to the home folder.
+ *
+ *  r2 — the open pad follows the Mac (`judgeMemoPull`): a read that left before a save came back is dropped
+ *  (taken, it puts the old version back and the next save is refused for nothing), the same pages under a
+ *  new version only take the version, text the Mac does not have brings the band instead of being replaced,
+ *  a Mac save over the phone's last one (the Mac's pad mid-typing) brings the band, an edit on top of it does not.
  */
 
 const HOME = '/Users/t255person'
@@ -335,4 +341,73 @@ test('T255 ControlApiService.setSessionMemo stores the Mac pad’s shape and tel
     expect('memoPages' in session()).toBe(false)
     expect(service.setSessionMemo('nope', ['x'])).toBe(false)
     expect(sent).toHaveLength(2)
+})
+
+test.describe('T255 r2 judgeMemoPull: what a read of the Mac\'s pad does to the open panel', () => {
+    const pad = (pages: string[], revision: string): PhoneMemoResponse => ({ pages, hidden: pages.map(() => false), revision })
+    const at = (over: Partial<MemoPullState> = {}): MemoPullState => ({
+        generationAtStart: 3,
+        generation: 3,
+        saving: false,
+        conflictShown: false,
+        knownRevision: 'r1',
+        saved: JSON.stringify(['Plan']),
+        shown: JSON.stringify(['Plan']),
+        lastWrite: null,
+        composing: false,
+        focused: false,
+        ...over
+    })
+
+    test('a read that left before a save came back is dropped — no old version, no false 409', () => {
+        // the panel's own sequence: a read leaves (generation 3), a save goes out and lands with r2 (generation 4),
+        // then the read arrives carrying r1 and the text from before the save
+        const late = pad(['Plan'], 'r1-old')
+        const after = at({ generation: 4, knownRevision: 'r2', saved: JSON.stringify(['Plan, from the phone']), shown: JSON.stringify(['Plan, from the phone']) })
+        expect(judgeMemoPull(after, late)).toBe('ignore')
+        // arriving while the save is still on its way
+        expect(judgeMemoPull(at({ saving: true }), pad(['Mac text'], 'r9'))).toBe('ignore')
+        // the band up: nothing until the person chooses
+        expect(judgeMemoPull(at({ conflictShown: true }), pad(['Mac text'], 'r9'))).toBe('ignore')
+    })
+
+    test('the same version does nothing; the same pages under a new version take only the version', () => {
+        expect(judgeMemoPull(at(), pad(['Plan'], 'r1'))).toBe('ignore')
+        // the Mac restarted (its revision key is per run), or wrote the same text: no band, no redraw
+        expect(judgeMemoPull(at(), pad(['Plan'], 'r1-after-restart'))).toBe('adopt-revision')
+        // an empty pad reads as one empty page, as the panel holds it
+        expect(judgeMemoPull(at({ saved: JSON.stringify(['']), shown: JSON.stringify(['']) }), pad([], 'r5'))).toBe('adopt-revision')
+    })
+
+    test('a Mac edit shows: applied when nothing is pending, deferred while the page is typed in or composing', () => {
+        expect(judgeMemoPull(at(), pad(['Plan — from the Mac'], 'r2'))).toBe('apply')
+        // the textarea focused, nothing changed: waits for the person to leave the page
+        expect(judgeMemoPull(at({ focused: true }), pad(['Plan — from the Mac'], 'r2'))).toBe('ignore')
+        // a Korean syllable half-composed: not settled, nothing swapped
+        expect(judgeMemoPull(at({ composing: true, shown: JSON.stringify(['Plan 한']) }), pad(['Plan — from the Mac'], 'r2'))).toBe('ignore')
+    })
+
+    test('text the Mac does not have is never replaced: the band, as a refused save brings it', () => {
+        const typing = at({ shown: JSON.stringify(['Plan, typed on the phone']), focused: true })
+        expect(judgeMemoPull(typing, pad(['Plan — from the Mac'], 'r2'))).toBe('conflict')
+    })
+
+    test('a Mac save over the phone\'s last one brings the band; an edit on top of it does not', () => {
+        const base = ['Plan']
+        const mine = ['Plan\nfrom the phone']
+        const afterSave = at({ knownRevision: 'r2', saved: JSON.stringify(mine), shown: JSON.stringify(mine), lastWrite: { base, mine } })
+        // the Mac's pad was mid-typing when the phone's write came: its own save is made on the old pad
+        expect(judgeMemoPull(afterSave, pad(['PlanZZZ'], 'r3'))).toBe('conflict')
+        // the Mac's pad took the phone's text and typed on: it shows
+        expect(judgeMemoPull(afterSave, pad(['Plan\nfrom the phone\nand the Mac'], 'r3'))).toBe('apply')
+        expect(memoWriteSurvives({ base, mine }, ['Top line\nPlan\nfrom the phone'])).toBe(true)
+        // a deletion survives when the deleted stretch is gone, not when the Mac saved the old text
+        const cut = { base: ['keep this, drop that, keep the end'], mine: ['keep this, keep the end'] }
+        expect(memoWriteSurvives(cut, ['keep this, keep the end!'])).toBe(true)
+        expect(memoWriteSurvives(cut, ['keep this, drop that, keep the end?'])).toBe(false)
+        // a page added on the phone: the Mac's pad still has as many pages
+        const added = { base: ['one'], mine: ['one', 'two'] }
+        expect(memoWriteSurvives(added, ['one', 'two, and more'])).toBe(true)
+        expect(memoWriteSurvives(added, ['one!'])).toBe(false)
+    })
 })

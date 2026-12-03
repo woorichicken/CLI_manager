@@ -15,6 +15,9 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, resizeMainWindow 
  *  - a page hiding a secret is read-only; another page saved → the secret in config.json is untouched
  *  - the head names the session; with the keyboard up (416 high) the pad and its buttons stay on screen
  *  - a view-only device reads only, and gets no 📝 where there is no memo
+ *  - r2: the open pad follows the Mac — typed on the Mac, the phone shows it without reopening; reads stop once
+ *    the pad closes; the Mac's pad mid-typing saves over the phone's write → «The Mac saved over your last
+ *    change» band, Keep mine puts it back
  *
  * T256_SHOTS=<dir> + T256_LABEL save captures; T256_BEFORE=1 only takes the «before» captures (the old build).
  */
@@ -223,13 +226,14 @@ test('T256 phone memo: written on the phone, the Mac follows; a Mac edit meanwhi
     await expect(phone.getByTestId('phone-memo-text')).toContainText('from the Mac')
     expect(storedPages(userDataDir, NOTES)).toEqual(['Plan for today\nwritten on the phone — from the Mac'])
 
-    // again: the Mac types, the phone types, Keep mine → the phone's text over it, and the Mac follows
-    await macType(page, '!')
-    await expect.poll(() => storedPages(userDataDir, NOTES)[0]).toBe('Plan for today\nwritten on the phone — from the Mac!')
+    // again: the phone types, the Mac writes before the phone's save goes, Keep mine → the phone's text over it,
+    // and the Mac follows. (The open pad follows the Mac now, so the phone has to hold unsent text for the band.)
     await page.locator(`[data-session-item="${NOTES}"]`).first().click()
     await tap(cdp, phone, '[data-testid="phone-memo-text"]')
     await phoneType(phone, 'Kept from the phone')
+    await page.evaluate(([ws, id]) => window.api.updateSessionMemo(ws, id, 'Plan for today\nwritten on the phone — from the Mac!', []), [WS, NOTES])
     await expect(phone.getByTestId('phone-memo-conflict')).toBeVisible({ timeout: 10_000 })
+    await expect(phone.getByTestId('phone-memo-conflict')).toHaveAttribute('data-reason', 'changed')
     await tap(cdp, phone, '[data-testid="phone-memo-keep-mine"]')
     await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
     expect(storedPages(userDataDir, NOTES)).toEqual(['Kept from the phone'])
@@ -345,4 +349,69 @@ test('T256 phone memo: a first memo on an empty session, a secret page read-only
     await watcher.phone.goto(`${base}/?session=${BARE}`)
     await expect(watcher.phone.getByTestId('phone-session')).toBeVisible({ timeout: 15_000 })
     await expect(watcher.phone.getByTestId('phone-memo-button')).toHaveCount(0)
+})
+
+test('T256 r2 phone memo: the open pad follows the Mac, stops reading when closed, and a Mac save over the phone\'s brings the band', async () => {
+    test.setTimeout(180_000)
+    const { app, page, base, userDataDir } = await launch()
+    await openMacPad(page, NOTES)
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+
+    const { phone, cdp } = await openPhone(app, `${base}/?session=${NOTES}`, 't256-follow')
+    // every read of the pad the phone makes
+    let reads = 0
+    phone.on('request', (request) => {
+        if (request.method() === 'GET' && request.url().includes(`/api/phone/memo/${NOTES}`)) reads++
+    })
+    // the gate the pad reads behind: the test window is hidden, but its page must count as in front
+    expect(await phone.evaluate(() => document.visibilityState)).toBe('visible')
+    await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-memo-button"]')
+    await expect(phone.getByTestId('phone-memo-text')).toContainText('Plan for today')
+
+    // (a) typed on the Mac, the open phone pad shows it without being reopened
+    await macType(page, ' — edited on the Mac')
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+    await expect.poll(() => storedPages(userDataDir, NOTES)[0]).toBe('Plan for today\nhttps://example.com/docs/guide — edited on the Mac')
+    await phone.waitForTimeout(3000)
+    await shot(phone, 'M9-mac-edit-open-pad-390')
+    await expect(phone.getByTestId('phone-memo-text')).toContainText('edited on the Mac', { timeout: 6000 })
+    if (BEFORE) return
+    expect(reads, 'the pad reads again while it is open').toBeGreaterThanOrEqual(2)
+
+    // (e) the Mac's pad mid-typing when the phone's write comes: the Mac's own save goes over it a moment later
+    await tap(cdp, phone, '[data-testid="phone-memo-text"]')
+    await phoneType(phone, 'Plan for today\nfrom the phone, then the Mac typed')
+    const macPad = page.locator('textarea[placeholder="Quick notes..."]')
+    await page.locator('[data-testid="session-memo-read"]').click()
+    await expect(macPad).toBeVisible()
+    await macPad.focus()
+    await macPad.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length))
+    const macTyping = page.keyboard.type(' ZZZZZZ', { delay: 120 })
+    await phone.waitForTimeout(150)
+    await phone.getByTestId('phone-memo-input').evaluate((el: HTMLTextAreaElement) => el.blur())
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    await macTyping
+    // measured: the Mac's save lands after the phone's and keeps none of it
+    await expect.poll(() => storedPages(userDataDir, NOTES)[0], { timeout: 10_000 }).toBe('Plan for today\nhttps://example.com/docs/guide — edited on the Mac ZZZZZZ')
+    await page.locator(`[data-session-item="${NOTES}"]`).first().click()
+    const band = phone.getByTestId('phone-memo-conflict')
+    await expect(band).toBeVisible({ timeout: 10_000 })
+    await expect(band).toHaveAttribute('data-reason', 'overwritten')
+    await expect(band).toContainText('The Mac saved over your last change.')
+    // the phone's text is still on screen, not swapped for the Mac's
+    await expect(phone.getByTestId('phone-memo-text')).toContainText('from the phone, then the Mac typed')
+    await shot(phone, 'M9-overwritten-band-390')
+    await tap(cdp, phone, '[data-testid="phone-memo-keep-mine"]')
+    await expect(phone.getByTestId('phone-memo-status')).toHaveText('Saved', { timeout: 10_000 })
+    expect(storedPages(userDataDir, NOTES)).toEqual(['Plan for today\nfrom the phone, then the Mac typed'])
+    await expect(page.locator('[data-testid="session-memo-read"]')).toHaveText('Plan for today\nfrom the phone, then the Mac typed', { timeout: 10_000 })
+
+    // (c) closed: no read goes any more (the count rose while it was open)
+    await tap(cdp, phone, '[data-testid="phone-memo-close"]')
+    await expect(phone.getByTestId('phone-memo-panel')).toHaveCount(0)
+    await phone.waitForTimeout(500)
+    const closedAt = reads
+    await phone.waitForTimeout(5000)
+    expect(reads, 'no memo read after the pad closed').toBe(closedAt)
 })
