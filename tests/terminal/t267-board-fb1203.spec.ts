@@ -84,6 +84,11 @@ async function shot(c: LaunchResult, name: string): Promise<void> {
     await c.page.screenshot({ path: path.join(SHOTS, `${LABEL}-${name}.png`) })
 }
 
+const visibleTerminals = (page: Page) =>
+    page.evaluate(() => Array.from(document.querySelectorAll('[data-session-id]'))
+        .filter(el => getComputedStyle(el).visibility === 'visible' && (el as HTMLElement).offsetWidth > 0)
+        .map(el => el.getAttribute('data-session-id')))
+
 async function openBoard(page: Page): Promise<void> {
     await page.getByTestId('sidebar-view-menu').click()
     await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="board"]').click()
@@ -118,6 +123,9 @@ test.describe('T267 board fb-1203', () => {
         await page.evaluate(() => localStorage.setItem('board-layout', 'list'))
         await page.reload()
         await expect(page.locator(`[data-session-item="${END}"]`)).toBeVisible({ timeout: 20_000 })
+        // the reload keeps END on screen — the Delete below is the on-screen case (#260 review)
+        await expect(page.locator(`[data-session-tab="${END}"]`)).toHaveAttribute('data-active', 'true')
+        await expect.poll(() => visibleTerminals(page)).toEqual([END])
         await openBoard(page)
         await shot(ctx, 'board')
 
@@ -168,6 +176,8 @@ test.describe('T267 board fb-1203', () => {
             await expect(sessionMenu(page).getByRole('button', { name: item, exact: false }).first()).toBeVisible()
         }
         await shot(ctx, 'card-menu')
+        // over a page tab ⌘W closes the tab and ⌘K clears nothing: the menu shows no shortcut (#260 review 6)
+        await expect(sessionMenu(page).locator('[data-menu-shortcut]')).toHaveCount(0)
         // Esc closes the menu, nothing else: the Board stays in front
         await page.keyboard.press('Escape')
         await expect(sessionMenu(page)).toHaveCount(0)
@@ -226,5 +236,40 @@ test.describe('T267 board fb-1203', () => {
         await expect(page.getByTestId('sidebar-view-menu')).toHaveAttribute('data-view', 'folders')
         await expect(page.locator(`[data-session-item="${AGY}"]`)).toBeInViewport()
         await expect(board(page)).toHaveAttribute('data-active', 'true')
+    })
+
+    test('ending a split pane session from the Board keeps the Board in front (#260 review 1)', async () => {
+        ctx = await launch()
+        const { page, app } = ctx
+        await resizeMainWindow(app, 1280, 800)
+        await chooseSidebarView(page, 'list')
+        await page.locator(`[data-session-item="${SHELL}"]`).click()
+        // SHELL and END side by side, picked in All sessions
+        const row = (id: string) => page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${id}"]`)
+        for (const id of [SHELL, END]) {
+            await row(id).hover()
+            await page.locator(`[data-session-select="${id}"]`).click()
+        }
+        await page.getByTestId('session-selection-split').click()
+        await expect.poll(async () => (await visibleTerminals(page)).sort()).toEqual([END, SHELL].sort())
+        await page.getByTestId('session-selection-clear').click()
+
+        await openBoard(page)
+        await app.evaluate(({ dialog }) => {
+            dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox
+        })
+        await card(page, END).click({ button: 'right' })
+        await sessionMenu(page).getByRole('button', { name: 'Delete' }).click()
+        await expect.poll(() => saved(ctx!, END)).toBeUndefined()
+        await expect(card(page, END)).toHaveCount(0)
+        await page.waitForTimeout(500)
+        await expect(board(page)).toHaveAttribute('data-active', 'true')
+        // the pane is gone under the Board: SHELL alone is left
+        await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('[data-session-id]'))
+            .filter(el => (el as HTMLElement).offsetWidth > 0 && getComputedStyle(el).visibility !== 'hidden')
+            .map(el => el.getAttribute('data-session-id')))).not.toContain(END)
+        // …and the next session brought on screen still sends the Board back
+        await page.locator(`[data-session-item="${AGY}"]`).click()
+        await expect(board(page)).not.toHaveAttribute('data-active', 'true')
     })
 })

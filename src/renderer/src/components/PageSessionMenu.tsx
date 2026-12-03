@@ -1,12 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { SessionRelation, Workspace } from '../../../shared/types'
+import type { SessionRelation, Workspace, WorkspaceFolder } from '../../../shared/types'
 import type { SessionWorkRole } from '../../../shared/sessionLabels'
 import { MENU_Z_INDEX } from '../constants/styles'
 import { SessionContextMenu } from './Sidebar/ContextMenus'
 import { CopyNotice, useCopyWithNotice } from './Sidebar/CopyNotice'
 import { requestEditSessionLabels } from './Sidebar/SessionLabelsDialog'
-import { sessionTreeFor } from '../utils/relatedSessions'
+import { sessionTreeFor, unlistedSessionIds, withoutThreadSessions } from '../utils/relatedSessions'
+import { sessionsInSidebarOrder } from '../utils/sessionNavigation'
 import { relatedForAgent } from '../utils/relatedForAgent'
 
 /**
@@ -34,6 +35,10 @@ export function requestPageSessionMenu(request: PageSessionMenuRequest): void {
 interface PageSessionMenuHostProps {
     workspaces: Workspace[]
     relations: SessionRelation[]
+    /** what the sidebar's Folders view draws — Go to Folder is offered only for a session that has a row there */
+    folders: WorkspaceFolder[]
+    showWorktrees: boolean
+    showPlayground: boolean
     onTogglePin: (workspaceId: string, sessionId: string) => void
     onSetRole: (sessionId: string, role: SessionWorkRole | null) => void
     onRename: (sessionId: string, name: string) => Promise<boolean>
@@ -44,7 +49,7 @@ interface PageSessionMenuHostProps {
 }
 
 /** Mounted once, in the App beside the page tabs. */
-export function PageSessionMenuHost({ workspaces, relations, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
+export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
     const [menu, setMenu] = useState<PageSessionMenuRequest | null>(null)
     const [renaming, setRenaming] = useState<PageSessionMenuRequest | null>(null)
     const { notice, copy } = useCopyWithNotice()
@@ -66,6 +71,11 @@ export function PageSessionMenuHost({ workspaces, relations, onTogglePin, onSetR
         return null
     }
     const menuOwner = menu ? find(menu.sessionId) : null
+    // A session the Folders view has no row for (a hidden worktree or Playground, a reply thread): no Go to Folder —
+    // the sidebar would open and find nothing to show (#260 review 7). Read only while the menu is open.
+    const hasFolderRow = menuOwner !== null && sessionsInSidebarOrder(
+        withoutThreadSessions(workspaces, unlistedSessionIds(relations, workspaces)), folders, showWorktrees, showPlayground
+    ).some(entry => entry.session.id === menuOwner.session.id)
     const renameOwner = renaming ? find(renaming.sessionId) : null
 
     return (
@@ -93,12 +103,13 @@ export function PageSessionMenuHost({ workspaces, relations, onTogglePin, onSetR
                     onRename={() => setRenaming(menu)}
                     onDelete={() => onEnd(menuOwner.workspace.id, menuOwner.session.id)}
                     onClear={() => window.api.clearTerminal(menuOwner.session.id)}
-                    onGoToFolder={() => onGoToFolder(menuOwner.workspace.id, menuOwner.session.id)}
+                    onGoToFolder={hasFolderRow ? () => onGoToFolder(menuOwner.workspace.id, menuOwner.session.id) : undefined}
                     role={menuOwner.session.role}
                     tagCount={menuOwner.session.tags?.length ?? 0}
                     onSetRole={role => onSetRole(menuOwner.session.id, role)}
                     onEditLabels={() => requestEditSessionLabels(menuOwner.session.id)}
                     onClose={() => setMenu(null)}
+                    showShortcuts={false}
                 />
             )}
             {renaming && renameOwner && (

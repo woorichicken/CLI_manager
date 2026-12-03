@@ -48,7 +48,7 @@ function Header({ card, members, display, stateOf, onShow }: {
             data-board-lane-head={card.id}
             data-state={card.state}
             onClick={() => onShow(card.id)}
-            title={`${card.name}\nClick to go to the session`}
+            title={`${card.name}\nClick to go to the session · Right-click for its menu`}
             className={`block text-left rounded-lg border bg-[#17171d] px-2 py-[7px] hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${tone}`}
         >
             <div className="flex items-center gap-1.5 font-semibold text-[12.5px] text-gray-100 min-w-0">
@@ -85,7 +85,7 @@ function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: Bo
             data-board-chief={card.id}
             data-state={card.state}
             onClick={() => onShow(card.id)}
-            title={`${card.name}\nClick to go to the session`}
+            title={`${card.name}\nClick to go to the session · Right-click for its menu`}
             className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-white/10 bg-[#15151b] text-left min-w-0 hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
         >
             {display.statusIcon && <BoardStatusIcon state={card.state} />}

@@ -336,7 +336,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 </div>
             )}
             <div className="shrink-0 px-4 py-1.5 border-t border-white/10 text-[11px] text-gray-500 truncate" data-map-status>
-                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab
+                Click a session to go there · ⌥ Click to open it beside · Double-click to center the map on it{around && tree && scope.view === 'list' ? '' : ' · Right-click for its menu'} · Esc goes back to the session tab
             </div>
         </div>
     )

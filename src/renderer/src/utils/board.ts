@@ -321,7 +321,7 @@ export const BOARD_AGENT_CHOICES = ['claude', 'codex', 'agy', 'opencode', 'none'
 export type BoardAgentChoice = typeof BOARD_AGENT_CHOICES[number]
 
 /**
- * How many cards each Agent ▾ choice would keep — a session with no known agent counts as `none`. Every choice has a
+ * How many sessions use each Agent ▾ choice — a session with no known agent counts as `none`. Every choice has a
  * count, 0 included: the menu lists them all and greys out the empty ones.
  */
 export function countBoardAgents(agents: Iterable<string | null>): Record<BoardAgentChoice, number> {

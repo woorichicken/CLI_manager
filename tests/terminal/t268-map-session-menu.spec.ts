@@ -118,5 +118,17 @@ test.describe('T268 map session menu', () => {
         await expect(pill(page, KID).locator('[data-map-node-name]')).toHaveText('지도 작업 · 이름 바꿈')
         await expect.poll(() => savedName(ctx!, KID)).toBe('지도 작업 · 이름 바꿈')
         await expect(map(page)).toHaveAttribute('data-active', 'true')
+
+        // A click, then a right-click before the click's wait is over (#260 review 4): the menu stays and the Map
+        // stays in front — the waiting click must not go on to the session under it.
+        const at = await pill(page, KID2).boundingBox()
+        await page.mouse.click(at!.x + at!.width / 2, at!.y + at!.height / 2)
+        await page.mouse.click(at!.x + at!.width / 2, at!.y + at!.height / 2, { button: 'right' })
+        await expect(sessionMenu(page)).toBeVisible()
+        await page.waitForTimeout(700)
+        await expect(sessionMenu(page)).toBeVisible()
+        await expect(map(page)).toHaveAttribute('data-active', 'true')
+        await page.keyboard.press('Escape')
+        await expect(map(page)).toHaveAttribute('data-active', 'true')
     })
 })
