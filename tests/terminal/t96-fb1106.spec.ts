@@ -819,7 +819,7 @@ test('T96 phone: a quick reply goes once when the Mac answers slowly (b17fa869)'
     expect(JSON.parse(sends[0]).text).toBe(PHRASES[1])
 })
 
-test('T96 phone: the session memo shows on the phone, read-only (84188aa0)', async () => {
+test('T96 phone: the session memo shows on the phone (84188aa0)', async () => {
     test.setTimeout(150_000)
     const { app, page, base } = await launch()
     // built at run time: the secret scan reads test files too
@@ -831,7 +831,7 @@ test('T96 phone: the session memo shows on the phone, read-only (84188aa0)', asy
     const { phone, cdp } = await openPhone(app, `${base}/?session=${OTHER}&view=chat`, 't96-memo')
     await expect(phone.getByTestId('chat-composer')).toBeVisible({ timeout: 15_000 })
     await shot(phone, 't96-phone-memo-closed-390')
-    // only a session with a memo gets the button: two pages hold something
+    // the list counts the pages holding something; a drive device gets 📝 either way (decision 0009 amendment 2026-12-02)
     const listed = await phone.evaluate(async () => (await (await fetch('/api/phone/sessions')).json()).sessions as Array<{ id: string; memoPages?: number }>)
     expect(listed.find((s) => s.id === 't96-other')?.memoPages).toBe(2)
     expect(listed.find((s) => s.id === 't96-claude')?.memoPages).toBeUndefined()
@@ -856,7 +856,8 @@ test('T96 phone: the session memo shows on the phone, read-only (84188aa0)', asy
     expect(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
     await tap(cdp, phone, '[data-testid="phone-memo-next"]')
     await expect(phone.getByTestId('phone-memo-page')).toHaveText('2 / 3')
-    await expect(phone.getByTestId('phone-memo-text')).toHaveText('This page is empty.')
+    // an empty page on a device that may type is ready to type (T256 tests writing)
+    await expect(phone.getByTestId('phone-memo-input')).toHaveValue('')
     await tap(cdp, phone, '[data-testid="phone-memo-next"]')
     await expect(phone.getByTestId('phone-memo-text')).toContainText('Third page')
     // what leaves the Mac is masked, as the chat is
@@ -982,7 +983,8 @@ test.describe('T96 memo and rename on the phone server (84188aa0 · 0a4bdfff)', 
         const watch = cookieFor('watch', 'Watcher')
         const memo = await fetch(`${base}/api/phone/memo/s1`, { headers: { cookie: watch } })
         expect(memo.status).toBe(200)
-        expect(await memo.json()).toEqual({ pages: ['one', 'two'] })
+        // `hidden` and `revision` joined the reply when the phone began writing (T255)
+        expect(await memo.json()).toMatchObject({ pages: ['one', 'two'], hidden: [false, false] })
         const rename = await fetch(`${base}/api/phone/rename/s1`, { method: 'POST', headers: { cookie: watch, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'nope' }) })
         expect(rename.status).toBe(403)
         expect(((await rename.json()) as { error: string }).error).toBe('view_only')

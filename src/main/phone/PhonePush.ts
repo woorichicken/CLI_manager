@@ -126,7 +126,10 @@ export class PhonePush {
      */
     onStatus(changes: SessionScreenStatus[]): void {
         const now = this.now()
-        for (const change of changes) {
+        for (const raw of changes) {
+            // "Finished — not viewed yet" is an idle session to the alerts: working → done is the turn-end alert as
+            // working → idle was, and done → idle (looked at on the Mac) is no change at all
+            const change: SessionScreenStatus = raw.state === 'done' ? { sessionId: raw.sessionId, state: 'idle' } : raw
             const before = this.seen.get(change.sessionId)
             if (before?.state === change.state) continue
             this.seen.set(change.sessionId, { state: change.state, since: now })

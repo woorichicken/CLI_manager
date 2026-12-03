@@ -1,0 +1,106 @@
+/* The status summary over the session list (agent visualisation ②) — the Mac sidebar's line, sized for a finger:
+   each pill is a 44px tall target, drawn as a smaller rounded chip inside it. */
+.phone-status-summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    /* the list head's 12px edge: the line starts where the head's words (and its View chip) line up. 6px above:
+       the head's 44px targets (View ▾, fold-all, search) reach 6px past its edge — the pills start below them,
+       so a tap on the chip's lower edge is not taken by a pill (phone-gap-1202 r2) */
+    margin: 6px 12px 2px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 12px;
+    line-height: 16px;
+    overflow: hidden;
+}
+.phone-status-pill {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 9px;
+    white-space: nowrap;
+    color: var(--pill-color);
+    -webkit-tap-highlight-color: transparent;
+}
+/* the chip drawn inside the 44px target */
+.phone-status-pill::before {
+    content: '';
+    position: absolute;
+    inset: 10px 0;
+    border: 1px solid var(--pill-border);
+    border-radius: 999px;
+    background: var(--pill-bg);
+}
+.phone-status-pill > * {
+    position: relative;
+}
+.phone-status-pill b {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+/* three-digit counts at 390: the word gives way, never the number */
+.phone-status-pill-word {
+    min-width: 0;
+    margin-left: 0.3em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.phone-status-pill:disabled {
+    opacity: 0.4;
+}
+.phone-status-pill[aria-pressed='true'] {
+    color: #fff;
+}
+.phone-status-pill[aria-pressed='true']::before {
+    border-color: var(--pill-pressed-border);
+    background: var(--pill-pressed-bg);
+}
+.phone-status-pill-waiting {
+    --pill-color: #fcd34d;
+    --pill-border: rgba(251, 191, 36, 0.45);
+    --pill-bg: rgba(251, 191, 36, 0.1);
+    --pill-pressed-border: #fcd34d;
+    --pill-pressed-bg: rgba(251, 191, 36, 0.3);
+}
+.phone-status-pill-error {
+    --pill-color: #fca5a5;
+    --pill-border: rgba(239, 68, 68, 0.45);
+    --pill-bg: rgba(239, 68, 68, 0.1);
+    --pill-pressed-border: #fca5a5;
+    --pill-pressed-bg: rgba(239, 68, 68, 0.3);
+}
+.phone-status-pill-done {
+    --pill-color: #6ee7b7;
+    --pill-border: rgba(52, 211, 153, 0.4);
+    --pill-bg: rgba(52, 211, 153, 0.08);
+    --pill-pressed-border: #6ee7b7;
+    --pill-pressed-bg: rgba(52, 211, 153, 0.3);
+}
+.phone-status-working {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding-right: 6px;
+    white-space: nowrap;
+    color: var(--text-tertiary);
+}
+/* the filter left nothing: say so, with a way back */
+.phone-status-empty-clear {
+    min-height: 44px;
+    margin-left: 4px;
+    padding: 0 4px;
+    color: #93c5fd;
+}
+/* a folded folder heading's «· k waiting» (the Mac's folded-branch summary): after the CSS count (::after, order 0),
+   amber, not upper case like the heading */
+.phone-list-folder-waiting {
+    order: 1;
+    margin-left: 2px;
+    text-transform: none;
+    letter-spacing: 0;
+    color: #fcd34d;
+}

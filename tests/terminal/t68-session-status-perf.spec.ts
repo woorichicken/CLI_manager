@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, writeToTerminal, saveMetrics, LaunchResult, REPO_ROOT, SeedWorkspace, toggleSidebarView } from './helpers'
+import { launchAppWithWorkspaces, closeApp, writeToTerminal, saveMetrics, LaunchResult, REPO_ROOT, SeedWorkspace, toggleSidebarView, setMainWindowSeen } from './helpers'
 
 /**
  * T68 — what the sidebar status costs, in the app (fb-1029b · d499aed0). Opt-in:
@@ -27,6 +27,9 @@ import { launchAppWithWorkspaces, closeApp, writeToTerminal, saveMetrics, Launch
  * with a React DevTools hook installed — React commits and sidebar-row renders
  * per minute. CPU is measured before the hook goes in; walking the fiber tree
  * on every commit costs renderer time of its own.
+ *
+ * The test window is never shown, so never focused: main is told the person is looking at it (`setMainWindowSeen`),
+ * as at the Mac — otherwise every finished turn stayed green and the screen setup measured a sidebar nobody sees (#235).
  */
 
 const RUN = process.env.STATUS_PERF === '1'
@@ -180,6 +183,7 @@ async function measure(setup: Setup, load: Load): Promise<Record<string, unknown
     let stopChurn = () => {}
     try {
         const { page } = ctx
+        await setMainWindowSeen(ctx, true)
         await startLoad(page)
         if (load === 'churn') stopChurn = startChurn(page)
         await page.waitForTimeout(WARMUP_MS)

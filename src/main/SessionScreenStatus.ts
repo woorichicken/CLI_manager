@@ -41,8 +41,9 @@ interface Deps {
     lastTurnError?: (sessionId: string) => string | null
     publish: (message: SessionScreenStatusMessage) => void
     /**
-     * Turns that ended while the person was not looking show as `done` (green). Only the sidebar's poller has
-     * one; the phone's own poller leaves it out, so its turn-end alerts still see `idle`.
+     * Turns that ended while the person was not looking show as `done` (green). The sidebar's poller and the phone's
+     * each have their own (index.ts unseenDone · phoneUnseenDone — stop() clears only this one); the phone's alerts
+     * read `done` as `idle` (PhonePush.onStatus).
      */
     unseenDone?: UnseenDone
     /** Test instrumentation: how long one tick took and how many sessions it covered. */
@@ -60,7 +61,11 @@ export class SessionScreenStatusPoller {
     private timer: ReturnType<typeof setInterval> | null = null
     private readonly reads = new Map<string, ScreenRead>()
     private readonly shown = new Map<string, SessionScreenStatus>()
-    /** What judge() said last tick, before `done` is applied — the turn-ended edge is read from it. */
+    /**
+     * What judge() said last tick, before `done` is applied — the turn-ended edge is read from it. An entry goes when
+     * its session closes (tick) or the reader stops; an agent that exited stays here as idle (its mirror lives on with
+     * the shell) and only its `done` mark is dropped (markUnseen's `hasExited`).
+     */
     private readonly judged = new Map<string, SessionScreenState>()
     /**
      * Whether the sidebar shows the dots (Settings › Sidebar 「Show Session Status」). The poller can also run for
@@ -88,6 +93,15 @@ export class SessionScreenStatusPoller {
         this.deps.publish({ enabled: this.sidebarShown, running: true, reset: true, changes: [] })
         this.timer = setInterval(() => this.safeTick(), SESSION_SCREEN_STATUS_INTERVAL_MS)
         this.safeTick()
+    }
+
+    /**
+     * Judge now instead of on the next 1s tick: what counts as «seen» just changed (the main window gained or lost
+     * focus, other sessions came on screen). Without it a session the person just looked at kept its green dot for up
+     * to a second, and one that ended as they looked away stayed blank as long (#235 review). Does nothing while off.
+     */
+    nudge(): void {
+        if (this.timer) this.safeTick()
     }
 
     /** A throw inside a main-process timer is an uncaught exception (an error dialog); a dot is not worth that. */

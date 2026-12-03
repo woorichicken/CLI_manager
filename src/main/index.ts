@@ -57,6 +57,7 @@ import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from 
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
 import { StatusPollerReasons } from './statusPollerReasons'
 import { UnseenDone } from './UnseenDone'
+import { personAtDesk } from './atDesk'
 import { ApiErrorTails } from './transcript/apiError'
 import { TranscriptReader } from './TranscriptReader'
 import { ConversationService } from './ConversationService'
@@ -998,23 +999,22 @@ const lastTurnApiError = (terminalId: string): string | null => {
     }
     return front && front.at > 0 && front.agent ? error : null
 }
-/**
- * Away from the Mac after this long without input: the screen may be locked or the person gone, so a turn that
- * ends then was not seen even if the window is in front. The same rule as the phone's `macInUse`
- * (src/main/phone/phoneSetup.ts:105, AT_MAC_IDLE_SECONDS) — kept apart on purpose so this change stays out of the
- * phone path; joining the two is in docs/backlog.md.
- */
-const AT_DESK_IDLE_SECONDS = 120
-// "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac, and the session is on
-// its screen. Test windows are never shown, so they can never be focused: tests set both by hand (main only, test
-// builds) — `__mainWindowFocused`, and `__atDesk` (default true) for the idle clock.
-const unseenDone = new UnseenDone(() => {
+// "Finished — not viewed yet": seen = the main window is focused, the person is at the Mac (main/atDesk.ts, the same
+// idle rule as the phone's alerts), and the session is on its screen. Test windows are never shown, so they can never
+// be focused: tests set both by hand (main only, test builds) — `__mainWindowFocused`, and `__atDesk` (default true)
+// for the idle clock.
+const mainWindowSees = (): boolean => {
     const test = process.env.CLIMANGER_TEST_USERDATA ? globalThis as { __mainWindowFocused?: boolean; __atDesk?: boolean } : null
     const focused = test?.__mainWindowFocused ?? (mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isFocused())
     if (!focused) return false
     // tests do not follow the real idle clock of the machine running them: at the desk unless a test says not
-    return test ? (test.__atDesk ?? true) : powerMonitor.getSystemIdleTime() < AT_DESK_IDLE_SECONDS
-})
+    return test ? (test.__atDesk ?? true) : personAtDesk()
+}
+const unseenDone = new UnseenDone(mainWindowSees)
+// The phone's list gets the same green dot from its own poller (agent visualisation r3): a second set of marks with the
+// same "seen" and the same on-screen list, so each poller's stop() clears only its own — the sidebar's setting going off
+// leaves the phone's dots, and the phone server going off leaves the sidebar's.
+const phoneUnseenDone = new UnseenDone(mainWindowSees)
 const sessionScreenStatus = new SessionScreenStatusPoller({
     mirror: terminalMirror,
     hookStatus: (terminalId) => agentStatusResolver.getStatus(terminalId),
@@ -1439,6 +1439,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (window === mainWindow && statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
+    // «Seen» follows the main window's focus: judge the green dots at once, not on the next tick (#235 review)
+    window.on('focus', () => sessionScreenStatus.nudge())
+    window.on('blur', () => sessionScreenStatus.nudge())
     window.webContents.on('render-process-gone', (_event, details) => {
         clearPageTabReasons()
         console.error(`[renderer] gone: ${details.reason} (exit code ${details.exitCode})`)
@@ -2757,7 +2760,10 @@ app.whenReady().then(async () => {
     // and to skip "Finished — not viewed yet" marks. Other windows (Grid, Loop) do not count as seeing.
     ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
-        unseenDone.setOnScreen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+        const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
+        unseenDone.setOnScreen(onScreen)
+        phoneUnseenDone.setOnScreen(onScreen)
+        sessionScreenStatus.nudge()
     })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload
     // with no tab turns it off. Other windows render the App as well and never count.
@@ -4635,6 +4641,8 @@ app.whenReady().then(async () => {
                 throw error
             }
         },
+        // decision 0009 amendment 2026-12-02: the phone writes the memo the Mac's pad keeps
+        writeMemo: (id, pages) => controlApiService.setSessionMemo(id, pages),
         // f683eafe r2: the phone's End session is the Control API's close — the sidebar's row, the
         // store, the relations and the inbox go the same way; nothing is handed over
         endSession: (id, by) => {
@@ -4651,6 +4659,7 @@ app.whenReady().then(async () => {
         },
         hookStatus: (id) => agentStatusResolver.getStatus(id),
         lastTurnError: lastTurnApiError,
+        unseenDone: phoneUnseenDone,
         broadcast,
         mask: { homeDir: os.homedir(), username: currentUsername() },
         userDataDir: app.getPath('userData'),

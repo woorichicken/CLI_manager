@@ -65,6 +65,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             }
         }
     })
+    /** The saved settings have arrived: until then the switches show the defaults above, not the person's. */
+    const [settingsLoaded, setSettingsLoaded] = useState(false)
     const [githubCheckStatus, setGithubCheckStatus] = useState<'checking' | 'success' | 'error' | null>(null)
     const [templates, setTemplates] = useState<TerminalTemplate[]>([])
     const [editingTemplate, setEditingTemplate] = useState<TerminalTemplate | null>(null)
@@ -130,8 +132,10 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                         })
                     }
                 }
+                setSettingsLoaded(true)
             }).catch(() => {
                 // If getSettings is not available, use defaults
+                setSettingsLoaded(true)
             })
 
             // Load templates
@@ -853,7 +857,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </button>
                                             </div>
                                             {/* What the dots add: unseen-done green, the summary above the list, folded-branch counts */}
-                                            <SessionStatusOptions settings={settings} onChange={setSettings} />
+                                            <SessionStatusOptions settings={settings} onChange={setSettings} ready={settingsLoaded} />
 
                                             {/* Custom Path */}
                                             {(settings.showHomeWorkspace ?? true) && (

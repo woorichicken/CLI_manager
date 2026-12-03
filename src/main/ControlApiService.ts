@@ -1239,6 +1239,26 @@ export class ControlApiService {
     }
 
     /**
+     * Writes a session's memo pad: page 1 is `memo`, the rest `memoPages` (gone when there are none), as
+     * the Mac's own pad stores it. A note, not work in the terminal: no AI mark, no relation. The window
+     * hears it with `memoWritten`, so an open pad shows the new pages without a click. False for no such session.
+     */
+    setSessionMemo(sessionId: string, pages: string[]): boolean {
+        const workspaces = this.workspaces()
+        for (const workspace of workspaces) {
+            const session = workspace.sessions.find((s) => s.id === sessionId)
+            if (!session) continue
+            session.memo = pages[0] ?? ''
+            if (pages.length > 1) session.memoPages = pages.slice(1)
+            else delete session.memoPages
+            this.deps.store.set('workspaces', workspaces)
+            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session }, memoWritten: true })
+            return true
+        }
+        return false
+    }
+
+    /**
      * Sets a session's role and/or tags (decision 0015). Omitted keys stay, `role: null` clears,
      * `tags` replaces the list. A label change like a rename: no AI mark, no relation.
      */

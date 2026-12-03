@@ -97,7 +97,7 @@ function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: Bo
     )
 }
 
-/** Group: Lead — the chiefs on top, a lane per lead, then 「Not in a tree」. */
+/** Group: Lead — the chiefs on top, a lane per lead, each chief's sessions that opened nothing, then 「Not in a tree」. */
 export function LeadLanes({ board, cards, display, onShow }: LanesProps & { board: LeadBoard }): React.ReactElement {
     const stateOf = stateOfCards(cards)
     const card = (id: string) => cards.get(id)
@@ -123,6 +123,27 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
                             </section>
                         )
                     })}
+                    {board.direct.map(group => {
+                        const chief = card(group.chiefId)
+                        return (
+                            <section key={`direct:${group.chiefId}`} className={LANE} data-board-lane="direct" data-board-direct={group.chiefId}>
+                                <div
+                                    className="rounded-lg border border-white/10 bg-[#17171d] px-2 py-[7px]"
+                                    title={`Sessions straight under ${chief?.name ?? 'this session'} that opened none of their own`}
+                                >
+                                    <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-gray-400 min-w-0">
+                                        <Crown size={12} className="shrink-0 text-rose-400/70" />
+                                        <span className="truncate min-w-0" data-board-direct-name>Under {chief?.name ?? ''}</span>
+                                    </div>
+                                    <div className="mt-[5px]"><span className="text-[10.5px] rounded-full px-1.5 py-px border border-white/10 text-gray-400">{group.ids.length}</span></div>
+                                </div>
+                                {group.ids.map(id => {
+                                    const model = card(id)
+                                    return model ? <BoardCard key={id} card={model} display={display} shortId={shortSessionId(id)} onShow={onShow} /> : null
+                                })}
+                            </section>
+                        )
+                    })}
                     {board.loose.length > 0 && (
                         <section className={LANE} data-board-lane="loose">
                             <div className="rounded-lg border border-white/10 bg-[#17171d] px-2 py-[7px]">
@@ -135,7 +156,7 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
                             })}
                         </section>
                     )}
-                    {board.lanes.length === 0 && board.loose.length === 0 && (
+                    {board.lanes.length === 0 && board.direct.length === 0 && board.loose.length === 0 && (
                         <div className="text-xs text-gray-500 px-1 py-6" data-board-empty>No sessions match.</div>
                     )}
                 </div>

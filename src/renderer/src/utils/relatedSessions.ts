@@ -260,14 +260,16 @@ export function sessionTreeFor(
 }
 
 /**
- * The sessions that opened `sessionId`, or first worked in it, newest first. Hand-added pairs are
- * left out: the header's shortcut says "the session that opened this one", which they are not.
+ * The sessions right above `sessionId` in its tree, newest first — the header's ↰ shortcut. The tree's own rule
+ * (`splitTreeRelations`): a session dragged onto another by hand sits only there, so a hand-added parent replaces the
+ * one that opened it. The header used to leave hand-added pairs out and showed the opener, which the Map's
+ * «Around» lists as «Also related» — two screens disagreeing about the same session (r3-pr5 blind QA).
  */
 export function parentSessionsOf(relations: SessionRelation[], sessionId: string, workspaces: Workspace[]): RelatedEntry[] {
     const index = sessionIndex(workspaces)
     const parents = new Map<string, RelatedEntry>()
-    for (const relation of relations) {
-        if (relation.dismissed || relation.kind === 'manual' || relation.to !== sessionId || relation.from === sessionId) continue
+    for (const relation of splitTreeRelations(relations, id => index.has(id)).tree) {
+        if (relation.to !== sessionId) continue
         const parent = index.get(relation.from)
         if (!parent) continue
         const known = parents.get(relation.from)

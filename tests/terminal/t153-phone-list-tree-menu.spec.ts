@@ -13,7 +13,7 @@ import type { SessionRelation } from '../../src/shared/types'
  *  the same order at the same depths as the Mac's `data-tree-depth`, then «Not in a tree». The choice is
  *  this phone's (kept over a reload); the Mac's «Show Session Tree» off takes the switch away.
  *  f683eafe what a held press hid is now a ⋯ at the end of the row: Rename (the same rename — the Mac
- *  sidebar follows) and Memo when there is one. A tap elsewhere closes it. A view-only device has no ⋯.
+ *  sidebar follows) and Memo (on every row since the phone writes it — T256). A tap elsewhere closes it. A view-only device has no ⋯.
  *  End session joined the menu in fb-1123 round 2 (T165, decision 0009 amended).
  *
  * T153_SHOTS=<dir> + T153_LABEL save captures before the checks; T153_BEFORE=1 only takes them (the
@@ -159,9 +159,11 @@ test('T153 phone list: Tree is the Mac sidebar\'s tree, kept on this phone, gone
     if (BEFORE) return
 
     // List first (the phone's default), then Tree
-    await expect(phone.getByTestId('phone-layout-list')).toHaveAttribute('aria-pressed', 'true')
-    await tap(cdp, phone, '[data-testid="phone-layout-tree"]')
-    await expect(phone.getByTestId('phone-layout-tree')).toHaveAttribute('aria-pressed', 'true')
+    // (phone-gap-1202: the List · Tree buttons became View ▾ — T248)
+    await expect(phone.getByTestId('phone-list-view')).toHaveAttribute('data-view', 'list')
+    await tap(cdp, phone, '[data-testid="phone-list-view"]')
+    await tap(cdp, phone, '[data-view-option="tree"]')
+    await expect(phone.getByTestId('phone-list-view')).toHaveAttribute('data-view', 'tree')
     await expect.poll(() => phoneRows(phone)).toEqual(macTree)
     await expect(phone.getByTestId('phone-list-folder').filter({ hasText: 'Not in a tree' })).toHaveCount(1)
     // deeper reads further right, by its depth
@@ -174,13 +176,13 @@ test('T153 phone list: Tree is the Mac sidebar\'s tree, kept on this phone, gone
 
     // kept on this phone across a reload
     await phone.reload()
-    await expect(phone.getByTestId('phone-layout-tree')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 })
+    await expect(phone.getByTestId('phone-list-view')).toHaveAttribute('data-view', 'tree', { timeout: 15_000 })
     await expect.poll(() => phoneRows(phone)).toEqual(macTree)
     // a tap on a Tree row still opens that session
     await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${WORKER}"]`)
     await expect(phone.getByTestId('phone-session-title')).toHaveText('T153 worker')
 
-    // the Mac's «Show Session Tree» off: no switch on the phone, the Mac's List order
+    // the Mac's «Show Session Tree» off: no Tree on the phone (View ▾ offers List only — T248), the Mac's List order
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByTestId('settings-category-sidebar').click()
     await page.getByTestId('settings-show-session-tree').click()
@@ -188,8 +190,10 @@ test('T153 phone list: Tree is the Mac sidebar\'s tree, kept on this phone, gone
     // Tree off in Settings: All sessions falls back to List (View ▾ then has no Tree option — T192)
     await expect(page.getByTestId('sidebar-view-menu')).toHaveAttribute('data-view', 'list', { timeout: 15_000 })
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
-    await expect(phone.getByTestId('phone-list-layout')).toHaveCount(0, { timeout: 10_000 })
-    await expect(phone.locator('.phone-list-order')).toHaveText('Mac order')
+    await expect(phone.getByTestId('phone-list-view')).toHaveAttribute('data-view', 'list', { timeout: 10_000 })
+    await tap(cdp, phone, '[data-testid="phone-list-view"]')
+    await expect(phone.locator('[data-view-option]')).toHaveText([/List/])
+    await tap(cdp, phone, '.phone-list-title')
     expect((await phoneRows(phone)).every((row) => row.depth === 0), 'flat rows').toBe(true)
 })
 
@@ -222,7 +226,7 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
     await expect(menu).toHaveCount(0)
     await expect(phone.getByTestId('phone-session-title')).toHaveCount(0)
 
-    // Memo: the memo over the drawer, read-only, first page
+    // Memo: the memo over the drawer, first page, named (T256 tests writing it)
     await tap(cdp, phone, more(CHIEF))
     await tap(cdp, phone, '[data-testid="phone-row-menu-memo"]')
     await expect(phone.getByTestId('phone-memo-panel')).toBeVisible()
@@ -232,9 +236,9 @@ test('T153 phone list: ⋯ opens Rename (the Mac follows) and Memo; a view-only 
     await tap(cdp, phone, '[data-testid="phone-memo-close"]')
     await expect(phone.getByTestId('phone-memo-panel')).toHaveCount(0)
 
-    // a session without a memo: no Memo
+    // a session without a memo: Memo too, since the phone writes the first one (decision 0009 amendment 2026-12-02)
     await tap(cdp, phone, more(TALK))
-    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${TALK}"]`).getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'End session'])
+    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${TALK}"]`).getByRole('menuitem')).toHaveText(['Rename', 'Copy Session ID', 'Memo', 'End session'])
 
     // Rename: the same editor as the held press; the Mac sidebar and the store follow
     await tap(cdp, phone, '[data-testid="phone-row-menu-rename"]')

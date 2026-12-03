@@ -131,20 +131,20 @@ body.phone-body #root {
     gap: 8px;
     padding: 10px 12px 6px;
 }
-.phone-waiting-count {
-    font-size: 11px;
-    color: #fbbf24;
-}
-.phone-list-search-toggle {
-    width: 30px;
-    height: 30px;
-    margin: -6px -6px -6px 0;
+/* the head's icon buttons (fold-all, search): a finger's 44px, the head's height unchanged by the negative margins */
+.phone-list-head-button {
+    width: 44px;
+    height: 44px;
+    margin: -12px -6px -12px -4px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: 8px;
     color: var(--text-secondary);
     flex-shrink: 0;
+}
+.phone-list-head-button:active {
+    background: var(--button-hover-bg);
 }
 .phone-list-search-toggle[aria-pressed='true'] {
     color: var(--text-primary);
@@ -172,31 +172,95 @@ body.phone-body #root {
     outline: none;
 }
 .phone-list-title {
+    min-width: 0;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-.phone-list-order {
-    flex: 1;
-    font-size: 11px;
-    color: var(--text-tertiary);
+/* View ▾ (phone-gap-1202): the Mac sidebar's chip and menu, where List · Tree stood; it pushes the rest right */
+.phone-list-view {
+    position: relative;
+    margin-right: auto;
+    flex-shrink: 0;
 }
-/* List · Tree (7c4165af): the Mac's All sessions switch, small, where «Mac order» stood */
-.phone-list-layout {
-    flex: 1;
-    display: flex;
-    gap: 2px;
-}
-.phone-list-layout button {
-    height: 24px;
+.phone-list-view-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 44px;
+    height: 44px;
+    margin: -12px 0;
     padding: 0 8px;
-    border-radius: 6px;
     font-size: 11px;
+    color: var(--text-secondary);
+    background: none;
+}
+/* the visible chip is the small box drawn inside the 44px target */
+.phone-list-view-chip::before {
+    content: '';
+    position: absolute;
+    inset: 10px 0;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    pointer-events: none;
+}
+.phone-list-view-chip[aria-expanded='true'] {
+    color: var(--text-primary);
+}
+.phone-list-view-chip[aria-expanded='true']::before {
+    border-color: rgba(96, 165, 250, 0.5);
+    background: rgba(59, 130, 246, 0.15);
+}
+.phone-list-view-menu {
+    position: absolute;
+    left: 0;
+    top: 28px;
+    z-index: 6;
+    width: 230px;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: #1a1a22;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.phone-list-view-label {
+    padding: 4px 10px 2px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
     color: var(--text-tertiary);
 }
-.phone-list-layout button[aria-pressed='true'] {
+.phone-list-view-menu button {
+    width: 100%;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    text-align: left;
+    font-size: 14px;
     color: var(--text-primary);
+}
+.phone-list-view-menu button[aria-checked='true'] {
     background: var(--button-hover-bg);
+}
+.phone-list-view-menu button:active {
+    background: var(--button-hover-bg);
+}
+.phone-list-view-option {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+.phone-list-view-hint {
+    font-size: 11px;
+    color: var(--text-tertiary);
 }
 .phone-group-count {
     font-size: 11px;
@@ -387,6 +451,12 @@ body.phone-body #root {
 }
 .phone-dot-idle {
     border-color: var(--text-tertiary);
+}
+/* the sidebar's green dot (bg-emerald-400): the turn ended while the Mac was not looking at it */
+.phone-dot-done {
+    background: #34d399;
+    border-color: #34d399;
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2);
 }
 /* the sidebar's red dot: the last turn ended on an API error */
 .phone-dot-error {
@@ -580,6 +650,34 @@ body.phone-body #root {
 /* the chat's own bottom room for the home indicator */
 .phone-session-body .chat-view {
     padding-bottom: env(safe-area-inset-bottom);
+}
+/* the chat's find bar (🔍 in the header, phone-gap-1202): the Mac's is a small box right of centre for a mouse —
+   here it spans the chat's top, its buttons a finger's 44px, its box 16px (iOS zooms into anything smaller) */
+.phone-session-body .chat-find {
+    top: 6px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    gap: 2px;
+    padding: 0 0 0 10px;
+}
+.phone-session-body .chat-find input {
+    flex: 1;
+    width: auto;
+    height: 44px;
+    font-size: 16px;
+}
+.phone-session-body .chat-find-button {
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.phone-session-body .chat-find-button:active:not(:disabled) {
+    color: var(--chat-fg);
+    background: var(--chat-soft);
 }
 
 /* --- terminal --- */
@@ -1077,7 +1175,7 @@ body.phone-body #root {
     bottom: auto;
 }
 
-/* --- memo pad, read-only (84188aa0): over the chat or terminal, under the header --- */
+/* --- memo pad (84188aa0; written from a drive device, decision 0009 amendment 2026-12-02): over the chat or terminal, under the header --- */
 .phone-memo {
     position: absolute;
     inset: 0;
@@ -1097,9 +1195,103 @@ body.phone-body #root {
 }
 .phone-memo-title {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 13px;
     font-weight: 600;
     color: var(--text-white);
+}
+/* whose memo it is: the list's ⋯ opens it over the drawer, where nothing else says so */
+.phone-memo-session {
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+/* a finger's size (44px) for every control on the pad */
+.phone-memo .phone-icon-button {
+    width: 44px;
+    height: 44px;
+}
+.phone-memo .phone-icon-button:disabled {
+    opacity: 0.35;
+}
+.phone-memo .phone-icon-button.is-danger {
+    color: rgb(248, 113, 113);
+    background: rgba(239, 68, 68, 0.15);
+}
+.phone-memo-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding: 0 6px;
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-memo-status {
+    flex: 1;
+    min-width: 0;
+    padding-left: 4px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.phone-memo-status[data-state='failed'] {
+    color: rgb(248, 113, 113);
+}
+.phone-memo-retry,
+.phone-memo-conflict-actions button {
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--text-white);
+    background: rgba(255, 255, 255, 0.08);
+}
+.phone-memo-conflict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+    color: rgb(253, 230, 138);
+    background: rgba(245, 158, 11, 0.12);
+    border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+}
+.phone-memo-conflict-actions {
+    display: flex;
+    gap: 8px;
+}
+.phone-memo-hidden {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--border-color);
+}
+.phone-memo-input {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    resize: none;
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+    font: inherit;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--text-white);
+    background: transparent;
+    border: 0;
+    outline: none;
+}
+.phone-memo-body.is-writable {
+    cursor: text;
 }
 .phone-memo-page {
     font-size: 12px;

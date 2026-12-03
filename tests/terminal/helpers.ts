@@ -16,6 +16,12 @@ import type { LoopProject, LoopState, LoopDetectionConfig } from '../../src/shar
  */
 
 export const REPO_ROOT = path.resolve(__dirname, '../..')
+/**
+ * The checkout whose built app (`out/`) the tests launch. The specs and fixtures stay this one's; pointing
+ * CLIMANAGER_TEST_APP_ROOT at an older checkout runs today's specs against its build — how a fix is shown to fail
+ * on the code before it without copying specs into that checkout.
+ */
+export const APP_ROOT = process.env.CLIMANAGER_TEST_APP_ROOT ? path.resolve(process.env.CLIMANAGER_TEST_APP_ROOT) : REPO_ROOT
 
 export interface SeedSession {
     id: string
@@ -192,7 +198,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
     fs.writeFileSync(path.join(userDataDir, 'config.json'), JSON.stringify(config))
 
     const app = await electron.launch({
-        args: [path.join(REPO_ROOT, 'out/main/index.js')],
+        args: [path.join(APP_ROOT, 'out/main/index.js')],
         ...appLocale(),
         env: {
             ...process.env,
@@ -588,7 +594,7 @@ export async function launchAppForLoop(opts: LoopLaunchOptions): Promise<LaunchR
     fs.writeFileSync(path.join(userDataDir, 'config.json'), JSON.stringify(config))
 
     const app = await electron.launch({
-        args: [path.join(REPO_ROOT, 'out/main/index.js')],
+        args: [path.join(APP_ROOT, 'out/main/index.js')],
         ...appLocale(),
         env: {
             ...process.env,

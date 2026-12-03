@@ -13,6 +13,8 @@ import { PhoneRenameBar } from './PhoneRenameBar'
 const STATE_TEXT: Partial<Record<PhoneSession['state'], string>> = {
     working: 'Working…',
     error: 'Turn failed',
+    // the Mac sidebar's green dot says the same
+    done: 'Finished — not viewed yet',
     stopped: 'Not running',
     exited: 'Exited'
 }
@@ -149,7 +151,7 @@ export function SessionRow({
                 onOpen(session)
             }}
         >
-            <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" />
+            <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" {...(session.state === 'done' ? { title: 'Finished — not viewed yet' } : {})} />
             <RowIcon session={session} logo={logo} />
             <span className="phone-row-text">
                 <span className="phone-row-name">

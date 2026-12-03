@@ -39,12 +39,12 @@ export function SessionHistoryButtons({ history, onShow }: SessionHistoryButtons
 }
 
 interface ParentSessionButtonProps {
-    /** The sessions that opened this one. Shown only when there is exactly one: with more, Related lists them. */
+    /** The sessions right above this one in its tree. Shown only when there is exactly one: with more, the Map lists them. */
     parents: RelatedEntry[]
     onShow: (sessionId: string) => void
 }
 
-/** A shortcut to the session that opened this one (an orchestrator, a team lead). */
+/** A shortcut to the session above this one (an orchestrator, a team lead, or the one it was dragged onto). */
 export function ParentSessionButton({ parents, onShow }: ParentSessionButtonProps) {
     if (parents.length !== 1) return null
     const parent = parents[0].session
@@ -52,7 +52,7 @@ export function ParentSessionButton({ parents, onShow }: ParentSessionButtonProp
         <button
             onClick={() => onShow(parent.id)}
             className="flex items-center gap-1 max-w-[180px] px-2 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors no-drag"
-            title={`Go to the session that opened this one: ${parent.name}`}
+            title={`Go to the session above this one: ${parent.name}`}
             data-parent-session={parent.id}
         >
             <CornerLeftUp size={13} className="shrink-0" />

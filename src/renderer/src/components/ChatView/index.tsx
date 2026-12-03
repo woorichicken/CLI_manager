@@ -783,7 +783,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         partial={Boolean(snapshot && (snapshot.truncated || snapshot.totalTurns > snapshot.turns.length))}
                         onClose={() => {
                             setFind((current) => ({ open: false, focus: current.focus }))
-                            window.setTimeout(() => composer.current?.focus(), 0)
+                            // a touch screen (the phone's 🔍): focusing the message box would raise the keyboard nobody asked for
+                            if (!touch) window.setTimeout(() => composer.current?.focus(), 0)
                         }}
                     />
                 )}

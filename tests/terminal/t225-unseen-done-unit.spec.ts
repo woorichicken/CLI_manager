@@ -88,6 +88,25 @@ test.describe('T225 unseen done', () => {
         expect(step('b', { busy: false })).toEqual([{ sessionId: 'a', state: 'idle' }, { sessionId: 'b', state: 'idle' }])
     })
 
+    test('nudge judges at once while running, and does nothing while off (#235 review, r3-pr5)', () => {
+        const { p, unseen, step, sent } = setup()
+        unseen.setOnScreen(['home'])
+        step('a', { busy: true })
+        step('a', { busy: false })
+        const off = sent.length
+        p.nudge()
+        expect(sent.length).toBe(off)
+        p.start()
+        try {
+            unseen.setOnScreen(['a'])
+            const before = sent.length
+            p.nudge()
+            expect(sent.slice(before)).toEqual([{ enabled: true, running: true, reset: false, changes: [{ sessionId: 'a', state: 'idle' }] }])
+        } finally {
+            p.stop()
+        }
+    })
+
     test('a question and an error win over done', () => {
         const errors = new Map<string, string>()
         const { unseen, step } = setup({ errors })

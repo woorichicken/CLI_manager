@@ -1,10 +1,14 @@
-import { BrowserWindow, ipcMain, powerMonitor } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import os from 'os'
 import { join } from 'path'
 import type { ConversationService } from '../ConversationService'
 import { saveChatAttachment } from '../chatAttachments'
 import { maskSecretLines, type MaskOptions } from '../maskSecrets'
 import { SessionScreenStatusPoller } from '../SessionScreenStatus'
+import { personAtDesk } from '../atDesk'
+import type { UnseenDone } from '../UnseenDone'
+import { phoneSessionState } from './phoneSessionState'
+import { relatedForPhone } from './phoneRelated'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
@@ -35,8 +39,6 @@ import type { PhoneFeedbackDeps } from './phoneFeedback'
  */
 
 export const PHONE_STATE_CHANNEL = 'phone-state-changed'
-/** a person who has not touched the Mac this long is not "at the Mac" */
-const AT_MAC_IDLE_SECONDS = 120
 
 export interface PhoneSetupDeps {
     /** A remote session's connection (decision 0018): the phone's host tag shows it. */
@@ -53,11 +55,18 @@ export interface PhoneSetupDeps {
     agentSwapRun?: AgentSwapRun
     /** the Control API's rename: the sidebar follows at once. Returns the name kept, null for no such session */
     renameSession?(sessionId: string, name: string): string | null
+    /** the memo written from the phone (ControlApiService.setSessionMemo): false for no such session */
+    writeMemo?(sessionId: string, pages: string[]): boolean
     /** the Control API's close (sidebar, store, relations, inbox follow): false for no such session */
     endSession?(sessionId: string, by: string): boolean
     hookStatus(id: string): AgentStatusUpdate | null
     /** the API error a Claude session's last turn ended on (the sidebar's red dot, fb-1123 3239a243) */
     lastTurnError?(id: string): string | null
+    /**
+     * "Finished — not viewed yet" for the list's dots: the phone poller's own marks, judged by the Mac's "seen" (main
+     * window focused, at the Mac, on its screen) — a session opened on the phone is not seen. Absent: no `done`.
+     */
+    unseenDone?: UnseenDone
     broadcast(channel: string, payload: unknown): void
     mask: MaskOptions
     userDataDir: string
@@ -105,7 +114,8 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             const override = process.env.CLIMANGER_TEST_USERDATA ? (globalThis as { __phoneMacInUse?: boolean }).__phoneMacInUse : undefined
             if (override !== undefined) return override
             const front = BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized() && w.isFocused())
-            return front && powerMonitor.getSystemIdleTime() < AT_MAC_IDLE_SECONDS
+            // the idle rule is the one "Finished — not viewed yet" uses (main/atDesk.ts)
+            return front && personAtDesk()
         },
         session: findSession
     })
@@ -117,10 +127,24 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         mirror: deps.mirror,
         hookStatus: deps.hookStatus,
         ...(deps.lastTurnError ? { lastTurnError: deps.lastTurnError } : {}),
+        ...(deps.unseenDone ? { unseenDone: deps.unseenDone } : {}),
         publish: (message) => {
             if (message.changes.length > 0) server.statusChanged(message.changes)
         }
     })
+
+    // The sessions the sidebar draws, in its order (sessionsInSidebarOrder, or the renderer's own when it reported one)
+    const drawnSessions = (all: Workspace[], settings: UserSettings | undefined, folders: WorkspaceFolder[]): SessionEntry[] => {
+        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, settings?.showPlayground ?? true)
+        const reported = deps.sidebarSessionOrder()
+        if (!reported) return loadOrder
+        // The renderer's order wins (a workspace drag lives only there). Names, pins and folders are
+        // read fresh from the store; a session it has not reported yet follows in load order.
+        const byId = new Map(all.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, { workspace, session }] as const)))
+        const listed = reported.map((id) => byId.get(id)).filter((entry): entry is SessionEntry => entry !== undefined)
+        const seen = new Set(listed.map((entry) => entry.session.id))
+        return [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
+    }
 
     const listSessions = (): PhoneSessionsResponse => {
         const dots = new Map(poller.snapshot().changes.map((c) => [c.sessionId, c]))
@@ -131,17 +155,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         // draws sessions in (sessionsInSidebarOrder) → pinned first, then recently viewed
         // (orderForAllSessions) → session folders first (groupBySessionFolder).
         const all = workspaces()
-        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, settings?.showPlayground ?? true)
-        const reported = deps.sidebarSessionOrder()
-        let drawn: SessionEntry[] = loadOrder
-        if (reported) {
-            // The renderer's order wins (a workspace drag lives only there). Names, pins and folders are
-            // read fresh from the store; a session it has not reported yet follows in load order.
-            const byId = new Map(all.flatMap((workspace) => (workspace.sessions ?? []).map((session) => [session.id, { workspace, session }] as const)))
-            const listed = reported.map((id) => byId.get(id)).filter((entry): entry is SessionEntry => entry !== undefined)
-            const seen = new Set(listed.map((entry) => entry.session.id))
-            drawn = [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
-        }
+        const drawn = drawnSessions(all, settings, folders)
         // Reply threads are sent flagged, not as rows (1b965ad1 — as the Mac sidebar): the phone's
         // search finds them, its List and Tree skip them, and the tree is built without them.
         const relations = deps.sessionRelations?.() ?? []
@@ -161,12 +175,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const templateLogos: Record<string, string> = {}
         const sessions = ordered.map(({ workspace, session }): PhoneSession => {
             const dot = dots.get(session.id)
-            let state: PhoneSessionState = 'idle'
-            if (!deps.terminals.hasTerminal(session.id)) state = 'stopped'
-            else if (deps.mirror.hasExited(session.id)) state = 'exited'
-            else if (dot?.state === 'waiting') state = 'waiting'
-            else if (dot?.state === 'working') state = 'working'
-            else if (dot?.state === 'error') state = 'error'
+            const state: PhoneSessionState = phoneSessionState(deps.terminals.hasTerminal(session.id), deps.mirror.hasExited(session.id), dot)
             // a remote session's agent is the conversation found on its host (0018 ②)
             const agent = chatAgentOf(session.cliToolName) ?? session.remote?.conversation?.agent ?? null
             const hostState = session.remote ? deps.remoteState?.(session.id) : undefined
@@ -232,6 +241,16 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         }
         return null
     }
+    // the Related sheet (phoneRelated.ts): over the sessions the list sends as rows, so each one opens on the phone
+    const readRelated = (id: string) => {
+        const all = workspaces()
+        const settings = deps.store.get('settings') as UserSettings | undefined
+        const folders = (deps.store.get('folders') as WorkspaceFolder[] | undefined) ?? []
+        const relations = deps.sessionRelations?.() ?? []
+        const unlisted = unlistedSessionIds(relations, all)
+        const listed = drawnSessions(all, settings, folders).filter((entry) => !unlisted.has(entry.session.id))
+        return relatedForPhone(relations, listed, all, id)
+    }
     const filledMemoPages = (session: { memo?: string; memoPages?: string[] }): number =>
         [session.memo ?? '', ...(session.memoPages ?? [])].filter((page) => page.trim() !== '').length
 
@@ -268,12 +287,16 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         sessionExists,
         usage,
         readMemo,
+        readRelated,
         ...(deps.renameSession ? { renameSession: deps.renameSession } : {}),
+        ...(deps.writeMemo ? { writeMemo: deps.writeMemo } : {}),
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),
         maskLine,
+        // a memo page is masked whole, as a file is (0010): a private key's body goes with its BEGIN line
+        maskLines: (lines: string[]) => maskSecretLines(lines, { ...deps.mask, joinLines: false }).lines,
         recordPhoneInput: (sessionId, detail) => deps.eventLog.record(sessionId, 'phone-input', detail),
         terminals: deps.terminals,
         files: {

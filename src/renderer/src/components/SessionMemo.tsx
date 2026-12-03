@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useImperativeHandle, forwardRef } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, StickyNote, Trash2, X } from 'lucide-react'
 import type { MemoShortcutAction } from '../../../shared/types'
 import { useShortcutHint } from '../utils/shortcutHints'
@@ -105,6 +105,36 @@ export function deleteMemoPage(pages: string[], index: number): { pages: string[
     return { pages: rest, index: Math.min(index, rest.length - 1) }
 }
 
+/**
+ * Memos written from the phone (decision 0009 amendment 2026-12-02). The pad saves over IPC without telling
+ * App, so App's copy of a session can be older than the pad — and a phone write that puts that older text
+ * back would look like no change through `initialMemo`. The event says outright that the pad changed.
+ * One listener for every pad (a listener per pad would be one per session on the same channel).
+ */
+interface MemoWrite {
+    seq: number
+    pages: string[]
+}
+const memoWrites = new Map<string, MemoWrite>()
+const memoWriteListeners = new Set<() => void>()
+let memoWriteSeq = 0
+let memoWritesHeard = false
+
+function subscribeMemoWrites(listener: () => void): () => void {
+    if (!memoWritesHeard && typeof window !== 'undefined' && window.api?.onControlApiSession) {
+        memoWritesHeard = true
+        window.api.onControlApiSession((event) => {
+            if (event.type !== 'updated' || !event.memoWritten || !event.session) return
+            memoWrites.set(event.sessionId, { seq: ++memoWriteSeq, pages: memoPagesOf(event.session.memo, event.session.memoPages) })
+            for (const notify of memoWriteListeners) notify()
+        })
+    }
+    memoWriteListeners.add(listener)
+    return () => {
+        memoWriteListeners.delete(listener)
+    }
+}
+
 // Focus the xterm terminal in the same container
 function focusTerminal(sessionId: string): void {
     const xtermEl = document.querySelector(`[data-session-id="${sessionId}"] .xterm textarea`) as HTMLElement | null
@@ -144,6 +174,19 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             setPageIndex(index => Math.min(index, stored.length - 1))
             setConfirmingDelete(false)
         }, [storedPagesKey, sessionId])
+
+        // Written from the phone: shown at once — unless this pad is about to save, and then the Mac's typing wins.
+        const phoneWrite = useSyncExternalStore(subscribeMemoWrites, () => memoWrites.get(sessionId))
+        // a write heard before this pad was made is already in what it started from
+        const seenWriteSeqRef = useRef(phoneWrite?.seq ?? 0)
+        useEffect(() => {
+            if (!phoneWrite || phoneWrite.seq <= seenWriteSeqRef.current) return
+            seenWriteSeqRef.current = phoneWrite.seq
+            if (saveTimerRef.current) return
+            setPages(phoneWrite.pages)
+            setPageIndex(index => Math.min(index, phoneWrite.pages.length - 1))
+            setConfirmingDelete(false)
+        }, [phoneWrite])
 
         // Auto-save memo with debounce. Every save sends all pages, so the last one written wins whole.
         const savePages = useCallback((next: string[]) => {
