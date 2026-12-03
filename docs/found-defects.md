@@ -23,6 +23,20 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 Settings › Plugins 「Open in a tab」 — 아무것도 안 바꿨는데 「Save or Cancel your other changes」 로 Settings 가 남는다
+- Date: 2026-12-03
+- Where: `src/renderer/src/components/Settings.tsx` 「Open in a tab」 처리(loaded ↔ 현재 settings·templates·loop JSON 비교).
+- What: 시험 앱(`launchAppWithWorkspaces`, settings 를 시드하지 않음)에서 Settings › Plugins 를 열고 0.8초 이상 뒤 「Open in a tab」 → 탭은 열리지만 안내 문구와 함께 Settings 가 남는다. Browse 를 열기 전·후 둘 다(스크래치 2회). T272 는 settings 를 시드하고 열자마자 눌러 통과한다 — 원인이 시드인지, 연 뒤 시간이 지나 settings 가 바뀌는 타이밍인지는 가르지 못했다. 후자면 실사용자에게도 난다.
+- Surfaced by: QA 12-03 fix-plugins(T281 작성 중). T281 은 Cancel 로 우회한다.
+- Fix direction: 연 직후와 0.8초 뒤의 `JSON.stringify(settings)` 차이를 찍어 어느 필드가 바뀌는지 본다. 열 때 채워지는 기본값이면 loaded 를 그 뒤에 잡는다.
+
+### ❓ 플러그인 분할 칸 — 전역이 켜진 채 같은 플러그인 패널을 두 번 열면 칸이 2개
+- Date: 2026-12-03
+- Where: `src/renderer/src/hooks/useDocPanes.ts` `placeBeside`(플러그인이어도 늘 새 칸).
+- What: 탭은 플러그인당 하나인데 분할 칸은 같은 플러그인을 여러 칸에 연다. 의도인지 정해진 적 없다. 6e3257ff 의 「칸 2개」는 꺼진 칸이 남아서였고 그건 고쳤다(T282).
+- Surfaced by: QA 12-03 fix-plugins.
+- Fix direction: 하나로 둘 거면 `placeBeside` 가 같은 플러그인 칸이 있으면 그 칸을 활성으로만 만든다.
+
 ### 🐛 폰 메모 쓰기 — 가린 글과 똑같은 글자의 쪽이 있으면 쪽을 지울 때 비밀 쪽이 대신 빠질 수 있다
 - Date: 2026-12-02
 - Where: `src/main/phone/phoneMemo.ts` `restorePhoneMemo` 의 쪽 맞춤(같은 자리 → 남은 것 중 첫 일치).

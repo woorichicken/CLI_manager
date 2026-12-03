@@ -13,13 +13,11 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow } fro
  * Settings › Plugins and the Plugins tab (`app:plugins`).
  *
  * A local search server stands in for api.github.com (`CLIMANAGER_TEST_PLUGIN_SEARCH_BASE`). The «slow» answer is held
- * back; judged by what reached the server (the «fast» words were sent) and by the rows once the late slow answer has
+ * back until the test lets it go (no timer); judged by what reached the server (the «fast» words were sent) and by the rows once the late slow answer has
  * actually been sent (only acme/fast — the late one is dropped by the newest-ticket rule).
  *
  * Fails on the code before this change: no «fast» request reaches the server. T281_SHOTS=<dir> saves captures.
  */
-
-const SLOW_MS = 1_500
 
 let result: LaunchResult | null = null
 let server: http.Server | null = null
@@ -45,16 +43,19 @@ interface SearchServer {
     words: string[]
     /** how many «slow» answers have been written out */
     slowSent: { count: number }
+    /** lets the held «slow» answers go — the test decides when, not a timer */
+    releaseSlow: () => void
 }
 
 async function searchServer(): Promise<SearchServer> {
     const words: string[] = []
     const slowSent = { count: 0 }
+    const held: Array<() => void> = []
     server = http.createServer((request, response) => {
         const typed = (new URL(request.url ?? '/', 'http://localhost').searchParams.get('q') ?? '').split(' ').slice(1).join(' ')
         words.push(typed)
         const name = typed.includes('slow') ? 'slow' : typed.includes('fast') ? 'fast' : 'initial'
-        setTimeout(() => {
+        const answer = (): void => {
             if (response.destroyed) return
             response.writeHead(200, { 'content-type': 'application/json' })
             response.end(
@@ -67,10 +68,15 @@ async function searchServer(): Promise<SearchServer> {
                     if (name === 'slow') slowSent.count++
                 }
             )
-        }, name === 'slow' ? SLOW_MS : 30)
+        }
+        if (name === 'slow') held.push(answer)
+        else setTimeout(answer, 30)
     })
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
-    return { base: `http://127.0.0.1:${(server!.address() as AddressInfo).port}`, words, slowSent }
+    const releaseSlow = (): void => {
+        for (const answer of held.splice(0)) answer()
+    }
+    return { base: `http://127.0.0.1:${(server!.address() as AddressInfo).port}`, words, slowSent, releaseSlow }
 }
 
 /** One round: open Browse, search «slow», and while it waits type «fast» and press Enter. */
@@ -93,7 +99,8 @@ async function raceRound(page: Page, browse: Locator, search: SearchServer, labe
     await expect
         .poll(() => search.words.slice(before.words).includes('fast'), { message: `${label}: Enter on «fast» while «slow» waits sends a search`, timeout: 3_000 })
         .toBe(true)
-    // the late slow answer has really been sent; give the renderer a moment to get it
+    // now the slow answer goes, after the fast one; once it is really sent, give the renderer a moment to get it
+    search.releaseSlow()
     await expect.poll(() => search.slowSent.count, { message: `${label}: the slow answer was sent`, timeout: 5_000 }).toBeGreaterThan(before.slow)
     await page.waitForTimeout(400)
     await expect(browse.locator('[data-browse-repo="acme/fast"]'), `${label}: the newest search's row`).toBeVisible()
