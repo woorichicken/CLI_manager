@@ -92,6 +92,11 @@ export interface ConversationTurn {
      * name, `client` the API client. Absent: the person's — or one the app could not match.
      */
     via?: { kind: 'api'; from?: string; client?: string }
+    /**
+     * A thread's first message went with the work-session brief in front (threadBrief.ts, fb-1204 a71d6af7): the
+     * parts hold the person's words only, this is the note, and the bubble says a note went with them.
+     */
+    threadBrief?: string
 }
 
 export type ConversationAgent = 'claude' | 'codex'

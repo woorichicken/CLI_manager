@@ -31,6 +31,7 @@ import { remoteHostLabel } from '../shared/remoteSession'
 import type { SessionRelationAnchor } from '../shared/types'
 import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
+import { briefSkips, stripThreadBrief, withThreadBrief } from './threadBrief'
 
 /**
  * The Chat view's main-process side: one conversation per terminal session,
@@ -221,6 +222,11 @@ export interface ConversationServiceDeps {
     idleKeepMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[]): ConversationTurn[]
+    /**
+     * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
+     * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
+     */
+    threadForkedAt?(sessionId: string): number | null
 }
 
 interface Watched {
@@ -320,6 +326,11 @@ export class ConversationService {
      * so they outlive a closed view, until Retry or ✕ (or the session closes). Never typed again on their own.
      */
     private readonly unsent = new Map<string, UnsentItem[]>()
+    /**
+     * Threads whose first message went with the brief while this app runs (fb-1204 a71d6af7): a second message sent
+     * before the agent records the first must not get it again. After a restart the transcript says it (`needsBrief`).
+     */
+    private readonly briefedThreads = new Set<string>()
     private timer: NodeJS.Timeout | null = null
     private polling = false
 
@@ -371,6 +382,7 @@ export class ConversationService {
         if (idleTimer) clearTimeout(idleTimer)
         this.watched.delete(sessionId)
         this.unsent.delete(sessionId)
+        this.briefedThreads.delete(sessionId)
         this.lastAnswer.delete(sessionId)
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
@@ -409,7 +421,9 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             if (read === null) return { ...base, agent, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
             // matched over the whole read: an entry whose turn is above the page must not take a later one
-            const all = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
+            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
+            // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
+            const all = stripThreadBrief(marked)
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -497,6 +511,44 @@ export class ConversationService {
     }
 
     /**
+     * Whether `text`, typed by the Chat into `sessionId` now, goes with the work-session brief in front (fb-1204
+     * a71d6af7): the session is a reply thread, the text is not a `/` command or `!` line, the brief has not gone
+     * this run, and the thread has no words of its own yet — its transcript since the fork (a Whole fork copies the
+     * parent's records with their old times) holds no user turn. Unreadable: it gets the brief.
+     */
+    private needsBrief(sessionId: string, text: string): boolean {
+        const forkedAt = this.deps.threadForkedAt?.(sessionId)
+        if (forkedAt === null || forkedAt === undefined || this.briefedThreads.has(sessionId) || briefSkips(text)) return false
+        if (text.length + withThreadBrief('').length > MAX_TEXT_LENGTH) return false
+        const info = this.deps.session(sessionId)
+        const agent = drivenAgentOf(info)
+        if (!info || !agent) return false
+        if (!info.cliSessionId) return true
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            return !read || !turnsAfterFork(read.turns, forkedAt).some((turn) => turn.role === 'user')
+        } catch (error) {
+            console.warn('[conversation] thread brief read failed', sessionId, error)
+            return true
+        }
+    }
+
+    /**
+     * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front.
+     * A send refused before its keys went (a question came up) leaves the brief for the next one.
+     */
+    private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
+        if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
+        this.briefedThreads.add(sessionId)
+        try {
+            return await this.deps.type(sessionId, withThreadBrief(text), allowed)
+        } catch (error) {
+            this.briefedThreads.delete(sessionId)
+            throw error
+        }
+    }
+
+    /**
      * «Fork into a new session» from one reply. The reply is read again here: the view's index and
      * time must still name the same agent turn, or the fork is refused (the conversation moved on, a
      * /clear). Nothing is typed into this session — the new one gets the command and the first message.
@@ -547,7 +599,10 @@ export class ConversationService {
         } catch {
             return { status: 'rejected', reason: 'no_conversation', message: 'The linked conversation id cannot be forked.' }
         }
-        const prompt = forkFirstMessage({ turns, turnIndex: index, agent, sourceName: info.name?.trim() || 'Session', scope, message, quote: request.quote === true })
+        const words = forkFirstMessage({ turns, turnIndex: index, agent, sourceName: info.name?.trim() || 'Session', scope, message, quote: request.quote === true })
+        // the thread's first message says it does this reply itself (fb-1204 a71d6af7); a bare Whole sends none — its first Chat send will
+        const briefed = words !== '' && !briefSkips(words)
+        const prompt = briefed ? withThreadBrief(words) : words
         if (prompt.length > MAX_TEXT_LENGTH) return { status: 'rejected', reason: 'too_large', message: `The message is limited to ${MAX_TEXT_LENGTH} characters.` }
         if (sender && !sender.allowed()) return REVOKED
         try {
@@ -563,6 +618,7 @@ export class ConversationService {
                 ...(sender ? { allowed: sender.allowed } : {}),
                 ...(options.aiClient ? { aiClient: options.aiClient } : {})
             })
+            if (briefed && opened.messageSent) this.briefedThreads.add(opened.sessionId)
             return { status: 'forked', ...opened }
         } catch (error) {
             const code = (error as { code?: string }).code
@@ -649,7 +705,7 @@ export class ConversationService {
         return this.inLane(sessionId, async () => {
             try {
                 if (sender && !sender.allowed()) return REVOKED
-                const submitted = await this.deps.type(sessionId, text, sender?.allowed)
+                const submitted = await this.typeChat(sessionId, text, sender?.allowed)
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
             } catch (error) {
@@ -895,7 +951,7 @@ export class ConversationService {
         try {
             // not put back in the queue when unsubmitted: the text is in the terminal's box, a later send would
             // type it twice — a «Not sent» row keeps it, retried only by the person
-            if (!(await this.deps.type(sessionId, message.text, allowed))) {
+            if (!(await this.typeChat(sessionId, message.text, allowed))) {
                 this.markUnsent(sessionId, message, 'not_submitted')
                 return NOT_SUBMITTED
             }
@@ -1355,7 +1411,8 @@ export class ConversationService {
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
         // when the box holds just them, the box empties and the whole message comes back.
-        if (returned?.trim() && holdsReturnedPrompt(box, returned)) {
+        // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
+        if (returned?.trim() && (holdsReturnedPrompt(box, returned) || holdsReturnedPrompt(box, withThreadBrief(returned)))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
             if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS))) return { status: 'left', reason: 'not_cleared' }
             return { status: 'moved', text: returned.replace(/\s+$/, '') }
@@ -1529,7 +1586,7 @@ export class ConversationService {
             entry.sending = true
             try {
                 // left in the terminal's box: not queued again (typing it twice) — a «Not sent» row says where it is
-                if (!(await this.deps.type(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
+                if (!(await this.typeChat(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
                 else this.noteTerminalCommand(sessionId, entry, message)
             } catch (error) {
                 // A question appeared between the check and the typing: put it back and wait.

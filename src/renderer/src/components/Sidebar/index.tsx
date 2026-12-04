@@ -860,7 +860,8 @@ export function Sidebar({
     // the folder view and ⌘[ ] keep every session.
     const labelFilter = useSessionLabelFilter()
     const knownTags = useMemo(() => tagsInUse(workspaces.flatMap(w => w.sessions)), [workspaces])
-    const anyLabels = knownTags.length > 0 || workspaces.some(w => w.sessions.some(s => s.role))
+    // a reply thread opens with role work (fb-1204 a71d6af7) but the lists leave it out: it alone does not bring the button
+    const anyLabels = knownTags.length > 0 || listedWorkspaces.some(w => w.sessions.some(s => s.role))
     const labelledSessionEntries = labelFilter.active
         ? allSessionEntries.filter(entry => matchesSessionLabels(entry.session, labelFilter.filter))
         : allSessionEntries

@@ -69,6 +69,11 @@ stored), session folders (one per session), and the AI mark. None says what a se
 - **2026-12-04 — names lose their prefixes** (the author, through the fb-1203 lead): the app's own reader of a prefix,
   the Related list's «Talk» tag (`isTalkSession`, Mac list and the phone's Related sheet), reads `role === 'talk'`; an
   old `대화:` name counts only when the session has no role (T289). The skills stop writing prefixes on their side.
+- **2026-12-04 — a reply thread opens as `work`** (fb-1204 a71d6af7, the lead's call beside the person's answer): every
+  «Reply in thread» (Chat, phone, `POST /v1/sessions/:id/fork`) stores `role: 'work'` when it opens the session
+  (`ControlApiService.openFork`) — a thread resumed a lead's conversation and went on handing work out. Set once; a role
+  the person picks later stays. Threads are out of the session lists, so a thread's role alone does not show the
+  filter button. Its first message also carries a one-line work-session brief (`src/main/threadBrief.ts`, T308·T309).
 
 ## Consequences
 

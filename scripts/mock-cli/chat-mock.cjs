@@ -79,7 +79,8 @@
  *             answers name that model. Bare `/model`, `/config`: a panel only the terminal shows (Esc closes it).
  *   anything else: the turn works for --work-ms, then answers "Echo: <text>" with a small table.
  * Arrows move the highlighted option; Enter picks it and prints `CHOSE: <label>` (or `CHOSE: custom <text>`).
- * Every submitted prompt prints `ANSWER[n]: <text>`. Enter while a turn works holds the text (`HELD: <text>`)
+ * Every submitted prompt prints `ANSWER[n]: <text>` (a reply thread's first one also `BRIEF[n]: received` — the app's brief
+ * line is recorded with it and taken off what the mock acts on). Enter while a turn works holds the text (`HELD: <text>`)
  * and submits it when the turn ends, as Claude Code queues it. Esc while a turn works stops it (`INTERRUPTED`),
  * recording "[Request interrupted by user]" as Claude Code does.
  * Answers record a model (`claude-opus-5-5`, effort `high`, usage) — Codex: a turn_context (gpt-6-luna,
@@ -697,11 +698,17 @@ function choose() {
     draw()
 }
 
-function submit(text) {
+function submit(typed) {
+    // a reply thread's first message comes with the app's work-session brief in front (fb-1204 a71d6af7,
+    // src/main/threadBrief.ts): recorded and given back on Esc as typed, said once as `BRIEF[n]`, and the rest is
+    // the message the mock acts on — `TABLE` sent first in a thread is still the table
+    const brief = /^\[Thread\] [^\n]*\n([\s\S]*)$/.exec(typed)
+    const text = brief ? brief[1] : typed
     // a new turn: the old suggestion goes
     suggestion = null
-    lastPrompt = text
+    lastPrompt = typed
     submitted++
+    if (brief) say(`BRIEF[${submitted}]: received`)
     say(`> ${text}`)
     say(`ANSWER[${submitted}]: ${text.includes('\n') ? `lines=${text.split('\n').length}` : text}`)
     const model = /^\/model(?:\s+(\S+))?\s*$/.exec(text)
@@ -734,7 +741,7 @@ function submit(text) {
         answerTurn(text, `Skill ${skill[1]} ran.`)
         return
     }
-    recordUser(text)
+    recordUser(typed)
     if (text === 'ASK') openMenu(AGENT === 'codex' ? 'codex-trust' : 'permission')
     else if (text === 'QUESTION') openMenu('question')
     else if (text === 'FORM' && AGENT !== 'codex') openMenu('form')
