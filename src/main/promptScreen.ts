@@ -417,9 +417,13 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     }
     const asked = agent === 'claude' && !confirm && firstOptionRow > 0 ? claudeQuestionRows(above) : -1
     // the review without its question (2.1.335+): its heading stands for it, the answers are under it
-    const headingAt = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n') &&
+    const foundHeading = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n') &&
         !above.some((line) => REVIEW_QUESTION.test(line.trim()))
         ? findLast(above, (line) => REVIEW_HEADING.test(line.trim()))
+        : -1
+    // the heading of the review, not words an answer wrote: an answer (`● question`) is the first thing under it
+    const headingAt = foundHeading >= 0 && /^●\s/.test(above.slice(foundHeading + 1).map((line) => line.replace(/^[\s│]+/, '')).find((line) => line.trim() !== '') ?? '')
+        ? foundHeading
         : -1
     // marked by the heading alone: that review, Submit answers and Cancel, or nothing
     if (!marked && headingAt < 0) return null

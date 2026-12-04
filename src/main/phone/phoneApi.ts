@@ -35,7 +35,8 @@ import { sameOrigin, type PhoneAccess } from './phoneAccess'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
-import { handlePhoneFile, isPhoneFilePath, type PhoneFilesDeps } from './phoneFiles'
+import { handlePhoneFile, isPhoneFilePath, phoneAttachmentImage, type PhoneFilesDeps } from './phoneFiles'
+import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
 import type { ChatSender } from '../ConversationService'
@@ -135,6 +136,8 @@ export interface PhoneApiDeps {
     moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
+    /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
+    attachmentRoot?: string
     /** the Chat box's `@` «Sessions» group, as the Mac's lists it (phoneMentions.ts). Absent: an empty group */
     sessionMentions?(sessionId: string, query: string): SessionMention[]
     /** the Chat box's `@` file names under the session's folder — names only, protected files left out (phoneMentions.ts). Absent: none */
@@ -156,6 +159,11 @@ const MAX_MENTION_QUERY = 200
  * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
  * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
  */
+function headerValue(req: http.IncomingMessage, name: string): string | null {
+    const value = req.headers[name]
+    return (Array.isArray(value) ? value[0] : value) ?? null
+}
+
 function askedByThePage(req: http.IncomingMessage): boolean {
     const header = (name: string): string | undefined => {
         const value = req.headers[name]
@@ -453,9 +461,21 @@ async function handleChat(
             }
             case 'image': {
                 const ref = url.searchParams.get('ref') ?? ''
-                // a picture the person attached is a file on the Mac: a view-only device opens no files (0010), it keeps the chip
-                if (ref.startsWith(ATTACHMENT_IMAGE_REF) && deps.access.role !== 'drive') {
-                    send(res, 200, { image: null })
+                // a picture the person attached is a file on the Mac: it takes the file links' road (0010, openGrantedFile) —
+                // drive only, from the page, the phone's picture limit. Refused: null, and the bubble keeps its chip
+                if (ref.startsWith(ATTACHMENT_IMAGE_REF)) {
+                    const image = deps.files && askedByThePage(req)
+                        ? await phoneAttachmentImage(sessionId, ref.slice(ATTACHMENT_IMAGE_REF.length), {
+                              files: deps.files,
+                              role: deps.access.role,
+                              fetchSite: headerValue(req, 'sec-fetch-site'),
+                              sessionExists: deps.sessionExists,
+                              mentionedPaths: (id) => c.mentionedPaths(id),
+                              stillAllowed: deps.stillAllowed,
+                              attachmentRoot: deps.attachmentRoot ?? chatAttachmentRoot()
+                          })
+                        : null
+                    send(res, 200, { image })
                     return
                 }
                 send(res, 200, { image: await c.getImage(sessionId, ref) })

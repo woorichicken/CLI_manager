@@ -7,6 +7,8 @@ import { readChatAttachmentImage } from '../../src/main/chatAttachments'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { ATTACHMENT_IMAGE_REF } from '../../src/shared/conversation'
+import { PHONE_IMAGE_PREVIEW_BYTES } from '../../src/shared/phone'
+import { phoneAttachmentImage } from '../../src/main/phone/phoneFiles'
 
 /**
  * T295 — fb-1204 Chat, the parts without an app.
@@ -60,6 +62,9 @@ test.describe('T295 4a695796 the 2.1.336 review of two answers is a card', () =>
         expect(readPrompt(lines.map((line) => line.replace('2. Cancel', '2. Later')), 'claude')).toBeNull()
         // the heading in the agent's own answer, a list under it: words, not the dialog
         expect(readPrompt(['⏺ Review your answers', '', '  1. Submit answers', '  2. Cancel', '', '─'.repeat(40), '❯ ', '─'.repeat(40)], 'claude')).toBeNull()
+        // PR #279 review: no input box at all, the agent's words are the heading and a list — no answer under the heading
+        expect(readPrompt(['Some notes.', '', 'Review your answers', '', '1. Submit answers', '2. Cancel'], 'claude')).toBeNull()
+        expect(readPrompt(['Review your answers', '', 'Then pick one:', '❯ 1. Submit answers', '  2. Cancel'], 'claude')).toBeNull()
     })
 })
 
@@ -143,8 +148,81 @@ test.describe('T295 1c521ddd an attached picture is read from the attachments fo
         expect(await service.getImage('s', `${ATTACHMENT_IMAGE_REF}${named}`)).toBe(`data:image/png;base64,${PNG.toString('base64')}`)
         // the same folder, a file this conversation never named: a ref is no key to it
         expect(await service.getImage('s', `${ATTACHMENT_IMAGE_REF}${other}`)).toBeNull()
+        // a message that attaches a picture moments after a reading: the moment's reading is not the last word
+        fs.appendFileSync(file, JSON.stringify({ type: 'user', uuid: '00000000-0000-4000-8000-000000000003', timestamp: '2026-12-04T01:00:02.000Z', message: { role: 'user', content: `@${other} and this` } }) + '\n')
+        expect(await service.getImage('s', `${ATTACHMENT_IMAGE_REF}${other}`)).toBe(`data:image/png;base64,${PNG.toString('base64')}`)
         // a remote session's paths are the host's
         remote = true
         expect(await service.getImage('s', `${ATTACHMENT_IMAGE_REF}${named}`)).toBeNull()
+    })
+})
+
+test.describe('T295 1c521ddd the phone draws an attached picture through the file links\' road (0010)', () => {
+    test('drive, from the page, named, a picture under the phone limit: a data: URL — anything else: nothing', async () => {
+        const { home, root } = folders()
+        const named = path.join(root, '2026-12-04', '1764800000000-cccc3333.png')
+        fs.writeFileSync(named, PNG)
+        const unnamed = path.join(root, '2026-12-04', '1764800000001-dddd4444.png')
+        fs.writeFileSync(unnamed, PNG)
+        // the phone's picture limit (10 MB), not the attachment limit (32 MB)
+        const big = path.join(root, '2026-12-04', '1764800000002-eeee5555.png')
+        fs.closeSync(fs.openSync(big, 'w'))
+        fs.truncateSync(big, PHONE_IMAGE_PREVIEW_BYTES + 1)
+        const notes = path.join(root, '2026-12-04', 'notes.txt')
+        fs.writeFileSync(notes, 'hello')
+        let allowed = true
+        const ask = (filePath: string, over: { role?: 'drive' | 'watch'; fetchSite?: string | null; session?: string } = {}) =>
+            phoneAttachmentImage(over.session ?? 's', filePath, {
+                files: { home, maskLines: (lines) => ({ lines, masked: 0 }), record: () => undefined },
+                role: over.role ?? 'drive',
+                fetchSite: over.fetchSite === undefined ? 'same-origin' : over.fetchSite,
+                sessionExists: (id) => id === 's',
+                mentionedPaths: async () => ({ paths: new Set([named, big, notes]) }),
+                stillAllowed: () => allowed,
+                attachmentRoot: root
+            })
+        expect(await ask(named)).toBe(`data:image/png;base64,${PNG.toString('base64')}`)
+        expect(await ask(named, { fetchSite: null })).not.toBeNull()
+        expect(await ask(unnamed)).toBeNull()
+        expect(await ask(big)).toBeNull()
+        expect(await ask(notes)).toBeNull()
+        expect(await ask(named, { role: 'watch' })).toBeNull()
+        expect(await ask(named, { fetchSite: 'cross-site' })).toBeNull()
+        expect(await ask(named, { session: 'gone' })).toBeNull()
+        // a picture the chat names outside the attachments folder: the chip (it opens in the file panel)
+        const elsewhere = path.join(home, 'shot.png')
+        fs.writeFileSync(elsewhere, PNG)
+        const askElsewhere = await phoneAttachmentImage('s', elsewhere, {
+            files: { home, maskLines: (lines) => ({ lines, masked: 0 }), record: () => undefined },
+            role: 'drive', fetchSite: 'same-origin', sessionExists: () => true,
+            mentionedPaths: async () => ({ paths: new Set([elsewhere]) }), stillAllowed: () => true, attachmentRoot: root
+        })
+        expect(askElsewhere).toBeNull()
+        allowed = false
+        expect(await ask(named)).toBeNull()
+    })
+})
+
+test.describe('T295 451d891a a message the API typed is marked even when its turn was read first', () => {
+    test('marksChanged tells whoever watches to read again; nobody watching, nothing is sent', () => {
+        const changes: Array<[string, number]> = []
+        const service = new ConversationService({
+            session: () => null,
+            reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+            mirror: { screen: () => [], flush: async () => undefined, lastOutputAt: () => 0, hasExited: () => false, showsAwaitingInput: () => false, inputBox: () => ({ typed: '' }), codexInput: () => ({ typed: '' }) },
+            hasTerminal: () => true,
+            writeInput: () => undefined,
+            type: async () => true,
+            onChange: (sessionId, revision) => changes.push([sessionId, revision])
+        })
+        service.marksChanged('s')
+        expect(changes).toEqual([])
+        service.subscribe('s')
+        service.marksChanged('s')
+        service.marksChanged('s')
+        expect(changes.map(([id]) => id)).toEqual(['s', 's'])
+        expect(changes[1][1]).toBeGreaterThan(changes[0][1])
+        service.unsubscribe('s')
+        service.forget('s')
     })
 })

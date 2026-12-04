@@ -288,6 +288,44 @@ async function sourceOf(url: URL, deps: PhoneFileRouteDeps): Promise<{ source: P
     }
 }
 
+/**
+ * A picture the person attached, drawn in the phone's Chat bubble (fb-1204 1c521ddd): the same eight steps as the
+ * chat's file links — the conversation names it, drive only, from the page — and the phone's picture limit, read
+ * whole into a `data:` URL for the bubble. `null` for anything refused: the bubble keeps its chip (decision 0010).
+ */
+export async function phoneAttachmentImage(
+    sessionId: string,
+    filePath: string,
+    deps: { files: PhoneFilesDeps; role: PhoneRole; fetchSite: string | null; sessionExists(id: string): boolean; mentionedPaths: PhoneFileRouteDeps['mentionedPaths']; stillAllowed(): boolean; attachmentRoot: string }
+): Promise<string | null> {
+    if (!deps.sessionExists(sessionId)) return null
+    // a picture the chat attached, as the Mac draws one (readChatAttachmentImage): from the attachments folder only —
+    // any other picture the chat names stays a chip that opens the file panel
+    try {
+        const [real, root] = await Promise.all([realpath(filePath), realpath(deps.attachmentRoot)])
+        if (!real.startsWith(root + path.sep)) return null
+    } catch {
+        return null
+    }
+    const named = await deps.mentionedPaths(sessionId)
+    const result = await openGrantedFile(
+        { path: filePath, cwd: named.cwd, grants: (normalized) => pathNamed(named.paths, normalized) },
+        { role: deps.role, fetchSite: deps.fetchSite, home: deps.files.home, ...(deps.files.protectedPlaces ? { protectedPlaces: deps.files.protectedPlaces } : {}) }
+    )
+    if (!result.ok) return null
+    const { file } = result
+    try {
+        if (file.kind !== 'image' || file.size === 0 || file.size > PHONE_IMAGE_PREVIEW_BYTES) return null
+        const bytes = await bytesOf(file.handle, file.size)
+        if (bytes.length !== file.size || !deps.stillAllowed()) return null
+        return `data:${file.mime};base64,${bytes.toString('base64')}`
+    } catch {
+        return null
+    } finally {
+        await file.handle.close().catch(() => undefined)
+    }
+}
+
 /** A path the chat names, compared as the request is: normalized and composed. */
 export function pathNamed(paths: ReadonlySet<string>, normalized: string): boolean {
     for (const named of paths) if (path.normalize(named).normalize('NFC') === normalized) return true

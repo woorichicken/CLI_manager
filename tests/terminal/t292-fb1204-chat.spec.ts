@@ -104,7 +104,7 @@ test('T292 62653864: inline code in a list is picked by a drag and has the right
         '## Status',
         '',
         '- **Cards:** six cards are in `out/r4/` now. Check please.',
-        '- **Push:** commits `0ac4c0a` and `34810f0` remain, see `example.com/docs` too.',
+        '- **Push:** commits `0ac4c0a` and `34810f0` remain, see `www.example.com/docs` and `README.md` too.',
         '',
         'end of answer'
     ].join('\n')
@@ -160,10 +160,33 @@ test('T292 62653864: inline code in a list is picked by a drag and has the right
     await menu.getByTestId('chat-menu-finder').click()
     await expect.poll(async () => (await calls()).some((call) => /^finder \/.*\/project\/out\/r4\/?$/.test(call))).toBe(true)
     // an address in backticks: Open as Link too
-    await reply.locator('li code', { hasText: 'example.com/docs' }).click({ button: 'right' })
+    await reply.locator('li code', { hasText: 'www.example.com/docs' }).click({ button: 'right' })
     await expect(menu.getByTestId('chat-menu-link')).toBeVisible()
     await menu.getByTestId('chat-menu-link').click()
-    await expect.poll(calls).toContain('link https://example.com/docs')
+    await expect.poll(calls).toContain('link https://www.example.com/docs')
+    // a file name is not an address (`.md` is a country's domain too): no Open as Link
+    const readme = reply.locator('li code', { hasText: 'README.md' })
+    await readme.click({ button: 'right' })
+    await expect(menu).toBeVisible()
+    await expect(menu.getByTestId('chat-menu-copy')).toBeVisible()
+    await expect(menu.getByTestId('chat-menu-link')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    // words picked earlier elsewhere: a right-click on other inline code copies that code, not the old pick
+    await code.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        window.getSelection()?.removeAllRanges()
+        window.getSelection()?.addRange(range)
+    })
+    await readme.click({ button: 'right' })
+    await expect(menu).toBeVisible()
+    const kept = await app.evaluate(({ clipboard }) => clipboard.readText())
+    try {
+        await menu.getByTestId('chat-menu-copy').click()
+        await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('README.md')
+    } finally {
+        await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), kept)
+    }
     // Esc closes it; plain words with nothing picked open no menu
     await code.click({ button: 'right' })
     await expect(menu).toBeVisible()
@@ -363,7 +386,7 @@ test('T292 1c521ddd · 451d891a on the phone: a device that types sees the pictu
     // the row under the message box: every chip inside the card, none on top of another (the model chip included)
     const clash = await phoneChat.locator('.chat-composer-card').evaluate((card) => {
         const edge = card.getBoundingClientRect()
-        const chips = [...card.querySelectorAll<HTMLElement>('.chat-meta-chip, .chat-chip, [data-testid="chat-model-chip"], [data-testid="chat-model-picker"]')]
+        const chips = Array.from(card.querySelectorAll<HTMLElement>('.chat-meta-chip, .chat-chip, [data-testid="chat-model-chip"], [data-testid="chat-model-picker"]'))
             .map((el) => ({ name: el.getAttribute('data-testid') ?? el.className, box: el.getBoundingClientRect() }))
             .filter((c) => c.box.width > 0 && c.box.height > 0)
         const out = chips.filter((c) => c.box.left < edge.left - 1 || c.box.right > edge.right + 1).map((c) => `outside: ${c.name}`)

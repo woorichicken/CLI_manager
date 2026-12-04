@@ -18,10 +18,12 @@ export interface ChatMenuTarget {
 export function chatMenuText(target: EventTarget | null, scope: Element): string | null {
     const selection = window.getSelection()
     const picked = selection?.toString().trim() ?? ''
-    // words picked here (not a selection left in another pane)
-    if (picked && selection?.anchorNode && scope.contains(selection.anchorNode)) return picked
     const element = target instanceof Element ? target : null
     const code = element?.closest('code')
+    // words picked here (not a selection left in another pane), and the click on them: a right-click on other inline
+    // code acts on that code, not on words picked a while ago
+    const onPicked = !code || (selection?.containsNode(code, true) ?? false)
+    if (picked && selection?.anchorNode && scope.contains(selection.anchorNode) && onPicked) return picked
     // a code block's line is not one path: only inline code
     if (!code || code.closest('pre')) return null
     const text = code.textContent?.trim() ?? ''
@@ -33,7 +35,11 @@ function oneLine(text: string): boolean {
     return !/\n/.test(text) && text.length <= 1024
 }
 
-const LINK_LIKE = /^(?:https?:\/\/\S+|(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?)$/i
+/**
+ * An address: one that says so — a scheme, or `www.`. A bare `README.md` or `app.py` is a file (`.md`, `.py` are
+ * country domains too), so a host without either is not opened as a link.
+ */
+const LINK_LIKE = /^(?:https?:\/\/\S+|www\.(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?)$/i
 
 export function ChatContextMenu({ target, sessionId, transport, onClose }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void }) {
     const menu = useRef<HTMLDivElement>(null)
