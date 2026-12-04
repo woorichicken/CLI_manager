@@ -38,7 +38,7 @@ last-reviewed: 2026-12-05
 | Chat 보내기·질문 답 | P1 | PTY 입력 · awaitingInput · `ConversationService` 67 · `ChatView/` 136 | [chat-send](chat-send.md) |
 | 폰 접근·짝짓기 | P1 | 기기 밖 · token·tailscale·pairing·0600 · `phone/` 106 | [phone-access](phone-access.md) |
 | 에이전트 훅 설치 | P1 | 사용자 설정 파일 · settings.json·config.toml · 0 (조용하지만 쓰기+권한) | [agent-hooks](agent-hooks.md) |
-| 터미널 히스토리(미러·스크롤백 저장·복원) | P1 | 재시작 뒤 기록 · `TerminalMirror` 31 · `TerminalManager` 16 | 아직 없음 — 다음 회차 |
+| 터미널 히스토리(미러·스크롤백 저장·복원) | P1 | 재시작 뒤 기록 · `TerminalMirror` 31 · `TerminalManager` 16 | 아직 없음 — `docs/backlog.md` 「검증 지도 2회차」 |
 | 원격 세션(ssh·tmux)·원격 호스트 | P1 | 기기 밖 · 호스트 검사(`-oProxyCommand` 거절) · `RemoteSessions` 12 | 아직 없음 |
 | 플러그인 설치·실행 | P1 | 기기 밖(git clone)·옆 프로세스 · sandbox·CSP · `plugins/` 8 | 아직 없음 |
 | Autocron(예약 실행) | P1 | PTY 입력 · `CronService` 7 + `CronStore` 6 | 아직 없음 |

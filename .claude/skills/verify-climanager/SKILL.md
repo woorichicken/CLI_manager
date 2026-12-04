@@ -19,21 +19,22 @@ description: CLI Manager(Electron 데스크톱 앱 · 폰 페이지)를 실사�
 pnpm install --frozen-lockfile && pnpm exec electron-builder install-app-deps   # 처음 한 번
 pnpm build                                                                       # out/ 을 띄운다 — 코드를 바꿨으면 다시
 
-R=/tmp/verify-climanager-run; rm -rf "${R:?}"; mkdir -p $R/userData $R/home $R/ws
+R=$(mktemp -d /tmp/verify-climanager-XXXXXX); mkdir -p $R/userData $R/home $R/ws    # 실행마다 새 폴더 — 고정 경로를 지우면 다른 세션의 살아 있는 앱을 지운다
+P=9333; while lsof -nP -iTCP:$P -sTCP:LISTEN -t >/dev/null; do P=$((P+1)); done; echo $P > $R/cdp.port   # 비어 있는 CDP 포트
 cat > $R/userData/config.json <<EOF
 {"workspaces":[{"id":"ws-verify","name":"verify-ws","path":"$R/ws","sessions":[],"createdAt":1700000000000}],
  "playgroundPath":"$R/ws","customTemplates":[],
  "settings":{"theme":"dark","fontSize":14,"defaultShell":"zsh","hasCompletedOnboarding":true,"showHomeWorkspace":false,"controlApi":{"enabled":true,"port":0}}}
 EOF
 CLIMANGER_TEST_USERDATA=$R/userData CLIMANAGER_HOME=$R/home CLIMANGER_TEST_HEADLESS=1 \
-  nohup ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron out/main/index.js --remote-debugging-port=9333 > $R/app.log 2>&1 &
+  nohup ./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron out/main/index.js --remote-debugging-port=$P > $R/app.log 2>&1 &
 echo $! > $R/app.pid; disown
 ```
 
 - 준비됨: `$R/home/control-api.json` 이 생기고 `$R/app.log` 에 `[control-api] listening on http://127.0.0.1:<포트>` (몇 초)
-- `controlApi.port: 0` 이라 포트는 매번 다르다 — 실사용 앱(47821)과 안 겹친다. CDP 포트 9333 은 쓰기 전에 `lsof -nP -iTCP:9333 -sTCP:LISTEN -t` 가 비었는지 본다
+- `controlApi.port: 0` 이라 포트는 매번 다르다 — 실사용 앱(47821)과 안 겹친다. CDP 포트는 위 줄이 9333 부터 비어 있는 것을 고른다(`$R/cdp.port`)
 - 창은 숨김이다 — 사람 화면에 안 뜨고 포커스를 뺏지 않는다. 눈으로 볼 때만 `CLIMANGER_TEST_HEADLESS=0`(사람에게 말하고)
-- 두 개를 나란히 띄울 수 있다 — `R`·CDP 포트를 다르게. 다만 같은 실제 `~/.claude` 를 **읽는다**(대화 기록 검사 — 쓰지는 않는다, 훅 설치는 시험 모드에서 거부된다)
+- 두 개를 나란히 띄울 수 있다 — `R` 는 실행마다 새로, CDP 포트는 비어 있는 것으로. `R` 를 다른 셸에서 쓰려면 경로를 적어 둔다(`echo $R`). 다만 같은 실제 `~/.claude` 를 **읽는다**(대화 기록 검사 — 쓰지는 않는다, 훅 설치는 시험 모드에서 거부된다)
 
 ## 점검
 
@@ -41,7 +42,7 @@ echo $! > $R/app.pid; disown
 
 ```bash
 C=~/.claude/skills/climanager-session/scripts/clim.mjs
-CLIMANAGER_HOME=$R/home node $C doctor                       # 「발견파일 /tmp/verify-climanager-run/home/… (앱 pid N)」
+CLIMANAGER_HOME=$R/home node $C doctor                       # 「발견파일 $R/home/control-api.json (앱 pid N)」
 cat $R/app.pid                                               # 위 N 과 같아야 한다 — 다르면 남의 앱을 보고 있다
 lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트리 경로> — 다른 워크트리의 out/ 이면 멈춘다
 ```
@@ -63,9 +64,9 @@ lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트�
 - 화면 누르기·캡처는 CDP 로 숨긴 창에 붙는다 — `AGENT_BROWSER_SESSION=<이름>` 환경변수로 세션을 준다(`$AB` 처럼 변수로 펼치지 않는다):
   ```bash
   export AGENT_BROWSER_SESSION=verify-climanager
-  agent-browser --cdp 9333 snapshot                         # 역할·이름으로 고른다 — 좌표·탭 순서 금지
-  agent-browser --cdp 9333 find text verify-shell click     # 사이드바 세션 줄
-  agent-browser --cdp 9333 screenshot <증거 위치>/after.png
+  agent-browser --cdp $(cat $R/cdp.port) snapshot                         # 역할·이름으로 고른다 — 좌표·탭 순서 금지
+  agent-browser --cdp $(cat $R/cdp.port) find text verify-shell click     # 사이드바 세션 줄
+  agent-browser --cdp $(cat $R/cdp.port) screenshot <증거 위치>/after.png
   ```
 - 거절은 `curl` 로 본다 — 토큰은 `$R/home/control-api.json`(값을 출력·보고서에 옮기지 않는다):
   토큰 없음·틀린 토큰 401 · 맞는 토큰 + `Origin: https://evil.example` 의 input 403
@@ -76,11 +77,11 @@ lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트�
 
 - 위치: **저장소 밖** `~/Downloads/_verify/climanager/<기능>/<YYMMDDHHMMSS>/` — `tests/terminal/results/` 도 커밋하지 않는 폴더지만 증거는 거기 두지 않는다(시험이 덮어쓴다)
 - 명령과 출력: 단계마다 `NN-<무엇>.txt` 에 `$ 명령` 한 줄 + 출력 + `exit=$?`
-- 화면: `agent-browser --cdp 9333 screenshot` · `snapshot > NN-app.aria.txt`
+- 화면: `agent-browser --cdp $(cat $R/cdp.port) screenshot` · `snapshot > NN-app.aria.txt`
 - **부수효과를 다시 읽는다** — 이 앱의 「DB」는 `$R/userData/config.json`(세션·`aiControl`·체크리스트·인박스…). 화면이나 API 응답의 「ok」만으로는 부족하다.
   `python3 -c "import json;d=json.load(open('$R/userData/config.json'));print([s['id'] for w in d['workspaces'] for s in w['sessions']])"`
   셸 입력은 셸이 계산해야 나오는 값(`$((6*7))` → 42)으로 본다 — 친 글이 화면에 메아리친 것과 실행된 것을 가른다
-- **정리 전에** `config.json`·`app.log` 를 증거 폴더로 복사한다 — `$R` 는 다음 회차가 지운다
+- **정리 전에** `config.json`·`app.log` 를 증거 폴더로 복사한다 — `$R` 는 `/tmp` 라 언제 지워질지 모른다
 - 무엇을 했는지 `<위치>/steps.md` 에 표로
 
 ## 정리
@@ -88,10 +89,11 @@ lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트�
 ```bash
 kill $(cat $R/app.pid); sleep 3; ps -p $(cat $R/app.pid) >/dev/null && echo "still alive" || echo gone   # 내가 띄운 PID 만
 AGENT_BROWSER_SESSION=verify-climanager agent-browser close
-lsof -nP -iTCP:9333 -sTCP:LISTEN -t                         # 비어 있어야 한다
+lsof -nP -iTCP:$(cat $R/cdp.port) -sTCP:LISTEN -t           # 비어 있어야 한다
 ```
 
 - `pkill Electron`·`pkill -f electron` 금지 — 사람이 쓰는 CLI Manager 와 다른 세션의 시험 앱까지 죽는다
+- 앱을 끈 뒤 `rm -rf "${R:?}"` 로 이번 실행 폴더만 지운다(증거를 복사한 뒤)
 - 앱이 정상 종료하면 `$R/home/control-api.json` 이 지워진다. 남아 있으면 앱이 죽은 것이다(다음 `doctor` 가 낡은 pid 를 말한다)
 - **증거 폴더는 지우지 않는다** — 정리 뒤 `ls <위치>` 가 비어 있으면 정리가 틀린 것이다
 

@@ -27,7 +27,7 @@ Settings › Agents 에서 Claude Code·Codex 의 공식 훅을 켜면, 앱이 �
 
 ## 사용자 경로
 
-- Settings › Agents › Claude Code / Codex 스위치 → Save
+- Settings › Agents › 「Claude Code — session events」·「Claude Code — usage」·「Codex — turn completion」 스위치 → Save
 - 끄기: 같은 스위치를 끄고 Save → 원래 설정으로
 
 ## 몰아보는 법

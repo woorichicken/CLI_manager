@@ -29,7 +29,7 @@ last-reviewed: 2026-12-05
 
 ## 사용자 경로
 
-- 사람: Settings › Agents › 「AI Control API」 켜기 → 발견 파일이 생긴다
+- 사람: Settings › Agents › 「Enable AI Control API」 스위치 → 발견 파일이 생긴다
 - AI: `clim open <폴더> --command … ` → `clim send` → `clim wait` · `clim read` → `clim close`
 - 사이드바에서는 AI 가 만진 세션 줄에 로봇 아이콘(표시일 뿐 권한이 아니다 — 0006)
 

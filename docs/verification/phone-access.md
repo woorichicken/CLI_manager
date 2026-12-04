@@ -21,7 +21,7 @@ Settings › Phone 을 켜면 `127.0.0.1` 의 두 번째 서버가 폰 페이지
 ## 하위 기능
 
 - `owner` — Tailscale serve 가 붙인 주인 로그인 머리말 + tailnet XFF 면 짝짓기 없이 들어온다
-- `pair` — Mac 이 낸 6자리 코드(10분 · 5회)로 짝짓는다 — 「Can drive」·「Can watch」 두 권한
+- `pair` — Mac 이 낸 6자리 코드(10분 · 5회)로 짝짓는다 — 「Code — can type」·「Code — view only」 두 권한
 - `refuse` — 머리말 없음·남의 로그인 401 · Funnel(공개 인터넷) 403 · 남의 Host 421 · 남의 Origin POST 403 · `/v1`·`/mcp` 없음
 - `view-only` — watch 기기는 읽기만(입력 403)
 - `revoke` — 짝 끊기 → 그 기기의 열린 소켓·흐르던 응답까지 끊김(T79)
@@ -29,9 +29,9 @@ Settings › Phone 을 켜면 `127.0.0.1` 의 두 번째 서버가 폰 페이지
 
 ## 사용자 경로
 
-- Mac: Settings › Phone 켜기 → (Tailscale serve 명령 안내 · QR) → 다른 기기면 「Pair a device」 코드
+- Mac: Settings › Phone 켜기 → (Tailscale serve 명령 안내 · QR) → 다른 기기면 「Pair another device」 의 코드 버튼
 - 폰: 주소 열기 → 주인이면 바로 목록, 아니면 코드 입력 → 세션 목록 → Chat
-- 끊기: Settings › Phone 기기 줄의 Disconnect · 사이드바 「Phone on」 ✕ → 확인 → 끄기
+- 끊기: Settings › Phone 기기 줄의 Disconnect(전부는 「Disconnect all」) · 사이드바 「Phone on」 ✕ → 확인 → 끄기
 
 ## 몰아보는 법
 
