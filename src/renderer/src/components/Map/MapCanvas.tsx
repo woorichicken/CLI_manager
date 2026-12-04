@@ -66,6 +66,12 @@ interface MapCanvasProps {
      * box it takes in the scroll area grows with it, so the page scrolls over a zoomed map.
      */
     zoom?: number
+    /**
+     * Find in the Map (report cc5b1e47): the pills that match, outlined, and the current one, outlined more strongly.
+     * While a query has matches the others are dimmed. Undefined = no query.
+     */
+    found?: ReadonlySet<string>
+    currentFound?: string | null
 }
 
 function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string): string {
@@ -103,7 +109,8 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * first half of a double-click does not open the session's panel. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1 }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
+    const finding = Boolean(found && found.size > 0)
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
     const cancelPending = (): void => {
@@ -214,6 +221,7 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
                     name={names.get(node.id) ?? node.id}
                     center={node.id === centerId}
                     hovered={node.id === hoverId}
+                    match={!finding ? 'none' : node.id === currentFound ? 'current' : found!.has(node.id) ? 'match' : 'other'}
                     onPress={press}
                     onDoublePress={doublePress}
                     onHover={hover}
@@ -253,13 +261,22 @@ interface MapPillProps {
     name: string
     center: boolean
     hovered: boolean
+    /** Find in the Map: no query (none), a match, the current match, or a pill the query passed over (other, dimmed) */
+    match: 'none' | 'match' | 'current' | 'other'
     onPress: (event: React.MouseEvent, id: string) => void
     onDoublePress: (event: React.MouseEvent, id: string) => void
     onHover: (id: string | null) => void
 }
 
 /** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
-const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, hovered, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
+    none: undefined,
+    other: undefined,
+    match: '0 0 0 2px rgba(250, 204, 21, 0.55)',
+    current: '0 0 0 3px rgba(250, 204, 21, 0.95), 0 0 14px 2px rgba(250, 204, 21, 0.35)'
+}
+
+const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
     const colour = BOARD_STATE_COLOURS[state]
     return (
         <button
@@ -267,6 +284,7 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, h
             data-map-node={node.id}
             data-map-state={state}
             data-map-center={center ? 'true' : undefined}
+            data-map-found={match === 'none' ? undefined : match}
             aria-label={`${name} — ${BOARD_STATE_LABELS[state]}`}
             onClick={event => onPress(event, node.id)}
             onDoubleClick={event => onDoublePress(event, node.id)}
@@ -282,7 +300,10 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, h
                 top: node.y - nodeHeight / 2,
                 width: node.width,
                 height: nodeHeight,
-                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`
+                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`,
+                boxShadow: FOUND_RING[match],
+                opacity: match === 'other' ? 0.35 : undefined,
+                zIndex: match === 'current' ? 1 : undefined
             }}
         >
             <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />

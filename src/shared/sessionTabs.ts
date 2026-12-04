@@ -221,6 +221,17 @@ export function tabRow(sessionIds: string[], pages: ReadonlyArray<{ id: string; 
     return row
 }
 
+/**
+ * ⌘⇧. / ⌘⇧, over the whole row (report e4f2392b): the tab next to `currentId`, session or page alike — the Board and
+ * the Map are tabs in the row, so stepping must not jump over them. From outside the row it starts at an end, as
+ * `stepSessionTab` does. Null when the row is empty or holds only the current tab.
+ */
+export function stepTabRow(row: TabRowItem[], currentId: string | null, direction: 1 | -1): TabRowItem | null {
+    const target = stepSessionTab(row.map((entry) => entry.id), currentId, direction)
+    if (!target || target === currentId) return null
+    return row.find((entry) => entry.id === target) ?? null
+}
+
 /** Moves `id` to `toIndex` in the row (the index in the row without it, as `moveSessionTab`). */
 export function moveInTabRow(row: TabRowItem[], id: string, toIndex: number): TabRowItem[] {
     const item = row.find((entry) => entry.id === id)

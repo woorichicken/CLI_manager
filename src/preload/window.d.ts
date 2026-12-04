@@ -268,6 +268,7 @@ declare global {
             removeSessionFolder: (folderId: string) => Promise<boolean>
             setSessionFoldersExpanded: (folderIds: string[], expanded: boolean) => Promise<boolean>
             moveSessionToSessionFolder: (sessionId: string, folderId: string | null) => Promise<boolean>
+            reorderSessionFolders: (folderIds: string[]) => Promise<boolean>
             getRecentSessions: () => Promise<string[]>
             pushRecentSession: (sessionId: string) => Promise<void>
             /** The tab row at the top of the main area (shared/sessionTabs.ts). */

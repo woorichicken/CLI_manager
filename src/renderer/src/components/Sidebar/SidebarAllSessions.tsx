@@ -6,6 +6,7 @@ import type { SessionFolderActions } from '../../hooks/useSessionFolders'
 import { SidebarSessionList } from './SidebarSessionList'
 import { FolderContextMenu } from './ContextMenus'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
+import { SESSION_FOLDER_DRAG_TYPE, folderDropPlace, isSessionFolderDrag, moveSessionFolder, type FolderDropPlace } from './sessionFolderDrag'
 
 type SessionListProps = Omit<React.ComponentProps<typeof SidebarSessionList>, 'entries'>
 
@@ -38,6 +39,22 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
     const [renamingId, setRenamingId] = useState<string | null>(null)
     // Esc unmounts the input, which may blur it: that blur must not save what Esc threw away.
     const renameCancelledRef = useRef(false)
+    // A heading dragged to reorder the folders (d1e412b7): which one, and where it would land. dragover cannot read the
+    // drag's data, so the id is held here from dragstart.
+    const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null)
+    const [folderDrop, setFolderDrop] = useState<{ id: string; place: FolderDropPlace } | null>(null)
+    const endFolderDrag = (): void => {
+        setDraggingFolderId(null)
+        setFolderDrop(null)
+    }
+    const dropFolder = (targetId: string, place: FolderDropPlace): void => {
+        const dragged = draggingFolderId
+        endFolderDrag()
+        if (!dragged) return
+        const ids = sessionFolders.map(f => f.id)
+        const next = moveSessionFolder(ids, dragged, targetId, place)
+        if (next !== ids) void folderActions.reorder(next)
+    }
     const folderIds = new Set(sessionFolders.map(f => f.id))
     // The same grouping the phone's list flattens: what it shows top to bottom is this.
     const { folders: folderRows, unfiled } = groupBySessionFolder(entries, sessionFolders)
@@ -64,6 +81,24 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
                                 e.preventDefault()
                                 e.stopPropagation()
                                 setMenu({ x: e.clientX, y: e.clientY, folderId: folder.id })
+                            }}
+                            folderDrag={{
+                                // not while renaming: a drag in the name field selects its text (T155's lesson)
+                                draggable: renamingId !== folder.id,
+                                dragging: draggingFolderId === folder.id,
+                                dropPlace: folderDrop?.id === folder.id ? folderDrop.place : null,
+                                onStart: () => setDraggingFolderId(folder.id),
+                                onEnd: endFolderDrag,
+                                onOver: (place) => {
+                                    if (!draggingFolderId || draggingFolderId === folder.id) {
+                                        if (folderDrop) setFolderDrop(null)
+                                        return false
+                                    }
+                                    if (folderDrop?.id !== folder.id || folderDrop.place !== place) setFolderDrop({ id: folder.id, place })
+                                    return true
+                                },
+                                onLeave: () => setFolderDrop(current => current?.id === folder.id ? null : current),
+                                onDrop: (place) => dropFolder(folder.id, place)
                             }}
                         >
                             {folder.isExpanded
@@ -178,6 +213,21 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
     )
 }
 
+/** A session folder heading as a drag handle for the folders' order (d1e412b7); «No folder» has none. */
+interface FolderReorderProps {
+    draggable: boolean
+    /** this heading is the one being dragged */
+    dragging: boolean
+    /** where a drop would put the dragged folder, drawn as a line on this heading */
+    dropPlace: FolderDropPlace | null
+    onStart: () => void
+    onEnd: () => void
+    /** false = this heading takes no folder drop (its own, or no folder drag going on) */
+    onOver: (place: FolderDropPlace) => boolean
+    onLeave: () => void
+    onDrop: (place: FolderDropPlace) => void
+}
+
 interface FolderDropRowProps {
     /** The folder a drop here files the session in; `null` = no folder. */
     folderId: string | null
@@ -190,11 +240,12 @@ interface FolderDropRowProps {
     state?: 'expanded' | 'collapsed'
     onClick?: () => void
     onContextMenu?: (e: React.MouseEvent) => void
+    folderDrag?: FolderReorderProps
     children: React.ReactNode
 }
 
 /** A heading that files a dragged session. It does not light up for a session already filed there. */
-function FolderDropRow({ folderId, entries, folderIds, onDropSession, className, testId, state, onClick, onContextMenu, children }: FolderDropRowProps) {
+function FolderDropRow({ folderId, entries, folderIds, onDropSession, className, testId, state, onClick, onContextMenu, folderDrag, children }: FolderDropRowProps) {
     const drop = useSessionDrop()
     const dragged = drop?.draggingId ? entries.find(entry => entry.session.id === drop.draggingId) : undefined
     const takesDrop = !!dragged && sessionFolderOf(dragged, folderIds) !== folderId
@@ -202,23 +253,51 @@ function FolderDropRow({ folderId, entries, folderIds, onDropSession, className,
     // dragenter and dragover both accept: the browser fires dragover on a timer, and a drop
     // goes only to the element that accepted the last one of them.
     const accept = (e: React.DragEvent): void => {
+        if (folderDrag && isSessionFolderDrag(e)) {
+            if (folderDrag.onOver(folderDropPlace(e.clientY, e.currentTarget.getBoundingClientRect()))) {
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+            }
+            return
+        }
         if (!takesDrop || !isSessionDrag(e)) return
         e.preventDefault()
         highlight.enter()
     }
+    const line = folderDrag?.dropPlace === 'before' ? 'shadow-[inset_0_2px_0_0_rgba(56,189,248,0.9)]'
+        : folderDrag?.dropPlace === 'after' ? 'shadow-[inset_0_-2px_0_0_rgba(56,189,248,0.9)]' : ''
 
     return (
         <div
             data-testid={testId}
             data-drop-state={highlight.over ? 'over' : 'idle'}
             data-state={state}
-            className={`${className} ${highlight.over ? 'ring-1 ring-inset ring-sky-400/70 bg-sky-500/10' : ''}`}
+            data-folder-drop={folderDrag?.dropPlace ?? undefined}
+            data-folder-dragging={folderDrag?.dragging ? 'true' : undefined}
+            className={`${className} ${highlight.over ? 'ring-1 ring-inset ring-sky-400/70 bg-sky-500/10' : ''} ${line} ${folderDrag?.dragging ? 'opacity-50' : ''}`}
+            title={folderDrag?.draggable ? 'Drag to reorder the folders' : undefined}
             onClick={onClick}
             onContextMenu={onContextMenu}
+            draggable={folderDrag?.draggable || undefined}
+            onDragStart={folderDrag ? (e) => {
+                if (!folderDrag.draggable || !folderId) return
+                e.dataTransfer.setData(SESSION_FOLDER_DRAG_TYPE, folderId)
+                e.dataTransfer.effectAllowed = 'move'
+                folderDrag.onStart()
+            } : undefined}
+            onDragEnd={folderDrag?.onEnd}
             onDragEnter={accept}
             onDragOver={accept}
-            onDragLeave={highlight.leave}
+            onDragLeave={(e) => {
+                highlight.leave(e)
+                if (folderDrag && !e.currentTarget.contains(e.relatedTarget as Node | null)) folderDrag.onLeave()
+            }}
             onDrop={(e) => {
+                if (folderDrag && isSessionFolderDrag(e)) {
+                    e.preventDefault()
+                    folderDrag.onDrop(folderDropPlace(e.clientY, e.currentTarget.getBoundingClientRect()))
+                    return
+                }
                 if (!takesDrop || !isSessionDrag(e)) return
                 e.preventDefault()
                 highlight.clear()

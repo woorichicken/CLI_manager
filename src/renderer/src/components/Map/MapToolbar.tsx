@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, X } from 'lucide-react'
 import { RelationFilter, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
 import type { MapEdgeKind } from '../../utils/sessionMap'
 import { EDGE_STYLE } from './MapCanvas'
@@ -24,6 +24,11 @@ interface MapToolbarProps {
     /** Every session the picker offers, in the sidebar's order. */
     sessions: ReadonlyArray<{ id: string; name: string; workspaceName: string }>
     onClose: () => void
+    /** The centre Back returns to (report 71fef679): a session's name, «All sessions», or null when there is none. */
+    backLabel: string | null
+    onBack: () => void
+    /** Find in the Map, while the map is drawn (not Around › List, which has its own name filter). */
+    find?: React.ReactNode
 }
 
 /**
@@ -48,7 +53,7 @@ const segmentItem = (on: boolean): string =>
  * relation filter the two share · the legend.
  */
 export function MapToolbar(props: MapToolbarProps): React.ReactElement {
-    const { aroundId, aroundName, total, view, onView, filter, counts, onFilter, onAll, onAround, fallbackAroundId, sessions, onClose } = props
+    const { aroundId, aroundName, total, view, onView, filter, counts, onFilter, onAll, onAround, fallbackAroundId, sessions, onClose, backLabel, onBack, find } = props
     const [picking, setPicking] = useState(false)
     const [query, setQuery] = useState('')
     const pickerRef = useRef<HTMLDivElement>(null)
@@ -77,6 +82,17 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
 
     return (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-white/10" data-map-toolbar>
+            <button
+                type="button"
+                onClick={onBack}
+                disabled={backLabel === null}
+                className="-ml-1.5 -mr-2 h-6 w-6 flex items-center justify-center rounded text-gray-400 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-transparent"
+                title={backLabel === null ? 'Back (⌫) — no earlier center yet' : `Back to ${backLabel} (⌫)`}
+                aria-label={backLabel === null ? 'Back' : `Back to ${backLabel}`}
+                data-map-back
+            >
+                <ChevronLeft size={15} />
+            </button>
             <b className="text-[14px] text-white">Map</b>
             <div className={SEGMENT} role="group" aria-label="Which sessions" data-map-scope={aroundId ? 'around' : 'all'}>
                 <button type="button" className={segmentItem(!aroundId)} onClick={onAll} aria-pressed={!aroundId} data-map-scope-all>
@@ -154,6 +170,7 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
             ) : (
                 <span className="text-[12px] text-gray-500" data-map-total>{total} sessions · who opened whom</span>
             )}
+            {find}
             <span className="ml-auto hidden min-[700px]:flex items-center gap-2.5 text-[11.5px] text-gray-500" data-map-legend>
                 {/* every line this view can draw (④): «beside» only around one session, «set aside» only on the whole map */}
                 {(aroundId ? LEGEND_AROUND : LEGEND_ALL).map(item => (

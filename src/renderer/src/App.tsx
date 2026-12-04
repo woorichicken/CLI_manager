@@ -57,7 +57,7 @@ import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
-import { closeSessionTab, stepSessionTab, tabsToClose } from '../../shared/sessionTabs'
+import { closeSessionTab, stepTabRow, tabRow, tabsToClose } from '../../shared/sessionTabs'
 import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
 import { SplitDividers } from './components/SplitDividers'
 import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
@@ -867,10 +867,23 @@ function App() {
         onMakePreview: sessionTabs.makePreview,
     }
 
+    // ⌘⇧. / ⌘⇧, step over the row as drawn (report e4f2392b): session tabs and page tabs (Board, Map, a plugin's)
+    // together, from the page in front or else the session on screen. With session tabs off the row is its pages.
     const handleStepTab = (direction: 1 | -1): void => {
-        if (!sessionTabsEnabled) return
-        const target = stepSessionTab(sessionTabs.ids, viewedSessionId, direction)
-        if (target && target !== viewedSessionId) handleSelectTab(target)
+        const row = tabRow(
+            sessionTabsEnabled ? sessionTabEntries.map((tab) => tab.id) : [],
+            pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, slot: tab.slot }))
+        )
+        const target = stepTabRow(row, pluginTabs.activeId ?? viewedSessionId, direction)
+        if (!target) return
+        if (target.kind === 'page') {
+            const tab = pluginTabs.tabs.find((entry) => entry.pluginId === target.id)
+            if (tab) pluginTabs.open(tab.pluginId, tab.title)
+            return
+        }
+        // the session already under the page: only the page goes behind
+        if (target.id === viewedSessionId) pluginTabs.hide()
+        else handleSelectTab(target.id)
     }
 
     // The tab menu by keyboard (fb-1201 r2), on the tab on screen — the focused pane in split view, as ⌘⇧. steps from —
