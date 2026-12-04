@@ -149,6 +149,11 @@ export interface ForkOpenInput {
     allowed?: () => boolean
     /** an AI asked through the Control API: the new session is marked AI-driven, as one `open_session` made */
     aiClient?: string
+    /**
+     * Called with the new session's id as soon as it exists, before the agent starts (up to a minute) and the first
+     * message is typed: what the thread's Chat sends meanwhile must not carry the brief that message already has.
+     */
+    onOpened?(sessionId: string): void
 }
 
 export interface ForkOpenResult {
@@ -535,13 +540,16 @@ export class ConversationService {
 
     /**
      * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front.
-     * A send refused before its keys went (a question came up) leaves the brief for the next one.
+     * A send refused before its keys went (a question came up), or typed but not submitted, leaves the brief for the next one.
      */
     private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
         if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
         this.briefedThreads.add(sessionId)
         try {
-            return await this.deps.type(sessionId, withThreadBrief(text), allowed)
+            const submitted = await this.deps.type(sessionId, withThreadBrief(text), allowed)
+            // left in the box, not sent: emptied and sent again (Retry, a new message), it is still the first (PR #289 review)
+            if (!submitted) this.briefedThreads.delete(sessionId)
+            return submitted
         } catch (error) {
             this.briefedThreads.delete(sessionId)
             throw error
@@ -616,10 +624,13 @@ export class ConversationService {
                 cliCommand: stored,
                 prompt,
                 watchCodex: scope === 'whole' && agent === 'codex',
+                // the first message carries the brief: a Chat send to the thread while it starts must not (PR #289 review)
+                ...(briefed ? { onOpened: (id: string) => this.briefedThreads.add(id) } : {}),
                 ...(sender ? { allowed: sender.allowed } : {}),
                 ...(options.aiClient ? { aiClient: options.aiClient } : {})
             })
-            if (briefed && opened.messageSent) this.briefedThreads.add(opened.sessionId)
+            // not submitted (left in the box, or never typed): the brief is the next Chat message's again
+            if (briefed && !opened.messageSent) this.briefedThreads.delete(opened.sessionId)
             return { status: 'forked', ...opened }
         } catch (error) {
             const code = (error as { code?: string }).code

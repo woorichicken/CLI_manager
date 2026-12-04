@@ -10,7 +10,9 @@ import { INTERRUPTED_TEXT } from '../renderer/src/components/ChatView/chatLib'
  * Where it goes: in front of the first message the thread gets from the app — the fork's own first message
  * (Excerpt, Quote, the API's words), else the first one the Chat sends there (the panel, the session's Chat,
  * the phone: all ConversationService.send). Once per thread: not again when the thread already has words of
- * its own. Typed in the terminal it is the person's own line and gets nothing.
+ * its own. Typed in the terminal it is the person's own line and gets nothing. Words another session typed into
+ * the thread through the Control API (`/v1/sessions/:id/input`) count as its words too — that session gave it its
+ * work, so the Chat's next message goes without the brief (PR #289 review, kept on purpose).
  */
 export const THREAD_BRIEF =
     "[Thread] You are a work session for this one reply: do the work yourself in this session, don't hand it to other sessions."
@@ -33,12 +35,17 @@ export function holdsOwnWords(turn: ConversationTurn): boolean {
     return turn.parts.some((part) => part.kind === 'text' && part.text.trim() !== '' && !briefSkips(part.text) && !INTERRUPTED_TEXT.test(part.text.trim()))
 }
 
-/** The brief, then the person's words on the next line. */
+/**
+ * The brief, a space, then the person's words. On the same line, not the next: a one-line message stays one line, so
+ * an agent that did not ask for bracketed paste is not sent a carriage return after the brief — which would submit
+ * the brief alone, then the words (ControlApiService.encodeText; PR #289 review).
+ */
 export function withThreadBrief(text: string): string {
-    return `${THREAD_BRIEF}\n${text}`
+    return `${THREAD_BRIEF} ${text}`
 }
 
-const BRIEF_HEAD = new RegExp(`^\\s*${THREAD_BRIEF.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*(?:\\r?\\n)+`)
+// a space after it, or a line break (how a record may still read it)
+const BRIEF_HEAD = new RegExp(`^\\s*${THREAD_BRIEF.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:[ \\t]*(?:\\r?\\n)+|[ \\t]+)`)
 
 /**
  * What the Chat shows of a user turn the brief went in front of: the person's words only, the turn's

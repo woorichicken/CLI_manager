@@ -134,10 +134,10 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
   the command line. `messageSent: false` with a `note` when it could not go in.
 - A thread is a **work session** (fb-1204 a71d6af7): the new session has role `work` (decision 0015 — set
   once, a role changed later stays; `GET /v1/sessions?role=work` lists threads too), and its first message
-  (`message`, the excerpt, the quote) has one line in front — `[Thread] You are a work session for this one
+  (`message`, the excerpt, the quote) has one sentence in front, on the same line — `[Thread] You are a work session for this one
   reply: …` (`src/main/threadBrief.ts`). A bare `whole` fork sends none; then the first message the Chat
   sends in the thread gets it (the panel, the session's Chat, the phone), once. Not in front of a `/`
-  command or a `!` line. The Chat shows the person's words with a small «Sent with the work-session note».
+  command or a `!` line. Words an API `input` put in the thread count as its first message (no brief after them). The Chat shows the person's words with a small «Sent with the work-session note».
 - Reading the forked session marks it like any read; the **new session is marked AI-driven** (an AI
   opened it). The caller is not related to anything (decision 0020) — the relation is the forked session's.
 - `turnIndex` counts all the conversation's turns from 0; it must be an agent reply (`409 turn_changed`).

@@ -33,10 +33,11 @@ const IDLE = ['⏺ second answer', '', RULE, '❯ ', RULE, '  ⏵⏵ accept edit
 const WORKING = ['⏺ Reading files', '✻ Working… (3s · esc to interrupt)', '', RULE, '❯ ', RULE].join('\n')
 
 test.describe('T308 the brief', () => {
-    test('one line in front of the words; a command or shell line goes without it', () => {
+    test('in front of the words on the same line (one line stays one line); a command or shell line goes without it', () => {
         expect(THREAD_BRIEF.includes('\n')).toBe(false)
-        expect(withThreadBrief('Fix the test')).toBe(`${THREAD_BRIEF}\nFix the test`)
-        expect(withThreadBrief('two\nlines')).toBe(`${THREAD_BRIEF}\ntwo\nlines`)
+        expect(withThreadBrief('Fix the test')).toBe(`${THREAD_BRIEF} Fix the test`)
+        expect(withThreadBrief('Fix the test')).not.toMatch(/[\r\n]/)
+        expect(withThreadBrief('two\nlines')).toBe(`${THREAD_BRIEF} two\nlines`)
         for (const text of ['/compact', '  /model sonnet', '!ls -la', '/eli5 the plan']) expect(briefSkips(text), text).toBe(true)
         for (const text of ['Fix the test', 'see src/a.ts', 'why /compact?', 'a ! b']) expect(briefSkips(text), text).toBe(false)
     })
@@ -52,6 +53,9 @@ test.describe('T308 the brief', () => {
         const shown = stripThreadBrief(turns)
         expect(shown[0]).toEqual({ ...turns[0], parts: [{ kind: 'text', text: 'Fix the test\nand the docs' }], threadBrief: THREAD_BRIEF })
         expect(shown.slice(1)).toEqual(turns.slice(1))
+        // a record that holds it on a line of its own reads the same
+        const ownLine: ConversationTurn = { role: 'user', ts: null, parts: [{ kind: 'text', text: `${THREAD_BRIEF}\nFix it` }] }
+        expect(stripThreadBrief([ownLine])[0].parts).toEqual([{ kind: 'text', text: 'Fix it' }])
         expect(shown[1]).toBe(turns[1])
         expect(shown[2]).toBe(turns[2])
         const none = turns.slice(1)
@@ -124,7 +128,8 @@ async function setup(options: { screen?: string; childLinked?: boolean; childAge
         type: async (_id, value) => (typed.push(value), true),
         onChange: () => undefined,
         threadForkedAt: (id) => (options.threads !== false && id === 'child' ? FORKED_AT : null),
-        openFork: async (input) => ({ sessionId: 'child', name: input.name, messageSent: input.prompt !== '' })
+        // as ControlApiService.openFork: the new session's id first, then (after the agent starts) the first message
+        openFork: async (input) => (input.onOpened?.('child'), { sessionId: 'child', name: input.name, messageSent: input.prompt !== '' })
     }
     return { service: new ConversationService(deps), typed, deps, childFile, cwd }
 }
@@ -142,7 +147,7 @@ test.describe('T308 the fork\'s own first message', () => {
         await service.fork('parent', forkRequest())
         await service.fork('parent', forkRequest({ message: '/compact' }))
         expect(prompts[0]).toBe(withThreadBrief('Fix only this'))
-        expect(prompts[1].startsWith(`${THREAD_BRIEF}\n[Context copied from the session "T308 lead"`)).toBe(true)
+        expect(prompts[1].startsWith(`${THREAD_BRIEF} [Context copied from the session "T308 lead"`)).toBe(true)
         expect(prompts[1].endsWith('Go on')).toBe(true)
         expect(prompts[2]).toBe(withThreadBrief('About this reply of yours:\n\n> second answer'))
         expect(prompts[3]).toBe('')
@@ -227,6 +232,43 @@ test.describe('T308 the first message the Chat sends in a thread', () => {
         expect((await service.sendQueuedNow('child', snapshot.queued[0].id)).status).toBe('sent')
         expect(typed).toEqual([withThreadBrief('Fix it')])
         service.cancelQueued('child')
+    })
+
+    test('a Chat send while the fork starts (before its first message is typed) goes without the brief', async () => {
+        const { service, typed, deps } = await setup()
+        const prompts: string[] = []
+        deps.openFork = async (input) => {
+            input.onOpened?.('child')
+            // the person writes in the thread's panel while the agent starts
+            await service.send('child', 'while it starts')
+            prompts.push(input.prompt)
+            return { sessionId: 'child', name: input.name, messageSent: true }
+        }
+        await service.fork('parent', forkRequest({ message: 'Fix only this' }))
+        expect(prompts).toEqual([withThreadBrief('Fix only this')])
+        expect(typed).toEqual(['while it starts'])
+    })
+
+    test('a first message typed but not submitted: emptied and sent again, it still has the brief', async () => {
+        const { service, typed, deps } = await setup()
+        let left = true
+        deps.type = async (_id, value) => {
+            typed.push(value)
+            if (left) {
+                left = false
+                return false
+            }
+            return true
+        }
+        expect((await service.send('child', 'Fix it')).status).toBe('rejected')
+        expect((await service.send('child', 'Fix it')).status).toBe('sent')
+        expect(typed).toEqual([withThreadBrief('Fix it'), withThreadBrief('Fix it')])
+        // the fork's own first message left in the box: the next Chat message has it
+        const fork = await setup()
+        fork.deps.openFork = async (input) => (input.onOpened?.('child'), { sessionId: 'child', name: input.name, messageSent: false, note: 'In the box, not submitted.' })
+        await fork.service.fork('parent', forkRequest({ message: 'Fix only this' }))
+        await fork.service.send('child', 'Fix only this')
+        expect(fork.typed).toEqual([withThreadBrief('Fix only this')])
     })
 
     test('a send refused before typing leaves the brief for the next one', async () => {

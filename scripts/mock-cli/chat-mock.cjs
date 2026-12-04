@@ -702,7 +702,7 @@ function submit(typed) {
     // a reply thread's first message comes with the app's work-session brief in front (fb-1204 a71d6af7,
     // src/main/threadBrief.ts): recorded and given back on Esc as typed, said once as `BRIEF[n]`, and the rest is
     // the message the mock acts on — `TABLE` sent first in a thread is still the table
-    const brief = /^\[Thread\] [^\n]*\n([\s\S]*)$/.exec(typed)
+    const brief = /^\[Thread\] [^\n]*? other sessions\.(?: |\n)([\s\S]*)$/.exec(typed)
     const text = brief ? brief[1] : typed
     // a new turn: the old suggestion goes
     suggestion = null
