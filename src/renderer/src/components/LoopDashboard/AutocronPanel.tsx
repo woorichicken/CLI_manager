@@ -4,9 +4,10 @@ import type { CronInput, CronRun, CronState, CronView } from '../../../../shared
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
+import { useLoopPageActive } from './loopPageActive'
 
 /**
- * Loop window › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
+ * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
  * or type into a promoted /loop. Same jobs as the Control API `/v1/crons`.
  */
 
@@ -31,7 +32,10 @@ const MISSED_LABELS: Record<MissedPolicy, string> = {
 
 function useCrons() {
     const [state, setState] = useState<CronState>({ crons: [], runs: [] })
+    // read afresh each time the Loop tab comes to the front; nothing while it is behind
+    const active = useLoopPageActive()
     useEffect(() => {
+        if (!active) return
         let cancelled = false
         window.api.listCrons().then((r) => {
             if (!cancelled && r.success && r.data) setState(r.data)
@@ -41,7 +45,7 @@ function useCrons() {
             cancelled = true
             off()
         }
-    }, [])
+    }, [active])
     return state
 }
 
@@ -392,7 +396,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
                 <dt className="text-gray-500">If missed</dt><dd className="text-gray-300">{MISSED_LABELS[cron.missed.policy]}{cron.missed.policy === 'once' ? ` (within ${cron.missed.withinMinutes / 60} h)` : ''}</dd>
                 <dt className="text-gray-500">Made by</dt>
                 <dd className="text-gray-300" data-testid="autocron-made-by">
-                    {cron.createdBy === 'app' ? 'This window' : `Control API client "${cron.createdBy}" — runs only while the API is on`}
+                    {cron.createdBy === 'app' ? 'This app' : `Control API client "${cron.createdBy}" — runs only while the API is on`}
                 </dd>
                 <dt className="text-gray-500">Prompt</dt><dd className="text-gray-300 font-mono whitespace-pre-wrap break-words">{cron.prompt}</dd>
             </dl>

@@ -110,7 +110,12 @@ const api = {
     // Loop Dashboard
     promoteToLoop: (workspaceId: string): Promise<IPCResult<LoopState>> => ipcRenderer.invoke(LOOP_CHANNELS.promote, { workspaceId }),
     listLoops: (): Promise<IPCResult<LoopState>> => ipcRenderer.invoke(LOOP_CHANNELS.list),
-    openLoopWindow: (): Promise<IPCResult<void>> => ipcRenderer.invoke(LOOP_CHANNELS.openWindow),
+    setLoopPageActive: (active: boolean): void => ipcRenderer.send(LOOP_CHANNELS.pageActive, active),
+    onLoopShowPage: (callback: (terminalId: string) => void): (() => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, terminalId: string) => callback(terminalId)
+        ipcRenderer.on(LOOP_CHANNELS.showPage, handler)
+        return () => ipcRenderer.removeListener(LOOP_CHANNELS.showPage, handler)
+    },
     openLoopTerminal: (loopProjectId: string): Promise<IPCResult<LoopSession>> => ipcRenderer.invoke(LOOP_CHANNELS.openTerminal, { loopProjectId }),
     restartLoop: (loopSessionId: string): Promise<IPCResult<LoopSession>> => ipcRenderer.invoke(LOOP_CHANNELS.restart, { loopSessionId }),
     removeLoopProject: (loopProjectId: string): Promise<IPCResult<LoopState>> => ipcRenderer.invoke(LOOP_CHANNELS.remove, { loopProjectId }),
@@ -122,7 +127,7 @@ const api = {
         return () => ipcRenderer.removeListener(LOOP_CHANNELS.update, handler)
     },
 
-    // Autocron (Loop window › Autocron tab)
+    // Autocron (Loop tab › Autocron)
     listCrons: (): Promise<IPCResult<CronState>> => ipcRenderer.invoke(CRON_CHANNELS.list),
     createCron: (input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.create, input),
     updateCron: (id: string, input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.update, { id, input }),

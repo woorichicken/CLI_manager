@@ -38,6 +38,7 @@ import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
+import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { Onboarding } from './components/Onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
@@ -66,7 +67,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
@@ -389,6 +390,21 @@ function App() {
         const open = statusTabsKey.split(',')
         for (const name of APP_PAGE_TABS_WITH_STATUS) window.api.setAppPageTabOpen(name, open.includes(name))
     }, [statusTabsKey, isMainAppWindow])
+    // The Loop tab (fb-1204 6a5d4ff2 — it was the Loop window). Main asks for it on an attach run's «Open session»,
+    // naming the loop terminal to show.
+    const [loopReveal, setLoopReveal] = useState<{ terminalId: string; seq: number } | null>(null)
+    const openLoopTab = pluginTabs.open
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        const off = window.api.onLoopShowPage((terminalId) => {
+            openLoopTab(LOOP_TAB_ID, 'Loop')
+            setLoopReveal((prev) => ({ terminalId, seq: (prev?.seq ?? 0) + 1 }))
+        })
+        // after the listener: says this App hears a show main kept while the window loaded, and that no Loop tab is
+        // in front yet (a reload drops it)
+        window.api.setLoopPageActive(false)
+        return off
+    }, [isMainAppWindow, openLoopTab])
     // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
     // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
     const pluginFrameCloseRef = useRef<() => void>(() => {})
@@ -514,7 +530,7 @@ function App() {
                     return
                 case 'focus':
                     if (isMainWindow) {
-                        // the Loop window's Chat sent a command only the terminal shows: show it there,
+                        // the Loop tab's Autocron Chat sent a command only the terminal shows: show it there,
                         // with «Back to Chat» — what the main window's own Chat does (SessionChatSlot)
                         if (event.terminal) {
                             setSessionViewMode(event.sessionId, 'terminal')
@@ -2279,15 +2295,11 @@ function App() {
                                 )}
                                 {showHeaderButton('loop') && (
                                 <button
-                                    onClick={async () => {
-                                        try {
-                                            await window.api.openLoopWindow()
-                                        } catch (err) {
-                                            console.error('Failed to open Loop Dashboard:', err)
-                                        }
-                                    }}
-                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
-                                    title="Open Loop Dashboard"
+                                    // a tab now (fb-1204 6a5d4ff2 — it opened a window): opens it, or sends it back when it is in front
+                                    onClick={() => pluginTabs.activeId === LOOP_TAB_ID ? pluginTabs.hide() : pluginTabs.open(LOOP_TAB_ID, 'Loop')}
+                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === LOOP_TAB_ID ? 'bg-white/10' : ''}`}
+                                    title="Loop Dashboard"
+                                    data-loop-button
                                 >
                                     <Repeat size={16} className="text-gray-400" />
                                 </button>
@@ -2453,6 +2465,15 @@ function App() {
                                 active={tab.pluginId === pluginTabs.activeId}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === LOOP_TAB_ID ? (
+                            <LoopPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                terminalFontSize={terminalFontSize}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
+                                reveal={loopReveal}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage

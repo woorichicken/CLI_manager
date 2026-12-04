@@ -9,7 +9,7 @@ function holdsText(target: Node | null): boolean {
 }
 
 /**
- * Esc on a page tab in front (the System Monitor, Plugins — fb-1203 review of #261): back to the session tab, as the
+ * Esc on a page tab in front (the System Monitor, Plugins — fb-1203 review of #261; the Loop tab — fb-1204): back to the session tab, as the
  * Map does. Only while in front — a tab behind leaves Esc to the terminal (an agent's Stop). A layer that is open when
  * the key goes down (an install dialog in the page, a popover elsewhere) keeps that Esc; so does a handler that
  * already took it, and a field that still holds words (it clears them first).
@@ -32,6 +32,9 @@ export function usePageTabEscape(root: RefObject<HTMLElement | null>, active: bo
             if (!page || (target && target !== document.body && !page.contains(target))) return
             // A field with words in it keeps Esc (it clears them, or simply nothing): leaving the tab is the next Esc.
             if (holdsText(target)) return
+            // A terminal or a Chat in the page (the Loop tab's loops and Autocron Chat — fb-1204) keeps Esc: there it is
+            // an agent's Stop, never «leave the tab».
+            if (target instanceof Element && target.closest('.xterm, .chat-view')) return
             event.preventDefault()
             back.current()
         }

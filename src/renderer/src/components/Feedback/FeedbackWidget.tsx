@@ -92,7 +92,7 @@ export default function FeedbackWidget() {
                     // The real URL is file:///…/app.asar/… — not HTTP(S), so the ingest would answer 400.
                     getUrl: feedbackPageUrl,
                     getDiagnostics: () => withTerminalEvents(sharedDiagnostics.snapshot(), terminal),
-                    // which window it came from: the Loop window (`?mode=loop`) or the main one (4e4103ff)
+                    // which window it came from: the main one, or the grid window (`?mode=fullscreen`); the Loop Dashboard is a tab of the main one now (fb-1204)
                     extra: { appVersion: appVersionRef.current, window: new URLSearchParams(window.location.search).get('mode') ?? 'main', ...terminalExtra(target, terminal) }
                 })
             },

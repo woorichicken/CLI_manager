@@ -107,7 +107,7 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
         searchFiles: 'button[title^="Search Files"]',
         sourceControl: 'button[title="Source Control"]',
         reviewDiff: 'button[title="Review Diff"]',
-        loop: 'button[title="Open Loop Dashboard"]',
+        loop: 'button[title="Loop Dashboard"]',
         systemMonitor: 'button[title="System Monitor"]',
         settings: 'button[title^="Settings"]'
     }
@@ -233,7 +233,7 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
     await expect(pluginsTab).toHaveCount(1)
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(page.getByTestId('settings-category-plugins')).toHaveCount(0)
-    await expect(page.locator('button[title="Open Loop Dashboard"]'), 'the cancelled edit did not land').toBeVisible()
+    await expect(page.locator('button[title="Loop Dashboard"]'), 'the cancelled edit did not land').toBeVisible()
     await page.locator('[data-page-tab-close="app:plugins"]').click({ force: true })
 
     // the plugin menu: Manage plugins…

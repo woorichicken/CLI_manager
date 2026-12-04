@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Infinity as InfinityIcon, CalendarClock } from 'lucide-react'
+import { Infinity as InfinityIcon, CalendarClock, X } from 'lucide-react'
 import { TerminalView } from '../TerminalView'
 import { LoopList } from './LoopList'
 import { LoopStatsModal } from './LoopStatsModal'
 import { AutocronPanel } from './AutocronPanel'
 import { useLoops } from '../../hooks/useLoops'
 import { UserSettings, SessionStatus } from '../../../../shared/types'
+import { LoopPageActiveContext } from './loopPageActive'
 
 // -------------------------------------------------------
 // Constants
@@ -13,26 +14,29 @@ import { UserSettings, SessionStatus } from '../../../../shared/types'
 
 const LIST_WIDTH = 280 // px — fixed sidebar width
 
+type DashboardTab = 'loops' | 'autocron'
+
+/**
+ * Which tab and loop were on screen, kept for the app's run (memory only) — the Loop tab is not saved (fb-1204
+ * 6a5d4ff2), and closing it and opening it again comes back where the person was, as the window used to.
+ */
+const remembered: { tab: DashboardTab; projectId: string | null } = { tab: 'loops', projectId: null }
+
 // -------------------------------------------------------
 // Helper: load settings once for terminal font/shell prefs
 // -------------------------------------------------------
 
 interface TerminalPrefs {
-    fontSize: number
     fontFamily?: string
     shell?: string
 }
 
 function useTerminalPrefs(): TerminalPrefs {
-    const [prefs, setPrefs] = useState<TerminalPrefs>({ fontSize: 14 })
+    const [prefs, setPrefs] = useState<TerminalPrefs>({})
 
     useEffect(() => {
         window.api.getSettings().then((s: UserSettings) => {
-            setPrefs({
-                fontSize: 14, // terminal font size managed separately from UI fontSize
-                fontFamily: s.terminalFontFamily,
-                shell: s.defaultShell,
-            })
+            setPrefs({ fontFamily: s.terminalFontFamily, shell: s.defaultShell })
         }).catch(() => {/* stay at defaults */})
     }, [])
 
@@ -50,13 +54,13 @@ function EmptyDashboard() {
             <div>
                 <p className="text-gray-400 text-sm font-medium">No loop projects</p>
                 <p className="text-gray-600 text-xs mt-1">
-                    Right-click a workspace in the main window and choose{' '}
+                    Right-click a workspace in the sidebar and choose{' '}
                     <span className="text-gray-500 font-medium">Promote to Loop</span>.
                 </p>
             </div>
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded max-w-xs w-full">
                 <p className="text-xs text-blue-200 text-left">
-                    <strong>Tip:</strong> Right-click a workspace in the main window and choose
+                    <strong>Tip:</strong> Right-click a workspace in the sidebar and choose
                     &ldquo;Promote to Loop&rdquo; to track Claude Code /loop iterations here.
                 </p>
             </div>
@@ -68,15 +72,38 @@ function EmptyDashboard() {
 // Main component
 // -------------------------------------------------------
 
-export function LoopDashboard() {
-    const { projects, sessions, sessionForProject, openTerminal, restart, remove } = useLoops()
+export interface LoopDashboardProps {
+    /** the Loop tab is in front: behind, its terminals are hidden (no PTY resize) and nothing asks main anything */
+    active: boolean
+    /** the session terminals' size (⌘+ / ⌘-), shared with the loop terminals */
+    terminalFontSize: number
+    /** closes the Loop tab */
+    onClose: () => void
+    /** a loop terminal to show (an attach run's «Open session»); `seq` changes for each request */
+    reveal?: { terminalId: string; seq: number } | null
+}
+
+/**
+ * The Loop Dashboard: the promoted /loop terminals and the Autocron jobs. A tab of the main window since fb-1204
+ * 6a5d4ff2 (LoopPage) — it was a window of its own (`?mode=loop`).
+ */
+export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: LoopDashboardProps) {
+    const { projects, sessions, sessionForProject, openTerminal, restart, remove } = useLoops(active)
     const prefs = useTerminalPrefs()
 
     // Loops (the /loop terminals) or Autocron (scheduled jobs). Loop terminals stay mounted while hidden.
-    const [tab, setTab] = useState<'loops' | 'autocron'>('loops')
+    const [tab, setTabState] = useState<DashboardTab>(remembered.tab)
+    const setTab = useCallback((next: DashboardTab) => {
+        remembered.tab = next
+        setTabState(next)
+    }, [])
 
     // Which project is currently selected in the list
-    const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+    const [selectedProjectId, setSelectedState] = useState<string | null>(remembered.projectId)
+    const setSelectedProjectId = useCallback((id: string | null) => {
+        remembered.projectId = id
+        setSelectedState(id)
+    }, [])
 
     // Track which project IDs have had terminals opened (so we mount TerminalView once and keep it)
     const [openedProjectIds, setOpenedProjectIds] = useState<string[]>([])
@@ -106,7 +133,7 @@ export function LoopDashboard() {
         ) {
             setSelectedProjectId(projects.length > 0 ? projects[0].id : null)
         }
-    }, [projects, selectedProjectId])
+    }, [projects, selectedProjectId, setSelectedProjectId])
 
     // When a project is selected, ensure we request a terminal for it (once)
     const handleSelectProject = useCallback(
@@ -119,21 +146,32 @@ export function LoopDashboard() {
                 await openTerminal(projectId)
             }
         },
-        [openedProjectIds, openTerminal]
+        [openedProjectIds, openTerminal, setSelectedProjectId]
     )
 
-    // On mount: if there's a selected/first project, open its terminal
+    // On mount: open the terminal of the remembered project (or the first one)
     const didInitRef = useRef(false)
     useEffect(() => {
         if (didInitRef.current) return
         if (projects.length === 0) return
         didInitRef.current = true
 
-        const firstId = projects[0].id
+        const firstId = projects.find((p) => p.id === remembered.projectId)?.id ?? projects[0].id
         setSelectedProjectId(firstId)
         setOpenedProjectIds([firstId])
         openTerminal(firstId)
-    }, [projects, openTerminal])
+    }, [projects, openTerminal, setSelectedProjectId])
+
+    // An attach run's «Open session» named a loop terminal: its project, on the Loops tab
+    const revealedSeq = useRef<number | null>(null)
+    useEffect(() => {
+        if (!reveal || revealedSeq.current === reveal.seq) return
+        const session = sessions.find((s) => s.terminalId === reveal.terminalId)
+        if (!session) return
+        revealedSeq.current = reveal.seq
+        setTab('loops')
+        void handleSelectProject(session.loopProjectId)
+    }, [reveal, sessions, setTab, handleSelectProject])
 
     // Handle restart action
     const handleRestart = useCallback(
@@ -169,10 +207,11 @@ export function LoopDashboard() {
     const hasProjects = projects.length > 0
 
     return (
-        <div className="h-screen w-screen flex flex-col bg-black/90 text-white overflow-hidden">
-            {/* Draggable title bar */}
-            <div className="h-8 draggable flex items-center px-4 shrink-0 border-b border-white/5">
-                <div className="flex items-center gap-1 no-drag pl-16">
+        <LoopPageActiveContext.Provider value={active}>
+        <div className="h-full w-full flex flex-col text-white overflow-hidden">
+            {/* Title row: the two tabs, and the page's close (as the Board's) */}
+            <div className="h-9 flex items-center justify-between px-3 shrink-0 border-b border-white/5">
+                <div className="flex items-center gap-1">
                     <span className="text-xs font-semibold text-gray-400 mr-2">Loop Dashboard</span>
                     <button
                         type="button"
@@ -194,6 +233,16 @@ export function LoopDashboard() {
                         <span className="font-semibold">Autocron</span>
                     </button>
                 </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white"
+                    title="Close tab"
+                    aria-label="Close the Loop tab"
+                    data-testid="loop-page-close"
+                >
+                    <X size={14} />
+                </button>
             </div>
 
             {tab === 'autocron' && (
@@ -262,9 +311,10 @@ export function LoopDashboard() {
                                             <TerminalView
                                                 id={terminalId}
                                                 cwd={project.path}
-                                                visible={isVisible}
+                                                // behind the sessions (or on Autocron) it is hidden: no PTY resize (rendering invariant 2)
+                                                visible={active && tab === 'loops' && isVisible}
                                                 onSessionStatusChange={handleSessionStatusChange}
-                                                fontSize={prefs.fontSize}
+                                                fontSize={terminalFontSize}
                                                 fontFamily={prefs.fontFamily}
                                                 shell={prefs.shell}
                                             />
@@ -301,5 +351,6 @@ export function LoopDashboard() {
                     )
                 })()}
         </div>
+        </LoopPageActiveContext.Provider>
     )
 }

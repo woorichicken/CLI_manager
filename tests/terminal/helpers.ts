@@ -621,29 +621,26 @@ export async function launchAppForLoop(opts: LoopLaunchOptions): Promise<LaunchR
 }
 
 /**
- * Open the Loop Dashboard window by calling window.api.openLoopWindow() on the
- * given main-window page.  Waits for and returns the new loop-window Page.
- *
- * The loop window URL contains ?mode=loop.
+ * Open the Loop Dashboard tab in the main window (fb-1204 6a5d4ff2 — it was a window of its own, `?mode=loop`) and
+ * return the main page, where it is drawn. The request goes the way View ▾ sends one (`requestAppPageTab`); T310
+ * presses the header button itself.
  */
-export async function openLoopWindow(app: ElectronApplication, mainPage: Page): Promise<Page> {
-    // Trigger window creation
-    const newWindowPromise = app.waitForEvent('window')
-    await mainPage.evaluate(() =>
-        (window as unknown as { api: { openLoopWindow: () => Promise<unknown> } }).api.openLoopWindow()
-    )
+export async function openLoopTab(mainPage: Page): Promise<Page> {
+    await mainPage.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:loop', title: 'Loop' } })))
+    await mainPage.locator('[data-loop-page][data-active="true"]').waitFor({ timeout: 15_000 })
+    // let useLoops() and useCrons() read their first state
+    await mainPage.waitForTimeout(1000)
+    return mainPage
+}
 
-    const loopPage = await newWindowPromise
-    await loopPage.waitForLoadState('domcontentloaded')
-
-    // Extra wait to let the React tree mount and useLoops() to fire its initial listLoops()
-    await loopPage.waitForTimeout(2000)
-
-    return loopPage
+/** Brings an open Loop tab back to the front (its tab in the row). */
+export async function showLoopTab(mainPage: Page): Promise<void> {
+    await mainPage.locator('[data-page-tab="app:loop"]').click()
+    await mainPage.locator('[data-loop-page][data-active="true"]').waitFor({ timeout: 10_000 })
 }
 
 /**
- * Read the current LoopState via listLoops() IPC from any window (main or loop).
+ * Read the current LoopState via listLoops() IPC from the main window.
  */
 export async function getLoopState(page: Page): Promise<LoopState> {
     const result = await page.evaluate(async () => {

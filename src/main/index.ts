@@ -312,17 +312,38 @@ const statusService = createStatusService(() => {
 })
 registerStatusCommandIpc(statusService)
 
+/**
+ * The Loop tab in the main window is in front (fb-1204 6a5d4ff2 — it was a window of its own). Loop and Autocron
+ * updates go only then: a tab behind, or no tab, gets no IPC. Set by the main window alone; its close and a dead
+ * renderer clear it (see clearPageTabReasons), and the renderer says false on mount, so a reload clears it too.
+ */
+let loopPageActive = false
+function sendToLoopPage(channel: string, payload: unknown): void {
+    if (!loopPageActive || !mainWindow || mainWindow.isDestroyed()) return
+    mainWindow.webContents.send(channel, payload)
+}
+/**
+ * A loop terminal to show once the main window's renderer can hear it: with no main window (closed) one is made, and
+ * its App says it is listening with its first LOOP_CHANNELS.pageActive (sent on mount, after the listener is set).
+ */
+let pendingLoopShow: string | null = null
+function showLoopPage(terminalId: string): void {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindowLoading && !mainWindow.webContents.isLoading()) {
+        mainWindow.webContents.send(LOOP_CHANNELS.showPage, terminalId)
+        bringMainWindowForward()
+        return
+    }
+    pendingLoopShow = terminalId
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+}
+
 // LoopManager: instantiated after terminalManager so it can register onOutput.
-// The broadcast callback sends LOOP_UPDATE to loopWindow whenever state changes.
+// The broadcast callback sends LOOP_UPDATE to the Loop tab whenever state changes.
 const loopManager = new LoopManager(
     store,
     terminalManager,
     cliSessionTracker,
-    (payload) => {
-        if (loopWindow && !loopWindow.isDestroyed()) {
-            loopWindow.webContents.send(LOOP_CHANNELS.update, payload)
-        }
-    },
+    (payload) => sendToLoopPage(LOOP_CHANNELS.update, payload),
 )
 
 // ---------------------------------------------------------------------------
@@ -676,11 +697,11 @@ const controlApiService = new ControlApiService({
     }
 })
 // ---------------------------------------------------------------------------
-// Autocron (Loop window › Autocron tab, Control API /v1/crons): jobs CLI Manager starts on a
+// Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
 // ---------------------------------------------------------------------------
 const sendCronState = (): void => {
-    if (loopWindow && !loopWindow.isDestroyed()) loopWindow.webContents.send(CRON_CHANNELS.update_broadcast, cronService.state())
+    if (loopPageActive) sendToLoopPage(CRON_CHANNELS.update_broadcast, cronService.state())
 }
 const cronStore = new CronStore(store, () => sendCronState())
 /** How long a main window opened for Autocron may take to load before that run fails. */
@@ -774,7 +795,7 @@ const cronService: CronService = new CronService({
         }
         await terminalMirror.flush(terminalId)
         if (terminalMirror.showsAwaitingInput(terminalId)) {
-            return 'the loop is showing a question or menu, where Enter would pick the highlighted option — answer it in the Loop window'
+            return 'the loop is showing a question or menu, where Enter would pick the highlighted option — answer it in the Loop tab'
         }
         return null
     },
@@ -790,7 +811,8 @@ const cronService: CronService = new CronService({
     },
     focusSession: (sessionId, terminal) => {
         if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
-            createLoopWindow()
+            // the Loop tab, on that loop's terminal (it was the Loop window)
+            showLoopPage(sessionId)
             return true
         }
         try {
@@ -1159,9 +1181,6 @@ let mainWindow: BrowserWindow | null = null
 // Grid window reference for split view
 let gridWindow: BrowserWindow | null = null
 
-// Loop Dashboard window reference (singleton)
-let loopWindow: BrowserWindow | null = null
-
 // Validate if a path exists and is accessible
 function isValidPath(dirPath: string): boolean {
     try {
@@ -1485,7 +1504,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     const reloads: number[] = []
     // Its page tabs die with it (a closed window, a dead renderer): they no longer keep the status poller running.
     const clearPageTabReasons = (): void => {
-        if (window === mainWindow && statusPollerReasons.clearTabs()) applySessionStatusReasons()
+        if (window !== mainWindow) return
+        loopPageActive = false
+        if (statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
     // «Seen» follows the main window's focus: judge the green dots at once, not on the next tick (#235 review)
@@ -1618,72 +1639,6 @@ function createFullscreenTerminalWindow(sessionIds: string[]): void {
     } else {
         fullscreenWindow.loadFile(join(__dirname, '../renderer/index.html'), {
             query: { mode: 'fullscreen', sessions: sessionIdsParam }
-        })
-    }
-}
-
-// Create (or focus) the Loop Dashboard window.
-// Mirrors createFullscreenTerminalWindow: same webPreferences, vibrancy,
-// zoom-disabling, isTestHeadless guard, before-input-event handler.
-// Loads with ?mode=loop so the renderer can distinguish the window type.
-function createLoopWindow(): void {
-    // Singleton: if already open, just focus it.
-    if (loopWindow && !loopWindow.isDestroyed()) {
-        loopWindow.focus()
-        return
-    }
-
-    const win = new BrowserWindow({
-        width: 1200,
-        height: 800,
-        show: false,
-        autoHideMenuBar: true,
-        titleBarStyle: 'hiddenInset',
-        vibrancy: 'under-window',
-        visualEffectState: 'active',
-        trafficLightPosition: { x: 15, y: 10 },
-        icon,
-        webPreferences: {
-            preload: join(__dirname, '../preload/index.js'),
-            sandbox: false,
-            contextIsolation: true,
-            nodeIntegration: false,
-            zoomFactor: 1,
-            backgroundThrottling: !isTestHeadless,
-        },
-    })
-
-    loopWindow = win
-
-    win.on('ready-to-show', () => {
-        if (!isTestHeadless) {
-            win.show()
-        }
-    })
-
-    win.on('closed', () => {
-        loopWindow = null
-    })
-
-    // Disable zoom for Loop Dashboard window.
-    win.webContents.setZoomFactor(1)
-    win.webContents.setZoomLevel(0)
-    win.webContents.setVisualZoomLevelLimits(1, 1)
-
-    // Handle terminal zoom for this window (same pattern as grid window).
-    win.webContents.on('before-input-event', (event, input) => {
-        const isModifier = isPrimaryModifier(input)
-        if (isModifier && (input.key === '=' || input.key === '+' || input.key === '-' || input.key === '0')) {
-            event.preventDefault()
-            win.webContents.send('terminal-zoom', input.key)
-        }
-    })
-
-    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-        win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}?mode=loop`)
-    } else {
-        win.loadFile(join(__dirname, '../renderer/index.html'), {
-            query: { mode: 'loop' },
         })
     }
 }
@@ -1927,7 +1882,7 @@ app.whenReady().then(async () => {
     })
 
     // ============================================
-    // Autocron IPC Handlers (Loop window › Autocron tab)
+    // Autocron IPC Handlers (Loop tab › Autocron)
     // ============================================
 
     const cronResult = <T>(fn: () => T): IPCResult<T> => {
@@ -1970,14 +1925,16 @@ app.whenReady().then(async () => {
     // Loop Dashboard IPC Handlers
     // ============================================
 
-    // Open (or focus) the Loop Dashboard window.
-    ipcMain.handle(LOOP_CHANNELS.openWindow, (): IPCResult<void> => {
-        try {
-            createLoopWindow()
-            return { success: true }
-        } catch (e: any) {
-            console.error('[loop-open-window] ERROR:', e)
-            return { success: false, error: e.message }
+    // The main window's Loop tab came to the front or went behind (fb-1204 6a5d4ff2 — the Loop window is gone).
+    // The first one after a load also says the App is listening, so a show that waited for it goes now.
+    ipcMain.on(LOOP_CHANNELS.pageActive, (event, active: unknown) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+        loopPageActive = active === true
+        if (pendingLoopShow) {
+            const terminalId = pendingLoopShow
+            pendingLoopShow = null
+            mainWindow.webContents.send(LOOP_CHANNELS.showPage, terminalId)
+            bringMainWindowForward()
         }
     })
 

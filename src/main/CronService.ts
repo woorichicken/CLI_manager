@@ -5,7 +5,7 @@ import { Checked, CronStore } from './CronStore'
 
 /** How often the scheduler looks. A run is «on time» within ON_TIME_GRACE_MS (2 min) of its minute. */
 export const CRON_TICK_MS = 30_000
-/** Who made a job in the Loop window. Any other `createdBy` is a Control API client. */
+/** Who made a job in the Loop tab. Any other `createdBy` is a Control API client. */
 export const CRON_MADE_IN_WINDOW = 'app'
 const API_OFF_NOTE = 'the Control API is off — this job was made over the API, so it runs only while the API is on (Settings)'
 
@@ -20,7 +20,7 @@ export type LoopTypeResult = 'submitted' | 'busy' | 'stuck' | 'gone'
 
 const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
     busy: 'the loop\'s input line already has text someone was typing — nothing was typed, so the two do not mix',
-    stuck: 'the prompt is still in the input box of the loop after Enter was pressed again — send it in the Loop window',
+    stuck: 'the prompt is still in the input box of the loop after Enter was pressed again — send it in the Loop tab',
     gone: 'the loop terminal is gone'
 }
 
@@ -28,7 +28,7 @@ const LOOP_TYPE_NOTES: Record<Exclude<LoopTypeResult, 'submitted'>, string> = {
  * A «new» run's session sits out of the session lists while it works (TerminalSession.hidden). Once it has
  * been idle this long — no output, nothing running, no question on the screen — it is closed and its
  * conversation kept on the run, so «Open session» resumes it. Ten minutes leaves room for a person who
- * glances at the Loop window's Chat after the run, without keeping finished agents around for hours.
+ * glances at the Loop tab's Chat after the run, without keeping finished agents around for hours.
  */
 export const CRON_IDLE_CLOSE_MS = 10 * 60_000
 
@@ -253,7 +253,7 @@ export class CronService {
         if (!project) return { status: 'failed', note: 'the Loop project was removed' }
         const session = state.sessions.find((s) => s.loopProjectId === project.id)
         if (!session || !this.deps.hasTerminal(session.terminalId)) {
-            return { status: 'failed', note: `the loop in "${project.name}" is not running — open it in the Loop window` }
+            return { status: 'failed', note: `the loop in "${project.name}" is not running — open it in the Loop tab` }
         }
         const terminalId = session.terminalId
         return this.oneAtATime<Pick<CronRun, 'status' | 'sessionId' | 'note'>>(terminalId, async () => {
@@ -374,7 +374,7 @@ export class CronService {
     }
 
     /**
-     * «Open session» on a run: focuses it in the main window (new) or opens the Loop window (attach).
+     * «Open session» on a run: focuses it in the main window (new) or shows the Loop tab on that loop (attach).
      * Showing a background session brings it into the lists (focusSession clears the hidden flag). A
      * session Autocron closed is resumed in a new one, which the run then points at — so «Talk here»
      * and the Chat follow it. False when the session is gone and there is nothing to resume.

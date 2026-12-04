@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopWindow } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab, showLoopTab } from './helpers'
 
 /**
  * T128 — Autocron end to end: the real app, the Loop window's Autocron tab and `/v1/crons`.
@@ -96,10 +96,11 @@ test.describe('T128 autocron', () => {
         expect(expired.lastRun.sessionId).toBeUndefined()
 
         // --- 2. The window -------------------------------------------------------------
-        const loop = await openLoopWindow(app, page)
+        const loop = await openLoopTab(page)
         await loop.getByTestId('loop-tab-autocron').click()
-        // Playwright clicks ignore drag regions, so a tab inside the title bar's drag region still
-        // "works" here while a real mouse only moves the window (v1.35.0). Check the region itself.
+        // Playwright clicks ignore drag regions, so a tab inside a drag region still "works" here while a real mouse
+        // only moves the window (v1.35.0 — in the Loop window's title bar). Check the region itself: in the Loop tab
+        // (fb-1204) nothing sets one ('none'), or a no-drag inside one.
         for (const tab of ['loop-tab-autocron', 'loop-tab-loops']) {
             // app-region is not inherited: the nearest element that sets it decides what a mouse press does.
             const region = await loop.getByTestId(tab).evaluate((el) => {
@@ -109,7 +110,7 @@ test.describe('T128 autocron', () => {
                 }
                 return 'none'
             })
-            expect(region, `${tab} must be clickable, not part of the window drag region`).toBe('no-drag')
+            expect(region, `${tab} must be clickable, not part of the window drag region`).not.toBe('drag')
         }
         await expect(loop.getByTestId('autocron-item')).toHaveCount(2)
 
@@ -132,6 +133,8 @@ test.describe('T128 autocron', () => {
         await expect(loop.getByTestId('autocron-runs')).toContainText('ran', { timeout: 60_000 })
         await expect(loop.getByTestId('autocron-runs')).toContainText('manual')
         await loop.getByTestId('autocron-open-session').first().click()
+        // the session comes in front; the Loop tab goes behind it (fb-1204 — the Loop window stayed where it was)
+        await expect(loop.locator('[data-loop-page]')).not.toHaveAttribute('data-active', 'true')
 
         const ui = (await api('GET', '/v1/crons/T128%20ui')).json.cron
         expect(ui).toMatchObject({ createdBy: 'app', mode: 'new', template: 'agent-mock', schedule: '0 8 * * 0' })
@@ -158,6 +161,8 @@ test.describe('T128 autocron', () => {
 
         const paused = await api('POST', '/v1/crons/T128%20ui/pause')
         expect(paused.json.cron.enabled).toBe(false)
+        // behind the session the tab hears nothing; back in front it reads the jobs afresh
+        await showLoopTab(loop)
         await expect(loop.getByTestId('autocron-toggle')).toContainText('Resume')
         await expect(loop.getByTestId('autocron-next')).toContainText('paused')
 

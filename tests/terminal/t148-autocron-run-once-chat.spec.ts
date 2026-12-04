@@ -2,16 +2,16 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopWindow, waitForBufferText } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab, showLoopTab, waitForBufferText } from './helpers'
 
 /**
- * T148 — Autocron «Save & run now» and Chat in the Loop window (backlog 2026-11-16).
+ * T148 — Autocron «Save & run now» and Chat in the Loop tab (backlog 2026-11-16; a window until fb-1204).
  *
  * 1. A new job saved with «Save & run now» runs once (one manual run, the session answers the prompt),
  *    keeps its schedule, and the edit form has no such button. `POST /v1/crons` with `runNow: true`
  *    answers `{ cron, run }`; a non-boolean `runNow` is 400 and saves nothing.
- * 2. Chat in the Loop window: a job's run that opened a Claude session (chat-mock) → «Talk here» →
- *    the Chat view in the Loop window shows the conversation; a message sent there reaches the
+ * 2. Chat in the Loop tab: a job's run that opened a Claude session (chat-mock) → «Talk here» →
+ *    the Chat view in the Loop tab shows the conversation; a message sent there reaches the
  *    session's terminal and comes back as an answer. A run whose session is gone says so; a run in a
  *    plain shell says Chat isn't available.
  */
@@ -47,7 +47,7 @@ function apiFor(home: string) {
 }
 
 async function openAutocron(ctx: LaunchResult): Promise<Page> {
-    const loop = await openLoopWindow(ctx.app, ctx.page)
+    const loop = await openLoopTab(ctx.page)
     await loop.getByTestId('loop-tab-autocron').click()
     return loop
 }
@@ -103,7 +103,8 @@ test.describe('T148 autocron run once and chat', () => {
         expect((await api('GET', '/v1/crons/T148%20ui/runs')).json.runs).toHaveLength(1)
 
         // editing is Save only
-        await loop.getByRole('button', { name: 'Edit' }).click()
+        // scoped: the Loop tab shares the main window, whose session area has buttons named Edit too
+        await loop.getByTestId('autocron-detail').getByRole('button', { name: 'Edit' }).click()
         await expect(loop.getByTestId('autocron-form')).toBeVisible()
         await expect(loop.getByTestId('autocron-save-run')).toHaveCount(0)
         await expect(loop.getByTestId('autocron-save')).toBeVisible()
@@ -174,19 +175,24 @@ test.describe('T148 autocron run once and chat', () => {
 
         // sent here → typed into the session's terminal → answered here
         const composer = chat.getByTestId('chat-composer')
-        await composer.fill('hello from the loop window')
+        await composer.fill('hello from the loop tab')
         await composer.press('Enter')
-        await waitForBufferText(ctx.page, CLAUDE_SESSION, 'ANSWER[1]: hello from the loop window', 15_000)
-        await expect(chat.locator('[data-testid="chat-answer"]', { hasText: 'Echo: hello from the loop window' })).toBeVisible({ timeout: 15_000 })
-        expect(fs.readFileSync(transcript, 'utf8')).toContain('hello from the loop window')
+        await waitForBufferText(ctx.page, CLAUDE_SESSION, 'ANSWER[1]: hello from the loop tab', 15_000)
+        await expect(chat.locator('[data-testid="chat-answer"]', { hasText: 'Echo: hello from the loop tab' })).toBeVisible({ timeout: 15_000 })
+        expect(fs.readFileSync(transcript, 'utf8')).toContain('hello from the loop tab')
 
-        // a command only the terminal shows, sent from the Loop window while the main window has that
-        // session on Chat: the main window switches it to its terminal with «Back to Chat»
+        // «Go to session» (it was «Open in main window»): the session comes in front, the Loop tab goes behind it
+        // (fb-1204 6a5d4ff2 — the Loop Dashboard is a tab of the main window now)
         await chat.getByTestId('autocron-chat-open-main').click()
         const main = ctx.page
         await expect(main.getByTestId('view-toggle')).toBeVisible({ timeout: 10_000 })
+        await expect(main.locator('[data-loop-page]')).not.toHaveAttribute('data-active', 'true')
+        // a command only the terminal shows, sent from the Loop tab's Chat while that session is on Chat:
+        // the session comes in front on its terminal with «Back to Chat»
         await main.getByTestId('view-toggle-chat').click()
         await expect(main.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat')
+        await showLoopTab(main)
+        await expect(chat).toHaveAttribute('data-session-id', CLAUDE_SESSION)
         await composer.fill('/conf')
         await expect(chat.locator('[data-testid="chat-complete-row"]', { hasText: '/config' }).first()).toBeVisible()
         await composer.press('Enter')
@@ -195,6 +201,7 @@ test.describe('T148 autocron run once and chat', () => {
         await waitForBufferText(main, CLAUDE_SESSION, 'PANEL: /config', 15_000)
         await expect(main.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal', { timeout: 10_000 })
         await expect(main.getByTestId('chat-peek-bar')).toContainText('/config')
+        await expect(main.locator('[data-loop-page]')).not.toHaveAttribute('data-active', 'true')
         // the picker's arrows and Enter go to that terminal without a click
         await expect.poll(() => main.evaluate((id) => {
             const el = document.activeElement
@@ -203,6 +210,7 @@ test.describe('T148 autocron run once and chat', () => {
         }, CLAUDE_SESSION), { timeout: 5_000 }).toBe(true)
 
         // a closed session (pinned with «Talk here» it still says so) and a plain shell
+        await showLoopTab(main)
         await loop.getByTestId('autocron-view-details').click()
         await loop.getByTestId('autocron-talk-here').nth(0).click()
         await expect(loop.getByTestId('autocron-chat-notice')).toContainText('This session was closed')
