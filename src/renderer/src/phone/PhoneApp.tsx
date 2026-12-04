@@ -21,6 +21,7 @@ import { usePhoneChatSettings } from './phoneChatSettings'
 import type { ChatPreferences } from '../../../shared/conversation'
 import { phoneFeedbackAvailable } from './feedbackGate'
 import { SessionList } from './SessionList'
+import { pruneHiddenAgents } from '../components/ChatView/hideAgentsStore'
 import { afterHistoryBack, opensAsDocument, SessionScreen, type SessionLens } from './SessionScreen'
 import { reconnectDelay } from './usePhoneTerminal'
 
@@ -208,6 +209,13 @@ export function PhoneApp() {
             window.removeEventListener('pageshow', now)
         }
     }, [unreachable, loadMe])
+
+    // the «Agents» choices of sessions the Mac no longer has go (a read list only — never before the first one)
+    useEffect(() => {
+        if (!data) return
+        const ids = new Set(data.sessions.map((s) => s.id))
+        pruneHiddenAgents((id) => ids.has(id))
+    }, [data])
 
     // the list, every few seconds while the page is in front
     useEffect(() => {

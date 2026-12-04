@@ -20,6 +20,7 @@ import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadG
 import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
+import { setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
@@ -227,10 +228,11 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     /** «Mine»: only the person's own messages on screen (96d478ed) — per view, off again in another session */
     const [onlyMine, setOnlyMine] = useState(false)
     /**
-     * Messages another session sent and their answers, out of this chat for now (451d891a · 11352cec) — what
-     * Settings › Chat «Messages from other sessions: Hide» does everywhere, here per view as «Mine» is.
+     * Messages another session sent and their answers, out of this chat (451d891a · 11352cec) — what Settings › Chat
+     * «Messages from other sessions: Hide» does everywhere, here for this session, kept across views and restarts
+     * (a2ac84b9, hideAgentsStore).
      */
-    const [hideAgents, setHideAgents] = useState(false)
+    const hideAgents = useHidesAgents(sessionId)
     /** the right-click menu over the conversation (62653864) */
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
@@ -239,7 +241,6 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
     useEffect(() => {
         setOnlyMine(false)
-        setHideAgents(false)
         setFind({ open: false, focus: 0 })
     }, [sessionId])
     const refreshThreads = useRef<(() => void) | null>(null)
@@ -989,7 +990,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     {hasOtherSessions && !hideOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
-                                            title={hideAgents ? 'Show what other sessions sent here' : 'Hide what other sessions sent here, and the answers to it'} onClick={() => setHideAgents((on) => !on)}>
+                                            title={hideAgents ? 'Show what other sessions sent here' : 'Hide what other sessions sent here, and the answers to it'} onClick={() => setHidesAgents(sessionId, !hideAgents)}>
                                             {/* a phone's row is narrow: the icon alone, its name read out */}
                                             <Bot size={12} aria-hidden="true" /> {!touch && (hideAgents ? 'Agents hidden' : 'Agents')}
                                         </button>

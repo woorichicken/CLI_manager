@@ -229,7 +229,7 @@ test('T292 1c521ddd: a picture attached from the chat shows in the bubble and op
     await expect(lightbox).toHaveCount(0)
 })
 
-test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and the answers, per view', async () => {
+test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and the answers, kept per session', async () => {
     test.setTimeout(150_000)
     const s = setup('agents', 3, [])
     const page = await open(s, 3, 'T292 Worker', { settings: { controlApi: { enabled: true, port: 0 } }, sessions: [{ id: 't292-lead', name: 'T292 Lead' }] })
@@ -265,13 +265,13 @@ test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and t
     await expect(bubble('first from me')).toHaveCount(1)
     await expect(answerTo('first from me')).toHaveCount(1)
     await shot(page, '451d891a', 'hidden')
-    // another session's view starts with it off; back here it is off again (as «Mine»)
+    // another session shown and back here: still on — kept per session (a2ac84b9, T317); off shows them again
     await page.getByText('T292 Lead', { exact: true }).first().click()
     await page.getByText('T292 Worker', { exact: true }).first().click()
-    await expect(bubble('[Lead] status please')).toHaveCount(1, { timeout: 10_000 })
-    await chip.click()
+    await expect(chip).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 })
     await expect(answerTo('[Lead] status please')).toHaveCount(0)
     await chip.click()
+    await expect(bubble('[Lead] status please')).toHaveCount(1, { timeout: 10_000 })
     await expect(answerTo('[Lead] status please')).toHaveCount(1)
 })
 

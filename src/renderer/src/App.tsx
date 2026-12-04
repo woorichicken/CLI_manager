@@ -27,6 +27,7 @@ import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { applyOpenInChat, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
+import { pruneHiddenAgents } from './components/ChatView/hideAgentsStore'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
 import { buildSessionBreadcrumb } from './utils/sessionBreadcrumb'
@@ -411,6 +412,13 @@ function App() {
         console.log('[plugin-frame-close] received')
         pluginFrameCloseRef.current()
     }), [])
+    // a closed session's «Agents» choice goes too — only once the sessions are in (an early prune forgets them all)
+    useEffect(() => {
+        // and never against an empty list (a failed load also ends the loading screen)
+        if (!sessionsRestored || sessionOwnerById.size === 0) return
+        pruneHiddenAgents((id) => sessionOwnerById.has(id))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sessionsRestored, sessionIdsKey])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,

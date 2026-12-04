@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { CHAT_AGENT_NAMES } from '../../../shared/conversation'
 import { PHONE_API, type PhoneEndResponse, type PhoneSession } from '../../../shared/phone'
 import { PhoneApiError, postJson } from './api'
+import { useSheetDrag } from './useSheetDrag'
 
 /**
  * The question before the phone ends a session (f683eafe r2): the session's name, what happens,
@@ -31,7 +32,8 @@ export function PhoneEndSheet({
     onEnded: (id: string) => void
 }) {
     const cancel = useRef<HTMLButtonElement>(null)
-    const sheet = useRef<HTMLElement>(null)
+    // pulled down by its handle or title it closes as Cancel does — nothing ends (c6d99ee3)
+    const { sheet, scrim, grab } = useSheetDrag(onCancel)
     const [ending, setEnding] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const warning = endWarning(session)
@@ -72,14 +74,17 @@ export function PhoneEndSheet({
 
     return createPortal(
         <div className="phone-end-layer">
-            <div className="phone-end-scrim" aria-hidden="true" onClick={onCancel} />
+            <div ref={scrim} className="phone-end-scrim" aria-hidden="true" onClick={onCancel} />
             <section ref={sheet} className="phone-end-sheet" role="alertdialog" aria-modal="true" aria-labelledby="phone-end-title" aria-describedby="phone-end-note" data-testid="phone-end-sheet">
-                <h2 id="phone-end-title" className="phone-end-title">
-                    End <strong>{session.name}</strong>?
-                </h2>
-                <p id="phone-end-note" className="phone-end-note">
-                    The terminal closes and the session leaves the list.
-                </p>
+                <div className="phone-sheet-grab phone-end-grab" data-testid="phone-end-grab" {...grab}>
+                    <div className="phone-sheet-handle" aria-hidden="true" />
+                    <h2 id="phone-end-title" className="phone-end-title">
+                        End <strong>{session.name}</strong>?
+                    </h2>
+                    <p id="phone-end-note" className="phone-end-note">
+                        The terminal closes and the session leaves the list.
+                    </p>
+                </div>
                 {warning && (
                     <p className="phone-end-warning" data-testid="phone-end-warning" data-state={session.state}>
                         {warning}
