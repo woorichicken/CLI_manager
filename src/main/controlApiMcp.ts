@@ -89,9 +89,9 @@ const TOOLS: ToolDefinition[] = [
                 host: {
                     type: 'string',
                     description:
-                        'Run the session on another machine over ssh: an ssh destination from the user\'s ssh config (an alias like "macmini"). The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
+                        'Run the session on another machine over ssh: a host from Settings › Remote hosts (its id or name — see list_hosts; its folder is the default remote_cwd), or an ssh destination like "macmini". A host that is off is refused. The template or command runs there inside tmux, so it survives a dropped connection. The path still files it in the sidebar.'
                 },
-                remote_cwd: { type: 'string', description: 'Folder on that host to start in. Default: the home folder there. Needs host.' },
+                remote_cwd: { type: 'string', description: "Folder on that host to start in. Default: the host entry's folder, else the home folder there. Needs host." },
                 role: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'], description: 'Only sessions with this role.' },
                 tag: { type: 'string', description: 'Only sessions carrying this tag (case ignored).' }
             }
@@ -294,6 +294,22 @@ const TOOLS: ToolDefinition[] = [
                 }
             },
             required: ['text']
+        }
+    },
+    {
+        name: 'list_hosts',
+        description:
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'check_host',
+        description:
+            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, and the setup tokens there by name with whether each logs in (values never leave the host). Takes up to about 25 seconds.",
+        inputSchema: {
+            type: 'object',
+            properties: { host: { type: 'string', description: "The host's id or name (or its target)." } },
+            required: ['host']
         }
     },
     {
@@ -696,6 +712,10 @@ async function callTool(
                 null,
                 1
             )
+        case 'list_hosts':
+            return JSON.stringify(service.listRemoteHosts(), null, 1)
+        case 'check_host':
+            return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {

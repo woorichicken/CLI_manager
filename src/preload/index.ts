@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
+import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
@@ -18,10 +19,21 @@ const api = {
     syncWorktreeWorkspaces: (): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
         ipcRenderer.invoke('sync-worktree-workspaces'),
     addWorkspace: (): Promise<IPCResult<Workspace> | null> => ipcRenderer.invoke('add-workspace'),
-    addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
+    addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }): Promise<IPCResult<TerminalSession> | null> => ipcRenderer.invoke('add-session', workspaceId, type, branchName, initialCommand, sessionName, templateId, remote),
     // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
     getRemoteLaunchCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-remote-launch-command', sessionId),
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
+    // Settings › Remote hosts (decision 0021): the app's own list; saved through these calls, not Settings' Save.
+    listRemoteHosts: (): Promise<RemoteHost[]> => ipcRenderer.invoke('remote-hosts-list'),
+    addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
+    updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
+    removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),
+    checkRemoteHost: (id: string): Promise<RemoteHostCheckResult> => ipcRenderer.invoke('remote-hosts-check', id),
+    onRemoteHostsChanged: (callback: (hosts: RemoteHost[]) => void): (() => void) => {
+        const handler = (_: unknown, hosts: RemoteHost[]): void => callback(hosts)
+        ipcRenderer.on('remote-hosts-changed', handler)
+        return () => ipcRenderer.removeListener('remote-hosts-changed', handler)
+    },
     listRemoteTmuxSessions: (host: string): Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }> =>
         ipcRenderer.invoke('list-remote-tmux-sessions', host),
     getRemoteSessionStates: (): Promise<Record<string, RemoteConnectionInfo>> => ipcRenderer.invoke('get-remote-session-states'),

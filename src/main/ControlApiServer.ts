@@ -540,6 +540,9 @@ export class ControlApiServer {
                     caller
                 })
             ),
+            // Settings › Remote hosts (decision 0021): read and Check only — adding, editing, deleting are the person's
+            route('GET', '/v1/hosts', () => service.listRemoteHosts()),
+            route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/inbox', ({ query }) => {
                 const unread = query.get('unread')
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })

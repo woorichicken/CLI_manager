@@ -43,6 +43,16 @@ whose version has shipped, then deletes them in a commit that says what was done
       with `clim label <id> --role lead` after checking each id with `clim sessions --all --json` (they are the person's sessions).
   - **Not before**: an older app answers the new routes `404 no_route`; labelling early starts `--role lead` watchers on them
     while the crown still shows.
+- **`clim hosts` and `clim open --host <name>` with Settings › Remote hosts** (decision 0021, branch `feat/remote-hosts-1203`)
+  - **Waits for**: the release that carries Settings › Remote hosts — `GET /v1/hosts` answers 200 (an older app 404s).
+  - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` add `clim hosts` (`GET /v1/hosts`: name · target ·
+    on/off) and `clim hosts check <name>` (`POST /v1/hosts/:host/check`, one line per field), marked `앱 1.45+`. `--host`
+    already passes through; say in its help that a Settings host name works and gives its folder, and that a host that is
+    off answers 409 `host_disabled`. Mention both in the skill's SKILL.md. Also print each host's Claude account
+    (`none` · `follows aswap` · `<name>`), Check's `claudeTokens` (name ✓/✗), and a session's `remote.claudeAccount`
+    after `clim open --host` (with the API's `note` when it started without one).
+  - **Not before**: an older app answers 404 to `/v1/hosts`, and treats a host *name* (`--host "Mac mini"`) as an ssh
+    alias — the session would try to ssh to `Mac` and fail.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.

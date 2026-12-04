@@ -88,6 +88,10 @@ import { RemoteTranscripts } from './RemoteTranscripts'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
+import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
+import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
+import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
+import { checkRemoteHost } from './RemoteHostCheck'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -511,6 +515,22 @@ const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
+// Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
+const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
+/** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
+const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
+/**
+ * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
+ * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
+ */
+const agentSwapStatusRun = process.env.CLIMANGER_TEST_USERDATA
+    ? process.env.CLIMANAGER_AGENT_SWAP_FAKE
+        ? runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE, undefined, 'status')
+        : () => Promise.reject(new Error('agent-swap is not asked in tests'))
+    : runAgentSwapInLoginShell(undefined, undefined, 'status')
+/** The account a new remote session starts with (decision 0021). Attaching runs no command there, so it gets none. */
+const remoteClaudeAccountFor = (choice: RemoteHostClaudeAccount | undefined) => chooseRemoteClaudeAccount(choice, agentSwapStatusRun)
+
 // Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
 // session is ended. Tests point ssh at a fake one — only in test mode, never in a person's app.
 const remoteSessions = new RemoteSessions({
@@ -615,6 +635,9 @@ const controlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
+    remoteHosts: () => remoteHostStore.list(),
+    checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
+    remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
@@ -2066,7 +2089,22 @@ app.whenReady().then(async () => {
         }
     })
 
-    ipcMain.handle('list-ssh-hosts', (): string[] => remoteSessions.hosts())
+    // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
+    ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))
+    ipcMain.handle('remote-hosts-list', () => remoteHostStore.list())
+    const hostResult = (result: ReturnType<RemoteHostStore['add']>) =>
+        result.ok ? result : { ok: false as const, error: result.error, message: result.error === 'not_found' ? 'That host is no longer in the list.' : REMOTE_HOST_ERROR_TEXT[result.error] }
+    ipcMain.handle('remote-hosts-add', (_e, input: unknown) => hostResult(remoteHostStore.add((input ?? {}) as RemoteHostInput)))
+    ipcMain.handle('remote-hosts-update', (_e, id: unknown, input: unknown) =>
+        typeof id === 'string' ? hostResult(remoteHostStore.update(id, (input ?? {}) as RemoteHostInput)) : { ok: false, error: 'not_found', message: 'That host is no longer in the list.' })
+    ipcMain.handle('remote-hosts-remove', (_e, id: unknown) => typeof id === 'string' && remoteHostStore.remove(id))
+    ipcMain.handle('remote-hosts-check', async (_e, id: unknown) => {
+        const entry = typeof id === 'string' ? remoteHostStore.list().find((host) => host.id === id) : undefined
+        if (!entry) return { connected: false, error: 'That host is no longer in the list.', tookMs: 0 }
+        // a host that is off can still be checked: Check is how the person sees whether to turn it back on
+        const destination = remoteHostDestination(entry.target)
+        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+    })
     ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
     // ④: the person's «Retry now» on a dropped remote session
     ipcMain.handle('remote-retry-now', (_, sessionId: unknown) =>
@@ -2272,20 +2310,28 @@ app.whenReady().then(async () => {
     })
 
     ipcMain.handle('add-session', async (_, workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remoteRequest?: unknown): Promise<IPCResult<TerminalSession> | null> => {
-        const workspaces = store.get('workspaces') as Workspace[]
-        const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
-
-        if (!workspace) return null
+        if (!(store.get('workspaces') as Workspace[]).some((w: Workspace) => w.id === workspaceId)) return null
 
         // A remote session (decision 0018): the template's command runs on the host, so it moves into the
         // target and nothing is typed locally but the launcher.
         let remote: TerminalSession['remote']
         if (remoteRequest !== undefined && remoteRequest !== null) {
-            const target = normalizeRemoteTarget({ ...(remoteRequest as object), command: initialCommand })
+            // Settings › Remote hosts (0021): an entry id gives its destination; an entry that is off opens nothing
+            const request = remoteRequest as { hostId?: unknown; host?: unknown }
+            const resolved = resolveNewSessionHost(remoteHostStore.list(), request)
+            if (!resolved.ok) {
+                return { success: false, error: resolved.error === 'host_disabled' ? 'That host is turned off in Settings › Remote hosts' : 'That host is not in Settings › Remote hosts', errorType: 'UNKNOWN_ERROR' }
+            }
+            // the account is the entry's to decide, never the renderer's
+            const target = normalizeRemoteTarget({ ...(remoteRequest as object), host: resolved.host, hostId: resolved.hostId, command: initialCommand, claudeAccount: undefined })
             if (!target) return { success: false, error: 'Not a valid ssh host or remote folder', errorType: 'UNKNOWN_ERROR' }
             // attaching (④): never to a tmux session another stored session shows — two windows fight over its size
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
+            }
+            if (!target.tmux) {
+                const account = await remoteClaudeAccountFor(resolved.claudeAccount)
+                if (account) target.claudeAccount = account
             }
             remote = target
         }
@@ -2303,6 +2349,12 @@ app.whenReady().then(async () => {
         const templates = (store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
         // the + menu's built-in Claude Code / Codex rows count as templates too (no logo — the plain icon)
         const knownTemplateId = typeof templateId === 'string' && (templates.some(t => t.id === templateId) || BUILTIN_AGENT_TEMPLATES.some(t => t.id === templateId)) ? templateId : undefined
+
+        // Read after every await above (agent-swap for «Follow aswap», the shell aliases): a session made meanwhile is
+        // in the store, and a list read before the wait would be saved over it (independent review 2026-12-03)
+        const workspaces = store.get('workspaces') as Workspace[]
+        const workspace = workspaces.find((w: Workspace) => w.id === workspaceId)
+        if (!workspace) return null
 
         const newSession: TerminalSession = {
             id: uuidv4(),

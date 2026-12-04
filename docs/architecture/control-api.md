@@ -136,6 +136,27 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
   opened it). The caller is not related to anything (decision 0020) — the relation is the forked session's.
 - `turnIndex` counts all the conversation's turns from 0; it must be an agent reply (`409 turn_changed`).
 
+## Remote hosts
+
+Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md). Settings › Remote hosts is the app's list of
+hosts for remote sessions (0018). The API **reads** it and runs **Check**; adding, editing and deleting are the person's,
+in Settings.
+
+- `host` on `POST /v1/sessions` (MCP `open_session` `host`) is looked up in the list — id, then name (case ignored), then
+  target or destination. An entry that is on gives its ssh destination, and its folder when `remoteCwd` is not given; the
+  session's `remote.hostId` names the entry. An entry that is **off** is refused with `409 host_disabled` — also when its
+  raw destination is passed. A value in no entry is used as a raw ssh destination, as before (`clim open --host macmini`):
+  the list is what the app offers, not an allow-list.
+- A target with a port (`user@host:2222`) is stored and passed as ssh's URI form, `ssh://user@host:2222`; sessions report
+  that as `remote.host`.
+- Turning an entry off or deleting it does nothing to sessions already open on it.
+- **Claude account.** `GET /v1/hosts` gives each entry's `claudeAccount`: `{ mode: 'none' }`, `{ mode: 'aswap' }` or
+  `{ mode: 'fixed', name }`. Opening a session on an entry decides its account once (Follow aswap asks agent-swap on this
+  Mac which account is active); the session's `remote.claudeAccount` is `{ via, name, note }` — `name` null and `note`
+  (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
+  response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
+  file on the host; no value passes through the API. Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+
 ## Inbox
 
 A session that needs the user's hands — sign in somewhere (often a browser login an agent cannot do),
@@ -384,8 +405,10 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
-| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made) | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
+| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
 | GET | `/v1/sessions/:id` | | session |
+| GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled }] }` — Settings › Remote hosts, no ssh run |
+| POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `404 unknown_host` |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
 | GET | `/v1/sessions/:id/turns` | `?limit=` (default 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). Marks the session AI-touched like a screen read, records no relation (decision 0006). `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1) · `503 unavailable` |
 | GET | `/v1/loops` | | `{ projects[] }` — the Loop window's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
@@ -464,7 +487,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`,
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
