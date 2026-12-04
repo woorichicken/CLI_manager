@@ -1,4 +1,5 @@
 import type { ConversationTurn } from '../shared/conversation'
+import { INTERRUPTED_TEXT } from '../renderer/src/components/ChatView/chatLib'
 
 /**
  * A reply thread's work-session brief (fb-1204 a71d6af7): a thread opened from a lead's answer resumes the
@@ -20,6 +21,16 @@ export const THREAD_BRIEF =
  */
 export function briefSkips(text: string): boolean {
     return /^\s*[/!]/.test(text)
+}
+
+/**
+ * Whether a user turn holds words the person wrote to the agent — what says a thread already had its first message.
+ * Not a `/` command's echo, a `!` shell line, a notice, a picture alone or Claude's «[Request interrupted by user]»:
+ * those are user turns in the record too, and a thread whose first send was `/model` still has the brief to give.
+ */
+export function holdsOwnWords(turn: ConversationTurn): boolean {
+    if (turn.role !== 'user') return false
+    return turn.parts.some((part) => part.kind === 'text' && part.text.trim() !== '' && !briefSkips(part.text) && !INTERRUPTED_TEXT.test(part.text.trim()))
 }
 
 /** The brief, then the person's words on the next line. */

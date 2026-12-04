@@ -31,7 +31,7 @@ import { remoteHostLabel } from '../shared/remoteSession'
 import type { SessionRelationAnchor } from '../shared/types'
 import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
-import { briefSkips, stripThreadBrief, withThreadBrief } from './threadBrief'
+import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 
 /**
  * The Chat view's main-process side: one conversation per terminal session,
@@ -514,7 +514,7 @@ export class ConversationService {
      * Whether `text`, typed by the Chat into `sessionId` now, goes with the work-session brief in front (fb-1204
      * a71d6af7): the session is a reply thread, the text is not a `/` command or `!` line, the brief has not gone
      * this run, and the thread has no words of its own yet — its transcript since the fork (a Whole fork copies the
-     * parent's records with their old times) holds no user turn. Unreadable: it gets the brief.
+     * parent's records with their old times) holds no words of the person's (holdsOwnWords — a command echo is not). Unreadable: it gets the brief.
      */
     private needsBrief(sessionId: string, text: string): boolean {
         const forkedAt = this.deps.threadForkedAt?.(sessionId)
@@ -526,7 +526,7 @@ export class ConversationService {
         if (!info.cliSessionId) return true
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            return !read || !turnsAfterFork(read.turns, forkedAt).some((turn) => turn.role === 'user')
+            return !read || !turnsAfterFork(read.turns, forkedAt).some(holdsOwnWords)
         } catch (error) {
             console.warn('[conversation] thread brief read failed', sessionId, error)
             return true
@@ -601,7 +601,8 @@ export class ConversationService {
         }
         const words = forkFirstMessage({ turns, turnIndex: index, agent, sourceName: info.name?.trim() || 'Session', scope, message, quote: request.quote === true })
         // the thread's first message says it does this reply itself (fb-1204 a71d6af7); a bare Whole sends none — its first Chat send will
-        const briefed = words !== '' && !briefSkips(words)
+        // (left off when it alone would take the message past the limit, as the Chat's send does)
+        const briefed = words !== '' && !briefSkips(words) && withThreadBrief(words).length <= MAX_TEXT_LENGTH
         const prompt = briefed ? withThreadBrief(words) : words
         if (prompt.length > MAX_TEXT_LENGTH) return { status: 'rejected', reason: 'too_large', message: `The message is limited to ${MAX_TEXT_LENGTH} characters.` }
         if (sender && !sender.allowed()) return REVOKED

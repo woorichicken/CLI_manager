@@ -148,6 +148,10 @@ test.describe('T308 the fork\'s own first message', () => {
         expect(prompts[3]).toBe('')
         // a command as the first message goes as written
         expect(prompts[4]).toBe('/compact')
+        // words that fit the limit only without the brief go without it, not refused
+        const long = 'x'.repeat(100_000 - 10)
+        expect((await service.fork('parent', forkRequest({ message: long }))).status).toBe('forked')
+        expect(prompts[5]).toBe(long)
     })
 
     test('a fork whose first message went: the thread\'s first Chat send has no brief; one that sent none: it does', async () => {
@@ -196,6 +200,16 @@ test.describe('T308 the first message the Chat sends in a thread', () => {
         const copied = await setup()
         await copied.service.send('child', 'first')
         expect(copied.typed).toEqual([withThreadBrief('first')])
+        // user turns that are not the person's words: a command's echo, a `!` line, Stop's marker
+        const commands = await setup({
+            extra: [
+                { role: 'user', text: '/model sonnet', ts: '2026-12-04T10:00:10.000Z' },
+                { role: 'user', text: '!ls', ts: '2026-12-04T10:00:20.000Z' },
+                { role: 'user', text: '[Request interrupted by user]', ts: '2026-12-04T10:00:30.000Z' }
+            ]
+        })
+        await commands.service.send('child', 'now the work')
+        expect(commands.typed).toEqual([withThreadBrief('now the work')])
     })
 
     test('a thread whose conversation is not linked yet (Codex before its first message) gets it', async () => {

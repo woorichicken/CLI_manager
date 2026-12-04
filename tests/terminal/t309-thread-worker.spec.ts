@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -15,6 +15,7 @@ import { THREAD_BRIEF, withThreadBrief } from '../../src/main/threadBrief'
  *  - the first message the thread panel sends reaches the agent with the brief line in front — judged from the
  *    record the mock writes, not the terminal line (the brief makes it two lines); the second goes as written.
  *  - the thread's Chat shows the person's words only, with a small «Work-session note» mark.
+ *  - a `/` command sent first goes as written (another thread); the brief goes with the next message.
  *  - Stop on that first message brings the words back to the box without the brief, and its turn leaves the chat.
  *
  * T309_SHOTS=<dir> (+ T309_LABEL) saves 1280 captures before the checks.
@@ -67,6 +68,27 @@ function freshPrompts(file: string): string[] {
         .map((line) => JSON.parse(line))
         .filter((entry) => entry.type === 'user' && typeof entry.message?.content === 'string')
         .map((entry) => entry.message.content as string)
+}
+
+/** Reply in thread again from `reply`: the n-th fork, a work session. */
+async function forkAgain(page: Page, reply: Locator, n: number): Promise<StoredSession> {
+    const known = new Set(forks().map((s) => s.id))
+    await reply.hover()
+    await reply.getByTestId('chat-fork').click()
+    await expect.poll(() => forks().length, { timeout: 60_000 }).toBe(n)
+    const made = forks().find((s) => !known.has(s.id))!
+    expect(made.role).toBe('work')
+    await expect.poll(() => terminalLines(page, made.id), { timeout: 30_000 }).toContain('ARGS:')
+    return made
+}
+
+/** The chip (or its list, once there are several) opens that thread beside the parent. */
+async function openThread(page: Page, reply: Locator, panel: Locator, id: string): Promise<void> {
+    await reply.getByTestId('chat-thread-chip').click()
+    const list = page.getByTestId('chat-thread-list')
+    if (await list.isVisible().catch(() => false)) await list.locator(`[data-child-id="${id}"]`).click()
+    await expect(panel).toHaveAttribute('data-session-id', id)
+    await expect(panel.getByTestId('chat-thread-empty')).toBeVisible({ timeout: 20_000 })
 }
 
 test('T309 Reply in thread: a work session whose first message carries the brief once', async () => {
@@ -153,25 +175,33 @@ test('T309 Reply in thread: a work session whose first message carries the brief
     await expect.poll(() => freshPrompts(fresh).at(-1), { timeout: 20_000 }).toBe('one more')
     expect(forks().find((s) => s.id === child.id)!.role).toBe('talk')
 
+    // a `/` skill sent first goes as written (its echo is a user turn too); the brief goes with the next words
+    await panel.getByTestId('chat-thread-panel-close').click()
+    const second = await forkAgain(page, reply, 2)
+    await openThread(page, reply, panel, second.id)
+    const secondBox = panel.getByPlaceholder('Reply in thread…')
+    await secondBox.fill('/eli5 the plan')
+    await secondBox.press('Enter')
+    await expect.poll(() => terminalLines(page, second.id), { timeout: 20_000 }).toContain('ANSWER[1]: /eli5 the plan')
+    // the skill's echo reads back as a user turn «/eli5 the plan»: not the person's words to the thread
+    await expect(panel.locator('[data-testid="chat-turn"][data-role="user"]')).toHaveCount(1, { timeout: 15_000 })
+    await expect(panel.getByTestId('chat-working')).toHaveCount(0, { timeout: 15_000 })
+    await secondBox.fill('now the work')
+    await secondBox.press('Enter')
+    await expect.poll(() => freshPrompts(fresh).at(-1), { timeout: 20_000 }).toBe(withThreadBrief('now the work'))
+    await expect.poll(() => terminalLines(page, second.id), { timeout: 20_000 }).toContain('ANSWER[2]: now the work')
+
     // Stop on a thread's first message: the words come back to the box without the brief, and the turn leaves
     await panel.getByTestId('chat-thread-panel-close').click()
-    await reply.hover()
-    await reply.getByTestId('chat-fork').click()
-    await expect.poll(() => forks().length, { timeout: 60_000 }).toBe(2)
-    const second = forks().find((s) => s.id !== child.id)!
-    expect(second.role).toBe('work')
-    await expect.poll(() => terminalLines(page, second.id), { timeout: 30_000 }).toContain('ARGS:')
-    await reply.getByTestId('chat-thread-chip').click()
-    const list = page.getByTestId('chat-thread-list')
-    if (await list.isVisible().catch(() => false)) await list.locator(`[data-child-id="${second.id}"]`).click()
-    await expect(panel).toHaveAttribute('data-session-id', second.id)
-    await expect(panel.getByTestId('chat-thread-empty')).toBeVisible({ timeout: 20_000 })
-    const secondBox = panel.getByPlaceholder('Reply in thread…')
-    await secondBox.fill('Stop me')
-    await secondBox.press('Enter')
+    const third = await forkAgain(page, reply, 3)
+    await openThread(page, reply, panel, third.id)
+    const thirdBox = panel.getByPlaceholder('Reply in thread…')
+    await thirdBox.fill('Stop me')
+    await thirdBox.press('Enter')
     await expect(panel.getByTestId('chat-working')).toBeVisible({ timeout: 15_000 })
-    await secondBox.press('Escape')
-    await expect(secondBox).toHaveValue('Stop me', { timeout: 10_000 })
+    await thirdBox.press('Escape')
+    await expect(thirdBox).toHaveValue('Stop me', { timeout: 10_000 })
+    expect(freshPrompts(fresh)).toContain(withThreadBrief('Stop me'))
     await shot(page, 't309-2-stopped')
     await expect(panel.locator('[data-testid="chat-turn"][data-role="user"]')).toHaveCount(0, { timeout: 10_000 })
     await expect(panel.getByTestId('chat-sent-bubble')).toHaveCount(0)
