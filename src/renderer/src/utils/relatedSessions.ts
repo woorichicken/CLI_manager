@@ -430,3 +430,18 @@ export function withoutThreadSessions(workspaces: Workspace[], threadIds: Readon
             : workspace
     )
 }
+
+/**
+ * The sessions under `sessionId` in the sidebar's Tree, children before their own children (fb-1204b e2cc5193): what
+ * ending it asks about. Tree's rules — the newest hand-added parent wins, removed pairs and the depth limit apply —
+ * over the listed sessions: reply threads and Autocron's background sessions (`unlisted`) are left out, as the Tree
+ * leaves them out. A worktree the sidebar hides still counts: its sessions are real and still under this one.
+ */
+export function sessionsBelow(
+    relations: SessionRelation[],
+    sessionId: string,
+    workspaces: Workspace[],
+    unlisted: ReadonlySet<string>
+): TreeEntry[] {
+    return sessionTreeFor(relations, sessionId, withoutThreadSessions(workspaces, unlisted, [sessionId]), 'oldest').descendants
+}

@@ -3440,7 +3440,7 @@ app.whenReady().then(async () => {
     })
 
     // Show native message box with custom icon (defaults to app logo)
-    ipcMain.handle('show-message-box', async (_, options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string }) => {
+    ipcMain.handle('show-message-box', async (_, options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string; defaultId?: number; cancelId?: number }) => {
         // Use provided icon or default to app logo
         const iconPath = options.icon ? path.resolve(options.icon) : logoIcon
         console.log('[showMessageBox] Icon path:', iconPath)
@@ -3453,6 +3453,9 @@ app.whenReady().then(async () => {
             message: options.message,
             detail: options.detail,
             buttons: options.buttons,
+            // which button Enter and Esc press — the end dialog's default is "this session only" (fb-1204b e2cc5193)
+            ...(typeof options.defaultId === 'number' ? { defaultId: options.defaultId } : {}),
+            ...(typeof options.cancelId === 'number' ? { cancelId: options.cancelId } : {}),
             icon: dialogIcon.isEmpty() ? undefined : dialogIcon
         })
         return result

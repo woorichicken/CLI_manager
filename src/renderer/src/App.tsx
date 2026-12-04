@@ -52,7 +52,8 @@ import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
-import { parentSessionsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { parentSessionsOf, sessionsBelow, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
@@ -358,7 +359,16 @@ function App() {
     // neighbour lands); the page the person is working in stays in front for those changes (fb-1203 6d9a9b3b). Set by
     // handleRemoveSession once the end is confirmed (a cancel never sets it), and held until the session is gone from
     // the list: a split pane leaves a render before the session does (#260 review 1).
-    const keepPageForEnded = useRef<string | null>(null)
+    const keepPageForEnded = useRef<string[] | null>(null)
+    // The session the panel beside a page (Board, Map) shows, by page id — set by the page while the panel is drawn.
+    // A ref, read by ⌘W only: a panel opening must not render the App again.
+    const pagePeeks = useRef(new Map<string, string>())
+    const setPagePeek = useCallback((pageId: string, sessionId: string | null): void => {
+        if (sessionId) pagePeeks.current.set(pageId, sessionId)
+        else pagePeeks.current.delete(pageId)
+    }, [])
+    /** Sessions whose end is being asked about or carried out (handleRemoveSession) — a second press waits it out. */
+    const endingSessions = useRef(new Set<string>())
     // A plugin's split panes closing because the plugin went off (report 6e3257ff) change what is on screen too, but the
     // person is at the switch — in the Plugins tab or Settings — and that page stays in front. Set by the effect that
     // closes them, read by the next render's screen-key effect, and cleared after every render (declared after it).
@@ -373,7 +383,7 @@ function App() {
     // After the screen-key effect, so a removal that changes both in one render is still held there.
     useEffect(() => {
         const ended = keepPageForEnded.current
-        if (ended && !sessionOwnerById.has(ended)) keepPageForEnded.current = null
+        if (ended && !ended.some(id => sessionOwnerById.has(id))) keepPageForEnded.current = null
     }, [sessionOwnerById])
     // What the person can see, for the sidebar's "Finished — not viewed yet" dot: nothing while a plugin's tab covers
     // the sessions. Sent only when it changes; main listens to the main window alone.
@@ -1709,10 +1719,16 @@ function App() {
         onAddSession: (workspaceId, template) => {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
         },
-        // ⌘W on a plugin page closes its tab — never the session hidden underneath
+        // ⌘W on a plugin page closes its tab — never the session hidden underneath. With a session panel open beside
+        // the Board or the Map, ⌘W ends that session instead, as ⌘W ends the session on screen (fb-1204b 63e93f3f): the
+        // panel closes with it and the page stays in front. Wherever the focus is on the page — the map, the panel.
         onCloseSession: (workspaceId, sessionId) => {
-            if (pluginTabs.activeId) pluginTabs.close(pluginTabs.activeId)
-            else void handleCloseSession(workspaceId, sessionId)
+            if (pluginTabs.activeId) {
+                const peekId = pagePeeks.current.get(pluginTabs.activeId)
+                const peekOwner = peekId ? sessionOwnerById.get(peekId) : undefined
+                if (peekId && peekOwner) void handleRemoveSession(peekOwner.workspace.id, peekId, true, sessionTabsEnabled ? 'tab' : 'recent', true)
+                else pluginTabs.close(pluginTabs.activeId)
+            } else void handleCloseSession(workspaceId, sessionId)
         },
         // ⌘K on a plugin page would clear the hidden session's scrollback — it does nothing there
         onClearSession: (sessionId: string) => {
@@ -1792,36 +1808,45 @@ function App() {
      */
     /** `keepPage`: ended from a page tab's menu (Board · Map) — that page stays in front while the screen changes under it. */
     const handleRemoveSession = async (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing: SessionLanding = 'neighbor', keepPage = false) => {
-        // Check if there are running processes (skip if already confirmed)
-        if (!skipConfirm) {
-            const hasRunning = await window.api.hasRunningProcess(sessionId)
-
-            if (hasRunning) {
-                // Ask for confirmation only if processes are running
-                const { response } = await window.api.showMessageBox({
-                    type: 'warning',
-                    title: 'Terminate Session',
-                    message: 'Do you want to terminate running processes?',
-                    buttons: ['Cancel', 'Terminate']
-                })
-
-                // Cancel clicked
-                if (response === 0) return
-            }
+        // The dialog awaits: a second ⌘W or Delete on the same session meanwhile would ask again and end it twice.
+        if (endingSessions.current.has(sessionId)) return
+        endingSessions.current.add(sessionId)
+        try {
+            await endSessions(workspaceId, sessionId, skipConfirm, landing, keepPage)
+        } finally {
+            endingSessions.current.delete(sessionId)
         }
+    }
+
+    const endSessions = async (workspaceId: string, sessionId: string, skipConfirm: boolean | undefined, landing: SessionLanding, keepPage: boolean) => {
+        // The sessions under it in the Tree, read before any dialog: ending a session drops its relations (fb-1204b e2cc5193).
+        const below = sessionsBelow(sessionRelations, sessionId, workspaces, sidebarThreadIds)
+        // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
+        const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
+        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running)
+        let ids = [sessionId]
+        if (prompt) {
+            const { response } = await window.api.showMessageBox(prompt)
+            const choice = endChoice(prompt, response)
+            if (choice === 'cancel') return
+            if (choice === 'all') ids = [sessionId, ...below.map(entry => entry.session.id)]
+        }
+        const ending = new Set(ids)
 
         // Pick the landing tab before the session leaves the list. Sidebar order,
         // because that is where the user looks for "the one above".
         // Reply threads the sidebar hides are not "the one above" either (1b965ad1): landing on one
-        // would pop a hidden row back into the list. The closing session itself stays so its place is known.
+        // would pop a hidden row back into the list. The closing session itself stays so its place is known —
+        // the others ending with it do not: landing on one would show a session that is about to go.
         const owner = withoutThreadSessions(sortedWorkspaces, sidebarThreadIds, [sessionId]).find(w => w.id === workspaceId)
+        const ownerSessions = owner ? owner.sessions.filter(s => s.id === sessionId || !ending.has(s.id)) : []
         // ⌘W with the tab row on: the tab beside it (right, else left), as a browser does.
-        const tabNeighborId = landing === 'tab' ? closeSessionTab(sessionTabs.ids, sessionId).neighbor : null
+        const tabNeighborId = landing === 'tab' ? closeSessionTab(sessionTabs.ids.filter(id => id === sessionId || !ending.has(id)), sessionId).neighbor : null
         const tabTarget = tabNeighborId ? sessionOwnerById.get(tabNeighborId) ?? null : null
-        const neighborInWorkspace = owner ? neighborSession(owner.sessions, sessionId) : null
+        const neighborInWorkspace = owner ? neighborSession(ownerSessions, sessionId) : null
         const recentTarget = landing === 'recent'
             ? mostRecentOtherSession(
-                sortedWorkspaces.flatMap(workspace => workspace.sessions.map(session => ({ workspace, session }))),
+                sortedWorkspaces.flatMap(workspace => workspace.sessions.filter(session => !ending.has(session.id)).map(session => ({ workspace, session }))),
                 await window.api.getRecentSessions().catch(() => [] as string[]),
                 sessionId
             )
@@ -1830,11 +1855,12 @@ function App() {
         const neighbor = tabTarget?.session ?? recentTarget?.session ?? neighborInWorkspace
         const neighborWorkspace = tabTarget?.workspace ?? recentTarget?.workspace ?? owner
 
-        if (keepPage && pluginTabs.activeId) keepPageForEnded.current = sessionId
+        // held until every session ending here is gone from the list, not just the first (fb-1204b)
+        if (keepPage && pluginTabs.activeId) keepPageForEnded.current = ids
 
-        // A split pane showing this session would otherwise stay as an empty slot.
-        if (splitLayout?.sessionIds.includes(sessionId)) {
-            handleRemoveFromSplit(sessionId)
+        // A split pane showing one of them would otherwise stay as an empty slot.
+        if (splitLayout?.sessionIds.some(id => ending.has(id))) {
+            removeFromSplit(ids)
         }
 
         try {
@@ -1848,21 +1874,33 @@ function App() {
             keepPageForEnded.current = null
             throw error
         }
+        // The sessions under it, each from its own workspace (a child can live in another project). One that fails
+        // stays listed; the others still end.
+        const ended = [sessionId]
+        for (const id of ids.slice(1)) {
+            const childOwner = sessionOwnerById.get(id)
+            if (!childOwner) continue
+            try {
+                await window.api.killTerminal(id)
+                await window.api.removeSession(childOwner.workspace.id, id)
+                ended.push(id)
+            } catch (error) {
+                console.error('[endSessions] could not end a session under it:', id, error)
+            }
+        }
+        const gone = new Set(ended)
+        if (keepPageForEnded.current) keepPageForEnded.current = keepPageForEnded.current.filter(id => gone.has(id))
 
         // Update UI
-        setWorkspaces(prev => prev.map(w => {
-            if (w.id === workspaceId) {
-                return { ...w, sessions: w.sessions.filter(s => s.id !== sessionId) }
-            }
-            return w
-        }))
+        setWorkspaces(prev => prev.map(w => (
+            w.sessions.some(s => gone.has(s.id)) ? { ...w, sessions: w.sessions.filter(s => !gone.has(s.id)) } : w
+        )))
 
-        // Update sessionOrders to remove deleted session
+        // Update sessionOrders to remove deleted sessions
         setSessionOrders(prev => {
             const next = new Map(prev)
-            const currentOrder = next.get(workspaceId)
-            if (currentOrder) {
-                next.set(workspaceId, currentOrder.filter(id => id !== sessionId))
+            for (const [orderWorkspaceId, order] of prev) {
+                if (order.some(id => gone.has(id))) next.set(orderWorkspaceId, order.filter(id => !gone.has(id)))
             }
             return next
         })
@@ -1871,8 +1909,8 @@ function App() {
         // Functional update: the confirmation dialog awaits, and the user may have
         // switched tabs meanwhile — then the current selection stays.
         // Read after the awaits above: the user may have switched tabs while the dialog was up.
-        const wasOnScreen = activeSessionIdRef.current === sessionId
-        setActiveSession(prev => (prev?.id === sessionId ? neighbor : prev))
+        const wasOnScreen = activeSessionIdRef.current !== null && gone.has(activeSessionIdRef.current)
+        setActiveSession(prev => (prev && gone.has(prev.id) ? neighbor : prev))
         if (neighbor && wasOnScreen) {
             // The recent session can live in another workspace; the header and file search follow it.
             if (neighborWorkspace && neighborWorkspace.id !== workspaceId) setActiveWorkspace(neighborWorkspace)
@@ -2422,6 +2460,7 @@ function App() {
                                 chatPreferences={settings.chat}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
+                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
                             />
                         ) : tab.pluginId === MAP_TAB_ID ? (
                             <MapPage
@@ -2450,6 +2489,7 @@ function App() {
                                 chatPreferences={settings.chat}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
+                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
                             />
                         ) : tab.pluginId === MONITOR_TAB_ID ? (
                             <SystemMonitorPage
