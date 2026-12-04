@@ -17,7 +17,7 @@ import type {
     PromptMenu,
     SessionMention
 } from '../../shared/conversation'
-import { MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
 import {
     PHONE_API,
@@ -451,9 +451,16 @@ async function handleChat(
                 send(res, 200, maskSnapshot(snapshot, deps.maskLine))
                 return
             }
-            case 'image':
-                send(res, 200, { image: await c.getImage(sessionId, url.searchParams.get('ref') ?? '') })
+            case 'image': {
+                const ref = url.searchParams.get('ref') ?? ''
+                // a picture the person attached is a file on the Mac: a view-only device opens no files (0010), it keeps the chip
+                if (ref.startsWith(ATTACHMENT_IMAGE_REF) && deps.access.role !== 'drive') {
+                    send(res, 200, { image: null })
+                    return
+                }
+                send(res, 200, { image: await c.getImage(sessionId, ref) })
                 return
+            }
             case 'tool-output':
                 send(res, 200, { output: await c.getToolOutput(sessionId, url.searchParams.get('ref') ?? '') })
                 return

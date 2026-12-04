@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, Clock, CornerRightUp, Loader2, Terminal as TerminalIcon, UserRound } from 'lucide-react'
+import { ArrowDown, Bot, Clock, CornerRightUp, Loader2, Terminal as TerminalIcon, UserRound } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
@@ -9,6 +9,7 @@ import { appendDraft, Composer, type ComposerHandle } from './Composer'
 import { ArtifactsChip, ContextChip, ModeChip, ModelChip, PlanChip } from './ComposerChips'
 import { BackgroundChip } from './BackgroundTasksChip'
 import { ImageLightbox } from './ChatImages'
+import { ChatContextMenu, chatMenuText, type ChatMenuTarget } from './ChatContextMenu'
 import { PromptCard } from './PromptCard'
 import { QueuedMessages, type QueuedMessagesHandle } from './QueuedMessages'
 import { useConversation } from './useConversation'
@@ -168,7 +169,10 @@ function remoteTransport(base: ChatTransport, host: string): ChatTransport {
         getThreads: undefined,
         subscribeThreads: undefined,
         attachFile: async () => ({ status: 'rejected' as const, reason: 'unreadable' as const, message: `Attachments are saved on this Mac, where the agent on ${host} cannot read them.` }),
-        searchFiles: async () => []
+        searchFiles: async () => [],
+        // a path in a remote chat is the host's: no Finder or editor here (the right-click menu keeps Copy)
+        revealPath: undefined,
+        openPathInEditor: undefined
     })
     return wrapped
 }
@@ -220,11 +224,20 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() => openThreadOf(sessionId))
     /** «Mine»: only the person's own messages on screen (96d478ed) — per view, off again in another session */
     const [onlyMine, setOnlyMine] = useState(false)
+    /**
+     * Messages another session sent and their answers, out of this chat for now (451d891a · 11352cec) — what
+     * Settings › Chat «Messages from other sessions: Hide» does everywhere, here per view as «Mine» is.
+     */
+    const [hideAgents, setHideAgents] = useState(false)
+    /** the right-click menu over the conversation (62653864) */
+    const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
+    const closeChatMenu = useCallback(() => setChatMenu(null), [])
     /** ⌘F: the find bar over this chat (fb-1201 69b80649); its number bumps to give the box the keyboard again */
     const [find, setFind] = useState<{ open: boolean; focus: number }>({ open: false, focus: 0 })
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
     useEffect(() => {
         setOnlyMine(false)
+        setHideAgents(false)
         setFind({ open: false, focus: 0 })
     }, [sessionId])
     const refreshThreads = useRef<(() => void) | null>(null)
@@ -666,6 +679,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // what the agent said back to another session's message: dim with it, or hidden with it (efa3932b r2)
     const apiReplies = useMemo(() => apiReplyTurns(turns), [turns])
     const hideOtherSessions = preferences.otherSessionMessages === 'hide'
+    // the toggle is offered only where it changes something: another session wrote here, and Settings shows it
+    const hasOtherSessions = useMemo(() => turns.some((turn) => turn.via), [turns])
     const rail = useMemo(
         () =>
             turns.flatMap((turn, index) => {
@@ -804,7 +819,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 {find.open && (
                     <ChatFind
                         scroller={scroller}
-                        version={`${snapshot?.turns.length ?? 0}:${snapshot?.revision ?? ''}:${onlyMine}`}
+                        version={`${snapshot?.turns.length ?? 0}:${snapshot?.revision ?? ''}:${onlyMine}:${hideAgents}`}
                         focusKey={find.focus}
                         partial={Boolean(snapshot && (snapshot.truncated || snapshot.totalTurns > snapshot.turns.length))}
                         onClose={() => {
@@ -814,7 +829,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         }}
                     />
                 )}
-                <div className="chat-scroll" ref={scroller} onScroll={onScroll} onClick={showMineInPlace} data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}>
+                <div className="chat-scroll" ref={scroller} onScroll={onScroll} onClick={showMineInPlace} data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
+                    onContextMenu={touch ? undefined : (event) => {
+                        const text = chatMenuText(event.target, event.currentTarget)
+                        if (!text) return
+                        event.preventDefault()
+                        setChatMenu({ x: event.clientX, y: event.clientY, text })
+                    }}>
                     <div className="chat-column" ref={column}>
                         {lead}
                         {snapshot === null ? (
@@ -834,7 +855,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} onlyMine={onlyMine} hiddenTurns={hiddenTurns} apiReplies={apiReplies} hideOtherSessions={hideOtherSessions} />
+                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} onlyMine={onlyMine} hiddenTurns={hiddenTurns} apiReplies={apiReplies} hideOtherSessions={hideOtherSessions || hideAgents} />
                         )}
                         {sent.length > 0 && (
                             <div className="chat-sent" data-testid="chat-sent-waiting">
@@ -933,6 +954,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                         title={onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent'} onClick={() => setOnlyMine((on) => !on)}>
                                         <UserRound size={12} aria-hidden="true" /> {onlyMine ? 'Only mine' : 'Mine'}
                                     </button>
+                                    {hasOtherSessions && !hideOtherSessions && (
+                                        <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
+                                            title={hideAgents ? 'Show what other sessions sent here' : 'Hide what other sessions sent here, and the answers to it'} onClick={() => setHideAgents((on) => !on)}>
+                                            <Bot size={12} aria-hidden="true" /> {hideAgents ? 'Agents hidden' : 'Agents'}
+                                        </button>
+                                    )}
                                     <span className="chat-status-spacer" />
                                     <ModelChip agent={agent === 'agy' || agent === 'opencode' ? null : agent} readOnly={agent === 'agy' || agent === 'opencode'} meta={snapshot?.meta ?? null} working={working} onCommand={sendText} onOpenTerminal={() => onOpenTerminal()} />
                                     <ContextChip meta={snapshot?.meta ?? null} canCompact={!working && !prompt} onCompact={() => void sendText('/compact')} />
@@ -942,6 +969,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
+                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {forkTarget && snapshot && (
                     <ForkDialog

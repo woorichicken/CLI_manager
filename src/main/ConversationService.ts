@@ -18,12 +18,13 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import { CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
+import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
 import type { SessionRelationAnchor } from '../shared/types'
@@ -197,6 +198,8 @@ export interface ConversationServiceDeps {
     listCommands?(agent: ConversationAgent, cwd: string | undefined): ChatCommand[]
     /** The Mac's home folder, for `~/` paths in the chat. */
     home?: string
+    /** the chat's attachments folder (chatAttachmentRoot); tests give their own */
+    attachmentRoot?: string
     /** The shell's aliases (`cldy` → `claude …`), for the fork's start command. */
     resolveAlias?: AliasResolver
     /** Opens the fork's session (ControlApiService.openFork). Absent: Fork is refused. */
@@ -950,7 +953,20 @@ export class ConversationService {
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
     async getImage(sessionId: string, ref: string): Promise<string | null> {
+        if (ref.startsWith(ATTACHMENT_IMAGE_REF)) return this.attachmentImage(sessionId, ref.slice(ATTACHMENT_IMAGE_REF.length))
         return this.withReader(sessionId, () => this.deps.reader.image(sessionId, ref))
+    }
+
+    /**
+     * A picture the person attached (1c521ddd): their bubble draws it instead of only saying «Attached image».
+     * Read only when this conversation names that file (as the phone's files: mentionedPaths) — a ref is
+     * no key to another session's pictures — and only from the attachments folder (readChatAttachmentImage).
+     * A remote session's path is the host's: none.
+     */
+    private async attachmentImage(sessionId: string, path: string): Promise<string | null> {
+        const { paths } = await this.mentionedPaths(sessionId)
+        if (!paths.has(path)) return null
+        return readChatAttachmentImage(this.deps.attachmentRoot ?? chatAttachmentRoot(), path)
     }
 
     /** The whole output of a tool call the chat cut. */
