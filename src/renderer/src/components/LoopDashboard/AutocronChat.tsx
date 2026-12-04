@@ -141,7 +141,7 @@ function SessionChat({ sessionId, onOpenInMain }: { sessionId: string; onOpenInM
             </div>
             {/* .chat-view is absolutely positioned (it sits over a terminal in the session area), so it
                 needs a positioned box to fill */}
-            <div className="relative flex-1 min-h-0">
+            <div className="relative flex-1 min-h-0 autocron-chat-box">
                 <ChatView
                     sessionId={sessionId}
                     transport={electronChatTransport}

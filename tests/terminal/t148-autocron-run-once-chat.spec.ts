@@ -180,6 +180,16 @@ test.describe('T148 autocron run once and chat', () => {
         await waitForBufferText(ctx.page, CLAUDE_SESSION, 'ANSWER[1]: hello from the loop tab', 15_000)
         await expect(chat.locator('[data-testid="chat-answer"]', { hasText: 'Echo: hello from the loop tab' })).toBeVisible({ timeout: 15_000 })
         expect(fs.readFileSync(transcript, 'utf8')).toContain('hello from the loop tab')
+        // the detail fits the tab: a long job line once widened the column past the page, and focusing the Chat
+        // scrolled the whole Loop tab sideways (fb-1204 — the window was wide enough to hide it)
+        const fit = await loop.evaluate(() => {
+            const page = document.querySelector('[data-loop-page]')!.getBoundingClientRect()
+            const detail = document.querySelector('[data-testid="autocron-detail"]')!.getBoundingClientRect()
+            const scrolled = Array.from(document.querySelectorAll<HTMLElement>('[data-loop-page], [data-loop-page] *')).filter((el) => el.scrollLeft > 0 && !el.closest('.chat-view')).length
+            return { overRight: Math.round(detail.right - page.right), scrolled }
+        })
+        expect(fit.overRight).toBeLessThanOrEqual(1)
+        expect(fit.scrolled).toBe(0)
         // Esc in the Chat is the Chat's (an agent's Stop) — never «leave the Loop tab» (fb-1204, usePageTabEscape)
         await composer.focus()
         await loop.keyboard.press('Escape')
@@ -228,7 +238,14 @@ test.describe('T148 autocron run once and chat', () => {
             await loop.getByTestId('autocron-view-details').click()
             await loop.getByTestId('autocron-talk-here').nth(1).click()
             await loop.waitForTimeout(500)
-            await loop.screenshot({ path: path.join(shots, 'loop-chat-1200.png') })
+            await loop.screenshot({ path: path.join(shots, 'loop-chat-1280.png') })
+            // the find button (#287) in the memo's place — this Chat has no memo beside it
+            await loop.getByTestId('autocron-chat').getByTestId('chat-find-open').click()
+            await loop.waitForTimeout(300)
+            await loop.screenshot({ path: path.join(shots, 'loop-chat-find-1280.png') })
+            await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
+            await loop.waitForTimeout(800)
+            await loop.screenshot({ path: path.join(shots, 'loop-chat-find-900.png') })
         }
         expect(ctx.pageErrors).toEqual([])
     })
