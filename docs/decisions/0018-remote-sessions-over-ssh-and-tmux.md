@@ -44,7 +44,13 @@ needs ssh access and, to survive a dropped connection, tmux.
   of our own (`-L climanager -f /dev/null`, so the person's tmux and its config stay out): `new-session -A -s clim-<id8>`
   with the command followed by a login shell, as it would be locally. Options, ours only: `escape-time 0` (Esc for Stop),
   `terminal-overrides …smcup@:rmcup@` (no alternate screen, so lines reach the app's scrollback), `status off` (nothing below
-  the agent's input box). Without tmux it says so in one line and runs the command directly.
+  the agent's input box), and — set after `new-session`, on this session only — `mouse off` and `prefix None`, then a pane
+  left in copy-mode is let go of (2026-12-04, T291). We name every option we rely on: tmux's defaults move between
+  versions — 3.8 turned `mouse` on (the macmini), so a wheel over a pane that had not asked for the mouse opened copy-mode
+  and the agent stopped getting keys with nothing in the app saying why; Ctrl-B `[` did the same, and Ctrl-B `d` detached,
+  which ended the session. Ctrl-B is the agent's (Claude Code's «run in background»). When ssh ends, the launcher turns the
+  app terminal's mouse and focus reports off: a wheel during the wait was echoed as `^[[<64;…M` and sent on the next
+  connect. Without tmux it says so in one line and runs the command directly.
 - **Ending:** every way a session is ended passes `onSessionForgotten` while the session is still stored (sidebar, tab,
   ⌘W, the Control API, the phone's End, a workspace removed, Autocron's sweep). There, ssh runs `tmux kill-session` for it in
   the background. A dropped connection or the app quitting stops nothing on the host — that is what tmux is for.
