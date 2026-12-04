@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, Bot, Clock, CornerRightUp, Loader2, Terminal as TerminalIcon, UserRound } from 'lucide-react'
+import { ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
 import { CHAT_TURN_LIMIT } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
@@ -24,6 +24,7 @@ import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThrea
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
 import { apiReplyTurns, artifactLinks, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
+import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
 /**
@@ -249,6 +250,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // passes onOpenThreadSession instead; a touch screen without it has no way to show a thread, so no chips either.
     // a thread's pane and a page's panel both: no second command-bus listener, no panel inside the panel
     const panelLike = embedded || inPanel
+    const hint = useShortcutHint()
     const sidePanel = !panelLike && !touch && !threadsAsSessions
     const openThreadSessionRef = useRef(onOpenThreadSession)
     openThreadSessionRef.current = onOpenThreadSession
@@ -830,6 +832,22 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 )}
                 {/* a thread, or a chat with its thread open, does without it (66e5ad19) */}
                 {!embedded && !selectedThread && lastSaid && lastAbove && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
+                {/* beside the session memo's toggle (chat-find-btn-1204) — the way ⌘F goes. Only where ⌘F reaches: not in a
+                    thread card or a peek panel (no command bus there), not on the phone (its header has its own 🔍, T239 —
+                    `sidePanel` is false there even with a mouse: the phone opens threads as sessions) */}
+                {sidePanel && (
+                    <button
+                        type="button"
+                        className="chat-find-open"
+                        data-testid="chat-find-open"
+                        data-chat-find-open={sessionId}
+                        title={hint('Find in Chat', 'findInChat')}
+                        aria-label="Find in Chat"
+                        onClick={() => setFind((current) => ({ open: true, focus: current.focus + 1 }))}
+                    >
+                        <Search size={14} aria-hidden="true" />
+                    </button>
+                )}
                 {find.open && (
                     <ChatFind
                         scroller={scroller}
