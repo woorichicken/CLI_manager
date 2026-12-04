@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto'
 import { CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
-import { DEFAULT_MISSED, MISSED_POLICIES, MissedPolicy, parseCron } from '../shared/cron'
+import { DEFAULT_MISSED, MISSED_POLICIES, MissedPolicy, parseCron, WITHIN_MINUTES_MAX } from '../shared/cron'
 
 export const CRONS_KEY = 'autocrons'
 export const CRON_RUNS_KEY = 'autocronRuns'
@@ -13,8 +13,8 @@ export const CRON_PROMPT_MAX = 4000
 export const CRONS_MAX = 100
 /** Run records kept, all jobs together; the oldest go first. */
 export const CRON_RUNS_MAX = 500
-/** `once` can reach back at most a week. */
-export const WITHIN_MINUTES_MAX = 7 * 24 * 60
+// the limit lives in shared/cron so the form can name it in hours; kept exported here for the tests
+export { WITHIN_MINUTES_MAX }
 
 export type Checked<T> = ({ ok: true } & T) | { ok: false; message: string }
 

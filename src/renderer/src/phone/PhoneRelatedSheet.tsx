@@ -123,7 +123,7 @@ export function PhoneRelatedSheet({
                 <span className="phone-related-text">
                     <span className="phone-related-name-line">
                         <span className="phone-related-name">{entry.name}</span>
-                        {isTalkSession(entry.name) && <span className="phone-related-tag is-talk">Talk</span>}
+                        {isTalkSession(entry) && <span className="phone-related-tag is-talk">Talk</span>}
                         {entry.kind === 'connected' && <span className="phone-related-tag">connected</span>}
                         {entry.kind === 'manual' && (
                             <span className="phone-related-tag" data-testid="phone-related-by-hand">

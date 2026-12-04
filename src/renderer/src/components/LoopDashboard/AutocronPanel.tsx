@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, Repeat } from 'lucide-react'
 import type { CronInput, CronRun, CronState, CronView } from '../../../../shared/autocron'
-import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron } from '../../../../shared/cron'
+import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
 
@@ -104,14 +104,22 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     }, [schedule])
 
     const save = async (runNow: boolean) => {
-        setSaving(true)
         setError(null)
+        // The box asks in hours; the server's own message speaks minutes and field names (QA 12-03 04340d89)
+        // The box only shows (and only counts) with «once»: for skip / notify what is left in it is not sent.
+        const typedMinutes = Math.round(Number(withinHours) * 60)
+        if (policy === 'once' && (!withinHours.trim() || !Number.isFinite(typedMinutes) || typedMinutes < 1 || typedMinutes > WITHIN_MINUTES_MAX)) {
+            setError(`"If within" must be between 1 and ${WITHIN_MINUTES_MAX / 60} hours.`)
+            return
+        }
+        const withinMinutes = policy === 'once' ? typedMinutes : (initial?.missed.withinMinutes ?? DEFAULT_MISSED.withinMinutes)
+        setSaving(true)
         const input: CronInput = {
             name,
             mode,
             schedule,
             prompt,
-            missed: { policy, withinMinutes: Math.round(Number(withinHours) * 60) },
+            missed: { policy, withinMinutes },
             ...(mode === 'new'
                 ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
                 : { loopProjectId })
@@ -236,7 +244,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                         {policy === 'once' && (
                             <>
                                 <span className="text-xs text-gray-500 whitespace-nowrap">if within</span>
-                                <input className={`${box} w-16 shrink-0`} type="number" min={1} max={168} value={withinHours} onChange={(e) => setWithinHours(e.target.value)} />
+                                <input className={`${box} w-16 shrink-0`} type="number" min={1} max={WITHIN_MINUTES_MAX / 60} value={withinHours} onChange={(e) => setWithinHours(e.target.value)} />
                                 <span className="text-xs text-gray-500">h</span>
                             </>
                         )}

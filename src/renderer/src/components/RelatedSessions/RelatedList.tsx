@@ -42,7 +42,7 @@ const COPIED_MS = 1500
 
 /** What the labels on a row mean; shown under the (i) button. */
 const HELP_LINES: Array<[string, string]> = [
-    ['Talk', 'a session opened for you to talk in (named "대화: …")'],
+    ['Talk', 'a session with the Talk role — opened for you to talk in'],
     ['connected', 'not opened by the API: the agent started working in a session that already existed'],
     ['by hand', 'dragged onto a session in the sidebar, or added here — it goes under the session it was dropped on'],
     ['Grey text', "the session's project (workspace) name"],

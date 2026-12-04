@@ -19,6 +19,38 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### ship-bar classify 가 Control API 입력 길 변경을 T2 로 본다
+- Discovered: 2026-12-04 qa-1203 PR #266(`src/main/ControlApiService.ts` 의 입력 줄 세우기).
+- Evidence: 58c1b0f 에서 `ship-bar.mjs check --base origin/main` 첫 줄이 「등급 T2」·판정 GO. `docs/ship-bar.md` 13줄은 「AI 가 셸에 입력하는 길(Control API)」을 T3(사람 승인 뒤 머지)로 적는다.
+- Why deferred: 이번엔 손으로 T3 로 다뤘다(PR 까지만). 분류 규칙 고침은 ship-bar 설정 범위.
+- Trigger: 다른 세션이 Control API 변경에서 GO 를 보고 스스로 머지하려 할 때 — 그 전에.
+- Fix direction: inventory 의 T3 경로에 `src/main/ControlApiService.ts`·`ControlApiServer.ts`·`controlApiMcp.ts` 를 더하고 classify 로 T3 가 나오는지 확인.
+- Owner: 없음
+
+### Chat Stop 뒤에도 대기열이 다음 글을 이어 보낸다
+- Discovered: 2026-12-03 qa-1203 탐색(세션 A, A7-1 캡처 runs/A-mac/shots/A7-1-after-stop.png).
+- Evidence: 일하는 중 대기 글 3개 → Stop → 턴이 끝나자 대기 글이 하나씩 그대로 나감. `ConversationService.drainQueue` 에 Stop 구분이 없다. 실제 Claude Code 의 Esc 는 대기 글을 입력칸으로 돌린다.
+- Why deferred: 동작을 바꾸는 결정(사람) — 「멈추려고 눌렀는데 다음 말이 간다」가 의도인지.
+- Trigger: 사람 결정 · Stop 뒤 원치 않은 전송 제보.
+- Fix direction(추천): Stop 이 대기열을 멈추고 「N queued — Send / Discard」를 보인다. 폰 Chat 도 같은 ChatView.
+- Owner: 없음
+
+### Autocron — 저장 때 폴더를 검사하지 않고, `*/61` 같은 범위 밖 단계를 받는다
+- Discovered: 2026-12-03 qa-1203 탐색(세션 A, A10-3 · A10 크론 식 31종).
+- Evidence: 없는 폴더·상대 경로·파일 경로가 저장되고 실행 때 `failed · Folder does not exist` 로 깨끗이 실패. `*/61 * * * *` 는 통과(다음 실행 정각), `*/0` 은 거절.
+- Why deferred: 실패는 깨끗하고, 단계 해석은 cron 구현마다 다르다(vixie 는 첫 값만) — 정책을 먼저 정할 일.
+- Trigger: 잘못된 폴더로 만든 작업이 아무도 모르게 실패한다는 제보 · 크론 식 문서화 때.
+- Fix direction: 폼 저장 때 폴더 존재 검사(경고) · 범위보다 큰 단계는 미리보기에 「매시 0분만」 한 줄.
+- Owner: 없음
+
+### qa-explore 재시작 하네스가 종료 단계에서 90초 넘게 선다
+- Discovered: 2026-12-03 qa-1203 B2(OpenCode/agy 재시작 resume 탐색, `tests/qa-explore/B2-resume.spec.ts` — 커밋 안 함).
+- Evidence: 격리 앱을 닫고 같은 userData 로 다시 띄우는 시험이 두 번 모두 종료 대기에서 멈춰 resume 판정 불가. 고아 Electron 과 자식은 PID 로 정리.
+- Why deferred: QA 범위 밖 · 원인(앱 quit 확인 창인지 하네스인지) 미확인.
+- Trigger: 재시작 복원 회귀를 다시 볼 때.
+- Fix direction: T29·T237 이 쓰는 SIGKILL 재시작 꼴로 바꿔 본다(quit 확인 창을 피함).
+- Owner: 없음
+
 ### Board Agent ▾ — muse 세션이 「Shell (no agent)」로 센다
 - Discovered: 2026-12-03 fb-1203 Board 제보 172d3f35 고치며(#260), 이 Mac 실측(읽기만).
 - Evidence: 세션 68개 = claude 61 · agy 2 · Shell 5 — 그중 muse 3개(나머지 원격 hostname 1 · 셸 1). `utils/board.ts` `countBoardAgents` 는 `chatAgentOf`/`agentOfCommand` 가 아는 다섯(Claude Code·Codex·Antigravity·OpenCode·Shell)만 가른다. 제보 96bf17be 와 같은 줄기.
@@ -1039,7 +1071,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 분할 화면 칸 헤더에는 ‹ › 와 상위 세션 바로가기가 없다
 - Discovered: 2026-10-23 day-1023, PR #46(38121cd5 · 1ae4d3c8).
-- Evidence: 단일 화면 헤더(`App.tsx`)에만 넣었다. `SplitTerminalHeader.tsx` 는 칸이 좁아 넣지 않았다(Related 버튼도 2026-12-02 에 헤더에서 빠졌다 — 0017).
+- Evidence: 단일 화면 헤더(`App.tsx`)에만 넣었다. `SplitTerminalHeader.tsx` 는 칸이 좁아 넣지 않았다(Related 아이콘도 메인 헤더에만 — 0017 의 12-04 고침).
 - Why deferred: 제보는 단일 화면 헤더를 가리켰고, 분할 칸은 공간이 없다.
 - Trigger: 분할 화면에서도 쓰고 싶다는 제보가 올 때.
 - Fix direction: 칸 헤더에는 아이콘만(↰) 넣고, ‹ › 는 활성 칸 기준으로 단일 헤더 자리에 둔다.

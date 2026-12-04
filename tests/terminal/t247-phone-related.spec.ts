@@ -129,7 +129,8 @@ async function launch(dockSocket?: string): Promise<{ app: ElectronApplication; 
             { id: 'ws-lab', name: 'lab', path: lab, sessions: [
                 // memo + an agent name: the header carries every button it can (memo, Related, Chat | Terminal)
                 { id: LEAD_A, name: 'T247 lead A with a longer name', memo: 'T247 memo', cliToolName: 'claude' },
-                { id: LEAD_B, name: 'T247 lead B' }, { id: WORKER, name: 'T247 worker' }, { id: HELPER, name: 'T247 helper' },
+                // the Talk tag reads the role (T289): the worker has it, the helper's old «대화:» name with role work does not
+                { id: LEAD_B, name: 'T247 lead B' }, { id: WORKER, name: 'T247 worker', role: 'talk' }, { id: HELPER, name: '대화: T247 helper', role: 'work' },
                 { id: HAND, name: 'T247 hand' }, { id: MOVED, name: 'T247 moved' }, { id: THREAD, name: 'T247 lead A · thread' }
             ] }
         ],
@@ -217,6 +218,9 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     // «by hand» on the hand-added row only
     await expect(phone.locator(`[data-related-row="${HAND}"] [data-testid="phone-related-by-hand"]`)).toHaveCount(1)
     await expect(phone.getByTestId('phone-related-by-hand')).toHaveCount(1)
+    // T289: Talk by role, not by name
+    await expect(phone.locator(`[data-related-row="${WORKER}"] .phone-related-tag.is-talk`)).toHaveText('Talk')
+    await expect(phone.locator('.phone-related-tag.is-talk')).toHaveCount(1)
     // a row's dot is the list's state
     const listed = await phone.evaluate(async () => (await (await fetch('/api/phone/sessions')).json()).sessions as Array<{ id: string; state: string }>)
     const dot = await phone.locator(`[data-related-row="${WORKER}"] .phone-dot`).getAttribute('data-state')

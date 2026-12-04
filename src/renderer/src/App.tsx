@@ -29,6 +29,7 @@ import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
 import { buildSessionBreadcrumb } from './utils/sessionBreadcrumb'
+import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessionsButton'
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
@@ -72,9 +73,10 @@ import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
-import { isDocPaneId, sessionPaneIds, splitAfterRemove } from './utils/docPanes'
+import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
+import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
 import { OPEN_SETTINGS_EVENT } from './utils/openSettings'
 
@@ -160,7 +162,7 @@ function App() {
     const [sessionLinkNotice, setSessionLinkNotice] = useState<string | null>(null)
 
     // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. ⌘⇧L opens it
-    // around the session on screen (decision 0017 — the Related dialog moved in there; the header has no Related button).
+    // around the session on screen, as does the main header's Related button (decision 0017 — the Related dialog moved in there).
     const [mapScope, setMapScope] = useState<MapScope>({ around: null, view: 'list' })
     const [checklistsOpen, setChecklistsOpen] = useState(false)
     const sessionRelations = useSessionRelations()
@@ -355,10 +357,17 @@ function App() {
     // handleRemoveSession once the end is confirmed (a cancel never sets it), and held until the session is gone from
     // the list: a split pane leaves a render before the session does (#260 review 1).
     const keepPageForEnded = useRef<string | null>(null)
+    // A plugin's split panes closing because the plugin went off (report 6e3257ff) change what is on screen too, but the
+    // person is at the switch — in the Plugins tab or Settings — and that page stays in front. Set by the effect that
+    // closes them, read by the next render's screen-key effect, and cleared after every render (declared after it).
+    const keepPageForPluginPanes = useRef(false)
     useEffect(() => {
-        if (keepPageForEnded.current) return
+        if (keepPageForEnded.current || keepPageForPluginPanes.current) return
         pluginTabs.hide()
     }, [onScreenSessionKey, pluginTabs.hide])
+    useEffect(() => {
+        keepPageForPluginPanes.current = false
+    })
     // After the screen-key effect, so a removal that changes both in one render is still held there.
     useEffect(() => {
         const ended = keepPageForEnded.current
@@ -923,6 +932,16 @@ function App() {
         setMapScope({ around: sessionId, view: 'list' })
         pluginTabs.open(MAP_TAB_ID, 'Map')
     }
+    // ⌘⇧L and the header's Related button: Map › Around the session on screen (the focused split pane, else the
+    // active tab); pressed again while that is in front, back to the session tab — where closing the Related dialog
+    // used to leave you.
+    const mapAroundInFront = (sessionId: string | null): boolean =>
+        Boolean(sessionId) && pluginTabs.activeId === MAP_TAB_ID && mapScope.around === sessionId
+    const toggleMapAround = (): void => {
+        const targetId = viewedSessionId
+        if (mapAroundInFront(targetId)) pluginTabs.hide()
+        else if (targetId) openMapAround(targetId)
+    }
     // View ▾ › Map → starts on every session
     useEffect(() => onAppPageTabRequest((id) => {
         if (id === MAP_TAB_ID) setMapScope((scope) => ({ ...scope, around: null }))
@@ -1062,9 +1081,10 @@ function App() {
         if (paneId && isDocPaneId(paneId) && docPanes.panes.get(paneId)?.plugin) handleRemoveFromSplit(paneId)
     }
 
-    const handleRemoveFromSplit = (sessionId: string) => {
+    const handleRemoveFromSplit = (sessionId: string) => removeFromSplit([sessionId])
+    const removeFromSplit = (ids: readonly string[]): void => {
         if (!splitLayout) return
-        const result = splitAfterRemove(splitLayout.sessionIds, activeSplitIndex, sessionId, docPanes.returnTo())
+        const result = splitAfterRemoveAll(splitLayout.sessionIds, activeSplitIndex, ids, docPanes.returnTo())
         if (result.kind === 'layout') {
             setSplitLayout({ ...splitLayout, sessionIds: result.sessionIds, sizes: undefined })
             setActiveSplitIndex(result.activeIndex)
@@ -1084,6 +1104,35 @@ function App() {
         setSplitLayout(null)
         setActiveSplitIndex(0)
     }
+
+    // A plugin turned off, removed, crashed or the global switch off: its split panes close, as its tab does
+    // (usePluginTabs). Left open, the pane kept a page that could no longer load and opening it again made a second.
+    // A pane whose own Restart failed (the plugin now broken or incompatible) stays, to show «Restart failed: …».
+    const [restartHeldPlugins, setRestartHeldPlugins] = useState<ReadonlySet<string>>(new Set())
+    const holdForRestart = useCallback((pluginId: string, phase: 'start' | 'ok' | 'failed' | 'closed') => {
+        setRestartHeldPlugins((current) => {
+            const hold = phase === 'start' || phase === 'failed'
+            if (current.has(pluginId) === hold) return current
+            const next = new Set(current)
+            if (hold) next.add(pluginId)
+            else next.delete(pluginId)
+            return next
+        })
+    }, [])
+    const panesCanShow = new Set([...pluginsWithPanel(pluginsOverview), ...pluginsKeptAfterFailedRestart(pluginsOverview, restartHeldPlugins)])
+    const pluginPanesGone = splitLayout ? pluginPanesToClose(splitLayout.sessionIds, docPanes.panes, panesCanShow).join(',') : ''
+    useEffect(() => {
+        if (!pluginPanesGone) return
+        keepPageForPluginPanes.current = true
+        const ids = pluginPanesGone.split(',')
+        for (const id of ids) {
+            const pluginId = docPanes.panes.get(id)?.plugin?.id
+            if (pluginId) holdForRestart(pluginId, 'closed')
+        }
+        removeFromSplit(ids)
+        // removeFromSplit reads this render's split; the key alone says when there is something to close
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pluginPanesGone])
 
     // Handle layout change (resize)
     const handleSplitLayoutChange = (layout: SplitTerminalLayout) => {
@@ -1617,13 +1666,7 @@ function App() {
             requestSidebarSearch()
         },
         onToggleSettings: () => setSettingsOpen(prev => !prev),
-        onToggleRelated: () => {
-            // Map › Around the session on screen (the focused split pane, else the active tab); pressed again while
-            // that is in front, back to the session tab — where closing the Related dialog used to leave you.
-            const targetId = viewedSessionId
-            if (pluginTabs.activeId === MAP_TAB_ID && mapScope.around && mapScope.around === targetId) pluginTabs.hide()
-            else if (targetId) openMapAround(targetId)
-        },
+        onToggleRelated: toggleMapAround,
         onToggleChecklists: () => setChecklistsOpen(open => !open),
         onAddSession: (workspaceId, template) => {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
@@ -2154,6 +2197,16 @@ function App() {
                                 onOpenPanel={(pluginId, title) => docPanes.placeBeside({ path: '', plugin: { id: pluginId, title } })}
                             />
                         )}
+                        {/* Related (decision 0017, back on 2026-12-04): main header only, so it stays in split view
+                            and acts on the active pane — the same toggle as ⌘⇧L */}
+                        {viewedSessionId && showHeaderButton('related') && (
+                            <RelatedSessionsButton
+                                sessionId={viewedSessionId}
+                                active={mapAroundInFront(viewedSessionId)}
+                                onToggle={toggleMapAround}
+                                compact={Boolean(splitLayout)}
+                            />
+                        )}
                         {/* Single view buttons - hidden in split view (each pane has its own) */}
                         {!splitLayout && (
                             <>
@@ -2410,7 +2463,11 @@ function App() {
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
                                                 onActivate={() => setActiveSplitIndex(index)}
-                                                onClose={() => handleRemoveFromSplit(sessionId)}
+                                                onClose={() => {
+                                                    holdForRestart(docPane.plugin!.id, 'closed')
+                                                    handleRemoveFromSplit(sessionId)
+                                                }}
+                                                onRestart={(phase) => holdForRestart(docPane.plugin!.id, phase)}
                                                 onOpenAsTab={() => {
                                                     handleRemoveFromSplit(sessionId)
                                                     pluginTabs.open(docPane.plugin!.id, docPane.plugin!.title)
