@@ -53,7 +53,11 @@ interface Pull {
     samples: Array<{ y: number; t: number }>
 }
 
-export function useSheetDrag(onClose: () => void): {
+/**
+ * `enabled` false: the sheet does not move under a finger (End session while its request is on the way — closing
+ * then would look like a cancel while the session still ends).
+ */
+export function useSheetDrag(onClose: () => void, enabled = true): {
     sheet: React.RefObject<HTMLElement | null>
     scrim: React.RefObject<HTMLDivElement | null>
     grab: {
@@ -70,6 +74,8 @@ export function useSheetDrag(onClose: () => void): {
     const timer = useRef<number | null>(null)
     const close = useRef(onClose)
     close.current = onClose
+    const allowed = useRef(enabled)
+    allowed.current = enabled
 
     // gone before the slide ended (Back, a row): no late onClose — it would close what is under the sheet
     useEffect(() => () => {
@@ -89,7 +95,7 @@ export function useSheetDrag(onClose: () => void): {
     }, [])
 
     const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
-        if (closing.current || pull.current || !event.isPrimary || event.button > 0) return
+        if (!allowed.current || closing.current || pull.current || !event.isPrimary || event.button > 0) return
         pull.current = { pointerId: event.pointerId, startY: event.clientY, pulling: false, samples: [{ y: event.clientY, t: event.timeStamp }] }
     }, [])
 

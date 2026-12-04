@@ -287,11 +287,11 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
  * f5f1634e «겹칠때는 … 차라리 가로 스크롤»: a narrow chat (a Map/Board pane, a thread pane, a phone) scrolls the row
  * sideways instead of squeezing the chips onto each other. Nothing in it shrinks; the spacer keeps the model chip to
  * the right while it fits. The row is not positioned, so the chips' panels (Popover) take their place from the
- * composer and are not clipped by the scroll; Popover works out where over the chip. The 2px pad keeps focus rings.
+ * composer and are not clipped by the scroll; Popover works out where over the chip. The 2px pad (all sides, taken back by the margin) keeps focus rings.
  */
 .chat-composer-status {
     display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap;
-    overflow-x: auto; overflow-y: hidden; padding: 2px 0; margin: -2px 0; scrollbar-width: thin;
+    overflow-x: auto; overflow-y: hidden; padding: 2px; margin: -2px; scrollbar-width: thin;
     /* its chips' width must not widen the chat (min-content up the flex chain): the row takes the width it is given */
     contain: inline-size;
 }

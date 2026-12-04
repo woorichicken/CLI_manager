@@ -29,6 +29,7 @@ const LEAD = 't318-lead-00-4000-8000-000000000001'
 const WORKER = 't318-worker-4000-8000-000000000002'
 const HELPER = 't318-helper-4000-8000-000000000003'
 const SPARE = 't318-spare-0-4000-8000-000000000004'
+const DOOMED = 't318-doomed-4000-8000-000000000005'
 const RELATIONS: SessionRelation[] = [
     { from: LEAD, to: WORKER, kind: 'opened', at: 1 },
     { from: LEAD, to: HELPER, kind: 'opened', at: 2 }
@@ -115,7 +116,7 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page; base: s
     result = await launchAppWithWorkspaces(
         [{ id: 'ws-t318', name: 'T318 project', path: project, sessions: [
             { id: LEAD, name: 'T318 lead', cliSessionId: CONVERSATION, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 300` },
-            { id: WORKER, name: 'T318 worker' }, { id: HELPER, name: 'T318 helper' }, { id: SPARE, name: 'T318 spare' }
+            { id: WORKER, name: 'T318 worker' }, { id: HELPER, name: 'T318 helper' }, { id: SPARE, name: 'T318 spare' }, { id: DOOMED, name: 'T318 doomed' }
         ] }],
         {
             settings: { phone: { enabled: true, port: PORT }, showHomeWorkspace: false },
@@ -217,6 +218,36 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     await tap(cdp, phone, '[data-testid="phone-end-cancel"]')
     await expect(end).toHaveCount(0)
     expect(storedIds(userDataDir)).toContain(SPARE)
+
+    // End on its way (held 3s): a pull, the scrim and Cancel do not close it — it would read as cancelled while the
+    // session ends (PR #292 review); then it ends and the sheet goes
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await phone.route('**/api/phone/end/**', async (route) => {
+        await held
+        await route.continue()
+    })
+    const doomed = `[data-testid="phone-row-more"][data-session-id="${DOOMED}"]`
+    await tap(cdp, phone, doomed)
+    await tap(cdp, phone, '[data-testid="phone-row-menu-end"]')
+    await expect(end).toBeVisible()
+    const resting = (await end.boundingBox())!
+    await tap(cdp, phone, '[data-testid="phone-end-confirm"]')
+    await expect(phone.getByTestId('phone-end-confirm')).toHaveText('Ending…')
+    await expect(phone.getByTestId('phone-end-cancel')).toBeDisabled()
+    await swipe(cdp, phone, await centre(phone, '#phone-end-title'), 0, 220, 10, 30)
+    await phone.waitForTimeout(400)
+    await expect(end).toBeVisible()
+    expect(Math.abs((await end.boundingBox())!.y - resting.y), 'the sheet did not move').toBeLessThanOrEqual(1)
+    const scrimAt = await centre(phone, '.phone-end-scrim')
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: scrimAt.x, y: 40 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await phone.waitForTimeout(300)
+    await expect(end).toBeVisible()
+    release()
+    await expect(end).toHaveCount(0, { timeout: 10_000 })
+    await expect.poll(() => storedIds(userDataDir), { timeout: 10_000 }).not.toContain(DOOMED)
+    await phone.unroute('**/api/phone/end/**')
 })
 
 test('T318 f5f1634e at 344: the chat\'s row has no chip over another and pans sideways without opening the drawer', async () => {

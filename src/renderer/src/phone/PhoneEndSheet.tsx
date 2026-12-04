@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CHAT_AGENT_NAMES } from '../../../shared/conversation'
 import { PHONE_API, type PhoneEndResponse, type PhoneSession } from '../../../shared/phone'
@@ -32,16 +32,25 @@ export function PhoneEndSheet({
     onEnded: (id: string) => void
 }) {
     const cancel = useRef<HTMLButtonElement>(null)
-    // pulled down by its handle or title it closes as Cancel does — nothing ends (c6d99ee3)
-    const { sheet, scrim, grab } = useSheetDrag(onCancel)
     const [ending, setEnding] = useState(false)
+    /**
+     * Cancel, Escape, the scrim and a pull close the sheet — not while End's request is on the way: the session ends
+     * anyway, and a sheet gone by Cancel would say it did not (PR #292 review).
+     */
+    const endingRef = useRef(false)
+    endingRef.current = ending
+    const cancelIfIdle = useCallback((): void => {
+        if (!endingRef.current) onCancel()
+    }, [onCancel])
+    // pulled down by its handle or title it closes as Cancel does — nothing ends (c6d99ee3)
+    const { sheet, scrim, grab } = useSheetDrag(cancelIfIdle, !ending)
     const [error, setError] = useState<string | null>(null)
     const warning = endWarning(session)
 
     useEffect(() => {
         cancel.current?.focus()
         const key = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') onCancel()
+            if (event.key === 'Escape') cancelIfIdle()
             // focus stays in the sheet: Tab walks its buttons round (a keyboard on a tablet)
             if (event.key === 'Tab' && sheet.current) {
                 const buttons = Array.from(sheet.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
@@ -54,10 +63,12 @@ export function PhoneEndSheet({
         }
         document.addEventListener('keydown', key)
         return () => document.removeEventListener('keydown', key)
-    }, [onCancel])
+    }, [cancelIfIdle])
 
     const end = async (): Promise<void> => {
         if (ending) return
+        // at once, not at the next render: a tap on the scrim right after End is still a no
+        endingRef.current = true
         setEnding(true)
         setError(null)
         try {
@@ -74,7 +85,7 @@ export function PhoneEndSheet({
 
     return createPortal(
         <div className="phone-end-layer">
-            <div ref={scrim} className="phone-end-scrim" aria-hidden="true" onClick={onCancel} />
+            <div ref={scrim} className="phone-end-scrim" aria-hidden="true" onClick={cancelIfIdle} />
             <section ref={sheet} className="phone-end-sheet" role="alertdialog" aria-modal="true" aria-labelledby="phone-end-title" aria-describedby="phone-end-note" data-testid="phone-end-sheet">
                 <div className="phone-sheet-grab phone-end-grab" data-testid="phone-end-grab" {...grab}>
                     <div className="phone-sheet-handle" aria-hidden="true" />
@@ -96,7 +107,7 @@ export function PhoneEndSheet({
                     </p>
                 )}
                 <footer className="phone-end-foot">
-                    <button ref={cancel} type="button" className="phone-end-button" data-testid="phone-end-cancel" onClick={onCancel}>
+                    <button ref={cancel} type="button" className="phone-end-button" data-testid="phone-end-cancel" disabled={ending} onClick={cancelIfIdle}>
                         Cancel
                     </button>
                     <button type="button" className="phone-end-button is-danger" data-testid="phone-end-confirm" disabled={ending} onClick={() => void end()}>
