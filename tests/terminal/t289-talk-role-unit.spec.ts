@@ -4,7 +4,7 @@ import { isTalkSession } from '../../src/renderer/src/utils/relatedSessions'
 import type { SessionRelation, TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
- * T288 — the «Talk» tag reads the session's role, not a «대화:» name (decision 0015; the person, 2026-12-04: the
+ * T289 — the «Talk» tag reads the session's role, not a «대화:» name (decision 0015; the person, 2026-12-04: the
  * «AI:» · «대화:» prefixes go from session names). No Electron.
  *
  *  isTalkSession: role talk with no prefix → Talk · an old «대화:» name with no role → Talk (fallback) · role work
@@ -21,7 +21,7 @@ const WORK = 't288-work-0000-4000-8000-000000000004'
 const session = (id: string, name: string, role?: TerminalSession['role']): TerminalSession =>
     ({ id, name, cwd: '/tmp', ...(role ? { role } : {}) }) as TerminalSession
 
-test.describe('T288 Talk by role', () => {
+test.describe('T289 Talk by role', () => {
     test('isTalkSession reads the role; the «대화:» name only when there is no role', () => {
         expect(isTalkSession({ name: 'design talk', role: 'talk' })).toBe(true)
         expect(isTalkSession({ name: '대화: design talk' })).toBe(true)
@@ -33,7 +33,7 @@ test.describe('T288 Talk by role', () => {
 
     test('the phone rows carry the role, so the sheet tags the same sessions', () => {
         const ws: Workspace = {
-            id: 'w', name: 'T288', path: '/tmp', createdAt: 0,
+            id: 'w', name: 'T289', path: '/tmp', createdAt: 0,
             sessions: [session(LEAD, 'lead', 'lead'), session(TALK, 'design talk', 'talk'), session(OLD, '대화: old talk'), session(WORK, '대화: worker', 'work')]
         } as Workspace
         const relations: SessionRelation[] = [
