@@ -13,10 +13,10 @@ import type { SessionRelation, TerminalSession, Workspace } from '../../src/shar
  *  isTalkSession on the row); a session with no role sends no `role` key.
  */
 
-const LEAD = 't288-lead-0000-4000-8000-000000000001'
-const TALK = 't288-talk-0000-4000-8000-000000000002'
-const OLD = 't288-old-00000-4000-8000-000000000003'
-const WORK = 't288-work-0000-4000-8000-000000000004'
+const LEAD = 't289-lead-0000-4000-8000-000000000001'
+const TALK = 't289-talk-0000-4000-8000-000000000002'
+const OLD = 't289-old-00000-4000-8000-000000000003'
+const WORK = 't289-work-0000-4000-8000-000000000004'
 
 const session = (id: string, name: string, role?: TerminalSession['role']): TerminalSession =>
     ({ id, name, cwd: '/tmp', ...(role ? { role } : {}) }) as TerminalSession

@@ -1071,7 +1071,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 분할 화면 칸 헤더에는 ‹ › 와 상위 세션 바로가기가 없다
 - Discovered: 2026-10-23 day-1023, PR #46(38121cd5 · 1ae4d3c8).
-- Evidence: 단일 화면 헤더(`App.tsx`)에만 넣었다. `SplitTerminalHeader.tsx` 는 칸이 좁아 넣지 않았다(Related 버튼도 2026-12-02 에 헤더에서 빠졌다 — 0017).
+- Evidence: 단일 화면 헤더(`App.tsx`)에만 넣었다. `SplitTerminalHeader.tsx` 는 칸이 좁아 넣지 않았다(Related 아이콘도 메인 헤더에만 — 0017 의 12-04 고침).
 - Why deferred: 제보는 단일 화면 헤더를 가리켰고, 분할 칸은 공간이 없다.
 - Trigger: 분할 화면에서도 쓰고 싶다는 제보가 올 때.
 - Fix direction: 칸 헤더에는 아이콘만(↰) 넣고, ‹ › 는 활성 칸 기준으로 단일 헤더 자리에 둔다.
