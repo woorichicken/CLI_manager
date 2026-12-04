@@ -29,6 +29,21 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Teach `clim` the relation API, stop reading `orchestrator`, and give the crowned leads their role** (decision 0020, branch `feat/relations-1204-session-rel`)
+  - **Waits for**: the release after v1.44 that carries 0020 — `POST /v1/sessions/<id>/relations` with no body answers
+    `400 bad_request` instead of `404 no_route`.
+  - **Do**:
+    - `~/skills/macbook-cc/climanager-session/scripts/clim.mjs`: `clim relate <부모> <자식>` (POST `…/relations {child}`) and
+      `clim unrelate <세션> <다른 세션>` (DELETE `…/relations/<other>`), with `앱 1.45+` in its help and the `no_route` hint;
+      the KIND table (line ~1928) — `connected` reads 「처음 다룬 세션(0020 전)」; `conducting.md`·`team-lead.md`: a lead that
+      takes over a session it did not open calls `clim relate`, typing into it no longer makes it the child.
+    - Stop reading `orchestrator` in the skill (it counts with `openedBy` and Related's `opened` pairs already), then remove
+      the field from `ControlApiService.describe`/`ApiSession` and from `docs/architecture/control-api.md` in the next app PR.
+    - Give `role: lead` to the sessions that wore the crown without a role on 2026-12-04 — 엠금융 팀장, 본부 팀장, 이벤트 팀장 —
+      with `clim label <id> --role lead` after checking each id with `clim sessions --all --json` (they are the person's sessions).
+  - **Not before**: an older app answers the new routes `404 no_route`; labelling early starts `--role lead` watchers on them
+    while the crown still shows.
+
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
   - **Do**: in the installed app open a `.html` preview (and a split document pane), click inside the document, press ⌘+

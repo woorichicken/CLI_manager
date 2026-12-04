@@ -4,7 +4,7 @@ import { InboxRequest } from '../../../shared/types'
 /**
  * Inbox requests from main (InboxStore), kept current.
  *
- * One module-level store, like useControlApiMasters: every sidebar row reads it
+ * One module-level store, like useSessionScreenStatus: every sidebar row reads it
  * for its dot, and a subscription per row would register one IPC listener per
  * session. Main sends the whole list on every change, so the latest one wins.
  */

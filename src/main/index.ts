@@ -4181,8 +4181,6 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('regenerate-control-api-token', (): ControlApiState => controlApiServer.regenerateToken())
 
-    /** Orchestrator marks, for a renderer that (re)loaded after they were broadcast. */
-    ipcMain.handle('get-control-api-masters', () => controlApiService.mastersSnapshot())
 
     // Takes the AI mark off. No window calls it since the sidebar's "Disconnect AI" item went (2026-11-28,
     // report 2ea599ad); kept for a later way to do it by hand. The API's `release` does the same.
@@ -4714,7 +4712,6 @@ app.whenReady().then(async () => {
             read: readChatThreads,
             subscribe: (sessionId, onChange) => subscribePhoneChatThreads(sessionId, onChange)
         },
-        masterSessionIds: () => Object.keys(controlApiService.mastersSnapshot().masters),
         feedback: {
             enabled: () => feedbackMode.enabled(),
             appVersion: () => app.getVersion(),

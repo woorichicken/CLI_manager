@@ -3,11 +3,10 @@ import { RemoteHostMark } from '../RemoteHostMark'
 import { describeSessionLabels } from '../../../../shared/sessionLabels'
 import { SessionRoleIcon } from './SessionRoleIcon'
 import { createPortal } from 'react-dom'
-import { Terminal, Trash2, GripVertical, Bot, Crown, Pin, ChevronDown, ChevronRight } from 'lucide-react'
+import { Terminal, Trash2, GripVertical, Bot, Pin, ChevronDown, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
 import { Reorder, useDragControls, AnimatePresence, motion } from 'framer-motion'
 import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
-import { useControlApiMasters } from '../../hooks/useControlApiMasters'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { TreeBranchCount } from './TreeBranchCount'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
@@ -58,16 +57,11 @@ export function screenStatusTitle(status: { state: string; question?: string; er
 
 // Sessions an AI drives through the Control API are green instead of blue, so
 // the user can tell at a glance which terminals something else may type into.
-// An orchestrator — the session whose agent opened other sessions — is rose,
-// so the one directing the others stands out from the ones being directed.
-// Priority: master > ai > user.
-type SessionRole = 'master' | 'ai' | 'user'
+// A session that opened others is no longer drawn apart (decision 0020: reaching or
+// opening is not managing) — a lead shows by its role icon (decision 0015).
+type SessionRole = 'ai' | 'user'
 
 const ROW_CLASSES: Record<SessionRole, { active: string; idle: string }> = {
-    master: {
-        active: 'bg-rose-500/20 text-rose-200',
-        idle: 'text-rose-300/80 hover:bg-rose-500/10 hover:text-rose-200'
-    },
     user: {
         active: 'bg-blue-500/20 text-blue-200',
         idle: 'text-gray-400 hover:bg-white/5 hover:text-gray-300'
@@ -292,23 +286,12 @@ export function SessionItem({
     const lingerTimeoutRef = useRef<NodeJS.Timeout | null>(null)
     const itemRef = useRef<HTMLDivElement>(null)
     const dragControls = useDragControls()
-    const orchestrator = useControlApiMasters().masters[session.id]
     const screenStatus = useSessionScreenStatus(session.id)
-    const role: SessionRole = orchestrator ? 'master' : session.aiControl ? 'ai' : 'user'
+    const role: SessionRole = session.aiControl ? 'ai' : 'user'
     const templateLogo = useTemplateLogo(session.templateId)
     const labelsTitle = describeSessionLabels(session)
     const tagsText = session.tags?.length ? `#${session.tags[0]}${session.tags.length > 1 ? ` +${session.tags.length - 1}` : ''}` : ''
-    // The template's logo takes the icon slot (report 8062e68c); the crown stays — it counts the
-    // sessions a master opened. An AI-driven row keeps its tooltip, and its colour still says AI.
-    const roleIcon = orchestrator ? (
-        <span
-            className="shrink-0 flex"
-            data-master-icon
-            title={`Master session — opened ${orchestrator.openedCount} AI session${orchestrator.openedCount === 1 ? '' : 's'}`}
-        >
-            <Crown size={14} className="text-rose-400" />
-        </span>
-    ) : session.role ? (
+    const roleIcon = session.role ? (
         // The session's role (decision 0015) takes the slot ahead of the template logo and the robot:
         // it says what the session is for. The row's colour still says AI.
         <span

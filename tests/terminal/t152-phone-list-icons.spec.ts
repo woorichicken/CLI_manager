@@ -12,8 +12,9 @@ import { MAX_PHONE_LOGO_CHARS, phoneTemplateLogo } from '../../src/main/phone/te
  *  df190888 the drawer's head showed a generic laptop glyph: it now draws the app's own icon — the
  *  one phone.html already gives the home screen (`/phone/icon-180.png`), judged on a decoded image.
  *  59886f9c the phone row had only Chat / Terminal glyphs while the Mac sidebar row draws the
- *  template's logo, the AI robot and the master's crown. The phone row now draws the same mark in
- *  the same order (crown > logo > robot), the old glyph otherwise — a dangling template id included.
+ *  template's logo, the AI robot and the session's role. The phone row now draws the same mark in
+ *  the same order (role > logo > robot), the old glyph otherwise — a dangling template id included.
+ *  The crown of a session that opened others went with decision 0020: a lead shows by its role.
  *  A logo travels once per template in the list response, not once per row.
  *
  * T152_SHOTS=<dir> + T152_LABEL save captures before the checks; T152_BEFORE=1 only takes them (the
@@ -169,7 +170,7 @@ test('T152 phone drawer: the app logo in the head, and the Mac row icons on each
                         session(LOGO_A, 'T152 Logo A', { templateId: TEMPLATE_ID }),
                         session(LOGO_B, 'T152 Logo B', { templateId: TEMPLATE_ID }),
                         session(AI, 'T152 AI'),
-                        session(MASTER, 'T152 Master'),
+                        session(MASTER, 'T152 Master', { role: 'lead', templateId: TEMPLATE_ID }),
                         session(PLAIN, 'T152 Plain'),
                         session(DANGLING, 'T152 Dangling', { templateId: 'no-such-template' })
                     ]
@@ -205,7 +206,8 @@ test('T152 phone drawer: the app logo in the head, and the Mac row icons on each
     expect(await api('POST', `/v1/sessions/${AI}/input`, { text: 'true' })).toBe(200)
     expect(await api('POST', '/v1/sessions', { path: project, name: 'T152 Child' }, MASTER)).toBe(200)
     // the Mac's own marks, the ones the phone must follow
-    await expect(page.locator(`[data-session-item="${MASTER}"] [data-master-icon]`).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator(`[data-session-item="${MASTER}"] [data-work-role-icon="lead"]`).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('[data-master-icon]')).toHaveCount(0) // decision 0020: no crown
     await expect(page.locator(`[data-session-item="${LOGO_A}"] img[data-template-logo]`).first()).toBeVisible()
     await expect(page.locator(`[data-session-item="${AI}"]`).first()).toHaveAttribute('data-session-role', 'ai')
 
@@ -213,7 +215,7 @@ test('T152 phone drawer: the app logo in the head, and the Mac row icons on each
     const row = (id: string) => phone.locator(`[data-testid="phone-session-row"][data-session-id="${id}"]`)
     await expect(row(LOGO_A)).toBeVisible({ timeout: 15_000 })
     await expect(row(MASTER)).toBeVisible()
-    // the list polls every 3 s: the master mark has had time to arrive
+    // the list polls every 3 s: the marks have had time to arrive
     await phone.waitForTimeout(3_500)
     await shot(phone, 'E-drawer-390')
     if (BEFORE) return
@@ -226,7 +228,10 @@ test('T152 phone drawer: the app logo in the head, and the Mac row icons on each
     expect(head!.rgba[3], 'an opaque middle pixel').toBeGreaterThan(0)
 
     // 59886f9c — each row the Mac's mark, in the Mac's order
-    await expect(row(MASTER).locator('[data-row-icon]')).toHaveAttribute('data-row-icon', 'master', { timeout: 10_000 })
+    // a lead with a template logo: the role wins the slot, as on the Mac
+    await expect(row(MASTER).locator('[data-row-icon]')).toHaveAttribute('data-row-icon', 'role', { timeout: 10_000 })
+    await expect(row(MASTER).locator('[data-row-icon]')).toHaveAttribute('data-work-role', 'lead')
+    await expect(phone.locator('[data-row-icon="master"]')).toHaveCount(0)
     await expect(row(LOGO_A).locator('[data-row-icon]')).toHaveAttribute('data-row-icon', 'logo')
     await expect(row(LOGO_B).locator('[data-row-icon]')).toHaveAttribute('data-row-icon', 'logo')
     await expect(row(AI).locator('[data-row-icon]')).toHaveAttribute('data-row-icon', 'ai')

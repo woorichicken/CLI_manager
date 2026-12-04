@@ -33,6 +33,8 @@ Folders you open that are not registered yet are added to the user's sidebar (in
 
 You can also work in sessions the user opened: list_sessions with scope "all" (use query — there can be hundreds) finds them, and the same tools apply. Do this only when the user's request points at that session. A session's screen may be missing older output when screenPartial is true.
 
+Reaching a session is not a relation: reading, typing into or waiting on a session never puts it under yours in Related. Opening one (with the X-Caller-Session header) or fork_session does. When you take over a session you did not open — a lead adopting a worker — say so with add_session_relation; remove_session_relation takes a pair apart.
+
 Name a session for its work ("Fix the sidebar overlap"), not for its role or batch. Put those in open_session's role (lead · work · talk · watch) and tags (the batch, the project) — or set_session_labels later — and find them again with list_sessions role / tag.
 
 When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone.
@@ -459,6 +461,25 @@ const TOOLS: ToolDefinition[] = [
         description:
             'The sessions related to this one (shown in its Related dialog): which it opened, which opened it, which were added by hand. Pairs the user removed are not listed.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
+    },
+    {
+        name: 'add_session_relation',
+        description:
+            'Put child_id under session_id in the Related tree — use it when a session takes over one it did not open (a lead adopting an existing worker). Typing into, reading or waiting on a session never relates them. A pair already there is left as it is; a pair the user removed by hand is refused.',
+        inputSchema: {
+            type: 'object',
+            properties: { ...sessionIdProperty, child_id: { type: 'string', description: 'The session to put under session_id.' } },
+            required: ['session_id', 'child_id']
+        }
+    },
+    {
+        name: 'remove_session_relation',
+        description: 'Take apart a pair the API made — opened through the API or added with add_session_relation — of session_id and other_id (either direction). The API can add it again later. A pair the user added by hand, or a reply thread, is refused: only the user removes those.',
+        inputSchema: {
+            type: 'object',
+            properties: { ...sessionIdProperty, other_id: { type: 'string', description: 'The other session of the pair.' } },
+            required: ['session_id', 'other_id']
+        }
     }
 ]
 
@@ -658,6 +679,10 @@ async function callTool(
         }
         case 'list_session_relations':
             return JSON.stringify(service.sessionRelations(str(args, 'session_id', true)!), null, 1)
+        case 'add_session_relation':
+            return JSON.stringify(service.addRelation(str(args, 'session_id', true)!, str(args, 'child_id', true)), null, 1)
+        case 'remove_session_relation':
+            return JSON.stringify(service.removeRelation(str(args, 'session_id', true)!, str(args, 'other_id', true)!), null, 1)
         case 'inbox_notify':
             return JSON.stringify(
                 service.notifyInbox({

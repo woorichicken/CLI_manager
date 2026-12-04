@@ -105,19 +105,21 @@ test.describe('T61 Control API relations', () => {
         expect(memo.memo).toBe('page one')
         expect((await api('GET', '/v1/sessions/s-nomemo')).json.memoPages).toEqual([''])
 
-        // --- an API open and a first input add two more pairs to OLD -----------
-        // A read alone relates nothing (fb-1117); the input after it does.
+        // --- an API open and the relation API add two more pairs to OLD -------
+        // A read relates nothing (fb-1117), nor does typing (decision 0020); the relation API does.
         const child = await api<{ session: { id: string } }>('POST', '/v1/sessions', { path: folder, name: 'T61CHILD' }, OLD)
         expect(child.status, JSON.stringify(child.json)).toBe(200)
         expect((await api('GET', `/v1/sessions/${OTHER}/output`, undefined, OLD)).status).toBe(200)
         expect(disk().some((r) => r.to === OTHER || r.from === OTHER)).toBe(false)
         expect((await api('POST', `/v1/sessions/${OTHER}/input`, { text: 'true' }, OLD)).status).toBe(200)
+        expect(disk().some((r) => r.to === OTHER || r.from === OTHER)).toBe(false)
+        expect((await api('POST', `/v1/sessions/${OLD}/relations`, { child: OTHER })).status).toBe(201)
 
         // --- read: kind, direction, no removed pair -----------------------------
         const old = await relationsOf(OLD)
         const key = (r: Relation): string => `${r.direction}:${r.kind}:${r.sessionId}`
         expect(old.map(key).sort()).toEqual(
-            [`incoming:opened:${LEAD}`, `outgoing:manual:${PEER}`, `outgoing:opened:${child.json.session.id}`, `outgoing:connected:${OTHER}`].sort()
+            [`incoming:opened:${LEAD}`, `outgoing:manual:${PEER}`, `outgoing:opened:${child.json.session.id}`, `outgoing:manual:${OTHER}`].sort()
         )
         expect(old.find((r) => r.sessionId === PEER)).toMatchObject({ name: 'S-PEER', workspaceName: 'T61WS', at: new Date(2000).toISOString() })
         expect((await relationsOf(PEER)).map(key)).toEqual([`incoming:manual:${OLD}`])
@@ -141,7 +143,7 @@ test.describe('T61 Control API relations', () => {
         expect((await api('GET', `/v1/sessions/${OLD}`)).status).toBe(404)
         const heir = await relationsOf(HEIR)
         expect(heir.map(key).sort()).toEqual(
-            [`incoming:manual:${LEAD}`, `outgoing:manual:${PEER}`, `outgoing:opened:${child.json.session.id}`, `outgoing:connected:${OTHER}`].sort()
+            [`incoming:manual:${LEAD}`, `outgoing:manual:${PEER}`, `outgoing:opened:${child.json.session.id}`, `outgoing:manual:${OTHER}`].sort()
         )
         expect(heir.find((r) => r.sessionId === PEER)?.at).toBe(new Date(2000).toISOString())
         expect(disk().some((r) => r.from === OLD || r.to === OLD)).toBe(false)

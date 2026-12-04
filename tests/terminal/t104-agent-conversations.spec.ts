@@ -393,8 +393,10 @@ test('T104 review A2-A6: resume preserves shell drafts/questions and records API
     expect(saved('plain').aiControl).toMatchObject({ client: 'd104-review' })
     await waitForBufferText(page, 'plain', 'D104-COMMAND-EXITED', 5000)
     expect(fs.readFileSync(starts, 'utf8').trim()).toBe(`resume ${ids[4]}`)
+    // decision 0020: connecting a conversation reaches the session — it does not relate it to the caller
     const relations = await api('/v1/sessions/plain/relations')
-    expect(JSON.stringify(relations.body)).toContain('caller')
+    expect(relations.status).toBe(200)
+    expect(JSON.stringify(relations.body)).not.toContain('caller')
     const openDialog = async (name: string) => {
         await page.getByText(name, { exact: true }).first().click()
         await page.getByText(name, { exact: true }).first().click({ button: 'right' })
