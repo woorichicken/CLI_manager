@@ -492,6 +492,12 @@ export class ControlApiServer {
                 return { ok: true, ...service.closeSession(params.id, handTo) }
             }),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
+            // decision 0020: the relation edit API — `:id` becomes the parent of `child`
+            route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
+                const result = service.addRelation(params.id, body.child)
+                return result.added ? created(result) : result
+            }),
+            route('DELETE', '/v1/sessions/:id/relations/:other', ({ params }) => service.removeRelation(params.id, params.other)),
             route('POST', '/v1/sessions/:id/fork', async ({ params, body, client, caller }) =>
                 created(
                     await service.forkSession(params.id, {

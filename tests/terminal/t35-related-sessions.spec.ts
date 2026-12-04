@@ -8,9 +8,10 @@ import type { SessionRelation } from '../../src/shared/types'
 /**
  * T35 — Related sessions (the Map tab's Around · List — decision 0017; the header button is gone).
  *
- * An agent in session LEAD opens a worker and starts typing into a talk
- * session through the Control API, saying who it is with X-Caller-Session.
- * Both show up in LEAD's Related sessions dialog — with state, last line, memo
+ * An agent in session LEAD opens a worker and types into a talk session
+ * through the Control API, saying who it is with X-Caller-Session. Typing
+ * relates nothing (decision 0020); LEAD takes the talk session with the
+ * relation API. Both show up in LEAD's Related sessions dialog — with state, last line, memo
  * and the talk badge — and the user adds sessions by hand, goes to one, opens
  * three beside LEAD (LEAD in the first pane, a fourth pick refused) and
  * removes one. An agent closing a session and the user
@@ -145,7 +146,11 @@ test.describe('T35 related sessions', () => {
         expect((await api('POST', `/v1/sessions/${TALK}/input`, { text: AGENT }, LEAD)).status).toBe(200)
         await api('POST', `/v1/sessions/${TALK}/wait`, { timeoutMs: 20_000 }, LEAD)
         expect((await api('POST', `/v1/sessions/${TALK}/input`, { text: 'ASK' }, LEAD)).status).toBe(200)
-
+        // decision 0020: typing into TALK is reaching it, not relating to it
+        await expect.poll(() => relatedOnDisk(ctx!.userDataDir, LEAD), { timeout: 10_000 }).toBe(1)
+        expect(relationsOnDisk(ctx.userDataDir).some(r => r.from === TALK || r.to === TALK)).toBe(false)
+        // LEAD says it leads TALK with the relation API
+        expect((await api('POST', `/v1/sessions/${LEAD}/relations`, { child: TALK })).status).toBe(201)
         await expect.poll(() => relatedOnDisk(ctx!.userDataDir, LEAD), { timeout: 10_000 }).toBe(2)
         expect(relationsOnDisk(ctx.userDataDir).some(r => r.from === SHELL || r.to === SHELL)).toBe(false)
 
@@ -153,7 +158,7 @@ test.describe('T35 related sessions', () => {
         await openMapAround(page, LEAD)
         await expect(dialog(page).locator('[data-related-group="fromHere"] [data-related-row]')).toHaveCount(2)
         await expect(row(page, worker)).toHaveAttribute('data-related-kind', 'opened')
-        await expect(row(page, TALK)).toHaveAttribute('data-related-kind', 'connected')
+        await expect(row(page, TALK)).toHaveAttribute('data-related-kind', 'manual')
         await expect(row(page, TALK).locator('[data-talk-badge]')).toBeVisible()
         await expect(row(page, worker).locator('[data-talk-badge]')).toHaveCount(0)
         await expect(row(page, TALK).locator('[data-related-state]')).toHaveAttribute('data-related-state', 'awaiting', { timeout: 15_000 })
@@ -175,7 +180,7 @@ test.describe('T35 related sessions', () => {
 
         const pairs = (list: SessionRelation[]) => list.filter(r => !r.dismissed).map(r => `${r.from}>${r.to}:${r.kind}`).sort()
         expect(pairs(relationsOnDisk(ctx.userDataDir))).toEqual(
-            [`${LEAD}>${worker}:opened`, `${LEAD}>${TALK}:connected`, `${LEAD}>${SITE}:manual`].sort()
+            [`${LEAD}>${worker}:opened`, `${LEAD}>${TALK}:manual`, `${LEAD}>${SITE}:manual`].sort()
         )
 
         // --- Click one: go there the way a sidebar click does; it sees LEAD ---
@@ -212,13 +217,14 @@ test.describe('T35 related sessions', () => {
         await page.waitForTimeout(800)
         await page.screenshot({ path: path.join(shots, 'header-split-after.png') })
 
-        // --- Removed by hand, and the agent's next call does not put it back --
+        // --- Removed by hand, and the relation API cannot put it back --------
         await openMapAround(page, TALK)
         await expect(inGroup(page, 'toHere', LEAD)).toBeVisible()
         await dialog(page).locator(`[data-related-remove="${LEAD}"]`).click()
         await expect(row(page, LEAD)).toHaveCount(0)
         await page.keyboard.press('Escape')
         expect((await api('GET', `/v1/sessions/${TALK}/output`, undefined, LEAD)).status).toBe(200)
+        expect((await api('POST', `/v1/sessions/${LEAD}/relations`, { child: TALK })).status).toBe(409)
         await page.waitForTimeout(500)
         await expect.poll(() => relatedOnDisk(ctx!.userDataDir, TALK)).toBe(0)
 

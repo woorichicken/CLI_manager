@@ -1070,13 +1070,6 @@ export interface OrchestratorInfo {
     openedCount: number
 }
 
-/** Main -> renderer: every current orchestrator, sent whole on each change. */
-export interface ControlApiMasters {
-    masters: Record<string, OrchestratorInfo>
-    /** Opened session id -> the orchestrator session id that opened it. */
-    openedBy: Record<string, string>
-}
-
 /** Environment variable every terminal gets, holding its own session id. */
 export const SESSION_ID_ENV = 'CLIMANAGER_SESSION_ID'
 /** Request header an orchestrator sets to the value of SESSION_ID_ENV. */

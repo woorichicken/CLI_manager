@@ -25,6 +25,9 @@ The maintainer decided (2026-09-30): if the API is switched on, all sessions are
 - **Access is the switch, not the mark.** With the API enabled, read, input, wait, focus and close
   work on any session. Everything else in 0005 stands: off by default, `127.0.0.1`, bearer token,
   `Host`/`Origin` checks, text refused while a question is on screen.
+- **Reaching is not relating** *(2026-12-04, [0020](0020-reaching-a-session-is-not-a-relation.md))*. None of the
+  calls below relates the caller to the session in Related — not even the first input, which did until 0020.
+  Relations come from opening, forking, handing over, the person's hand and the relation edit API.
 - **`aiControl` is a visible mark.** It is set when the API opens a session and the first time it
   reads, types into, waits on or focuses one. Looking a session up (`GET /v1/sessions/:id`, listing)
   does not set it. The sidebar draws marked sessions in green, so the user can see which of their

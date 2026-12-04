@@ -365,13 +365,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger: agy 에서 되감은 턴이 Chat 에 남는다는 제보 → `.db` 색인 이식 · agy 질문에 Chat 에서 답하고 싶다는 제보 → 화면 사본(`tests/terminal/fixtures/agy/agy-1.5.16-question.txt`·`-permission.txt`)으로 카드 · 사용량은 사람이 외부 호출을 허락하면.
 - Owner: 없음
 
-### Control API — 입력·fork 가 거절돼도 관계(`connected`)는 이미 남는다
-- Discovered: 2026-11-17 fb-1117 3회차 `feat/fb-1117-relations-on-input` 독립 diff 리뷰.
-- Evidence: `ControlApiService.sendInput`·`forkSession` 이 실제 동작 전에 `connect(…, 'record')` 를 부른다 — 입력이 409(질문 대기·초안)로 막히거나 fork 가 거절돼도 caller → 대상 짝이 남아 Tree 부모가 된다. 대화 연결은 `beforeWrite` 안이라 해당 없음. 이번 변경 전부터 같은 동작.
-- Why deferred: 3회차 범위는 「읽기만 해도 관계」였다.
-- Trigger: 거절된 입력 뒤 Tree 에 엉뚱한 부모가 보인다는 제보가 오거나 그 경로를 고칠 때 — 성공 뒤에 `recordConnected` 를 부르게 옮긴다.
-- Owner: 없음
-
 ### 폰 세션 목록 Tree 계산 — 3초 폴링 비용 미측정
 - Discovered: 2026-11-17 fb-1117 2회차 작업 세션 E.
 - Evidence: 목록 응답(폰이 3초마다 읽음)에 `sessionForestFor` 계산이 더해졌다. 세션 34개 규모의 비용을 재지 않았다.

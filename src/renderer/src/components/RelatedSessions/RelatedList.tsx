@@ -43,8 +43,8 @@ const COPIED_MS = 1500
 /** What the labels on a row mean; shown under the (i) button. */
 const HELP_LINES: Array<[string, string]> = [
     ['Talk', 'a session opened for you to talk in (named "대화: …")'],
-    ['connected', 'not opened by the API: the agent started working in a session that already existed'],
-    ['by hand', 'dragged onto a session in the sidebar, or added here — it goes under the session it was dropped on'],
+    ['connected', 'an older pair: an agent typed into a session it had not opened (new pairs are not made this way)'],
+    ['by hand', 'dragged onto a session in the sidebar, or added here — it goes under the session it was dropped on. An agent adds the same kind of pair when it takes over a session'],
     ['Grey text', "the session's project (workspace) name"],
     ['Idle / Working / Waiting for you / Starting / Exited', 'what the session is doing right now'],
     ['Dot', 'grey = idle · blue, pulsing = working · amber, pulsing = waiting for you · red = exited'],

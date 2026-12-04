@@ -423,8 +423,18 @@ body.phone-body #root {
     object-fit: contain;
 }
 /* the Mac row's colours for the same marks (SessionItem roleIcon) */
-.phone-row-icon-master {
+/* a session's role (decision 0015), the Mac row's SESSION_ROLE_COLORS */
+.phone-row-role-lead {
     color: #fb7185;
+}
+.phone-row-role-work {
+    color: #60a5fa;
+}
+.phone-row-role-talk {
+    color: #fbbf24;
+}
+.phone-row-role-watch {
+    color: #2dd4bf;
 }
 .phone-row-icon-ai {
     color: #34d399;

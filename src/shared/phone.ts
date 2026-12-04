@@ -11,6 +11,7 @@ import type { RemoteConnectionState } from './remoteSession'
  */
 
 import type { ChatAgent } from './conversation'
+import type { SessionWorkRole } from './sessionLabels'
 
 /** What a request may do: `drive` types and answers, `watch` only reads. */
 export type PhoneRole = 'drive' | 'watch'
@@ -85,11 +86,14 @@ export interface PhoneSession {
     memoPages?: number
     /**
      * The icon the Mac sidebar row draws in this session's slot (59886f9c), in the sidebar's order:
-     * `master` — an orchestrator through the Control API (crown) · `logo` — its template's logo
+     * `role` — its role (decision 0015, `workRole`) · `logo` — its template's logo
      * (`templateId`, image in the response's `templateLogos`) · `ai` — driven by an AI (robot).
-     * Absent: the phone's own Chat / Terminal icon.
+     * Absent: the phone's own Chat / Terminal icon. (`master`, the crown of a session that opened others
+     * through the API, went with decision 0020.)
      */
-    icon?: 'master' | 'logo' | 'ai'
+    icon?: 'role' | 'logo' | 'ai'
+    /** with `icon: 'role'`: the session's role */
+    workRole?: SessionWorkRole
     /** with `icon: 'logo'`: the template whose logo it is — a key of `templateLogos` */
     templateId?: string
     /**

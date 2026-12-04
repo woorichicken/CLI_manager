@@ -1,4 +1,5 @@
 import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
+import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -12,7 +13,6 @@ import { v4 as uuidv4 } from 'uuid'
 import {
     AgentStatusUpdate,
     Checklist,
-    ControlApiMasters,
     InboxRequest,
     LoopState,
     UsageSnapshot,
@@ -527,7 +527,6 @@ export interface ForkSessionResult {
 const FORK_REFUSALS: Record<string, number> = { unknown_session: 404, no_conversation: 409, turn_changed: 409, too_large: 413, revoked: 401, failed: 500 }
 
 export const CONTROL_API_SESSION_CHANNEL = 'control-api-session'
-export const CONTROL_API_MASTERS_CHANNEL = 'control-api-masters'
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -560,7 +559,7 @@ export class ControlApiService {
     }
 
     async connectAgentConversation(sessionId: string, input: AgentConversationConnectInput, client?: string, caller?: string): Promise<AgentConversationConnectResult> {
-        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.connect(sessionId, client, caller, 'record') } }))
+        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.connect(sessionId, client) } }))
     }
 
     private async conversationAction<T>(action: (service: AgentConversations) => Promise<T>): Promise<T> {
@@ -619,7 +618,7 @@ export class ControlApiService {
         sessionId: string,
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string } = {}
     ): Promise<ApiOutput> {
-        const { workspace, session } = this.connect(sessionId, options.client, options.caller, 'none')
+        const { workspace, session } = this.connect(sessionId, options.client)
         await this.deps.mirror.flush(sessionId)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
@@ -648,7 +647,7 @@ export class ControlApiService {
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
-        const { workspace, session } = this.connect(sessionId, options.client, options.caller, 'none')
+        const { workspace, session } = this.connect(sessionId, options.client)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
@@ -927,7 +926,7 @@ export class ControlApiService {
         if (input.message !== undefined && input.message.length > MAX_TEXT_LENGTH) {
             throw new ControlApiError(413, 'too_large', `message is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
-        this.connect(sessionId, input.client, input.caller, 'record')
+        this.connect(sessionId, input.client)
         if (!this.deps.forkConversation) throw new ControlApiError(503, 'unavailable', 'Forking is unavailable.')
         const result = await this.deps.forkConversation(
             sessionId,
@@ -943,7 +942,7 @@ export class ControlApiService {
      * paste Claude Code folded into `[Pasted text #n …]` included (019248e1). It is there: do not send it again.
      */
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        this.connect(sessionId, input.client, input.caller, 'record')
+        this.connect(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         // text typed and submitted by an AI: the Chat tells it from the person's (fb-1128 efa3932b) — only once typed
@@ -1148,7 +1147,7 @@ export class ControlApiService {
      * Returns the screen either way, flagged `timedOut` when it never settled.
      */
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
-        this.connect(sessionId, input.client, input.caller, 'none')
+        this.connect(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
         const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
         const started = Date.now()
@@ -1188,7 +1187,7 @@ export class ControlApiService {
     }
 
     focusSession(sessionId: string, client?: string, caller?: string, terminal?: { command?: string }): ApiSession {
-        const { workspace, session } = this.connect(sessionId, client, caller, 'none')
+        const { workspace, session } = this.connect(sessionId, client)
         // shown on purpose: a background session joins the lists before the window moves to it
         this.revealSession(sessionId)
         this.emit({ type: 'focus', workspaceId: workspace.id, sessionId, ...(terminal ? { terminal } : {}) })
@@ -1415,6 +1414,36 @@ export class ControlApiService {
             })
         }
         return { sessionId, relations }
+    }
+
+    /**
+     * `parentId` takes `childId` under it (decision 0020) — the way an agent says it now leads a session
+     * that already existed, since typing into one no longer does. Stored as a hand-added pair, so it beats
+     * the session's opener in the tree like a drag does. No AI mark: an edit, not a touch.
+     * 200 `added: false` for a pair already shown (either direction); 409 for a loop or a pair the person removed.
+     */
+    addRelation(parentId: string, childId: unknown): { added: boolean; sessionId: string; relations: ApiRelation[] } {
+        if (typeof childId !== 'string' || !childId.trim()) throw new ControlApiError(400, 'bad_request', 'Give child: the id of the session to put under this one.')
+        if (childId === parentId) throw new ControlApiError(400, 'bad_request', 'A session cannot be related to itself.')
+        this.requireSession(parentId)
+        this.requireSession(childId)
+        const shown = this.deps.relations.list()
+        const known = shown.some((r) => (r.from === parentId && r.to === childId) || (r.from === childId && r.to === parentId))
+        if (!known && wouldMakeLoop(shown, parentId, childId, this.workspaces())) {
+            throw new ControlApiError(409, 'would_loop', `${parentId} already sits below ${childId} in the tree; putting ${childId} under it would make a loop.`)
+        }
+        const outcome = this.deps.relations.addFromApi(parentId, childId)
+        if (outcome === 'removed_by_user') {
+            throw new ControlApiError(409, 'removed_by_user', 'The user removed this pair by hand. Only they can add it back (Map tab › Related).')
+        }
+        return { added: outcome === 'added', ...this.sessionRelations(parentId) }
+    }
+
+    /** Takes a pair apart, either direction; no marker is left, unlike the person's removal. `removed: false` when there was none. */
+    removeRelation(sessionId: string, otherId: string): { removed: boolean; sessionId: string; relations: ApiRelation[] } {
+        this.requireSession(sessionId)
+        const removed = otherId !== sessionId && this.deps.relations.deleteFromApi(sessionId, otherId)
+        return { removed, ...this.sessionRelations(sessionId) }
     }
 
     /**
@@ -1751,7 +1780,8 @@ export class ControlApiService {
     }
 
     // ------------------------------------------------------------------
-    // Orchestrators (display only — see OrchestratorInfo)
+    // Orchestrators — only the API's deprecated `orchestrator` field and `openedBy` read these now;
+    // the sidebar and the phone stopped drawing a crown (decision 0020). Remove with the field.
     // ------------------------------------------------------------------
 
     /** Every API call carrying X-Caller-Session. Unknown ids are ignored. */
@@ -1760,19 +1790,12 @@ export class ControlApiService {
         if (master) master.lastSeen = Date.now()
     }
 
-    mastersSnapshot(): ControlApiMasters {
-        const masters: Record<string, OrchestratorInfo> = {}
-        for (const [id, info] of this.masters) masters[id] = { ...info, openedCount: this.openedCount(id) }
-        return { masters, openedBy: Object.fromEntries(this.openedBy) }
-    }
-
     /** The API was switched off: nothing can be orchestrating through it any more. */
     clearOrchestrators(): void {
         if (this.masters.size === 0 && this.openedBy.size === 0) return
         this.masters.clear()
         this.openedBy.clear()
         this.stopSweep()
-        this.emitMasters()
     }
 
     private recordOpened(callerId: string, openedId: string, client: string): void {
@@ -1783,13 +1806,11 @@ export class ControlApiService {
         else this.masters.set(callerId, { since: now, lastSeen: now, client })
         this.openedBy.set(openedId, callerId)
         this.startSweep()
-        this.emitMasters()
     }
 
     private dropOrchestrator(sessionId: string): void {
         if (!this.masters.delete(sessionId)) return
         if (this.masters.size === 0) this.stopSweep()
-        this.emitMasters()
     }
 
     /** A session went away, as an orchestrator, as one it opened, or both. */
@@ -1798,7 +1819,6 @@ export class ControlApiService {
         const wasOpened = this.openedBy.delete(sessionId)
         if (!wasMaster && !wasOpened) return
         if (this.masters.size === 0) this.stopSweep()
-        this.emitMasters()
     }
 
     private openedCount(masterId: string): number {
@@ -1820,18 +1840,10 @@ export class ControlApiService {
 
     private sweepIdleOrchestrators(): void {
         const cutoff = Date.now() - ORCHESTRATOR_IDLE_MS
-        let changed = false
         for (const [id, info] of this.masters) {
-            if (info.lastSeen >= cutoff) continue
-            this.masters.delete(id)
-            changed = true
+            if (info.lastSeen < cutoff) this.masters.delete(id)
         }
         if (this.masters.size === 0) this.stopSweep()
-        if (changed) this.emitMasters()
-    }
-
-    private emitMasters(): void {
-        this.deps.broadcast(CONTROL_API_MASTERS_CHANNEL, this.mastersSnapshot())
     }
 
     /**
@@ -1969,15 +1981,13 @@ export class ControlApiService {
      * Marks a session as AI-driven the first time the API works in it, so the
      * user sees which of their terminals something else may type into. A
      * session that already carries the mark keeps its original client and time.
-     * When the request said which session it came from and `relation` is
-     * 'record', the two become related (first contact only — see
-     * SessionRelations.recordConnected). Only work in the session records:
-     * input, connecting a conversation, a fork. Reading, waiting and focusing
-     * pass 'none' — a chief or lead that only checked on a session would
-     * otherwise become its parent in the sidebar tree (fb-1117: a lead showed
-     * under another lead that had only looked at its screen).
+     * Reaching a session is not a relation (decision 0020): no read, wait, focus,
+     * input or conversation link relates the caller to it — before 0020 the first
+     * input did (`connected`), so a chief that only typed into a lead became its
+     * parent. Relations come from opening, forking, handing over, the person's hand
+     * and the relation API (`addRelation` / `removeRelation`).
      */
-    private connect(sessionId: string, client: string | undefined, caller: string | undefined, relation: 'record' | 'none'): { workspace: Workspace; session: TerminalSession } {
+    private connect(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
@@ -1989,9 +1999,6 @@ export class ControlApiService {
             }
             // Covers a session whose terminal has not started yet.
             this.deps.mirror.attach(sessionId)
-            if (relation === 'record' && caller && caller !== sessionId && this.hasSession(caller)) {
-                this.deps.relations.recordConnected(caller, sessionId)
-            }
             return { workspace, session }
         }
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)

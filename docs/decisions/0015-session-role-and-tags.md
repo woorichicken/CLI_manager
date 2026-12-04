@@ -39,7 +39,8 @@ stored), session folders (one per session), and the AI mark. None says what a se
   - Not the existing `data-session-role`: that one is derived from who drives the session. The new one is
     `data-work-role` in the DOM to keep the two apart.
 - **Shown in the sidebar row — no added width.** The role is an icon (Lead flag · Work hammer · Talk
-  speech bubble · Watch eye) **in the row's icon slot**: after the master crown, before the template logo and
+  speech bubble · Watch eye) **in the row's icon slot**: first since the master crown went (*2026-12-04,
+  [0020](0020-reaching-a-session-is-not-a-relation.md): a lead shows by this icon, on the phone too*), before the template logo and
   the AI robot (the row's colour still says AI). The first tag (`· #night-1125 +1`) rides inside the dim
   workspace label of the flat lists, which already gives way before the name; Tree and the folder view show
   tags in the icon's tooltip only. A session with neither looks exactly as before.

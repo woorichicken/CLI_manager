@@ -38,13 +38,29 @@ export class SessionRelations {
     }
 
     /**
-     * `from` typed into `to` through the API (input, connecting a
-     * conversation, a fork — not a read, wait or focus). Only the first contact
-     * counts: an existing record — any kind, removed by the user or not — wins.
+     * `parent` takes `child` under it through the relation API (decision 0020) — an agent saying so on
+     * purpose, where typing into a session used to say it by accident. Stored like a hand-added pair
+     * (`manual`, parent first) so the tree treats both alike. A pair already shown, in either direction,
+     * is left as it is; a pair the person removed stays removed — the API cannot overrule their hand.
      */
-    recordConnected(from: string, to: string, now = Date.now()): void {
-        if (from === to || this.all().some((r) => samePair(r, from, to))) return
-        this.put(from, to, 'connected', now)
+    addFromApi(parent: string, child: string, now = Date.now()): 'added' | 'exists' | 'removed_by_user' {
+        const existing = this.all().find((r) => samePair(r, parent, child))
+        if (existing?.dismissed) return 'removed_by_user'
+        if (existing) return 'exists'
+        this.put(parent, child, 'manual', now)
+        return 'added'
+    }
+
+    /**
+     * Taken apart through the relation API: the record goes, with no marker — the API can add the pair
+     * again. A pair the person removed keeps its marker (not shown, so not "taken apart" here).
+     */
+    deleteFromApi(a: string, b: string): boolean {
+        const all = this.all()
+        const next = all.filter((r) => r.dismissed || !samePair(r, a, b))
+        if (next.length === all.length) return false
+        this.save(next)
+        return true
     }
 
     /** Added by hand in the dialog of `from`. Restores a pair the user had removed; a pair already shown stays as it is. */
@@ -56,7 +72,7 @@ export class SessionRelations {
         return true
     }
 
-    /** Removed by hand. Leaves a marker so the pair is not re-added by the next API call. */
+    /** Removed by hand. Leaves a marker so the relation API does not put the pair back. */
     remove(a: string, b: string): boolean {
         let changed = false
         const next = this.all().map((r) => {
