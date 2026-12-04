@@ -2780,7 +2780,7 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('get-session-screen-statuses', () => sessionScreenStatus.snapshot())
     // the sessions on the main window's screen, sent when they change — the poller reads it each tick to clear
-    // and to skip "Finished — not viewed yet" marks. Other windows (Grid, Loop) do not count as seeing.
+    // and to skip "Finished — not viewed yet" marks. The Grid window does not count as seeing, nor does a page tab over the sessions (the Loop tab — fb-1204).
     ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []

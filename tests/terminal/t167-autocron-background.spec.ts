@@ -8,7 +8,7 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab
  * T167 — Autocron's background sessions in the app (2026-11-24):
  *
  * 1. A run opens its session hidden: config.json has `hidden: true`, the sidebar (All sessions) has no row
- *    for it, and the agent still answers the prompt. «Open session» in the Loop window clears the flag and
+ *    for it, and the agent still answers the prompt. «Open session» in the Loop tab clears the flag and
  *    the row appears.
  * 2. Done and idle (test timing: idle close 15 s): the session is closed, the run keeps the conversation
  *    (closedAt · conversation.id = the id ClaudeSessionSync found) and its button reads «Resume»; Resume opens a new,

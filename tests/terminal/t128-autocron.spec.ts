@@ -5,7 +5,7 @@ import path from 'path'
 import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab, showLoopTab } from './helpers'
 
 /**
- * T128 — Autocron end to end: the real app, the Loop window's Autocron tab and `/v1/crons`.
+ * T128 — Autocron end to end: the real app, the Loop tab's Autocron and `/v1/crons`.
  *
  * 1. Missed while the app was closed: two seeded jobs whose time passed an hour ago.
  *    «once within 6 h» is caught up at start (a real session opens and the mock agent

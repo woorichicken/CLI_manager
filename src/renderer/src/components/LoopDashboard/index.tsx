@@ -20,7 +20,7 @@ type DashboardTab = 'loops' | 'autocron'
  * Which tab and loop were on screen, kept for the app's run (memory only) — the Loop tab is not saved (fb-1204
  * 6a5d4ff2), and closing it and opening it again comes back where the person was, as the window used to.
  */
-const remembered: { tab: DashboardTab; projectId: string | null } = { tab: 'loops', projectId: null }
+const remembered: { tab: DashboardTab; projectId: string | null; revealSeq: number | null } = { tab: 'loops', projectId: null, revealSeq: null }
 
 // -------------------------------------------------------
 // Helper: load settings once for terminal font/shell prefs
@@ -126,8 +126,10 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
         if (projects.length > 0 && selectedProjectId === null) {
             setSelectedProjectId(projects[0].id)
         }
-        // If selected project was removed, fall back to first available
+        // If selected project was removed, fall back to first available — once the list is loaded: the first render
+        // has none yet, and reading that as «removed» wiped the remembered project (PR #288 review)
         if (
+            projects.length > 0 &&
             selectedProjectId !== null &&
             !projects.find((p) => p.id === selectedProjectId)
         ) {
@@ -163,13 +165,14 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
         openTerminal(firstId)
     }, [projects, tab, openTerminal, setSelectedProjectId])
 
-    // An attach run's «Open session» named a loop terminal: its project, on the Loops tab
-    const revealedSeq = useRef<number | null>(null)
+    // An attach run's «Open session» named a loop terminal: its project, on the Loops tab. Applied once per request
+    // for the app's run (module memory, not a ref): the tab closed and opened again must not take the person back
+    // to that old loop (PR #288 review)
     useEffect(() => {
-        if (!reveal || revealedSeq.current === reveal.seq) return
+        if (!reveal || remembered.revealSeq === reveal.seq) return
         const session = sessions.find((s) => s.terminalId === reveal.terminalId)
         if (!session) return
-        revealedSeq.current = reveal.seq
+        remembered.revealSeq = reveal.seq
         setTab('loops')
         void handleSelectProject(session.loopProjectId)
     }, [reveal, sessions, setTab, handleSelectProject])

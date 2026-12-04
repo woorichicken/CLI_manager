@@ -259,7 +259,7 @@ export interface ApiOutput {
     suggestion: string | null
 }
 
-/** One Loop-window project (`GET /v1/loops`). `id` is what an attach cron's `loopProjectId` takes. */
+/** One Loop tab project (`GET /v1/loops`). `id` is what an attach cron's `loopProjectId` takes. */
 export interface ApiLoop {
     id: string
     name: string
@@ -506,7 +506,7 @@ export interface ControlApiDeps {
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** The account a new remote session on an entry starts with (decision 0021) — never throws. */
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
-    /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
+    /** The Loop tab's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
     /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
     usage?: () => UsageSnapshot
@@ -694,7 +694,7 @@ export class ControlApiService {
         }
     }
 
-    /** The Loop window's projects, for an attach cron's `loopProjectId`. Read only. */
+    /** The Loop tab's projects, for an attach cron's `loopProjectId`. Read only. */
     listLoops(): { projects: ApiLoop[] } {
         if (!this.deps.loops) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
         const state = this.deps.loops()

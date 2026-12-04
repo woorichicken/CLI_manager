@@ -7,7 +7,7 @@ import { closeApp, launchAppWithWorkspaces, openLoopTab, LaunchResult, REPO_ROOT
 /**
  * T157 — fb-1121.
  *
- *  - 4e4103ff: the Loop window (⟳) has the feedback widget too, unlocked the same way as the main window
+ *  - 4e4103ff: the Loop Dashboard (⟳) has the feedback widget too — a tab of the main window since fb-1204, so its widget
  *    (needs a build with VITE_DP_FEEDBACK_URL/KEY — skipped otherwise, like T31).
  *  - 16f1402e: a copy button on the person's own message copies it to the system clipboard.
  *  - 96d478ed: «Mine» in the message box's status row leaves only the person's messages; again, all back.

@@ -667,7 +667,7 @@ export async function setLoopConfig(page: Page, config: LoopDetectionConfig): Pr
  * Poll listLoops() until the session whose terminalId matches the supplied id
  * reports loopCount >= expected, or throw on timeout.
  *
- * @param page        - any window that has window.api (main or loop window)
+ * @param page        - the main window (the Loop Dashboard is its tab since fb-1204)
  * @param terminalId  - the terminalId of the LoopSession to watch
  * @param expected    - minimum loopCount to wait for
  * @param timeoutMs   - max wait time (default 30 000 ms)

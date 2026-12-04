@@ -81,3 +81,6 @@ The maintainer decided (2026-09-30): if the API is switched on, all sessions are
   opened-only access, which is what made reconnecting impossible.
 - If mirror memory becomes a problem with many terminals, shrink `MIRROR_SCROLLBACK` before
   switching to on-demand attach; on-demand brings the empty-screen problem back.
+
+*Note 2026-12-04 (fb-1204 6a5d4ff2): the Loop window is now the main window's Loop tab — «jobs made in the
+Loop window» above are the ones made in that tab. The rule is unchanged.*

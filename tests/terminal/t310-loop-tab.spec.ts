@@ -181,4 +181,71 @@ test.describe('T310 the Loop tab', () => {
 
         expect(ctx.pageErrors).toEqual([])
     })
+
+    // PR #288 review: two loops. Closing and opening the tab keeps the loop and the tab the person was on — the first
+    // render (no projects yet) read as «the selected one was removed» and wiped it; and an attach run's «Open session»
+    // is applied once, not again on every reopen.
+    test('reopening keeps the loop and tab the person was on; an old «Open session» is not replayed', async () => {
+        test.setTimeout(120_000)
+        const folderA = fs.mkdtempSync(path.join(dir, 'a-'))
+        const folderB = fs.mkdtempSync(path.join(dir, 'b-'))
+        const loopSession = (id: string, project: string, terminal: string) =>
+            ({ id, loopProjectId: project, terminalId: terminal, cliToolName: 'claude', status: 'ready', loopCount: 0, lastLoopAt: null, startedAt: 1700000000000 })
+        ctx = await launchAppWithWorkspaces(
+            [{ id: WORKSPACE, name: 'T310WS', path: dir, sessions: [{ id: SESSION, name: 'T310 shell' }] }],
+            {
+                config: {
+                    loopProjects: [
+                        { id: 'lp-310a', name: 'T310LoopA', path: folderA, sourceWorkspaceId: WORKSPACE, createdAt: 1700000000000 },
+                        { id: 'lp-310b', name: 'T310LoopB', path: folderB, sourceWorkspaceId: WORKSPACE, createdAt: 1700000000001 }
+                    ],
+                    loopSessions: [loopSession('ls-310a', 'lp-310a', 'term-310a'), loopSession('ls-310b', 'lp-310b', 'term-310b')]
+                }
+            }
+        )
+        const page = ctx.page
+        const button = page.locator('button[data-loop-button]')
+        const loopA = page.locator('[data-loop-project="lp-310a"]')
+        const loopB = page.locator('[data-loop-project="lp-310b"]')
+        const closeTab = async () => {
+            await page.getByTestId('loop-page-close').click()
+            await expect(page.locator(LOOP_PAGE)).toHaveCount(0)
+        }
+        const reopen = async () => {
+            await button.click()
+            await expect.poll(() => loopActive(ctx!)).toBe(true)
+            // the list has come (the wipe happened on the render before it)
+            await expect(loopA).toBeVisible()
+            await page.waitForTimeout(800)
+        }
+
+        // the loop the person picked survives a close and reopen
+        await reopen()
+        await expect(loopA).toHaveAttribute('data-selected', 'true')
+        await loopB.click()
+        await expect(loopB).toHaveAttribute('data-selected', 'true')
+        await closeTab()
+        await reopen()
+        await expect(loopB, 'the loop picked before closing').toHaveAttribute('data-selected', 'true')
+        await expect(loopA).not.toHaveAttribute('data-selected', 'true')
+
+        // «Open session» on loop A: once
+        await closeTab()
+        const opened = await page.evaluate((id) => (window as unknown as { api: { openCronSession: (s: string) => Promise<{ success: boolean; data?: boolean }> } }).api.openCronSession(id), 'term-310a')
+        expect(opened).toEqual({ success: true, data: true })
+        await expect.poll(() => loopActive(ctx!)).toBe(true)
+        await expect(loopA).toHaveAttribute('data-selected', 'true', { timeout: 10_000 })
+        // the person moves on: loop B, then the Autocron tab
+        await loopB.click()
+        await page.getByTestId('loop-tab-autocron').click()
+        await expect(page.getByTestId('autocron-panel')).toBeVisible()
+        await closeTab()
+        await button.click()
+        await expect.poll(() => loopActive(ctx!)).toBe(true)
+        await page.waitForTimeout(1500)
+        await expect(page.getByTestId('autocron-panel'), 'still on Autocron — the old reveal did not come back').toBeVisible()
+        await page.getByTestId('loop-tab-loops').click()
+        await expect(loopB).toHaveAttribute('data-selected', 'true')
+        expect(ctx.pageErrors).toEqual([])
+    })
 })
