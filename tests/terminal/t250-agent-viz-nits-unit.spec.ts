@@ -57,9 +57,9 @@ test.describe('T250 blind QA (a): one session above', () => {
         expect(tree.other.map(entry => entry.session.id)).toEqual(['api'])
     })
 
-    test('without a hand-added pair the opener stays; two openers are two parents (no ↰ then)', () => {
+    test('without a hand-added pair the opener stays; of two openers the newer is the one parent (a1ff94af)', () => {
         expect(parentSessionsOf([opened('api', 'fix')], 'fix', [BLIND]).map(entry => entry.session.id)).toEqual(['api'])
-        expect(parentSessionsOf([opened('api', 'fix', 1), opened('web', 'fix', 2)], 'fix', [BLIND]).map(entry => entry.session.id)).toEqual(['web', 'api'])
+        expect(parentSessionsOf([opened('api', 'fix', 1), opened('web', 'fix', 2)], 'fix', [BLIND]).map(entry => entry.session.id)).toEqual(['web'])
         // a removed pair and a closed parent do not count
         expect(parentSessionsOf([{ ...manual('cart', 'fix'), dismissed: true }, opened('api', 'fix')], 'fix', [BLIND]).map(entry => entry.session.id)).toEqual(['api'])
         expect(parentSessionsOf([opened('gone', 'fix')], 'fix', [BLIND])).toEqual([])
@@ -105,13 +105,13 @@ test.describe('T250 Map layout (④)', () => {
         expect(parentTop - noteBottom).toBeGreaterThanOrEqual(16)
     })
 
-    test('the whole map draws a second opener’s line, once', () => {
+    test('the whole map draws a second opener’s line, once — the older one across, as aside (a1ff94af)', () => {
         const ws = workspaceOf(['a', 'b', 'c'].map(id => session(id)))
         const relations = [opened('a', 'c', 1), opened('b', 'c', 2)]
         const forest = sessionForestFor(relations, ws.sessions.map(s => ({ session: s, workspace: ws })))
         const layout = forestMapLayout(forest.rows.map(row => ({ id: row.session.id, depth: row.depth })), forest.unlinked.map(e => e.session.id), relations)
         const toC = layout.edges.filter(edge => edge.to === 'c').map(edge => `${edge.from}:${edge.kind}`).sort()
-        expect(toC).toEqual(['a:opened', 'b:opened'])
+        expect(toC).toEqual(['a:aside', 'b:opened'])
         // a parent pair already drawn is not drawn twice
         expect(layout.edges.filter(edge => edge.from === 'a' && edge.to === 'c')).toHaveLength(1)
     })

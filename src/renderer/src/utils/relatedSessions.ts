@@ -94,29 +94,60 @@ export interface TreeRelations {
 }
 
 /**
+ * Which kind of pair makes a session's parent in the tree, strongest first: a hand-added pair, then the session
+ * that opened it, then one that first typed into it (`connected` — not made any more since decision 0020, but
+ * kept in old stores). Within one kind the newest pair wins.
+ */
+const PARENT_KIND_RANK: Record<SessionRelationKind, number> = { manual: 2, opened: 1, connected: 0 }
+
+/**
+ * Whether `a` beats `b` as the parent of the session both point to: the kind first, then the newer pair. A tie
+ * keeps the one met first. The one place the parent rule lives — the sidebar's Tree, Board, Map, the Related list
+ * and the phone's Tree all come through `splitTreeRelations`.
+ */
+function parentWins(a: SessionRelation, b: SessionRelation): boolean {
+    const byKind = PARENT_KIND_RANK[a.kind] - PARENT_KIND_RANK[b.kind]
+    return byKind !== 0 ? byKind > 0 : a.at > b.at
+}
+
+/**
  * Which of the shown relations between `present` sessions make the tree. `from` is the parent for
  * every kind; a hand-added pair is stored as "dropped on → dragged", so the session it was dropped
  * on (or whose dialog it was added in) is the parent.
  *
- * A session with a hand-added parent sits only there: the newest hand-added pair wins over who
- * opened it and over older hand-added ones (report 9fa825e7). The pairs that lose stay related —
- * they are returned in `aside` rather than dropped.
+ * A session sits under one parent only (`parentWins`): the newest hand-added pair wins over who
+ * opened it and over older hand-added ones (report 9fa825e7); with no hand-added parent, the session
+ * that opened it wins over one that only typed into it, and among two of the same kind the newer one
+ * (report a1ff94af, 2026-12-04 — a lead reached first by an old chief hung under it, not under the
+ * chief that leads it now). The pairs that lose stay related — they are returned in `aside` rather
+ * than dropped (the Related list's «Also related»).
  */
 export function splitTreeRelations(relations: SessionRelation[], present: (sessionId: string) => boolean): TreeRelations {
     const shown = relations.filter(r => !r.dismissed && r.from !== r.to && present(r.from) && present(r.to))
-    const handParent = new Map<string, SessionRelation>()
+    const parent = new Map<string, SessionRelation>()
     for (const relation of shown) {
-        if (relation.kind !== 'manual') continue
-        const known = handParent.get(relation.to)
-        if (!known || known.at < relation.at) handParent.set(relation.to, relation)
+        const known = parent.get(relation.to)
+        if (!known || parentWins(relation, known)) parent.set(relation.to, relation)
     }
     const split: TreeRelations = { tree: [], aside: [] }
     for (const relation of shown) {
-        const winner = handParent.get(relation.to)
-        if (!winner || winner === relation) split.tree.push(relation)
+        if (parent.get(relation.to) === relation) split.tree.push(relation)
         else split.aside.push(relation)
     }
     return split
+}
+
+/**
+ * `childId` dropped on `parentId` when that pair is already stored — but it is not `childId`'s parent in the tree,
+ * because another pair outranks it (an opener over an older first input, say) and that pair is not a hand-added
+ * one the drop can take away (`handParentsInTheWay`). Turning the stored pair into a hand-added one puts `childId`
+ * there; without it the drop would only say «Already related». The stored pair, or null when the drop needs nothing.
+ */
+export function pairOutranked(relations: SessionRelation[], parentId: string, childId: string, workspaces: Workspace[]): SessionRelation | null {
+    const index = sessionIndex(workspaces)
+    const own = relations.find(r => !r.dismissed && r.from === parentId && r.to === childId)
+    if (!own || !index.has(parentId) || !index.has(childId)) return null
+    return splitTreeRelations(relations, id => index.has(id)).aside.includes(own) ? own : null
 }
 
 /**

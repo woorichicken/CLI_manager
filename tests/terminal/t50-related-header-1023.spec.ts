@@ -167,7 +167,8 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         const back = page.locator('[data-session-back]')
         const forward = page.locator('[data-session-forward]')
 
-        // 1ae4d3c8 — one parent: a shortcut to it. None, or two: no shortcut.
+        // 1ae4d3c8 — one parent: a shortcut to it. None: no shortcut. (Two parents no longer happen: the tree keeps
+        // one — a1ff94af, the opener over a session that only typed in.)
         await activateSession(page, NAMES[LEAD])
         await expect(parent).toHaveAttribute('data-parent-session', CHIEF)
         await expect(parent).toContainText(NAMES[CHIEF])
@@ -177,7 +178,8 @@ test.describe('T50 related dialog and header (day-1023)', () => {
         await expect(onScreen(page, LEAD)).not.toBeVisible()
         await expect(parent).toHaveCount(0)
         await activateSession(page, NAMES[ALPHA])
-        await expect(parent).toHaveCount(0)
+        // opened by LEAD, typed into by CHIEF later: the opener is its one parent
+        await expect(parent).toHaveAttribute('data-parent-session', LEAD)
 
         // 38121cd5 — history so far: LEAD → CHIEF (shortcut) → ALPHA.
         await expect(forward).toBeDisabled()

@@ -46,7 +46,7 @@ export interface MapNode {
 /**
  * `opened` — the tree's line (who opened whom, or worked in it first). `hand` — a pair added by hand (dragged in the
  * sidebar, Add in the list): dashed violet. `beside` — a sibling of the session in the middle (Around only), dotted.
- * A pair that lost its place in the tree to a hand-added parent is drawn across, as `hand` when it was hand-added and
+ * A pair that lost its place in the tree (to a hand-added parent, an opener, or a newer one of its kind) is drawn across, as `hand` when it was hand-added and
  * as `aside` (dashed grey) when it was an opener.
  */
 export type MapEdgeKind = 'opened' | 'hand' | 'beside' | 'aside'

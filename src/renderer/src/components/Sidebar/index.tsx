@@ -14,7 +14,7 @@ import { SidebarSearchInput, SidebarSearchStatus, SidebarGroupHeading, findMatch
 import { SidebarSessionList } from './SidebarSessionList'
 import { SidebarAllSessions } from './SidebarAllSessions'
 import { SidebarSessionTree } from './SidebarSessionTree'
-import { sessionForestFor, sessionTreeFor, wouldMakeLoop, handParentsInTheWay, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
+import { sessionForestFor, sessionTreeFor, wouldMakeLoop, handParentsInTheWay, pairOutranked, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { relatedForAgent } from '../../utils/relatedForAgent'
 import { DropNotice, SessionDropContext, SessionDropContextValue, useDropNotice } from './sessionDrop'
 import { sessionsInSidebarOrder, sidebarWorkspaceOrder, orderForAllSessions, type SessionLanding } from '../../utils/sessionNavigation'
@@ -345,11 +345,13 @@ export function Sidebar({
     // Read at drop time, so the context value does not change with every relation update.
     const treeRulesRef = useRef({
         makesLoop: (_parentId: string, _childId: string): boolean => false,
-        inTheWay: (_parentId: string, _childId: string): SessionRelation[] => []
+        inTheWay: (_parentId: string, _childId: string): SessionRelation[] => [],
+        outranked: (_parentId: string, _childId: string): SessionRelation | null => null
     })
     treeRulesRef.current = {
         makesLoop: (parentId, childId) => wouldMakeLoop(sessionRelations, parentId, childId, workspaces),
-        inTheWay: (parentId, childId) => handParentsInTheWay(sessionRelations, parentId, childId, workspaces)
+        inTheWay: (parentId, childId) => handParentsInTheWay(sessionRelations, parentId, childId, workspaces),
+        outranked: (parentId, childId) => pairOutranked(sessionRelations, parentId, childId, workspaces)
     }
     const sessionDrop = useMemo<SessionDropContextValue>(() => ({
         draggingId: draggingSessionId,
@@ -370,6 +372,15 @@ export function Sidebar({
             if (inTheWay.length > 0) {
                 Promise.all(inTheWay.map(relation => window.api.removeSessionRelation(relation.from, draggedId)))
                     .then(() => showDropNotice(`${dragged} is back under ${target}`))
+                    .catch(() => showDropNotice('Could not move the session'))
+                return
+            }
+            // Stored here, but an opener (or a newer first input) holds it elsewhere (a1ff94af): the drop makes this
+            // pair a hand-added one, which outranks both — taken apart and added back by hand, as the list would.
+            if (inTheWay.length === 0 && treeRulesRef.current.outranked(targetId, draggedId)) {
+                window.api.removeSessionRelation(targetId, draggedId)
+                    .then(() => window.api.addSessionRelation(targetId, draggedId))
+                    .then(() => showDropNotice(`${dragged} is now under ${target}`))
                     .catch(() => showDropNotice('Could not move the session'))
                 return
             }

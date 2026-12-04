@@ -145,14 +145,16 @@ test.describe('T39 session tree', () => {
         expect(forest.unlinked).toEqual([])
     })
 
-    test('T39 tree: two parents show both above, siblings are not repeated', () => {
+    test('T39 tree: of two parents the opener is above, the one that only typed is «Also related» (a1ff94af)', () => {
         const relations = [
             rel('P', 'S', 'opened'), rel('Q', 'S', 'connected'),
             rel('P', 'X'), rel('Q', 'X', 'connected'), rel('Q', 'Y')
         ]
         const tree = sessionTreeFor(relations, 'S', workspaces(['P', 'Q', 'S', 'X', 'Y']))
-        expect(ids(tree.ancestors).sort()).toEqual(['P', 'Q'])
-        expect(ids(tree.siblings).sort()).toEqual(['X', 'Y'])
+        expect(ids(tree.ancestors)).toEqual(['P'])
+        // X is P's (it opened X too); Y hangs under Q, which is not above S any more
+        expect(ids(tree.siblings)).toEqual(['X'])
+        expect(ids(tree.other)).toEqual(['Q'])
     })
 
     test('T39 tree: a closed middle session cuts what hangs under it', () => {
@@ -283,11 +285,13 @@ test.describe('T39 session forest', () => {
         expect(forest.unlinked).toEqual([])
     })
 
-    test('T39 forest: a session with two parents shows once, with what hangs under it', () => {
+    test('T39 forest: a session with two parents shows once, under the one that wins (a1ff94af)', () => {
         const relations = [rel('P1', 'X', 'opened', 1), rel('P2', 'X', 'connected', 2), rel('X', 'Y', 'opened', 3)]
         const forest = sessionForestFor(relations, entries(['P2', 'P1', 'X', 'Y']))
-        // P2 is first in the list, so X and Y go under it; P1 is left a root of nothing.
-        expect(forestRows(forest)).toEqual(['P2@0', 'X@1', 'Y@2', 'P1@0'])
+        // The opener wins over a newer first input, though P2 comes first in the list: P2 has no child left
+        // in the tree and is unlinked (the sidebar used to put X under whichever root came first).
+        expect(forestRows(forest)).toEqual(['P1@0', 'X@1', 'Y@2'])
+        expect(forest.unlinked.map(e => e.session.id)).toEqual(['P2'])
     })
 
     test('T39 forest: a chain past the depth limit continues as a tree of its own', () => {
