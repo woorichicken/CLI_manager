@@ -79,7 +79,8 @@ list (List) or as a small map (Map), with the relation filter shared.
   panel's Stop button only — a glance at another session must not interrupt it (the session's own Chat still stops
   on Esc). Reading a session in the panel is not «seeing» it: a finished turn keeps its green dot until the session
   itself is on screen (as in a reply-thread panel).
-- On the Map, a pair the Control API made by first input (`connected`) is drawn like `opened` (solid), and a pair
+- On the Map, a pair the Control API made by first input (`connected` — stored only before
+  [0020](0020-reaching-a-session-is-not-a-relation.md)) is drawn like `opened` (solid), and a pair
   that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
   added by hand.
 - The phone has no Map; its session header has its own Related sheet (agent visualisation ④'s phone pair, T247).

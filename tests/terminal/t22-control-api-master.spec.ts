@@ -5,14 +5,16 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 
 /**
- * T22 — Orchestrator ("master") sessions.
+ * T22 — The session that opened others (once called "master").
  *
  * An agent running in session A opens session B through the Control API and
  * says who it is with X-Caller-Session, taking the value from the
- * CLIMANAGER_SESSION_ID variable its terminal was started with. A then shows
- * as the master (rose row + crown) and B records openedBy = A. A request
- * without the header, or with an id that is malformed or names no session,
- * changes nothing. When A's shell exits, the mark goes away.
+ * CLIMANAGER_SESSION_ID variable its terminal was started with. B records
+ * openedBy = A and the API's deprecated `orchestrator` field counts A's opened
+ * sessions — but the sidebar no longer draws A apart: no rose row, no crown
+ * (decision 0020). A request without the header, or with an id that is
+ * malformed or names no session, changes nothing. When A's shell exits, the
+ * `orchestrator` field goes back to null.
  *
  * Judged at the ends: the variable from what the shell printed, the marks from
  * the API and the sidebar DOM.
@@ -116,9 +118,11 @@ test.describe('T22 Control API master session', () => {
         expect(master.orchestrator?.openedCount).toBe(1)
         expect(master.orchestrator?.client).toBe('t22')
 
-        await expect(masterRow).toHaveAttribute('data-session-role', 'master', { timeout: 5_000 })
-        await expect(masterRow).toHaveClass(/rose/)
-        await expect(masterRow.locator('[data-master-icon]')).toHaveAttribute('title', /opened 1 AI session/)
+        // decision 0020: opening is not managing — the row stays an AI row, without a crown
+        await page.locator(`[data-session-item="${childId}"]`).first().waitFor({ timeout: 5_000 })
+        await expect(masterRow).toHaveAttribute('data-session-role', 'ai')
+        await expect(masterRow).not.toHaveClass(/rose/)
+        await expect(page.locator('[data-master-icon]')).toHaveCount(0)
         const childRow = page.locator(`[data-session-item="${childId}"]`)
         await expect(childRow).toHaveAttribute('data-session-role', 'ai')
         await expect(childRow).toHaveClass(/emerald/)
@@ -149,9 +153,7 @@ test.describe('T22 Control API master session', () => {
         expect(listed.find((s) => s.id === childId)?.openedBy).toBe(MASTER_ID)
         const restList = (await api<ApiSession[]>('GET', '/v1/sessions?scope=all')).json
         expect(restList.filter((s) => s.openedBy === MASTER_ID)).toHaveLength(2)
-        await expect(masterRow.locator('[data-master-icon]')).toHaveAttribute('title', /opened 2 AI sessions/, { timeout: 5_000 })
-
-        await page.screenshot({ path: test.info().outputPath('t22-sidebar-master.png') })
+        await expect(page.locator('[data-master-icon]')).toHaveCount(0)
 
         // --- A's shell exits: the mark goes away ---------------------------
         await api('POST', `/v1/sessions/${MASTER_ID}/input`, { text: 'exit' })

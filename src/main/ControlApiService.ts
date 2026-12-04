@@ -1,4 +1,6 @@
-import { normalizeRemoteTarget, type RemoteTarget } from '../shared/remoteSession'
+import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
+import { findRemoteHost, remoteHostDestination, resolveNewSessionHost, type RemoteHost, type RemoteHostCheckResult, type RemoteHostClaudeAccount } from '../shared/remoteHosts'
+import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
@@ -12,7 +14,6 @@ import { v4 as uuidv4 } from 'uuid'
 import {
     AgentStatusUpdate,
     Checklist,
-    ControlApiMasters,
     InboxRequest,
     LoopState,
     UsageSnapshot,
@@ -213,7 +214,7 @@ export interface ApiSession {
     /** Session folder of the sidebar's All sessions view it sits in, or null. */
     sessionFolder: { id: string; name: string } | null
     /** The machine it runs on over ssh (decision 0018), or null for this Mac. */
-    remote: { host: string; cwd: string | null } | null
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null } | null
     /**
      * Every page of the memo pad, first page first — always at least one. `memoPages[0]` is `memo`.
      * (The store keeps pages from the second on in `memoPages`; this field counts from the first,
@@ -499,6 +500,12 @@ export interface ControlApiDeps {
      * null. Text typed then would reach the launcher on this Mac, not the host.
      */
     remoteInputRefusal?: (sessionId: string) => string | null
+    /** Settings › Remote hosts (decision 0021) — `GET /v1/hosts`, and `host` on open. Absent: an empty list. */
+    remoteHosts?: () => RemoteHost[]
+    /** One Check of a host (ssh, BatchMode) — `POST /v1/hosts/:host/check`. Absent: 503. */
+    checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
+    /** The account a new remote session on an entry starts with (decision 0021) — never throws. */
+    remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
     /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
@@ -527,7 +534,6 @@ export interface ForkSessionResult {
 const FORK_REFUSALS: Record<string, number> = { unknown_session: 404, no_conversation: 409, turn_changed: 409, too_large: 413, revoked: 401, failed: 500 }
 
 export const CONTROL_API_SESSION_CHANNEL = 'control-api-session'
-export const CONTROL_API_MASTERS_CHANNEL = 'control-api-masters'
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -545,6 +551,23 @@ function canonicalPath(p: string): string {
 export class ControlApiService {
     /** When each session last received a lone Escape from the API. */
     private readonly lastEscapeAt = new Map<string, number>()
+    /**
+     * One typing at a time per terminal. Each send writes its text, waits, then presses Enter — two sends at
+     * once wrote text, text, Enter, Enter and the shell ran them as one line (qa-1203 fff10c9f). The next send
+     * starts after the previous one is submitted (or failed), and reads the screen it left.
+     */
+    private readonly typingLanes = new Map<string, Promise<void>>()
+
+    private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
+        const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
+        const run = previous.then(work)
+        const tail = run.then(() => undefined, () => undefined)
+        this.typingLanes.set(terminalId, tail)
+        void tail.then(() => {
+            if (this.typingLanes.get(terminalId) === tail) this.typingLanes.delete(terminalId)
+        })
+        return run
+    }
 
     /**
      * Orchestrators and who opened what. Memory only on purpose: after a
@@ -560,7 +583,7 @@ export class ControlApiService {
     }
 
     async connectAgentConversation(sessionId: string, input: AgentConversationConnectInput, client?: string, caller?: string): Promise<AgentConversationConnectResult> {
-        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.connect(sessionId, client, caller, 'record') } }))
+        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.connect(sessionId, client) } }))
     }
 
     private async conversationAction<T>(action: (service: AgentConversations) => Promise<T>): Promise<T> {
@@ -619,7 +642,7 @@ export class ControlApiService {
         sessionId: string,
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string } = {}
     ): Promise<ApiOutput> {
-        const { workspace, session } = this.connect(sessionId, options.client, options.caller, 'none')
+        const { workspace, session } = this.connect(sessionId, options.client)
         await this.deps.mirror.flush(sessionId)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
@@ -648,7 +671,7 @@ export class ControlApiService {
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
-        const { workspace, session } = this.connect(sessionId, options.client, options.caller, 'none')
+        const { workspace, session } = this.connect(sessionId, options.client)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
@@ -716,14 +739,40 @@ export class ControlApiService {
         const command = this.resolveCommand(input.template, input.command)
         let remote: RemoteTarget | undefined
         if (input.host !== undefined) {
-            const target = normalizeRemoteTarget({ host: input.host, cwd: input.remoteCwd, command })
-            if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be an ssh destination from your ssh config (letters, digits, . _ - @, not starting with -) and remoteCwd one line.')
+            // Settings › Remote hosts (decision 0021): an entry (id, name or target) gives its destination and
+            // folder; one that is off opens nothing. A value in no entry is a raw ssh destination, as in v1.43.0.
+            let host: unknown = input.host
+            let hostId: string | undefined
+            let cwd: unknown = input.remoteCwd
+            let accountChoice: RemoteHostClaudeAccount | undefined
+            if (typeof input.host === 'string') {
+                const resolved = resolveNewSessionHost(this.deps.remoteHosts?.() ?? [], { host: input.host })
+                if (!resolved.ok) {
+                    // `unknown_host` here means an entry that is on but whose target no longer reads as an ssh
+                    // destination (a hand-edited config.json): saying "turned off" would send the caller to the wrong fix
+                    if (resolved.error === 'unknown_host') throw new ControlApiError(400, 'bad_remote', `${input.host} is in Settings › Remote hosts, but its target is not an ssh destination. Edit the host there.`)
+                    throw new ControlApiError(409, 'host_disabled', `${input.host} is turned off in Settings › Remote hosts. Turn it on there to open sessions on it.`)
+                }
+                host = resolved.host
+                hostId = resolved.hostId
+                accountChoice = resolved.claudeAccount
+                if (cwd === undefined && resolved.defaultCwd) cwd = resolved.defaultCwd
+            }
+            const target = normalizeRemoteTarget({ host, hostId, cwd, command })
+            if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
+            // an unlisted destination has no entry, so no account; an entry's choice is resolved now, once
+            if (accountChoice && this.deps.remoteClaudeAccount) {
+                const account = await this.deps.remoteClaudeAccount(accountChoice)
+                if (account) target.claudeAccount = account
+            }
             remote = target
         } else if (input.remoteCwd !== undefined) {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
+        // an account never stops a session: when «Follow aswap» could not choose one, the caller hears why
+        if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
 
         let newFolder: WorkspaceFolder | undefined
         if (created) {
@@ -927,7 +976,7 @@ export class ControlApiService {
         if (input.message !== undefined && input.message.length > MAX_TEXT_LENGTH) {
             throw new ControlApiError(413, 'too_large', `message is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
-        this.connect(sessionId, input.client, input.caller, 'record')
+        this.connect(sessionId, input.client)
         if (!this.deps.forkConversation) throw new ControlApiError(503, 'unavailable', 'Forking is unavailable.')
         const result = await this.deps.forkConversation(
             sessionId,
@@ -943,7 +992,7 @@ export class ControlApiService {
      * paste Claude Code folded into `[Pasted text #n …]` included (019248e1). It is there: do not send it again.
      */
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        this.connect(sessionId, input.client, input.caller, 'record')
+        this.connect(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         // text typed and submitted by an AI: the Chat tells it from the person's (fb-1128 efa3932b) — only once typed
@@ -979,6 +1028,10 @@ export class ControlApiService {
      * input is the `›` line (a table's rules read as Claude's box made every Codex loop busy, fb-1117).
      */
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
+        return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, text, agent))
+    }
+
+    private async typeIntoLoopNow(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
         const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
         if (!running()) return 'gone'
         await this.deps.mirror.flush(terminalId)
@@ -1001,11 +1054,28 @@ export class ControlApiService {
      * Returns false only when the text is provably still sitting unsubmitted in the input box.
      * `asks`: what counts as a question that refuses text — the API's showsAwaitingInput unless the Chat says.
      */
-    private async typeAndSubmit(
+    private typeAndSubmit(
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
         asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id)
+    ): Promise<boolean> {
+        // a request that can never be typed fails at once, not after the sends queued ahead of it (review #266)
+        this.requireSession(sessionId)
+        if (input.text === undefined && (input.keys ?? []).length === 0) {
+            return Promise.reject(new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.'))
+        }
+        if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
+            return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
+        }
+        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks))
+    }
+
+    private async typeAndSubmitNow(
+        sessionId: string,
+        input: SendInputInput,
+        allowed: (() => boolean) | undefined,
+        asks: (id: string) => boolean
     ): Promise<boolean> {
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
@@ -1148,7 +1218,7 @@ export class ControlApiService {
      * Returns the screen either way, flagged `timedOut` when it never settled.
      */
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
-        this.connect(sessionId, input.client, input.caller, 'none')
+        this.connect(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
         const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
         const started = Date.now()
@@ -1188,7 +1258,7 @@ export class ControlApiService {
     }
 
     focusSession(sessionId: string, client?: string, caller?: string, terminal?: { command?: string }): ApiSession {
-        const { workspace, session } = this.connect(sessionId, client, caller, 'none')
+        const { workspace, session } = this.connect(sessionId, client)
         // shown on purpose: a background session joins the lists before the window moves to it
         this.revealSession(sessionId)
         this.emit({ type: 'focus', workspaceId: workspace.id, sessionId, ...(terminal ? { terminal } : {}) })
@@ -1418,6 +1488,46 @@ export class ControlApiService {
     }
 
     /**
+     * `parentId` takes `childId` under it (decision 0020) — the way an agent says it now leads a session
+     * that already existed, since typing into one no longer does. Stored as a hand-added pair, so it beats
+     * the session's opener in the tree like a drag does. No AI mark: an edit, not a touch.
+     * 200 `added: false` for a pair already shown (either direction); 409 for a loop or a pair the person removed.
+     */
+    addRelation(parentId: string, childId: unknown): { added: boolean; sessionId: string; relations: ApiRelation[] } {
+        if (typeof childId !== 'string' || !childId.trim()) throw new ControlApiError(400, 'bad_request', 'Give child: the id of the session to put under this one.')
+        if (childId === parentId) throw new ControlApiError(400, 'bad_request', 'A session cannot be related to itself.')
+        this.requireSession(parentId)
+        this.requireSession(childId)
+        const shown = this.deps.relations.list()
+        const known = shown.some((r) => (r.from === parentId && r.to === childId) || (r.from === childId && r.to === parentId))
+        if (!known && wouldMakeLoop(shown, parentId, childId, this.workspaces())) {
+            throw new ControlApiError(409, 'would_loop', `${parentId} already sits below ${childId} in the tree; putting ${childId} under it would make a loop.`)
+        }
+        const outcome = this.deps.relations.addFromApi(parentId, childId)
+        if (outcome === 'removed_by_user') {
+            throw new ControlApiError(409, 'removed_by_user', 'The user removed this pair by hand. Only they can add it back (Map tab › Related).')
+        }
+        return { added: outcome === 'added', ...this.sessionRelations(parentId) }
+    }
+
+    /**
+     * Takes apart a pair the API made, either direction; no marker is left, unlike the person's removal.
+     * `removed: false` when there was none. A pair the person dragged in (`409 added_by_user`) or a reply
+     * thread (`409 reply_thread`) is theirs to take apart — the rule of decision 0007, applied in 0020.
+     */
+    removeRelation(sessionId: string, otherId: string): { removed: boolean; sessionId: string; relations: ApiRelation[] } {
+        this.requireSession(sessionId)
+        const outcome = otherId === sessionId ? 'none' : this.deps.relations.deleteFromApi(sessionId, otherId)
+        if (outcome === 'added_by_user') {
+            throw new ControlApiError(409, 'added_by_user', 'The user added this pair by hand. Only they can remove it (Map tab › Related).')
+        }
+        if (outcome === 'reply_thread') {
+            throw new ControlApiError(409, 'reply_thread', 'This pair is a reply thread (a fork of a reply). Only the user can remove it (Map tab › Related).')
+        }
+        return { removed: outcome === 'removed', ...this.sessionRelations(sessionId) }
+    }
+
+    /**
      * Unregisters a workspace the API registered. The folder on disk is never
      * touched — this only takes it off the sidebar. Refused for anything the
      * user added, and while sessions or worktrees still hang off it.
@@ -1475,6 +1585,23 @@ export class ControlApiService {
             client: input.client
         })
         return { request: this.describeInbox(request), created }
+    }
+
+    // ------------------------------------------------------------------
+    // Remote hosts (decision 0021) — read and Check only; editing is the person's, in Settings
+    // ------------------------------------------------------------------
+
+    listRemoteHosts(): { hosts: ApiRemoteHost[] } {
+        return { hosts: (this.deps.remoteHosts?.() ?? []).map(toApiRemoteHost) }
+    }
+
+    async checkRemoteHost(ref: string): Promise<{ host: ApiRemoteHost; check: RemoteHostCheckResult }> {
+        const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
+        if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
+        if (!this.deps.checkRemoteHost) throw new ControlApiError(503, 'unavailable', 'Host checks are not available in this build.')
+        const destination = remoteHostDestination(entry.target)
+        if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
+        return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
     }
 
     listInbox(options: { unreadOnly?: boolean } = {}): { unreadCount: number; requests: ApiInboxRequest[] } {
@@ -1751,7 +1878,8 @@ export class ControlApiService {
     }
 
     // ------------------------------------------------------------------
-    // Orchestrators (display only — see OrchestratorInfo)
+    // Orchestrators — only the API's deprecated `orchestrator` field and `openedBy` read these now;
+    // the sidebar and the phone stopped drawing a crown (decision 0020). Remove with the field.
     // ------------------------------------------------------------------
 
     /** Every API call carrying X-Caller-Session. Unknown ids are ignored. */
@@ -1760,19 +1888,12 @@ export class ControlApiService {
         if (master) master.lastSeen = Date.now()
     }
 
-    mastersSnapshot(): ControlApiMasters {
-        const masters: Record<string, OrchestratorInfo> = {}
-        for (const [id, info] of this.masters) masters[id] = { ...info, openedCount: this.openedCount(id) }
-        return { masters, openedBy: Object.fromEntries(this.openedBy) }
-    }
-
     /** The API was switched off: nothing can be orchestrating through it any more. */
     clearOrchestrators(): void {
         if (this.masters.size === 0 && this.openedBy.size === 0) return
         this.masters.clear()
         this.openedBy.clear()
         this.stopSweep()
-        this.emitMasters()
     }
 
     private recordOpened(callerId: string, openedId: string, client: string): void {
@@ -1783,13 +1904,11 @@ export class ControlApiService {
         else this.masters.set(callerId, { since: now, lastSeen: now, client })
         this.openedBy.set(openedId, callerId)
         this.startSweep()
-        this.emitMasters()
     }
 
     private dropOrchestrator(sessionId: string): void {
         if (!this.masters.delete(sessionId)) return
         if (this.masters.size === 0) this.stopSweep()
-        this.emitMasters()
     }
 
     /** A session went away, as an orchestrator, as one it opened, or both. */
@@ -1798,7 +1917,6 @@ export class ControlApiService {
         const wasOpened = this.openedBy.delete(sessionId)
         if (!wasMaster && !wasOpened) return
         if (this.masters.size === 0) this.stopSweep()
-        this.emitMasters()
     }
 
     private openedCount(masterId: string): number {
@@ -1820,18 +1938,10 @@ export class ControlApiService {
 
     private sweepIdleOrchestrators(): void {
         const cutoff = Date.now() - ORCHESTRATOR_IDLE_MS
-        let changed = false
         for (const [id, info] of this.masters) {
-            if (info.lastSeen >= cutoff) continue
-            this.masters.delete(id)
-            changed = true
+            if (info.lastSeen < cutoff) this.masters.delete(id)
         }
         if (this.masters.size === 0) this.stopSweep()
-        if (changed) this.emitMasters()
-    }
-
-    private emitMasters(): void {
-        this.deps.broadcast(CONTROL_API_MASTERS_CHANNEL, this.mastersSnapshot())
     }
 
     /**
@@ -1969,15 +2079,13 @@ export class ControlApiService {
      * Marks a session as AI-driven the first time the API works in it, so the
      * user sees which of their terminals something else may type into. A
      * session that already carries the mark keeps its original client and time.
-     * When the request said which session it came from and `relation` is
-     * 'record', the two become related (first contact only — see
-     * SessionRelations.recordConnected). Only work in the session records:
-     * input, connecting a conversation, a fork. Reading, waiting and focusing
-     * pass 'none' — a chief or lead that only checked on a session would
-     * otherwise become its parent in the sidebar tree (fb-1117: a lead showed
-     * under another lead that had only looked at its screen).
+     * Reaching a session is not a relation (decision 0020): no read, wait, focus,
+     * input or conversation link relates the caller to it — before 0020 the first
+     * input did (`connected`), so a chief that only typed into a lead became its
+     * parent. Relations come from opening, forking, handing over, the person's hand
+     * and the relation API (`addRelation` / `removeRelation`).
      */
-    private connect(sessionId: string, client: string | undefined, caller: string | undefined, relation: 'record' | 'none'): { workspace: Workspace; session: TerminalSession } {
+    private connect(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
@@ -1989,9 +2097,6 @@ export class ControlApiService {
             }
             // Covers a session whose terminal has not started yet.
             this.deps.mirror.attach(sessionId)
-            if (relation === 'record' && caller && caller !== sessionId && this.hasSession(caller)) {
-                this.deps.relations.recordConnected(caller, sessionId)
-            }
             return { workspace, session }
         }
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
@@ -2082,7 +2187,9 @@ export class ControlApiService {
             orchestrator: this.describeOrchestrator(session.id),
             openedBy: this.openedBy.get(session.id) ?? null,
             sessionFolder: this.sessionFolderOf(session),
-            remote: session.remote ? { host: session.remote.host, cwd: session.remote.cwd ?? null } : null,
+            remote: session.remote
+                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount) }
+                : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
             tags: session.tags ?? []
@@ -2210,4 +2317,39 @@ function resolveKey(key: string): string {
         'bad_key',
         `Unknown key "${key}". Use a single character or one of: ${Object.keys(NAMED_KEYS).join(', ')}.`
     )
+}
+
+/** A Settings › Remote hosts entry as the API shows it (decision 0021). `destination` is what ssh is given. */
+export interface ApiRemoteHost {
+    id: string
+    name: string
+    target: string
+    destination: string | null
+    defaultCwd: string | null
+    enabled: boolean
+    /** Which Claude account new sessions there use — the choice only; tokens stay on the host. */
+    claudeAccount: { mode: 'none' } | { mode: 'aswap' } | { mode: 'fixed'; name: string }
+}
+
+function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
+    return {
+        id: host.id,
+        name: host.name,
+        target: host.target,
+        destination: remoteHostDestination(host.target),
+        defaultCwd: host.defaultCwd ?? null,
+        enabled: host.enabled,
+        claudeAccount: host.claudeAccount ?? { mode: 'none' }
+    }
+}
+
+/** The account a remote session started with: its name and how it was chosen, or why it has none. */
+export interface ApiRemoteClaudeAccount {
+    via: 'aswap' | 'fixed'
+    name: string | null
+    note: string | null
+}
+
+function toApiClaudeAccount(account: RemoteClaudeAccount | undefined): ApiRemoteClaudeAccount | null {
+    return account ? { via: account.via, name: account.name ?? null, note: account.note ?? null } : null
 }

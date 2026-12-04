@@ -87,7 +87,6 @@ export interface PhoneSetupDeps {
      */
     chatThreads?: { read(sessionId: string): ChatThread[]; subscribe(sessionId: string, onChange: () => void): () => void }
     /** sessions orchestrating through the Control API — the Mac row's crown (59886f9c) */
-    masterSessionIds?(): string[]
     /** the ids in the order the sidebar draws sessions, as the renderer last reported it (null before it has) */
     sidebarSessionOrder(): string[] | null
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
@@ -174,8 +173,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const entries = orderForAllSessions(drawn, deps.recentSessions())
         const grouped = groupBySessionFolder(entries, sessionFolders)
         const ordered = [...grouped.folders.flatMap((group) => group.rows), ...grouped.unfiled]
-        // The Mac row's icon slot (SessionItem roleIcon): crown, else the template's logo, else the AI robot.
-        const masters = new Set(deps.masterSessionIds?.() ?? [])
+        // The Mac row's icon slot (SessionItem roleIcon): its role, else the template's logo, else the AI robot.
         const logoOf = new Map(
             ((deps.store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []).flatMap((template) => {
                 const logo = phoneTemplateLogo(template.logo)
@@ -192,7 +190,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             const folderId = session.sessionFolderId && sessionFolders.some((f) => f.id === session.sessionFolderId) ? session.sessionFolderId : undefined
             const logo = session.templateId ? logoOf.get(session.templateId) : undefined
             let icon: PhoneSession['icon']
-            if (masters.has(session.id)) icon = 'master'
+            if (session.role) icon = 'role'
             else if (logo && session.templateId) {
                 icon = 'logo'
                 templateLogos[session.templateId] = logo
@@ -212,6 +210,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 ...(filledMemoPages(session) > 0 ? { memoPages: filledMemoPages(session) } : {}),
                 ...(icon ? { icon } : {}),
                 ...(icon === 'logo' ? { templateId: session.templateId } : {}),
+                ...(icon === 'role' && session.role ? { workRole: session.role } : {}),
                 ...(threads.has(session.id) ? { thread: true as const } : {})
             }
         })

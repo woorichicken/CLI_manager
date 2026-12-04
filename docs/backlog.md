@@ -341,7 +341,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 세션 역할·태그 2차 — 폰 목록·Related·탭 줄 표시, 거르기 켠 채 새 세션
 - Discovered: 2026-11-25 세션 역할·태그 구현(decision 0015, feat/session-role-tags-1125).
-- Evidence: 1차는 Mac 사이드바 줄(아이콘 자리·작업 영역 글 뒤 태그)·우클릭·탭 메뉴·편집 창·All sessions 거르기·Control API/MCP 만. 폰 `GET /api/phone/sessions` 의 `icon`(`phone/phoneSetup.ts`)·Related 창 줄·탭 줄에는 역할이 안 나온다. 거르기는 localStorage 에 남아, 켜 둔 채면 새로 연 세션(API 가 연 것 포함)이 All sessions 에 안 보인다 — 버튼의 파란 점만 알린다. Tree 에서 부모가 걸러진 자식은 「Not in a tree」로 내려간다.
+- Evidence: 1차는 Mac 사이드바 줄(아이콘 자리·작업 영역 글 뒤 태그)·우클릭·탭 메뉴·편집 창·All sessions 거르기·Control API/MCP 만. 폰 목록 줄의 **역할 아이콘**은 2026-12-04 결정 0020 에서 넣었다(왕관 자리 — `icon: 'role'`·`workRole`, T152). 폰의 태그·역할 거르기·Related 창 줄·탭 줄에는 아직 역할이 안 나온다. 거르기는 localStorage 에 남아, 켜 둔 채면 새로 연 세션(API 가 연 것 포함)이 All sessions 에 안 보인다 — 버튼의 파란 점만 알린다. Tree 에서 부모가 걸러진 자식은 「Not in a tree」로 내려간다.
 - Why deferred: 사람이 고른 1차 범위(사이드바에서 부여·보기). 폰·Related 는 아이콘 자리 순서(T22·T134·T152)를 같이 정해야 한다.
 - Trigger: 「폰에서 역할이 안 보인다」·「새 세션이 목록에 없다」 제보, 또는 스킬 쪽이 role/tag 조회로 바뀐 뒤(그 일 자체는 `docs/release-todos.md`).
 - Owner: 없음
@@ -371,13 +371,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 본문은 `.db` blob 이 아니라 `brain/<id>/.system_generated/logs/transcript_full.jsonl`(JSONL)에 있다(이 Mac 590개 전부). ovis 는 `.db` 를 되감기 색인(살아 있는 step 번호)으로만 읽는다(server/agy.ts:30–110, bun:sqlite — Electron 39 의 `node:sqlite` `DatabaseSync` 로 열리는 것 확인, ExperimentalWarning 1줄). agy 대화상자는 `↑/↓ Navigate · enter Select · esc Skip`(질문)·`tab Amend`(권한)·`enter Confirm`(신뢰) 힌트로 읽히지만 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐 — ovis 도 agy 카드 없음(server/dialogs/agy.ts 빈 파일). `/` 명령은 ovis server/skills/agy.ts(`~/.gemini/config/skills`). 사용량은 ovis 가 키체인 `gemini/antigravity` OAuth 토큰으로 `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` 를 부른다(server/usage.ts:684) — 새 외부 통신·자격증명 읽기라 사람 결정.
 - Why deferred: 1차 범위는 「정상 사용」(사람 11-25). 되감기는 ledger 가 step_index 를 다시 쓸 때만 반영된다 — idle 되감기는 DB 가 먼저 바뀐다(ovis 주석).
 - Trigger: agy 에서 되감은 턴이 Chat 에 남는다는 제보 → `.db` 색인 이식 · agy 질문에 Chat 에서 답하고 싶다는 제보 → 화면 사본(`tests/terminal/fixtures/agy/agy-1.5.16-question.txt`·`-permission.txt`)으로 카드 · 사용량은 사람이 외부 호출을 허락하면.
-- Owner: 없음
-
-### Control API — 입력·fork 가 거절돼도 관계(`connected`)는 이미 남는다
-- Discovered: 2026-11-17 fb-1117 3회차 `feat/fb-1117-relations-on-input` 독립 diff 리뷰.
-- Evidence: `ControlApiService.sendInput`·`forkSession` 이 실제 동작 전에 `connect(…, 'record')` 를 부른다 — 입력이 409(질문 대기·초안)로 막히거나 fork 가 거절돼도 caller → 대상 짝이 남아 Tree 부모가 된다. 대화 연결은 `beforeWrite` 안이라 해당 없음. 이번 변경 전부터 같은 동작.
-- Why deferred: 3회차 범위는 「읽기만 해도 관계」였다.
-- Trigger: 거절된 입력 뒤 Tree 에 엉뚱한 부모가 보인다는 제보가 오거나 그 경로를 고칠 때 — 성공 뒤에 `recordConnected` 를 부르게 옮긴다.
 - Owner: 없음
 
 ### 폰 세션 목록 Tree 계산 — 3초 폴링 비용 미측정

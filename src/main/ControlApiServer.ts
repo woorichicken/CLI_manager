@@ -492,6 +492,12 @@ export class ControlApiServer {
                 return { ok: true, ...service.closeSession(params.id, handTo) }
             }),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
+            // decision 0020: the relation edit API — `:id` becomes the parent of `child`
+            route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
+                const result = service.addRelation(params.id, body.child)
+                return result.added ? created(result) : result
+            }),
+            route('DELETE', '/v1/sessions/:id/relations/:other', ({ params }) => service.removeRelation(params.id, params.other)),
             route('POST', '/v1/sessions/:id/fork', async ({ params, body, client, caller }) =>
                 created(
                     await service.forkSession(params.id, {
@@ -534,6 +540,9 @@ export class ControlApiServer {
                     caller
                 })
             ),
+            // Settings › Remote hosts (decision 0021): read and Check only — adding, editing, deleting are the person's
+            route('GET', '/v1/hosts', () => service.listRemoteHosts()),
+            route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/inbox', ({ query }) => {
                 const unread = query.get('unread')
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })

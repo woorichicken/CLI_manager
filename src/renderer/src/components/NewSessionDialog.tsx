@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { TerminalTemplate, Workspace } from '../../../shared/types'
-import { isValidRemoteCwd, isValidRemoteHost } from '../../../shared/remoteSession'
+import { isValidRemoteCwd } from '../../../shared/remoteSession'
+import { remoteHostDestination } from '../../../shared/remoteHosts'
+import { useRemoteHosts } from './RemoteHosts/RemoteHostsSettings'
+import { requestSettingsTab } from '../utils/openSettings'
 
 /** What the sidebar's "New Terminal" menu calls a shell with nothing started in it. */
 const PLAIN_TERMINAL: TerminalTemplate = {
@@ -18,7 +21,7 @@ interface NewSessionDialogProps {
     workspaces: Workspace[]
     templates: TerminalTemplate[]
     /** Resolves true once the session is made (the caller closes the dialog), false when it could not be. */
-    onCreate: (workspaceId: string, template: TerminalTemplate, name: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<boolean>
+    onCreate: (workspaceId: string, template: TerminalTemplate, name: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<boolean>
     onCancel: () => void
     /** One line under the fields saying where the new session will show up. */
     note: string
@@ -31,8 +34,8 @@ interface NewSessionDialogProps {
     /** Which surface opened it — for tests and reports. */
     source: 'related' | 'all-sessions'
     /**
-     * Offer «Where»: this Mac or a host from the ssh config (decision 0018). The project still files the
-     * session in the sidebar; on a host it starts in «Folder on host» instead of the project's folder.
+     * Offer «Where»: this Mac or a host that is on in Settings › Remote hosts (decisions 0018, 0021). The project
+     * still files the session in the sidebar; on a host it starts in «Folder on host» instead of the project's folder.
      */
     allowRemote?: boolean
 }
@@ -48,8 +51,13 @@ const THIS_MAC = ''
  */
 export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, onCreate, onCancel, note, overlay = 'parent', source, allowRemote = false }: NewSessionDialogProps) {
     const [workspaceId, setWorkspaceId] = useState(defaultWorkspaceId)
-    const [hosts, setHosts] = useState<string[]>([])
-    const [host, setHost] = useState(THIS_MAC)
+    const allHosts = useRemoteHosts()
+    const hosts = (allHosts ?? []).filter(entry => entry.enabled && remoteHostDestination(entry.target))
+    // the picked entry's id ('' = this Mac); main turns it into the ssh destination (decision 0021)
+    const [hostId, setHostId] = useState(THIS_MAC)
+    const hostEntry = hosts.find(entry => entry.id === hostId)
+    const host = hostEntry ? remoteHostDestination(hostEntry.target) ?? THIS_MAC : THIS_MAC
+    const hostName = hostEntry?.name ?? host
     const [remoteCwd, setRemoteCwd] = useState('')
     // ④ attach: the host's running tmux sessions, and the one picked ('' = start a new one)
     const [hostSessions, setHostSessions] = useState<{ host: string; sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number }>; error?: string } | null>(null)
@@ -62,17 +70,21 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
     const choices = [PLAIN_TERMINAL, ...templates]
     const template = choices.find(choice => choice.id === templateId) ?? PLAIN_TERMINAL
 
+    // a host turned off or deleted while the dialog is open is no longer offered
     useEffect(() => {
-        if (!allowRemote) return
-        let cancelled = false
-        void window.api.listSshHosts().then(list => { if (!cancelled) setHosts(list) }).catch(() => {})
-        return () => { cancelled = true }
-    }, [allowRemote])
+        if (hostId !== THIS_MAC && allHosts !== null && !hostEntry) setHostId(THIS_MAC)
+    }, [allHosts, hostId, hostEntry])
+
+    const pickHost = (id: string): void => {
+        setHostId(id)
+        // the entry's default folder, still editable for this one session
+        setRemoteCwd(hosts.find(entry => entry.id === id)?.defaultCwd ?? '')
+    }
 
     useEffect(() => {
         setAttachTo('')
         setHostSessions(null)
-        if (host === THIS_MAC || !isValidRemoteHost(host)) return
+        if (host === THIS_MAC) return
         let cancelled = false
         void window.api.listRemoteTmuxSessions(host)
             .then(found => { if (!cancelled) setHostSessions({ host, ...found }) })
@@ -81,7 +93,7 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
     }, [host])
     const attachRef = attachTo ? hostSessions?.sessions.find(entry => `${entry.socket}:${entry.name}` === attachTo) : undefined
 
-    const remoteValid = host === THIS_MAC || (isValidRemoteHost(host) && (remoteCwd === '' || isValidRemoteCwd(remoteCwd)))
+    const remoteValid = host === THIS_MAC || remoteCwd === '' || isValidRemoteCwd(remoteCwd)
 
     useEffect(() => {
         if (overlay !== 'window') return
@@ -101,8 +113,8 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
             const remote = host === THIS_MAC
                 ? undefined
                 : attachRef
-                    ? { host, tmux: { socket: attachRef.socket, name: attachRef.name } }
-                    : { host, ...(remoteCwd.trim() ? { cwd: remoteCwd.trim() } : {}) }
+                    ? { hostId, tmux: { socket: attachRef.socket, name: attachRef.name } }
+                    : { hostId, ...(remoteCwd.trim() ? { cwd: remoteCwd.trim() } : {}) }
             // attaching runs nothing of ours: no template, and the tmux session's name unless one is typed
             created = await onCreate(workspaceId, attachRef ? PLAIN_TERMINAL : template, name.trim() || (attachRef ? attachRef.name : ''), remote)
         } catch {
@@ -139,16 +151,32 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                         <label className="text-[11px] text-gray-500" htmlFor="new-session-host">Where</label>
                         <select
                             id="new-session-host"
-                            value={host}
-                            onChange={e => setHost(e.target.value)}
+                            value={hostId}
+                            onChange={e => pickHost(e.target.value)}
                             className={selectClass}
                             data-new-session-host
                         >
                             <option value={THIS_MAC} className="bg-gray-900">This Mac</option>
-                            {hosts.map(alias => (
-                                <option key={alias} value={alias} className="bg-gray-900">{alias} (ssh)</option>
+                            {hosts.map(entry => (
+                                <option key={entry.id} value={entry.id} className="bg-gray-900">{entry.name} (ssh)</option>
                             ))}
                         </select>
+                    </>
+                )}
+                {allowRemote && allHosts !== null && hosts.length === 0 && (
+                    <>
+                        <span className="text-[11px] text-gray-500">Where</span>
+                        <span className="min-w-0 text-xs text-gray-400">
+                            This Mac ·{' '}
+                            <button
+                                type="button"
+                                onClick={() => { onCancel(); requestSettingsTab('remote-hosts') }}
+                                className="text-blue-300 hover:text-blue-200 underline-offset-2 hover:underline"
+                                data-new-session-add-host
+                            >
+                                Add a remote host…
+                            </button>
+                        </span>
                     </>
                 )}
                 {host !== THIS_MAC && (
@@ -218,8 +246,8 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                 {failed
                     ? <span className="text-[11px] text-red-400" role="alert" data-new-session-error>Could not start the session. Try again.</span>
                     : <span className="text-[11px] text-gray-500">{host === THIS_MAC ? note : (attachRef
-                        ? `Shows ${attachRef.name} on ${host}. Ending this session ${attachRef.socket === 'default' ? 'only detaches — your tmux session keeps running' : 'stops it there'}.`
-                        : `Runs on ${host} over ssh, inside tmux when the host has it.`)}</span>}
+                        ? `Shows ${attachRef.name} on ${hostName}. Ending this session ${attachRef.socket === 'default' ? 'only detaches — your tmux session keeps running' : 'stops it there'}.`
+                        : `Runs on ${hostName} over ssh, inside tmux when the host has it.`)}</span>}
                 <button
                     onClick={onCancel}
                     className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
