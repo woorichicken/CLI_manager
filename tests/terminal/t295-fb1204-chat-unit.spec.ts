@@ -8,6 +8,8 @@ import { ConversationService, type ConversationServiceDeps } from '../../src/mai
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { ATTACHMENT_IMAGE_REF } from '../../src/shared/conversation'
 import { PHONE_IMAGE_PREVIEW_BYTES } from '../../src/shared/phone'
+import type { ChatTransport } from '../../src/shared/conversation'
+import { cachedChatImage, loadChatImage } from '../../src/renderer/src/components/ChatView/chatContext'
 import { phoneAttachmentImage } from '../../src/main/phone/phoneFiles'
 
 /**
@@ -65,6 +67,18 @@ test.describe('T295 4a695796 the 2.1.336 review of two answers is a card', () =>
         // PR #279 review: no input box at all, the agent's words are the heading and a list — no answer under the heading
         expect(readPrompt(['Some notes.', '', 'Review your answers', '', '1. Submit answers', '2. Cancel'], 'claude')).toBeNull()
         expect(readPrompt(['Review your answers', '', 'Then pick one:', '❯ 1. Submit answers', '  2. Cancel'], 'claude')).toBeNull()
+    })
+
+    test('PR #279 r2: a line between the heading and the answers (a warning) still makes the card; too far, not', () => {
+        const lines = screen('claude-2.1.336-review-no-question.txt')
+        const at = lines.findIndex((line) => line.trim() === 'Review your answers')
+        const warned = [...lines.slice(0, at + 1), '', '⚠ You have not answered all questions', ...lines.slice(at + 1)]
+        const menu = readPrompt(warned, 'claude')
+        expect(menu?.question).toBe('Ready to submit your answers?')
+        expect(menu?.options.map((option) => option.label)).toEqual(['Submit answers', 'Cancel'])
+        // the heading in words with a list far below it: not the review
+        const far = [...lines.slice(0, at + 1), 'one', 'two', 'three', 'four', 'five', ...lines.slice(at + 1)]
+        expect(readPrompt(far, 'claude')).toBeNull()
     })
 })
 
@@ -224,5 +238,19 @@ test.describe('T295 451d891a a message the API typed is marked even when its tur
         expect(changes[1][1]).toBeGreaterThan(changes[0][1])
         service.unsubscribe('s')
         service.forget('s')
+    })
+})
+
+test.describe('T295 1c521ddd a picture that could not be read is asked for again', () => {
+    test('loadChatImage keeps pictures, not misses', async () => {
+        let answer: string | null = null
+        let asked = 0
+        const transport = { getImage: async () => { asked += 1; return answer } } as unknown as ChatTransport
+        expect(await loadChatImage(transport, 't295', 'attachment:/x.png')).toBeNull()
+        expect(cachedChatImage('t295', 'attachment:/x.png')).toBeUndefined()
+        answer = 'data:image/png;base64,AA=='
+        expect(await loadChatImage(transport, 't295', 'attachment:/x.png')).toBe(answer)
+        expect(await loadChatImage(transport, 't295', 'attachment:/x.png')).toBe(answer)
+        expect(asked).toBe(2)
     })
 })

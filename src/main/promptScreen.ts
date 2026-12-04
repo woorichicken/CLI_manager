@@ -98,6 +98,8 @@ const REVIEW_QUESTION = /^Ready to submit your answers\?$/i
  * 2026-12-04, 4a695796 — the Chat had no card there, and the two answers were never submitted from it).
  */
 const REVIEW_HEADING = /^Review your answers$/i
+/** how many lines under the heading may come before its first answer (a warning line, a note) */
+const REVIEW_ANSWER_WITHIN = 4
 const REVIEW_HEADING_ROW = /^\s*Review your answers\s*$/im
 const REVIEW_SUBMIT_ROW = /^\s*(?:[❯›>]\s*)?1\.\s+Submit answers\s*$/m
 const REVIEW_OPTIONS = ['Submit answers', 'Cancel']
@@ -421,8 +423,10 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         !above.some((line) => REVIEW_QUESTION.test(line.trim()))
         ? findLast(above, (line) => REVIEW_HEADING.test(line.trim()))
         : -1
-    // the heading of the review, not words an answer wrote: an answer (`● question`) is the first thing under it
-    const headingAt = foundHeading >= 0 && /^●\s/.test(above.slice(foundHeading + 1).map((line) => line.replace(/^[\s│]+/, '')).find((line) => line.trim() !== '') ?? '')
+    // the heading of the review, not words an answer wrote: an answer (`● question`) close under it — a line or two
+    // between may say something (a warning that a question is unanswered), so the first few lines are looked at
+    const headingAt = foundHeading >= 0 && above.slice(foundHeading + 1).map((line) => line.replace(/^[\s│]+/, '')).filter((line) => line.trim() !== '')
+        .slice(0, REVIEW_ANSWER_WITHIN).some((line) => /^●\s/.test(line))
         ? foundHeading
         : -1
     // marked by the heading alone: that review, Submit answers and Cancel, or nothing

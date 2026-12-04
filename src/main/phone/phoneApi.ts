@@ -155,15 +155,15 @@ const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
 /** an `@` query is a few typed letters: a longer one is cut, not searched for */
 const MAX_MENTION_QUERY = 200
 
-/**
- * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
- * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
- */
 function headerValue(req: http.IncomingMessage, name: string): string | null {
     const value = req.headers[name]
     return (Array.isArray(value) ? value[0] : value) ?? null
 }
 
+/**
+ * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
+ * cross-site (the file routes' rule). PhoneServer checks the origin of writes only; the `@` names are worth the same care.
+ */
 function askedByThePage(req: http.IncomingMessage): boolean {
     const header = (name: string): string | undefined => {
         const value = req.headers[name]

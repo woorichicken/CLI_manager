@@ -63,14 +63,19 @@ export function onChatCommand(sessionId: string, listener: Listener): () => void
     }
 }
 
-/** Images already read, by session and ref: a picture scrolled past and back is not read again. */
-const imageCache = new Map<string, string | null>()
+/**
+ * Images already read, by session and ref: a picture scrolled past and back is not read again. Only pictures —
+ * a miss is not kept: a read before the record named the file (or one that failed) is asked again next time.
+ */
+const imageCache = new Map<string, string>()
 const IMAGE_CACHE_LIMIT = 60
 
 export async function loadChatImage(transport: ChatTransport, sessionId: string, ref: string): Promise<string | null> {
     const key = `${sessionId}\0${ref}`
-    if (imageCache.has(key)) return imageCache.get(key) ?? null
+    const held = imageCache.get(key)
+    if (held !== undefined) return held
     const url = await transport.getImage(sessionId, ref).catch(() => null)
+    if (url === null) return null
     imageCache.set(key, url)
     if (imageCache.size > IMAGE_CACHE_LIMIT) imageCache.delete(imageCache.keys().next().value!)
     return url
