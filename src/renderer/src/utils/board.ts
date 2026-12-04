@@ -124,20 +124,29 @@ function mostUrgentFirst(ids: readonly string[], stateOf: StateOf): string[] {
  * it opened that opened sessions too gets a lane. A root whose sessions opened nothing is a lead itself — one lane,
  * its sessions as cards. So a two-level tree (lead → workers) is one lane, not a row of empty lanes.
  *
- * A chief's own sessions that opened nothing (a worker straight under the chief, a lead with no workers yet) would be
- * a lane of a header and no cards; they go together as cards in one group per chief, beside 「Not in a tree」.
+ * A chief's own sessions that opened nothing (a worker straight under the chief) would be a lane of a header and no
+ * cards; they go together as cards in one group per chief, beside 「Not in a tree」.
+ *
+ * A session marked role lead (decision 0015, `isLead`) is a lead whether or not it opened anything yet: under a chief
+ * it gets its own lane (an empty one says so), and one under a root makes that root a chief (board-lead-role-1204).
  */
-export function leadBoard(rows: readonly BoardTreeRow[], unlinked: readonly string[], stateOf: StateOf): LeadBoard {
+export function leadBoard(
+    rows: readonly BoardTreeRow[],
+    unlinked: readonly string[],
+    stateOf: StateOf,
+    isLead: (id: string) => boolean = () => false
+): LeadBoard {
     const chiefs: string[] = []
     const lanes: LeadLane[] = []
     const direct: ChiefDirect[] = []
     for (const root of treeFromRows(rows)) {
-        const isChief = root.children.some(child => child.children.length > 0)
+        const leadsLane = (child: BoardNode): boolean => child.children.length > 0 || isLead(child.id)
+        const isChief = root.children.some(leadsLane)
         if (isChief) {
             chiefs.push(root.id)
             const leaves: string[] = []
             for (const lead of root.children) {
-                if (lead.children.length > 0) lanes.push(laneFor(lead, stateOf))
+                if (leadsLane(lead)) lanes.push(laneFor(lead, stateOf))
                 else leaves.push(lead.id)
             }
             if (leaves.length > 0) direct.push({ chiefId: root.id, ids: mostUrgentFirst(leaves, stateOf) })

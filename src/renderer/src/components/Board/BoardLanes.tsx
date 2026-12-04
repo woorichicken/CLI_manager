@@ -68,7 +68,7 @@ function Header({ card, members, display, stateOf, onShow }: {
                     ))}
                 </div>
             )}
-            {display.counts && (
+            {display.counts && total > 0 && (
                 <div className="flex flex-wrap items-center gap-x-1.5 mt-[5px] text-[10.5px] text-gray-500" data-board-lane-counts>
                     <span className="whitespace-nowrap">{finished}/{total} finished</span>
                     {counts.waiting > 0 && <span className="text-amber-300">{counts.waiting} waiting</span>}
@@ -118,6 +118,10 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
                         return (
                             <section key={lane.leadId} className={LANE} data-board-lane={lane.leadId}>
                                 <Header card={lead} members={lane.members} display={display} stateOf={stateOf} onShow={onShow} />
+                                {/* a lead (role lead) that opened nothing yet: say so, not an empty box (board-lead-role-1204) */}
+                                {lane.members.length === 0 && (
+                                    <div className="px-2 py-1.5 text-[11.5px] text-gray-500 rounded-lg border border-dashed border-white/10" data-board-lane-empty>No sessions yet</div>
+                                )}
                                 {lane.cards.map(entry => {
                                     const model = card(entry.id)
                                     return model ? <BoardCard key={entry.id} card={model} display={display} depth={entry.depth} shortId={shortSessionId(entry.id)} onShow={onShow} /> : null

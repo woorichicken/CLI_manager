@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { chatAgentOf, type ChatPreferences } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
+import { parseSessionWorkRole } from '../../../../shared/sessionLabels'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
@@ -126,7 +127,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 
     const peeks = useBoardPeeks(ids, active)
     const stateOf = useCallback((id: string): SessionScreenState => statuses.get(id)?.state ?? 'idle', [statuses])
-    const fullLead = useMemo(() => leadBoard(treeRows, forest.unlinked.map(entry => entry.session.id), stateOf), [treeRows, forest, stateOf])
+    // a session marked lead (0015) has its own lane even before it opens anything (board-lead-role-1204)
+    const isLead = useCallback((id: string): boolean => parseSessionWorkRole(sessionById.get(id)?.role) === 'lead', [sessionById])
+    const fullLead = useMemo(() => leadBoard(treeRows, forest.unlinked.map(entry => entry.session.id), stateOf, isLead), [treeRows, forest, stateOf, isLead])
     const leads = useMemo(() => leadIndex(fullLead), [fullLead])
 
     const [clock, setClock] = useState(0)
