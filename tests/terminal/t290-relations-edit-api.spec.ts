@@ -5,7 +5,7 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, chooseSidebarView, LaunchResult } from './helpers'
 
 /**
- * T288 — decision 0020: reaching a session is not a relation. Typing into a session through the
+ * T290 — decision 0020: reaching a session is not a relation. Typing into a session through the
  * API relates nothing; a relation comes from opening a session, a fork, a hand-over, the person's
  * hand, or the relation API itself (`POST /v1/sessions/:id/relations`, `DELETE …/relations/:other`,
  * MCP `add_session_relation` / `remove_session_relation`). The sidebar no longer marks a session
@@ -33,7 +33,7 @@ const GONE = 's-gone'
 const HAND = 's-hand'
 const THREAD = 's-thread'
 
-test.describe('T288 relation edit API', () => {
+test.describe('T290 relation edit API', () => {
     let ctx: LaunchResult | undefined
     const dirs: string[] = []
     const dir = (prefix: string): string => {
@@ -48,13 +48,13 @@ test.describe('T288 relation edit API', () => {
     })
 
     test('input relates nothing; the relation API adds, refuses and removes; no crown', async () => {
-        const home = dir('climanger-t288-home-')
-        const folder = dir('climanger-t288-ws-')
+        const home = dir('climanger-t290-home-')
+        const folder = dir('climanger-t290-ws-')
         ctx = await launchAppWithWorkspaces(
             [
                 {
-                    id: 'ws-t288',
-                    name: 'T288WS',
+                    id: 'ws-t290',
+                    name: 'T290WS',
                     path: folder,
                     sessions: [LEAD, WORKER, IDLE, GRAND, GONE, HAND, THREAD].map((id) => ({ id, name: id.toUpperCase() }))
                 }
@@ -83,7 +83,7 @@ test.describe('T288 relation edit API', () => {
                 headers: {
                     Authorization: `Bearer ${discovery.token}`,
                     'Content-Type': 'application/json',
-                    'X-Client-Name': 't288',
+                    'X-Client-Name': 't290',
                     ...(caller ? { 'X-Caller-Session': caller } : {})
                 },
                 body: body === undefined ? undefined : JSON.stringify(body)
@@ -106,7 +106,7 @@ test.describe('T288 relation edit API', () => {
         expect(pairs()).toEqual([`${LEAD}>${GONE}:manual:dismissed`, `${LEAD}>${HAND}:manual`, `${LEAD}>${THREAD}:opened`])
 
         // --- 2. opening a session still relates them; the opener wears no crown ---------------
-        const opened = await api<{ session: { id: string; openedBy: string | null } }>('POST', '/v1/sessions', { path: folder, name: 'T288CHILD' }, LEAD)
+        const opened = await api<{ session: { id: string; openedBy: string | null } }>('POST', '/v1/sessions', { path: folder, name: 'T290CHILD' }, LEAD)
         expect(opened.status, JSON.stringify(opened.json)).toBe(200)
         const childId = opened.json.session.id
         expect(opened.json.session.openedBy).toBe(LEAD)
@@ -187,7 +187,7 @@ test.describe('T288 relation edit API', () => {
         const rpc = async (name: string, args: Record<string, unknown>): Promise<any> => {
             const res = await fetch(discovery.mcpUrl, {
                 method: 'POST',
-                headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Client-Name': 't288-mcp' },
+                headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'X-Client-Name': 't290-mcp' },
                 body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
             })
             return JSON.parse(await res.text()).result
