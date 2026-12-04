@@ -49,7 +49,7 @@ export function AddRelatedSession({ sessionId, workspaces, relatedIds, onAdd }: 
                     >
                         <Plus size={12} className="text-gray-500 shrink-0" />
                         <span className="text-xs text-gray-300 truncate">{session.name}</span>
-                        {isTalkSession(session.name) && (
+                        {isTalkSession(session) && (
                             <span className="shrink-0 px-1.5 rounded-full bg-violet-500/15 text-[10px] text-violet-300">Talk</span>
                         )}
                         <span className="text-[11px] text-gray-500 truncate">{workspace.name}</span>

@@ -1,4 +1,5 @@
 import type { SessionRelation, SessionRelationKind, TerminalSession, Workspace } from '../../../shared/types'
+import type { SessionWorkRole } from '../../../shared/sessionLabels'
 
 /**
  * Related sessions: what the session header's dialog lists for one session.
@@ -8,14 +9,19 @@ import type { SessionRelation, SessionRelationKind, TerminalSession, Workspace }
  */
 
 /**
- * A session an agent opened for the user to talk in (study, discussion) is
- * named like this. Agents leave it open until the user asks to close it, so the
- * dialog marks it to tell it apart from a worker.
+ * Sessions named like this before roles existed were opened for the user to talk in (study, discussion).
+ * Read only as a fallback for a session with no role (decision 0015): names no longer carry a prefix.
  */
 export const TALK_SESSION_PREFIX = '대화:'
 
-export function isTalkSession(name: string): boolean {
-    return name.trim().startsWith(TALK_SESSION_PREFIX)
+/**
+ * A session opened for the user to talk in — agents leave it open until the user asks to close it, so the Related
+ * list marks it «Talk» to tell it apart from a worker. The role decides (decision 0015, the person 2026-12-04: the
+ * prefixes go from session names); only a session with no role falls back to an old «대화:» name.
+ */
+export function isTalkSession(session: { name: string; role?: SessionWorkRole | null }): boolean {
+    if (session.role) return session.role === 'talk'
+    return session.name.trim().startsWith(TALK_SESSION_PREFIX)
 }
 
 export interface RelatedEntry {

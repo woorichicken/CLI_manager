@@ -87,7 +87,7 @@ export function RelatedSessionRow({ entry, peek, selected, selectionFull, onTogg
                         className={`w-2 h-2 rounded-full shrink-0 ${state ? STATE_DOTS[state] : 'bg-gray-700'}`}
                     />
                     <span className="text-sm text-gray-200 truncate">{session.name}</span>
-                    {isTalkSession(session.name) && (
+                    {isTalkSession(session) && (
                         <span
                             className="shrink-0 px-1.5 py-px rounded-full bg-violet-500/15 border border-violet-500/30 text-[10px] text-violet-300"
                             title="Opened for you to talk in. Agents leave it open until you ask them to close it."
