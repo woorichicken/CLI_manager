@@ -87,6 +87,44 @@ test.describe('T230 board — lanes', () => {
         expect(board.lanes).toHaveLength(2)
     })
 
+    // board-lead-role-1204: a session marked role lead (0015) is a lead though it opened nothing yet
+    test('a role-lead session under a chief gets its own lane though it opened nothing; a role-less one stays in 「Under」', () => {
+        const isLead = (id: string): boolean => id === 'L3'
+        const board = leadBoard(ROWS, [], stateOf, isLead)
+        expect(board.lanes.map(lane => lane.leadId)).toEqual(['L1', 'L2', 'L3'])
+        expect(board.lanes[2]).toEqual({ leadId: 'L3', cards: [], members: [] })
+        expect(board.direct).toEqual([])
+        expect(leadIndex(board).get('L3')).toBe('L3')
+        // without the role it is the card it was
+        expect(leadBoard(ROWS, [], stateOf).direct).toEqual([{ chiefId: 'chief', ids: ['L3'] }])
+        // a filter that passes the lead keeps its (empty) lane
+        expect(filterLeadBoard(board, id => id === 'L3').lanes.map(lane => lane.leadId)).toEqual(['L3'])
+    })
+
+    test('a root whose sessions opened nothing is a chief when one of them is a role lead', () => {
+        const rows: BoardTreeRow[] = [{ id: 'c', depth: 0 }, { id: 'lead-a', depth: 1 }, { id: 'plain', depth: 1 }, { id: 'lead-b', depth: 1 }]
+        const isLead = (id: string): boolean => id.startsWith('lead-')
+        const board = leadBoard(rows, [], id => (id === 'lead-b' ? 'waiting' : 'idle'), isLead)
+        expect(board.chiefs).toEqual(['c'])
+        expect(board.lanes.map(lane => lane.leadId)).toEqual(['lead-a', 'lead-b'])
+        expect(board.direct).toEqual([{ chiefId: 'c', ids: ['plain'] }])
+        // without roles the same tree is one lane, as before
+        const plain = leadBoard(rows, [], () => 'idle')
+        expect(plain.chiefs).toEqual([])
+        expect(plain.lanes.map(lane => lane.leadId)).toEqual(['c'])
+    })
+
+    test('a role-lead root with no sessions under it is still its own lane; a chief stays a chief though it is a lead', () => {
+        expect(leadBoard([{ id: 'lone', depth: 0 }], [], () => 'idle', () => true).lanes).toEqual([{ leadId: 'lone', cards: [], members: [] }])
+        // a lead in no tree at all: a lane of its own after the trees, not a card in 「Not in a tree」
+        const unlinked = leadBoard(ROWS, ['x1', 'solo-lead', 'x3'], stateOf, id => id === 'solo-lead')
+        expect(unlinked.lanes.map(lane => lane.leadId)).toEqual(['L1', 'L2', 'solo-lead'])
+        expect(unlinked.loose).toEqual(['x3', 'x1'])
+        const board = leadBoard(ROWS, [], stateOf, id => id === 'chief')
+        expect(board.chiefs).toEqual(['chief'])
+        expect(board.lanes.map(lane => lane.leadId)).toEqual(['L1', 'L2'])
+    })
+
     test('a two-level tree (root → workers) is one lane, not a row of empty lanes', () => {
         const rows: BoardTreeRow[] = [{ id: 'lead', depth: 0 }, { id: 'a', depth: 1 }, { id: 'b', depth: 1 }]
         const board = leadBoard(rows, [], () => 'idle')
