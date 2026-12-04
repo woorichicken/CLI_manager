@@ -16,10 +16,14 @@ import { MapCanvas } from './MapCanvas'
 import { MapNodeCard, type MapNodeCardModel } from './MapNodeCard'
 import { MapToolbar, type MapView } from './MapToolbar'
 import { MapZoomControls } from './MapZoomControls'
+import { MapFind } from './MapFind'
+import { mapFindMatches, scrollToMapNode, stepMapFind } from './mapFindMatch'
+import { useMapHistory } from './useMapHistory'
 import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
+import { hasPrimaryModifier } from '../../utils/platform'
 import type { ChatPreferences } from '../../../../shared/conversation'
 
 /**
@@ -107,6 +111,11 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     useEffect(() => {
         if (scope.around && !index.has(scope.around)) onScope({ ...scope, around: null })
     }, [scope, index, onScope])
+    // Back to the centre before (report 71fef679): ‹ in the toolbar and ⌫ on the map
+    const history = useMapHistory(scope, onScope, id => index.has(id))
+    const backLabel = !history.back ? null : history.back.around === null ? 'All sessions' : names.get(history.back.around) ?? 'the session before'
+    const goBackRef = useRef(history.goBack)
+    goBackRef.current = history.goBack
 
     useEffect(() => {
         if (order !== 'viewed' || !around) return
@@ -212,6 +221,41 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         [around, tree, scope.view, filter, bodyWidth]
     )
 
+    // Find in the Map (report cc5b1e47): over the pills drawn now, so a centre or filter change re-reads the matches
+    const findRef = useRef<HTMLInputElement>(null)
+    const [findQuery, setFindQuery] = useState('')
+    const [findIndex, setFindIndex] = useState(0)
+    const drawnLayout = aroundLayout ?? (forest && forest.nodes.length > 0 ? forest : null)
+    const findMatches = useMemo(
+        () => (showsCanvas && drawnLayout ? mapFindMatches(drawnLayout.nodes, names, findQuery) : []),
+        [showsCanvas, drawnLayout, names, findQuery]
+    )
+    const found = useMemo(() => (findQuery.trim() ? new Set(findMatches) : undefined), [findQuery, findMatches])
+    const currentFound = findMatches.length ? findMatches[Math.min(findIndex, findMatches.length - 1)] : null
+    /** Puts a match in the middle of the scroll box, at the zoom on screen. The focus stays in the find box. */
+    const revealFound = useCallback((id: string | null) => {
+        const node = id ? drawnLayout?.nodes.find(entry => entry.id === id) : undefined
+        const body = bodyRef.current
+        if (!node || !body) return
+        const to = scrollToMapNode(node, shownZoom.current, body)
+        body.scrollTo({ left: to.left, top: to.top })
+    }, [drawnLayout])
+    const setFind = (query: string): void => {
+        setFindQuery(query)
+        setFindIndex(0)
+    }
+    // a new query shows its first match, as a browser's find does
+    useEffect(() => {
+        if (findQuery.trim()) revealFound(findMatches[0] ?? null)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [findQuery])
+    const stepFind = (direction: 1 | -1): void => {
+        if (!findMatches.length) return
+        const next = stepMapFind(findMatches.length, Math.min(findIndex, findMatches.length - 1), direction)
+        setFindIndex(next)
+        revealFound(findMatches[next])
+    }
+
     const listIds = useMemo(
         () => (tree && scope.view === 'list' ? [...tree.descendants, ...tree.ancestors, ...tree.siblings, ...tree.other].map(entry => entry.session.id) : []),
         [tree, scope.view]
@@ -282,7 +326,12 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         if (!active) return
         let layerOpenAtKeyDown = false
         const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key !== 'Escape' || event.defaultPrevented) return
+            if (event.defaultPrevented) return
+            if (event.key === 'Backspace' || (hasPrimaryModifier(event) && !event.shiftKey && !event.altKey && event.code === 'KeyF')) {
+                mapKey(event)
+                return
+            }
+            if (event.key !== 'Escape') return
             const target = event.target as Node | null
             const page = root.current
             if (!page || (target && target !== document.body && !page.contains(target))) return
@@ -295,6 +344,29 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             // a session's panel beside the map closes first; the next Esc goes back
             if (closePeekRef.current?.()) return
             onBackRef.current()
+        }
+        // ⌫ (report 71fef679) and ⌘F (cc5b1e47): the Map's own keys, from the page or the body — never from a text box
+        // (the find box, Around ▾, the List's name filter, a session panel's chat), where ⌫ deletes a character.
+        const mapKey = (event: KeyboardEvent): void => {
+            const target = event.target as HTMLElement | null
+            const page = root.current
+            if (!page || (target && target !== document.body && !page.contains(target))) return
+            // a menu, dialog or popover over the Map (the pill's session menu, Settings, the inbox) has the keyboard:
+            // ⌫ must not move the map behind it, ⌘F must not pull the focus out of it (#278 review 1)
+            if (otherLayerOpen(page)) return
+            if (event.key === 'Backspace') {
+                // a held ⌫ is one press, not one centre back per repeat (#278 review 2)
+                if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+                if (target && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]'))) return
+                if (goBackRef.current()) event.preventDefault()
+                return
+            }
+            const input = findRef.current
+            if (!input) return
+            event.preventDefault()
+            event.stopPropagation()
+            input.focus()
+            input.select()
         }
         const beforeAnyone = (event: KeyboardEvent): void => {
             layerOpenAtKeyDown = event.key === 'Escape' && root.current !== null && otherLayerOpen(root.current)
@@ -352,7 +424,9 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         onBeside: props.onShowBeside,
         onCenter: center,
         card: card ? <MapNodeCard model={card} /> : undefined,
-        zoom
+        zoom,
+        found,
+        currentFound
     }
 
     // Right-click on a pill: the sidebar row's session menu (fb-1203 6d9a9b3b), drawn by the App. The pill's hover
@@ -389,6 +463,11 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 fallbackAroundId={viewedSessionId}
                 sessions={pickerSessions}
                 onClose={props.onClose}
+                backLabel={backLabel}
+                onBack={() => { history.goBack() }}
+                find={showsCanvas ? (
+                    <MapFind ref={findRef} query={findQuery} onQuery={setFind} count={findMatches.length} index={Math.min(findIndex, Math.max(0, findMatches.length - 1))} onStep={stepFind} />
+                ) : undefined}
             />
             {around && tree && scope.view === 'list' && !active ? (
                 // Behind the sessions the list is not kept: its name filter, ticks and New session box start afresh

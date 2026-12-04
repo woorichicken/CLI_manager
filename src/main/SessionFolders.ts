@@ -98,6 +98,27 @@ export class SessionFolders {
         return true
     }
 
+    /**
+     * The folders in the order a drag left them (report d1e412b7). Folders the window did not know about (made by the
+     * Control API meanwhile) keep their place after the ones it named; ids of folders that are gone are skipped.
+     */
+    reorder(folderIds: string[]): boolean {
+        const folders = this.list()
+        const byId = new Map(folders.map(f => [f.id, f]))
+        const named = new Set<string>()
+        const ordered: SessionFolder[] = []
+        for (const id of folderIds) {
+            const folder = typeof id === 'string' ? byId.get(id) : undefined
+            if (!folder || named.has(id)) continue
+            named.add(id)
+            ordered.push(folder)
+        }
+        const next = [...ordered, ...folders.filter(f => !named.has(f.id))]
+        if (next.every((f, i) => f === folders[i])) return false
+        this.store.set(SESSION_FOLDERS_KEY, next)
+        return true
+    }
+
     /** Puts a session in a folder, or takes it out with `null`. A session is in one folder at most. */
     moveSession(sessionId: string, folderId: string | null): boolean {
         if (folderId !== null && !this.list().some(f => f.id === folderId)) return false

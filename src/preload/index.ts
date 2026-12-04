@@ -402,6 +402,7 @@ const api = {
     removeSessionFolder: (folderId: string): Promise<boolean> => ipcRenderer.invoke('remove-session-folder', folderId),
     setSessionFoldersExpanded: (folderIds: string[], expanded: boolean): Promise<boolean> => ipcRenderer.invoke('set-session-folders-expanded', folderIds, expanded),
     moveSessionToSessionFolder: (sessionId: string, folderId: string | null): Promise<boolean> => ipcRenderer.invoke('move-session-to-session-folder', sessionId, folderId),
+    reorderSessionFolders: (folderIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-session-folders', folderIds),
     getRecentSessions: (): Promise<string[]> => ipcRenderer.invoke('get-recent-sessions'),
     pushRecentSession: (sessionId: string): Promise<void> => ipcRenderer.invoke('push-recent-session', sessionId),
     getSessionTabs: (): Promise<SessionTabsState> => ipcRenderer.invoke('get-session-tabs'),

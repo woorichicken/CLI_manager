@@ -4269,6 +4269,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-session-folder', (_e, folderId: string): boolean => sessionFolders.remove(folderId))
     ipcMain.handle('set-session-folders-expanded', (_e, folderIds: unknown, expanded: boolean): boolean =>
         Array.isArray(folderIds) && sessionFolders.setExpanded(folderIds.filter((id): id is string => typeof id === 'string'), expanded === true))
+    ipcMain.handle('reorder-session-folders', (_e, folderIds: unknown): boolean =>
+        Array.isArray(folderIds) && sessionFolders.reorder(folderIds.filter((id): id is string => typeof id === 'string')))
     ipcMain.handle('move-session-to-session-folder', (_e, sessionId: string, folderId: string | null): boolean =>
         sessionFolders.moveSession(sessionId, typeof folderId === 'string' ? folderId : null))
 
