@@ -4,7 +4,7 @@ import { SessionRelation } from '../../../shared/types'
 /**
  * Related-session records from main (SessionRelations), kept current.
  *
- * One module-level store, like useControlApiMasters: every header reads it,
+ * One module-level store, like useSessionScreenStatus: every header reads it,
  * and a subscription per header would register one IPC listener per pane.
  * Main sends the whole list on every change, so the latest one wins.
  */

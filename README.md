@@ -101,6 +101,17 @@ View and interact with two terminals side by side. Ideal for running a dev serve
 ### Fully Configurable Shortcuts
 Every action is bindable. Open the keyboard shortcut editor and make CLI Manager fit your workflow.
 
+### Remote Hosts
+Run a session on another machine over ssh — it lives in tmux there, so a dropped connection only pauses it. Add hosts in **Settings › Remote hosts** (an ssh alias, `user@host` or `user@host:port`), press **Check** to see tmux, Claude Code and its login there, and pick the host under **Where** in New session.
+
+**Claude account on a host.** Over ssh a Mac's keychain is locked, so Claude Code on the host needs a setup token. On each host:
+
+1. Run `claude setup-token` (on any machine you are logged in on) and copy the token it prints.
+2. On the host, save it as `~/.config/climanager-tokens/token-<name>` and make it private: `mkdir -p ~/.config/climanager-tokens && chmod 700 ~/.config/climanager-tokens`, paste the token into the file, then `chmod 600 ~/.config/climanager-tokens/token-<name>`.
+3. In Settings › Remote hosts › Edit, set **Claude account** to **One account** (`<name>`) or **Follow aswap on this Mac** — then `<name>` is the [agent-swap](https://github.com/woorichicken/agent-swap) alias (`aswap list`), one file per account.
+
+The token never leaves the host: the session reads the file there when it starts, and CLI Manager keeps only the name. With «Follow aswap», each **new** session uses the account agent-swap has active at that moment; sessions already open keep the account they started with. If the file is missing or agent-swap cannot answer, the session starts without an account and says so in its first line. **Check** lists the tokens on the host and whether each one logs in.
+
 ---
 
 ## Download

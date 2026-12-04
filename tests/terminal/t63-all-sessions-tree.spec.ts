@@ -178,9 +178,13 @@ test.describe('T63 All sessions tree', () => {
         await expect(related.locator(`[data-related-row="${LEAD_B}"]`)).toHaveCount(0)
         await page.keyboard.press('Escape')
 
-        // Typing into it is work in it: now LOOSE hangs under lead B.
+        // Typing into it does not relate them either (decision 0020)…
         expect(await api('POST', `/v1/sessions/${LOOSE}/input`, { text: 'true' })).toBe(200)
-        await expect.poll(pairWithLoose).toMatchObject([{ from: LEAD_B, to: LOOSE, kind: 'connected' }])
+        await page.waitForTimeout(1000)
+        expect(pairWithLoose()).toEqual([])
+        // …lead B says so with the relation API: now LOOSE hangs under it.
+        expect(await api('POST', `/v1/sessions/${LEAD_B}/relations`, { child: LOOSE })).toBe(201)
+        await expect.poll(pairWithLoose).toMatchObject([{ from: LEAD_B, to: LOOSE, kind: 'manual' }])
         await expect(looseRow).toHaveAttribute('data-tree-depth', '2', { timeout: 10_000 })
     })
 

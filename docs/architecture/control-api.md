@@ -54,30 +54,25 @@ so reconnecting to a session returns its real screen. After an app restart the m
 the history saved before the restart, followed by a "Restored from previous session" line.
 `screenPartial` stays in the response for compatibility and is false in practice.
 
-## Master sessions (orchestrators)
+## Caller sessions (`X-Caller-Session`)
 
-An agent that runs **inside** a CLI Manager terminal and opens other sessions through the API is
-an orchestrator. The sidebar draws it in rose with a crown icon (tooltip: how many sessions it
-opened), above the green AI mark: **master > ai > user**.
+An agent that runs **inside** a CLI Manager terminal says which session it is with a header. Until
+[decision 0020](../decisions/0020-reaching-a-session-is-not-a-relation.md) the sidebar drew a session that
+opened others in rose with a crown («master»); it no longer does — a lead is shown by its role
+([0015](../decisions/0015-session-role-and-tags.md)).
 
 | Piece | Contract |
 |---|---|
 | `CLIMANAGER_SESSION_ID` | Every pty is started with its own session id in this variable (same id when the terminal is recreated). |
 | `X-Caller-Session` | Optional request header, REST and MCP alike. The caller copies its `CLIMANAGER_SESSION_ID` into it. Must match `^[A-Za-z0-9_-]{1,64}$`; anything else, or an id that names no session, is **ignored, not rejected**. |
-| Becoming master | Only when a request carrying the header **opens a session** successfully. Reads and inputs do not. |
-| Related sessions | Opening a session with the header relates the two (`opened`). The **first** input into another session with the header — `input`, connecting a conversation, a fork — relates them too (`connected`). Reading, waiting and focusing do not. See below. |
-| `lastSeen` | Updated on every later request carrying the header. |
-| Ending | The master's shell exits, the session is closed/removed, **30 minutes** without a request carrying its id (`ORCHESTRATOR_IDLE_MS`), or the API is switched off. |
-| Persistence | **Memory only.** An app restart clears every master mark and `openedBy` — the agents that made the calls are gone, and a red row restored from disk would point at nothing. |
+| Related sessions | Opening a session with the header relates the two (`opened`). Nothing else the header rides on does — input, connecting a conversation, a fork's caller, read, wait, focus (decision 0020). To lead a session you did not open, use the [relation API](#related-sessions). |
+| `openedBy` | On every session object: the session that opened it with the header, `null` otherwise. **Memory only** — an app restart clears it (count with Related's `opened` pairs, which persist). |
+| `orchestrator` | **Deprecated** (decision 0020), kept one release for the `climanager-session` skill: `{ since, lastSeen, client, openedCount } \| null` (ISO times) for a session that opened others in the last **30 minutes** of requests carrying its id (`ORCHESTRATOR_IDLE_MS`); cleared when its shell exits, it closes, or the API is switched off. Nothing in the app draws it. |
 
-**The header is self-reported, so it is a display hint, never a permission.** Anyone with the token
-can claim any session id. Being master grants nothing, and not being one takes nothing away — access
-is still decided only by the API being on ([decision 0006](../decisions/0006-control-api-reaches-every-session.md)).
-The master session itself is not given the green AI mark.
-
-API fields: `orchestrator: { since, lastSeen, client, openedCount } | null` (ISO times;
-`openedCount` counts opened sessions still open) and `openedBy: <master session id> | null`, on every
-session object — `GET /v1/sessions`, `GET /v1/sessions/:id`, MCP `list_sessions`, open results.
+**The header is self-reported, so it is a hint, never a permission.** Anyone with the token can claim any
+session id. Access is still decided only by the API being on
+([decision 0006](../decisions/0006-control-api-reaches-every-session.md)). The calling session itself is
+not given the green AI mark.
 
 ### Session folders
 
@@ -91,18 +86,33 @@ collapsed is view state and is not in the API. Access follows [Access rule](#acc
 ### Related sessions
 
 The **Related** list (the Map tab's «Around <session> · List», ⌘⇧L — decision 0017) lists the sessions that
-belong with a session. The API fills it from `X-Caller-Session`: `opened` when the caller opens a session, `connected` the first time the
-caller types into a session it did not open (`input`, connecting a conversation, a fork). Reading,
-waiting on or focusing a session relates nothing — they still set the AI mark — so a chief or lead
-that only checks on sessions does not become their parent in the sidebar tree. Pairs a read made
-before this change are kept (a stored pair does not say whether it came from a read). One record per pair of
-sessions; a later call never changes it. The user can add pairs by hand and remove any of them — a
-removed pair stays marked so the agent's next call does not put it back.
+belong with a session. **Reaching a session is not a relation** (decision 0020): reading, typing into,
+waiting on, focusing a session or connecting its conversation relates nothing — they still set the AI mark.
+Pairs come from:
 
-Unlike the master mark, **relations are persisted** (`sessionRelations` in electron-store). The mark
-says an agent is directing others *now*, which a restart ends; a relation says two sessions belong
-together, which the sessions themselves outlive. Either session closing — through the API or the
-sidebar — deletes the record. `openedBy` in API responses stays memory-only as before.
+| Source | Stored as |
+|---|---|
+| `POST /v1/sessions` with `X-Caller-Session` | `opened` (caller → new session) |
+| A fork — the Chat's «Reply in thread» or `POST /v1/sessions/:id/fork` | `opened` (forked session → new session), with the reply's anchor |
+| `DELETE /v1/sessions/:id?handTo=` | the closing session's shown pairs, copied to the heir |
+| The person: drag in the sidebar, Map › Related Add / remove | `manual` (dropped on → dragged) / a removal marker |
+| **The relation API** (below) | `manual` (`:id` → `child`) |
+
+`connected` — the first input into a session — is no longer stored. Pairs stored before 0020 stay (and still
+make the tree) until the person removes them.
+
+| Method | Route | Body | Result |
+|---|---|---|---|
+| POST | `/v1/sessions/:id/relations` | `child`: the session to put under `:id` | `201 { added: true, sessionId, relations[] }` (the list as `GET …/relations` gives it) · `200 { added: false, … }` when the pair is already shown, either direction · `400 bad_request` (no `child`, or `child` = `:id`) · `404 not_found` (either session) · `409 would_loop` (`:id` already sits below `child`) · `409 removed_by_user` (the person removed this pair by hand — only they can add it back) |
+| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Only a pair **the API made** (an API open's `opened`, an old `connected`, one the API added — `source: 'api'`) — decision 0007's rule: `409 added_by_user` for a pair the person dragged in, `409 reply_thread` for a reply thread (a fork's anchored pair). Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
+
+The added pair is `manual` with `source: 'api'` (so the API can later take it apart, and only it), like a drag otherwise: the newest hand-added parent of a session wins over the one
+that opened it. No AI mark — an edit, not a touch. MCP: `add_session_relation` (`session_id`, `child_id`) ·
+`remove_session_relation` (`session_id`, `other_id`).
+
+**Relations are persisted** (`sessionRelations` in electron-store): two sessions belong together for as long
+as both exist. Either session closing — through the API or the sidebar — deletes the record. `openedBy` stays
+memory-only.
 
 For MCP, set the header in the client config, e.g. Claude Code `.mcp.json`:
 `"headers": { "X-Caller-Session": "${CLIMANAGER_SESSION_ID}" }`. With curl:
@@ -123,8 +133,29 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
 - `message` is typed once the agent is up (the same path as `POST /v1/sessions` `prompt`), never on
   the command line. `messageSent: false` with a `note` when it could not go in.
 - Reading the forked session marks it like any read; the **new session is marked AI-driven** (an AI
-  opened it). The caller does not become an orchestrator — the relation is the forked session's.
+  opened it). The caller is not related to anything (decision 0020) — the relation is the forked session's.
 - `turnIndex` counts all the conversation's turns from 0; it must be an agent reply (`409 turn_changed`).
+
+## Remote hosts
+
+Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md). Settings › Remote hosts is the app's list of
+hosts for remote sessions (0018). The API **reads** it and runs **Check**; adding, editing and deleting are the person's,
+in Settings.
+
+- `host` on `POST /v1/sessions` (MCP `open_session` `host`) is looked up in the list — id, then name (case ignored), then
+  target or destination. An entry that is on gives its ssh destination, and its folder when `remoteCwd` is not given; the
+  session's `remote.hostId` names the entry. An entry that is **off** is refused with `409 host_disabled` — also when its
+  raw destination is passed. A value in no entry is used as a raw ssh destination, as before (`clim open --host macmini`):
+  the list is what the app offers, not an allow-list.
+- A target with a port (`user@host:2222`) is stored and passed as ssh's URI form, `ssh://user@host:2222`; sessions report
+  that as `remote.host`.
+- Turning an entry off or deleting it does nothing to sessions already open on it.
+- **Claude account.** `GET /v1/hosts` gives each entry's `claudeAccount`: `{ mode: 'none' }`, `{ mode: 'aswap' }` or
+  `{ mode: 'fixed', name }`. Opening a session on an entry decides its account once (Follow aswap asks agent-swap on this
+  Mac which account is active); the session's `remote.claudeAccount` is `{ via, name, note }` — `name` null and `note`
+  (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
+  response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
+  file on the host; no value passes through the API. Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
 
 ## Inbox
 
@@ -374,8 +405,10 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | DELETE | `/v1/workspaces/:id` | | unregisters a workspace the API registered (files untouched). `403 not_ai_registered`, `409 has_sessions`, `409 has_worktrees`, `404 workspace_not_found` |
 | GET | `/v1/templates` | | `{ id, name, command, description }[]` |
 | GET | `/v1/sessions` | `?scope=ai\|all` (default `ai`), `?query=` substring of session, workspace or folder, `?role=` (`400 bad_role` when unknown), `?tag=` (case and `#` ignored) | sessions marked as AI-driven, or all of them |
-| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made) | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
+| POST | `/v1/sessions` | `path` or `workspaceId`; `template` or `command`; `name`, `prompt`, `focus`; `folder`, `ephemeral` (new registrations only); `role`, `tags` (checked before anything is made); `host`, `remoteCwd` (a remote session — see «Remote hosts») | `{ session, workspace, createdWorkspace, createdFolder, terminalStarted, promptSent, note? }` |
 | GET | `/v1/sessions/:id` | | session |
+| GET | `/v1/hosts` | | `{ hosts: [{ id, name, target, destination, defaultCwd, enabled }] }` — Settings › Remote hosts, no ssh run |
+| POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `404 unknown_host` |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
 | GET | `/v1/sessions/:id/turns` | `?limit=` (default 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). Marks the session AI-touched like a screen read, records no relation (decision 0006). `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1) · `503 unavailable` |
 | GET | `/v1/loops` | | `{ projects[] }` — the Loop window's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
@@ -387,6 +420,8 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/sessions/:id/labels` | `role` (string, or `null` to clear), `tags` (array — replaces the list, `[]` clears); omitted keys stay, one is required | session. `400 bad_role`, `400 bad_request` (neither given, or `tags` not an array), `404 not_found`; a label change — no AI mark, no relation |
 | POST | `/v1/sessions/:id/session-folder` | `folder`: id or name, or `null` to take it out | session. `404 folder_not_found`, `409 ambiguous_folder`; a label change — no AI mark, no relation |
 | GET | `/v1/sessions/:id/relations` | | `{ sessionId, relations: [{ sessionId, name, workspaceName, kind: opened\|connected\|manual, direction: outgoing\|incoming, at }] }` — `outgoing` = this session is the `from` of the pair. Pairs the user removed are left out. Not a field of the session so the list (100+ sessions) stays small |
+| POST | `/v1/sessions/:id/relations` | `child` | puts `child` under `:id` — see [Related sessions](#related-sessions) (decision 0020): `201`/`200 added: false`, `409 would_loop`, `409 removed_by_user`; no AI mark |
+| DELETE | `/v1/sessions/:id/relations/:other` | | takes apart a pair the API made, no marker left — `{ removed, … }`; `409 added_by_user` · `409 reply_thread` |
 | POST | `/v1/sessions/:id/fork` | `scope` (`whole` default \| `excerpt`), `message`, `quote`, `turnIndex` (default: the latest reply) | `201 { session, scope, messageSent, note? }` — see [Forking a conversation](#forking-a-conversation). `400` bad scope/turnIndex, `404 not_found`, `409 no_conversation`, `409 turn_changed`, `413 too_large` |
 | GET | `/v1/session-folders` | | `{ folders: [{ id, name, createdAt, sessions: [{ id, name, workspaceName }] }] }`, stored order |
 | POST | `/v1/session-folders` | `name` | `201 { folder, created: true }`; a folder of that name (trimmed, case-insensitive) exists → `200 { folder, created: false }`. `400` for an empty name |
@@ -409,7 +444,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `list_loops`, `get_usage`) are code in `ControlApiService.readTurns`·`listLoops`·`getUsage`, wired in `index.ts` from `ConversationService`, `LoopManager` and `UsageTracker`. Tests: `t213-control-api-gap-unit.spec.ts` (no Electron), `t214-control-api-gap.spec.ts` (the app). Not on the phone: it holds no API token ([`0009`](../decisions/0009-phone-connection-second-server.md)).
 
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
-`screenPartial`, `orchestrator` and `openedBy` (see [Master sessions](#master-sessions-orchestrators)).
+`screenPartial`, `orchestrator` (deprecated) and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
 
 Status codes that carry meaning: `409 disconnected` (the session was released during a wait),
 `404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,
@@ -452,7 +487,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`,
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
@@ -545,13 +580,11 @@ React state. `opened` carries `workspace` when the folder was just registered an
 sidebar folder was just created for it. `workspaceRemoved` also fires when the **user** closes the
 last session of an ephemeral workspace (`remove-session` IPC) — the renderer drops the workspace the
 same way as a sidebar delete.
-It also broadcasts `control-api-masters` (`ControlApiMasters`, the whole snapshot on every change);
-`hooks/useControlApiMasters.ts` holds it in one module-level store so each sidebar row reads it
-without its own IPC listener.
+(The `control-api-masters` channel and `get-control-api-masters` went with the crown — decision 0020.)
 IPC: `get-control-api-state`, `set-control-api`, `regenerate-control-api-token`,
-`control-api-release-session`, `get-control-api-masters`.
+`control-api-release-session`.
 The inbox has its own channel `inbox` (the whole list on every change) and `get-inbox`, `mark-inbox-read`,
-`mark-inbox-all-read`; `hooks/useInbox.ts` holds it in one module-level store
-like the masters. Checklists likewise: channel `checklists` (the whole list in header order on every change)
+`mark-inbox-all-read`; `hooks/useInbox.ts` holds it in one module-level store, so each sidebar row reads it
+without its own IPC listener. Checklists likewise: channel `checklists` (the whole list in header order on every change)
 and `get-checklists`, `create-checklist`, `update-checklist`, `remove-checklist`, `add-checklist-item`,
 `update-checklist-item`, `remove-checklist-item`; `hooks/useChecklists.ts` holds it the same way.

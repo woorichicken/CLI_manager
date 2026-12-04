@@ -3,7 +3,7 @@ description: When changing how a session runs on another machine (the New sessio
 authority: Rationale for running remote sessions as ssh + tmux typed into an ordinary terminal, marked with the host, instead of a CLI Manager daemon on each host
 status: active
 owner: maintainer
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-03
 ---
 
 # 0018. Remote sessions are an ordinary terminal running ssh + tmux, marked with the host
@@ -51,8 +51,10 @@ needs ssh access and, to survive a dropped connection, tmux.
 - **First prompt:** the Control API's `prompt` on a remote open waits for the agent's input box (or a question) on the
   screen, not for the local «child running, 2 s quiet» rule: the child is ssh from the first moment and the host can be
   silent for seconds, and an early Enter answers whatever the agent shows first (T237: `sleep 4; agent --claude-trust`).
-- **Host names:** an ssh destination from the person's config — letters, digits, `. _ - @`, not starting with `-` (a leading
-  `-` would be an ssh option such as `-oProxyCommand`). Ports, users and keys belong in `~/.ssh/config`.
+- **Host names:** an ssh destination — letters, digits, `. _ - @`, not starting with `-` (a leading
+  `-` would be an ssh option such as `-oProxyCommand`). Keys belong in `~/.ssh/config`. *Amended by
+  [0021](0021-remote-hosts-are-a-list-in-the-app.md) (2026-12-03):* hosts come from Settings › Remote hosts, not
+  `~/.ssh/config`, and a port is passed as ssh's URI form `ssh://user@host:port` — the only other form accepted.
 - **Connection (2nd stage ①):** the launcher prints `connecting` before ssh and `waiting` after a 255, the host's
   script prints `connected` first thing — as an OSC (`6973;climanager-remote;…`) xterm does not draw, so the state
   arrives with the output and needs no second channel. Main reads it from live pty output only (`RemoteSessions`), never
