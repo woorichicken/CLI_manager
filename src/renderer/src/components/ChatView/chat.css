@@ -299,6 +299,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-composer-status::-webkit-scrollbar-thumb { background: var(--chat-line); border-radius: 999px; }
 .chat-composer-status > * { flex-shrink: 0; }
 .chat-composer-status .chat-chip-anchor { position: static; }
+/* sized as when the chip was its box (shrink-to-fit with no room: its narrowest, but min-width 220) — the wide look kept */
+.chat-composer-status .chat-popover { width: min-content; }
 .chat-composer-status .chat-chip, .chat-composer-status .chat-meta-chip { white-space: nowrap; }
 .chat-composer-status > .chat-status-spacer { flex: 1 0 4px; min-width: 4px; }
 .chat-composer-hint { font-size: 0.75em; color: var(--chat-faint); white-space: nowrap; }

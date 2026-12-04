@@ -157,6 +157,18 @@ test('T317 f5f1634e: a narrow chat scrolls the row sideways — no chip on anoth
     fs.mkdirSync(path.join(REPO_ROOT, 'tests/terminal/results', label), { recursive: true })
     fs.writeFileSync(path.join(REPO_ROOT, 'tests/terminal/results', label, 't317-row.json'), JSON.stringify({ wide }, null, 2))
     await shot(page, 'f5f1634e', 'wide-1280')
+    // the panels' size when wide (results JSON — the review compares it with the before build's)
+    const panels: Record<string, { width: number; height: number }> = {}
+    for (const [chipId, panelId] of [['chat-model-chip', 'chat-model-menu'], ['chat-context-chip', 'chat-context-panel']] as const) {
+        await chat(page).getByTestId(chipId).click()
+        const panel = chat(page).getByTestId(panelId)
+        await expect(panel).toBeVisible()
+        const at = (await panel.boundingBox())!
+        panels[panelId] = { width: Math.round(at.width), height: Math.round(at.height) }
+        await page.keyboard.press('Escape')
+        await expect(panel).toHaveCount(0)
+    }
+    fs.writeFileSync(path.join(REPO_ROOT, 'tests/terminal/results', label, 't317-panels.json'), JSON.stringify(panels, null, 2))
     expect.soft(wide.scrollWidth).toBeLessThanOrEqual(wide.width)
     expect.soft(overlaps(wide)).toEqual([])
 

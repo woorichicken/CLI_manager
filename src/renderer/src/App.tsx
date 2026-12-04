@@ -415,10 +415,11 @@ function App() {
     // a closed session's «Agents» choice goes too — only once the sessions are in (an early prune forgets them all)
     useEffect(() => {
         // and never against an empty list (a failed load also ends the loading screen)
-        if (!sessionsRestored || sessionOwnerById.size === 0) return
+        // the main window's alone: another window's copy of the store may be stale and would write it back
+        if (!isMainAppWindow || !sessionsRestored || sessionOwnerById.size === 0) return
         pruneHiddenAgents((id) => sessionOwnerById.has(id))
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [sessionsRestored, sessionIdsKey])
+    }, [isMainAppWindow, sessionsRestored, sessionIdsKey])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,
