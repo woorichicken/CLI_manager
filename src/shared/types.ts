@@ -66,7 +66,7 @@ export interface TerminalSession {
     /**
      * Opened in the background by Autocron (CronService «new» runs): the sidebar's lists, ⌘[ ] and the
      * phone's list leave it out — as reply threads (1b965ad1) — and search still finds it. A person
-     * brings it into the lists by opening it: the Loop window's «Open session», or by viewing it in the
+     * brings it into the lists by opening it: the Loop tab's «Open session», or by viewing it in the
      * main window any other way (search, an inbox request, a session link). Cleared then, for good.
      */
     hidden?: boolean
@@ -706,7 +706,8 @@ export const DEFAULT_LOOP_DETECTION: LoopDetectionConfig = {
 export const LOOP_CHANNELS = {
     promote: 'loop-promote',           // invoke: promote a workspace to a LoopProject
     list: 'loop-list',                 // invoke: get current LoopState snapshot
-    openWindow: 'loop-open-window',    // invoke: open (or focus) the Loop Dashboard window
+    pageActive: 'loop-page-active',    // send: renderer -> main, the main window's Loop tab came to the front / went behind (fb-1204 6a5d4ff2)
+    showPage: 'loop-show-page',        // send: main -> renderer, open the Loop tab on a loop terminal (an attach run's «Open session»)
     openTerminal: 'loop-open-terminal',// invoke: create a new loop terminal session
     restart: 'loop-restart',           // invoke: restart a stopped loop session
     remove: 'loop-remove',             // invoke: remove a LoopProject from the dashboard
@@ -715,7 +716,7 @@ export const LOOP_CHANNELS = {
     update: 'loop-update'              // send/on: main -> renderer state broadcast
 } as const
 
-// Snapshot of all loop state delivered to the Loop window.
+// Snapshot of all loop state delivered to the Loop tab.
 export interface LoopState {
     projects: LoopProject[]
     sessions: LoopSession[]
@@ -1047,7 +1048,7 @@ export interface ControlApiSessionChange {
     folder?: WorkspaceFolder
     /** 'opened': also select the new session in the main window. */
     focus?: boolean
-    /** 'focus': also switch the session to its terminal (the Loop window's Chat sent a terminal-only command). */
+    /** 'focus': also switch the session to its terminal (the Loop tab's Autocron Chat sent a terminal-only command). */
     terminal?: { command?: string }
     /**
      * 'updated': the memo was written from outside the Mac's memo pad (the phone, decision 0009 amendment

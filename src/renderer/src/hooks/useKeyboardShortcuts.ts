@@ -297,6 +297,12 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         // Close the currently active session and go to previous.
         // Split view has no active session — the active pane is the target.
         const closeActiveSession = () => {
+            // a page tab in front (Board, Map, Loop…): ⌘W closes it — App's handler takes the page first, and it must
+            // run even with no session on screen behind it (fb-1204: the Loop tab opened before any session was shown)
+            if (pageTabInFront) {
+                onCloseSession(activeWorkspace?.id ?? '', activeSession?.id ?? '')
+                return
+            }
             if (splitLayout && splitLayout.sessionIds.length > 0) {
                 const sessionId = splitLayout.sessionIds[activeSplitIndex]
                 const owner = workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === sessionId))

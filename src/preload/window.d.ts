@@ -212,7 +212,10 @@ declare global {
             // Loop Dashboard
             promoteToLoop: (workspaceId: string) => Promise<IPCResult<LoopState>>
             listLoops: () => Promise<IPCResult<LoopState>>
-            openLoopWindow: () => Promise<IPCResult<void>>
+            /** The main window's Loop tab is in front (true) or behind / closed (false): main sends loop and Autocron updates only then. */
+            setLoopPageActive: (active: boolean) => void
+            /** Main asks to show the Loop tab on a loop terminal (an attach run's «Open session»). */
+            onLoopShowPage: (callback: (terminalId: string) => void) => () => void
             openLoopTerminal: (loopProjectId: string) => Promise<IPCResult<LoopSession>>
             restartLoop: (loopSessionId: string) => Promise<IPCResult<LoopSession>>
             removeLoopProject: (loopProjectId: string) => Promise<IPCResult<LoopState>>

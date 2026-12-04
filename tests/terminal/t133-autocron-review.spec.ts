@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppForLoop, launchAppWithWorkspaces, openLoopWindow, termState, termText, writeToTerminal } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppForLoop, launchAppWithWorkspaces, openLoopTab, termState, termText, writeToTerminal } from './helpers'
 import type { CronRun, CronView } from '../../src/shared/autocron'
 
 /**
@@ -64,7 +64,7 @@ test.describe('T133 autocron review fixes', () => {
                 autocronCheckedAt: { 'job-window': now - 3 * 3600_000, 'job-api': now - 3 * 3600_000 }
             }
         })
-        const loop = await openLoopWindow(ctx.app, ctx.page)
+        const loop = await openLoopTab(ctx.page)
         const byId = async (id: string) => (await call<{ crons: CronView[] }>(loop, 'listCrons')).crons.find((c) => c.id === id)!
 
         await expect.poll(async () => (await byId('job-window')).lastRun?.status ?? '', { timeout: 60_000 }).toBe('started')
@@ -91,7 +91,7 @@ test.describe('T133 autocron review fixes', () => {
             loopProjects: [{ id: PROJECT, name: 'T133Loop', path: REPO_ROOT }],
             loopSessions: [{ id: 'ls-t133', loopProjectId: PROJECT, terminalId: TERM }]
         })
-        const loop = await openLoopWindow(ctx.app, ctx.page)
+        const loop = await openLoopTab(ctx.page)
         await expect.poll(() => termState(loop, TERM), { timeout: 30_000 }).not.toBeNull()
         const job = await call<CronView>(loop, 'createCron', { name: 'T133 nudge', schedule: '0 3 * * *', mode: 'attach', loopProjectId: PROJECT, prompt: 'hello box' })
         const run = (id: string) => call<CronRun>(loop, 'runCron', id)

@@ -4,9 +4,10 @@ import type { CronInput, CronRun, CronState, CronView } from '../../../../shared
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
+import { useLoopPageActive } from './loopPageActive'
 
 /**
- * Loop window › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
+ * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
  * or type into a promoted /loop. Same jobs as the Control API `/v1/crons`.
  */
 
@@ -31,7 +32,10 @@ const MISSED_LABELS: Record<MissedPolicy, string> = {
 
 function useCrons() {
     const [state, setState] = useState<CronState>({ crons: [], runs: [] })
+    // read afresh each time the Loop tab comes to the front; nothing while it is behind
+    const active = useLoopPageActive()
     useEffect(() => {
+        if (!active) return
         let cancelled = false
         window.api.listCrons().then((r) => {
             if (!cancelled && r.success && r.data) setState(r.data)
@@ -41,7 +45,7 @@ function useCrons() {
             cancelled = true
             off()
         }
-    }, [])
+    }, [active])
     return state
 }
 
@@ -136,7 +140,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     const field = `w-full ${box}`
 
     return (
-        <div className="flex-1 overflow-y-auto p-5" data-testid="autocron-form">
+        <div className="flex-1 min-w-0 overflow-y-auto p-5" data-testid="autocron-form">
             <h2 className="text-sm font-semibold text-gray-200 mb-4">{initial ? 'Edit job' : 'New job'}</h2>
             <div className="grid gap-4 max-w-xl">
                 <div>
@@ -340,7 +344,8 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
     // the job's name, buttons, problem line and the Details · Chat switch — shown above either view
     const header = (
         <div>
-            <div className="flex items-start justify-between gap-4">
+            {/* wraps: the Loop tab beside an open sidebar can be ~600px wide (fb-1204) */}
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0">
                     <h2 className="text-base font-semibold text-gray-100 truncate">{cron.name}</h2>
                     <p className="text-xs text-gray-500 mt-0.5 truncate">{what}</p>
@@ -375,7 +380,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 
     if (view === 'chat' && cron.mode === 'new') {
         return (
-            <div className="flex flex-col flex-1 min-h-0" data-testid="autocron-detail">
+            <div className="flex flex-col flex-1 min-h-0 min-w-0" data-testid="autocron-detail">
                 <div className="p-5 pb-3 shrink-0">{header}</div>
                 <AutocronChat sessionId={chatSession} onOpenInMain={(id, terminal) => void open(id, terminal)} />
             </div>
@@ -383,7 +388,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
     }
 
     return (
-        <div className="flex-1 overflow-y-auto p-5" data-testid="autocron-detail">
+        <div className="flex-1 min-w-0 overflow-y-auto p-5" data-testid="autocron-detail">
             {header}
 
             <dl className="grid grid-cols-[120px_1fr] gap-y-1.5 mt-4 text-xs">
@@ -392,7 +397,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
                 <dt className="text-gray-500">If missed</dt><dd className="text-gray-300">{MISSED_LABELS[cron.missed.policy]}{cron.missed.policy === 'once' ? ` (within ${cron.missed.withinMinutes / 60} h)` : ''}</dd>
                 <dt className="text-gray-500">Made by</dt>
                 <dd className="text-gray-300" data-testid="autocron-made-by">
-                    {cron.createdBy === 'app' ? 'This window' : `Control API client "${cron.createdBy}" — runs only while the API is on`}
+                    {cron.createdBy === 'app' ? 'This app' : `Control API client "${cron.createdBy}" — runs only while the API is on`}
                 </dd>
                 <dt className="text-gray-500">Prompt</dt><dd className="text-gray-300 font-mono whitespace-pre-wrap break-words">{cron.prompt}</dd>
             </dl>
@@ -452,7 +457,7 @@ export function AutocronPanel({ loopProjects, onShowLoop }: { loopProjects: Loop
     const runsFor = useCallback((id: string) => runs.filter((r) => r.cronId === id), [runs])
 
     return (
-        <div className="flex flex-1 min-h-0" data-testid="autocron-panel">
+        <div className="flex flex-1 min-h-0 min-w-0" data-testid="autocron-panel">
             <div className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden" style={{ width: LIST_WIDTH }}>
                 <div className="flex items-center justify-between px-3 py-2 border-b border-white/5">
                     <span className="text-[11px] uppercase tracking-wide text-gray-500">Jobs</span>

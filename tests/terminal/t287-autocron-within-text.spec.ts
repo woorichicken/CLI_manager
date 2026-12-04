@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { LaunchResult, closeApp, launchAppWithWorkspaces, openLoopWindow } from './helpers'
+import { LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab } from './helpers'
 
 /**
  * T287 — QA 12-03 04340d89: the Autocron form's «if within [ ] h» box answers in hours.
@@ -19,7 +19,7 @@ test('T287 04340d89: a bad «if within» value is explained in hours, the limit 
     let ctx: LaunchResult | undefined
     try {
         ctx = await launchAppWithWorkspaces([{ id: 'ws-287', name: 'T287WS', path: home, sessions: [] }], {})
-        const loop = await openLoopWindow(ctx.app, ctx.page)
+        const loop = await openLoopTab(ctx.page)
         await loop.getByTestId('loop-tab-autocron').click()
         await loop.getByTestId('autocron-new').click()
         await loop.getByTestId('autocron-name').fill('T287 within')

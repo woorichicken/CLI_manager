@@ -222,7 +222,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_loops',
-        description: "List the Loop window's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
+        description: "List the Loop tab's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
         inputSchema: { type: 'object', properties: {} }
     },
     {

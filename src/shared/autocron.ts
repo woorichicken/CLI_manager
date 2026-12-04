@@ -1,7 +1,7 @@
 import type { MissedPolicy } from './cron'
 
 /**
- * Autocron — jobs CLI Manager starts on a schedule, shown in the Loop window's «Autocron» tab
+ * Autocron — jobs CLI Manager starts on a schedule, shown in the Loop tab's «Autocron»
  * and reachable over the Control API (`/v1/crons`).
  *
  * Two modes for an agent job:
@@ -110,7 +110,7 @@ export interface CronInput {
 }
 
 /**
- * «Open in main window» from the Loop window's Chat, after a command only a terminal can show
+ * «Go to session» from the Loop tab's Autocron Chat, after a command only a terminal can show
  * (`/config`, a bare `/model`): the main window switches that session to its terminal, and shows the
  * «Back to Chat» bar naming the command (the same as the main window's own Chat does).
  */

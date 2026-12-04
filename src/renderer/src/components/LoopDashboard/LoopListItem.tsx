@@ -93,6 +93,8 @@ export function LoopListItem({
             ].join(' ')}
             onClick={() => onSelect(project.id)}
             title={project.path}
+            data-loop-project={project.id}
+            data-selected={isSelected ? 'true' : undefined}
         >
             {/* Status dot */}
             <StatusDot status={status} />

@@ -24,6 +24,8 @@ export const MAP_TAB_ID = 'app:map'
 export const MONITOR_TAB_ID = 'app:monitor'
 /** Settings › Plugins as a tab (fb-1203 49215849) — the Settings window stays a Save/Cancel window. */
 export const PLUGINS_TAB_ID = 'app:plugins'
+/** The Loop Dashboard as a tab (fb-1204 6a5d4ff2) — it was a window of its own (`?mode=loop`). */
+export const LOOP_TAB_ID = 'app:loop'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }

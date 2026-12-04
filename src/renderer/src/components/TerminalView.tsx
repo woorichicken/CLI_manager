@@ -863,6 +863,11 @@ export function TerminalView({
             dataCleanup = null
             debugUnregisterTerminal(id)
             term.dispose()
+            // A frame queued before the unmount (the show effect's double rAF → scrollToBottom) must not reach the
+            // disposed terminal: it threw «reading 'dimensions'» when a view went away right after it was shown — the
+            // Loop tab closed by ⌘W just after it came to the front (fb-1204, T310 3 of 5 runs).
+            if (xtermRef.current === term) xtermRef.current = null
+            if (fitAddonRef.current === fitAddon) fitAddonRef.current = null
             // 폴링 타이머는 별도 useEffect에서 정리됨
         }
     // fontSize는 별도 useEffect에서 동적으로 처리하므로 의존성에서 제외

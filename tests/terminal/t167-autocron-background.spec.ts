@@ -2,13 +2,13 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopWindow, toggleSidebarView } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
 
 /**
  * T167 — Autocron's background sessions in the app (2026-11-24):
  *
  * 1. A run opens its session hidden: config.json has `hidden: true`, the sidebar (All sessions) has no row
- *    for it, and the agent still answers the prompt. «Open session» in the Loop window clears the flag and
+ *    for it, and the agent still answers the prompt. «Open session» in the Loop tab clears the flag and
  *    the row appears.
  * 2. Done and idle (test timing: idle close 15 s): the session is closed, the run keeps the conversation
  *    (closedAt · conversation.id = the id ClaudeSessionSync found) and its button reads «Resume»; Resume opens a new,
@@ -91,7 +91,7 @@ test.describe('T167 autocron background sessions', () => {
     }
 
     async function openJob(c: LaunchResult): Promise<Page> {
-        const loop = await openLoopWindow(c.app, c.page)
+        const loop = await openLoopTab(c.page)
         await loop.getByTestId('loop-tab-autocron').click()
         await loop.getByTestId('autocron-item').filter({ hasText: 'T167 bg' }).click()
         await expect(loop.getByTestId('autocron-runs')).toContainText('ran')

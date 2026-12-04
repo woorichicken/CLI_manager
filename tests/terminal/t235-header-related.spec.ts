@@ -212,7 +212,7 @@ test('T235 a store with hiddenHeaderButtons ["related", "loop"] (turned off befo
     await activateSession(page, LEAD_NAME)
     await expect(page.locator(`${HEADER} button[title^="Search Files"]`)).toBeVisible({ timeout: 15_000 })
     await expect(page.locator(`${HEADER} [data-related-button]`)).toHaveCount(0)
-    await expect(page.locator(`${HEADER} button[title="Open Loop Dashboard"]`)).toHaveCount(0)
+    await expect(page.locator(`${HEADER} button[title="Loop Dashboard"]`)).toHaveCount(0)
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByTestId('settings-category-sidebar').click()
     const card = page.getByTestId('settings-header-buttons')

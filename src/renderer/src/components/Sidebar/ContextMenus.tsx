@@ -5,6 +5,7 @@ import { Workspace, TerminalTemplate, TerminalSession, type ShortcutAction } fro
 import { TemplateIcon } from '../TemplateIcon'
 import { AgentTemplateRows } from './AgentTemplateRows'
 import { MENU_Z_INDEX } from '../../constants/styles'
+import { requestAppPageTab, LOOP_TAB_ID } from '../../hooks/usePluginTabs'
 import type { SessionWorkRole } from '../../../../shared/sessionLabels'
 import { SessionLabelMenuItems, SUBMENU_ATTRIBUTE } from './SessionLabelMenuItems'
 import { useShortcutKeys } from '../../utils/shortcutHints'
@@ -118,7 +119,8 @@ export function WorkspaceContextMenu({
     const handlePromoteToLoop = async () => {
         try {
             await window.api.promoteToLoop(workspaceId)
-            await window.api.openLoopWindow()
+            // the Loop tab of this window (fb-1204 6a5d4ff2 — it opened the Loop window)
+            requestAppPageTab(LOOP_TAB_ID, 'Loop')
         } catch (err) {
             console.error('Failed to promote to loop:', err)
         }
@@ -253,7 +255,7 @@ export function WorkspaceContextMenu({
             <button
                 className="w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white/10 hover:text-white transition-colors flex items-center gap-2"
                 onClick={handlePromoteToLoop}
-                title="Add to Loop Dashboard and open it"
+                title="Add to the Loop Dashboard and open its tab"
             >
                 <Repeat size={12} className="text-emerald-400 shrink-0" />
                 <span className="truncate">Promote to Loop</span>

@@ -589,7 +589,7 @@ export class ControlApiServer {
     }
 
     /**
-     * Autocron: the same jobs the Loop window's Autocron tab shows. A job is named by id or name.
+     * Autocron: the same jobs the Loop tab's Autocron shows. A job is named by id or name.
      * Edits are POST to the job (like checklists); pause/resume are shorthands for `enabled`.
      */
     private cronRoutes(): Route[] {

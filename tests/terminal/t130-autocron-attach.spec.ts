@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppForLoop, openLoopWindow, termState, termText, writeToTerminal } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppForLoop, openLoopTab, termState, termText, writeToTerminal } from './helpers'
 import type { CronRun, CronView } from '../../src/shared/autocron'
 
 /**
@@ -45,7 +45,7 @@ test.describe('T130 autocron attach', () => {
             loopProjects: [{ id: PROJECT, name: 'T130Loop', path: REPO_ROOT }],
             loopSessions: [{ id: 'ls-t130', loopProjectId: PROJECT, terminalId: TERM }]
         })
-        const loop = await openLoopWindow(ctx.app, ctx.page)
+        const loop = await openLoopTab(ctx.page)
         await expect.poll(() => termState(loop, TERM), { timeout: 30_000 }).not.toBeNull()
 
         const job = await call<CronView>(loop, 'createCron', { name: 'T130 nudge', schedule: '0 3 * * *', mode: 'attach', loopProjectId: PROJECT, prompt: 'hello loop' })
@@ -98,7 +98,7 @@ test.describe('T130 autocron attach', () => {
             loopProjects: [{ id: PROJECT, name: 'T130Loop', path: REPO_ROOT }],
             loopSessions: [{ id: 'ls-t130-codex', loopProjectId: PROJECT, terminalId: TERM, cliToolName: 'codex' }]
         })
-        const loop = await openLoopWindow(ctx.app, ctx.page)
+        const loop = await openLoopTab(ctx.page)
         await expect.poll(() => termState(loop, TERM), { timeout: 30_000 }).not.toBeNull()
         const job = await call<CronView>(loop, 'createCron', { name: 'T130 codex', schedule: '0 3 * * *', mode: 'attach', loopProjectId: PROJECT, prompt: 'hello loop' })
 

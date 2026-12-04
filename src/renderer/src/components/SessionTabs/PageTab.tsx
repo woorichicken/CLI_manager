@@ -1,6 +1,6 @@
 import React from 'react'
-import { Columns3, Monitor, Puzzle, Share2, X, type LucideIcon } from 'lucide-react'
-import { BOARD_TAB_ID, isAppPageTab, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
+import { Columns3, Monitor, Puzzle, Repeat, Share2, X, type LucideIcon } from 'lucide-react'
+import { BOARD_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 
 /** Same width rule as a session tab (SessionTabBar's TAB_WIDTH). */
 const TAB_WIDTH = 'flex-none min-w-[80px] max-w-[200px]'
@@ -10,7 +10,8 @@ export const APP_PAGES: Readonly<Record<string, { icon: LucideIcon; about: strin
     [BOARD_TAB_ID]: { icon: Columns3, about: 'every session as a card' },
     [MAP_TAB_ID]: { icon: Share2, about: 'who opened whom' },
     [MONITOR_TAB_ID]: { icon: Monitor, about: "this Mac's CPU, memory, disk and queues" },
-    [PLUGINS_TAB_ID]: { icon: Puzzle, about: 'install, browse and turn plugins on or off' }
+    [PLUGINS_TAB_ID]: { icon: Puzzle, about: 'install, browse and turn plugins on or off' },
+    [LOOP_TAB_ID]: { icon: Repeat, about: 'promoted /loop terminals and Autocron jobs' }
 }
 
 interface PageTabProps {
@@ -29,7 +30,7 @@ interface PageTabProps {
 
 /**
  * A tab for an app page that is not a session — a plugin's panel (decision 0016) or one of the app's own pages
- * (APP_PAGES: Board, Map, System Monitor, Plugins). It opens after the session tabs and can be dragged anywhere among
+ * (APP_PAGES: Board, Map, System Monitor, Plugins, Loop). It opens after the session tabs and can be dragged anywhere among
  * them (the place is kept in memory only); no rename, no menu, and closing it stops nothing (the plugin keeps running;
  * the Board's sessions are untouched).
  */
