@@ -139,7 +139,7 @@ test('T235 one Related icon in the main header opens Map › Around › List and
     await expect(map).toHaveCount(0)
     // the other pane: the button follows it
     const other = active === LEAD ? WORKER : LEAD
-    await page.locator(`[data-pane-header="${other}"]`).click()
+    await page.keyboard.press('Meta+Backquote')
     await expect(button).toHaveAttribute('data-related-button', other)
     await button.click()
     await expect(map).toHaveAttribute('data-map-around', other, { timeout: 10_000 })
