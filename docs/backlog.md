@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 폰 ↔ Mac 격차 — 폰 메모의 `/` 명령 목록이 없다(fb-1204 577a424b 의 폰 짝)
+- Discovered: 2026-12-04 fb-1204 thread 묶음(T298 — Mac 메모 `/` 가 Chat 과 같은 명령 목록을 띄움).
+- Evidence: 폰 메모(`phone/PhoneMemoPanel.tsx`)는 쓰기가 되지만(T256) `/` 목록이 없다. 폰 Chat 입력칸은 `phoneChatTransport.listCommands` 로 같은 목록을 받는다(T91).
+- Why deferred: 이번 제보는 Mac 메모였고, 폰 메모 칸은 키보드·화면 높이가 달라 목록 자리를 따로 정해야 한다.
+- Trigger: 폰에서 메모에 스킬을 적는다는 제보가 오거나, 폰 메모를 다시 고칠 때.
+- Fix direction: `MemoCommandMenu.tsx` 의 `useMemoCommands` 를 `listCommands` 함수를 받게 열고(지금은 `window.api` 직접) 폰은 `phoneChatTransport.listCommands` 를 넘긴다 — 공용으로 묶는 일이라 먼저 컨펌.
+- Owner: 없음
+
 ### ship-bar classify 가 Control API 입력 길 변경을 T2 로 본다
 - Discovered: 2026-12-04 qa-1203 PR #266(`src/main/ControlApiService.ts` 의 입력 줄 세우기).
 - Evidence: 58c1b0f 에서 `ship-bar.mjs check --base origin/main` 첫 줄이 「등급 T2」·판정 GO. `docs/ship-bar.md` 13줄은 「AI 가 셸에 입력하는 길(Control API)」을 T3(사람 승인 뒤 머지)로 적는다.

@@ -18,19 +18,47 @@ export function setAllSessionsListElement(element: HTMLElement | null): void {
     listElement = element
 }
 
+/**
+ * A row of the Threads list (💬) carries this instead of `data-session-item`: its session is a reply thread, and
+ * stepping onto it opens it the way a click on the row does (fb-1204 2a9e1ae0).
+ */
+const THREAD_ROW = '[data-thread-nav]'
+
 /** Session ids of the All sessions rows in screen order, or null when that list is not shown. */
 export function visibleAllSessionsOrder(): string[] | null {
     if (!listElement || !listElement.isConnected) return null
     const ids: string[] = []
     const seen = new Set<string>()
-    listElement.querySelectorAll<HTMLElement>('[data-session-item]').forEach(row => {
-        const id = row.dataset.sessionItem
+    listElement.querySelectorAll<HTMLElement>(`[data-session-item], ${THREAD_ROW}`).forEach(row => {
+        const id = row.dataset.sessionItem ?? row.dataset.threadNav
         if (id && !seen.has(id)) {
             seen.add(id)
             ids.push(id)
         }
     })
     return ids.length > 0 ? ids : null
+}
+
+/**
+ * Where a step starts in the Threads list when the session on screen is not one of its rows: the row shown as
+ * selected — a thread opened beside its parent's chat, with the parent on screen.
+ */
+export function selectedThreadRow(): string | null {
+    if (!listElement || !listElement.isConnected) return null
+    return listElement.querySelector<HTMLElement>(`${THREAD_ROW}[aria-current="true"]`)?.dataset.threadNav ?? null
+}
+
+/**
+ * Opens a Threads list row as its click does (the thread as a session, in Chat, its row selected). False when
+ * `sessionId` is not a thread row on screen — the caller selects it as a session then.
+ */
+export function openThreadRow(sessionId: string): boolean {
+    if (!listElement || !listElement.isConnected) return false
+    const row = Array.from(listElement.querySelectorAll<HTMLElement>(THREAD_ROW)).find(candidate => candidate.dataset.threadNav === sessionId)
+    if (!row) return false
+    row.click()
+    row.scrollIntoView({ block: 'nearest' })
+    return true
 }
 
 /**

@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
 import { TerminalView, requestOpenTerminalPath, requestTerminalPage } from './components/TerminalView'
 import { SessionMemo, SessionMemoHandle } from './components/SessionMemo'
+import { focusedThreadMemoSessionId } from './components/memoHosts'
 import { StatusBar } from './components/StatusBar'
 import { Settings } from './components/Settings'
 import { GitPanel } from './components/GitPanel'
@@ -1706,15 +1707,18 @@ function App() {
             // Dispatch custom event to Sidebar
             window.dispatchEvent(new CustomEvent('rename-session-request', { detail: { sessionId } }))
         },
+        // In a thread card (the keyboard inside it), the thread's own memo there (fb-1204 7d23416f)
         onToggleMemo: () => {
-            if (activeSession) {
-                memoRefsMap.current.get(activeSession.id)?.toggle()
+            const target = focusedThreadMemoSessionId() ?? activeSession?.id
+            if (target) {
+                memoRefsMap.current.get(target)?.toggle()
             }
         },
         // Same target as Toggle Memo: the memo ⌘J would open.
         onMemoAction: (action) => {
-            if (activeSession) {
-                memoRefsMap.current.get(activeSession.id)?.run(action)
+            const target = focusedThreadMemoSessionId() ?? activeSession?.id
+            if (target) {
+                memoRefsMap.current.get(target)?.run(action)
             }
         },
         onOpenSessionPath: requestOpenTerminalPath,

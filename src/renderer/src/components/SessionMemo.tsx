@@ -1,7 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, StickyNote, Trash2, X } from 'lucide-react'
 import type { MemoShortcutAction } from '../../../shared/types'
+import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
+import { useMemoHost } from './memoHosts'
+import { MemoCommandMenu, useMemoCommands } from './MemoCommandMenu'
 
 interface SessionMemoProps {
     sessionId: string
@@ -135,6 +138,15 @@ function subscribeMemoWrites(listener: () => void): () => void {
     }
 }
 
+/**
+ * The box to type in after the memo closes where it was drawn in a chat: the thread card's chat box, or the parent
+ * chat's own beside the card (`.chat-main` holds that chat's box, not the card's). The terminal under it is hidden.
+ */
+function focusChatBox(place: HTMLElement): void {
+    const box = place.querySelector<HTMLElement>('[data-testid="chat-composer"]') ?? place
+    box.focus()
+}
+
 // Focus the xterm terminal in the same container
 function focusTerminal(sessionId: string): void {
     const xtermEl = document.querySelector(`[data-session-id="${sessionId}"] .xterm textarea`) as HTMLElement | null
@@ -145,6 +157,14 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
     function SessionMemo({ sessionId, workspaceId, initialMemo, initialMemoPages, visible }, ref) {
         const [isOpen, setIsOpen] = useState(false)
         const hint = useShortcutHint()
+        // fb-1204 7d23416f: with a thread card open, the parent's memo is drawn in its chat left of the card ('main',
+        // only while the parent is on screen) and the thread's memo in the card ('thread', unless the thread is on
+        // screen itself — then its own area keeps it). Still this one pad: only where it is drawn changes.
+        const host = useMemoHost(sessionId)
+        const hostElement = host && (host.kind === 'main' ? visible : !visible) ? host.element : null
+        const shown = visible || hostElement !== null
+        const hostElementRef = useRef(hostElement)
+        hostElementRef.current = hostElement
         // Read by closeMemo's delayed terminal focus: a memo reopened meanwhile keeps the focus.
         const isOpenRef = useRef(isOpen)
         isOpenRef.current = isOpen
@@ -160,6 +180,17 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         const [isEditing, setIsEditing] = useState(true)
         const saveTimerRef = useRef<NodeJS.Timeout | null>(null)
         const textareaRef = useRef<HTMLTextAreaElement>(null)
+        // Moving between places draws a new text box (a portal is a new subtree). Read while the old box is still in
+        // the page — this render runs before the move — so the new box takes the focus, caret and scroll back.
+        const placeRef = useRef(hostElement)
+        const restoreRef = useRef<{ start: number; end: number; scrollTop: number } | null>(null)
+        if (placeRef.current !== hostElement) {
+            placeRef.current = hostElement
+            const old = textareaRef.current
+            if (old && typeof document !== 'undefined' && document.activeElement === old) {
+                restoreRef.current = { start: old.selectionStart, end: old.selectionEnd, scrollTop: old.scrollTop }
+            }
+        }
         const [copied, setCopied] = useState(false)
         const copiedTimerRef = useRef<NodeJS.Timeout | null>(null)
 
@@ -189,21 +220,27 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         }, [phoneWrite])
 
         // Auto-save memo with debounce. Every save sends all pages, so the last one written wins whole.
+        // What is waiting is kept, so a pad that goes away before the timer still saves it.
+        const pendingSaveRef = useRef<(() => void) | null>(null)
         const savePages = useCallback((next: string[]) => {
             if (saveTimerRef.current) {
                 clearTimeout(saveTimerRef.current)
             }
-            saveTimerRef.current = setTimeout(() => {
+            const save = (): void => {
                 saveTimerRef.current = null
+                pendingSaveRef.current = null
                 window.api.updateSessionMemo(workspaceId, sessionId, next[0] ?? '', next.slice(1))
-            }, SAVE_DEBOUNCE_MS)
+            }
+            pendingSaveRef.current = save
+            saveTimerRef.current = setTimeout(save, SAVE_DEBOUNCE_MS)
         }, [workspaceId, sessionId])
 
-        // Cleanup timer on unmount
+        // Cleanup timer on unmount — the text typed just before is saved, not dropped
         useEffect(() => {
             return () => {
                 if (saveTimerRef.current) {
                     clearTimeout(saveTimerRef.current)
+                    pendingSaveRef.current?.()
                 }
                 if (copiedTimerRef.current) {
                     clearTimeout(copiedTimerRef.current)
@@ -242,8 +279,18 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
 
         const closeMemo = useCallback(() => {
             setIsOpen(false)
-            // Return focus to terminal — unless a shortcut opened the memo again in the meantime.
-            setTimeout(() => { if (!isOpenRef.current) focusTerminal(sessionId) }, 50)
+            // Return focus to terminal — unless a shortcut opened the memo again in the meantime. In a thread card
+            // the thread's terminal is hidden: the card's chat box takes it.
+            setTimeout(() => {
+                if (isOpenRef.current) return
+                // something to type in took the keyboard meanwhile (another memo, the chat box): leave it there.
+                // A clicked button (this memo's own toggle) does not count — closing by it still gives the keyboard back.
+                const active = document.activeElement
+                if (active instanceof HTMLElement && (active.matches('textarea, input, [contenteditable="true"]'))) return
+                const place = hostElementRef.current
+                if (place?.isConnected) focusChatBox(place)
+                else focusTerminal(sessionId)
+            }, 50)
         }, [sessionId])
 
         const handleToggle = useCallback(() => {
@@ -255,13 +302,35 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         }, [isOpen, openMemo, closeMemo])
 
 
-        const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+        const writePage = (text: string) => {
             // An empty page shows the textarea even outside editing; the first letter must not swap it for the reading view.
             setIsEditing(true)
-            const next = pages.map((page, i) => i === pageIndex ? e.target.value : page)
+            const next = pages.map((page, i) => i === pageIndex ? text : page)
             setPages(next)
             savePages(next)
         }
+        const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+            setCaret(e.target.selectionStart ?? e.target.value.length)
+            writePage(e.target.value)
+        }
+
+        // `/` offers the session's commands, as in the Chat box (fb-1204 577a424b)
+        const [caret, setCaret] = useState(0)
+        const readCaret = (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart ?? 0)
+        const commandMenu = useMemoCommands({
+            sessionId,
+            text: memo,
+            caret,
+            active: isOpen && (isEditing || !memo),
+            onPick: (text, at) => {
+                writePage(text)
+                setCaret(at)
+                requestAnimationFrame(() => {
+                    const ta = textareaRef.current
+                    if (ta) ta.selectionStart = ta.selectionEnd = at
+                })
+            },
+        })
 
         const cancelDeleteConfirm = () => {
             setConfirmingDelete(false)
@@ -303,7 +372,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // turning and deleting need a second page (deleting the only page would blank it).
         const runShortcut = (action: MemoShortcutAction) => {
             // Hidden (grid view): a page added, deleted or copied there would happen out of sight.
-            if (!visible) return
+            if (!shown) return
             if (!isOpen) openMemo()
             const hasPages = pages.length > 1
             if (action === 'memoNewPage') addPage()
@@ -319,15 +388,27 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             run: runShortcut,
         }))
 
-        // Entering the edit mode mounts a fresh textarea: put the caret at the end like openMemo does.
+        // Entering the edit mode mounts a fresh textarea: put the caret at the end like openMemo does —
+        // or where it was, when the pad only moved to another place (a thread card opening or closing).
         useEffect(() => {
             if (!isOpen || !isEditing) return
             const ta = textareaRef.current
+            const restore = restoreRef.current
             if (ta && document.activeElement !== ta) {
                 ta.focus()
-                ta.selectionStart = ta.selectionEnd = ta.value.length
+                if (restore) {
+                    ta.setSelectionRange(restore.start, restore.end)
+                    ta.scrollTop = restore.scrollTop
+                } else {
+                    ta.selectionStart = ta.selectionEnd = ta.value.length
+                }
             }
-        }, [isOpen, isEditing])
+            restoreRef.current = null
+        }, [isOpen, isEditing, hostElement])
+        // the old box's blur (it left the page) must not turn the moved pad into the reading view
+        useLayoutEffect(() => {
+            if (restoreRef.current && isOpen) setIsEditing(true)
+        }, [hostElement, isOpen])
 
         const openLink = (e: React.MouseEvent, url: string) => {
             e.preventDefault()
@@ -349,8 +430,12 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             setIsEditing(true)
         }
 
-        // Keyboard shortcut: Escape to close
-        const handleKeyDown = (e: React.KeyboardEvent) => {
+        // Keyboard shortcut: Escape to close (with the `/` menu open, Escape closes only the menu)
+        const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+            if (commandMenu.onKeyDown(e)) {
+                e.stopPropagation()
+                return
+            }
             if (e.key === 'Escape') {
                 closeMemo()
             }
@@ -358,14 +443,15 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             e.stopPropagation()
         }
 
-        if (!visible) return null
+        if (!shown) return null
 
-        return (
+        const content = (
             <>
                 {/* Toggle button - always visible at top-right */}
                 <button
                     onClick={handleToggle}
                     data-session-memo-toggle={sessionId}
+                    data-memo-place={hostElement ? host?.kind : 'session'}
                     className={`absolute top-2 right-14 z-[46] w-7 h-7 flex items-center justify-center rounded-md transition-all duration-200 ${
                         isOpen
                             ? 'bg-yellow-500/30 text-yellow-300'
@@ -380,7 +466,9 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
 
                 {/* Memo panel */}
                 {isOpen && (
-                    <div className="absolute top-1 right-1 z-[46] w-72 bg-gray-900/95 backdrop-blur-sm border border-gray-700/50 rounded-lg shadow-2xl flex flex-col overflow-hidden">
+                    // the `/` menu hangs below the box, so the box clips its own corners but the frame clips nothing
+                    <div data-session-memo-panel={sessionId} className="absolute top-1 right-1 z-[46] w-72">
+                    <div className="bg-gray-900/95 backdrop-blur-sm border border-gray-700/50 rounded-lg shadow-2xl flex flex-col overflow-hidden">
                         {/* Header */}
                         <div className="flex items-center justify-between px-3 py-2 border-b border-gray-700/50">
                             <span className="text-xs text-gray-400 font-medium">Memo</span>
@@ -466,6 +554,10 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 value={memo}
                                 onChange={handleChange}
                                 onKeyDown={handleKeyDown}
+                                onSelect={readCaret}
+                                onClick={readCaret}
+                                aria-expanded={commandMenu.open}
+                                aria-activedescendant={commandMenu.open ? `memo-command-${sessionId}-${commandMenu.selected}` : undefined}
                                 // Leaving the window blurs the textarea too; that is not "done editing".
                                 onBlur={() => { if (document.hasFocus()) setIsEditing(false) }}
                                 placeholder="Quick notes..."
@@ -498,8 +590,11 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                             </div>
                         )}
                     </div>
+                    <MemoCommandMenu sessionId={sessionId} menu={commandMenu} />
+                    </div>
                 )}
             </>
         )
+        return hostElement ? createPortal(content, hostElement) : content
     }
 )

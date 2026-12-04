@@ -8,8 +8,9 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  * T216 — fb-1129 thread panel.
  *
  * 19053ff0: the memo button floats over the top right of the session; with the thread card open it sat on the card's
- * top border. It must now be inside the card's title row, clear of the border and of the card's close button — wide
- * (card beside the chat) and narrow (card covering the chat).
+ * top border. The card's memo button must be inside the card's title row, clear of the border and of the card's close
+ * button — wide (card beside the chat) and narrow (card covering the chat). Since fb-1204 7d23416f that button is the
+ * thread's own memo (a thread is a session) and the parent's moves left of the card — T296.
  * 2dcbc1c9: right after «Reply in thread» the card said «Idle · No replies yet — write below» while the forked
  * agent was not up. While the child has no conversation it says «Starting the session…».
  *
@@ -109,12 +110,14 @@ test('T216 19053ff0 · 2dcbc1c9: the memo button clears the thread card, and a t
     await expect.soft(panel.getByTestId('chat-thread-empty')).toHaveCount(0)
 
     // 19053ff0, wide: inside the card, below its top border, on the title row beside the close button
+    // (fb-1204 7d23416f: the card's memo button — the thread's own; before, the parent's sat there)
+    const cardMemo = panel.locator('button[title^="Session Memo"]')
     for (const width of [1280, 900]) {
         await resizeMainWindow(result!.app, width, 800)
         await expect(panel).toBeVisible()
         await page.waitForTimeout(500)
         const card = (await panel.boundingBox())!
-        const button = (await memo.boundingBox())!
+        const button = (await cardMemo.boundingBox())!
         const closeBox = (await close.boundingBox())!
         await shot(page, `t216-memo-card-${width}`)
         const label = `${width}px: card ${JSON.stringify(card)} memo ${JSON.stringify(button)}`

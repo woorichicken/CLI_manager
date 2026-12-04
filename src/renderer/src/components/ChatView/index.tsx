@@ -18,6 +18,7 @@ import { ForkDialog, ForkNotice, type ForkProgress, type ForkTarget } from './Fo
 import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadGroups'
 import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
+import { clearMemoHost, setMemoHost } from '../memoHosts'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
@@ -277,9 +278,22 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         clearThreadReveal(sessionId)
         setOpenThread(sessionId, null)
         setSelectedThreadId(null)
+        // typing in a memo (it moves out of the closing card's chat, fb-1204 7d23416f): the memo keeps the keyboard
+        const active = document.activeElement
+        if (active instanceof HTMLElement && active.closest('[data-session-memo-panel]')) return
         window.setTimeout(() => composer.current?.focus(), 0)
     }, [sessionId])
     const selectedThread = sidePanel ? threads.find((thread) => thread.childId === selectedThreadId) : undefined
+    // While a thread card is open, this session's memo is drawn in the chat on the left of the card, and the card
+    // holds the thread's own memo (fb-1204 7d23416f, components/memoHosts.ts).
+    const chatMain = useRef<HTMLDivElement>(null)
+    const threadCardOpen = selectedThread !== undefined
+    useLayoutEffect(() => {
+        const element = chatMain.current
+        if (!threadCardOpen || !element) return
+        setMemoHost(sessionId, 'main', element)
+        return () => clearMemoHost(sessionId, element)
+    }, [threadCardOpen, sessionId])
     /** a fork's «Show» pressed before the new thread reached the list (551ee952) */
     const [showingFork, setShowingFork] = useState<string | null>(null)
     useEffect(() => {
@@ -791,7 +805,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                     composer.current?.addFiles(Array.from(event.dataTransfer.files))
                 }}
             >
-                <div className="chat-main">
+                <div className="chat-main" ref={chatMain}>
                 {railRoom && rail.length >= RAIL_MIN && (
                     <nav className="chat-rail" aria-label="Your messages" data-testid="chat-rail">
                         {rail.slice(-RAIL_MAX).map((item) => (

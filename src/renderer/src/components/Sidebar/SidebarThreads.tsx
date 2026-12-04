@@ -114,6 +114,7 @@ export function SidebarThreads({ threads, selectedChildId, activeSessionId, onOp
                         title={`Open «${thread.name}» as a session`}
                         data-testid="sidebar-thread-row"
                         data-child-id={thread.childId}
+                        data-thread-nav={thread.childId}
                         data-parent-id={thread.parentId}
                         data-status={thread.status}
                         data-selected={selected ? 'true' : undefined}
