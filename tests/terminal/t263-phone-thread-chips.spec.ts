@@ -233,6 +233,8 @@ test('T263 a view-only device sees the chip and reads the thread; a mouse window
     expect(await mouse.phone.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(false)
     const mouseChip = answer(mouse.phone, PARENT, ANCHOR_PAIR).getByTestId('chat-thread-chip')
     await expect(mouseChip).toBeVisible({ timeout: 20_000 })
+    // the Mac's find button (T307) stays off the phone page even with a mouse: its header has its own 🔍
+    await expect(mouse.phone.locator('[data-chat-find-open]')).toHaveCount(0)
     await mouseChip.click()
     await expect(phoneChat(mouse.phone, CHILD)).toBeVisible({ timeout: 10_000 })
     await expect(mouse.phone.getByTestId('chat-thread-panel')).toHaveCount(0)

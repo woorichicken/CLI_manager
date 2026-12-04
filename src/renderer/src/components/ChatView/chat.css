@@ -431,7 +431,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
     background: var(--chat-pinned-bg); border: 1px solid var(--chat-line); border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); font-size: 0.9em;
 }
 /* the session memo button sits at the top right of a Mac chat */
-.chat-view:not([data-touch]) .chat-pinned-last { right: 56px; }
+/* clear of the memo toggle (right 56px) and the find button beside it (right 88px, 28px wide) */
+.chat-view:not([data-touch]) .chat-pinned-last { right: 124px; }
 .chat-pinned-last { flex-direction: column; gap: 4px; }
 .chat-pinned-last-toggle { display: flex; align-items: flex-start; gap: 8px; min-width: 0; width: 100%; text-align: left; color: inherit; font: inherit; }
 .chat-pinned-last-toggle > svg { flex-shrink: 0; margin-top: 3px; color: var(--chat-faint); }
@@ -650,11 +651,20 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 
 /* Find in this chat (⌘F — fb-1201 69b80649): a bar over the chat's top right, left of the session memo's button
    (SessionMemo: right-14, 28px); matches painted, the text untouched */
+/* the bar sits left of the find button (right 88px) and the session memo's toggle (right 56px), clear of both */
 .chat-find {
-    position: absolute; top: 8px; right: 96px; z-index: 6; display: flex; align-items: center; gap: 4px;
+    position: absolute; top: 8px; right: 124px; z-index: 6; display: flex; align-items: center; gap: 4px;
     padding: 4px 6px; border-radius: 8px; background: var(--chat-bg); border: 1px solid var(--chat-line);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 112px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 140px);
 }
+/* the find button (chat-find-btn-1204): on the memo toggle's row (SessionMemo — top-2 right-14, 28px), 4px left of it.
+   The memo is drawn in .chat-main too while a thread card is open, so both stay side by side there. */
+.chat-find-open {
+    position: absolute; top: 8px; right: 88px; z-index: 7; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center; border-radius: 6px;
+    background: var(--chat-soft); color: var(--chat-dim); opacity: 0.5; transition: opacity 0.2s;
+}
+.chat-find-open:hover, .chat-find-open:focus-visible { opacity: 1; color: var(--chat-fg); }
 .chat-find-icon { color: var(--chat-faint); flex-shrink: 0; }
 .chat-find input { width: 200px; min-width: 0; background: transparent; border: 0; outline: none; color: var(--chat-fg); font-size: 12px; }
 .chat-find-count { color: var(--chat-dim); white-space: nowrap; min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
