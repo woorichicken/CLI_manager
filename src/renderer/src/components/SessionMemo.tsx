@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useImperativeHandle, forwardRef, useSyncExternalStore } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, StickyNote, Trash2, X } from 'lucide-react'
 import type { MemoShortcutAction } from '../../../shared/types'
 import { createPortal } from 'react-dom'
@@ -138,9 +138,12 @@ function subscribeMemoWrites(listener: () => void): () => void {
     }
 }
 
-/** The box to type in after the memo closes in a thread card: the card's own chat box (the terminal is hidden). */
-function focusThreadComposer(card: HTMLElement): void {
-    const box = card.querySelector<HTMLElement>('[data-testid="chat-composer"]') ?? card
+/**
+ * The box to type in after the memo closes where it was drawn in a chat: the thread card's chat box, or the parent
+ * chat's own beside the card (`.chat-main` holds that chat's box, not the card's). The terminal under it is hidden.
+ */
+function focusChatBox(place: HTMLElement): void {
+    const box = place.querySelector<HTMLElement>('[data-testid="chat-composer"]') ?? place
     box.focus()
 }
 
@@ -159,10 +162,9 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // screen itself — then its own area keeps it). Still this one pad: only where it is drawn changes.
         const host = useMemoHost(sessionId)
         const hostElement = host && (host.kind === 'main' ? visible : !visible) ? host.element : null
-        const inThreadCard = hostElement !== null && host?.kind === 'thread'
         const shown = visible || hostElement !== null
         const hostElementRef = useRef(hostElement)
-        hostElementRef.current = inThreadCard ? hostElement : null
+        hostElementRef.current = hostElement
         // Read by closeMemo's delayed terminal focus: a memo reopened meanwhile keeps the focus.
         const isOpenRef = useRef(isOpen)
         isOpenRef.current = isOpen
@@ -178,6 +180,17 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         const [isEditing, setIsEditing] = useState(true)
         const saveTimerRef = useRef<NodeJS.Timeout | null>(null)
         const textareaRef = useRef<HTMLTextAreaElement>(null)
+        // Moving between places draws a new text box (a portal is a new subtree). Read while the old box is still in
+        // the page — this render runs before the move — so the new box takes the focus, caret and scroll back.
+        const placeRef = useRef(hostElement)
+        const restoreRef = useRef<{ start: number; end: number; scrollTop: number } | null>(null)
+        if (placeRef.current !== hostElement) {
+            placeRef.current = hostElement
+            const old = textareaRef.current
+            if (old && typeof document !== 'undefined' && document.activeElement === old) {
+                restoreRef.current = { start: old.selectionStart, end: old.selectionEnd, scrollTop: old.scrollTop }
+            }
+        }
         const [copied, setCopied] = useState(false)
         const copiedTimerRef = useRef<NodeJS.Timeout | null>(null)
 
@@ -274,8 +287,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                 // A clicked button (this memo's own toggle) does not count — closing by it still gives the keyboard back.
                 const active = document.activeElement
                 if (active instanceof HTMLElement && (active.matches('textarea, input, [contenteditable="true"]'))) return
-                const card = hostElementRef.current
-                if (card?.isConnected) focusThreadComposer(card)
+                const place = hostElementRef.current
+                if (place?.isConnected) focusChatBox(place)
                 else focusTerminal(sessionId)
             }, 50)
         }, [sessionId])
@@ -375,15 +388,27 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             run: runShortcut,
         }))
 
-        // Entering the edit mode mounts a fresh textarea: put the caret at the end like openMemo does.
+        // Entering the edit mode mounts a fresh textarea: put the caret at the end like openMemo does —
+        // or where it was, when the pad only moved to another place (a thread card opening or closing).
         useEffect(() => {
             if (!isOpen || !isEditing) return
             const ta = textareaRef.current
+            const restore = restoreRef.current
             if (ta && document.activeElement !== ta) {
                 ta.focus()
-                ta.selectionStart = ta.selectionEnd = ta.value.length
+                if (restore) {
+                    ta.setSelectionRange(restore.start, restore.end)
+                    ta.scrollTop = restore.scrollTop
+                } else {
+                    ta.selectionStart = ta.selectionEnd = ta.value.length
+                }
             }
-        }, [isOpen, isEditing])
+            restoreRef.current = null
+        }, [isOpen, isEditing, hostElement])
+        // the old box's blur (it left the page) must not turn the moved pad into the reading view
+        useLayoutEffect(() => {
+            if (restoreRef.current && isOpen) setIsEditing(true)
+        }, [hostElement, isOpen])
 
         const openLink = (e: React.MouseEvent, url: string) => {
             e.preventDefault()

@@ -278,6 +278,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         clearThreadReveal(sessionId)
         setOpenThread(sessionId, null)
         setSelectedThreadId(null)
+        // typing in a memo (it moves out of the closing card's chat, fb-1204 7d23416f): the memo keeps the keyboard
+        const active = document.activeElement
+        if (active instanceof HTMLElement && active.closest('[data-session-memo-panel]')) return
         window.setTimeout(() => composer.current?.focus(), 0)
     }, [sessionId])
     const selectedThread = sidePanel ? threads.find((thread) => thread.childId === selectedThreadId) : undefined

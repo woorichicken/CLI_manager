@@ -55,12 +55,15 @@ export function useMemoHost(sessionId: string): MemoHost | undefined {
 }
 
 /**
- * The thread whose card has the keyboard focus, when its memo is drawn there: ⌘J and the memo keys act on that
- * thread's memo, not on the parent's (the session the sidebar calls active).
+ * The memo ⌘J and the memo keys act on while the keyboard is in a thread card: the thread's own when it is drawn in
+ * the card; otherwise (the thread is also on screen in a split pane and keeps its memo there) the chat the card
+ * belongs to — never a memo out of the card's sight (#281 review). Null: the keyboard is not in a thread card.
  */
 export function focusedThreadMemoSessionId(): string | null {
     const active = typeof document === 'undefined' ? null : document.activeElement
     const card = active instanceof HTMLElement ? active.closest<HTMLElement>('[data-memo-host]') : null
     const sessionId = card?.dataset.memoHost
-    return sessionId && hosts.get(sessionId)?.kind === 'thread' ? sessionId : null
+    if (!card || !sessionId) return null
+    if (hosts.get(sessionId)?.kind === 'thread' && card.querySelector(`[data-session-memo-toggle="${CSS.escape(sessionId)}"]`)) return sessionId
+    return card.parentElement?.closest<HTMLElement>('[data-session-id]')?.dataset.sessionId ?? null
 }

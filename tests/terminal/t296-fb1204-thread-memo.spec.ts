@@ -62,7 +62,7 @@ function storedMemo(userDataDir: string, sessionId: string): string {
     return ''
 }
 
-async function launch(): Promise<Page> {
+async function launch(settings: Record<string, unknown> = {}): Promise<Page> {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t296-'))
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
@@ -84,6 +84,7 @@ async function launch(): Promise<Page> {
             ]
         }],
         {
+            settings,
             config: { sessionRelations: [{ from: PARENT, to: CHILD, kind: 'opened', at: Date.now() - 2000, anchor: { turnTs: replyTs() } }] },
             env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') }
         }
@@ -190,6 +191,27 @@ test('T296 7d23416f: a thread card has its own memo, and the parent memo moves l
     await shot(page, 't296-2-parent-memo-open-1280')
     await parentPad.locator('textarea').press('Escape')
     await expect(parentPad).toHaveCount(0)
+    // #281 review ①: the keyboard goes to the parent chat's own box, not to its hidden terminal or the card's box
+    await expect.poll(() => focusedTestId(page)).toBe('chat-composer')
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.chat-main')))).toBe(true)
+
+    // #281 review ③: typing in the parent memo while the card closes — the moved pad keeps the keyboard and the caret
+    await parentToggle.click()
+    const parentBox = parentPad.locator('textarea')
+    await expect(parentBox).toBeFocused()
+    await parentBox.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 4))
+    await panel.getByTestId('chat-thread-panel-close').evaluate((el: HTMLElement) => el.click())
+    await expect(panel).toHaveCount(0)
+    await expect(parentToggle).toHaveAttribute('data-memo-place', 'session')
+    await expect(parentBox).toBeFocused()
+    expect(await parentBox.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([4, 4])
+    await page.keyboard.type('X')
+    await expect(parentBox).toHaveValue('T296X parent note')
+    await expect.poll(() => storedMemo(userDataDir, PARENT), { timeout: 5000 }).toBe('T296X parent note')
+    await parentBox.press('Escape')
+    // the card again, for the narrow check
+    await parentChat(page).locator(':scope > .chat-main').getByTestId('chat-thread-chip').click()
+    await expect(panel).toBeVisible()
 
     // under 760px the card covers the Chat: only the card's memo is drawn
     await resizeMainWindow(result!.app, 700, 800)
@@ -217,5 +239,39 @@ test('T296 7d23416f: a thread card has its own memo, and the parent memo moves l
     await expect(parentToggle).toHaveAttribute('data-memo-place', 'session')
     await expect.poll(async () => Math.round((await parentToggle.boundingBox())!.y - area.y), { timeout: 5000 }).toBe(8)
     await parentToggle.click()
-    await expect(parentPad.locator('textarea')).toHaveValue('T296 parent note')
+    await expect(parentPad.locator('textarea')).toHaveValue('T296X parent note')
+})
+
+test('T296 #281 review ②: with the thread also on screen in a split pane, ⌘J in the card does not open its memo there', async () => {
+    test.setTimeout(240_000)
+    // tabs stay as opened, so the parent keeps a tab to put beside the thread
+    const page = await launch({ previewSessionTabs: false })
+    await page.locator(`[data-session-item="${PARENT}"]`).first().click()
+    await page.getByTestId('view-toggle-chat').click()
+    await expect(parentChat(page).locator('[data-testid="chat-turn"][data-role="assistant"]').first()).toBeVisible({ timeout: 15_000 })
+    await parentChat(page).locator(':scope > .chat-main').getByTestId('chat-thread-chip').click()
+    const panel = page.getByTestId('chat-thread-panel')
+    await expect(panel).toBeVisible()
+    await panel.getByTestId('chat-thread-open-session').click()
+    const childToggle = page.locator(`[data-session-memo-toggle="${CHILD}"]`)
+    await expect(childToggle).toHaveAttribute('data-memo-place', 'session', { timeout: 10_000 })
+    // the parent beside the thread
+    await page.locator(`[data-session-tab="${PARENT}"]`).click({ button: 'right' })
+    await page.getByText('Open Side by Side', { exact: true }).click()
+    await expect(page.locator(`[data-session-id="${PARENT}"] .chat-view, [data-session-id="${PARENT}"] [data-testid="view-toggle-chat"]`).first()).toBeVisible({ timeout: 10_000 })
+    if (await panel.count() === 0) {
+        const chip = page.locator(`[data-testid="chat-view"][data-session-id="${PARENT}"] > .chat-main`).getByTestId('chat-thread-chip')
+        await chip.click()
+    }
+    await expect(panel).toBeVisible({ timeout: 10_000 })
+    await shot(page, 't296-5-split')
+    // the thread keeps its memo in its own pane; the card draws none
+    await expect(childToggle).toHaveAttribute('data-memo-place', 'session')
+    await expect(panel.locator('[data-session-memo-toggle]')).toHaveCount(0)
+    await panel.getByTestId('chat-composer').click()
+    await page.keyboard.press('Meta+J')
+    // the card's chat (the parent) takes ⌘J — its pad is drawn but hidden, the pane is under 760px (narrow mode);
+    // the thread's memo in the other pane stays shut
+    await expect(page.locator(`[data-session-memo-panel="${PARENT}"]`)).toHaveCount(1)
+    await expect(page.locator(`[data-session-memo-panel="${CHILD}"]`)).toHaveCount(0)
 })
