@@ -106,13 +106,13 @@ test('T235 one Related icon in the main header opens Map › Around › List and
     await expect(button).toBeVisible()
     const row = await page.locator(HEADER).evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth }))
     expect(row.scroll, 'header row overflows at 900').toBeLessThanOrEqual(row.client)
-    // 390, sidebar closed: the icon is on screen
+    // 390, sidebar closed: the row is full there — the icon steps aside so Settings stays in the window
     await resizeMainWindow(app, 390, 800)
     await page.locator('button[title^="Close Sidebar"]').first().click()
     await shot(page, 'header-390', { x: 0, y: 0, width: 390, height: 120 })
-    await expect(button, 'main header (390)').toHaveCount(1)
-    const at390 = (await button.boundingBox())!
-    expect(at390.x + at390.width, 'inside the window at 390').toBeLessThanOrEqual(390)
+    await expect(button, 'main header (390)').toBeHidden()
+    const gear = (await page.locator(`${HEADER} button[title^="Settings"]`).boundingBox())!
+    expect(gear.x + gear.width, 'Settings inside the window at 390').toBeLessThanOrEqual(390)
     await page.locator('button[title^="Open Sidebar"]').first().click()
     await resizeMainWindow(app, 1280, 800)
 

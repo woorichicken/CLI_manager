@@ -41,7 +41,8 @@ list (List) or as a small map (Map), with the relation filter shared.
   or compact), not in the grid window; in split view the main header keeps it (smaller, like the checklist and
   plugin buttons there) and it acts on the active pane, as ⌘⇧L does. Settings › Sidebar › Header buttons has its
   switch, on by default, saved as `hiddenHeaderButtons` `'related'` — the id the old button used, so a person who
-  turned it off before 2026-12-02 finds it still off.
+  turned it off before 2026-12-02 finds it still off. Below 640px wide the main header hides it (the row is full there
+  and the icon would push Settings off the window); ⌘⇧L still works.
 - **The ways in:** the header's Related button; the sidebar's View ▾ › Map → (every session) then Around ▾ to put one in the middle; a
   double-click on a pill (centre the map there); and **⌘⇧L**, which opens the tab around the session on screen (the
   focused split pane, else the active tab), List first. ⌘⇧L again on the same session sends the tab behind (back to
