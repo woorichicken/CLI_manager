@@ -243,4 +243,21 @@ test('T314 ⌘W in a Chat panel\'s composer ends that session; a held ⌘W does 
     await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
     await expect(page.locator('[data-page-tab="app:map"]')).toHaveCount(1)
     expect(savedIds(c)).toEqual(expect.arrayContaining([HOME, LEAD]))
+
+    // no panel now: a held ⌘W closes the Map tab with its press; its repeats must not then end the session on screen
+    // under it (PR #291 review 2 — the repeats used to read «no page in front» and close the session)
+    await expect(page.locator(`[data-session-tab="${HOME}"]`)).toHaveCount(1)
+    await page.keyboard.down('Meta')
+    await page.keyboard.down('w')
+    await expect(page.locator('[data-page-tab="app:map"]')).toHaveCount(0)
+    for (let i = 0; i < 4; i++) {
+        await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', metaKey: true, repeat: true, bubbles: true, cancelable: true })))
+        await page.waitForTimeout(80)
+    }
+    await page.keyboard.up('w')
+    await page.keyboard.up('Meta')
+    await page.waitForTimeout(600)
+    expect(savedIds(c)).toEqual(expect.arrayContaining([HOME, LEAD]))
+    // the session that was under the Map is on screen, still there
+    await expect(page.locator(`[data-session-tab="${HOME}"]`)).toHaveAttribute('data-active', 'true')
 })

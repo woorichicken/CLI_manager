@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { endChoice, endSessionPrompt, END_PROMPT_NAMES } from '../../src/renderer/src/utils/endSessionPrompt'
-import { sessionsBelow, unlistedSessionIds } from '../../src/renderer/src/utils/relatedSessions'
+import { sessionsBelow, unlistedSessionIds, withoutThreadSessions } from '../../src/renderer/src/utils/relatedSessions'
+import { orderForAllSessions, sessionsInSidebarOrder } from '../../src/renderer/src/utils/sessionNavigation'
 import type { SessionRelation, TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
@@ -20,6 +21,11 @@ const workspace = (id: string, sessions: TerminalSession[], extra: Partial<Works
     ({ id, name: id, path: `/tmp/${id}`, sessions, createdAt: 0, ...extra }) as Workspace
 const rel = (from: string, to: string, at: number, extra: Partial<SessionRelation> = {}): SessionRelation =>
     ({ from, to, kind: 'opened', at, ...extra }) as SessionRelation
+/** The sidebar's listed sessions in its order, as App hands them to `sessionsBelow` (threads and background runs out). */
+const listed = (relations: SessionRelation[], workspaces: Workspace[], showWorktrees = true, showPlayground = true) =>
+    orderForAllSessions(sessionsInSidebarOrder(withoutThreadSessions(workspaces, unlistedSessionIds(relations, workspaces)), [], showWorktrees, showPlayground), [])
+const below = (relations: SessionRelation[], id: string, workspaces: Workspace[], showWorktrees = true, showPlayground = true): string[] =>
+    sessionsBelow(relations, id, listed(relations, workspaces, showWorktrees, showPlayground)).map(row => row.session.id)
 
 test.describe('T312 sessions below · end prompt', () => {
     test('the sessions below follow the Tree', () => {
@@ -42,15 +48,28 @@ test.describe('T312 sessions below · end prompt', () => {
             // a pair the person removed
             rel('lead', 'gone-pair', 8, { dismissed: true } as Partial<SessionRelation>)
         ]
-        const unlisted = unlistedSessionIds(relations, workspaces)
-        expect(sessionsBelow(relations, 'lead', workspaces, unlisted).map(e => e.session.id)).toEqual(['worker', 'helper', 'other-project', 'in-worktree'])
-        expect(sessionsBelow(relations, 'chief', workspaces, unlisted).map(e => e.session.id)).toEqual(['lead', 'worker', 'helper', 'other-project', 'in-worktree'])
-        expect(sessionsBelow(relations, 'helper', workspaces, unlisted)).toEqual([])
+        expect(below(relations, 'lead', workspaces)).toEqual(['worker', 'helper', 'other-project', 'in-worktree'])
+        expect(below(relations, 'chief', workspaces)).toEqual(['lead', 'worker', 'helper', 'other-project', 'in-worktree'])
+        expect(below(relations, 'helper', workspaces)).toEqual([])
 
         // a newer hand-added parent takes the worker from the lead, as in the Tree
         const moved = [...relations, rel('chief', 'worker', 9, { kind: 'manual' })]
-        expect(sessionsBelow(moved, 'lead', workspaces, unlistedSessionIds(moved, workspaces)).map(e => e.session.id)).toEqual(['other-project', 'in-worktree'])
-        expect(sessionsBelow(moved, 'chief', workspaces, unlistedSessionIds(moved, workspaces)).map(e => e.session.id)).toContain('helper')
+        expect(below(moved, 'lead', workspaces)).toEqual(['other-project', 'in-worktree'])
+        expect(below(moved, 'chief', workspaces)).toContain('helper')
+    })
+
+    test('the sidebar hides worktrees or the Playground: what it does not draw is not under (PR #291 review 1)', () => {
+        const workspaces = [
+            workspace('w1', [session('lead')]),
+            workspace('wt', [session('in-worktree'), session('its-kid')], { parentWorkspaceId: 'w1' } as Partial<Workspace>),
+            workspace('pg', [session('in-playground')], { isPlayground: true } as Partial<Workspace>)
+        ]
+        const relations = [rel('lead', 'in-worktree', 1), rel('in-worktree', 'its-kid', 2), rel('lead', 'in-playground', 3)]
+        expect(below(relations, 'lead', workspaces)).toEqual(['in-worktree', 'its-kid', 'in-playground'])
+        expect(below(relations, 'lead', workspaces, false)).toEqual(['in-playground'])
+        expect(below(relations, 'lead', workspaces, false, false)).toEqual([])
+        // a session the sidebar does not list has nothing under it there
+        expect(below(relations, 'in-worktree', workspaces, false)).toEqual([])
     })
 
     test('each session below once: two parents, a ring', () => {
@@ -66,10 +85,13 @@ test.describe('T312 sessions below · end prompt', () => {
             rel('ring1', 'ring2', 6),
             rel('ring2', 'root', 7)
         ]
-        const ids = sessionsBelow(relations, 'root', workspaces, unlistedSessionIds(relations, workspaces)).map(e => e.session.id)
+        const ids = below(relations, 'root', workspaces)
         expect(new Set(ids).size).toBe(ids.length)
         expect(ids).not.toContain('root')
         expect([...ids].sort()).toEqual(['a', 'b', 'ring1', 'ring2', 'shared'])
+        // two parents: the Tree draws «shared» under the first one only, so only that one's End All takes it (review 5)
+        expect(below(relations, 'a', workspaces)).toEqual(['shared', 'ring1', 'ring2'])
+        expect(below(relations, 'b', workspaces)).toEqual([])
     })
 
     test('no dialog when nothing needs asking; the old one when only running', () => {
@@ -108,5 +130,8 @@ test.describe('T312 sessions below · end prompt', () => {
         expect(many.detail).toContain('…and 3 more')
         expect(many.detail).toContain('End This Only leaves them running.')
         expect(many.detail).toContain('Its running processes will be terminated.')
+        // End All does not ask about what runs under it, but says it (PR #291 review 3)
+        expect(many.detail).toContain('End All stops whatever runs in them too.')
+        expect(one.detail).toContain('End All stops whatever runs in it too.')
     })
 })

@@ -433,9 +433,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 e.stopPropagation()
                 // A modal is in front: the tab behind it is not what the user is looking at.
                 if (settingsOpen || fileSearchOpen) return
-                // A held ⌘W on a page tab: the first press ends the panel's session (fb-1204b 63e93f3f) or closes the tab;
-                // its repeats would go on to close the tab and then end the session under it — presses, not repeats.
-                if (e.repeat && pageTabInFront) return
+                // A held ⌘W does one press, never its repeats (fb-1204b 63e93f3f · PR #291 review 2): the first ends a
+                // page panel's session or closes the page tab, and the repeats — read with this render's state — would go
+                // on to close the tab and end the session under it, or end session after session in a row.
+                if (e.repeat) return
                 console.log('[Shortcuts] matched: closeSession')
                 closeActiveSession()
                 return

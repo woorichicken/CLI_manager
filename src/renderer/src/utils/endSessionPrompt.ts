@@ -45,7 +45,9 @@ export function endSessionPrompt(name: string, below: readonly string[], running
         `${count === 1 ? '1 session sits' : `${count} sessions sit`} under it:`,
         ...shown,
         '',
-        `End This Only leaves ${count === 1 ? 'it' : 'them'} running.`
+        `End This Only leaves ${count === 1 ? 'it' : 'them'} running.`,
+        // End All does not ask again about what runs in them (PR #291 review 3): said here instead
+        `End All stops whatever runs in ${count === 1 ? 'it' : 'them'} too.`
     ]
     if (running) lines.push('Its running processes will be terminated.')
     return {

@@ -150,3 +150,46 @@ test('T313 ending a session with sessions under it asks about them (fb-1204b e2c
     await expect.poll(() => savedIds(c)).not.toContain(LEAF)
     expect((await boxes(c)).length).toBe(3)
 })
+
+// PR #291 review 1: with Show Worktrees off the Tree draws neither the worktree's session nor what hangs under it, so
+// ending the lead asks nothing and ends the lead alone — the person never saw those as «under» it.
+test('T313 sessions the sidebar hides are not «under» (Show Worktrees off)', async () => {
+    test.setTimeout(120_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t313w-'))
+    const main = path.join(home, 'main')
+    const tree = path.join(home, 'main-worktrees', 'feature')
+    fs.mkdirSync(main)
+    fs.mkdirSync(tree, { recursive: true })
+    const L = 't313w-lead'
+    const W = 't313w-in-worktree'
+    const C = 't313w-its-kid'
+    ctx = await launchAppWithWorkspaces(
+        [
+            { id: 'w-t313w', name: 'T313 main', path: main, sessions: [{ id: HOME, name: 'T313 home' }, { id: L, name: 'T313 lead' }, { id: C, name: 'T313 kid' }] },
+            { id: 'w-t313w-tree', name: 'feature', path: tree, parentWorkspaceId: 'w-t313w', branchName: 'feature', sessions: [{ id: W, name: 'T313 in worktree' }] }
+        ],
+        {
+            settings: { showSessionStatus: false, showWorktrees: false },
+            config: { sessionRelations: [{ from: L, to: W, kind: 'opened', at: 1 }, { from: W, to: C, kind: 'opened', at: 2 }] },
+            env: { CLIMANAGER_HOME: path.join(home, 'clim') }
+        }
+    )
+    const c = ctx
+    const { app, page } = c
+    await app.evaluate(({ dialog }) => {
+        const g = globalThis as unknown as { __t313Boxes: unknown[] }
+        g.__t313Boxes = []
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+            g.__t313Boxes.push((args.length > 1 ? args[1] : args[0]) as unknown)
+            return { response: 2, checkboxChecked: false }
+        }) as unknown as typeof dialog.showMessageBox
+    })
+    await page.locator(`[data-session-item="${HOME}"]`).first().click()
+    await expect(page.locator(`[data-session-item="${W}"]`)).toHaveCount(0)
+    await settled(page, L)
+    await deleteFromSidebar(page, L)
+    await expect.poll(() => savedIds(c)).not.toContain(L)
+    await page.waitForTimeout(400)
+    expect((await boxes(c)).length).toBe(0)
+    expect(savedIds(c)).toEqual(expect.arrayContaining([W, C]))
+})

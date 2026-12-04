@@ -46,7 +46,7 @@ import { FeedbackGate } from './components/Feedback/FeedbackGate'
 import { resumeCommandFor } from './utils/resumeCommand'
 import { isMac, TRAFFIC_LIGHTS_CLEAR_X } from './utils/platform'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
-import { mostRecentOtherSession, neighborSession, sessionsInSidebarOrder, sidebarWorkspaceOrder, type SessionLanding } from './utils/sessionNavigation'
+import { mostRecentOtherSession, neighborSession, orderForAllSessions, sessionsInSidebarOrder, sidebarWorkspaceOrder, type SessionLanding } from './utils/sessionNavigation'
 import { describeSessionLinkProblems, MAX_LINKED_SESSIONS, parseSessionLink, resolveSessionLink } from './utils/sessionLink'
 import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
@@ -1822,7 +1822,12 @@ function App() {
 
     const endSessions = async (workspaceId: string, sessionId: string, skipConfirm: boolean | undefined, landing: SessionLanding, keepPage: boolean) => {
         // The sessions under it in the Tree, read before any dialog: ending a session drops its relations (fb-1204b e2cc5193).
-        const below = sessionsBelow(sessionRelations, sessionId, workspaces, sidebarThreadIds)
+        // The sidebar's own list and order (its folders, hidden worktrees and Playground, threads out): the dialog
+        // counts what the Tree shows under it (PR #291 review 1).
+        const below = sessionsBelow(sessionRelations, sessionId, orderForAllSessions(
+            sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, settings.showPlayground ?? true),
+            []
+        ))
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
         const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
         const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running)
@@ -1889,6 +1894,17 @@ function App() {
             } catch (error) {
                 console.error('[endSessions] could not end a session under it:', id, error)
             }
+        }
+        // a child that would not end stays in the list — say so rather than leave the count wrong in silence (review 4)
+        const failed = ids.length - ended.length
+        if (failed > 0) {
+            void window.api.showMessageBox({
+                type: 'warning',
+                title: 'End Session',
+                message: `Could not end ${failed === 1 ? '1 session' : `${failed} sessions`} under it.`,
+                detail: 'They are still in the sidebar. Try ending them one at a time.',
+                buttons: ['OK']
+            })
         }
         const gone = new Set(ended)
         if (keepPageForEnded.current) keepPageForEnded.current = keepPageForEnded.current.filter(id => gone.has(id))

@@ -432,16 +432,22 @@ export function withoutThreadSessions(workspaces: Workspace[], threadIds: Readon
 }
 
 /**
- * The sessions under `sessionId` in the sidebar's Tree, children before their own children (fb-1204b e2cc5193): what
- * ending it asks about. Tree's rules — the newest hand-added parent wins, removed pairs and the depth limit apply —
- * over the listed sessions: reply threads and Autocron's background sessions (`unlisted`) are left out, as the Tree
- * leaves them out. A worktree the sidebar hides still counts: its sessions are real and still under this one.
+ * The sessions under `sessionId` as the sidebar's Tree draws them, children before their own children (fb-1204b
+ * e2cc5193): what ending it asks about. `entries` are the sidebar's listed sessions in its order (PR #291 review 1 —
+ * hidden worktrees, the Playground when hidden, reply threads and Autocron's background sessions are not among them),
+ * and the forest is the Tree's own (`sessionForestFor`): a session with two parents counts under the one the Tree puts
+ * it under, never under both (review 5). A chain cut by the depth limit starts a tree of its own in the forest, so
+ * what lies past the limit is not «under» it here either — as the Tree shows it.
  */
 export function sessionsBelow(
     relations: SessionRelation[],
     sessionId: string,
-    workspaces: Workspace[],
-    unlisted: ReadonlySet<string>
-): TreeEntry[] {
-    return sessionTreeFor(relations, sessionId, withoutThreadSessions(workspaces, unlisted, [sessionId]), 'oldest').descendants
+    entries: Array<{ session: TerminalSession; workspace: Workspace }>
+): ForestRow[] {
+    const { rows } = sessionForestFor(relations, entries)
+    const at = rows.findIndex(row => row.session.id === sessionId)
+    if (at < 0) return []
+    const below: ForestRow[] = []
+    for (let i = at + 1; i < rows.length && rows[i].depth > rows[at].depth; i++) below.push(rows[i])
+    return below
 }
