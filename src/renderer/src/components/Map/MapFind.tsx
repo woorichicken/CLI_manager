@@ -42,22 +42,20 @@ export const MapFind = forwardRef<HTMLInputElement, MapFindProps>(function MapFi
                 }}
                 placeholder="Find in map (⌘F)"
                 aria-label="Find a session in the map"
-                className="w-[140px] bg-transparent text-gray-200 placeholder:text-gray-500 outline-none"
+                className="w-[120px] bg-transparent text-gray-200 placeholder:text-gray-500 outline-none"
                 data-map-find-input
             />
-            {has && (
-                <>
-                    <span className={`shrink-0 tabular-nums text-[11px] ${count ? 'text-gray-400' : 'text-amber-400/80'}`} data-map-find-count>
-                        {count ? `${index + 1} / ${count}` : 'No match'}
-                    </span>
-                    <button type="button" className={STEP_BUTTON} disabled={!count} onClick={() => onStep(-1)} title="Previous match (⇧Enter)" aria-label="Previous match" data-map-find-prev>
-                        <ChevronUp size={12} />
-                    </button>
-                    <button type="button" className={STEP_BUTTON} disabled={!count} onClick={() => onStep(1)} title="Next match (Enter)" aria-label="Next match" data-map-find-next>
-                        <ChevronDown size={12} />
-                    </button>
-                </>
-            )}
+            {/* the count and arrows always hold their place: the box must not grow at the first letter, or the
+                toolbar could wrap and push the map down while typing */}
+            <span className={`shrink-0 w-[58px] text-right tabular-nums text-[11px] ${count ? 'text-gray-400' : 'text-amber-400/80'}`} data-map-find-count={has ? '' : undefined}>
+                {has ? (count ? `${index + 1} / ${count}` : 'No match') : ''}
+            </span>
+            <button type="button" className={STEP_BUTTON} disabled={!count} onClick={() => onStep(-1)} title="Previous match (⇧Enter)" aria-label="Previous match" data-map-find-prev>
+                <ChevronUp size={12} />
+            </button>
+            <button type="button" className={STEP_BUTTON} disabled={!count} onClick={() => onStep(1)} title="Next match (Enter)" aria-label="Next match" data-map-find-next>
+                <ChevronDown size={12} />
+            </button>
         </div>
     )
 })

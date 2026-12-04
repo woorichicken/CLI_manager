@@ -882,9 +882,18 @@ function App() {
             if (tab) pluginTabs.open(tab.pluginId, tab.title)
             return
         }
-        // the session already under the page: only the page goes behind
-        if (target.id === viewedSessionId) pluginTabs.hide()
-        else handleSelectTab(target.id)
+        if (target.id !== viewedSessionId) {
+            handleSelectTab(target.id)
+            return
+        }
+        // the session already under the page: only the page goes behind — and the keyboard, which the page held, goes
+        // back to what is on screen (the Chat's box or the terminal), as a click on its tab would give it
+        pluginTabs.hide()
+        const sessionId = target.id
+        window.setTimeout(() => {
+            if (getSessionViewMode(sessionId) === 'chat' && sendChatCommand(sessionId, 'focus')) return
+            focusTerminalInput(sessionId)
+        }, 60)
     }
 
     // The tab menu by keyboard (fb-1201 r2), on the tab on screen — the focused pane in split view, as ⌘⇧. steps from —

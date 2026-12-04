@@ -70,6 +70,16 @@ test('T301 Find in the Map outlines the matches and Enter walks them, scrolled i
     await expect(findInput(page)).toBeVisible()
     await shot(page, 'map-1280')
 
+    // the box keeps its width at the first letter: the map below does not move while typing (1329 = the report's width)
+    await resizeMainWindow(app, 1329, 800)
+    const mapTop = () => page.locator('[data-map-page] [data-map-scroll]').evaluate(el => el.getBoundingClientRect().top)
+    const emptyTop = await mapTop()
+    await findInput(page).fill('n')
+    await page.waitForTimeout(150)
+    expect(await mapTop()).toBe(emptyTop)
+    await findInput(page).fill('')
+    await resizeMainWindow(app, 1280, 800)
+
     // the last needle is off screen before any find
     const last = NEEDLES[NEEDLES.length - 1]
     expect(await inView(page, last)).toBe(false)

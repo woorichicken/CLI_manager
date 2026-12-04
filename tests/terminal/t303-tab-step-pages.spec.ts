@@ -86,13 +86,15 @@ test('T303 ⌘⇧. ⌘⇧, step through the Board and the Map in the tab row', a
 
     await step(page, 'Comma', 'app:map')
     await step(page, 'Comma', 'app:board')
-    // Charlie is not the session under the pages (Alpha is): shown
+    // Charlie is not the session under the pages (Alpha is): shown, its terminal takes the keys
     await step(page, 'Comma', 't303-c')
     await expect.poll(() => visibleTerminal(page)).toContain('t303-c')
-    // the session under the page: only the page goes behind
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null)).toBe('t303-c')
+    // the session under the page: only the page goes behind, and its terminal has the keyboard again
     await step(page, 'Period', 'app:board')
     await step(page, 'Comma', 't303-c')
     await expect.poll(() => visibleTerminal(page)).toContain('t303-c')
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-session-id]')?.getAttribute('data-session-id') ?? null)).toBe('t303-c')
 
     // ⌘] with a page in front brings a session back (sidebar order — decided, not a tab step)
     await step(page, 'Period', 'app:board')

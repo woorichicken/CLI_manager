@@ -14,12 +14,14 @@ export function pushMapHistory(stack: MapScope[], before: MapScope): MapScope[] 
 }
 
 /**
- * Where Back goes: the latest entry whose session is still there (All sessions always is), and the stack left under it.
- * Null when nothing is left to go back to.
+ * Where Back goes: the latest entry whose session is still there (All sessions always is) and that is not the centre
+ * already on screen, and the stack left under it. Null when nothing is left to go back to. (A centre that closed drops
+ * the Map to All sessions; an All sessions entry right under it would otherwise be a Back that changes nothing.)
  */
-export function popMapHistory(stack: MapScope[], exists: (id: string) => boolean): { to: MapScope; rest: MapScope[] } | null {
+export function popMapHistory(stack: MapScope[], exists: (id: string) => boolean, current?: string | null): { to: MapScope; rest: MapScope[] } | null {
     for (let at = stack.length - 1; at >= 0; at--) {
         const entry = stack[at]
+        if (current !== undefined && entry.around === current) continue
         if (entry.around === null || exists(entry.around)) return { to: entry, rest: stack.slice(0, at) }
     }
     return null
@@ -37,15 +39,13 @@ export function useMapHistory(scope: MapScope, onScope: (scope: MapScope) => voi
     useEffect(() => {
         const before = previous.current
         previous.current = scope
-        if (before.around === scope.around) return
-        if (goingBack.current) {
-            goingBack.current = false
-            return
-        }
+        const wentBack = goingBack.current
+        goingBack.current = false
+        if (before.around === scope.around || wentBack) return
         setStack(current => pushMapHistory(current, before))
     }, [scope])
 
-    const target = popMapHistory(stack, exists)
+    const target = popMapHistory(stack, exists, scope.around)
     const goBack = useCallback((): boolean => {
         if (!target) return false
         goingBack.current = true

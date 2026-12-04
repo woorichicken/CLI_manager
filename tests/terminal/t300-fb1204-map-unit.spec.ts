@@ -119,6 +119,9 @@ test.describe('T300 Map centre history (71fef679)', () => {
         expect(second.to).toEqual(at(null))
         expect(second.rest).toEqual([])
         expect(popMapHistory([], exists)).toBeNull()
+        // the centre closed and the Map fell to All sessions: an All sessions entry is no Back
+        expect(popMapHistory([at(null), at('closed')], exists, null)).toBeNull()
+        expect(popMapHistory([at('a'), at(null), at('closed')], exists, null)!.to).toEqual(at('a'))
         expect(popMapHistory([at('closed')], exists)).toBeNull()
     })
 })
