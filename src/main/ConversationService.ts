@@ -18,12 +18,13 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import { CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
+import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
@@ -54,6 +55,8 @@ const POLL_MS = 700
 const IDLE_KEEP_MS = 30_000
 /** Text sent while the agent works waits for this much quiet after the turn ends. */
 const QUEUE_QUIET_MS = 1500
+/** how long recentMentionedPaths keeps one reading for the thumbnails that ask together */
+const RECENT_PATHS_MS = 3000
 const MAX_TEXT_LENGTH = MAX_CHAT_TEXT_LENGTH
 /** What the agent's terminal takes as "stop this turn" (Claude Code and Codex both print "esc to interrupt"). */
 const INTERRUPT_KEY = '\x1b'
@@ -208,6 +211,8 @@ export interface ConversationServiceDeps {
     }
     /** The Mac's home folder, for `~/` paths in the chat. */
     home?: string
+    /** the chat's attachments folder (chatAttachmentRoot); tests give their own */
+    attachmentRoot?: string
     /** The shell's aliases (`cldy` → `claude …`), for the fork's start command. */
     resolveAlias?: AliasResolver
     /** Opens the fork's session (ControlApiService.openFork). Absent: Fork is refused. */
@@ -309,6 +314,7 @@ export class ConversationService {
      * count only while that tool is in the chat — a `/resume` or a rewind takes it away, and its links with it.
      */
     private readonly wholeOutputPaths = new Map<string, Map<string, Set<string>>>()
+    private readonly recentPaths = new Map<string, { at: number; paths: Promise<{ paths: ReadonlySet<string>; cwd?: string }> }>()
     /**
      * Queued messages that did not go when their turn came (019248e1), per session: kept apart from `watched`
      * so they outlive a closed view, until Retry or ✕ (or the session closes). Never typed again on their own.
@@ -325,6 +331,16 @@ export class ConversationService {
         if (entry.idleTimer) clearTimeout(entry.idleTimer)
         entry.idleTimer = undefined
         this.ensureTimer()
+    }
+
+    /**
+     * Something the turns are read with changed outside the record (ApiInputLog noted a message the API typed): the
+     * record may have been read and published before the note — tell whoever watches to read again, or the `via`
+     * mark waits for the next record (an echo that came back at once left the bubble unmarked for good).
+     */
+    marksChanged(sessionId: string): void {
+        const entry = this.watched.get(sessionId)
+        if (entry) this.bump(sessionId, entry)
     }
 
     unsubscribe(sessionId: string): void {
@@ -357,6 +373,7 @@ export class ConversationService {
         this.unsent.delete(sessionId)
         this.lastAnswer.delete(sessionId)
         this.wholeOutputPaths.delete(sessionId)
+        this.recentPaths.delete(sessionId)
         this.deps.reader.forget(sessionId)
     }
 
@@ -961,7 +978,21 @@ export class ConversationService {
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
     async getImage(sessionId: string, ref: string): Promise<string | null> {
+        if (ref.startsWith(ATTACHMENT_IMAGE_REF)) return this.attachmentImage(sessionId, ref.slice(ATTACHMENT_IMAGE_REF.length))
         return this.withReader(sessionId, () => this.deps.reader.image(sessionId, ref))
+    }
+
+    /**
+     * A picture the person attached (1c521ddd): their bubble draws it instead of only saying «Attached image».
+     * Read only when this conversation names that file (as the phone's files: mentionedPaths) — a ref is
+     * no key to another session's pictures — and only from the attachments folder (readChatAttachmentImage).
+     * A remote session's path is the host's: none.
+     */
+    private async attachmentImage(sessionId: string, path: string): Promise<string | null> {
+        // a reading from a moment ago may predate the message that attached it: then read once more, now
+        const named = (await this.recentMentionedPaths(sessionId)).paths.has(path) || (await this.mentionedPaths(sessionId)).paths.has(path)
+        if (!named) return null
+        return readChatAttachmentImage(this.deps.attachmentRoot ?? chatAttachmentRoot(), path)
     }
 
     /** The whole output of a tool call the chat cut. */
@@ -982,6 +1013,24 @@ export class ConversationService {
      * The files this session's chat shows as links, and its folder: what a phone may ask for (phoneFiles.ts).
      * Read anew for each request: a chat nobody has open has a record too, and the answer follows the conversation.
      */
+    /**
+     * mentionedPaths, shared by the asks of a moment: a bubble's thumbnails mount together (and again as the chat
+     * scrolls), and each would read the record and walk every turn again. A few seconds old is new enough to say
+     * a file was named — the record only grows.
+     */
+    recentMentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }> {
+        // what decides the answer may change under a held reading (a session moved to a host): not held then
+        if (this.deps.session(sessionId)?.remoteHost) return this.mentionedPaths(sessionId)
+        const now = Date.now()
+        const held = this.recentPaths.get(sessionId)
+        if (held && now - held.at < RECENT_PATHS_MS) return held.paths
+        const paths = this.mentionedPaths(sessionId)
+        this.recentPaths.set(sessionId, { at: now, paths })
+        // a failed read is not kept
+        paths.catch(() => this.recentPaths.delete(sessionId))
+        return paths
+    }
+
     async mentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }> {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)

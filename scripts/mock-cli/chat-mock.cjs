@@ -53,6 +53,10 @@
  *             rows, «(Recommended)» wrapped under the first label, the highlighted option's preview in a box to the right,
  *             «Notes: press n to add notes», a rule, «Chat about this», then the key hint. Enter picks and goes to the next
  *             tab; after the last, «Ready to submit your answers?». Submitting prints `CHOSE: submit4 <a>; <b>; <c>; <d>`.
+ *   FORM2     (Claude) two questions under tabs as 2.1.336 draws them (4a695796, recorded — fixtures/prompts/claude-2.1.336-*):
+ *             a «│» question, options with descriptions, «Type something.», a rule, «Chat about this», the key hint; the
+ *             Submit tab is «Review your answers», the answers, «1. Submit answers · 2. Cancel» — no question line and
+ *             no key hint. Submitting prints `CHOSE: submit2 <a>; <b>`.
  *   PLANOK    (Claude) the plan approval of 2.1.319 (ExitPlanMode); "Tell Claude what to change" takes typed words.
  *   APPROVE   (Codex) its command approval of 0.166.0; Esc picks "No …" (`CHOSE: esc`).
  *   MCPOK     (Claude) an MCP server's Accept / Decline (elicitation with no fields), copied from a real 2.1.319
@@ -291,6 +295,8 @@ function menuLines() {
             lines.push('Review your answers', '', ' ● Which color?', `   → ${menu.color}`, ' ● Which fruits?', `   → ${formFruits().join(', ') || '(none)'}`, '')
             lines.push('Ready to submit your answers?', '', `${at(0)} 1. Submit answers`, `${at(1)} 2. Cancel`)
         }
+    } else if (menu.kind === 'form4' && menu.r336) {
+        lines.push(...form2Lines())
     } else if (menu.kind === 'form4') {
         lines.push(...form4Lines())
     } else if (menu.kind === 'plan-approval') {
@@ -501,6 +507,8 @@ function openMenu(kind) {
         say('⏺ While a turn works the spinner row says (esc to interrupt); here are four questions.')
         // cursor: the three options of each question · review 0-1
         menu = { kind, step: 0, selected: 0, answers: [] }
+    } else if (kind === 'form2') {
+        menu = { kind: 'form4', r336: true, step: 0, selected: 0, answers: [] }
     } else if (kind === 'plan-approval') {
         menu = {
             kind,
@@ -629,18 +637,46 @@ function form4Lines() {
     return lines
 }
 
+/** FORM2's questions: the recorded 2.1.336 screen's shape, neutral words */
+const FORM2 = [
+    { tab: '이름표 모양', question: '이름표를 어떤 모양으로 만들까요?', options: [['나무 팻말 (Recommended)', '이름과 물 주는 날을 함께 적습니다'], ['종이 꼬리표', '빠르지만 비가 오면 다시 씁니다']] },
+    { tab: '붙일 범위', question: '이름표를 어디까지 붙일까요?', options: [['겨울 창가 전체 (Recommended)', '이름을 아는 것만 붙입니다'], ['새 화분만', '다음에 들이는 화분부터'], ['모든 화분', '일이 가장 많습니다']] }
+]
+
+function form2Lines() {
+    const lines = [rule()]
+    const tabs = FORM2.map((question, index) => `${index < menu.answers.length ? '☒' : '☐'} ${question.tab}`).join('  ')
+    lines.push(`←  ${tabs}  ✔ Submit  →`, '')
+    if (menu.step >= FORM2.length) {
+        // 2.1.336: no «Ready to submit your answers?», no key hint under the two options
+        lines.push('Review your answers', ' ')
+        FORM2.forEach((question, index) => lines.push(` │ ● ${question.question}`, `   → ${menu.answers[index]}`))
+        lines.push('  ', `${menu.selected === 0 ? '❯' : ' '} 1. Submit answers`, `${menu.selected === 1 ? '❯' : ' '} 2. Cancel`)
+        return lines
+    }
+    const question = FORM2[menu.step]
+    lines.push(`│ ${question.question}`, '')
+    question.options.forEach(([label, description], index) => lines.push(`${index === menu.selected ? '❯' : ' '} ${index + 1}. ${label}`, `     ${description}`))
+    lines.push(`  ${question.options.length + 1}. Type something.`, rule(), `  ${question.options.length + 2}. Chat about this`, '')
+    lines.push('Enter to select · Tab/Arrow keys to navigate · Esc to cancel')
+    return lines
+}
+
 /** Enter on FORM4: an option answers this tab and goes to the next; on the review, Submit answers or Cancel. */
 function form4Enter() {
-    if (menu.step < FORM4.length) {
-        menu.answers.push(FORM4[menu.step].options[menu.selected])
+    const questions = menu.r336 ? FORM2 : FORM4
+    if (menu.step < questions.length) {
+        const option = questions[menu.step].options[menu.selected]
+        menu.answers.push(Array.isArray(option) ? option[0] : option)
         menu.step++
         menu.selected = 0
         return
     }
     const summary = menu.answers.join('; ')
     const submitted = menu.selected === 0
+    const name = menu.r336 ? 'submit2' : 'submit4'
     menu = null
-    say(submitted ? `CHOSE: submit4 ${summary}` : 'CHOSE: cancel')
+    say(submitted ? `CHOSE: ${name} ${summary}` : 'CHOSE: cancel')
     if (submitted) recordAnswer(`You answered: ${summary}.`)
 }
 
@@ -703,6 +739,7 @@ function submit(text) {
     else if (text === 'QUESTION') openMenu('question')
     else if (text === 'FORM' && AGENT !== 'codex') openMenu('form')
     else if (text === 'FORM4' && AGENT !== 'codex') openMenu('form4')
+    else if (text === 'FORM2' && AGENT !== 'codex') openMenu('form2')
     else if (text === 'PLANOK' && AGENT !== 'codex') openMenu('plan-approval')
     else if (text === 'APPROVE' && AGENT === 'codex') openMenu('codex-approve')
     else if (text === 'MCPOK' && AGENT !== 'codex') openMenu('mcp-elicit')
@@ -786,7 +823,7 @@ function handleKey(key) {
         return draw()
     }
     if (menu) {
-        const rowCount = menu.kind === 'form' ? formRows() : menu.kind === 'form4' ? (menu.step < FORM4.length ? 3 : 2) : menu.options.length
+        const rowCount = menu.kind === 'form' ? formRows() : menu.kind === 'form4' && menu.r336 ? (menu.step < FORM2.length ? FORM2[menu.step].options.length : 2) : menu.kind === 'form4' ? (menu.step < FORM4.length ? 3 : 2) : menu.options.length
         // the typed-answer row of FORM: Q1 row 2, Q2 row 3 (typing ticks it)
         const formCustom = menu.kind === 'form' && (menu.step === 0 ? menu.selected === 2 : menu.step === 1 && menu.selected === 3)
         if (key === '\x1b[A') menu.selected = Math.max(0, menu.selected - 1)

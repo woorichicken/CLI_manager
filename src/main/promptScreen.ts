@@ -92,6 +92,16 @@ const CHECKBOX_LABEL = /^\[([ xX✔✓])\]\s+(.+)$/
 const SUBMIT_ROW = /^([❯›>])?\s*(Next|Submit)$/
 
 const REVIEW_QUESTION = /^Ready to submit your answers\?$/i
+/**
+ * The review's heading. Claude Code up to 2.1.31x asked «Ready to submit your answers?» under the answers; 2.1.335
+ * and 2.1.336 draw only this heading over them, then «1. Submit answers · 2. Cancel» and no key hint (recorded
+ * 2026-12-04, 4a695796 — the Chat had no card there, and the two answers were never submitted from it).
+ */
+const REVIEW_HEADING = /^Review your answers$/i
+/** how many lines under the heading may come before its first answer (a warning line, a note) */
+const REVIEW_ANSWER_WITHIN = 4
+const REVIEW_HEADING_ROW = /^\s*Review your answers\s*$/im
+const REVIEW_SUBMIT_ROW = /^\s*(?:[❯›>]\s*)?1\.\s+Submit answers\s*$/m
 const REVIEW_OPTIONS = ['Submit answers', 'Cancel']
 /** the most answers a review card lists (one line each) */
 const REVIEW_MAX_LINES = 12
@@ -294,7 +304,9 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         if (mcp) return mcp
     }
     const text = rows.join('\n')
-    if (!MENU_MARKERS.some((marker) => marker.test(text))) return null
+    // the review from 2.1.335 on has no marker of the others: its heading over a «Submit answers» option (4a695796)
+    const marked = MENU_MARKERS.some((marker) => marker.test(text))
+    if (!marked && !(REVIEW_HEADING_ROW.test(text) && REVIEW_SUBMIT_ROW.test(text))) return null
 
     // Numbered options, with the indented rows under each as its description.
     const options: PromptOption[] = []
@@ -406,7 +418,21 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         if (/\?\s*$/.test(above[row].trim())) codexAt = row
     }
     const asked = agent === 'claude' && !confirm && firstOptionRow > 0 ? claudeQuestionRows(above) : -1
+    // the review without its question (2.1.335+): its heading stands for it, the answers are under it
+    const foundHeading = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n') &&
+        !above.some((line) => REVIEW_QUESTION.test(line.trim()))
+        ? findLast(above, (line) => REVIEW_HEADING.test(line.trim()))
+        : -1
+    // the heading of the review, not words an answer wrote: an answer (`● question`) close under it — a line or two
+    // between may say something (a warning that a question is unanswered), so the first few lines are looked at
+    const headingAt = foundHeading >= 0 && above.slice(foundHeading + 1).map((line) => line.replace(/^[\s│]+/, '')).filter((line) => line.trim() !== '')
+        .slice(0, REVIEW_ANSWER_WITHIN).some((line) => /^●\s/.test(line))
+        ? foundHeading
+        : -1
+    // marked by the heading alone: that review, Submit answers and Cancel, or nothing
+    if (!marked && headingAt < 0) return null
     const questionAt = (() => {
+        if (headingAt >= 0) return headingAt
         if (codexAt >= 0) return codexAt
         if (asked >= 0) return above.length - 1
         for (let row = above.length - 1; row >= 0; row--) if (/[?？]\s*$/.test(above[row].trim())) return row
@@ -431,6 +457,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
             questionStart = questionAt - back
         }
     }
+    // the card asks what the old review asked: the heading is a title, not a question
+    if (headingAt >= 0) questionLine = 'Ready to submit your answers?'
     const question = questionLine.length > QUESTION_MAX ? `${questionLine.slice(0, QUESTION_MAX - 1)}…` : questionLine
     const review = !confirm && REVIEW_QUESTION.test(questionLine)
     const plan = !confirm && agent === 'claude' && PLAN_QUESTION.test(questionLine)
@@ -450,7 +478,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         : confirm
         ? confirm.context
         : review
-          ? reviewAnswers(above, questionAt)
+          ? reviewAnswers(above, headingAt >= 0 ? above.length : questionAt)
           : plan
             ? planLines(above, questionStart)
             : codexAt >= 0

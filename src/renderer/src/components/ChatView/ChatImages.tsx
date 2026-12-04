@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Copy, Download, Image as ImageIcon, Maximize2, Minimize2, X } from 'lucide-react'
 import { cachedChatImage, loadChatImage, useChatActions, type GalleryImage } from './chatContext'
@@ -48,6 +48,21 @@ function ChatThumb({ image, onOpen }: { image: GalleryImage; onOpen: () => void 
     return (
         <button type="button" className="chat-image-thumb" data-testid="chat-image" data-loaded={url ? 'true' : 'false'} title="Open image" onClick={onOpen}>
             {url ? <img src={url} alt="" draggable={false} /> : url === null ? <span className="chat-image-missing">Image not found</span> : <span className="chat-image-loading" />}
+        </button>
+    )
+}
+
+/**
+ * A picture the person attached from the chat (1c521ddd), drawn in their bubble: read by its `attachment:` ref.
+ * Until it is read, and when it cannot be (the temporary file is gone, a view-only phone), `fallback` stands
+ * in its place — the «Attached image» chip.
+ */
+export function AttachmentThumb({ image, onOpen, fallback }: { image: GalleryImage; onOpen: () => void; fallback: ReactNode }) {
+    const url = useImage(image.ref)
+    if (!url) return <>{fallback}</>
+    return (
+        <button type="button" className="chat-image-thumb chat-attachment-thumb" data-testid="chat-attachment-image" title="Open image" onClick={onOpen}>
+            <img src={url} alt="Attached image" draggable={false} />
         </button>
     )
 }

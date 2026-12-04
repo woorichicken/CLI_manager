@@ -3,7 +3,7 @@ description: When changing which files a phone may read, the protected list, wha
 authority: Rationale for the phone's file routes — the chat's links as the grant, the eight steps, the protected list and who is left out
 status: active
 owner: maintainer
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-04
 ---
 
 # 0010. A phone reads only the files its chat names
@@ -91,3 +91,13 @@ listed nothing (`searchFiles` was an empty array from the first day).
 - The `@` «Sessions» group (`…/mentions?q=`) is the Mac's (`sessionMentionsFor` over the stored workspaces,
   relations and recently viewed ids): every stored session, as the Mac's menu lists them — names and short ids,
   not files.
+
+## Amendment 2026-12-04 — a picture the person attached is drawn in their bubble
+
+fb-1204 1c521ddd: the Chat draws a picture the person attached (`@<the app's attachments folder>/….png`) as a
+thumbnail instead of the «Attached image» chip. On the phone that picture is a file of the Mac, so it takes this
+decision's road and no other: `/api/phone/chat/<id>/image?ref=attachment:<path>` goes through `openGrantedFile`
+(`phoneAttachmentImage` — the conversation names it, drive only, from the page as the file routes check it), must lie
+in the attachments folder (as on the Mac — any other picture the chat names stays a chip) and be a picture, and is held to the phone's picture limit (`PHONE_IMAGE_PREVIEW_BYTES`, 10 MB) — over it, or refused at any
+step, the answer is `{ image: null }` and the bubble keeps its chip. A view-only device keeps the chip. Nothing new is
+granted: it is the same file a tap on the chip already opens in the file panel.

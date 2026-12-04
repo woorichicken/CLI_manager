@@ -17,7 +17,7 @@ import type {
     PromptMenu,
     SessionMention
 } from '../../shared/conversation'
-import { MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, MAX_ATTACH_BYTES, MAX_CHAT_TEXT_LENGTH } from '../../shared/conversation'
 import type { PhoneSessionsResponse } from '../../shared/phone'
 import {
     PHONE_API,
@@ -35,7 +35,8 @@ import { sameOrigin, type PhoneAccess } from './phoneAccess'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhoneDock } from './phoneDock'
 import type { PhonePush } from './PhonePush'
-import { handlePhoneFile, isPhoneFilePath, type PhoneFilesDeps } from './phoneFiles'
+import { handlePhoneFile, isPhoneFilePath, phoneAttachmentImage, type PhoneFilesDeps } from './phoneFiles'
+import { chatAttachmentRoot } from '../chatAttachments'
 import { memoRevision, phoneMemoView, restorePhoneMemo, type MemoMask } from './phoneMemo'
 import { readBody, readJson, send } from './PhoneServer'
 import type { ChatSender } from '../ConversationService'
@@ -136,6 +137,8 @@ export interface PhoneApiDeps {
     moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
+    /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
+    attachmentRoot?: string
     /** the Chat box's `@` «Sessions» group, as the Mac's lists it (phoneMentions.ts). Absent: an empty group */
     sessionMentions?(sessionId: string, query: string): SessionMention[]
     /** the Chat box's `@` file names under the session's folder — names only, protected files left out (phoneMentions.ts). Absent: none */
@@ -152,6 +155,11 @@ function refuseRevoked(res: http.ServerResponse): void {
 const MAX_RETURNED_DRAFT = MAX_CHAT_TEXT_LENGTH
 /** an `@` query is a few typed letters: a longer one is cut, not searched for */
 const MAX_MENTION_QUERY = 200
+
+function headerValue(req: http.IncomingMessage, name: string): string | null {
+    const value = req.headers[name]
+    return (Array.isArray(value) ? value[0] : value) ?? null
+}
 
 /**
  * Whether a read came from the phone page itself: no `Origin` from another site and no `Sec-Fetch-Site` that says
@@ -452,9 +460,28 @@ async function handleChat(
                 send(res, 200, maskSnapshot(snapshot, deps.maskLine))
                 return
             }
-            case 'image':
-                send(res, 200, { image: await c.getImage(sessionId, url.searchParams.get('ref') ?? '') })
+            case 'image': {
+                const ref = url.searchParams.get('ref') ?? ''
+                // a picture the person attached is a file on the Mac: it takes the file links' road (0010, openGrantedFile) —
+                // drive only, from the page, the phone's picture limit. Refused: null, and the bubble keeps its chip
+                if (ref.startsWith(ATTACHMENT_IMAGE_REF)) {
+                    const image = deps.files && askedByThePage(req)
+                        ? await phoneAttachmentImage(sessionId, ref.slice(ATTACHMENT_IMAGE_REF.length), {
+                              files: deps.files,
+                              role: deps.access.role,
+                              fetchSite: headerValue(req, 'sec-fetch-site'),
+                              sessionExists: deps.sessionExists,
+                              mentionedPaths: (id) => c.mentionedPaths(id),
+                              stillAllowed: deps.stillAllowed,
+                              attachmentRoot: deps.attachmentRoot ?? chatAttachmentRoot()
+                          })
+                        : null
+                    send(res, 200, { image })
+                    return
+                }
+                send(res, 200, { image: await c.getImage(sessionId, ref) })
                 return
+            }
             case 'tool-output':
                 send(res, 200, { output: await c.getToolOutput(sessionId, url.searchParams.get('ref') ?? '') })
                 return

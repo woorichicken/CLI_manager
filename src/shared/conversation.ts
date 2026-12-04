@@ -536,6 +536,12 @@ export function keepQuickReplyColors(colors: Record<string, QuickReplyColor> | u
 /** A file is attached by its path; one the app has to store first (a pasted picture) may be this big. */
 export const MAX_ATTACH_BYTES = 32 * 1024 * 1024
 
+/**
+ * `getImage` ref for a picture the person attached from the chat (1c521ddd): the app's own stored file
+ * (`@<tmp>/climanager-chat/…`), drawn in their bubble. Main reads it only when this conversation names it.
+ */
+export const ATTACHMENT_IMAGE_REF = 'attachment:'
+
 /** The longest message the chat sends (main refuses longer). */
 export const MAX_CHAT_TEXT_LENGTH = 100_000
 
@@ -619,6 +625,13 @@ export interface ChatTransport {
     openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
     /** Opens a web address outside the app. */
     openLink(url: string): void
+    /**
+     * The chat's right-click menu on a picked path (62653864) — the terminal's «Reveal in Finder» and «Open in
+     * Editor». `path` as the person picked it (relative to the session's folder, `~/`, `:12` after it). Absent
+     * (a phone): no such items.
+     */
+    revealPath?(sessionId: string, path: string): Promise<boolean>
+    openPathInEditor?(sessionId: string, path: string): Promise<boolean>
     /** «Fork into a new session» from one reply (ChatForkRequest). Absent: no Fork button. */
     fork?(sessionId: string, request: ChatForkRequest): Promise<ChatForkResult>
     /** Threads anchored to this session's answers. Absent on transports without thread chips. */
