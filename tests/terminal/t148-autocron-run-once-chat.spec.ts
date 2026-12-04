@@ -180,6 +180,10 @@ test.describe('T148 autocron run once and chat', () => {
         await waitForBufferText(ctx.page, CLAUDE_SESSION, 'ANSWER[1]: hello from the loop tab', 15_000)
         await expect(chat.locator('[data-testid="chat-answer"]', { hasText: 'Echo: hello from the loop tab' })).toBeVisible({ timeout: 15_000 })
         expect(fs.readFileSync(transcript, 'utf8')).toContain('hello from the loop tab')
+        // Esc in the Chat is the Chat's (an agent's Stop) — never «leave the Loop tab» (fb-1204, usePageTabEscape)
+        await composer.focus()
+        await loop.keyboard.press('Escape')
+        await expect(loop.locator('[data-loop-page]')).toHaveAttribute('data-active', 'true')
 
         // «Go to session» (it was «Open in main window»): the session comes in front, the Loop tab goes behind it
         // (fb-1204 6a5d4ff2 — the Loop Dashboard is a tab of the main window now)

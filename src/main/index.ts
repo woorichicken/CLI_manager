@@ -323,18 +323,14 @@ function sendToLoopPage(channel: string, payload: unknown): void {
     mainWindow.webContents.send(channel, payload)
 }
 /**
- * A loop terminal to show once the main window's renderer can hear it: with no main window (closed) one is made, and
- * its App says it is listening with its first LOOP_CHANNELS.pageActive (sent on mount, after the listener is set).
+ * Shows the main window's Loop tab on a loop terminal. Its one caller is «Open session» on an attach run, which the
+ * Loop tab itself sends — so the main window is there; false when it is not.
  */
-let pendingLoopShow: string | null = null
-function showLoopPage(terminalId: string): void {
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindowLoading && !mainWindow.webContents.isLoading()) {
-        mainWindow.webContents.send(LOOP_CHANNELS.showPage, terminalId)
-        bringMainWindowForward()
-        return
-    }
-    pendingLoopShow = terminalId
-    if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+function showLoopPage(terminalId: string): boolean {
+    if (!mainWindow || mainWindow.isDestroyed()) return false
+    mainWindow.webContents.send(LOOP_CHANNELS.showPage, terminalId)
+    bringMainWindowForward()
+    return true
 }
 
 // LoopManager: instantiated after terminalManager so it can register onOutput.
@@ -812,8 +808,7 @@ const cronService: CronService = new CronService({
     focusSession: (sessionId, terminal) => {
         if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
             // the Loop tab, on that loop's terminal (it was the Loop window)
-            showLoopPage(sessionId)
-            return true
+            return showLoopPage(sessionId)
         }
         try {
             controlApiService.focusSession(sessionId, 'autocron', undefined, terminal)
@@ -1926,16 +1921,9 @@ app.whenReady().then(async () => {
     // ============================================
 
     // The main window's Loop tab came to the front or went behind (fb-1204 6a5d4ff2 — the Loop window is gone).
-    // The first one after a load also says the App is listening, so a show that waited for it goes now.
     ipcMain.on(LOOP_CHANNELS.pageActive, (event, active: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
         loopPageActive = active === true
-        if (pendingLoopShow) {
-            const terminalId = pendingLoopShow
-            pendingLoopShow = null
-            mainWindow.webContents.send(LOOP_CHANNELS.showPage, terminalId)
-            bringMainWindowForward()
-        }
     })
 
     // Get current LoopState snapshot.

@@ -149,18 +149,19 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
         [openedProjectIds, openTerminal, setSelectedProjectId]
     )
 
-    // On mount: open the terminal of the remembered project (or the first one)
+    // On mount: open the terminal of the remembered project (or the first one) — once the Loops tab shows: a
+    // terminal first drawn inside the hidden (display: none) Loops body would start its PTY with no box to fit
     const didInitRef = useRef(false)
     useEffect(() => {
         if (didInitRef.current) return
-        if (projects.length === 0) return
+        if (projects.length === 0 || tab !== 'loops') return
         didInitRef.current = true
 
         const firstId = projects.find((p) => p.id === remembered.projectId)?.id ?? projects[0].id
         setSelectedProjectId(firstId)
         setOpenedProjectIds([firstId])
         openTerminal(firstId)
-    }, [projects, openTerminal, setSelectedProjectId])
+    }, [projects, tab, openTerminal, setSelectedProjectId])
 
     // An attach run's «Open session» named a loop terminal: its project, on the Loops tab
     const revealedSeq = useRef<number | null>(null)

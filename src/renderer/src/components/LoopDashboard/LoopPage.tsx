@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { LoopDashboard } from './index'
@@ -24,7 +24,8 @@ export function LoopPage({ active, terminalFontSize, onClose, onBack, reveal }: 
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active, onBack)
-    useEffect(() => {
+    // a layout effect: told before the dashboard's own effects ask for the state, so no update falls between
+    useLayoutEffect(() => {
         window.api.setLoopPageActive(active)
     }, [active])
     // a closed tab is not in front: main stops sending

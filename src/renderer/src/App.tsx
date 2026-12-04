@@ -400,8 +400,7 @@ function App() {
             openLoopTab(LOOP_TAB_ID, 'Loop')
             setLoopReveal((prev) => ({ terminalId, seq: (prev?.seq ?? 0) + 1 }))
         })
-        // after the listener: says this App hears a show main kept while the window loaded, and that no Loop tab is
-        // in front yet (a reload drops it)
+        // no Loop tab is in front after a load (a reload drops the tab, and main may still think it is)
         window.api.setLoopPageActive(false)
         return off
     }, [isMainAppWindow, openLoopTab])
