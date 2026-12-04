@@ -142,7 +142,7 @@ const commandLists = new Map<string, Promise<ChatCommand[]>>()
 function commandsFor(transport: ChatTransport, sessionId: string): Promise<ChatCommand[]> {
     let list = commandLists.get(sessionId)
     if (!list) {
-        list = transport.listCommands(sessionId).catch(() => [])
+        list = transport.listCommands(sessionId).then((all) => all.filter((command) => command.source !== 'notice')).catch(() => [])
         commandLists.set(sessionId, list)
     }
     return list

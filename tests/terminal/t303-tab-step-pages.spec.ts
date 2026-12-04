@@ -10,7 +10,7 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult 
  * ⌘⇧. / ⌘⇧, step over the tab row as drawn — the Board and the Map are tabs in it. Row: Alpha · Bravo · Charlie ·
  * Board · Map. From Charlie ⌘⇧. → the Board in front; again → the Map; again → round to Alpha. ⌘⇧, back from Alpha →
  * the Map; again → the Board; again → Charlie; from the Board back to Charlie when it is the session under the page (the
- * page just goes behind). A page tab between two session tabs is stepped in its place (T300). ⌘] with a page in front
+ * page just goes behind). A page tab between two session tabs is stepped in its place (T306). ⌘] with a page in front
  * shows a session (decided:
  * ⌘[ ] stay «sidebar order», where page tabs have no place).
  *

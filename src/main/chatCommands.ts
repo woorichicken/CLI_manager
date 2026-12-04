@@ -148,6 +148,14 @@ function readHead(path: string): string | null {
 function frontmatter(path: string): Record<string, string> | null {
     const text = readHead(path)
     if (text === null) return null
+    return frontmatterFields(text)
+}
+
+/**
+ * A skill or command file's head (its first MAX_HEAD_BYTES) read into fields: the frontmatter's, and the body's
+ * first line under BODY_LINE. Exported for a remote host's files, which arrive as text (RemoteCommands).
+ */
+export function frontmatterFields(text: string): Record<string, string> {
     const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
     const fields: Record<string, string> = {}
     // No `description:`: the body's first non-empty line says what it is, as Claude Code shows it
@@ -172,6 +180,12 @@ function frontmatter(path: string): Record<string, string> | null {
 const BODY_LINE = '\0body'
 
 const isOff = (value: string | undefined): boolean => value !== undefined && ['false', 'no', 'off', '0'].includes(value.trim().toLowerCase())
+
+/** Whether a person may run it from the `/` menu (`user-invocable: false` is a skill only the agent calls). */
+export const isUserInvocable = (fields: Record<string, string>): boolean => !isOff(fields['user-invocable'])
+
+/** What the menu says it does: the frontmatter's description, else the body's first line (Claude's rule). */
+export const descriptionOf = (fields: Record<string, string>): string => fields.description || fields[BODY_LINE] || ''
 
 interface Budget {
     folders: number

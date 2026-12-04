@@ -446,8 +446,11 @@ export interface ChatCommand {
     /** without the leading `/` (Claude `review`, `plugin:skill`; Codex `prompts:name`) */
     name: string
     description: string
-    /** where it comes from, for the menu's groups */
-    source: 'builtin' | 'skill' | 'command' | 'project' | 'prompt'
+    /**
+     * where it comes from, for the menu's groups. `notice` is no command: a line the menu shows above the
+     * commands (a remote host's skills could not be read), never chosen or typed.
+     */
+    source: 'builtin' | 'skill' | 'command' | 'project' | 'prompt' | 'notice'
     /** typed with this (Codex skills: `$`); `/` when absent */
     trigger?: '$'
     /**

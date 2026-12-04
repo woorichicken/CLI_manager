@@ -78,6 +78,9 @@ export interface RemoteConversation {
     id: string
 }
 
+/** Turns off every mouse and focus report a terminal program can ask for (X10/normal/button/any, SGR, urxvt, focus). */
+const MOUSE_REPORTING_OFF = ['1000', '1002', '1003', '1004', '1006', '1015'].map((mode) => `\\033[?${mode}l`).join('')
+
 /** The tmux server we use on the host. A socket of our own keeps the person's tmux and its config out of it. */
 export const REMOTE_TMUX_SOCKET = 'climanager'
 
@@ -337,6 +340,14 @@ export function remoteCdArgument(cwd: string | undefined): string {
  *  - `terminal-overrides …smcup@:rmcup@` — no alternate screen, so lines that scroll off reach the
  *    app's own scrollback (bursts tmux redraws instead of scrolling still do not).
  *  - `status off` — no status bar under the agent's input box (screen readers look below the box).
+ *  - `mouse off` — tmux's default turned on in 3.8 (12-04, macmini). With it on, tmux takes the wheel: a
+ *    wheel up over a pane that did not ask for the mouse (a shell, an agent between screens) opened copy-mode,
+ *    where every key the app sent went to tmux's cursor, not the agent, and nothing in the app said so. Off,
+ *    tmux passes the mouse through only when the pane asks for it, as a local terminal does.
+ *  - `prefix None` — Ctrl-B is the agent's (Claude Code's «run in background»), not tmux's: with the
+ *    prefix, Ctrl-B then `[` opened copy-mode and Ctrl-B then `d` detached, which ended the session.
+ *  - a pane left in copy-mode is let go of on every (re)attach, so a session stuck before this fix frees itself.
+ * The three are this session's options (no `-g`): set after `new-session`, they touch no other session on our socket.
  */
 export function remoteInnerScript(target: RemoteTarget, sessionId: string): string {
     if (target.tmux) return remoteAttachScript(target.tmux)
@@ -349,7 +360,10 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
         'set-option', '-s', 'escape-time', '0', '\\;',
         'set-option', '-g', 'terminal-overrides', shQuote(',*:smcup@:rmcup@'), '\\;',
         'new-session', '-A', '-s', name, ...(inTmux ? [shQuote(inTmux)] : []), '\\;',
-        'set-option', 'status', 'off'
+        'set-option', 'status', 'off', '\\;',
+        'set-option', 'mouse', 'off', '\\;',
+        'set-option', 'prefix', 'None', '\\;',
+        'if-shell', '-F', shQuote('#{pane_in_mode}'), shQuote('send-keys -X cancel')
     ].join(' ')
     return [
         // this session's tmux session is not running there (the first start, or the host restarted — main tells
@@ -427,6 +441,10 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
         '  start=$(date +%s)',
         `  /bin/sh -c 'printf %s "$$" > "$0.ssh"; exec "$@"' "$0" ${ssh}`,
         '  code=$?',
+        // ssh is gone, but the app's terminal still reports the mouse (and focus) the host's program asked for:
+        // a wheel while it waits was echoed as `^[[<64;…M` and sent to the host on the next connect. tmux asks
+        // again on attach.
+        `  printf '${MOUSE_REPORTING_OFF}'`,
         `  [ "$code" -ne ${SSH_CONNECTION_FAILED} ] && [ "$code" -ne ${SSH_INTERRUPTED} ] && exit "$code"`,
         `  [ $(( $(date +%s) - start )) -ge ${RECONNECT_HELD_SECONDS} ] && n=0`,
         `  d=$(echo ${RECONNECT_DELAYS_SECONDS.join(' ')} | cut -d ' ' -f $((n + 1)))`,
