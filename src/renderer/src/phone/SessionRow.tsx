@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { Bot, Crown, MessageSquareText, Pin, TerminalSquare } from 'lucide-react'
+import { Bot, MessageSquareText, Pin, TerminalSquare } from 'lucide-react'
 import type { PhoneSession } from '../../../shared/phone'
+import { SESSION_ROLE_ICONS } from '../components/Sidebar/SessionRoleIcon'
 import { createLongPress } from './longPress'
 import { PhoneRenameBar } from './PhoneRenameBar'
 
@@ -55,12 +56,16 @@ function swallowPressEnd(): void {
 }
 
 /**
- * The icon in the row's slot, as the Mac sidebar row draws it (59886f9c): the crown of a session
- * orchestrating through the Control API, its template's logo, the robot of an AI-driven session —
- * and otherwise the phone's own mark of where a tap opens it (Chat or Terminal).
+ * The icon in the row's slot, as the Mac sidebar row draws it (59886f9c): the session's role (decision
+ * 0015 — a lead's mark since the crown went, decision 0020), its template's logo, the robot of an
+ * AI-driven session — and otherwise the phone's own mark of where a tap opens it (Chat or Terminal).
  */
 function RowIcon({ session, logo }: { session: PhoneSession; logo?: string }) {
-    if (session.icon === 'master') return <Crown size={14} className="phone-row-icon phone-row-icon-master" data-row-icon="master" />
+    if (session.icon === 'role' && session.workRole && SESSION_ROLE_ICONS[session.workRole]) {
+        // the phone page has its own CSS, not the Mac's Tailwind colours: phone.css colours each role
+        const Icon = SESSION_ROLE_ICONS[session.workRole]
+        return <Icon size={14} className={`phone-row-icon phone-row-role-${session.workRole}`} data-row-icon="role" data-work-role={session.workRole} />
+    }
     if (session.icon === 'logo' && logo) return <img src={logo} alt="" draggable={false} className="phone-row-icon phone-row-logo" data-row-icon="logo" />
     if (session.icon === 'ai') return <Bot size={14} className="phone-row-icon phone-row-icon-ai" data-row-icon="ai" />
     return session.agent ? <MessageSquareText size={14} className="phone-row-icon" data-row-icon="chat" /> : <TerminalSquare size={14} className="phone-row-icon" data-row-icon="terminal" />

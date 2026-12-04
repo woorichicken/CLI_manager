@@ -1,7 +1,7 @@
 import { ChatViewSettings } from './ChatViewSettings'
 import React, { useState, useEffect, useRef } from 'react'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
-import { Smartphone, PanelLeft, MessageSquare, Puzzle } from 'lucide-react'
+import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
 import { v4 as uuidv4 } from 'uuid'
@@ -10,6 +10,7 @@ import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
+import { RemoteHostsSettings } from './RemoteHosts/RemoteHostsSettings'
 import { CHANGELOG_URL } from '../constants/links'
 import { FeedbackModeSetting } from './Feedback/FeedbackModeSetting'
 import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
@@ -314,6 +315,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             label: 'Connections',
             items: [
                 { id: 'phone', label: 'Phone', icon: <Smartphone size={16} /> },
+                { id: 'remote-hosts', label: 'Remote hosts', icon: <Server size={16} /> },
                 { id: 'git', label: 'Git (Local)', icon: <GitBranch size={16} /> },
                 { id: 'github', label: 'GitHub', icon: <Github size={16} /> },
                 { id: 'port-monitoring', label: 'Port Monitoring', icon: <Monitor size={16} /> },
@@ -1475,6 +1477,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                     } : undefined}
                                 />
                             )}
+                            {activeCategory === 'remote-hosts' && <RemoteHostsSettings />}
 
                             {activeCategory === 'phone' && (
                                 <PhoneSettings

@@ -1070,13 +1070,6 @@ export interface OrchestratorInfo {
     openedCount: number
 }
 
-/** Main -> renderer: every current orchestrator, sent whole on each change. */
-export interface ControlApiMasters {
-    masters: Record<string, OrchestratorInfo>
-    /** Opened session id -> the orchestrator session id that opened it. */
-    openedBy: Record<string, string>
-}
-
 /** Environment variable every terminal gets, holding its own session id. */
 export const SESSION_ID_ENV = 'CLIMANAGER_SESSION_ID'
 /** Request header an orchestrator sets to the value of SESSION_ID_ENV. */
@@ -1227,6 +1220,11 @@ export interface SessionRelation {
     at: number
     /** Present on a conversation fork: the reply in `from` that opened `to`. */
     anchor?: SessionRelationAnchor
+    /**
+     * `'api'`: a `manual` pair the relation edit API added (decision 0020). Tells it apart from a pair the
+     * person dragged in, which is stored the same way — the API may take apart only what the API made.
+     */
+    source?: 'api'
     /**
      * The user removed it from the list. Kept so the next API call from the
      * same agent does not put it straight back; adding it by hand clears it.

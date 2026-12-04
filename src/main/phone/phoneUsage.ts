@@ -131,10 +131,15 @@ export class AgentSwapReader {
  * The login shell finds `aswap` where the user's PATH puts it (an app opened from Finder does not
  * inherit the terminal's PATH). No path is written here: it is whatever the user installed.
  */
-export function runAgentSwapInLoginShell(shell = process.env.SHELL || '/bin/zsh', timeoutMs = AGENT_SWAP_TIMEOUT_MS): AgentSwapRun {
+export function runAgentSwapInLoginShell(
+    shell = process.env.SHELL || '/bin/zsh',
+    timeoutMs = AGENT_SWAP_TIMEOUT_MS,
+    // `status`: only the active account — a remote session's «Follow aswap» (decision 0021)
+    subcommand: 'list' | 'status' = 'list'
+): AgentSwapRun {
     return () =>
         new Promise((resolve, reject) => {
-            const child = execFile(shell, ['-l', '-c', 'command -v aswap >/dev/null 2>&1 || exit 127; exec aswap list --json'], { timeout: timeoutMs, maxBuffer: AGENT_SWAP_MAX_BYTES, killSignal: 'SIGKILL' }, (error, stdout) => {
+            const child = execFile(shell, ['-l', '-c', `command -v aswap >/dev/null 2>&1 || exit 127; exec aswap ${subcommand} --json`], { timeout: timeoutMs, maxBuffer: AGENT_SWAP_MAX_BYTES, killSignal: 'SIGKILL' }, (error, stdout) => {
                 if (error) reject(error)
                 else resolve(stdout)
             })
