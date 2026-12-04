@@ -300,7 +300,7 @@ async function openPhone(app: ElectronApplication, url: string, partition: strin
     return phone
 }
 
-test('T292 1c521ddd on the phone: a device that types sees the picture, a view-only one keeps the chip', async () => {
+test('T292 1c521ddd · 451d891a on the phone: a device that types sees the picture and the «Agents» icon, a view-only one keeps the chip', async () => {
     test.setTimeout(180_000)
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t292-tmp-'))
     const day = path.join(tmp, 'climanager-chat', '2026-12-04')
@@ -310,13 +310,24 @@ test('T292 1c521ddd on the phone: a device that types sees the picture, a view-o
     const s = setup('phone', 5, [user(1, `@${picture} why does this keep failing`), answer(2, 'Looking at it.')])
     const statusFile = path.join(s.home, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
-    const page = await open(s, 5, 'T292 Phone', { env: { TMPDIR: `${tmp}/`, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile }, settings: { phone: { enabled: true, port: PHONE_PORT } } })
+    const page = await open(s, 5, 'T292 Phone', {
+        env: { TMPDIR: `${tmp}/`, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile },
+        settings: { phone: { enabled: true, port: PHONE_PORT }, controlApi: { enabled: true, port: 0 } },
+        sessions: [{ id: 't292-lead', name: 'T292 Lead' }]
+    })
     const { app } = result!
     const state = await page.evaluate(() => window.api.getPhoneState())
     const base = `http://127.0.0.1:${state.port}`
     const ref = encodeURIComponent(`attachment:${picture}`)
 
     const phone = await openPhone(app, `${base}/?session=t292-5&view=chat`, 't292-owner', true)
+    // a touch screen, as a phone is (the page reads `pointer: coarse` when it loads)
+    const cdp = await phone.context().newCDPSession(phone)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await phone.reload()
+    await phone.waitForLoadState('domcontentloaded')
+    expect(await phone.evaluate(() => window.matchMedia('(pointer: coarse)').matches)).toBe(true)
     const bubble = phone.locator('[data-testid="chat-view"][data-session-id="t292-5"] [data-testid="chat-turn"][data-role="user"]').filter({ hasText: 'why does this keep failing' })
     await expect(bubble).toHaveCount(1, { timeout: 20_000 })
     const thumb = bubble.getByTestId('chat-attachment-image')
@@ -328,6 +339,51 @@ test('T292 1c521ddd on the phone: a device that types sees the picture, a view-o
         fs.mkdirSync(path.join(process.env.T292_SHOTS, '1c521ddd'), { recursive: true })
         await phone.screenshot({ path: path.join(process.env.T292_SHOTS, '1c521ddd', `${process.env.T292_LABEL ?? 'after'}-390.png`) })
     }
+
+    // 451d891a on the phone: another session writes here — «Agents» shows as an icon (named, no words), inside 390, and hides it
+    const discoveryPath = path.join(s.home, 'clim', 'control-api.json')
+    await expect.poll(() => fs.existsSync(discoveryPath), { timeout: 15_000 }).toBe(true)
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf8')) as { url: string; token: string }
+    const sent = await fetch(`${discovery.url}/v1/sessions/t292-5/input`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't292', 'X-Caller-Session': 't292-lead' },
+        body: JSON.stringify({ text: '[Lead] phone check' })
+    })
+    expect(sent.status).toBe(200)
+    const phoneChat = phone.locator('[data-testid="chat-view"][data-session-id="t292-5"]')
+    const leadBubble = phoneChat.locator('[data-testid="chat-turn"][data-role="user"]').filter({ hasText: '[Lead] phone check' })
+    await expect(leadBubble).toHaveCount(1, { timeout: 20_000 })
+    const agents = phoneChat.getByTestId('chat-hide-agents')
+    await expect(agents).toBeVisible({ timeout: 10_000 })
+    await expect(agents).toHaveAttribute('aria-label', 'Agents')
+    expect((await agents.innerText()).trim()).toBe('')
+    const chipBox = (await agents.boundingBox())!
+    expect(chipBox.x + chipBox.width).toBeLessThanOrEqual(390)
+    if (process.env.T292_SHOTS) await phone.screenshot({ path: path.join(process.env.T292_SHOTS, '451d891a', `${process.env.T292_LABEL ?? 'after'}-390.png`) })
+    // the row under the message box: every chip inside the card, none on top of another (the model chip included)
+    const clash = await phoneChat.locator('.chat-composer-card').evaluate((card) => {
+        const edge = card.getBoundingClientRect()
+        const chips = [...card.querySelectorAll<HTMLElement>('.chat-meta-chip, .chat-chip, [data-testid="chat-model-chip"], [data-testid="chat-model-picker"]')]
+            .map((el) => ({ name: el.getAttribute('data-testid') ?? el.className, box: el.getBoundingClientRect() }))
+            .filter((c) => c.box.width > 0 && c.box.height > 0)
+        const out = chips.filter((c) => c.box.left < edge.left - 1 || c.box.right > edge.right + 1).map((c) => `outside: ${c.name}`)
+        const meets = (a: DOMRect, b: DOMRect): boolean => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
+        const holds = (a: DOMRect, b: DOMRect): boolean => a.left <= b.left + 1 && a.right >= b.right - 1 && a.top <= b.top + 1 && a.bottom >= b.bottom - 1
+        for (let i = 0; i < chips.length; i++) for (let j = i + 1; j < chips.length; j++) {
+            const a = chips[i].box, b = chips[j].box
+            // one chip drawn inside another (a picker inside its chip) is not a clash
+            if (meets(a, b) && !holds(a, b) && !holds(b, a)) out.push(`overlap: ${chips[i].name} × ${chips[j].name}`)
+        }
+        return out
+    })
+    expect(clash).toEqual([])
+    const at = (await agents.boundingBox())!
+    const point = { x: at.x + at.width / 2, y: at.y + at.height / 2 }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(agents).toHaveAttribute('aria-pressed', 'true')
+    await expect(leadBubble).toHaveCount(0)
+    await expect(phoneChat.locator('[data-testid="chat-turn"][data-role="user"]').filter({ hasText: 'why does this keep failing' })).toHaveCount(1)
 
     // a view-only device: the chip, and main gives it no picture for the ref
     await page.locator('[title^="Settings"]').first().click()

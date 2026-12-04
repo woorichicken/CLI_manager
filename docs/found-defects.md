@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 Chat — 세션을 연 직후 0.15초 안에 끌어 고른 글이 지워진다
+- Date: 2026-12-04
+- Where: `src/renderer/src/components/ChatView/Composer.tsx` `FOCUS_DELAY_MS`(150) 뒤 입력칸 자동 포커스.
+- What: Chat 을 연 뒤 0.15초 안에 답 글(인라인 code 포함)을 끌어 고르면, 늦게 오는 입력칸 포커스가 문서 선택을 지운다. 사람 손으로는 드물다 — 열자마자 끄는 경우만.
+- Surfaced by: fb-1204 62653864(T292 작성 중 — 시험은 1초 기다린 뒤 끈다).
+- Fix direction: 포커스 직전에 `window.getSelection()` 이 Chat 글 안에 펼쳐져 있으면(접힌 선택 아님) 포커스를 건너뛴다.
+
 ### 🐛 Settings › Plugins 「Open in a tab」 — 아무것도 안 바꿨는데 「Save or Cancel your other changes」 로 Settings 가 남는다
 - Date: 2026-12-03
 - Where: `src/renderer/src/components/Settings.tsx` 「Open in a tab」 처리(loaded ↔ 현재 settings·templates·loop JSON 비교).

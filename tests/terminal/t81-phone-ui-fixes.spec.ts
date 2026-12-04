@@ -502,7 +502,7 @@ test('T81 G9 a path in the chat is a link on a phone that may type: it opens ove
     await phone.close()
 })
 
-test('T81 G7 an attached picture shows as a chip in the sent bubble, not the app’s temporary path', async () => {
+test('T81 G7 an attached picture shows in the sent bubble (a thumbnail since fb-1204 1c521ddd), not the app’s temporary path', async () => {
     test.setTimeout(120_000)
     const { app, page, base } = await launch()
     const { phone, cdp } = await openPhone(app, base, `session=${NEW}&view=chat`, 't81-g7')
@@ -523,9 +523,11 @@ test('T81 G7 an attached picture shows as a chip in the sent bubble, not the app
     const bubble = phone.getByTestId('chat-user-text').last()
     await expect(bubble).toContainText('what is in it', { timeout: 10_000 })
     await expect(bubble).not.toContainText('climanager-chat')
-    await expect(bubble.getByTestId('chat-attachment-chip')).toHaveText(/Attached image/)
-    // it opens the file over the chat; only a view-only phone gets words instead of a button (T98)
-    expect(await bubble.getByTestId('chat-attachment-chip').evaluate((el) => el.tagName)).toBe('BUTTON')
+    // fb-1204 1c521ddd: the picture itself, not the «Attached image» chip — still a button (it opens the lightbox);
+    // only a view-only phone keeps the chip as words (T98, T292)
+    await expect(bubble.getByTestId('chat-attachment-image')).toBeVisible()
+    await expect(bubble.getByTestId('chat-attachment-chip')).toHaveCount(0)
+    expect(await bubble.getByTestId('chat-attachment-image').evaluate((el) => el.tagName)).toBe('BUTTON')
     await phone.close()
 })
 
