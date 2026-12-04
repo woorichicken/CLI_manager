@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import type { ChatCommand } from '../shared/conversation'
-import { isValidRemoteHost, shQuote } from '../shared/remoteSession'
+import { isValidRemoteHost, remoteHostLabel, shQuote } from '../shared/remoteSession'
 import { descriptionOf, frontmatterFields, isUserInvocable } from './chatCommands'
 import { maskSecretLines } from './maskSecrets'
 
@@ -219,16 +219,16 @@ export class RemoteCommands {
 
     /** A host that is not connected now: the menu says so, without an ssh. */
     static notConnected(host: string): RemoteCommandsResult {
-        return { commands: [], unavailable: `Host skills unavailable: not connected to ${host}.` }
+        return { commands: [], unavailable: `Host skills unavailable: not connected to ${remoteHostLabel(host)}.` }
     }
 
     private async read(host: string): Promise<RemoteCommandsResult> {
         if (!isValidRemoteHost(host)) return { commands: [], unavailable: 'Host skills unavailable.' }
         const sentinel = `__CLIM_CMDS_${Math.random().toString(36).slice(2)}__`
         const output = await this.run(host, remoteCommandsScript(sentinel))
-        if (output === 'timeout') return { commands: [], unavailable: `Host skills unavailable: ${host} did not answer.` }
+        if (output === 'timeout') return { commands: [], unavailable: `Host skills unavailable: ${remoteHostLabel(host)} did not answer.` }
         const commands = output ? parseRemoteCommands(output, sentinel, this.deps.macHome) : null
-        if (!commands) return { commands: [], unavailable: `Host skills unavailable: could not read them on ${host}.` }
+        if (!commands) return { commands: [], unavailable: `Host skills unavailable: could not read them on ${remoteHostLabel(host)}.` }
         return { commands }
     }
 

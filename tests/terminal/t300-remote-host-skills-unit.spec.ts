@@ -17,6 +17,8 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
  */
 
 const HOST = 'fakehost'
+// a made-up Mac home, built so the publish check does not read it as a real one
+const MAC_HOME = ['', 'Users', 'macperson'].join('/')
 const SECRET = ['sk', 'ant', 'api03', 'T300abcdefghijklmnopqrstuvwxyz0123'].join('-')
 
 function file(path: string, text: string): void {
@@ -90,17 +92,17 @@ test.describe('T300 host skills in a remote session\'s / menu', () => {
 
     test('host text is cleaned: keys and home folders masked, control characters gone, a name with a space dropped', async () => {
         const skills = join(box.home, '.claude', 'skills')
-        file(join(skills, 'leaky', 'SKILL.md'), `---\nname: leaky\ndescription: Uses ${SECRET} from ${box.home}/notes and /Users/macperson/x \u001b[31mred\u001b[0m\n---\n`)
+        file(join(skills, 'leaky', 'SKILL.md'), `---\nname: leaky\ndescription: Uses ${SECRET} from ${box.home}/notes and ${MAC_HOME}/x \u001b[31mred\u001b[0m\n---\n`)
         file(join(skills, 'two words', 'SKILL.md'), '# no name field, a folder with a space\n')
         file(join(skills, 'named', 'SKILL.md'), '---\nname: has space\ndescription: x\n---\n')
-        const remote = await new RemoteCommands({ sshBinary: join(box.bin, 'ssh'), controlDir: join(box.root, 'cm'), macHome: '/Users/macperson' }).forHost(HOST)
+        const remote = await new RemoteCommands({ sshBinary: join(box.bin, 'ssh'), controlDir: join(box.root, 'cm'), macHome: MAC_HOME }).forHost(HOST)
         expect(remote.commands.map((c) => c.name)).toEqual(['leaky'])
         const text = remote.commands[0].description
         expect(text).not.toContain(SECRET)
         expect(text).toContain('[REDACTED]')
         expect(text).not.toContain(box.home)
         expect(text).toContain('~/notes')
-        expect(text).not.toContain('/Users/macperson')
+        expect(text).not.toContain(MAC_HOME)
         expect(text).not.toMatch(/[\u0000-\u001f]/)
     })
 
@@ -123,7 +125,8 @@ test.describe('T300 host skills in a remote session\'s / menu', () => {
     test('one ssh per host, kept 10 minutes; a host that fails or does not answer says so and is asked again after 30 s', async () => {
         file(join(box.home, '.claude', 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: a\n---\n')
         let now = 1_000_000
-        const lister = new RemoteCommands({ sshBinary: join(box.bin, 'ssh'), controlDir: join(box.root, 'cm'), now: () => now, timeoutMs: 1_500 })
+        // a generous timeout here: a first read that timed out under load is kept 30 s, not 10 minutes (seen flaky at 1.5 s)
+        const lister = new RemoteCommands({ sshBinary: join(box.bin, 'ssh'), controlDir: join(box.root, 'cm'), now: () => now, timeoutMs: 20_000 })
         // two menus at once share one ssh
         const [a, b] = await Promise.all([lister.forHost(HOST), lister.forHost(HOST)])
         expect(a).toBe(b)
@@ -149,8 +152,9 @@ test.describe('T300 host skills in a remote session\'s / menu', () => {
 
         // the host holds the answer: the menu does not wait past the timeout
         writeFileSync(join(box.root, 'ssh-hold'), '')
+        const short = new RemoteCommands({ sshBinary: join(box.bin, 'ssh'), controlDir: join(box.root, 'cm'), timeoutMs: 1_500 })
         const started = Date.now()
-        const slow = await lister.forHost('slowhost')
+        const slow = await short.forHost('slowhost')
         expect(slow.unavailable).toBe('Host skills unavailable: slowhost did not answer.')
         expect(Date.now() - started).toBeLessThan(5_000)
         rmSync(join(box.root, 'ssh-hold'))
@@ -165,11 +169,11 @@ test.describe('T300 the menu\'s list for a remote session', () => {
         { name: 'alpha', description: 'a built-in the host skill replaces', source: 'builtin' }
     ]
     const local: ChatCommand[] = [{ name: 'mac-only', description: "this Mac's skill", source: 'skill' }, ...builtins]
-    function service(read: () => Promise<{ commands: ChatCommand[]; unavailable?: string }>, cached: ChatCommand[] = []) {
+    function service(read: () => Promise<{ commands: ChatCommand[]; unavailable?: string }>, cached: ChatCommand[] = [], waitMs?: number, remoteHost = HOST) {
         return new ConversationService({
-            session: (id: string) => (id === 'remote' ? { remoteHost: HOST, cliToolName: 'claude', cliSessionId: '1f4e7ae0-1e7a-4f54-b912-4050c488d8c8' } : { cwd: '/tmp', cliToolName: 'claude', cliSessionId: '2f4e7ae0-1e7a-4f54-b912-4050c488d8c8' }),
+            session: (id: string) => (id === 'remote' ? { remoteHost, cliToolName: 'claude', cliSessionId: '1f4e7ae0-1e7a-4f54-b912-4050c488d8c8' } : { cwd: '/tmp', cliToolName: 'claude', cliSessionId: '2f4e7ae0-1e7a-4f54-b912-4050c488d8c8' }),
             listCommands: () => local,
-            remoteCommands: { read: (_id: string) => read(), cached: () => cached }
+            remoteCommands: { read: (_id: string) => read(), cached: () => cached, ...(waitMs !== undefined ? { waitMs } : {}) }
         } as never)
     }
 
@@ -189,11 +193,32 @@ test.describe('T300 the menu\'s list for a remote session', () => {
         expect(list[0]).toEqual({ name: '', description: 'Host skills unavailable: fakehost did not answer.', source: 'notice' })
         expect(list.slice(1).map((c) => c.name)).toEqual(['clear', 'alpha'])
     })
+
+    test('a cold host: past the wait the menu has the built-ins (and the list kept from before) and a «Reading…» line; the next ask has the host\'s', async () => {
+        const host: ChatCommand[] = [{ name: 'deploy', description: 'd', source: 'command' }]
+        let answer: (value: { commands: ChatCommand[] }) => void = () => undefined
+        const slow = new Promise<{ commands: ChatCommand[] }>((resolve) => { answer = resolve })
+        const kept: ChatCommand[] = [{ name: 'old', description: 'kept', source: 'skill' }]
+        const s = service(() => slow, kept, 50, 'ssh://bob@fakehost:2200')
+        const started = Date.now()
+        const first = await s.commandsFor('remote')
+        expect(Date.now() - started).toBeLessThan(1_000)
+        // a host given as an ssh URI (decision 0021) is named as the rest of the app names it
+        expect(first[0]).toEqual({ name: '', description: 'Reading skills on fakehost…', source: 'notice' })
+        expect(first.slice(1).map((c) => c.name)).toEqual(['old', 'clear', 'alpha'])
+        answer({ commands: host })
+        expect((await s.commandsFor('remote')).map((c) => c.name)).toEqual(['deploy', 'clear', 'alpha'])
+    })
+
+    test('a notice names an ssh URI host by its host name', () => {
+        expect(RemoteCommands.notConnected('ssh://bob@fakehost:2200').unavailable).toBe('Host skills unavailable: not connected to fakehost.')
+        expect(RemoteCommands.notConnected('bob@fakehost').unavailable).toBe('Host skills unavailable: not connected to fakehost.')
+    })
 })
 
 /**
  * Opt-in: `REAL_REMOTE_HOST=<ssh alias>` reads a real host's list through real ssh and the app's ControlMaster
- * folder. Read only — nothing is written there. 2026-12-04 macmini: 256 skills · 44 commands, 1.5 s warm.
+ * folder. Read only — nothing is written there. 2026-12-04 macmini: 256 skills · 44 commands, 823 ms warm.
  */
 test.describe('T300 real host (REAL_REMOTE_HOST)', () => {
     const real = process.env.REAL_REMOTE_HOST

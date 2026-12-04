@@ -105,10 +105,13 @@ needs ssh access and, to survive a dropped connection, tmux.
   Mac's rules (`chatCommands.ts`: `<config>/skills/<name>/SKILL.md` one level, `<config>/commands` three levels,
   regular files only, the first 16 KB, `user-invocable: false` out; the host's `CLAUDE_CONFIG_DIR`); the host sends
   each file's frontmatter and first body line, one awk for all of them. One ssh over the Chat's kept connection
-  (ControlPath), when a menu first asks, kept 10 minutes (30 s after a failure); the menu waits up to 15 s (macmini: 1.5 s
-  warm, 5.7 s cold — its login shell takes 4 s). Host text is not trusted: names with a space or control character are
-  dropped, descriptions are one printable line of 300 characters with keys and both home folders masked. A host that is
-  not connected or does not answer leaves the built-ins and one line, «Host skills unavailable: …». The phone's `/` is the
+  (ControlPath), when a menu first asks, kept 10 minutes (30 s after a failure); the ssh is given up after 15 s (macmini:
+  0.8–1.5 s warm, 5.7 s cold — its login shell takes 4 s). The menu waits 1.5 s for it, then shows the built-ins (and the
+  list read before) with «Reading skills on <host>…» while the read goes on. Host text is not trusted: names with a space
+  or control character are dropped, descriptions are one printable line of 300 characters with keys and both home folders
+  masked. A host that is not connected or does not answer leaves the built-ins and one line, «Host skills unavailable: …»
+  (the host named as the sidebar names it, `remoteHostLabel`). While a notice line shows, the open menu asks again every
+  2 s — main answers a disconnected host without an ssh — so it fills in on reconnect. The phone's `/` is the
   same list (`ConversationService.commandsFor`). Project skills (`.claude/skills` in the host folder) and plugins are not
   read yet.
 - **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the

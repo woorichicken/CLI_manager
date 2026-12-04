@@ -26,6 +26,7 @@ import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from 
 import type { TranscriptReader } from './TranscriptReader'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
+import { remoteHostLabel } from '../shared/remoteSession'
 import type { SessionRelationAnchor } from '../shared/types'
 import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
@@ -202,6 +203,8 @@ export interface ConversationServiceDeps {
     remoteCommands?: {
         read(sessionId: string): Promise<{ commands: ChatCommand[]; unavailable?: string }>
         cached(sessionId: string): ChatCommand[]
+        /** How long the menu waits for the host before it answers with what it has (tests: shorter). */
+        waitMs?: number
     }
     /** The Mac's home folder, for `~/` paths in the chat. */
     home?: string
@@ -1053,8 +1056,22 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const agent = drivenAgentOf(info)
         if (!info?.remoteHost || !agent || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
-        const host = await this.deps.remoteCommands.read(sessionId)
-        const list = withBuiltins(host.commands, this.deps.listCommands(agent, undefined))
+        const all = this.deps.listCommands(agent, undefined)
+        const reading = this.deps.remoteCommands.read(sessionId).catch(() => ({ commands: [], unavailable: 'Host skills unavailable.' }))
+        // A cold host takes seconds (macmini 5.7 s: the login shell alone 4 s): the menu does not stay blank for
+        // that. Past the wait it shows the built-ins (and any list kept from before) with a line saying the host's
+        // are being read; the read goes on, and the menu asks again while that line shows (Composer).
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const waited = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), this.deps.remoteCommands?.waitMs ?? REMOTE_COMMANDS_MENU_WAIT_MS)
+        })
+        const host = await Promise.race([reading, waited])
+        clearTimeout(timer)
+        if (!host) {
+            const line = `Reading skills on ${remoteHostLabel(info.remoteHost)}…`
+            return [{ name: '', description: line, source: 'notice' }, ...withBuiltins(this.deps.remoteCommands.cached(sessionId), all)]
+        }
+        const list = withBuiltins(host.commands, all)
         return host.unavailable ? [{ name: '', description: host.unavailable, source: 'notice' }, ...list] : list
     }
 
@@ -1561,6 +1578,10 @@ function agentOf(info: ConversationSessionInfo | null): ChatAgent | null {
 function readsOnly(agent: ChatAgent | null): boolean {
     return agent === 'agy' || agent === 'opencode'
 }
+
+/** The `/` menu's wait for a remote host's list before it shows the built-ins and a «Reading skills…» line (a warm
+ *  host answers in about 1 s — macmini 0.8–1.5 s). */
+export const REMOTE_COMMANDS_MENU_WAIT_MS = 1_500
 
 /** The agent when the chat drives it (sends, answers, forks); null for one it only reads (agy). */
 function drivenAgentOf(info: ConversationSessionInfo | null): ConversationAgent | null {

@@ -41,6 +41,8 @@ const FOCUS_DELAY_MS = 150
 const MAX_ROWS = 10
 /** Wait this long after a keystroke before asking for files. */
 const FILE_SEARCH_DELAY_MS = 120
+/** While the `/` menu shows a notice row (a remote host's skills not read yet), how often it asks again. */
+const COMMAND_NOTICE_RETRY_MS = 2_000
 /** A picture bigger than this gets no thumbnail on its tile. */
 const MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 /** The "characters left" hint shows past this share of the limit. */
@@ -168,6 +170,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const [attachments, setAttachments] = useState<Attachment[]>([])
     const [commands, setCommands] = useState<ChatCommand[] | null>(null)
     const [commandNotice, setCommandNotice] = useState<string | null>(null)
+    // bumped to ask for the list again while it keeps the old one on screen (a notice row: the host may answer now)
+    const [commandsAsk, setCommandsAsk] = useState(0)
+    const commandsAskedRef = useRef(0)
     const [files, setFiles] = useState<string[]>([])
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
@@ -188,6 +193,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setNotice(null)
         setBusyDraft(null)
         setCommands(null)
+        setCommandNotice(null)
         setAttachments([])
         // The terminal under the chat may still hold focus: keys would go to it unseen.
         // Take focus only from it (or from nothing), never from another input.
@@ -343,7 +349,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const quickNamesSkill = preferences.showQuickReplies === true && quickReplies.some(mayNameCommand)
     const wantsCommands = trigger?.kind === 'slash' || mayNameCommand(text) || quickNamesSkill
     useEffect(() => {
-        if (!wantsCommands || commands !== null) return
+        if (!wantsCommands || (commands !== null && commandsAskedRef.current === commandsAsk)) return
+        commandsAskedRef.current = commandsAsk
         let live = true
         void transport
             .listCommands(sessionId)
@@ -356,7 +363,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return () => {
             live = false
         }
-    }, [wantsCommands, commands, sessionId, transport])
+    }, [wantsCommands, commands, commandsAsk, sessionId, transport])
+    // A notice row (a remote host not connected, not answering, or still being read) is not the last word: while the
+    // `/` menu is open, ask again now and then — main answers it without an ssh, or from the read it started.
+    const slashMenuOpen = trigger?.kind === 'slash'
+    useEffect(() => {
+        if (!slashMenuOpen || !commandNotice) return
+        const timer = setTimeout(() => setCommandsAsk((n) => n + 1), COMMAND_NOTICE_RETRY_MS)
+        return () => clearTimeout(timer)
+    }, [slashMenuOpen, commandNotice, commands])
 
     const fileQuery = trigger?.kind === 'file' ? trigger.query : null
     useEffect(() => {
