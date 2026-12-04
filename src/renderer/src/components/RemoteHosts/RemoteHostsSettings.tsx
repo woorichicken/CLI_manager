@@ -20,7 +20,7 @@ export function useRemoteHosts(): RemoteHost[] | null {
 }
 
 /**
- * Settings › Remote hosts (decision 0020): the hosts New session's «Where» offers. Saved here through its own
+ * Settings › Remote hosts (decision 0021): the hosts New session's «Where» offers. Saved here through its own
  * calls, never through Settings' Save. ~/.ssh/config is only read, for «Import from ssh config».
  */
 export function RemoteHostsSettings() {

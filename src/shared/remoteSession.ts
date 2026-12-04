@@ -28,12 +28,12 @@ export interface RemoteTarget {
      */
     conversation?: RemoteConversation
     /**
-     * The Settings › Remote hosts entry it was opened from (decision 0020). Only a note: `host` is what ssh is
+     * The Settings › Remote hosts entry it was opened from (decision 0021). Only a note: `host` is what ssh is
      * given, so editing, turning off or deleting the entry never changes this session. Unset for v1.43.0 sessions.
      */
     hostId?: string
     /**
-     * The Claude account its agent logs in as (decision 0020): decided once, when the session is made, from
+     * The Claude account its agent logs in as (decision 0021): decided once, when the session is made, from
      * the host entry (a fixed name, or the account agent-swap has active on this Mac). Only the name: the token
      * is a file on the host (`~/.config/climanager-tokens/token-<name>`) the host's shell reads inside the
      * tmux session's command, so its value is never in the app, the launcher, an argv or a log. Reattaching
@@ -211,7 +211,7 @@ export function remoteTmuxSessionName(sessionId: string): string {
 
 /**
  * ssh's URI destination with a port (`ssh://[user@]host:port`) — how a remote host entry's `host:port`
- * reaches ssh (decision 0020): every ssh the app runs passes the destination as is, so the port needs no
+ * reaches ssh (decision 0021): every ssh the app runs passes the destination as is, so the port needs no
  * second field. User and host start with a letter, digit or `_` (never `-`); the port is 1–65535.
  */
 const SSH_URI_PATTERN = /^ssh:\/\/(?:([A-Za-z0-9_][A-Za-z0-9._-]{0,63})@)?([A-Za-z0-9_][A-Za-z0-9._-]{0,252}):([0-9]{1,5})$/
@@ -227,7 +227,7 @@ export function parseSshUri(value: string): { user?: string; host: string; port:
 
 /**
  * An ssh destination we are willing to pass to ssh: letters, digits, `.`, `_`, `-`, `@`, not starting with `-` —
- * or ssh's URI form with a port (`ssh://user@host:2222`, decision 0020). A leading `-` would turn into an ssh
+ * or ssh's URI form with a port (`ssh://user@host:2222`, decision 0021). A leading `-` would turn into an ssh
  * option (`-oProxyCommand=…` runs a local command), and anything else is either a typo or a shell
  * metacharacter. Keys and other options belong in ~/.ssh/config.
  */

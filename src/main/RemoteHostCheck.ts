@@ -18,7 +18,7 @@ export const CHECK_MAX_TOKENS = 12
 /**
  * The script the host's login shell runs for a Check: one `key=value` line each, `-` when a program is not
  * there. From `claude auth status` only `loggedIn` and `authMethod` are printed — its email and org stay on
- * the host (decision 0020).
+ * the host (decision 0021).
  */
 export function remoteHostCheckScript(): string {
     const version = (key: string, program: string, args: string): string =>
@@ -33,7 +33,7 @@ export function remoteHostCheckScript(): string {
         `  printf 'claudeLogin=%s\\n' "$(printf '%s' "$s" | grep -o '"loggedIn": *[a-z]*' | head -n 1 | sed 's/.*: *//')"`,
         `  printf 'claudeAuth=%s\\n' "$(printf '%s' "$s" | grep -o '"authMethod": *"[A-Za-z0-9._-]*"' | head -n 1 | sed 's/.*: *"//; s/"$//')"`,
         'fi',
-        // setup tokens (decision 0020): each one's name and whether Claude logs in with it. The value goes into
+        // setup tokens (decision 0021): each one's name and whether Claude logs in with it. The value goes into
         // claude's environment only; nothing of it is printed. `ls` and not a glob: zsh fails a glob that matches nothing.
         `if [ -d "$HOME"/${REMOTE_CLAUDE_TOKEN_DIR} ]; then`,
         `  ls -1 "$HOME"/${REMOTE_CLAUDE_TOKEN_DIR} 2>/dev/null | grep '^token-' | head -n ${CHECK_MAX_TOKENS} | while IFS= read -r b; do`,

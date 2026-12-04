@@ -342,7 +342,7 @@ User Action (Renderer)
   gettingStarted?: { startedAt, dismissed, done: { folder?, agent?, chat? } },  // first-run checklist (shared/gettingStarted.ts) — own key, not inside settings
   settings: UserSettings,           // settings.controlApi = { enabled, port }
   controlApiToken?: string,         // Kept outside settings so a stale save-settings cannot rotate it
-  remoteHosts?: [{ id, name, target, defaultCwd?, enabled, claudeAccount?: { mode: 'aswap' } | { mode: 'fixed', name }, createdAt, updatedAt? }],  // Settings › Remote hosts (RemoteHostStore, decision 0020) — own key and IPC, not inside settings; a session keeps its own remote.host
+  remoteHosts?: [{ id, name, target, defaultCwd?, enabled, claudeAccount?: { mode: 'aswap' } | { mode: 'fixed', name }, createdAt, updatedAt? }],  // Settings › Remote hosts (RemoteHostStore, decision 0021) — own key and IPC, not inside settings; a session keeps its own remote.host
   sessionFolders?: [                // All sessions view folders (SessionFolders) — membership is on the session
     { id: string, name: string, isExpanded?: boolean, createdAt: number }
   ],

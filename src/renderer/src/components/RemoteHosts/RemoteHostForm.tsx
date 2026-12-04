@@ -13,7 +13,7 @@ interface RemoteHostFormProps {
 const fieldClass = 'min-w-0 bg-white/5 border border-white/10 rounded px-2 py-1 text-xs text-white outline-none focus:border-blue-500/50 placeholder-gray-600'
 
 /**
- * Add or edit one remote host (decision 0020): a name, the ssh target and a default folder. Main checks
+ * Add or edit one remote host (decision 0021): a name, the ssh target and a default folder. Main checks
  * it again on save; the line under the fields is main's reason when it refuses.
  */
 export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHostFormProps) {

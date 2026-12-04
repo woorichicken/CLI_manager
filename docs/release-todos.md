@@ -29,7 +29,7 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **`clim hosts` and `clim open --host <name>` with Settings › Remote hosts** (decision 0020, branch `feat/remote-hosts-1203`)
+- **`clim hosts` and `clim open --host <name>` with Settings › Remote hosts** (decision 0021, branch `feat/remote-hosts-1203`)
   - **Waits for**: the release that carries Settings › Remote hosts — `GET /v1/hosts` answers 200 (an older app 404s).
   - **Do**: in `~/skills/macbook-cc/climanager-session/scripts/clim.mjs` add `clim hosts` (`GET /v1/hosts`: name · target ·
     on/off) and `clim hosts check <name>` (`POST /v1/hosts/:host/check`, one line per field), marked `앱 1.44+`. `--host`

@@ -34,7 +34,7 @@ interface NewSessionDialogProps {
     /** Which surface opened it — for tests and reports. */
     source: 'related' | 'all-sessions'
     /**
-     * Offer «Where»: this Mac or a host that is on in Settings › Remote hosts (decisions 0018, 0020). The project
+     * Offer «Where»: this Mac or a host that is on in Settings › Remote hosts (decisions 0018, 0021). The project
      * still files the session in the sidebar; on a host it starts in «Folder on host» instead of the project's folder.
      */
     allowRemote?: boolean
@@ -53,7 +53,7 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
     const [workspaceId, setWorkspaceId] = useState(defaultWorkspaceId)
     const allHosts = useRemoteHosts()
     const hosts = (allHosts ?? []).filter(entry => entry.enabled && remoteHostDestination(entry.target))
-    // the picked entry's id ('' = this Mac); main turns it into the ssh destination (decision 0020)
+    // the picked entry's id ('' = this Mac); main turns it into the ssh destination (decision 0021)
     const [hostId, setHostId] = useState(THIS_MAC)
     const hostEntry = hosts.find(entry => entry.id === hostId)
     const host = hostEntry ? remoteHostDestination(hostEntry.target) ?? THIS_MAC : THIS_MAC

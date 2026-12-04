@@ -70,7 +70,7 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
 }
 
 /**
- * One entry of Settings › Remote hosts: on/off, Check, Edit, Delete (decision 0020). Turning it off or
+ * One entry of Settings › Remote hosts: on/off, Check, Edit, Delete (decision 0021). Turning it off or
  * deleting it never touches a session already open on that host.
  */
 export function RemoteHostRow({ host }: { host: RemoteHost }) {

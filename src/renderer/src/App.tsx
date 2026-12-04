@@ -1932,7 +1932,7 @@ function App() {
         setSettingsOpen(true)
     }
 
-    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0020)
+    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0021)
     useEffect(() => {
         const onOpen = (event: Event): void => {
             const category = (event as CustomEvent<unknown>).detail

@@ -18,7 +18,7 @@ import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { sandbox } from './fixtures/fake-ssh-host'
 
 /**
- * T276 — Settings › Remote hosts, without Electron (decision 0020): how a target becomes an ssh destination and
+ * T276 — Settings › Remote hosts, without Electron (decision 0021): how a target becomes an ssh destination and
  * what it refuses, the stored list, lookups and the «off stops new sessions» rule, the Check against a fake host
  * (and that nothing but `loggedIn`/`authMethod` leaves it), and a port reaching every ssh the app runs.
  */

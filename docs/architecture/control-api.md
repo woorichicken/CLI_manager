@@ -128,7 +128,7 @@ the `climanager-session` skill (`clim fork`) say so; an agent does not split on 
 
 ## Remote hosts
 
-Decision [0020](../decisions/0020-remote-hosts-are-a-list-in-the-app.md). Settings › Remote hosts is the app's list of
+Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md). Settings › Remote hosts is the app's list of
 hosts for remote sessions (0018). The API **reads** it and runs **Check**; adding, editing and deleting are the person's,
 in Settings.
 

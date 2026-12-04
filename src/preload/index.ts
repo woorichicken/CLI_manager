@@ -23,7 +23,7 @@ const api = {
     // Remote sessions (decision 0018): the line that starts the terminal's ssh launcher, and the ssh config's hosts.
     getRemoteLaunchCommand: (sessionId: string): Promise<string | undefined> => ipcRenderer.invoke('get-remote-launch-command', sessionId),
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
-    // Settings › Remote hosts (decision 0020): the app's own list; saved through these calls, not Settings' Save.
+    // Settings › Remote hosts (decision 0021): the app's own list; saved through these calls, not Settings' Save.
     listRemoteHosts: (): Promise<RemoteHost[]> => ipcRenderer.invoke('remote-hosts-list'),
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),

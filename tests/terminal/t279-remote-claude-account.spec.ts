@@ -9,7 +9,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { REMOTE_CLAUDE_TOKEN_DIR, remoteTmuxSessionName, shQuote } from '../../src/shared/remoteSession'
 
 /**
- * T279 — a remote host's Claude account in the app (decision 0020): a fake ssh host (`CLIMANAGER_TEST_SSH`) with
+ * T279 — a remote host's Claude account in the app (decision 0021): a fake ssh host (`CLIMANAGER_TEST_SSH`) with
  * setup tokens, and a fake agent-swap (`CLIMANAGER_AGENT_SWAP_FAKE`, test mode only).
  *
  * Settings: set a host to «Follow aswap», another to one account; Check lists the host's tokens with each one's

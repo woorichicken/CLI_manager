@@ -1,5 +1,5 @@
 /**
- * Settings › Remote hosts (decision 0020): the hosts the app offers for remote sessions, kept in its own
+ * Settings › Remote hosts (decision 0021): the hosts the app offers for remote sessions, kept in its own
  * list instead of read from ~/.ssh/config. Pure — no Node APIs — so main, the Control API and the renderer
  * check and look up entries with the same rules.
  */
@@ -13,12 +13,12 @@ export interface RemoteHost {
     target: string
     /** Folder on the host a new session starts in unless another is typed. Unset = the home folder there. */
     defaultCwd?: string
-    /** Off: not offered for new sessions; sessions already open keep running (decision 0020). */
+    /** Off: not offered for new sessions; sessions already open keep running (decision 0021). */
     enabled: boolean
     createdAt: number
     updatedAt?: number
     /**
-     * The Claude account new sessions on this host log in as (decision 0020). Unset = none: the agent uses
+     * The Claude account new sessions on this host log in as (decision 0021). Unset = none: the agent uses
      * whatever login the host has. The token itself is a file on the host; the app keeps only this choice.
      */
     claudeAccount?: RemoteHostClaudeAccount
@@ -195,7 +195,7 @@ export interface RemoteHostCheckResult {
 }
 
 /**
- * The host a new remote session goes to (decision 0020). `hostId` (the dialog) must name an entry that is
+ * The host a new remote session goes to (decision 0021). `hostId` (the dialog) must name an entry that is
  * on. `host` (the Control API) is looked up like `findRemoteHost`: an entry that is on gives its destination,
  * one that is off is refused; a value in no entry is passed on as a raw destination (v1.43.0 callers).
  */

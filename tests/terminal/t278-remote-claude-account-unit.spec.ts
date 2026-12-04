@@ -20,7 +20,7 @@ import { runAgentSwapInLoginShell } from '../../src/main/phone/phoneUsage'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 
 /**
- * T278 — a remote host's Claude account (decision 0020), without Electron: the entry's choice (none · follow
+ * T278 — a remote host's Claude account (decision 0021), without Electron: the entry's choice (none · follow
  * aswap · one name) and its checks, `aswap status --json` read for the active alias only, the account decided
  * once per new session, and on a fake host that the token is read inside the pane — it reaches the agent's
  * environment (a compound command and the shell after it too) and is in no launcher, argv or log. The Check

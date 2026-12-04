@@ -14,7 +14,7 @@ export interface RemoteHostKeyStore {
 export type RemoteHostResult = { ok: true; host: RemoteHost } | { ok: false; error: RemoteHostInputError | 'not_found' }
 
 /**
- * Settings › Remote hosts (decision 0020): the app's own list of hosts for remote sessions. It is saved
+ * Settings › Remote hosts (decision 0021): the app's own list of hosts for remote sessions. It is saved
  * through its own calls, never through the Settings window's Save (that window writes `settings` whole).
  * Editing, turning off or deleting an entry never touches a session: a session keeps its own destination.
  */

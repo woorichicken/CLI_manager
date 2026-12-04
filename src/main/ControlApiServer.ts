@@ -534,7 +534,7 @@ export class ControlApiServer {
                     caller
                 })
             ),
-            // Settings › Remote hosts (decision 0020): read and Check only — adding, editing, deleting are the person's
+            // Settings › Remote hosts (decision 0021): read and Check only — adding, editing, deleting are the person's
             route('GET', '/v1/hosts', () => service.listRemoteHosts()),
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/inbox', ({ query }) => {

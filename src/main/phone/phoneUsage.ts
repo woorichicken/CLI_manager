@@ -134,7 +134,7 @@ export class AgentSwapReader {
 export function runAgentSwapInLoginShell(
     shell = process.env.SHELL || '/bin/zsh',
     timeoutMs = AGENT_SWAP_TIMEOUT_MS,
-    // `status`: only the active account — a remote session's «Follow aswap» (decision 0020)
+    // `status`: only the active account — a remote session's «Follow aswap» (decision 0021)
     subcommand: 'list' | 'status' = 'list'
 ): AgentSwapRun {
     return () =>

@@ -500,11 +500,11 @@ export interface ControlApiDeps {
      * null. Text typed then would reach the launcher on this Mac, not the host.
      */
     remoteInputRefusal?: (sessionId: string) => string | null
-    /** Settings › Remote hosts (decision 0020) — `GET /v1/hosts`, and `host` on open. Absent: an empty list. */
+    /** Settings › Remote hosts (decision 0021) — `GET /v1/hosts`, and `host` on open. Absent: an empty list. */
     remoteHosts?: () => RemoteHost[]
     /** One Check of a host (ssh, BatchMode) — `POST /v1/hosts/:host/check`. Absent: 503. */
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
-    /** The account a new remote session on an entry starts with (decision 0020) — never throws. */
+    /** The account a new remote session on an entry starts with (decision 0021) — never throws. */
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The Loop window's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
@@ -723,7 +723,7 @@ export class ControlApiService {
         const command = this.resolveCommand(input.template, input.command)
         let remote: RemoteTarget | undefined
         if (input.host !== undefined) {
-            // Settings › Remote hosts (decision 0020): an entry (id, name or target) gives its destination and
+            // Settings › Remote hosts (decision 0021): an entry (id, name or target) gives its destination and
             // folder; one that is off opens nothing. A value in no entry is a raw ssh destination, as in v1.43.0.
             let host: unknown = input.host
             let hostId: string | undefined
@@ -1506,7 +1506,7 @@ export class ControlApiService {
     }
 
     // ------------------------------------------------------------------
-    // Remote hosts (decision 0020) — read and Check only; editing is the person's, in Settings
+    // Remote hosts (decision 0021) — read and Check only; editing is the person's, in Settings
     // ------------------------------------------------------------------
 
     listRemoteHosts(): { hosts: ApiRemoteHost[] } {
@@ -2259,7 +2259,7 @@ function resolveKey(key: string): string {
     )
 }
 
-/** A Settings › Remote hosts entry as the API shows it (decision 0020). `destination` is what ssh is given. */
+/** A Settings › Remote hosts entry as the API shows it (decision 0021). `destination` is what ssh is given. */
 export interface ApiRemoteHost {
     id: string
     name: string

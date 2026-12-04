@@ -53,7 +53,7 @@ needs ssh access and, to survive a dropped connection, tmux.
   silent for seconds, and an early Enter answers whatever the agent shows first (T237: `sleep 4; agent --claude-trust`).
 - **Host names:** an ssh destination — letters, digits, `. _ - @`, not starting with `-` (a leading
   `-` would be an ssh option such as `-oProxyCommand`). Keys belong in `~/.ssh/config`. *Amended by
-  [0020](0020-remote-hosts-are-a-list-in-the-app.md) (2026-12-03):* hosts come from Settings › Remote hosts, not
+  [0021](0021-remote-hosts-are-a-list-in-the-app.md) (2026-12-03):* hosts come from Settings › Remote hosts, not
   `~/.ssh/config`, and a port is passed as ssh's URI form `ssh://user@host:port` — the only other form accepted.
 - **Connection (2nd stage ①):** the launcher prints `connecting` before ssh and `waiting` after a 255, the host's
   script prints `connected` first thing — as an OSC (`6973;climanager-remote;…`) xterm does not draw, so the state

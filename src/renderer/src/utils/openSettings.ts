@@ -1,6 +1,6 @@
 /**
  * Opening a Settings tab from a part of the window that App does not pass props into (New session's «Add a
- * remote host…», decision 0020). App listens for this and opens Settings on that tab.
+ * remote host…», decision 0021). App listens for this and opens Settings on that tab.
  */
 export const OPEN_SETTINGS_EVENT = 'climanager:open-settings'
 

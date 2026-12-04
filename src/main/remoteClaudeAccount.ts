@@ -24,7 +24,7 @@ export function aswapActiveAlias(stdout: string): string | null {
 }
 
 /**
- * The account a new remote session starts with (decision 0020), decided once, here, from the host entry's
+ * The account a new remote session starts with (decision 0021), decided once, here, from the host entry's
  * choice. «Follow aswap» asks agent-swap on this Mac which account is active now; when it cannot say, the
  * session starts without one and keeps the reason. Never throws: an account never stops a session.
  */

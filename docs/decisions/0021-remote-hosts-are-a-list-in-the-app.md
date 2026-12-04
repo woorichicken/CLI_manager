@@ -6,7 +6,7 @@ owner: maintainer
 last-reviewed: 2026-12-03
 ---
 
-# 0020. Remote hosts are a list the app keeps; turning one off stops only new sessions
+# 0021. Remote hosts are a list the app keeps; turning one off stops only new sessions
 
 Amends [0018](0018-remote-sessions-over-ssh-and-tmux.md): its «Host names» rule (ports and users only in
 `~/.ssh/config`) and the New session dialog's Where reading `~/.ssh/config`.

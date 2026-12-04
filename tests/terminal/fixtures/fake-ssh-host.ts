@@ -86,7 +86,7 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
             'target() { t=$1; echo "${t#=}"; }',
             'while [ $# -gt 0 ]; do',
             '  case "$1" in',
-            // the host Check (decision 0020) asks for the version
+            // the host Check (decision 0021) asks for the version
             '    -V) echo "tmux 3.8-fake"; exit 0 ;;',
             '    -L) socket=$2; shift 2; continue ;;',
             '    -f) shift 2; continue ;;',

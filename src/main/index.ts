@@ -515,7 +515,7 @@ const sessionNameOf = (id: string): string | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === id)?.name
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
-// Settings › Remote hosts (decision 0020): the app's own list, saved through its own IPC (never Settings' Save).
+// Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
 const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
@@ -528,7 +528,7 @@ const agentSwapStatusRun = process.env.CLIMANGER_TEST_USERDATA
         ? runAgentSwapInLoginShell(process.env.CLIMANAGER_AGENT_SWAP_FAKE, undefined, 'status')
         : () => Promise.reject(new Error('agent-swap is not asked in tests'))
     : runAgentSwapInLoginShell(undefined, undefined, 'status')
-/** The account a new remote session starts with (decision 0020). Attaching runs no command there, so it gets none. */
+/** The account a new remote session starts with (decision 0021). Attaching runs no command there, so it gets none. */
 const remoteClaudeAccountFor = (choice: RemoteHostClaudeAccount | undefined) => chooseRemoteClaudeAccount(choice, agentSwapStatusRun)
 
 // Remote sessions (decision 0018): ssh + tmux launchers, and the remote tmux session stopped when a
@@ -2089,7 +2089,7 @@ app.whenReady().then(async () => {
         }
     })
 
-    // Settings › Remote hosts (decision 0020). `list-ssh-hosts` now feeds only «Import from ssh config».
+    // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
     ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))
     ipcMain.handle('remote-hosts-list', () => remoteHostStore.list())
     const hostResult = (result: ReturnType<RemoteHostStore['add']>) =>
@@ -2316,7 +2316,7 @@ app.whenReady().then(async () => {
         // target and nothing is typed locally but the launcher.
         let remote: TerminalSession['remote']
         if (remoteRequest !== undefined && remoteRequest !== null) {
-            // Settings › Remote hosts (0020): an entry id gives its destination; an entry that is off opens nothing
+            // Settings › Remote hosts (0021): an entry id gives its destination; an entry that is off opens nothing
             const request = remoteRequest as { hostId?: unknown; host?: unknown }
             const resolved = resolveNewSessionHost(remoteHostStore.list(), request)
             if (!resolved.ok) {

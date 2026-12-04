@@ -8,7 +8,7 @@ import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
 import { remoteTmuxSessionName } from '../../src/shared/remoteSession'
 
 /**
- * T277 — Settings › Remote hosts in the app (decision 0020), against a fake ssh host (`CLIMANAGER_TEST_SSH`).
+ * T277 — Settings › Remote hosts in the app (decision 0021), against a fake ssh host (`CLIMANAGER_TEST_SSH`).
  *
  * With no hosts, New session's Where offers «Add a remote host…», which opens the Settings tab. There: import an
  * ssh config alias (the file is only read), add one with a port, refuse a bad target and a taken name, Check (tmux,

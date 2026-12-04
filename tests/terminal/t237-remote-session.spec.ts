@@ -93,7 +93,7 @@ test.describe('T237 remote sessions', () => {
             {
                 settings: { showHomeWorkspace: false, showSessionStatus: true, controlApi: { enabled: true, port: 0 } },
                 env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') },
-                // Settings › Remote hosts (decision 0020): Where lists the entries that are on, not the ssh config
+                // Settings › Remote hosts (decision 0021): Where lists the entries that are on, not the ssh config
                 config: { remoteHosts: [
                     { id: 'h-fake', name: 'fakehost', target: 'fakehost', enabled: true, createdAt: 1 },
                     { id: 'h-other', name: 'other-host', target: 'other-host', enabled: true, createdAt: 2 },
