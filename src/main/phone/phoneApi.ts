@@ -67,7 +67,8 @@ export interface PhoneConversation {
     fork(sessionId: string, request: ChatForkRequest, from?: ChatSender): Promise<ChatForkResult>
     getImage(sessionId: string, ref: string): Promise<string | null>
     getToolOutput(sessionId: string, ref: string): Promise<string | null>
-    listCommands(sessionId: string): ChatCommand[]
+    /** the `/` menu's list — a remote session's host skills too (ConversationService.commandsFor) */
+    commandsFor(sessionId: string): Promise<ChatCommand[]>
     listBackgroundTasks(sessionId: string): Promise<BackgroundTaskList>
     mentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }>
 }
@@ -485,7 +486,7 @@ async function handleChat(
                 send(res, 200, { output: await c.getToolOutput(sessionId, url.searchParams.get('ref') ?? '') })
                 return
             case 'commands':
-                send(res, 200, { commands: c.listCommands(sessionId) })
+                send(res, 200, { commands: await c.commandsFor(sessionId) })
                 return
             case 'threads':
                 if (!deps.chatThreads) break

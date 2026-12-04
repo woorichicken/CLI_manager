@@ -30,6 +30,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: fb-1204 62653864(T292 작성 중 — 시험은 1초 기다린 뒤 끈다).
 - Fix direction: 포커스 직전에 `window.getSelection()` 이 Chat 글 안에 펼쳐져 있으면(접힌 선택 아님) 포커스를 건너뛴다.
 
+### 🐛 Chat — 복원된 에이전트가 뜨기 전에 보내면 거절되거나 글이 입력칸에 남는다
+- Date: 2026-12-04
+- Where: `ConversationService` 보내기(`agentInFront` → `TerminalManager.foregroundProgram`) · `ControlApiService.typeAndSubmit`.
+- What: 앱 재시작 뒤 Chat 은 대화 기록 파일로 턴을 바로 보여 주지만, 터미널의 에이전트는 아직 뜨는 중일 수 있다. 그때 보내면 (1) 셸이 아직 앞이면 「The agent in this session is not running…」으로 거절되고, (2) 프로그램이 뜨는 중(tty 가 cooked)이면 글과 Enter 가 줄 단위로 넘어가 Enter 가 줄바꿈이 된다 — chat-mock 은 그 줄바꿈을 버려 글이 입력칸에 남았다(node-pty 로 재현). 실제 Claude·Codex 가 그 줄바꿈을 어떻게 받는지는 보지 않았다. 사람에게는 「한 번 더 보내면 됨」 수준이라 이번엔 시험(T160)만 기다리게 했다.
+- Surfaced by: v1.45 릴리즈 전체 시험의 T160(부하 23–39). 같은 모양의 시험 경쟁이 T19 「4. text sent right after Escape arrives whole」에서도 부하 27 에서 한 번 났다 — 모의 에이전트가 뜨기 전에 Escape·글이 셸로 갔다(`zsh: command not found: fter`).
+
 ### 🐛 Settings › Plugins 「Open in a tab」 — 아무것도 안 바꿨는데 「Save or Cancel your other changes」 로 Settings 가 남는다
 - Date: 2026-12-03
 - Where: `src/renderer/src/components/Settings.tsx` 「Open in a tab」 처리(loaded ↔ 현재 settings·templates·loop JSON 비교).

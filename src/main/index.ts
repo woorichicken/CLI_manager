@@ -85,6 +85,7 @@ import { setupPlugins } from './plugins/pluginsSetup'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
+import { RemoteCommands } from './RemoteCommands'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
@@ -565,6 +566,14 @@ for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? [
 }
 remoteTranscripts.start()
 
+// A remote session's `/` menu: the host's skills and command files, read there over the same kept connection
+// (decision 0018, 2026-12-04). Once per host when a menu first asks, kept 10 minutes.
+const remoteCommands = new RemoteCommands({
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    macHome: os.homedir(),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
+})
+
 /** The pty's process of a terminal: a remote session's launcher (it replaced the shell). */
 function ptyPidOf(sessionId: string): number | undefined {
     return [...terminalManager.listPtyPids()].find(([, id]) => id === sessionId)?.[0]
@@ -860,6 +869,17 @@ const conversationService = new ConversationService({
     },
     reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
     listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
+    remoteCommands: {
+        read: (id) => {
+            const host = sessionById(id)?.remote?.host
+            if (!host) return Promise.resolve({ commands: [] })
+            return remoteSessions.states()[id] === 'connected' ? remoteCommands.forHost(host) : Promise.resolve(RemoteCommands.notConnected(host))
+        },
+        cached: (id) => {
+            const host = sessionById(id)?.remote?.host
+            return host ? remoteCommands.peek(host) : []
+        }
+    },
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
@@ -4253,6 +4273,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-session-folder', (_e, folderId: string): boolean => sessionFolders.remove(folderId))
     ipcMain.handle('set-session-folders-expanded', (_e, folderIds: unknown, expanded: boolean): boolean =>
         Array.isArray(folderIds) && sessionFolders.setExpanded(folderIds.filter((id): id is string => typeof id === 'string'), expanded === true))
+    ipcMain.handle('reorder-session-folders', (_e, folderIds: unknown): boolean =>
+        Array.isArray(folderIds) && sessionFolders.reorder(folderIds.filter((id): id is string => typeof id === 'string')))
     ipcMain.handle('move-session-to-session-folder', (_e, sessionId: string, folderId: string | null): boolean =>
         sessionFolders.moveSession(sessionId, typeof folderId === 'string' ? folderId : null))
 
@@ -4612,7 +4634,7 @@ app.whenReady().then(async () => {
         typeof sessionId === 'string' && typeof ref === 'string' ? conversationService.getToolOutput(sessionId, ref) : null
     )
     ipcMain.handle('chat-commands', (_e, sessionId: unknown) =>
-        typeof sessionId === 'string' ? conversationService.listCommands(sessionId) : []
+        typeof sessionId === 'string' ? conversationService.commandsFor(sessionId) : []
     )
     ipcMain.handle('chat-background-tasks', (_e, sessionId: unknown) =>
         typeof sessionId === 'string' ? conversationService.listBackgroundTasks(sessionId) : { tasks: [], moreRunning: 0, serverTime: new Date().toISOString() }
