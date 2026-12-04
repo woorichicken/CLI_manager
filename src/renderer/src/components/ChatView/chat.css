@@ -431,7 +431,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
     background: var(--chat-pinned-bg); border: 1px solid var(--chat-line); border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); font-size: 0.9em;
 }
 /* the session memo button sits at the top right of a Mac chat */
-.chat-view:not([data-touch]) .chat-pinned-last { right: 56px; }
+/* clear of the memo toggle (right 56px) and the find button beside it (right 88px, 28px wide) */
+.chat-view:not([data-touch]) .chat-pinned-last { right: 124px; }
 .chat-pinned-last { flex-direction: column; gap: 4px; }
 .chat-pinned-last-toggle { display: flex; align-items: flex-start; gap: 8px; min-width: 0; width: 100%; text-align: left; color: inherit; font: inherit; }
 .chat-pinned-last-toggle > svg { flex-shrink: 0; margin-top: 3px; color: var(--chat-faint); }

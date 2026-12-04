@@ -833,8 +833,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 {/* a thread, or a chat with its thread open, does without it (66e5ad19) */}
                 {!embedded && !selectedThread && lastSaid && lastAbove && <PinnedLastMessage key={lastSaid.index} words={lastSaid.words} onGo={() => jumpTo(lastSaid.index)} />}
                 {/* beside the session memo's toggle (chat-find-btn-1204) — the way ⌘F goes. Only where ⌘F reaches: not in a
-                    thread card or a peek panel (no command bus there), not on the phone (its header has its own 🔍, T239) */}
-                {!panelLike && !touch && (
+                    thread card or a peek panel (no command bus there), not on the phone (its header has its own 🔍, T239 —
+                    `sidePanel` is false there even with a mouse: the phone opens threads as sessions) */}
+                {sidePanel && (
                     <button
                         type="button"
                         className="chat-find-open"
