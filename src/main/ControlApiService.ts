@@ -918,6 +918,8 @@ export class ControlApiService {
             cwd: parent.cwd || workspace.path,
             type: 'regular',
             initialCommand: input.command,
+            // a reply thread does the work itself (fb-1204 a71d6af7, decision 0015): set once here, so a role the person picks later stays
+            role: 'work',
             ...(input.aiClient ? { aiControl: { client: input.aiClient, since: Date.now() } } : {}),
             // the agent is known before its conversation is: a restart of the new session resumes what
             // ClaudeSessionSync / the Codex watch find, on the person's own start command
@@ -934,6 +936,7 @@ export class ControlApiService {
         this.deps.store.set('workspaces', workspaces)
         this.emit({ type: 'opened', workspaceId: workspace.id, sessionId: session.id, session, focus: false })
         this.deps.relations.recordOpened(input.parentId, session.id, Date.now(), input.anchor)
+        input.onOpened?.(session.id)
 
         const result: ForkOpenResult = { sessionId: session.id, name: session.name, messageSent: false }
         if (!(await this.waitForPty(session.id, PTY_START_TIMEOUT_MS))) {

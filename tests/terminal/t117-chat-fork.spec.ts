@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
+import { withThreadBrief } from '../../src/main/threadBrief'
 
 /**
  * T117 — Chat «Reply in thread» (chat-thread-1114).
@@ -113,6 +114,7 @@ interface StoredSession {
     cliCommand?: string
     cliSessionId?: string
     aiControl?: unknown
+    role?: string
 }
 function readConfig(): { workspaces: { id: string; sessions: StoredSession[] }[]; sessionRelations?: { from: string; to: string; kind: string; anchor?: { turnTs: string; turnIndex?: number } }[] } {
     return JSON.parse(fs.readFileSync(path.join(result!.userDataDir, 'config.json'), 'utf8'))
@@ -522,7 +524,7 @@ test('T117 phone: the same Fork button and dialog; the new session is made on th
     const [child] = forks()
     expect(child.initialCommand).toBe(`${child.cliCommand} --resume ${CLAUDE_ID} --fork-session`)
     expect(readConfig().sessionRelations).toContainEqual(expect.objectContaining({ from: PARENT, to: child.id, kind: 'opened' }))
-    await expect.poll(() => freshPrompts(fresh), { timeout: 30_000 }).toEqual(['From the phone'])
+    await expect.poll(() => freshPrompts(fresh), { timeout: 30_000 }).toEqual([withThreadBrief('From the phone')]) // the thread's work-session brief (T308)
     // the Mac's screen did not move to the new session
     expect(await visibleSessions(page)).not.toContain(child.id)
 })
@@ -563,9 +565,12 @@ test('T117 API: REST and MCP fork — the latest reply by default, an AI mark on
     expect(first.initialCommand).toBe(`${first.cliCommand} --resume ${CLAUDE_ID} --fork-session`)
     // an AI opened it: marked like a session open_session made
     expect(first.aiControl).toMatchObject({ client: 't117' })
+    // a thread is a work session whoever forked it (fb-1204 a71d6af7)
+    expect(first.role).toBe('work')
+    expect(rest.json.session.role).toBe('work')
     expect(readConfig().sessionRelations).toContainEqual(expect.objectContaining({ from: PARENT, to: first.id, kind: 'opened' }))
     await expect.poll(() => terminalLines(page, first.id), { timeout: 30_000 }).toContain(`ARGS: --resume ${CLAUDE_ID} --fork-session`)
-    await expect.poll(() => freshPrompts(fresh), { timeout: 30_000 }).toEqual(['API branch: only the docs'])
+    await expect.poll(() => freshPrompts(fresh), { timeout: 30_000 }).toEqual([withThreadBrief('API branch: only the docs')])
 
     await expect(reply.getByTestId('chat-thread-chip')).toHaveAttribute('aria-label', 'Open 1 thread')
     expect(readConfig().sessionRelations!.find((relation) => relation.to === first.id)!.anchor?.turnTs).toBe(lastReplyTs())
