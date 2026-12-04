@@ -11,9 +11,15 @@ declare global {
             syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>
             addWorkspace: () => Promise<IPCResult<Workspace> | null>
             clearOpenInChat: (sessionId: string) => Promise<boolean>
-            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
+            addSession: (workspaceId: string, type: 'regular' | 'worktree', branchName?: string, initialCommand?: string, sessionName?: string, templateId?: string, remote?: { host?: string; hostId?: string; cwd?: string; tmux?: { socket: 'climanager' | 'default'; name: string } }) => Promise<IPCResult<TerminalSession> | null>
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
+            listRemoteHosts: () => Promise<import('../../shared/remoteHosts').RemoteHost[]>
+            addRemoteHost: (input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
+            updateRemoteHost: (id: string, input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
+            removeRemoteHost: (id: string) => Promise<boolean>
+            checkRemoteHost: (id: string) => Promise<import('../../shared/remoteHosts').RemoteHostCheckResult>
+            onRemoteHostsChanged: (callback: (hosts: import('../../shared/remoteHosts').RemoteHost[]) => void) => () => void
             listRemoteTmuxSessions: (host: string) => Promise<{ sessions: Array<{ socket: 'climanager' | 'default'; name: string; attached: number; created: number }>; error?: string }>
             onRemoteConversation: (callback: (data: { workspaceId: string; sessionId: string; conversation: import('../../shared/remoteSession').RemoteConversation | null }) => void) => () => void
             getRemoteSessionStates: () => Promise<Record<string, import('../../shared/remoteSession').RemoteConnectionInfo>>

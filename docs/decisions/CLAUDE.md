@@ -27,7 +27,7 @@ know X".
 | [0003](0003-keep-heuristic-as-fallback.md) | The screen heuristic stays alongside official hooks | active |
 | [0004](0004-periodic-update-check.md) | Update checks repeat on a timer, not only at startup | active |
 | [0005](0005-ai-control-api-local-http.md) | An AI drives sessions through an opt-in local HTTP API | active (access rule superseded by 0006) |
-| [0006](0006-control-api-reaches-every-session.md) | While the Control API is on, it reaches every session | active (mirror lifetime superseded by 0008) |
+| [0006](0006-control-api-reaches-every-session.md) | While the Control API is on, it reaches every session | active (mirror lifetime superseded by 0008; what a call means for Related amended by 0020) |
 | [0007](0007-api-cleans-up-only-its-own-registrations.md) | The API cleans up only the workspaces it registered | active |
 | [0008](0008-terminal-history-lives-in-main.md) | Terminal history lives in the main process; views attach to it | active |
 | [0009](0009-phone-connection-second-server.md) | A phone reaches the app through a second, opt-in server — never the Control API | active |
@@ -39,8 +39,10 @@ know X".
 | [0015](0015-session-role-and-tags.md) | A session's role and tags live beside its name, not in it | active |
 | [0016](0016-plugins-run-trusted-beside-the-app.md) | Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit | active (finding plugins superseded by 0019) |
 | [0017](0017-related-moves-into-the-map-tab.md) | A session's related sessions live in the Map tab, not a modal | active |
-| [0018](0018-remote-sessions-over-ssh-and-tmux.md) | Remote sessions are an ordinary terminal running ssh + tmux, marked with the host | active |
+| [0018](0018-remote-sessions-over-ssh-and-tmux.md) | Remote sessions are an ordinary terminal running ssh + tmux, marked with the host | active (host list and ports superseded by 0021) |
 | [0019](0019-plugins-found-by-a-github-topic.md) | Plugins are found by a GitHub topic — self-published, not reviewed | active |
+| [0020](0020-reaching-a-session-is-not-a-relation.md) | Reaching a session is not a relation — relations come from creating and editing; no crown | active |
+| [0021](0021-remote-hosts-are-a-list-in-the-app.md) | Remote hosts are a list the app keeps; turning one off stops only new sessions | active |
 
 ## Template
 

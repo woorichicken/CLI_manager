@@ -27,6 +27,45 @@ export interface RemoteTarget {
      * local-only paths (resume, the startup check, Reply in thread) that would act on this Mac.
      */
     conversation?: RemoteConversation
+    /**
+     * The Settings › Remote hosts entry it was opened from (decision 0021). Only a note: `host` is what ssh is
+     * given, so editing, turning off or deleting the entry never changes this session. Unset for v1.43.0 sessions.
+     */
+    hostId?: string
+    /**
+     * The Claude account its agent logs in as (decision 0021): decided once, when the session is made, from
+     * the host entry (a fixed name, or the account agent-swap has active on this Mac). Only the name: the token
+     * is a file on the host (`~/.config/climanager-tokens/token-<name>`) the host's shell reads inside the
+     * tmux session's command, so its value is never in the app, the launcher, an argv or a log. Reattaching
+     * runs no command, so a session keeps the account it started with.
+     */
+    claudeAccount?: RemoteClaudeAccount
+}
+
+/** Why a session that should follow agent-swap started without an account — the app's side; the host's is a line in the pane. */
+export type RemoteClaudeAccountNote = 'aswap_missing' | 'aswap_failed' | 'no_active_alias'
+
+export interface RemoteClaudeAccount {
+    /** How the entry chose it: agent-swap's active account, or a name typed in Settings. */
+    via: 'aswap' | 'fixed'
+    /** The token file's name (`token-<name>` on the host); unset when none could be chosen (see `note`). */
+    name?: string
+    note?: RemoteClaudeAccountNote
+}
+
+/** What the pane says for each app-side reason — fixed text, so nothing from aswap's output reaches the host's shell. */
+export const REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT: Record<RemoteClaudeAccountNote, string> = {
+    aswap_missing: 'agent-swap (aswap) is not installed on this Mac',
+    aswap_failed: 'agent-swap did not answer',
+    no_active_alias: 'agent-swap has no active account with a name'
+}
+
+/** Where the host keeps setup tokens, under its user's home. */
+export const REMOTE_CLAUDE_TOKEN_DIR = '.config/climanager-tokens'
+
+/** A token name: what follows `token-` in the file name, and agent-swap's alias. Plain, so it can sit in a shell line. */
+export function isValidClaudeAccountName(name: unknown): name is string {
+    return typeof name === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(name)
 }
 
 export interface RemoteTmuxRef {
@@ -171,12 +210,30 @@ export function remoteTmuxSessionName(sessionId: string): string {
 }
 
 /**
- * An ssh destination we are willing to pass to ssh: letters, digits, `.`, `_`, `-`, `@`, not starting with `-`.
- * A leading `-` would turn into an ssh option (`-oProxyCommand=…` runs a local command), and anything
- * else is either a typo or a shell metacharacter. Ports and options belong in ~/.ssh/config.
+ * ssh's URI destination with a port (`ssh://[user@]host:port`) — how a remote host entry's `host:port`
+ * reaches ssh (decision 0021): every ssh the app runs passes the destination as is, so the port needs no
+ * second field. User and host start with a letter, digit or `_` (never `-`); the port is 1–65535.
+ */
+const SSH_URI_PATTERN = /^ssh:\/\/(?:([A-Za-z0-9_][A-Za-z0-9._-]{0,63})@)?([A-Za-z0-9_][A-Za-z0-9._-]{0,252}):([0-9]{1,5})$/
+
+/** The parts of an `ssh://[user@]host:port` destination, or null when it is not exactly that. */
+export function parseSshUri(value: string): { user?: string; host: string; port: number } | null {
+    const match = SSH_URI_PATTERN.exec(value)
+    if (!match) return null
+    const port = Number(match[3])
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || match[3].startsWith('0')) return null
+    return { ...(match[1] ? { user: match[1] } : {}), host: match[2], port }
+}
+
+/**
+ * An ssh destination we are willing to pass to ssh: letters, digits, `.`, `_`, `-`, `@`, not starting with `-` —
+ * or ssh's URI form with a port (`ssh://user@host:2222`, decision 0021). A leading `-` would turn into an ssh
+ * option (`-oProxyCommand=…` runs a local command), and anything else is either a typo or a shell
+ * metacharacter. Keys and other options belong in ~/.ssh/config.
  */
 export function isValidRemoteHost(host: unknown): host is string {
-    return typeof host === 'string' && host.length <= 255 && /^[A-Za-z0-9_][A-Za-z0-9._@-]*$/.test(host)
+    if (typeof host !== 'string' || host.length > 255) return false
+    return /^[A-Za-z0-9_][A-Za-z0-9._@-]*$/.test(host) || parseSshUri(host) !== null
 }
 
 /** A one-line folder path on the host: no newlines or NULs. */
@@ -196,6 +253,7 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
     const host = typeof raw.host === 'string' ? raw.host.trim() : raw.host
     if (!isValidRemoteHost(host)) return null
     const target: RemoteTarget = { host }
+    if (typeof raw.hostId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(raw.hostId)) target.hostId = raw.hostId
     if (raw.cwd !== undefined && raw.cwd !== null && raw.cwd !== '') {
         const cwd = typeof raw.cwd === 'string' ? raw.cwd.trim() : raw.cwd
         if (!isValidRemoteCwd(cwd)) return null
@@ -206,15 +264,49 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
         if (!isValidRemoteCommand(command)) return null
         if (command) target.command = command
     }
+    const account = normalizeClaudeAccount(raw.claudeAccount)
+    if (account) target.claudeAccount = account
     if (raw.tmux !== undefined && raw.tmux !== null) {
         const tmux = raw.tmux as Record<string, unknown>
         if (typeof tmux !== 'object' || (tmux.socket !== 'climanager' && tmux.socket !== 'default') || !isValidTmuxName(tmux.name)) return null
         target.tmux = { socket: tmux.socket, name: tmux.name }
-        // attaching runs nothing of ours there: a folder or a command would be silently ignored
+        // attaching runs nothing of ours there: a folder, a command or an account would be silently ignored
         delete target.cwd
         delete target.command
+        delete target.claudeAccount
     }
     return target
+}
+
+/** Reads a session's account (config.json can be edited by hand): a bad name is dropped, never quoted into a script. */
+function normalizeClaudeAccount(value: unknown): RemoteClaudeAccount | undefined {
+    if (!value || typeof value !== 'object') return undefined
+    const raw = value as Record<string, unknown>
+    if (raw.via !== 'aswap' && raw.via !== 'fixed') return undefined
+    const account: RemoteClaudeAccount = { via: raw.via }
+    if (isValidClaudeAccountName(raw.name)) account.name = raw.name
+    else if (typeof raw.note === 'string' && raw.note in REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT) account.note = raw.note as RemoteClaudeAccountNote
+    return account
+}
+
+/**
+ * The lines a new tmux session runs before its command so the agent logs in as the session's account. The token
+ * is read here, on the host, inside the pane — never in the outer script, where it would be in tmux's argv and,
+ * for a tmux server that starts now, in the server's environment every later session inherits. `export`, not a
+ * `VAR=… cmd` prefix: a template like `glm-on && cldy` and the shell left when the agent exits keep it too.
+ * A missing file, or no account the app could choose, is a line in the pane; the session starts anyway.
+ */
+export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefined): string[] {
+    if (!account) return []
+    const say = (text: string): string => `printf '%s\r\n' ${shQuote(`[CLI Manager] ${text}`)}`
+    if (!isValidClaudeAccountName(account.name)) {
+        const why = account.note ? REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[account.note] : 'no account was chosen'
+        return [say(`Claude account: ${why} — this session has none.`)]
+    }
+    const file = `"$HOME"/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name}`
+    return [
+        `if [ -r ${file} ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${file})"; else ${say(`Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name} on this host — this session has none.`)}; fi`
+    ]
 }
 
 /** The tmux session a remote session shows: its own (`clim-<id8>` on our socket) or the one it attached to. */
@@ -249,7 +341,8 @@ export function remoteCdArgument(cwd: string | undefined): string {
 export function remoteInnerScript(target: RemoteTarget, sessionId: string): string {
     if (target.tmux) return remoteAttachScript(target.tmux)
     const name = remoteTmuxSessionName(sessionId)
-    const inTmux = target.command ? `${target.command}; exec "$SHELL" -l` : ''
+    const account = remoteClaudeAccountLines(target.claudeAccount)
+    const inTmux = target.command || account.length ? [...account, ...(target.command ? [target.command] : []), 'exec "$SHELL" -l'].join('; ') : ''
     const tmuxArgs = [
         'tmux', '-L', REMOTE_TMUX_SOCKET, '-f', '/dev/null',
         'start-server', '\\;',
@@ -267,6 +360,8 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
         `cd ${remoteCdArgument(target.cwd)} || exit 1`,
         `if command -v tmux >/dev/null 2>&1; then exec ${tmuxArgs}; fi`,
         `printf '%s\\r\\n' ${shQuote('[CLI Manager] tmux is not installed here, so this session ends if the connection drops.')}`,
+        // without tmux every reconnect runs this again: the token file is read anew each time
+        ...account,
         ...(target.command ? [target.command] : []),
         'exec "$SHELL" -l'
     ].join('\n')
@@ -358,8 +453,10 @@ export function remoteKillCommand(sessionId: string, target?: RemoteTarget): str
     return `exec "$SHELL" -lc ${shQuote(kill)}`
 }
 
-/** The short label the sidebar and tabs show: the alias, without a `user@`. */
+/** The short label the sidebar and tabs show: the alias, without a `user@` (or an `ssh://…:port` URI's host). */
 export function remoteHostLabel(host: string): string {
+    const uri = parseSshUri(host)
+    if (uri) return uri.host
     const at = host.lastIndexOf('@')
     return at >= 0 ? host.slice(at + 1) : host
 }
