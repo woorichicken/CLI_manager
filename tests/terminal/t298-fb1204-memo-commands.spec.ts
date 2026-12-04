@@ -94,8 +94,9 @@ test('T298 577a424b: `/` in the memo offers the session\'s commands', async () =
 
     // the start of a line: every command, built-ins too
     await box.pressSequentially('/')
-    await expect(menu).toBeVisible({ timeout: 10_000 })
+    // taken before the check, so the old code leaves its «before»
     await shot(page, 't298-0-menu')
+    await expect(menu).toBeVisible({ timeout: 10_000 })
     const all = await menuNames(page)
     for (const skill of SKILLS) expect(all, `${skill} offered`).toContain(skill)
     // the menu is drawn whole, below the memo box (not clipped by it)
