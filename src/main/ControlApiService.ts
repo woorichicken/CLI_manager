@@ -747,7 +747,12 @@ export class ControlApiService {
             let accountChoice: RemoteHostClaudeAccount | undefined
             if (typeof input.host === 'string') {
                 const resolved = resolveNewSessionHost(this.deps.remoteHosts?.() ?? [], { host: input.host })
-                if (!resolved.ok) throw new ControlApiError(409, 'host_disabled', `${input.host} is turned off in Settings › Remote hosts. Turn it on there to open sessions on it.`)
+                if (!resolved.ok) {
+                    // `unknown_host` here means an entry that is on but whose target no longer reads as an ssh
+                    // destination (a hand-edited config.json): saying "turned off" would send the caller to the wrong fix
+                    if (resolved.error === 'unknown_host') throw new ControlApiError(400, 'bad_remote', `${input.host} is in Settings › Remote hosts, but its target is not an ssh destination. Edit the host there.`)
+                    throw new ControlApiError(409, 'host_disabled', `${input.host} is turned off in Settings › Remote hosts. Turn it on there to open sessions on it.`)
+                }
                 host = resolved.host
                 hostId = resolved.hostId
                 accountChoice = resolved.claudeAccount

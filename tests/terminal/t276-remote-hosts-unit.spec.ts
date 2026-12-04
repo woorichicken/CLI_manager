@@ -16,6 +16,8 @@ import { REMOTE_HOSTS_KEY, RemoteHostStore } from '../../src/main/RemoteHostStor
 import { CHECK_SENTINEL, checkRemoteHost, parseRemoteHostCheck } from '../../src/main/RemoteHostCheck'
 import { RemoteSessions } from '../../src/main/RemoteSessions'
 import { sandbox } from './fixtures/fake-ssh-host'
+import { EventEmitter } from 'events'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 
 /**
  * T276 — Settings › Remote hosts, without Electron (decision 0021): how a target becomes an ssh destination and
@@ -259,6 +261,51 @@ test.describe('T276 remote hosts — a port reaches every ssh', () => {
  * Opt-in: `REAL_REMOTE_HOST=<ssh alias>` (and `REAL_REMOTE_URI=ssh://user@host:22` for the port form) runs the
  * Check against a real machine with this Mac's ssh (passed against the Mac mini, 2026-12-03).
  */
+test.describe('T276 remote hosts — the Control API names the right reason', () => {
+    // merge-145 review (17ddf512): an entry that is on but whose target no longer reads as an ssh destination
+    // (a hand-edited config.json) was answered «turned off in Settings», which is the wrong fix to send a caller to
+    const service = (hosts: RemoteHost[]): ControlApiService => {
+        const data: Record<string, unknown> = { workspaces: [] }
+        const quiet = new Proxy({}, { get: () => () => false })
+        return new ControlApiService({
+            store: { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) },
+            terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }),
+            mirror: quiet,
+            broadcast: () => {},
+            hookStatus: () => null,
+            relations: quiet,
+            sessionFolders: { list: () => [] },
+            inbox: quiet,
+            checklists: quiet,
+            remoteHosts: () => hosts
+        } as unknown as ControlApiDeps)
+    }
+    const entry = (target: string, enabled: boolean): RemoteHost => ({ id: 'h1', name: 'Mini', target, enabled, createdAt: 0 })
+    const refusal = async (svc: ControlApiService, host: string): Promise<{ status: number; code: string; message: string }> => {
+        try {
+            await svc.openSession({ path: '/tmp', host } as never)
+        } catch (error) {
+            const e = error as { status: number; code: string; message: string }
+            return { status: e.status, code: e.code, message: e.message }
+        }
+        throw new Error('openSession did not refuse')
+    }
+
+    test('an entry that is on with a broken target is 400 bad_remote, not «turned off»', async () => {
+        const broken = await refusal(service([entry('-oProxyCommand=x', true)]), 'Mini')
+        expect(broken.status).toBe(400)
+        expect(broken.code).toBe('bad_remote')
+        expect(broken.message).toContain('not an ssh destination')
+        expect(broken.message).not.toContain('turned off')
+    })
+
+    test('an entry that is off is still 409 host_disabled', async () => {
+        const off = await refusal(service([entry('fakehost', false)]), 'Mini')
+        expect(off.status).toBe(409)
+        expect(off.code).toBe('host_disabled')
+    })
+})
+
 test.describe('T276 remote hosts — a real host', () => {
     test.skip(!process.env.REAL_REMOTE_HOST, 'set REAL_REMOTE_HOST=<ssh alias>')
     test('Check reaches the host and reports tmux, claude and the login', async () => {
