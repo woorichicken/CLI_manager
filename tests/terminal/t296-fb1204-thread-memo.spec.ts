@@ -170,6 +170,12 @@ test('T296 7d23416f: a thread card has its own memo, and the parent memo moves l
     await expect(childPad.locator('textarea')).toHaveValue('T296 thread note')
     await page.keyboard.press('Meta+J')
     await expect(childPad).toHaveCount(0)
+    // closed by its ✕ (the open pad covers the toggle): the keyboard goes back to the card's chat box too
+    await childToggle.click()
+    await expect(childPad).toBeVisible()
+    await childPad.getByRole('button', { name: 'Close memo' }).click()
+    await expect(childPad).toHaveCount(0)
+    await expect.poll(() => focusedTestId(page)).toBe('card:chat-composer')
 
     // the parent's memo, in the Chat left of the card
     await parentToggle.click()

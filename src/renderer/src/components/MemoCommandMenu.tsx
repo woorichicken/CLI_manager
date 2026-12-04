@@ -50,8 +50,12 @@ export function useMemoCommands({ sessionId, text, caret, active, onPick }: {
             live = false
         }
     }, [wantsList, commands, sessionId])
-    // another session's list is not this one's
+    // another session's list is not this one's; and each time the memo opens the list is asked again — the session
+    // may have started its agent since, or a skill may have been installed
     useEffect(() => setCommands(null), [sessionId])
+    useEffect(() => {
+        if (!active) setCommands(null)
+    }, [active])
 
     const trigger = typed?.kind === 'slash' && dismissedFor !== text ? typed : null
     const choices = trigger && commands ? rankCommands(commands, trigger, {}) : []

@@ -270,9 +270,10 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
             // the thread's terminal is hidden: the card's chat box takes it.
             setTimeout(() => {
                 if (isOpenRef.current) return
-                // something else took the keyboard meanwhile (another memo, the chat box): leave it there
+                // something to type in took the keyboard meanwhile (another memo, the chat box): leave it there.
+                // A clicked button (this memo's own toggle) does not count — closing by it still gives the keyboard back.
                 const active = document.activeElement
-                if (active && active !== document.body) return
+                if (active instanceof HTMLElement && (active.matches('textarea, input, [contenteditable="true"]'))) return
                 const card = hostElementRef.current
                 if (card?.isConnected) focusThreadComposer(card)
                 else focusTerminal(sessionId)

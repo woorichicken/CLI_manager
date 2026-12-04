@@ -118,6 +118,9 @@ test('T297 2a9e1ae0: ⌘] / ⌘[ step through the Threads list rows', async () =
         await page.keyboard.press(key)
         await expect(macChat(page), `${key} from row ${from}`).toHaveAttribute('data-session-id', want, { timeout: 10_000 })
         await expect(row(page, want)).toHaveAttribute('data-selected', 'true')
+        // stepping alone does not re-sort the list (else ⌘] ⌘] would bounce between two rows)
+        await page.waitForTimeout(1500)
+        expect(await rowOrder(page), `${key}: the order before the step`).toEqual(now)
         visited.add(want)
     }
     expect([...visited].sort()).toEqual([CHILD_1, CHILD_2, CHILD_3].sort())

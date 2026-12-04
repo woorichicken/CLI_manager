@@ -87,8 +87,9 @@ test('T298 577a424b: `/` in the memo offers the session\'s commands', async () =
     await page.locator(`[data-session-item="${CLAUDE}"]`).first().click()
     const toggle = page.locator(`[data-session-memo-toggle="${CLAUDE}"]`)
     await toggle.click()
+    // the text box found the way the old code draws it too (its placeholder), so the old build fails at the menu
     const pad = page.locator(`[data-session-memo-panel="${CLAUDE}"]`)
-    const box = pad.locator('textarea')
+    const box = page.locator(`[data-session-id="${CLAUDE}"] textarea[placeholder="Quick notes..."]`)
     await expect(box).toBeFocused()
     const menu = page.getByTestId('session-memo-commands')
 
@@ -126,7 +127,7 @@ test('T298 577a424b: `/` in the memo offers the session\'s commands', async () =
     await expect(menu).toBeVisible()
     await box.press('Escape')
     await expect(menu).toHaveCount(0)
-    await expect(pad).toBeVisible()
+    await expect(box).toBeVisible()
     await expect(box).toHaveValue('/progress-report then /climanager-session \n/el')
     // typing again brings it back; a click on a row picks it and keeps the text box
     await box.pressSequentially('i')
@@ -137,12 +138,12 @@ test('T298 577a424b: `/` in the memo offers the session\'s commands', async () =
     await expect.poll(() => storedMemo(userDataDir, CLAUDE), { timeout: 5000 }).toBe('/progress-report then /climanager-session \n/eli5 ')
     await shot(page, 't298-1-picked')
     await box.press('Escape')
-    await expect(pad).toHaveCount(0)
+    await expect(box).toHaveCount(0)
 
     // a shell session: no agent, no list
     await page.locator(`[data-session-item="${SHELL}"]`).first().click()
     await page.locator(`[data-session-memo-toggle="${SHELL}"]`).click()
-    const shellBox = page.locator(`[data-session-memo-panel="${SHELL}"] textarea`)
+    const shellBox = page.locator(`[data-session-id="${SHELL}"] textarea[placeholder="Quick notes..."]`)
     await expect(shellBox).toBeFocused()
     await shellBox.pressSequentially('/')
     await page.waitForTimeout(1500)
