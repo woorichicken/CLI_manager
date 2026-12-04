@@ -1439,11 +1439,21 @@ export class ControlApiService {
         return { added: outcome === 'added', ...this.sessionRelations(parentId) }
     }
 
-    /** Takes a pair apart, either direction; no marker is left, unlike the person's removal. `removed: false` when there was none. */
+    /**
+     * Takes apart a pair the API made, either direction; no marker is left, unlike the person's removal.
+     * `removed: false` when there was none. A pair the person dragged in (`409 added_by_user`) or a reply
+     * thread (`409 reply_thread`) is theirs to take apart — the rule of decision 0007, applied in 0020.
+     */
     removeRelation(sessionId: string, otherId: string): { removed: boolean; sessionId: string; relations: ApiRelation[] } {
         this.requireSession(sessionId)
-        const removed = otherId !== sessionId && this.deps.relations.deleteFromApi(sessionId, otherId)
-        return { removed, ...this.sessionRelations(sessionId) }
+        const outcome = otherId === sessionId ? 'none' : this.deps.relations.deleteFromApi(sessionId, otherId)
+        if (outcome === 'added_by_user') {
+            throw new ControlApiError(409, 'added_by_user', 'The user added this pair by hand. Only they can remove it (Map tab › Related).')
+        }
+        if (outcome === 'reply_thread') {
+            throw new ControlApiError(409, 'reply_thread', 'This pair is a reply thread (a fork of a reply). Only the user can remove it (Map tab › Related).')
+        }
+        return { removed: outcome === 'removed', ...this.sessionRelations(sessionId) }
     }
 
     /**

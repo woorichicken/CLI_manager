@@ -104,9 +104,9 @@ make the tree) until the person removes them.
 | Method | Route | Body | Result |
 |---|---|---|---|
 | POST | `/v1/sessions/:id/relations` | `child`: the session to put under `:id` | `201 { added: true, sessionId, relations[] }` (the list as `GET …/relations` gives it) · `200 { added: false, … }` when the pair is already shown, either direction · `400 bad_request` (no `child`, or `child` = `:id`) · `404 not_found` (either session) · `409 would_loop` (`:id` already sits below `child`) · `409 removed_by_user` (the person removed this pair by hand — only they can add it back) |
-| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
+| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Only a pair **the API made** (an API open's `opened`, an old `connected`, one the API added — `source: 'api'`) — decision 0007's rule: `409 added_by_user` for a pair the person dragged in, `409 reply_thread` for a reply thread (a fork's anchored pair). Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
 
-The added pair is `manual`, exactly like a drag: the newest hand-added parent of a session wins over the one
+The added pair is `manual` with `source: 'api'` (so the API can later take it apart, and only it), like a drag otherwise: the newest hand-added parent of a session wins over the one
 that opened it. No AI mark — an edit, not a touch. MCP: `add_session_relation` (`session_id`, `child_id`) ·
 `remove_session_relation` (`session_id`, `other_id`).
 
@@ -398,7 +398,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/sessions/:id/session-folder` | `folder`: id or name, or `null` to take it out | session. `404 folder_not_found`, `409 ambiguous_folder`; a label change — no AI mark, no relation |
 | GET | `/v1/sessions/:id/relations` | | `{ sessionId, relations: [{ sessionId, name, workspaceName, kind: opened\|connected\|manual, direction: outgoing\|incoming, at }] }` — `outgoing` = this session is the `from` of the pair. Pairs the user removed are left out. Not a field of the session so the list (100+ sessions) stays small |
 | POST | `/v1/sessions/:id/relations` | `child` | puts `child` under `:id` — see [Related sessions](#related-sessions) (decision 0020): `201`/`200 added: false`, `409 would_loop`, `409 removed_by_user`; no AI mark |
-| DELETE | `/v1/sessions/:id/relations/:other` | | takes the pair apart, no marker left — `{ removed, … }` |
+| DELETE | `/v1/sessions/:id/relations/:other` | | takes apart a pair the API made, no marker left — `{ removed, … }`; `409 added_by_user` · `409 reply_thread` |
 | POST | `/v1/sessions/:id/fork` | `scope` (`whole` default \| `excerpt`), `message`, `quote`, `turnIndex` (default: the latest reply) | `201 { session, scope, messageSent, note? }` — see [Forking a conversation](#forking-a-conversation). `400` bad scope/turnIndex, `404 not_found`, `409 no_conversation`, `409 turn_changed`, `413 too_large` |
 | GET | `/v1/session-folders` | | `{ folders: [{ id, name, createdAt, sessions: [{ id, name, workspaceName }] }] }`, stored order |
 | POST | `/v1/session-folders` | `name` | `201 { folder, created: true }`; a folder of that name (trimmed, case-insensitive) exists → `200 { folder, created: false }`. `400` for an empty name |

@@ -46,11 +46,13 @@ watch, [0015](0015-session-role-and-tags.md)) already says it on purpose.
   - A pair already shown, in either direction, is left alone (`200 added: false`).
   - A loop is refused (`409 would_loop`), the same check as a drop in the sidebar.
   - **A pair the person removed by hand is refused (`409 removed_by_user`)** — only their hand brings it
-    back. The API's own DELETE leaves no marker, so the API can add its pair again. This rule was not in the
-    four points shown on 2026-12-04; it follows from "the person's hand wins".
-  - The DELETE takes apart **any** shown pair the session is in — one the person dragged in (stored the same
-    way as the API's), or a reply thread's `opened` pair (its anchor goes; added back it is `manual`). Narrowing
-    it to pairs the API made would need a source field on the record; not done — reported with this decision.
+    back. Not in the four points shown on 2026-12-04; the lead confirmed it the same day.
+  - **The API takes apart only what the API made** — the rule of [0007](0007-api-cleans-up-only-its-own-registrations.md):
+    an `opened` pair from an API open, an old `connected` pair, a pair the API added (stored with
+    `source: 'api'`, since a dragged pair is stored the same way). A pair the person dragged in is
+    `409 added_by_user`; a reply thread (a fork's anchored pair) is `409 reply_thread`. What it takes apart
+    leaves no marker, so the API can add it again. (The lead's call on 2026-12-04, after the first draft let
+    the API take apart any shown pair.)
 - **No crown.** The sidebar row and the phone row no longer draw a session that opened others apart. A lead
   is shown by its role icon. On the phone the row's icon slot follows the Mac's order: role > template
   logo > AI robot. The renderer's master store and its IPC (`control-api-masters`) are gone.

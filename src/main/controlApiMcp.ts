@@ -474,7 +474,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'remove_session_relation',
-        description: 'Take the pair of session_id and other_id apart (either direction). The API can add it again later.',
+        description: 'Take apart a pair the API made — opened through the API or added with add_session_relation — of session_id and other_id (either direction). The API can add it again later. A pair the user added by hand, or a reply thread, is refused: only the user removes those.',
         inputSchema: {
             type: 'object',
             properties: { ...sessionIdProperty, other_id: { type: 'string', description: 'The other session of the pair.' } },

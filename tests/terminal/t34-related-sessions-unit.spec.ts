@@ -94,7 +94,7 @@ test.describe('SessionRelations (main)', () => {
         expect(relations.addFromApi('lead', 'talk', 100)).toBe('added')
         expect(relations.addFromApi('lead', 'talk', 200)).toBe('exists')
         expect(relations.addFromApi('talk', 'lead', 300)).toBe('exists')
-        expect(relations.list()).toEqual([{ from: 'lead', to: 'talk', kind: 'manual', at: 100 }])
+        expect(relations.list()).toEqual([{ from: 'lead', to: 'talk', kind: 'manual', at: 100, source: 'api' }])
 
         // An open already recorded is not turned into a manual pair.
         relations.recordOpened('lead', 'worker', 400)
@@ -110,7 +110,7 @@ test.describe('SessionRelations (main)', () => {
         expect(relations.remove('talk', 'lead')).toBe(true)
         expect(relations.list()).toEqual([])
         expect(relations.addFromApi('lead', 'talk', 200)).toBe('removed_by_user')
-        expect(relations.deleteFromApi('lead', 'talk')).toBe(false) // the person's marker stays
+        expect(relations.deleteFromApi('lead', 'talk')).toBe('none') // the person's marker stays
         expect(new SessionRelations(store).list()).toEqual([])
         expect(store.data[SESSION_RELATIONS_KEY]).toHaveLength(1)
         expect(relations.remove('talk', 'lead')).toBe(false)
@@ -120,15 +120,27 @@ test.describe('SessionRelations (main)', () => {
         expect(relations.list()).toEqual([{ from: 'talk', to: 'lead', kind: 'manual', at: 300 }])
     })
 
-    test('the relation API takes a pair apart without a marker, so it can add it again', () => {
+    test('the relation API takes apart only what the API made, without a marker (decisions 0020, 0007)', () => {
         const store = new MemoryStore()
         const relations = new SessionRelations(store)
         relations.recordOpened('lead', 'worker', 100)
-        expect(relations.deleteFromApi('worker', 'lead')).toBe(true)
+        expect(relations.deleteFromApi('worker', 'lead')).toBe('removed')
         expect(store.data[SESSION_RELATIONS_KEY]).toEqual([])
-        expect(relations.deleteFromApi('worker', 'lead')).toBe(false)
+        expect(relations.deleteFromApi('worker', 'lead')).toBe('none')
         expect(relations.addFromApi('lead', 'worker', 200)).toBe('added')
-        expect(relations.list()).toEqual([{ from: 'lead', to: 'worker', kind: 'manual', at: 200 }])
+        expect(relations.list()).toEqual([{ from: 'lead', to: 'worker', kind: 'manual', at: 200, source: 'api' }])
+        expect(relations.deleteFromApi('lead', 'worker')).toBe('removed')
+
+        // an old pair made by typing (before 0020) is the API's too
+        store.data[SESSION_RELATIONS_KEY] = [{ from: 'chief', to: 'lead', kind: 'connected', at: 50 }]
+        expect(relations.deleteFromApi('lead', 'chief')).toBe('removed')
+
+        // the person's hand and a reply thread are theirs
+        relations.add('site', 'lead', 300)
+        relations.recordOpened('parent', 'thread', 400, { turnTs: '2026-12-04T10:00:00.000Z', turnIndex: 3 })
+        expect(relations.deleteFromApi('lead', 'site')).toBe('added_by_user')
+        expect(relations.deleteFromApi('thread', 'parent')).toBe('reply_thread')
+        expect(relations.list()).toHaveLength(2)
     })
 
     test('adding by hand leaves a pair that is already shown alone', () => {

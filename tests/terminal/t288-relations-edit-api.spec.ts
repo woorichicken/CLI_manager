@@ -30,6 +30,8 @@ const WORKER = 's-worker'
 const IDLE = 's-idle'
 const GRAND = 's-grand'
 const GONE = 's-gone'
+const HAND = 's-hand'
+const THREAD = 's-thread'
 
 test.describe('T288 relation edit API', () => {
     let ctx: LaunchResult | undefined
@@ -54,14 +56,21 @@ test.describe('T288 relation edit API', () => {
                     id: 'ws-t288',
                     name: 'T288WS',
                     path: folder,
-                    sessions: [LEAD, WORKER, IDLE, GRAND, GONE].map((id) => ({ id, name: id.toUpperCase() }))
+                    sessions: [LEAD, WORKER, IDLE, GRAND, GONE, HAND, THREAD].map((id) => ({ id, name: id.toUpperCase() }))
                 }
             ],
             {
                 settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
                 env: { CLIMANAGER_HOME: home },
-                // The person removed LEAD → GONE by hand: the API must not put it back.
-                config: { sessionRelations: [{ from: LEAD, to: GONE, kind: 'manual', at: 100, dismissed: true }] }
+                // The person removed LEAD → GONE by hand: the API must not put it back. LEAD → HAND the person
+                // dragged in, LEAD → THREAD is a reply thread: the API must not take those apart (decision 0007's rule).
+                config: {
+                    sessionRelations: [
+                        { from: LEAD, to: GONE, kind: 'manual', at: 100, dismissed: true },
+                        { from: LEAD, to: HAND, kind: 'manual', at: 200 },
+                        { from: LEAD, to: THREAD, kind: 'opened', at: 300, anchor: { turnTs: null, turnIndex: 1 } }
+                    ]
+                }
             }
         )
         const { page, userDataDir } = ctx
@@ -94,7 +103,7 @@ test.describe('T288 relation edit API', () => {
         expect(typed.status, JSON.stringify(typed.json)).toBe(200)
         expect(sessionOnDisk(WORKER)?.aiControl).toBeTruthy() // access and the AI mark are unchanged
         await page.waitForTimeout(500)
-        expect(pairs()).toEqual([`${LEAD}>${GONE}:manual:dismissed`])
+        expect(pairs()).toEqual([`${LEAD}>${GONE}:manual:dismissed`, `${LEAD}>${HAND}:manual`, `${LEAD}>${THREAD}:opened`])
 
         // --- 2. opening a session still relates them; the opener wears no crown ---------------
         const opened = await api<{ session: { id: string; openedBy: string | null } }>('POST', '/v1/sessions', { path: folder, name: 'T288CHILD' }, LEAD)
@@ -118,6 +127,7 @@ test.describe('T288 relation edit API', () => {
         expect(added.json.added).toBe(true)
         expect(added.json.relations).toContainEqual(expect.objectContaining({ sessionId: IDLE, kind: 'manual', direction: 'outgoing' }))
         expect(pairs()).toContain(`${LEAD}>${IDLE}:manual`)
+        expect(config().sessionRelations?.find((r) => r.to === IDLE)).toMatchObject({ source: 'api' })
         expect(sessionOnDisk(IDLE)?.aiControl).toBeUndefined() // an edit, not a touch: no AI mark
 
         // the sidebar follows without a reload
@@ -161,6 +171,18 @@ test.describe('T288 relation edit API', () => {
         expect(pairs()).toContain(`${LEAD}>${GONE}:manual:dismissed`)
         expect((await api('POST', `/v1/sessions/${LEAD}/relations`, { child: IDLE })).status).toBe(201)
 
+        // --- 5b. the API takes apart only what the API made ------------------------------------
+        const hand = await api<{ error: { code: string } }>('DELETE', `/v1/sessions/${HAND}/relations/${LEAD}`)
+        expect(hand.status).toBe(409)
+        expect(hand.json.error.code).toBe('added_by_user')
+        const thread = await api<{ error: { code: string } }>('DELETE', `/v1/sessions/${LEAD}/relations/${THREAD}`)
+        expect(thread.status).toBe(409)
+        expect(thread.json.error.code).toBe('reply_thread')
+        expect(pairs()).toEqual(expect.arrayContaining([`${LEAD}>${HAND}:manual`, `${LEAD}>${THREAD}:opened`]))
+        // the pair the API's open made is the API's
+        expect((await api<{ removed: boolean }>('DELETE', `/v1/sessions/${childId}/relations/${LEAD}`)).json.removed).toBe(true)
+        expect(pairs().some((p) => p.includes(childId))).toBe(false)
+
         // --- 6. MCP: the same edit ----------------------------------------------------------
         const rpc = async (name: string, args: Record<string, unknown>): Promise<any> => {
             const res = await fetch(discovery.mcpUrl, {
@@ -176,6 +198,7 @@ test.describe('T288 relation edit API', () => {
         expect(mcpAdd.isError ?? false).toBe(false)
         expect(JSON.parse(mcpAdd.content[0].text).added).toBe(true)
         expect(pairs()).toContain(`${WORKER}>${GRAND}:manual`)
+        expect((await rpc('remove_session_relation', { session_id: LEAD, other_id: HAND })).isError).toBe(true)
         const mcpRemove = await rpc('remove_session_relation', { session_id: GRAND, other_id: WORKER })
         expect(JSON.parse(mcpRemove.content[0].text).removed).toBe(true)
         expect(pairs().some((p) => p.startsWith(`${WORKER}>${GRAND}`))).toBe(false)

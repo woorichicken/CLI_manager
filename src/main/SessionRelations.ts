@@ -47,20 +47,24 @@ export class SessionRelations {
         const existing = this.all().find((r) => samePair(r, parent, child))
         if (existing?.dismissed) return 'removed_by_user'
         if (existing) return 'exists'
-        this.put(parent, child, 'manual', now)
+        this.save([...this.all(), { from: parent, to: child, kind: 'manual', at: now, source: 'api' }])
         return 'added'
     }
 
     /**
-     * Taken apart through the relation API: the record goes, with no marker — the API can add the pair
-     * again. A pair the person removed keeps its marker (not shown, so not "taken apart" here).
+     * Taken apart through the relation API — only a pair the API made (decision 0020, the rule of 0007): an
+     * `opened` pair from an API open, an old `connected` pair, a pair the API added. A pair the person dragged
+     * in and a reply thread (a fork's anchored pair) are theirs: refused. The record goes with no marker, so
+     * the API can add it again; a pair the person removed is not shown, so there is nothing to take apart.
      */
-    deleteFromApi(a: string, b: string): boolean {
+    deleteFromApi(a: string, b: string): 'removed' | 'none' | 'added_by_user' | 'reply_thread' {
         const all = this.all()
-        const next = all.filter((r) => r.dismissed || !samePair(r, a, b))
-        if (next.length === all.length) return false
-        this.save(next)
-        return true
+        const shown = all.find((r) => !r.dismissed && samePair(r, a, b))
+        if (!shown) return 'none'
+        if (shown.anchor) return 'reply_thread'
+        if (shown.kind === 'manual' && shown.source !== 'api') return 'added_by_user'
+        this.save(all.filter((r) => r !== shown))
+        return 'removed'
     }
 
     /** Added by hand in the dialog of `from`. Restores a pair the user had removed; a pair already shown stays as it is. */
