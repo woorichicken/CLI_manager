@@ -64,6 +64,8 @@ interface MapPageProps {
     chatPreferences?: ChatPreferences
     onRenameSession?: (id: string, name: string) => Promise<boolean>
     onSessionLink?: (uri: string) => void
+    /** The session the panel beside the map shows, or null — ⌘W ends that session while the panel is open (fb-1204b 63e93f3f). */
+    onPeekChange?: (sessionId: string | null) => void
 }
 
 /**
@@ -412,6 +414,14 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         })
     }
     closePeekRef.current = panelId ? () => { closePanel(); return true } : null
+    // The App's ⌘W reads the panel drawn now (in front, the map shown, the session still there — fb-1204b 63e93f3f).
+    const onPeekChangeRef = useRef(props.onPeekChange)
+    onPeekChangeRef.current = props.onPeekChange
+    const shownPanelId = active && !listShown && panelSession ? panelSession.id : null
+    useEffect(() => {
+        onPeekChangeRef.current?.(shownPanelId)
+    }, [shownPanelId])
+    useEffect(() => () => onPeekChangeRef.current?.(null), [])
 
     const canvasHandlers = {
         active,

@@ -3,6 +3,8 @@ import { ChevronDown, ChevronLeft, X } from 'lucide-react'
 import { RelationFilter, type RelationFilterKey } from '../RelatedSessions/RelationFilter'
 import type { MapEdgeKind } from '../../utils/sessionMap'
 import { EDGE_STYLE } from './MapCanvas'
+import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
+import type { SessionScreenState } from '../../../../shared/types'
 
 export type MapView = 'list' | 'map'
 
@@ -43,6 +45,18 @@ const LEGEND: Record<MapEdgeKind, { kind: MapEdgeKind; label: string; hint: stri
 }
 const LEGEND_ALL = [LEGEND.opened, LEGEND.hand, LEGEND.aside]
 const LEGEND_AROUND = [LEGEND.opened, LEGEND.hand, LEGEND.beside]
+
+/**
+ * The pills' colours (fb-1204b ec7cf50b): the dot each pill carries, in the poller's colours, with the sidebar summary's
+ * words — most urgent first, as the summary orders them. The full state is the tooltip.
+ */
+const LEGEND_STATES: ReadonlyArray<{ state: SessionScreenState; label: string }> = [
+    { state: 'waiting', label: 'waiting' },
+    { state: 'error', label: 'error' },
+    { state: 'done', label: 'done' },
+    { state: 'working', label: 'working' },
+    { state: 'idle', label: 'idle' }
+]
 
 const SEGMENT = 'flex items-center rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
 const segmentItem = (on: boolean): string =>
@@ -171,20 +185,36 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
                 <span className="text-[12px] text-gray-500" data-map-total>{total} sessions · who opened whom</span>
             )}
             {find}
-            <span className="ml-auto hidden min-[700px]:flex items-center gap-2.5 text-[11.5px] text-gray-500" data-map-legend>
-                {/* every line this view can draw (④): «beside» only around one session, «set aside» only on the whole map */}
-                {(aroundId ? LEGEND_AROUND : LEGEND_ALL).map(item => (
-                    <span key={item.kind} className="flex items-center gap-1" data-map-legend-item={item.kind} title={item.hint}>
-                        <svg width="18" height="6" aria-hidden>
-                            <line x1="0" y1="3" x2="18" y2="3" stroke={item.stroke} strokeWidth="1.5" strokeDasharray={EDGE_STYLE[item.kind].dash} />
-                        </svg>
-                        <span className={item.kind === 'hand' ? 'text-violet-400' : undefined}>{item.label}</span>
-                    </span>
-                ))}
+            {/* the legend and the close button wrap together: a narrow row moves both down and breaks the legend between
+                its two groups, rather than leaving the close button alone on a row of its own (fb-1204b) */}
+            <div className="ml-auto flex items-center gap-x-2.5 min-w-0 max-w-full" data-map-toolbar-end>
+            <span className="hidden min-[700px]:flex flex-wrap items-center justify-end gap-x-5 gap-y-1 min-w-0 text-[11.5px] text-gray-500" data-map-legend>
+                {/* the pills' colours, then every line this view can draw (④): «beside» only around one session, «set aside»
+                    only on the whole map. Two groups a wider gap apart (no divider: a row broken there would end on it), so a narrow
+                    row breaks between them rather than inside one. */}
+                <span className="flex items-center gap-2.5" data-map-legend-states>
+                    {LEGEND_STATES.map(item => (
+                        <span key={item.state} className="flex items-center gap-1" data-map-legend-state={item.state} title={BOARD_STATE_LABELS[item.state]}>
+                            <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: BOARD_STATE_COLOURS[item.state] }} aria-hidden />
+                            <span>{item.label}</span>
+                        </span>
+                    ))}
+                </span>
+                <span className="flex items-center gap-2.5" data-map-legend-lines>
+                    {(aroundId ? LEGEND_AROUND : LEGEND_ALL).map(item => (
+                        <span key={item.kind} className="flex items-center gap-1" data-map-legend-item={item.kind} title={item.hint}>
+                            <svg width="18" height="6" aria-hidden>
+                                <line x1="0" y1="3" x2="18" y2="3" stroke={item.stroke} strokeWidth="1.5" strokeDasharray={EDGE_STYLE[item.kind].dash} />
+                            </svg>
+                            <span className={item.kind === 'hand' ? 'text-violet-400' : undefined}>{item.label}</span>
+                        </span>
+                    ))}
+                </span>
             </span>
-            <button type="button" onClick={onClose} className="ml-auto min-[700px]:ml-0 p-1 rounded text-gray-500 hover:text-white hover:bg-white/10" title="Close tab" aria-label="Close the Map tab">
+            <button type="button" onClick={onClose} className="shrink-0 p-1 rounded text-gray-500 hover:text-white hover:bg-white/10" title="Close tab" aria-label="Close the Map tab">
                 <X size={13} />
             </button>
+            </div>
         </div>
     )
 }
