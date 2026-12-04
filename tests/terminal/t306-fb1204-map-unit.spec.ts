@@ -7,7 +7,7 @@ import { MAP_HISTORY_MAX, popMapHistory, pushMapHistory } from '../../src/render
 import { mapFindMatches, scrollToMapNode, stepMapFind } from '../../src/renderer/src/components/Map/mapFindMatch'
 
 /**
- * T300 — fb-1204 map bundle, the pure parts (no Electron).
+ * T306 — fb-1204 map bundle, the pure parts (no Electron).
  *
  * e4f2392b: ⌘⇧. / ⌘⇧, step over the whole tab row, page tabs included (`stepTabRow`).
  * d1e412b7: a session folder dropped before / after another (`moveSessionFolder`) and main's `reorder`.
@@ -17,7 +17,7 @@ import { mapFindMatches, scrollToMapNode, stepMapFind } from '../../src/renderer
  * Fails on the code before this change: none of these exist.
  */
 
-test.describe('T300 stepTabRow (e4f2392b)', () => {
+test.describe('T306 stepTabRow (e4f2392b)', () => {
     const row = tabRow(['a', 'b', 'c'], [{ id: 'app:board', slot: { after: 'a', before: 'b', index: 1 } }, { id: 'app:map' }])
 
     test('the row as drawn: a · Board · b · c · Map', () => {
@@ -50,7 +50,7 @@ test.describe('T300 stepTabRow (e4f2392b)', () => {
     })
 })
 
-test.describe('T300 moveSessionFolder (d1e412b7)', () => {
+test.describe('T306 moveSessionFolder (d1e412b7)', () => {
     const ids = ['f1', 'f2', 'f3', 'f4']
     test('before / after the target, by its id', () => {
         expect(moveSessionFolder(ids, 'f4', 'f1', 'before')).toEqual(['f4', 'f1', 'f2', 'f3'])
@@ -72,7 +72,7 @@ test.describe('T300 moveSessionFolder (d1e412b7)', () => {
     })
 })
 
-test.describe('T300 SessionFolders.reorder (d1e412b7)', () => {
+test.describe('T306 SessionFolders.reorder (d1e412b7)', () => {
     const folder = (id: string): SessionFolder => ({ id, name: id.toUpperCase(), isExpanded: true, createdAt: 1 })
     const store = (folders: SessionFolder[]) => {
         const data: Record<string, unknown> = { [SESSION_FOLDERS_KEY]: folders, workspaces: [] }
@@ -100,7 +100,7 @@ test.describe('T300 SessionFolders.reorder (d1e412b7)', () => {
     })
 })
 
-test.describe('T300 Map centre history (71fef679)', () => {
+test.describe('T306 Map centre history (71fef679)', () => {
     const at = (around: string | null) => ({ around, view: 'map' as const })
     test('push keeps the latest MAP_HISTORY_MAX', () => {
         let stack = [] as ReturnType<typeof pushMapHistory>
@@ -126,7 +126,7 @@ test.describe('T300 Map centre history (71fef679)', () => {
     })
 })
 
-test.describe('T300 Find in the Map (cc5b1e47)', () => {
+test.describe('T306 Find in the Map (cc5b1e47)', () => {
     const nodes = [
         { id: 'n1', x: 400, y: 100, width: 200 },
         { id: 'n2', x: 20, y: 300, width: 200 },
