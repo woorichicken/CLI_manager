@@ -9,6 +9,8 @@ export interface SessionFolderActions {
     setExpanded: (folderIds: string[], expanded: boolean) => Promise<void>
     /** `null` takes the session out of its folder. */
     moveSession: (sessionId: string, folderId: string | null) => Promise<void>
+    /** The folders in this order (a heading dragged — report d1e412b7). */
+    reorder: (folderIds: string[]) => Promise<void>
 }
 
 /** Every session's folder field set by `change`, touching only the workspaces that hold a changed session. */
@@ -85,6 +87,13 @@ export function useSessionFolders(setWorkspaces: Dispatch<SetStateAction<Workspa
         await window.api.moveSessionToSessionFolder(sessionId, folderId)
     }, [setWorkspaces])
 
-    const actions: SessionFolderActions = { create, rename, remove, toggleExpanded, setExpanded, moveSession }
+    const reorder = useCallback(async (folderIds: string[]) => {
+        const at = new Map(folderIds.map((id, index) => [id, index]))
+        // folders the drag did not name (made meanwhile) keep their place after the named ones, as main does
+        setSessionFolders(prev => [...prev].sort((a, b) => (at.get(a.id) ?? folderIds.length) - (at.get(b.id) ?? folderIds.length)))
+        await window.api.reorderSessionFolders(folderIds)
+    }, [])
+
+    const actions: SessionFolderActions = { create, rename, remove, toggleExpanded, setExpanded, moveSession, reorder }
     return { sessionFolders, actions }
 }

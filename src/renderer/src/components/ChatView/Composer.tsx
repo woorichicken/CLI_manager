@@ -41,6 +41,8 @@ const FOCUS_DELAY_MS = 150
 const MAX_ROWS = 10
 /** Wait this long after a keystroke before asking for files. */
 const FILE_SEARCH_DELAY_MS = 120
+/** While the `/` menu shows a notice row (a remote host's skills not read yet), how often it asks again. */
+const COMMAND_NOTICE_RETRY_MS = 2_000
 /** A picture bigger than this gets no thumbnail on its tile. */
 const MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 /** The "characters left" hint shows past this share of the limit. */
@@ -69,8 +71,12 @@ const SOURCE_LABEL: Record<ChatCommand['source'], string> = {
     skill: 'skill',
     command: 'command',
     project: 'project',
-    prompt: 'prompt'
+    prompt: 'prompt',
+    notice: ''
 }
+
+/** A row that is no command: the line the menu shows about the list (a remote host's skills could not be read). */
+const isNotice = (command: ChatCommand): boolean => command.source === 'notice'
 
 /** A `@` menu row for a session, not a command (a ChatCommand has no `workspace`). */
 function isSessionMention(choice: MenuChoice): choice is SessionMention {
@@ -163,6 +169,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const [busyDraft, setBusyDraft] = useState<string | null>(null)
     const [attachments, setAttachments] = useState<Attachment[]>([])
     const [commands, setCommands] = useState<ChatCommand[] | null>(null)
+    const [commandNotice, setCommandNotice] = useState<string | null>(null)
+    // bumped to ask for the list again while it keeps the old one on screen (a notice row: the host may answer now)
+    const [commandsAsk, setCommandsAsk] = useState(0)
+    const commandsAskedRef = useRef(0)
     const [files, setFiles] = useState<string[]>([])
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
@@ -183,6 +193,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setNotice(null)
         setBusyDraft(null)
         setCommands(null)
+        setCommandNotice(null)
         setAttachments([])
         // The terminal under the chat may still hold focus: keys would go to it unseen.
         // Take focus only from it (or from nothing), never from another input.
@@ -338,16 +349,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const quickNamesSkill = preferences.showQuickReplies === true && quickReplies.some(mayNameCommand)
     const wantsCommands = trigger?.kind === 'slash' || mayNameCommand(text) || quickNamesSkill
     useEffect(() => {
-        if (!wantsCommands || commands !== null) return
+        if (!wantsCommands || (commands !== null && commandsAskedRef.current === commandsAsk)) return
+        commandsAskedRef.current = commandsAsk
         let live = true
         void transport
             .listCommands(sessionId)
-            .then((list) => live && setCommands(list))
+            .then((list) => {
+                if (!live) return
+                setCommands(list.filter((command) => !isNotice(command)))
+                setCommandNotice(list.find(isNotice)?.description ?? null)
+            })
             .catch(() => live && setCommands([]))
         return () => {
             live = false
         }
-    }, [wantsCommands, commands, sessionId, transport])
+    }, [wantsCommands, commands, commandsAsk, sessionId, transport])
+    // A notice row (a remote host not connected, not answering, or still being read) is not the last word: while the
+    // `/` menu is open, ask again now and then — main answers it without an ssh, or from the read it started.
+    const slashMenuOpen = trigger?.kind === 'slash'
+    useEffect(() => {
+        if (!slashMenuOpen || !commandNotice) return
+        const timer = setTimeout(() => setCommandsAsk((n) => n + 1), COMMAND_NOTICE_RETRY_MS)
+        return () => clearTimeout(timer)
+    }, [slashMenuOpen, commandNotice, commands])
 
     const fileQuery = trigger?.kind === 'file' ? trigger.query : null
     useEffect(() => {
@@ -507,7 +531,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setQuickInFlight(reply)
         try {
             // the list may still be on its way (it is asked for when the chips first show)
-            const known = commands ?? (mayNameCommand(reply) ? await transport.listCommands(sessionId).catch(() => []) : [])
+            const known = commands ?? (mayNameCommand(reply) ? (await transport.listCommands(sessionId).catch(() => [])).filter((command) => !isNotice(command)) : [])
             await send(skillTriggerFor(reply, known, codex))
         } finally {
             quickInFlightRef.current = null
@@ -733,6 +757,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             )}
             {menuOpen && trigger && (
                 <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : 'Sessions, plugins and files'} data-testid="chat-complete">
+                    {trigger.kind === 'slash' && commandNotice && (
+                        <div className="chat-complete-group" role="note" data-testid="chat-complete-notice">
+                            {commandNotice}
+                        </div>
+                    )}
                     {choices.map((choice, index) => {
                         const isSession = isSessionMention(choice)
                         const isCommand = isCommandChoice(choice)

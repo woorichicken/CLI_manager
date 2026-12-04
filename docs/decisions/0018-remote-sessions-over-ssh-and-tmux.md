@@ -44,7 +44,13 @@ needs ssh access and, to survive a dropped connection, tmux.
   of our own (`-L climanager -f /dev/null`, so the person's tmux and its config stay out): `new-session -A -s clim-<id8>`
   with the command followed by a login shell, as it would be locally. Options, ours only: `escape-time 0` (Esc for Stop),
   `terminal-overrides …smcup@:rmcup@` (no alternate screen, so lines reach the app's scrollback), `status off` (nothing below
-  the agent's input box). Without tmux it says so in one line and runs the command directly.
+  the agent's input box), and — set after `new-session`, on this session only — `mouse off` and `prefix None`, then a pane
+  left in copy-mode is let go of (2026-12-04, T291). We name every option we rely on: tmux's defaults move between
+  versions — 3.8 turned `mouse` on (the macmini), so a wheel over a pane that had not asked for the mouse opened copy-mode
+  and the agent stopped getting keys with nothing in the app saying why; Ctrl-B `[` did the same, and Ctrl-B `d` detached,
+  which ended the session. Ctrl-B is the agent's (Claude Code's «run in background»). When ssh ends, the launcher turns the
+  app terminal's mouse and focus reports off: a wheel during the wait was echoed as `^[[<64;…M` and sent on the next
+  connect. Without tmux it says so in one line and runs the command directly.
 - **Ending:** every way a session is ended passes `onSessionForgotten` while the session is still stored (sidebar, tab,
   ⌘W, the Control API, the phone's End, a workspace removed, Autocron's sweep). There, ssh runs `tmux kill-session` for it in
   the background. A dropped connection or the app quitting stops nothing on the host — that is what tmux is for.
@@ -100,6 +106,20 @@ needs ssh access and, to survive a dropped connection, tmux.
   `cliSessionId` — that field switches on local-only paths (startup validation, resume, Reply in thread, Connect to agent
   conversation). In a remote Chat, Reply in thread, attachments, `@` files, this Mac's skills in `/`, file links and the
   phone's file reads (0010) are off: each would act on this Mac or read a same-named file here.
+- **Host skills in `/` (2026-12-04, T300):** `/` lists the host's own skills and command files instead — this Mac's are not
+  the host's (the macmini had 256 skills to the Mac's 260, a different set). `RemoteCommands` reads them there with the
+  Mac's rules (`chatCommands.ts`: `<config>/skills/<name>/SKILL.md` one level, `<config>/commands` three levels,
+  regular files only, the first 16 KB, `user-invocable: false` out; the host's `CLAUDE_CONFIG_DIR`); the host sends
+  each file's frontmatter and first body line, one awk for all of them. One ssh over the Chat's kept connection
+  (ControlPath), when a menu first asks, kept 10 minutes (30 s after a failure); the ssh is given up after 15 s (macmini:
+  0.8–1.5 s warm, 5.7 s cold — its login shell takes 4 s). The menu waits 1.5 s for it, then shows the built-ins (and the
+  list read before) with «Reading skills on <host>…» while the read goes on. Host text is not trusted: names with a space
+  or control character are dropped, descriptions are one printable line of 300 characters with keys and both home folders
+  masked. A host that is not connected or does not answer leaves the built-ins and one line, «Host skills unavailable: …»
+  (the host named as the sidebar names it, `remoteHostLabel`). While a notice line shows, the open menu asks again every
+  2 s — main answers a disconnected host without an ssh — so it fills in on reconnect. The phone's `/` is the
+  same list (`ConversationService.commandsFor`). Project skills (`.claude/skills` in the host folder) and plugins are not
+  read yet.
 - **Phone (2nd stage ③):** `GET /api/phone/sessions` carries `host` (the alias without `user@`) and `hostState`; the
   phone's row and session header show the same tag in the same colours. The phone's Chat is the same ChatView over the
   same ConversationService, so it reads and sends a remote conversation with the same things off (T238).

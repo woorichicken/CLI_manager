@@ -92,8 +92,10 @@ test.describe('T236 remote sessions — launcher', () => {
             expect(joined).toContain('set-option -g terminal-overrides ,*:smcup@:rmcup@')
             expect(joined).toContain(`new-session -A -s ${remoteTmuxSessionName(SESSION_ID)} exit 0; exec "$SHELL" -l`)
             expect(joined).toContain('set-option status off')
+            // T291: no mouse and no prefix key on this session, and a pane left in copy-mode is let go of
+            expect(joined).toContain('set-option status off ; set-option mouse off ; set-option prefix None ; if-shell -F #{pane_in_mode} send-keys -X cancel')
             // tmux commands are separated by a lone `;` argument, never glued to a word.
-            expect(args.filter((a) => a === ';').length).toBe(4)
+            expect(args.filter((a) => a === ';').length).toBe(7)
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }

@@ -6,6 +6,7 @@ import type { SessionFolderActions } from '../../hooks/useSessionFolders'
 import { SidebarSessionList } from './SidebarSessionList'
 import { FolderContextMenu } from './ContextMenus'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
+import { SESSION_FOLDER_DRAG_TYPE, folderDropPlace, isSessionFolderDrag, moveSessionFolder, type FolderDropPlace } from './sessionFolderDrag'
 
 type SessionListProps = Omit<React.ComponentProps<typeof SidebarSessionList>, 'entries'>
 
@@ -38,6 +39,22 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
     const [renamingId, setRenamingId] = useState<string | null>(null)
     // Esc unmounts the input, which may blur it: that blur must not save what Esc threw away.
     const renameCancelledRef = useRef(false)
+    // A heading dragged to reorder the folders (d1e412b7): which one, and where it would land. dragover cannot read the
+    // drag's data, so the id is held here from dragstart.
+    const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null)
+    const [folderDrop, setFolderDrop] = useState<{ id: string; place: FolderDropPlace } | null>(null)
+    const endFolderDrag = (): void => {
+        setDraggingFolderId(null)
+        setFolderDrop(null)
+    }
+    const dropFolder = (targetId: string, place: FolderDropPlace): void => {
+        const dragged = draggingFolderId
+        endFolderDrag()
+        if (!dragged) return
+        const ids = sessionFolders.map(f => f.id)
+        const next = moveSessionFolder(ids, dragged, targetId, place)
+        if (next !== ids) void folderActions.reorder(next)
+    }
     const folderIds = new Set(sessionFolders.map(f => f.id))
     // The same grouping the phone's list flattens: what it shows top to bottom is this.
     const { folders: folderRows, unfiled } = groupBySessionFolder(entries, sessionFolders)
@@ -51,7 +68,33 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
         <>
             {folderRows.map(({ folder, rows }) => {
                 return (
-                    <div key={folder.id} data-session-folder={folder.id}>
+                    <div
+                        key={folder.id}
+                        data-session-folder={folder.id}
+                        className="relative"
+                        // Folder drags are taken by the whole block, heading and sessions (#278 review 4): the upper half
+                        // of the heading is «before», anywhere lower is «after» — drawn under the folder's last row,
+                        // where the folder would land, not under its heading. Session rows ignore a folder drag.
+                        onDragOver={(e) => {
+                            if (!isSessionFolderDrag(e) || !draggingFolderId || draggingFolderId === folder.id) return
+                            const heading = e.currentTarget.firstElementChild as HTMLElement | null
+                            const place = heading && e.clientY < heading.getBoundingClientRect().bottom
+                                ? folderDropPlace(e.clientY, heading.getBoundingClientRect())
+                                : 'after'
+                            e.preventDefault()
+                            e.dataTransfer.dropEffect = 'move'
+                            if (folderDrop?.id !== folder.id || folderDrop.place !== place) setFolderDrop({ id: folder.id, place })
+                        }}
+                        onDragLeave={(e) => {
+                            if (!isSessionFolderDrag(e) || e.currentTarget.contains(e.relatedTarget as Node | null)) return
+                            setFolderDrop(current => current?.id === folder.id ? null : current)
+                        }}
+                        onDrop={(e) => {
+                            if (!isSessionFolderDrag(e) || !folderDrop || folderDrop.id !== folder.id) return
+                            e.preventDefault()
+                            dropFolder(folder.id, folderDrop.place)
+                        }}
+                    >
                         <FolderDropRow
                             folderId={folder.id}
                             entries={entries}
@@ -64,6 +107,14 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
                                 e.preventDefault()
                                 e.stopPropagation()
                                 setMenu({ x: e.clientX, y: e.clientY, folderId: folder.id })
+                            }}
+                            folderDrag={{
+                                // not while renaming: a drag in the name field selects its text (T155's lesson)
+                                draggable: renamingId !== folder.id,
+                                dragging: draggingFolderId === folder.id,
+                                dropPlace: folderDrop?.id === folder.id ? folderDrop.place : null,
+                                onStart: () => setDraggingFolderId(folder.id),
+                                onEnd: endFolderDrag
                             }}
                         >
                             {folder.isExpanded
@@ -106,6 +157,9 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
                                     ? <SidebarSessionList entries={rows} dividePinned {...listProps} />
                                     : <div className="px-1.5 py-1 text-[11px] text-gray-600">Drag sessions here</div>}
                             </div>
+                        )}
+                        {folderDrop?.id === folder.id && folderDrop.place === 'after' && (
+                            <div className="pointer-events-none absolute left-0 right-0 bottom-0 h-0.5 rounded bg-sky-400/90" data-folder-drop-line="after" />
                         )}
                     </div>
                 )
@@ -178,6 +232,17 @@ export function SidebarAllSessions({ entries, sessionFolders, folderActions, lis
     )
 }
 
+/** A session folder heading as a drag handle for the folders' order (d1e412b7); «No folder» has none. */
+interface FolderReorderProps {
+    draggable: boolean
+    /** this heading is the one being dragged */
+    dragging: boolean
+    /** where a drop would put the dragged folder, drawn as a line on this heading */
+    dropPlace: FolderDropPlace | null
+    onStart: () => void
+    onEnd: () => void
+}
+
 interface FolderDropRowProps {
     /** The folder a drop here files the session in; `null` = no folder. */
     folderId: string | null
@@ -190,11 +255,12 @@ interface FolderDropRowProps {
     state?: 'expanded' | 'collapsed'
     onClick?: () => void
     onContextMenu?: (e: React.MouseEvent) => void
+    folderDrag?: FolderReorderProps
     children: React.ReactNode
 }
 
 /** A heading that files a dragged session. It does not light up for a session already filed there. */
-function FolderDropRow({ folderId, entries, folderIds, onDropSession, className, testId, state, onClick, onContextMenu, children }: FolderDropRowProps) {
+function FolderDropRow({ folderId, entries, folderIds, onDropSession, className, testId, state, onClick, onContextMenu, folderDrag, children }: FolderDropRowProps) {
     const drop = useSessionDrop()
     const dragged = drop?.draggingId ? entries.find(entry => entry.session.id === drop.draggingId) : undefined
     const takesDrop = !!dragged && sessionFolderOf(dragged, folderIds) !== folderId
@@ -202,19 +268,34 @@ function FolderDropRow({ folderId, entries, folderIds, onDropSession, className,
     // dragenter and dragover both accept: the browser fires dragover on a timer, and a drop
     // goes only to the element that accepted the last one of them.
     const accept = (e: React.DragEvent): void => {
+        // a folder drag is the folder block's (SidebarAllSessions), not this heading's
+        if (isSessionFolderDrag(e)) return
         if (!takesDrop || !isSessionDrag(e)) return
         e.preventDefault()
         highlight.enter()
     }
+    // «before» draws on the heading's top; «after» is drawn by the block, under its last row
+    const line = folderDrag?.dropPlace === 'before' ? 'shadow-[inset_0_2px_0_0_rgba(56,189,248,0.9)]' : ''
 
     return (
         <div
             data-testid={testId}
             data-drop-state={highlight.over ? 'over' : 'idle'}
             data-state={state}
-            className={`${className} ${highlight.over ? 'ring-1 ring-inset ring-sky-400/70 bg-sky-500/10' : ''}`}
+            data-folder-drop={folderDrag?.dropPlace ?? undefined}
+            data-folder-dragging={folderDrag?.dragging ? 'true' : undefined}
+            className={`${className} ${highlight.over ? 'ring-1 ring-inset ring-sky-400/70 bg-sky-500/10' : ''} ${line} ${folderDrag?.dragging ? 'opacity-50' : ''}`}
+            title={folderDrag?.draggable ? 'Drag to reorder the folders' : undefined}
             onClick={onClick}
             onContextMenu={onContextMenu}
+            draggable={folderDrag?.draggable || undefined}
+            onDragStart={folderDrag ? (e) => {
+                if (!folderDrag.draggable || !folderId) return
+                e.dataTransfer.setData(SESSION_FOLDER_DRAG_TYPE, folderId)
+                e.dataTransfer.effectAllowed = 'move'
+                folderDrag.onStart()
+            } : undefined}
+            onDragEnd={folderDrag?.onEnd}
             onDragEnter={accept}
             onDragOver={accept}
             onDragLeave={highlight.leave}

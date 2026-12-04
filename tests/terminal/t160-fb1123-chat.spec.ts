@@ -131,6 +131,11 @@ test('T160 fb-1123: a failed Codex turn shows why, the Codex chip follows /model
     // After a usage-limit failure Codex 0.171 asks «Switch to gpt-6-luna?» (the real screen, copied into chat-mock
     // LIMIT). The chip's /model is refused there (Enter would pick the highlighted row) — the chip said nothing and
     // closed, so it «did not change». Now it says why and offers the terminal.
+    // the Chat reads the rollout before the restored Codex is up: under load (the v1.45 release run) LIMIT went to a
+    // shell still in front (refused: «the agent … is not running»), or to a mock still starting — text and Enter typed
+    // while it starts leave `› LIMIT` in its box (reproduced with node-pty: the cooked tty hands the Enter over as a
+    // line feed, which the mock ignores). The banner is printed after raw mode.
+    await waitForBufferText(page, 't160-codex', 'OpenAI Codex (mock)', 30_000)
     const composerCx = chat(page).getByTestId('chat-composer')
     await composerCx.fill('LIMIT')
     await composerCx.press('Enter')
