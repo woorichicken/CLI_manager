@@ -333,7 +333,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 세션 역할·태그 2차 — 폰 목록·Related·탭 줄 표시, 거르기 켠 채 새 세션
 - Discovered: 2026-11-25 세션 역할·태그 구현(decision 0015, feat/session-role-tags-1125).
-- Evidence: 1차는 Mac 사이드바 줄(아이콘 자리·작업 영역 글 뒤 태그)·우클릭·탭 메뉴·편집 창·All sessions 거르기·Control API/MCP 만. 폰 `GET /api/phone/sessions` 의 `icon`(`phone/phoneSetup.ts`)·Related 창 줄·탭 줄에는 역할이 안 나온다. 거르기는 localStorage 에 남아, 켜 둔 채면 새로 연 세션(API 가 연 것 포함)이 All sessions 에 안 보인다 — 버튼의 파란 점만 알린다. Tree 에서 부모가 걸러진 자식은 「Not in a tree」로 내려간다.
+- Evidence: 1차는 Mac 사이드바 줄(아이콘 자리·작업 영역 글 뒤 태그)·우클릭·탭 메뉴·편집 창·All sessions 거르기·Control API/MCP 만. 폰 목록 줄의 **역할 아이콘**은 2026-12-04 결정 0020 에서 넣었다(왕관 자리 — `icon: 'role'`·`workRole`, T152). 폰의 태그·역할 거르기·Related 창 줄·탭 줄에는 아직 역할이 안 나온다. 거르기는 localStorage 에 남아, 켜 둔 채면 새로 연 세션(API 가 연 것 포함)이 All sessions 에 안 보인다 — 버튼의 파란 점만 알린다. Tree 에서 부모가 걸러진 자식은 「Not in a tree」로 내려간다.
 - Why deferred: 사람이 고른 1차 범위(사이드바에서 부여·보기). 폰·Related 는 아이콘 자리 순서(T22·T134·T152)를 같이 정해야 한다.
 - Trigger: 「폰에서 역할이 안 보인다」·「새 세션이 목록에 없다」 제보, 또는 스킬 쪽이 role/tag 조회로 바뀐 뒤(그 일 자체는 `docs/release-todos.md`).
 - Owner: 없음

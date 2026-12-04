@@ -48,6 +48,9 @@ watch, [0015](0015-session-role-and-tags.md)) already says it on purpose.
   - **A pair the person removed by hand is refused (`409 removed_by_user`)** — only their hand brings it
     back. The API's own DELETE leaves no marker, so the API can add its pair again. This rule was not in the
     four points shown on 2026-12-04; it follows from "the person's hand wins".
+  - The DELETE takes apart **any** shown pair the session is in — one the person dragged in (stored the same
+    way as the API's), or a reply thread's `opened` pair (its anchor goes; added back it is `manual`). Narrowing
+    it to pairs the API made would need a source field on the record; not done — reported with this decision.
 - **No crown.** The sidebar row and the phone row no longer draw a session that opened others apart. A lead
   is shown by its role icon. On the phone the row's icon slot follows the Mac's order: role > template
   logo > AI robot. The renderer's master store and its IPC (`control-api-masters`) are gone.
