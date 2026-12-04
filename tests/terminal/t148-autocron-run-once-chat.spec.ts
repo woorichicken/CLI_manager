@@ -124,7 +124,7 @@ test.describe('T148 autocron run once and chat', () => {
         expect(ctx.pageErrors).toEqual([])
     })
 
-    test('talks to a run session from the Loop window', async () => {
+    test('talks to a run session from the Loop tab', async () => {
         test.setTimeout(180_000)
         const home = tempDir('climanger-t148-chat-')
         const project = path.join(home, 'project')

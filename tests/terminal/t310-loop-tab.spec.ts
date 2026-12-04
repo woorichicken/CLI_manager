@@ -77,6 +77,7 @@ test.describe('T310 the Loop tab', () => {
             }
         )
         const page = ctx.page
+        page.on('pageerror', (e) => console.log('[T310 pageerror]', e.stack))
         await resizeMainWindow(ctx.app, 1280, 800)
         await shot(ctx, '1-header')
 
