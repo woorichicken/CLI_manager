@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Control API 의 deprecated `orchestrator` 필드를 뺀다(결정 0020)
+- Discovered: 2026-12-04 release-todos 처리(v1.45.0 설치 뒤 `climanager-session` 스킬에 `clim relate`·`unrelate`·`hosts` 를 넣음).
+- Evidence: `climanager-session` 스킬(clim.mjs·watch-sessions.sh·orch-board 등)은 `orchestrator` 를 읽지 않는다 — `grep -rn orchestrator` 에 걸리는 것은 옛 시범 기록 파일 이름뿐. 연 세션 수는 `openedBy` 와 Related `opened` 짝으로 센다. `docs/architecture/control-api.md` 70줄은 「kept one release for the skill」.
+- Why deferred: 앱 코드 변경이라 문서 PR 과 따로 간다(제품 코드는 그 PR 의 승인으로).
+- Trigger: 다음 앱 PR 이 `ControlApiService.describe`·`ApiSession` 을 만질 때, 또는 v1.46 준비.
+- Fix direction: `ControlApiService.describe`·`ApiSession` 의 `orchestrator` 와 `ORCHESTRATOR_IDLE_MS` 추적을 빼고, `control-api.md` 의 그 줄·T22·T290 의 `orchestrator` 단언을 고친다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — 폰 메모의 `/` 명령 목록이 없다(fb-1204 577a424b 의 폰 짝)
 - Discovered: 2026-12-04 fb-1204 thread 묶음(T298 — Mac 메모 `/` 가 Chat 과 같은 명령 목록을 띄움).
 - Evidence: 폰 메모(`phone/PhoneMemoPanel.tsx`)는 쓰기가 되지만(T256) `/` 목록이 없다. 폰 Chat 입력칸은 `phoneChatTransport.listCommands` 로 같은 목록을 받는다(T91).
