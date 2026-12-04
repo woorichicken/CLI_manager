@@ -956,8 +956,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     </button>
                                     {hasOtherSessions && !hideOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
+                                            aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
                                             title={hideAgents ? 'Show what other sessions sent here' : 'Hide what other sessions sent here, and the answers to it'} onClick={() => setHideAgents((on) => !on)}>
-                                            <Bot size={12} aria-hidden="true" /> {hideAgents ? 'Agents hidden' : 'Agents'}
+                                            {/* a phone's row is narrow: the icon alone, its name read out */}
+                                            <Bot size={12} aria-hidden="true" /> {!touch && (hideAgents ? 'Agents hidden' : 'Agents')}
                                         </button>
                                     )}
                                     <span className="chat-status-spacer" />

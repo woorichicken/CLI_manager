@@ -9,7 +9,7 @@ import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { ATTACHMENT_IMAGE_REF } from '../../src/shared/conversation'
 
 /**
- * T291 — fb-1204 Chat, the parts without an app.
+ * T295 — fb-1204 Chat, the parts without an app.
  *
  * 4a695796 «계속 submit 이 안된 상태에서 질문이 끝남»: Claude Code 2.1.335 (the report's) and 2.1.336 (recorded here,
  * 2026-12-04) end a two-question AskUserQuestion on a review with no question line and no key hint — «Review your
@@ -24,7 +24,7 @@ import { ATTACHMENT_IMAGE_REF } from '../../src/shared/conversation'
 const PROMPTS = path.join(__dirname, 'fixtures/prompts')
 const screen = (name: string): string[] => fs.readFileSync(path.join(PROMPTS, name), 'utf8').replace(/\s+$/, '').split('\n')
 
-test.describe('T291 4a695796 the 2.1.336 review of two answers is a card', () => {
+test.describe('T295 4a695796 the 2.1.336 review of two answers is a card', () => {
     test('each question tab is a card, as before', () => {
         const first = readPrompt(screen('claude-2.1.336-ask-two-tabs-q1.txt'), 'claude')!
         expect(first.kind).toBe('question')
@@ -69,13 +69,13 @@ test.describe('T291 4a695796 the 2.1.336 review of two answers is a card', () =>
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
 
 function folders() {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t291-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t295-'))
     const root = path.join(home, 'climanager-chat')
     fs.mkdirSync(path.join(root, '2026-12-04'), { recursive: true })
     return { home, root }
 }
 
-test.describe('T291 1c521ddd an attached picture is read from the attachments folder only', () => {
+test.describe('T295 1c521ddd an attached picture is read from the attachments folder only', () => {
     test('a picture there reads as a data: URL', async () => {
         const { root } = folders()
         const file = path.join(root, '2026-12-04', '1764800000000-a1b2c3d4.png')

@@ -1,7 +1,8 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import zlib from 'zlib'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 
 /**
@@ -23,8 +24,32 @@ const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const slug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
 const id = (n: number): string => `00000000-0000-4000-8000-0000000d292${n}`
 const at = (n: number): string => new Date(Date.UTC(2026, 11, 4, 1, 0, n)).toISOString()
-/** a 1×1 red PNG */
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64')
+/** a 240×140 PNG (a reviewer can see it in the capture): blue, with a red band across the middle */
+const PNG_W = 240
+const PNG = ((): Buffer => {
+    const w = PNG_W, h = 140
+    const crc = (buf: Buffer): number => {
+        let c = ~0
+        for (const byte of buf) { c ^= byte; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)) }
+        return ~c >>> 0
+    }
+    const chunk = (type: string, data: Buffer): Buffer => {
+        const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+        const out = Buffer.alloc(8 + data.length + 4)
+        out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc(body), 8 + data.length)
+        return out
+    }
+    const header = Buffer.alloc(13)
+    header.writeUInt32BE(w, 0); header.writeUInt32BE(h, 4); header[8] = 8; header[9] = 2
+    const rows = Buffer.alloc((w * 3 + 1) * h)
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const at = y * (w * 3 + 1) + 1 + x * 3
+        const band = y > 55 && y < 85
+        rows[at] = band ? 220 : 40; rows[at + 1] = band ? 60 : 110; rows[at + 2] = band ? 60 : 220
+    }
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header),
+        chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+})()
 
 let result: LaunchResult | null = null
 test.afterEach(async () => {
@@ -99,7 +124,8 @@ test('T292 62653864: inline code in a list is picked by a drag and has the right
     const code = reply.locator('li code', { hasText: 'out/r4/' })
     await expect(code).toHaveCount(1)
 
-    // a drag inside the code picks its words, and they stay picked (the chat re-reads every second)
+    // a drag inside the code picks its words, and they stay picked (the chat re-reads every second). After the
+    // message box took the keyboard (Composer's FOCUS_DELAY_MS after the view opens — that focus moves a selection)
     await page.waitForTimeout(1000)
     const box = (await code.boundingBox())!
     await page.mouse.move(box.x + 2, box.y + box.height / 2)
@@ -107,22 +133,7 @@ test('T292 62653864: inline code in a list is picked by a drag and has the right
     await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 8 })
     await page.mouse.up()
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('out/r4/')
-    if (process.env.T292_TRACE) {
-        await page.evaluate(() => {
-            const log: string[] = []
-            ;(window as unknown as { __log: string[] }).__log = log
-            const node = window.getSelection()?.anchorNode
-            const t0 = performance.now()
-            document.addEventListener('selectionchange', () => log.push(`${Math.round(performance.now() - t0)} sel=${JSON.stringify(window.getSelection()?.toString())} active=${document.activeElement?.tagName}.${(document.activeElement as HTMLElement)?.className} anchorConnected=${node?.isConnected}`))
-            new MutationObserver((records) => {
-                for (const r of records) if (r.removedNodes.length && [...r.removedNodes].some((n) => n.contains(node ?? null))) log.push(`${Math.round(performance.now() - t0)} removed under ${(r.target as HTMLElement).className}`)
-            }).observe(document.body, { subtree: true, childList: true })
-            const origFocus = HTMLElement.prototype.focus
-            HTMLElement.prototype.focus = function (this: HTMLElement, ...args: [FocusOptions?]) { log.push(`${Math.round(performance.now() - t0)} focus ${this.tagName}.${this.className} ${new Error().stack?.split('\n').slice(2, 6).join(' | ')}`); return origFocus.apply(this, args) }
-        })
-    }
     await page.waitForTimeout(1500)
-    if (process.env.T292_TRACE) console.log((await page.evaluate(() => (window as unknown as { __log: string[] }).__log)).join('\n'))
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('out/r4/')
 
     // right-click on the picked words: the terminal's menu, with Copy
@@ -180,7 +191,8 @@ test('T292 1c521ddd: a picture attached from the chat shows in the bubble and op
     await expect.soft(thumb).toBeVisible({ timeout: 10_000 })
     await shot(page, '1c521ddd')
     await expect(thumb).toBeVisible()
-    await expect.poll(() => thumb.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(1)
+    await expect.poll(() => thumb.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(PNG_W)
+    expect((await thumb.locator('img').boundingBox())!.width).toBeGreaterThan(100)
     await expect(bubble('why does this keep failing').getByTestId('chat-attachment-chip')).toHaveCount(0)
     // a file that is gone: the chip, as before
     await expect(bubble('and this one').getByTestId('chat-attachment-chip')).toBeVisible()
@@ -189,7 +201,7 @@ test('T292 1c521ddd: a picture attached from the chat shows in the bubble and op
     await thumb.click()
     const lightbox = page.getByTestId('chat-lightbox')
     await expect(lightbox).toBeVisible()
-    await expect.poll(() => lightbox.locator('img').first().evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(1)
+    await expect.poll(() => lightbox.locator('img').first().evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(PNG_W)
     await page.keyboard.press('Escape')
     await expect(lightbox).toHaveCount(0)
 })
@@ -265,4 +277,70 @@ test('T292 4a695796: the 2.1.336 Submit tab (no question, no key hint) is a card
     await card.getByTestId('chat-prompt-option').filter({ hasText: 'Submit answers' }).click()
     await waitForBufferText(page, 't292-4', 'CHOSE: submit2 종이 꼬리표; 새 화분만', 10_000)
     await expect(card).toHaveCount(0, { timeout: 10_000 })
+})
+
+const OWNER = 'owner-t292@example.com'
+const PHONE_PORT = 47992
+
+/** a 390×844 phone let in as `tailscale serve` does (owner), or a device paired with a code (no owner header) */
+async function openPhone(app: ElectronApplication, url: string, partition: string, owner: boolean): Promise<Page> {
+    const opened = app.waitForEvent('window')
+    await app.evaluate(({ BrowserWindow, session }, o) => {
+        const jar = session.fromPartition(o.partition)
+        if (o.owner) {
+            jar.webRequest.onBeforeSendHeaders((details, callback) => {
+                callback({ requestHeaders: { ...details.requestHeaders, 'Tailscale-User-Login': o.owner, 'X-Forwarded-For': '100.101.102.103' } })
+            })
+        }
+        const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
+        void win.loadURL(o.url)
+    }, { url, partition, owner: owner ? OWNER : '' })
+    const phone = await opened
+    await phone.waitForLoadState('domcontentloaded')
+    return phone
+}
+
+test('T292 1c521ddd on the phone: a device that types sees the picture, a view-only one keeps the chip', async () => {
+    test.setTimeout(180_000)
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t292-tmp-'))
+    const day = path.join(tmp, 'climanager-chat', '2026-12-04')
+    fs.mkdirSync(day, { recursive: true })
+    const picture = path.join(day, '1764800000000-a1b2c3d4.png')
+    fs.writeFileSync(picture, PNG)
+    const s = setup('phone', 5, [user(1, `@${picture} why does this keep failing`), answer(2, 'Looking at it.')])
+    const statusFile = path.join(s.home, 'tailscale-status.json')
+    fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    const page = await open(s, 5, 'T292 Phone', { env: { TMPDIR: `${tmp}/`, CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile }, settings: { phone: { enabled: true, port: PHONE_PORT } } })
+    const { app } = result!
+    const state = await page.evaluate(() => window.api.getPhoneState())
+    const base = `http://127.0.0.1:${state.port}`
+    const ref = encodeURIComponent(`attachment:${picture}`)
+
+    const phone = await openPhone(app, `${base}/?session=t292-5&view=chat`, 't292-owner', true)
+    const bubble = phone.locator('[data-testid="chat-view"][data-session-id="t292-5"] [data-testid="chat-turn"][data-role="user"]').filter({ hasText: 'why does this keep failing' })
+    await expect(bubble).toHaveCount(1, { timeout: 20_000 })
+    const thumb = bubble.getByTestId('chat-attachment-image')
+    await expect(thumb).toBeVisible({ timeout: 10_000 })
+    await expect.poll(() => thumb.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(PNG_W)
+    const box = (await thumb.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    if (process.env.T292_SHOTS) {
+        fs.mkdirSync(path.join(process.env.T292_SHOTS, '1c521ddd'), { recursive: true })
+        await phone.screenshot({ path: path.join(process.env.T292_SHOTS, '1c521ddd', `${process.env.T292_LABEL ?? 'after'}-390.png`) })
+    }
+
+    // a view-only device: the chip, and main gives it no picture for the ref
+    await page.locator('[title^="Settings"]').first().click()
+    await page.getByTestId('settings-category-phone').click()
+    await page.getByTestId('phone-pair-watch').click()
+    const watchCode = (await page.getByTestId('phone-pair-code-mac').textContent())!.replace(/\D/g, '')
+    const watch = await openPhone(app, `${base}/`, 't292-watch', false)
+    await watch.getByTestId('phone-pair-code').fill(watchCode)
+    await watch.getByTestId('phone-pair-submit').click()
+    expect(await watch.evaluate(async () => (await (await fetch('/api/phone/me')).json()).role)).toBe('watch')
+    expect(await watch.evaluate(async (r) => (await (await fetch(`/api/phone/chat/t292-5/image?ref=${r}`)).json()).image, ref)).toBeNull()
+    await watch.goto(`${base}/?session=t292-5&view=chat`)
+    const watched = watch.locator('[data-testid="chat-view"][data-session-id="t292-5"] [data-testid="chat-turn"][data-role="user"]').filter({ hasText: 'why does this keep failing' })
+    await expect(watched.getByTestId('chat-attachment-chip')).toBeVisible({ timeout: 20_000 })
+    await expect(watched.getByTestId('chat-attachment-image')).toHaveCount(0)
 })
