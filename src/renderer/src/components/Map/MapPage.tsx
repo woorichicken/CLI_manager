@@ -23,6 +23,7 @@ import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, se
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
 import { otherLayerOpen } from '../../utils/pageEscapeLayers'
+import { hasPrimaryModifier } from '../../utils/platform'
 import type { ChatPreferences } from '../../../../shared/conversation'
 
 /**
@@ -326,7 +327,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         let layerOpenAtKeyDown = false
         const onKeyDown = (event: KeyboardEvent): void => {
             if (event.defaultPrevented) return
-            if (event.key === 'Backspace' || ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyF')) {
+            if (event.key === 'Backspace' || (hasPrimaryModifier(event) && !event.shiftKey && !event.altKey && event.code === 'KeyF')) {
                 mapKey(event)
                 return
             }
@@ -350,8 +351,12 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             const target = event.target as HTMLElement | null
             const page = root.current
             if (!page || (target && target !== document.body && !page.contains(target))) return
+            // a menu, dialog or popover over the Map (the pill's session menu, Settings, the inbox) has the keyboard:
+            // ⌫ must not move the map behind it, ⌘F must not pull the focus out of it (#278 review 1)
+            if (otherLayerOpen(page)) return
             if (event.key === 'Backspace') {
-                if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+                // a held ⌫ is one press, not one centre back per repeat (#278 review 2)
+                if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
                 if (target && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]'))) return
                 if (goBackRef.current()) event.preventDefault()
                 return

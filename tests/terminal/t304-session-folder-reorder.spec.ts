@@ -84,6 +84,20 @@ test('T304 session folder headings drag into a new order, kept in config.json', 
     await expect.poll(() => storedOrder(userDataDir)).toEqual(['sf-c', 'sf-a', 'sf-b'])
     await expect(page.locator('[data-folder-drop]')).toHaveCount(0)
 
+    // Charlie over Alpha's session row: «after Alpha», and the line is drawn under Alpha's last row, where it lands
+    // (#278 review 4 — it was under Alpha's heading, above its sessions)
+    const oneRow = page.locator('[data-session-item="s-1"]').first()
+    await drag(page, heading(page, 'sf-c'), oneRow, 'lower', async () => {
+        const line = page.locator('[data-session-folder="sf-a"] [data-folder-drop-line="after"]')
+        await expect(line).toHaveCount(1)
+        const lineBox = (await line.boundingBox())!
+        const rowBox = (await oneRow.boundingBox())!
+        expect(lineBox.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 2)
+        await expect(heading(page, 'sf-a')).not.toHaveAttribute('data-folder-drop', 'before')
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${LABEL}-folder-drag-after.png`), clip: { x: 0, y: 0, width: 420, height: 400 } })
+    })
+    await expect.poll(() => storedOrder(userDataDir)).toEqual(['sf-a', 'sf-c', 'sf-b'])
+
     // Charlie → after Bravo
     await drag(page, heading(page, 'sf-c'), heading(page, 'sf-b'), 'lower')
     await expect.poll(() => storedOrder(userDataDir)).toEqual(['sf-a', 'sf-b', 'sf-c'])

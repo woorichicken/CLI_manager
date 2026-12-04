@@ -268,7 +268,7 @@ interface MapPillProps {
     onHover: (id: string | null) => void
 }
 
-/** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
+/** Find in the Map (cc5b1e47): a match outlined, the current one more strongly. */
 const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
     none: undefined,
     other: undefined,
@@ -276,6 +276,7 @@ const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
     current: '0 0 0 3px rgba(250, 204, 21, 0.95), 0 0 14px 2px rgba(250, 204, 21, 0.35)'
 }
 
+/** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
 const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
     const colour = BOARD_STATE_COLOURS[state]
     return (
