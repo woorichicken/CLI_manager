@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult } from './helpers'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, waitForBufferText } from './helpers'
 
 /**
  * T314 — 「이 상태에서 cmd + w 면 해당 세션만 삭제되면 될듯함」 (fb-1204b 63e93f3f).
@@ -142,5 +142,60 @@ test('T314 ⌘W with a session panel open ends that session; the page stays (fb-
     // and with the panel gone, ⌘W closes the Board tab
     await page.keyboard.press('Meta+w')
     await expect(page.locator('[data-page-tab="app:board"]')).toHaveCount(0)
+    expect(savedIds(c)).toEqual(expect.arrayContaining([HOME, LEAD]))
+})
+
+// The report's panel was a Claude Chat, the focus in its composer. ⌘W there ends that session too (no text lost
+// elsewhere: the composer is the panel's own), and a held ⌘W's repeats do nothing more — they would go on to close the
+// Map tab and then end the session under it.
+test('T314 ⌘W in a Chat panel\'s composer ends that session; a held ⌘W does no more (fb-1204b 63e93f3f)', async () => {
+    test.setTimeout(150_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t314c-'))
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project)
+    const claudeDir = path.join(home, 'claude')
+    const CLAUDE_ID = '00000000-0000-4000-8000-00000000f314'
+    const transcript = path.join(claudeDir, 'projects', project.replace(/[^A-Za-z0-9]/g, '-'), `${CLAUDE_ID}.jsonl`)
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.copyFileSync(path.join(__dirname, 'fixtures/transcripts/claude/tools.jsonl'), transcript)
+    const AGENT = 't314-agent'
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'w-t314c', name: 'T314 chat', path: project, sessions: [
+            { id: HOME, name: 'T314 home' },
+            { id: LEAD, name: 'T314 lead' },
+            { id: AGENT, name: 'T314 agent', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')} --transcript ${transcript}` }
+        ] }],
+        {
+            settings: { showSessionStatus: false },
+            config: { sessionRelations: [{ from: LEAD, to: AGENT, kind: 'opened', at: 1 }] },
+            env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') }
+        }
+    )
+    const c = ctx
+    const { page } = c
+    await waitForBufferText(page, AGENT, 'Claude Code (mock)', 20_000)
+    await page.locator(`[data-session-item="${HOME}"]`).first().click()
+    await openPage(page, 'map')
+    await pill(page, AGENT).click()
+    await expect(peek(page, AGENT).getByTestId('chat-view')).toBeVisible({ timeout: 15_000 })
+    const composer = peek(page, AGENT).getByTestId('chat-composer')
+    await composer.click()
+    await expect(composer).toBeFocused()
+
+    // a held ⌘W: the press ends the panel's session; the repeats that come after it, panel gone, must not close the
+    // Map tab (and then end the session under it)
+    await page.keyboard.down('Meta')
+    await page.keyboard.down('w')
+    await expect.poll(() => savedIds(c)).not.toContain(AGENT)
+    await expect(peek(page)).toHaveCount(0)
+    for (let i = 0; i < 4; i++) {
+        await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', metaKey: true, repeat: true, bubbles: true, cancelable: true })))
+        await page.waitForTimeout(80)
+    }
+    await page.keyboard.up('w')
+    await page.keyboard.up('Meta')
+    await page.waitForTimeout(600)
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await expect(page.locator('[data-page-tab="app:map"]')).toHaveCount(1)
     expect(savedIds(c)).toEqual(expect.arrayContaining([HOME, LEAD]))
 })

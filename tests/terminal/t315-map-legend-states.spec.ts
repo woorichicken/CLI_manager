@@ -83,6 +83,10 @@ test('T315 the Map legend shows the pills\' colours (fb-1204b ec7cf50b)', async 
     await expect(page.locator('[data-map-page]')).toHaveAttribute('data-active', 'true')
     await expect(page.locator('[data-map-node="t315-kid"]')).toBeVisible({ timeout: 15_000 })
 
+    if (SHOTS) {
+        fs.mkdirSync(SHOTS, { recursive: true })
+        await page.locator('[data-map-toolbar]').screenshot({ path: path.join(SHOTS, `${LABEL}-legend.png`) })
+    }
     const states = page.locator('[data-map-legend-state]')
     await expect(states).toHaveCount(5)
     expect(await states.evaluateAll(els => els.map(el => el.getAttribute('data-map-legend-state')))).toEqual(['waiting', 'error', 'done', 'working', 'idle'])
@@ -105,7 +109,6 @@ test('T315 the Map legend shows the pills\' colours (fb-1204b ec7cf50b)', async 
     expect(await page.locator('[data-map-legend-item]').evaluateAll(els => els.map(el => el.getAttribute('data-map-legend-item')))).toEqual(['opened', 'hand', 'aside'])
     await legendFits(page)
     await shot(page, '1280')
-    if (SHOTS) await page.locator('[data-map-toolbar]').screenshot({ path: path.join(SHOTS, `${LABEL}-legend.png`) })
 
     // 900 with the sidebar open: still inside the toolbar (the row wraps, the legend does not spill)
     await resizeMainWindow(app, 900, 800)

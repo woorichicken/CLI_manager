@@ -53,6 +53,25 @@ test.describe('T312 sessions below · end prompt', () => {
         expect(sessionsBelow(moved, 'chief', workspaces, unlistedSessionIds(moved, workspaces)).map(e => e.session.id)).toContain('helper')
     })
 
+    test('each session below once: two parents, a ring', () => {
+        const workspaces = [workspace('w1', [session('root'), session('a'), session('b'), session('shared'), session('ring1'), session('ring2')])]
+        const relations = [
+            rel('root', 'a', 1),
+            rel('root', 'b', 2),
+            // opened by both a and b
+            rel('a', 'shared', 3),
+            rel('b', 'shared', 4),
+            // a ring back to the root
+            rel('shared', 'ring1', 5),
+            rel('ring1', 'ring2', 6),
+            rel('ring2', 'root', 7)
+        ]
+        const ids = sessionsBelow(relations, 'root', workspaces, unlistedSessionIds(relations, workspaces)).map(e => e.session.id)
+        expect(new Set(ids).size).toBe(ids.length)
+        expect(ids).not.toContain('root')
+        expect([...ids].sort()).toEqual(['a', 'b', 'ring1', 'ring2', 'shared'])
+    })
+
     test('no dialog when nothing needs asking; the old one when only running', () => {
         expect(endSessionPrompt('a', [], false)).toBeNull()
         const running = endSessionPrompt('a', [], true)!
