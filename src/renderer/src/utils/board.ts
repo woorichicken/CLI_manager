@@ -128,7 +128,8 @@ function mostUrgentFirst(ids: readonly string[], stateOf: StateOf): string[] {
  * cards; they go together as cards in one group per chief, beside 「Not in a tree」.
  *
  * A session marked role lead (decision 0015, `isLead`) is a lead whether or not it opened anything yet: under a chief
- * it gets its own lane (an empty one says so), and one under a root makes that root a chief (board-lead-role-1204).
+ * it gets its own lane (an empty one says so), one under a root makes that root a chief, and one in no tree at all is a
+ * lane of its own after the trees rather than a card in 「Not in a tree」 (board-lead-role-1204).
  */
 export function leadBoard(
     rows: readonly BoardTreeRow[],
@@ -154,7 +155,9 @@ export function leadBoard(
             lanes.push(laneFor(root, stateOf))
         }
     }
-    return { chiefs, lanes, direct, loose: mostUrgentFirst(unlinked, stateOf) }
+    // a lead in no tree yet (nothing opened, nobody opened it) is still a lead: its own lane, after the trees
+    for (const id of unlinked) if (isLead(id)) lanes.push({ leadId: id, cards: [], members: [] })
+    return { chiefs, lanes, direct, loose: mostUrgentFirst(unlinked.filter(id => !isLead(id)), stateOf) }
 }
 
 export interface StatusColumn {

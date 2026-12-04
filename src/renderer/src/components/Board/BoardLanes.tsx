@@ -120,7 +120,11 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
                                 <Header card={lead} members={lane.members} display={display} stateOf={stateOf} onShow={onShow} />
                                 {/* a lead (role lead) that opened nothing yet: say so, not an empty box (board-lead-role-1204) */}
                                 {lane.members.length === 0 && (
-                                    <div className="px-2 py-1.5 text-[11.5px] text-gray-500 rounded-lg border border-dashed border-white/10" data-board-lane-empty>No sessions yet</div>
+                                    <div className="flex items-center px-2 py-1.5 text-[11.5px] text-gray-500 rounded-lg border border-dashed border-white/10">
+                                        <span data-board-lane-empty>No sessions yet</span>
+                                        {/* the counts row (where the id sits) is hidden on an empty lane: the id comes here */}
+                                        {display.sessionId && <span className="ml-auto font-mono text-[10.5px]">#{shortSessionId(lane.leadId)}</span>}
+                                    </div>
                                 )}
                                 {lane.cards.map(entry => {
                                     const model = card(entry.id)
