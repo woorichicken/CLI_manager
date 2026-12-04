@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { ExternalLink, MessageSquareText, MessagesSquare, X } from 'lucide-react'
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadDisplayName } from './threadTurns'
+import { clearMemoHost, setMemoHost } from '../memoHosts'
 
 const STATUS_WORDS: Record<ChatThread['status'], string> = { working: 'Working', waiting: 'Waiting for you', idle: 'Idle' }
 
@@ -124,6 +125,14 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
     useLayoutEffect(() => {
         panel.current?.focus({ preventScroll: true })
     }, [thread.childId])
+    // A thread is a session of its own: its memo comes into the card while the card is open (fb-1204 7d23416f).
+    // The Board's and the Map's session panel leave a session's memo where it is.
+    useLayoutEffect(() => {
+        const element = panel.current
+        if (session || !element) return
+        setMemoHost(thread.childId, 'thread', element)
+        return () => clearMemoHost(thread.childId, element)
+    }, [thread.childId, session])
     const limits = (): { min: number; max: number } => {
         const view = panel.current?.parentElement?.getBoundingClientRect().width ?? 0
         return { min: THREAD_PANEL_MIN_WIDTH, max: widestFor(view) }
@@ -181,6 +190,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
             data-testid="chat-thread-panel"
             data-session-id={thread.childId}
             data-session-peek={session ? thread.childId : undefined}
+            data-memo-host={session ? undefined : thread.childId}
             data-resized={width === null ? undefined : 'true'}
             data-dragging={dragging ? 'true' : undefined}
             style={style}

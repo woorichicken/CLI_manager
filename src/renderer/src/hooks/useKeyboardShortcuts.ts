@@ -14,7 +14,7 @@ import {
     TerminalTemplate,
 } from '../../../shared/types'
 import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
-import { holdOrderFor, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
+import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
 
 interface UseKeyboardShortcutsConfig {
     settings: UserSettings
@@ -219,7 +219,11 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         // order (dc11b60f). Off that view (folders, search results) the list is not registered.
         const visibleOrder = visibleAllSessionsOrder()
         if (visibleOrder) {
-            const targetId = stepInOrder(visibleOrder, activeSession?.id ?? null, direction)
+            // the Threads list (fb-1204 2a9e1ae0): a parent on screen with a thread beside it steps from that thread's row
+            const currentId = activeSession && visibleOrder.includes(activeSession.id) ? activeSession.id : selectedThreadRow() ?? activeSession?.id ?? null
+            const targetId = stepInOrder(visibleOrder, currentId, direction)
+            // a thread row opens as its click does — the sessions passed in leave threads out
+            if (targetId && openThreadRow(targetId)) return
             const owner = targetId ? workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === targetId)) : undefined
             const target = owner?.sessions.find(s => s.id === targetId)
             if (owner && target) {
