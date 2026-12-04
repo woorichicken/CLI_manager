@@ -19,6 +19,22 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋
+- Discovered: 2026-12-05 verify-system 적용(`docs/verification/README.md` 손 등급표).
+- Evidence: P1 여덟 중 지도는 넷(control-api · chat-send · phone-access · agent-hooks). 터미널 히스토리 · 원격 세션 · 플러그인 · Autocron 은 지도가 없다. 지도 넷 중 하네스로 끝까지 몬 것은 control-api 하나(`verify-climanager` 증명 기록) — chat-send · phone-access · agent-hooks 는 증명 스펙 이름만 있고 이 회차에 돌리지 않았다.
+- Why deferred: 이번 요청 범위가 「P1 3~5개 지도 + 한 기능 끝까지」였다.
+- Trigger: 그 기능을 바꾸는 PR 이 ship-bar `e2e-changed` 를 채우려 할 때 — 지도가 없으면 그때 만든다. 또는 다음 검증 회차.
+- Fix direction: `vsys.mjs map` 은 이 저장소에서 기능 0개라 쓸 수 없다(miss m26120414593) — 손으로 같은 틀(사실·하위 기능·몰아보는 법·증명·빈칸·실제 QA·함정). chat-send 는 하네스에 `scripts/mock-cli/chat-mock.cjs` 세션을 심어 한 번 몬다.
+- Owner: 없음
+
+### P1 증명 스펙 대부분이 CI 에 없다
+- Discovered: 2026-12-05 verify-system 적용.
+- Evidence: `.github/workflows/ci.yml` 은 loop-counter · t1 · t4 · t5 · t6 · t7 · t8 · t9 · t31 만 돈다. P1 지도의 증명 스펙 t15 · t21 · t74 · t75 · t76 · t79 · t11 은 없다 — `ci-green` 이 초록이어도 그 기능은 증명되지 않는다. ship-bar `e2e-changed` 가 로컬 실행으로 메운다.
+- Why deferred: CI 시간(이미 25분 상한 근처)과 macOS 러너 비용을 사람이 정해야 한다. CI 는 T3 경로다.
+- Trigger: P1 회귀가 로컬 `e2e-changed` 를 건너뛰고 머지된 일이 한 번이라도 생기면.
+- Fix direction: 단위(app 안 띄우는) 스펙 t75 · t79 부터 ci.yml 에 더하고 시간을 잰다. 앱을 띄우는 t15 · t74 · t76 은 따로 판단.
+- Owner: 없음
+
 ### Control API 의 deprecated `orchestrator` 필드를 뺀다(결정 0020)
 - Discovered: 2026-12-04 release-todos 처리(v1.45.0 설치 뒤 `climanager-session` 스킬에 `clim relate`·`unrelate`·`hosts` 를 넣음).
 - Evidence: `climanager-session` 스킬(clim.mjs·watch-sessions.sh·orch-board 등)은 `orchestrator` 를 읽지 않는다 — `grep -rn orchestrator` 에 걸리는 것은 옛 시범 기록 파일 이름뿐. 연 세션 수는 `openedBy` 와 Related `opened` 짝으로 센다. `docs/architecture/control-api.md` 70줄은 「kept one release for the skill」.

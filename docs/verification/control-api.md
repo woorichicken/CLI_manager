@@ -1,0 +1,74 @@
+---
+description: When changing or proving the AI Control API (REST /v1 · MCP /mcp) — what "it works" means and which command proves it
+authority: Proof map for the Control API feature (sub-features, drive steps, proof, gaps)
+status: active
+owner: maintainer
+last-reviewed: 2026-12-05
+---
+
+# control-api
+
+다른 AI(총괄·팀장·작업 세션)가 로컬 HTTP(`127.0.0.1` · 토큰)로 이 앱의 세션을 열고, 셸·에이전트에 입력하고, 화면을 읽고, 닫는다.
+계약은 [`docs/architecture/control-api.md`](../architecture/control-api.md), 결정은 [`0005`](../decisions/0005-ai-control-api-local-http.md)·[`0006`](../decisions/0006-control-api-reaches-every-session.md)·[`0007`](../decisions/0007-api-cleans-up-only-its-own-registrations.md).
+
+## 사실
+
+- 증명 등급: **P1** — 손 등급(도구 0건 · miss `m26120414593`). PTY 입력 · token·Origin·X-Caller-Session · 90일 `ControlApiService.ts` 71 · `ControlApiServer.ts` 28 커밋
+- 서버: `src/main/ControlApiServer.ts`(HTTP·토큰·Host/Origin) · `src/main/ControlApiService.ts`(세션 조작) · `src/main/controlApiMcp.ts`(MCP)
+- 쓰는 것: 세션 PTY 입력 · `config.json` 의 `workspaces[].sessions[]`(`aiControl` 표시) · 발견 파일 `$CLIMANAGER_HOME/control-api.json`(0600, 토큰)
+- 클라이언트: `climanager-session` 스킬의 `clim`(`~/.claude/skills/climanager-session/scripts/clim.mjs`) — 이 저장소 밖
+
+## 하위 기능
+
+- `open` — `POST /v1/sessions` 폴더·명령·템플릿으로 세션을 연다. 첫 프롬프트는 「명령이 자식으로 떴고 2초 조용」일 때만(불변식 4)
+- `input` — `POST /v1/sessions/:id/input` 글 + Enter. 화면에 질문이 떠 있으면 409(불변식 3). 같은 세션의 동시 입력은 순서대로 하나씩(T288)
+- `read` · `wait` — 미러 화면(사용자가 보는 것)을 읽고, 쉴 때까지 기다린다
+- `close` · `release` — 세션 종료·삭제 / AI 표시 떼기(걸린 `wait` 는 409 로 끊김)
+- `workspaces` — 자기가 등록한 워크스페이스만 해제(사용자 것은 403 · 불변식 7)
+- `gate` — 토큰 없음·틀림 401 · 남의 Host 403 `forbidden_host` · 남의 Origin 403 `forbidden_origin` · 기본 꺼짐(불변식 1)
+
+## 사용자 경로
+
+- 사람: Settings › Agents › 「Enable AI Control API」 스위치 → 발견 파일이 생긴다
+- AI: `clim open <폴더> --command … ` → `clim send` → `clim wait` · `clim read` → `clim close`
+- 사이드바에서는 AI 가 만진 세션 줄에 로봇 아이콘(표시일 뿐 권한이 아니다 — 0006)
+
+## 몰아보는 법
+
+하네스 `verify-climanager` 의 「띄우기」로 **격리한 앱**을 띄운 뒤(실사용 앱이 아니다 — `clim` 앞에 매번 `CLIMANAGER_HOME=<격리 폴더>`):
+
+1. `clim doctor` — 발견 파일의 pid 가 내가 띄운 PID 인가
+2. `clim open <격리 폴더>/ws --command zsh --name verify-shell --no-policy --no-group` → 세션 id
+3. `clim send <id> 'echo VERIFY-$((6*7))' --no-envelope` → `clim read <id>` 에 `VERIFY-42`(셸이 계산했으니 입력이 PTY 에 닿았다)
+4. `config.json` 을 다시 읽는다 — 그 세션이 저장돼 있고 `aiControl.client = clim`
+5. 거절 셋 — 토큰 없음 401 · 틀린 토큰 401 · 맞는 토큰 + `Origin: https://evil.example` 의 input 403, 그리고 화면에 그 글이 **없다**
+6. `clim close <id>` → `config.json` 에서 세션이 빠짐
+
+## 증명
+
+- **자동(ship-bar `e2e-changed`)**: `pnpm build` 뒤
+  `heavy-run -- pnpm exec playwright test tests/terminal/t15-control-api.spec.ts --workers=1`
+  — 워크스페이스 등록·해제를 만졌으면 `t21-control-api-workspaces.spec.ts` 도(루트 `CLAUDE.md` 「AI Control API Invariants」)
+- 화면: 사이드바에 AI 표시 세션 · 그 터미널에 `VERIFY-42`
+- **저장: 다시 읽은 `config.json`** — 열면 세션 + `aiControl`, 닫으면 없음
+- 거절: 401 · 401 · 403 과 화면에 거절된 글 0회
+
+## 지금 있는 것과 빈칸 (2026-12-05 대조)
+
+| 하위 기능 | 지금 | 빈칸 |
+| --- | --- | --- |
+| open · input · read · wait · close · release | E2E `t15-control-api`(2026-12-05 이 워크트리에서 1 passed · 25.7s) · `t19`(Enter 재시도·Codex 신뢰 질문) · `t22`(연 세션) · `t288`(동시 입력 순서) · `t290`(관계 API) | **CI 에 없다**(ci.yml 9종에 t15 없음) — 로컬 증명뿐 |
+| workspaces | E2E `t21-control-api-workspaces` · `t60`(세션 폴더) | 이번 회차엔 안 돌림 |
+| gate | `t15`(토큰·Host·Origin) · `t141`(깨진 `%` 경로 400) | — |
+| 손 증명 | 2026-12-05 하네스로 open→input→config→거절→close(증거 19개) | — |
+
+## 실제 QA
+
+배포된 dev 서버가 없는 데스크톱 앱이다. 실제 QA 는 ship-bar 의 배포 뒤 관문 `post-update-smoke` 로 잇는다 —
+릴리즈 뒤 자동 업데이트로 받은 판에서 실사용 앱의 Control API 로 세션 하나를 열고 `clim send`·`clim read`·`clim close` 를 한 번 돈다.
+
+## 함정
+
+- `clim` 은 기본으로 `~/.climanager/control-api.json`(실사용 앱)을 본다. 격리 앱을 몰 때는 **명령마다** `CLIMANAGER_HOME=<격리 폴더>` 를 앞에 붙이고 `export` 하지 않는다
+- 앱 터미널 안에서 `clim send` 를 부르면 「[세션 A → 세션 B] · 」 봉투 머리가 붙는다 — 셸 세션에는 `zsh: bad pattern` 이 된다. 셸을 몰 때는 `--no-envelope` + `env -u CLIMANAGER_SESSION_ID`
+- 시험 모드(`CLIMANGER_TEST_USERDATA`)에서는 `CLIMANAGER_HOME` 격리가 없으면 서버가 시작을 거부한다(불변식 6) — 실사용 토큰 보호

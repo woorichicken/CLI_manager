@@ -38,6 +38,7 @@ Documents without `description` are omitted from the index and reported by the s
 |---|---|---|
 | `decisions/` | Why a non-obvious choice was made, and what would reverse it | How-to steps |
 | `integrations/` | External CLI/API behaviour we depend on and cannot control | Our own implementation detail (that lives in code comments) |
+| `verification/` | Feature risk grades (P1–P3) and per-feature proof maps: what proves "it works", and the drive steps via the `verify-climanager` harness | Test code, captured evidence (evidence lives outside the repo) |
 | `operations/` | Release, publish, and distribution procedures with side effects | Day-to-day dev commands (root `CLAUDE.md` owns those) |
 | `legacy/` | Completed-work narratives kept for context | Anything still true and actionable |
 | `assets/` | Images referenced by `README.md` | Anything a reader is meant to read |
