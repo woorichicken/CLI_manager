@@ -69,8 +69,12 @@ const SOURCE_LABEL: Record<ChatCommand['source'], string> = {
     skill: 'skill',
     command: 'command',
     project: 'project',
-    prompt: 'prompt'
+    prompt: 'prompt',
+    notice: ''
 }
+
+/** A row that is no command: the line the menu shows about the list (a remote host's skills could not be read). */
+const isNotice = (command: ChatCommand): boolean => command.source === 'notice'
 
 /** A `@` menu row for a session, not a command (a ChatCommand has no `workspace`). */
 function isSessionMention(choice: MenuChoice): choice is SessionMention {
@@ -163,6 +167,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const [busyDraft, setBusyDraft] = useState<string | null>(null)
     const [attachments, setAttachments] = useState<Attachment[]>([])
     const [commands, setCommands] = useState<ChatCommand[] | null>(null)
+    const [commandNotice, setCommandNotice] = useState<string | null>(null)
     const [files, setFiles] = useState<string[]>([])
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
@@ -342,7 +347,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         let live = true
         void transport
             .listCommands(sessionId)
-            .then((list) => live && setCommands(list))
+            .then((list) => {
+                if (!live) return
+                setCommands(list.filter((command) => !isNotice(command)))
+                setCommandNotice(list.find(isNotice)?.description ?? null)
+            })
             .catch(() => live && setCommands([]))
         return () => {
             live = false
@@ -507,7 +516,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setQuickInFlight(reply)
         try {
             // the list may still be on its way (it is asked for when the chips first show)
-            const known = commands ?? (mayNameCommand(reply) ? await transport.listCommands(sessionId).catch(() => []) : [])
+            const known = commands ?? (mayNameCommand(reply) ? (await transport.listCommands(sessionId).catch(() => [])).filter((command) => !isNotice(command)) : [])
             await send(skillTriggerFor(reply, known, codex))
         } finally {
             quickInFlightRef.current = null
@@ -733,6 +742,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             )}
             {menuOpen && trigger && (
                 <div className="chat-complete" role="listbox" aria-label={trigger.kind === 'slash' ? 'Commands' : 'Sessions, plugins and files'} data-testid="chat-complete">
+                    {trigger.kind === 'slash' && commandNotice && (
+                        <div className="chat-complete-group" role="note" data-testid="chat-complete-notice">
+                            {commandNotice}
+                        </div>
+                    )}
                     {choices.map((choice, index) => {
                         const isSession = isSessionMention(choice)
                         const isCommand = isCommandChoice(choice)

@@ -195,6 +195,14 @@ export interface ConversationServiceDeps {
     onChange(sessionId: string, revision: number): void
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
     listCommands?(agent: ConversationAgent, cwd: string | undefined): ChatCommand[]
+    /**
+     * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
+     * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
+     */
+    remoteCommands?: {
+        read(sessionId: string): Promise<{ commands: ChatCommand[]; unavailable?: string }>
+        cached(sessionId: string): ChatCommand[]
+    }
     /** The Mac's home folder, for `~/` paths in the chat. */
     home?: string
     /** The shell's aliases (`cldy` → `claude …`), for the fork's start command. */
@@ -1023,14 +1031,31 @@ export class ConversationService {
         return { ...empty, ...settled }
     }
 
-    /** The `/` commands the session's agent offers in its folder. */
+    /**
+     * The `/` commands the session's agent offers in its folder, from what is known now (no ssh): for a remote
+     * session, the host list read last. The menu asks `commandsFor`, which reads the host when it must.
+     */
     listCommands(sessionId: string): ChatCommand[] {
         const info = this.deps.session(sessionId)
         const agent = drivenAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
-        // this Mac's skills and command files are not the host's: only the agent's own commands
-        if (info?.remoteHost) return this.deps.listCommands(agent, undefined).filter((command) => command.source === 'builtin')
+        // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
+        if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
         return this.deps.listCommands(agent, info?.cwd)
+    }
+
+    /**
+     * What the `/` menu shows (Mac and phone): `listCommands`, and for a remote session its host's skills and
+     * command files read there (once per host, kept 10 minutes). When the host does not answer, the built-ins
+     * and a notice row (`source: 'notice'`) the menu shows as one line.
+     */
+    async commandsFor(sessionId: string): Promise<ChatCommand[]> {
+        const info = this.deps.session(sessionId)
+        const agent = drivenAgentOf(info)
+        if (!info?.remoteHost || !agent || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
+        const host = await this.deps.remoteCommands.read(sessionId)
+        const list = withBuiltins(host.commands, this.deps.listCommands(agent, undefined))
+        return host.unavailable ? [{ name: '', description: host.unavailable, source: 'notice' }, ...list] : list
     }
 
     /** Runs `find` with the session's transcript read (a view that is not open may have none yet). */
@@ -1551,4 +1576,10 @@ function rejection(error: unknown): ChatSendResult {
     if (code === 'exited') return { status: 'rejected', reason: 'exited', message }
     if (code === 'not_found') return { status: 'rejected', reason: 'unknown_session', message }
     return { status: 'rejected', reason: 'not_running', message }
+}
+
+/** The host's commands first, then the agent's built-ins whose name the host does not use (a skill replaces a built-in). */
+function withBuiltins(host: ChatCommand[], all: ChatCommand[]): ChatCommand[] {
+    const names = new Set(host.map((command) => command.name))
+    return [...host, ...all.filter((command) => command.source === 'builtin' && !names.has(command.name))]
 }
