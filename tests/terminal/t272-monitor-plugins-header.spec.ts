@@ -102,6 +102,7 @@ test('T272 System Monitor tab · Plugins tab · header controls at the chip heig
         viewToggle: '[data-testid="view-toggle"]',
         pluginLetter: '[data-plugin-header-button="hello-todos"] > span',
         pluginMenu: '[data-testid="plugins-header-button"]',
+        related: '[data-related-button]',
         parentSession: '[data-parent-session]',
         searchFiles: 'button[title^="Search Files"]',
         sourceControl: 'button[title="Source Control"]',

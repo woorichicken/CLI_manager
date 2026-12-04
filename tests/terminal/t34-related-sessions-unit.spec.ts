@@ -240,11 +240,13 @@ test.describe('related list helpers (renderer)', () => {
         expect(addableSessions(WORKSPACES, 'lead', new Set(), '설계').map(e => e.session.id)).toEqual(['talk'])
     })
 
-    test('talk sessions are told by their name', () => {
-        expect(isTalkSession('대화: 설계 논의')).toBe(true)
-        expect(isTalkSession('  대화:x')).toBe(true)
-        expect(isTalkSession('worker 대화: no')).toBe(false)
-        expect(isTalkSession('대화 설계')).toBe(false)
+    test('talk sessions are told by their role; an old «대화:» name only when there is no role (T289)', () => {
+        expect(isTalkSession({ name: '설계 논의', role: 'talk' })).toBe(true)
+        expect(isTalkSession({ name: '대화: 설계 논의' })).toBe(true)
+        expect(isTalkSession({ name: '  대화:x' })).toBe(true)
+        expect(isTalkSession({ name: '대화: 설계 논의', role: 'work' })).toBe(false)
+        expect(isTalkSession({ name: 'worker 대화: no' })).toBe(false)
+        expect(isTalkSession({ name: '대화 설계' })).toBe(false)
     })
 })
 

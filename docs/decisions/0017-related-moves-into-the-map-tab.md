@@ -1,9 +1,9 @@
 ---
-description: When changing where a session's related sessions are shown, ⌘⇧L, the Map tab, or when tempted to bring back the Related modal or a Related button in the session header
+description: When changing where a session's related sessions are shown, ⌘⇧L, the Map tab, the header's Related button, or when tempted to bring back the Related modal
 authority: Rationale for a session's related sessions living in the Map tab (Around → List) instead of a modal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-04
 ---
 
 # 0017. A session's related sessions live in the Map tab, not a modal
@@ -15,6 +15,10 @@ last-reviewed: 2026-12-02
 > Amended 2026-12-02 after the author reviewed ④ (item 3, «header Related · ⌘⇧L → Around · List»): «헤더에 related 가
 > 없어지는거 아니야? 옆에, view 에 tab으로 남고» — the header button goes too; the Map tab is the way in. Built in
 > `feat/agent-viz-no-header-related`.
+>
+> Amended again 2026-12-04 (the author, through the fb-1203 lead): «related 다시 추가하고 + 설정에서 끄고 킬수 있게끔
+> + 아이콘 하나였으면 좋겠음» — the main header gets the button back, as one icon behind its Header buttons switch;
+> the Map tab stays the place it opens. Built in `fix/related-header-btn`.
 
 ## Context
 
@@ -31,10 +35,15 @@ list (List) or as a small map (Map), with the relation filter shared.
 - **The Related modal is gone.** Its list (`RelatedList.tsx`, moved from `RelatedSessionsModal.tsx`) is the Map
   tab's «Around <session> · List» view, with every tool it had: name filter, Sort, (i) help, New session, Copy for
   agent, Open side by side, Add by hand, ×.
-- **The session header has no Related button** — not in the main header, not in a split pane header (wide or
-  compact), not in the grid window. Its switch in Settings › Sidebar › Header buttons is gone with it; a stored
-  `hiddenHeaderButtons` entry `'related'` from before is never matched and does nothing.
-- **The ways in:** the sidebar's View ▾ › Map → (every session) then Around ▾ to put one in the middle; a
+- **The main header has a Related button, one icon** (`Waypoints`, no word, no count — 2026-12-04; it was gone
+  2026-12-02 to 12-04). It is the same toggle as ⌘⇧L: Map › Around the session on screen › List, and pressed again
+  while that is in front, back to the session. It sits in the main header only — not in a split pane header (wide
+  or compact), not in the grid window; in split view the main header keeps it (smaller, like the checklist and
+  plugin buttons there) and it acts on the active pane, as ⌘⇧L does. Settings › Sidebar › Header buttons has its
+  switch, on by default, saved as `hiddenHeaderButtons` `'related'` — the id the old button used, so a person who
+  turned it off before 2026-12-02 finds it still off. Below 640px wide the main header hides it (the row is full there
+  and the icon would push Settings off the window); ⌘⇧L still works.
+- **The ways in:** the header's Related button; the sidebar's View ▾ › Map → (every session) then Around ▾ to put one in the middle; a
   double-click on a pill (centre the map there); and **⌘⇧L**, which opens the tab around the session on screen (the
   focused split pane, else the active tab), List first. ⌘⇧L again on the same session sends the tab behind (back to
   the session). The action id `toggleRelated` is kept so a person's rebinding still works; its label is
@@ -49,11 +58,12 @@ list (List) or as a small map (Map), with the relation filter shared.
 
 ## Consequences
 
-- **The count is gone from the header.** The button showed how many sessions were related to the one on screen
-  (kept pairs, both ends still open); nothing on screen shows that number now. The Around list's filter shows
-  counts per part of the tree, which is a different number (Beside counts siblings, which are not stored pairs).
-- **The way in is less visible.** With the button gone, a person finds the list through View ▾ › Map → or knows
-  ⌘⇧L; the header no longer advertises it.
+- **The count is gone from the header.** The old button showed how many sessions were related to the one on
+  screen (kept pairs, both ends still open); the icon that came back on 2026-12-04 shows none («아이콘 하나»). The
+  Around list's filter shows counts per part of the tree, which is a different number (Beside counts siblings,
+  which are not stored pairs).
+- **2026-12-02 to 12-04 the header had no way in** — only View ▾ › Map → and ⌘⇧L. The author asked for it back
+  within two days; the icon is the visible way in again, and turning it off leaves ⌘⇧L.
 - A quick glance costs a tab switch: the modal sat over the session and closed with a backdrop click; now the
   tab covers the session area and Esc / ⌘⇧L / a click on a session tab goes back.
 - At a narrow window with the sidebar open, the tab gets only the session area (about 110px at 390 wide); the
@@ -73,13 +83,12 @@ list (List) or as a small map (Map), with the relation filter shared.
   [0020](0020-reaching-a-session-is-not-a-relation.md)) is drawn like `opened` (solid), and a pair
   that lost its place in the tree is a grey dashed line across the layers — the mock's legend shows only opened and
   added by hand.
-- The phone has no Map and no Related list (it never had the modal); listed in `docs/backlog.md`.
+- The phone has no Map; its session header has its own Related sheet (agent visualisation ④'s phone pair, T247).
 
 ## Reversal
 
 Bring a quick overlay back (keeping the Map tab) if two or more reports say the tab switch is too slow for a
 glance, or that people want the related list over another tab (a plugin, Board) without leaving it.
 
-Bring a header entry back (an icon with the count, behind the Header buttons switch as before) if two or more
-reports say a person cannot find the current session's related sessions, or asks for the count without opening the
-Map.
+Put the count back on the header icon if two or more reports ask for the number without opening the Map. Take the
+icon away again only if the author asks — it was taken away once (2026-12-02) and asked back two days later.

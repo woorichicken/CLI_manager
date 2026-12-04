@@ -29,6 +29,7 @@ import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
 import { buildSessionBreadcrumb } from './utils/sessionBreadcrumb'
+import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessionsButton'
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
@@ -160,7 +161,7 @@ function App() {
     const [sessionLinkNotice, setSessionLinkNotice] = useState<string | null>(null)
 
     // The Map tab's scope (agent visualisation ④): every session, or one in the middle as a list or a map. ⌘⇧L opens it
-    // around the session on screen (decision 0017 — the Related dialog moved in there; the header has no Related button).
+    // around the session on screen, as does the main header's Related button (decision 0017 — the Related dialog moved in there).
     const [mapScope, setMapScope] = useState<MapScope>({ around: null, view: 'list' })
     const [checklistsOpen, setChecklistsOpen] = useState(false)
     const sessionRelations = useSessionRelations()
@@ -930,6 +931,16 @@ function App() {
         setMapScope({ around: sessionId, view: 'list' })
         pluginTabs.open(MAP_TAB_ID, 'Map')
     }
+    // ⌘⇧L and the header's Related button: Map › Around the session on screen (the focused split pane, else the
+    // active tab); pressed again while that is in front, back to the session tab — where closing the Related dialog
+    // used to leave you.
+    const mapAroundInFront = (sessionId: string | null): boolean =>
+        Boolean(sessionId) && pluginTabs.activeId === MAP_TAB_ID && mapScope.around === sessionId
+    const toggleMapAround = (): void => {
+        const targetId = viewedSessionId
+        if (mapAroundInFront(targetId)) pluginTabs.hide()
+        else if (targetId) openMapAround(targetId)
+    }
     // View ▾ › Map → starts on every session
     useEffect(() => onAppPageTabRequest((id) => {
         if (id === MAP_TAB_ID) setMapScope((scope) => ({ ...scope, around: null }))
@@ -1654,13 +1665,7 @@ function App() {
             requestSidebarSearch()
         },
         onToggleSettings: () => setSettingsOpen(prev => !prev),
-        onToggleRelated: () => {
-            // Map › Around the session on screen (the focused split pane, else the active tab); pressed again while
-            // that is in front, back to the session tab — where closing the Related dialog used to leave you.
-            const targetId = viewedSessionId
-            if (pluginTabs.activeId === MAP_TAB_ID && mapScope.around && mapScope.around === targetId) pluginTabs.hide()
-            else if (targetId) openMapAround(targetId)
-        },
+        onToggleRelated: toggleMapAround,
         onToggleChecklists: () => setChecklistsOpen(open => !open),
         onAddSession: (workspaceId, template) => {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
@@ -2179,6 +2184,16 @@ function App() {
                                 onOpenTab={pluginTabs.open}
                                 onManage={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                                 onOpenPanel={(pluginId, title) => docPanes.placeBeside({ path: '', plugin: { id: pluginId, title } })}
+                            />
+                        )}
+                        {/* Related (decision 0017, back on 2026-12-04): main header only, so it stays in split view
+                            and acts on the active pane — the same toggle as ⌘⇧L */}
+                        {viewedSessionId && showHeaderButton('related') && (
+                            <RelatedSessionsButton
+                                sessionId={viewedSessionId}
+                                active={mapAroundInFront(viewedSessionId)}
+                                onToggle={toggleMapAround}
+                                compact={Boolean(splitLayout)}
                             />
                         )}
                         {/* Single view buttons - hidden in split view (each pane has its own) */}
