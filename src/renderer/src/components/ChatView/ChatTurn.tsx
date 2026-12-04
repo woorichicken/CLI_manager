@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from 'react'
-import { Bot, Check, Copy, FileText, GitFork } from 'lucide-react'
+import { Bot, Check, Copy, FileText, GitFork, Hammer } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
@@ -68,6 +68,7 @@ export const ChatTurn = memo(function ChatTurn({
         return (
             <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
                 {turn.via && <ApiMark via={turn.via} />}
+                {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
                 <UserParts parts={turn.parts} last={last} />
                 {said.trim() && <CopyMine text={said} />}
             </div>
@@ -159,6 +160,18 @@ function ApiMark({ via }: { via: NonNullable<ConversationTurn['via']> }) {
     return (
         <div className="chat-api-mark" data-testid="chat-api-mark" title={via.client ? `${who} · ${via.client}` : who}>
             <Bot size={11} aria-hidden="true" /> {who}
+        </div>
+    )
+}
+
+/**
+ * A thread's first message went with the work-session brief in front (fb-1204 a71d6af7): the bubble keeps the
+ * person's words, this line says a note went with them, its tooltip the note itself (main's threadBrief.ts).
+ */
+function ThreadBriefMark({ note }: { note: string }) {
+    return (
+        <div className="chat-api-mark chat-thread-brief-mark" data-testid="chat-thread-brief-mark" title={note}>
+            <Hammer size={11} aria-hidden="true" /> Sent with the work-session note
         </div>
     )
 }
