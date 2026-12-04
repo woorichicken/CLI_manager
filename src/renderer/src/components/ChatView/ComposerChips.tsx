@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Bot, Check, ChevronDown, ExternalLink, Layers, ListChecks } from 'lucide-react'
 import type { ChatAgent, ChatSendResult, ConversationAgent, ConversationMeta } from '../../../../shared/conversation'
 import { formatTokens, modelLabel, todoProgress, type TodoItem } from './chatLib'
@@ -10,8 +10,38 @@ import { TodoList } from './WorkBlock'
  * BackgroundTasks plan chip · Artifacts). Each opens a small panel above it.
  */
 
+/** where a chip's panel goes when its anchor is not its containing block — see `placeOverChip` */
+export interface PopoverPlace {
+    left?: number
+    right?: number
+    bottom: number
+}
+
+/** the gap between a chip and its panel (the CSS's `bottom: calc(100% + 6px)`) */
+const POPOVER_GAP_PX = 6
+
+/**
+ * A panel over its chip, in the coordinates of its containing block (the composer: the status row scrolls and is not
+ * positioned — f5f1634e). The same spot the CSS gave it when the chip was the containing block — bottom 6px over the
+ * chip, its start (or end) at the chip's — then kept inside the block's width, so a chip scrolled to an edge of a
+ * narrow row does not push its panel off the side.
+ */
+export function placeOverChip(
+    align: 'start' | 'end',
+    chip: { left: number; right: number; top: number },
+    block: { left: number; right: number; bottom: number },
+    panelWidth: number
+): PopoverPlace {
+    const width = block.right - block.left
+    const room = Math.max(0, width - panelWidth)
+    const clamp = (value: number): number => Math.min(Math.max(value, 0), room)
+    const bottom = block.bottom - chip.top + POPOVER_GAP_PX
+    return align === 'end' ? { right: clamp(block.right - chip.right), bottom } : { left: clamp(chip.left - block.left), bottom }
+}
+
 export function Popover({ open, onClose, children, align = 'start', testId }: { open: boolean; onClose: () => void; children: ReactNode; align?: 'start' | 'end'; testId?: string }) {
     const box = useRef<HTMLDivElement>(null)
+    const [place, setPlace] = useState<PopoverPlace | null>(null)
     useEffect(() => {
         if (!open) return
         const onDown = (event: MouseEvent): void => {
@@ -31,9 +61,45 @@ export function Popover({ open, onClose, children, align = 'start', testId }: { 
             window.removeEventListener('keydown', onKey, true)
         }
     }, [open, onClose])
+    // In the status row the chip is not the panel's containing block (the row scrolls): place it over the chip,
+    // again when the row scrolls or the chat changes size. Elsewhere the CSS places it, as before.
+    useLayoutEffect(() => {
+        const panel = box.current
+        if (!open || !panel) {
+            setPlace(null)
+            return
+        }
+        const chip = panel.parentElement
+        const block = panel.offsetParent
+        if (!chip || !(block instanceof HTMLElement) || block === chip) {
+            setPlace(null)
+            return
+        }
+        const update = (): void => {
+            const next = placeOverChip(align, chip.getBoundingClientRect(), block.getBoundingClientRect(), panel.offsetWidth)
+            setPlace((prev) => (prev && prev.left === next.left && prev.right === next.right && prev.bottom === next.bottom ? prev : next))
+        }
+        update()
+        const row = chip.closest('.chat-composer-status')
+        row?.addEventListener('scroll', update, { passive: true })
+        const sizes = new ResizeObserver(update)
+        sizes.observe(block)
+        sizes.observe(panel)
+        return () => {
+            row?.removeEventListener('scroll', update)
+            sizes.disconnect()
+        }
+    }, [open, align])
     if (!open) return null
     return (
-        <div ref={box} className={`chat-popover is-${align}`} role="dialog" data-testid={testId}>
+        <div
+            ref={box}
+            className={`chat-popover is-${align}`}
+            role="dialog"
+            data-testid={testId}
+            // until placed (the first layout pass), the CSS spot; `auto` frees the side the CSS class pins
+            style={place ? { left: place.left ?? 'auto', right: place.right ?? 'auto', bottom: place.bottom } : undefined}
+        >
             {children}
         </div>
     )

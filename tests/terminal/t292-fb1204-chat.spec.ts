@@ -229,7 +229,7 @@ test('T292 1c521ddd: a picture attached from the chat shows in the bubble and op
     await expect(lightbox).toHaveCount(0)
 })
 
-test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and the answers, per view', async () => {
+test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and the answers, kept per session', async () => {
     test.setTimeout(150_000)
     const s = setup('agents', 3, [])
     const page = await open(s, 3, 'T292 Worker', { settings: { controlApi: { enabled: true, port: 0 } }, sessions: [{ id: 't292-lead', name: 'T292 Lead' }] })
@@ -265,13 +265,13 @@ test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and t
     await expect(bubble('first from me')).toHaveCount(1)
     await expect(answerTo('first from me')).toHaveCount(1)
     await shot(page, '451d891a', 'hidden')
-    // another session's view starts with it off; back here it is off again (as «Mine»)
+    // another session shown and back here: still on — kept per session (a2ac84b9, T317); off shows them again
     await page.getByText('T292 Lead', { exact: true }).first().click()
     await page.getByText('T292 Worker', { exact: true }).first().click()
-    await expect(bubble('[Lead] status please')).toHaveCount(1, { timeout: 10_000 })
-    await chip.click()
+    await expect(chip).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 })
     await expect(answerTo('[Lead] status please')).toHaveCount(0)
     await chip.click()
+    await expect(bubble('[Lead] status please')).toHaveCount(1, { timeout: 10_000 })
     await expect(answerTo('[Lead] status please')).toHaveCount(1)
 })
 
@@ -383,13 +383,16 @@ test('T292 1c521ddd · 451d891a on the phone: a device that types sees the pictu
     const chipBox = (await agents.boundingBox())!
     expect(chipBox.x + chipBox.width).toBeLessThanOrEqual(390)
     if (process.env.T292_SHOTS) await phone.screenshot({ path: path.join(process.env.T292_SHOTS, '451d891a', `${process.env.T292_LABEL ?? 'after'}-390.png`) })
-    // the row under the message box: every chip inside the card, none on top of another (the model chip included)
+    // the row under the message box: none on top of another (the model chip included), and a chip past the card's
+    // edge only when the row scrolls to it (f5f1634e, T318 — it scrolls rather than squeezing chips together)
     const clash = await phoneChat.locator('.chat-composer-card').evaluate((card) => {
         const edge = card.getBoundingClientRect()
+        const row = card.querySelector<HTMLElement>('.chat-composer-status')
+        const scrolls = row !== null && row.scrollWidth > row.clientWidth
         const chips = Array.from(card.querySelectorAll<HTMLElement>('.chat-meta-chip, .chat-chip, [data-testid="chat-model-chip"], [data-testid="chat-model-picker"]'))
             .map((el) => ({ name: el.getAttribute('data-testid') ?? el.className, box: el.getBoundingClientRect() }))
             .filter((c) => c.box.width > 0 && c.box.height > 0)
-        const out = chips.filter((c) => c.box.left < edge.left - 1 || c.box.right > edge.right + 1).map((c) => `outside: ${c.name}`)
+        const out = scrolls ? [] : chips.filter((c) => c.box.left < edge.left - 1 || c.box.right > edge.right + 1).map((c) => `outside: ${c.name}`)
         const meets = (a: DOMRect, b: DOMRect): boolean => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1
         const holds = (a: DOMRect, b: DOMRect): boolean => a.left <= b.left + 1 && a.right >= b.right - 1 && a.top <= b.top + 1 && a.bottom >= b.bottom - 1
         for (let i = 0; i < chips.length; i++) for (let j = i + 1; j < chips.length; j++) {
