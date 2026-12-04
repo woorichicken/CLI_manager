@@ -135,7 +135,8 @@ in Settings.
 - `host` on `POST /v1/sessions` (MCP `open_session` `host`) is looked up in the list — id, then name (case ignored), then
   target or destination. An entry that is on gives its ssh destination, and its folder when `remoteCwd` is not given; the
   session's `remote.hostId` names the entry. An entry that is **off** is refused with `409 host_disabled` — also when its
-  raw destination is passed. A value in no entry is used as a raw ssh destination, as before (`clim open --host macmini`):
+  raw destination is passed. An entry that is on but whose target no longer reads as an ssh destination (a
+  hand-edited `config.json`) is refused with `400 bad_remote`. A value in no entry is used as a raw ssh destination, as before (`clim open --host macmini`):
   the list is what the app offers, not an allow-list.
 - A target with a port (`user@host:2222`) is stored and passed as ssh's URI form, `ssh://user@host:2222`; sessions report
   that as `remote.host`.
