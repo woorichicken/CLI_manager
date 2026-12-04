@@ -64,7 +64,7 @@ test.describe('T35 related sessions', () => {
                 {
                     id: 'ws-rs', name: 'CLImanger', path: folder, sessions: [
                         { id: LEAD, name: LEAD_NAME },
-                        { id: TALK, name: '대화: 링크 다음 갈래', memo: TALK_MEMO },
+                        { id: TALK, name: '링크 다음 갈래', role: 'talk', memo: TALK_MEMO },
                         { id: SHELL, name: 'zsh' }
                     ]
                 },

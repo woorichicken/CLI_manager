@@ -64,6 +64,9 @@ stored), session folders (one per session), and the AI mark. None says what a se
   which sets roles through the API and leaves the names alone. Its consumers (`watch-sessions.sh`'s
   `SESSION_PREFIX`, `clim sessions`, the cleanup exemption for `대화:`) switch to role/tag queries after the
   app release and keep the prefix as a fallback for one release.
+- **2026-12-04 — names lose their prefixes** (the author, through the fb-1203 lead): the app's own reader of a prefix,
+  the Related list's «Talk» tag (`isTalkSession`, Mac list and the phone's Related sheet), reads `role === 'talk'`; an
+  old `대화:` name counts only when the session has no role (T288). The skills stop writing prefixes on their side.
 
 ## Consequences
 

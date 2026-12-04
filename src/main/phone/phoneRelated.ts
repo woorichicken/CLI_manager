@@ -46,6 +46,7 @@ export function relatedForPhone(
         name: entry.session.name,
         workspaceName: entry.workspace.name,
         kind: entry.kind,
+        ...(entry.session.role ? { role: entry.session.role } : {}),
         indent
     })
     const deepestAbove = tree.ancestors.reduce((max, entry) => Math.max(max, entry.depth), 0)

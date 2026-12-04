@@ -11,6 +11,7 @@ import type { RemoteConnectionState } from './remoteSession'
  */
 
 import type { ChatAgent } from './conversation'
+import type { SessionWorkRole } from './sessionLabels'
 
 /** What a request may do: `drive` types and answers, `watch` only reads. */
 export type PhoneRole = 'drive' | 'watch'
@@ -168,6 +169,8 @@ export interface PhoneRelatedRow {
     workspaceName: string
     /** how the pair was recorded — `manual` is the Mac's «by hand» */
     kind: 'opened' | 'connected' | 'manual'
+    /** the session's role (decision 0015) — the sheet's «Talk» tag reads it, as the Mac's list does */
+    role?: SessionWorkRole
     /** steps in, as the Mac's Related list indents (RelationTree): below depth − 1, above farthest at 0 */
     indent: number
 }
