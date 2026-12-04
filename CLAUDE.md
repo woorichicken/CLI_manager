@@ -718,6 +718,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T285 사이드바 Esc 순서·포커스(QA 12-03, 라쏘런 ecaa40b5) — waiting 거르기 + 줄 체크 → 마우스를 목록 밖으로 → Esc 로 고른 세션이 풀리고 거르기는 그대로, 포커스가 사이드바 목록 안에 남아 둘째 Esc 가 거르기를 푼다(옛 코드: 체크 칸이 사라지며 포커스가 body 로 가 둘째 Esc 가 안 닿음). T226·T251 과 같이 돈다
   - T286 Board Status 묶음 빈 거르기 안내(QA 12-03, 라쏘런 45c5863b) — Status 묶음에서 Role=Talk 처럼 아무도 안 맞는 거르기면 빈 칸 넷 대신 `[data-board-empty]` 「No sessions match.」(Lead 묶음과 같은 문구, 옛 코드: 안내 없이 0 칸 넷), 거르기를 풀면 칸 넷이 돌아옴. T231·T267 과 같이 돈다
   - T287 Autocron 「if within」 문구(QA 12-03, 라쏘런 04340d89) — 폼에서 0·-5·99999·1000·169·빈 칸이면 「"If within" must be between 1 and 168 hours.」(시간 단위, 옛 코드: `missed.withinMinutes must be a whole number 1-10080`), 저장 안 됨, 168 은 저장돼 상세에 `within 168 h`. 상한 `WITHIN_MINUTES_MAX` 는 `shared/cron.ts` 로 옮겼고(CronStore 가 다시 내보냄) API 문구는 분 그대로(T129). T128·T129 와 같이 돈다
+  - T288 Control API 동시 입력(qa-1203 fff10c9f) — 같은 세션에 `/v1/sessions/:id/input` 셋을 동시에 두 번(셸) → 200 셋·셸에 명령 셋이 따로·보낸 순서대로(`ControlApiService` 가 터미널마다 한 번에 하나씩 친다 — `inTypingLane`, Chat 보내기·Autocron 붙기도 같은 줄). 옛 빌드에서 `echo …DONEecho …` 한 줄로 실패
   - T289 「Talk」은 role 로(2026-12-04, 결정 0015 — 이름 접두어를 없앤다) — 유닛: `isTalkSession` 이 role talk(이름 접두어 없음) → Talk · role 없는 「대화:」 이름 → Talk(대비) · role work 인 「대화:」 → 아님 · `relatedForPhone` 행에 `role`(없으면 키 없음)이 실려 폰 시트도 같은 판정. T34 유닛·T35(role talk 세션의 배지)·T247(폰 시트 Talk 는 role talk 한 줄뿐, 「대화:」+work 는 아님)이 같이 본다. 옛 코드에서 실패
   - `loop-counter.spec.ts` — Electron 없이 도는 순수 유닛
 - **실행**: `pnpm build && pnpm test:term` (빌드된 `out/`을 구동하므로 빌드 필수)
