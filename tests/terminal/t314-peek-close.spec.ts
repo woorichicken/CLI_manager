@@ -7,8 +7,9 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, waitForBuff
 /**
  * T314 — 「이 상태에서 cmd + w 면 해당 세션만 삭제되면 될듯함」 (fb-1204b 63e93f3f).
  *
- * With a session panel open beside the Map or the Board, ⌘W ends the panel's session — as ⌘W ends the session on
- * screen, with no running-process question — wherever the focus is on the page (in the panel, or on a pill). The panel
+ * With a session panel open beside the Map or the Board, ⌘W ends the panel's session — asking first when something
+ * runs in it, as the sidebar's Delete does (lead's call: on a page ⌘W used to only close the tab) — wherever the focus
+ * is on the page (in the panel, or on a pill). Cancel leaves the session and its panel. The panel
  * closes with it and the page stays in front, its tab in the row. With no panel, ⌘W closes the page tab as before.
  * A panel session with sessions under it gets the end dialog (T313); End All ends them too, the Board still in front.
  * Fails on the code before this change: ⌘W closes the Map tab and the session stays.
@@ -24,6 +25,7 @@ const KID = 't314-kid'
 const SOLO = 't314-solo'
 const BLEAD = 't314-blead'
 const BKID = 't314-bkid'
+const BUSY = 't314-busy'
 
 let ctx: LaunchResult | null = null
 test.afterEach(async () => {
@@ -36,6 +38,27 @@ const savedIds = (c: LaunchResult): string[] => {
     return config.workspaces.flatMap(w => w.sessions.map(s => s.id))
 }
 const boxCount = (c: LaunchResult): Promise<number> => c.app.evaluate(() => (globalThis as unknown as { __t314Boxes: number }).__t314Boxes)
+const lastBox = (c: LaunchResult): Promise<{ title: string; buttons: string[] } | null> =>
+    c.app.evaluate(() => (globalThis as unknown as { __t314Last: { title: string; buttons: string[] } | null }).__t314Last)
+const answer = (c: LaunchResult, response: number): Promise<void> =>
+    c.app.evaluate((_e, r) => { (globalThis as unknown as { __t314Answer: number }).__t314Answer = r }, response)
+const settled = (page: Page, id: string) =>
+    expect.poll(() => page.evaluate((sid) => window.api.hasRunningProcess(sid), id), { timeout: 30_000 }).toBe(false)
+/** Main's native box replaced: counts what it was asked, keeps the last, answers `__t314Answer`. */
+async function stubDialog(c: LaunchResult, response: number): Promise<void> {
+    await c.app.evaluate(({ dialog }, r) => {
+        const g = globalThis as unknown as { __t314Boxes: number; __t314Answer: number; __t314Last: unknown }
+        g.__t314Boxes = 0
+        g.__t314Answer = r
+        g.__t314Last = null
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+            const options = (args.length > 1 ? args[1] : args[0]) as Record<string, unknown>
+            g.__t314Boxes += 1
+            g.__t314Last = { title: options.title, buttons: options.buttons }
+            return { response: g.__t314Answer, checkboxChecked: false }
+        }) as unknown as typeof dialog.showMessageBox
+    }, response)
+}
 
 const mapPage = (page: Page) => page.locator('[data-map-page]')
 const boardPage = (page: Page) => page.locator('[data-board-page]')
@@ -61,7 +84,8 @@ test('T314 ⌘W with a session panel open ends that session; the page stays (fb-
             { id: KID, name: 'T314 kid' },
             { id: SOLO, name: 'T314 solo' },
             { id: BLEAD, name: 'T314 board lead' },
-            { id: BKID, name: 'T314 board kid' }
+            { id: BKID, name: 'T314 board kid' },
+            { id: BUSY, name: 'T314 busy', initialCommand: 'sleep 600' }
         ] }],
         {
             settings: { showSessionStatus: false },
@@ -74,16 +98,11 @@ test('T314 ⌘W with a session panel open ends that session; the page stays (fb-
         }
     )
     const c = ctx
-    const { app, page } = c
-    await app.evaluate(({ dialog }) => {
-        const g = globalThis as unknown as { __t314Boxes: number }
-        g.__t314Boxes = 0
-        dialog.showMessageBox = (async () => {
-            g.__t314Boxes += 1
-            return { response: 2, checkboxChecked: false }
-        }) as unknown as typeof dialog.showMessageBox
-    })
+    const { page } = c
+    await stubDialog(c, 2)
     await page.locator(`[data-session-item="${HOME}"]`).first().click()
+    // a shell still starting has a child process and would be asked about — the steps below are about idle shells
+    for (const id of [KID, SOLO, BLEAD]) await settled(page, id)
 
     // --- Map: the panel's session ends, the Map stays in front ---
     await openPage(page, 'map')
@@ -118,6 +137,28 @@ test('T314 ⌘W with a session panel open ends that session; the page stays (fb-
     await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
     expect(savedIds(c)).toContain(LEAD)
 
+    // something running in the panel's session: asked first, as the sidebar's Delete asks (lead's call). Cancel leaves
+    // the session and its panel; Terminate ends it.
+    await expect.poll(() => page.evaluate((sid) => window.api.hasRunningProcess(sid), BUSY), { timeout: 30_000 }).toBe(true)
+    await pill(page, BUSY).click()
+    await expect(peek(page, BUSY)).toBeVisible()
+    await answer(c, 0)
+    await page.keyboard.press('Meta+w')
+    await expect.poll(() => boxCount(c)).toBe(1)
+    expect(await lastBox(c)).toEqual({ title: 'Terminate Session', buttons: ['Cancel', 'Terminate'] })
+    await page.waitForTimeout(500)
+    expect(savedIds(c)).toContain(BUSY)
+    await expect(peek(page, BUSY)).toBeVisible()
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await answer(c, 1)
+    await page.keyboard.press('Meta+w')
+    await expect.poll(() => boxCount(c)).toBe(2)
+    await expect.poll(() => savedIds(c)).not.toContain(BUSY)
+    await expect(peek(page)).toHaveCount(0)
+    await page.waitForTimeout(500)
+    await expect(mapPage(page)).toHaveAttribute('data-active', 'true')
+    await answer(c, 2)
+
     // no panel: ⌘W closes the Map tab, as before — no session ends
     await page.keyboard.press('Meta+w')
     await expect(page.locator('[data-page-tab="app:map"]')).toHaveCount(0)
@@ -130,7 +171,8 @@ test('T314 ⌘W with a session panel open ends that session; the page stays (fb-
     await card(page, BLEAD).click()
     await expect(peek(page, BLEAD)).toBeVisible()
     await page.keyboard.press('Meta+w')
-    await expect.poll(() => boxCount(c)).toBe(1)
+    await expect.poll(() => boxCount(c)).toBe(3)
+    expect((await lastBox(c))!.buttons).toEqual(['Cancel', 'End This Only', 'End All 2'])
     await expect.poll(() => savedIds(c).filter(id => id === BLEAD || id === BKID)).toEqual([])
     await expect(peek(page)).toHaveCount(0)
     await expect(card(page, BKID)).toHaveCount(0)
@@ -173,6 +215,8 @@ test('T314 ⌘W in a Chat panel\'s composer ends that session; a held ⌘W does 
     )
     const c = ctx
     const { page } = c
+    // the agent runs in the panel's session: the press asks, Terminate (as the sidebar's Delete would)
+    await stubDialog(c, 1)
     await waitForBufferText(page, AGENT, 'Claude Code (mock)', 20_000)
     await page.locator(`[data-session-item="${HOME}"]`).first().click()
     await openPage(page, 'map')
@@ -188,6 +232,7 @@ test('T314 ⌘W in a Chat panel\'s composer ends that session; a held ⌘W does 
     await page.keyboard.down('w')
     await expect.poll(() => savedIds(c)).not.toContain(AGENT)
     await expect(peek(page)).toHaveCount(0)
+    expect(await boxCount(c)).toBe(1)
     for (let i = 0; i < 4; i++) {
         await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', metaKey: true, repeat: true, bubbles: true, cancelable: true })))
         await page.waitForTimeout(80)

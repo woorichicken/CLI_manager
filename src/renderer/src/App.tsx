@@ -1720,13 +1720,15 @@ function App() {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
         },
         // ⌘W on a plugin page closes its tab — never the session hidden underneath. With a session panel open beside
-        // the Board or the Map, ⌘W ends that session instead, as ⌘W ends the session on screen (fb-1204b 63e93f3f): the
-        // panel closes with it and the page stays in front. Wherever the focus is on the page — the map, the panel.
+        // the Board or the Map, ⌘W ends that session instead (fb-1204b 63e93f3f): the panel closes with it and the page
+        // stays in front. Wherever the focus is on the page — the map, the panel. It asks as the sidebar's Delete does
+        // when something is running (lead's call): on a page, ⌘W used to only close the tab, so a working agent would
+        // be ended by a key the person thinks harmless.
         onCloseSession: (workspaceId, sessionId) => {
             if (pluginTabs.activeId) {
                 const peekId = pagePeeks.current.get(pluginTabs.activeId)
                 const peekOwner = peekId ? sessionOwnerById.get(peekId) : undefined
-                if (peekId && peekOwner) void handleRemoveSession(peekOwner.workspace.id, peekId, true, sessionTabsEnabled ? 'tab' : 'recent', true)
+                if (peekId && peekOwner) void handleRemoveSession(peekOwner.workspace.id, peekId, false, sessionTabsEnabled ? 'tab' : 'recent', true)
                 else pluginTabs.close(pluginTabs.activeId)
             } else void handleCloseSession(workspaceId, sessionId)
         },
