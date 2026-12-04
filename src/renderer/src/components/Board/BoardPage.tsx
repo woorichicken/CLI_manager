@@ -76,6 +76,8 @@ interface BoardPageProps {
     chatPreferences?: ChatPreferences
     onRenameSession?: (id: string, name: string) => Promise<boolean>
     onSessionLink?: (uri: string) => void
+    /** The session the panel beside the Board shows, or null — ⌘W ends that session while the panel is open (fb-1204b 63e93f3f). */
+    onPeekChange?: (sessionId: string | null) => void
 }
 
 /**
@@ -86,7 +88,7 @@ interface BoardPageProps {
  * come from main's status poller (the store), which runs while this tab is open even with the sidebar's dots off;
  * the last line and time from a peek every few seconds, only while the page is in front.
  */
-export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink }: BoardPageProps): React.ReactElement {
+export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink, onPeekChange }: BoardPageProps): React.ReactElement {
     const relations = useSessionRelations()
     // behind the sessions it draws nothing: a status change there must not rebuild every card
     const { statuses, running } = useAllSessionScreenStatuses(active)
@@ -203,6 +205,14 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     useEffect(() => {
         if (!active) setPeekId(null)
     }, [active])
+    // The App's ⌘W reads the panel drawn now: the one in front, for a session still listed (fb-1204b 63e93f3f).
+    const onPeekChangeRef = useRef(onPeekChange)
+    onPeekChangeRef.current = onPeekChange
+    const shownPeekId = active && peekSession ? peekSession.id : null
+    useEffect(() => {
+        onPeekChangeRef.current?.(shownPeekId)
+    }, [shownPeekId])
+    useEffect(() => () => onPeekChangeRef.current?.(null), [])
     /** Closes the panel and gives the focus back to the card it came from, so Enter and the arrows go on from there. */
     const closePeek = useCallback(() => {
         setPeekId(current => {

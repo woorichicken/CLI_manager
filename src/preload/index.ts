@@ -176,7 +176,7 @@ const api = {
     // Dialog
     selectDirectory: (): Promise<string | null> => ipcRenderer.invoke('select-directory'),
     revealInFinder: (filePath: string, baseCwd?: string): Promise<boolean> => ipcRenderer.invoke('reveal-in-finder', filePath, baseCwd),
-    showMessageBox: (options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string }): Promise<{ response: number }> => ipcRenderer.invoke('show-message-box', options),
+    showMessageBox: (options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string; defaultId?: number; cancelId?: number }): Promise<{ response: number }> => ipcRenderer.invoke('show-message-box', options),
     openExternal: (url: string): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('open-external', url),
 
     // Terminal
