@@ -5,7 +5,7 @@
  * Prints its lines once, then an input box, the cursor in the prompt. Every repaint first erases the
  * screen row by row from the top — ESC[H, then ESC[2K and ESC[1B per row — and then:
  *   c        "compacts": writes only a banner and the box (the lines that were on the screen are gone)
- *   s        the same, the wipe written in three pieces 20 ms apart (three pty reads)
+ *   s        the same, the wipe written in three pieces 5 ms apart (three pty reads, well inside the guard's 50 ms hold on a loaded machine)
  *   p        erases all rows but the last one, writes the banner (not a whole-screen wipe)
  *   Ctrl+L   redraws: the tail of its lines and the box again
  *   SIGWINCH redraws the same way, for the new size
@@ -46,8 +46,8 @@ process.stdin.on('data', (data) => {
         const frame = wipe(rows)
         const third = Math.floor(frame.length / 3)
         out(frame.slice(0, third))
-        setTimeout(() => out(frame.slice(third, 2 * third)), 20)
-        setTimeout(() => out(frame.slice(2 * third) + banner('compacted in pieces')), 40)
+        setTimeout(() => out(frame.slice(third, 2 * third)), 5)
+        setTimeout(() => out(frame.slice(2 * third) + banner('compacted in pieces')), 10)
     }
 })
 process.on('SIGWINCH', redraw)

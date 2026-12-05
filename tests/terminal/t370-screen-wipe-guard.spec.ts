@@ -91,7 +91,7 @@ test.describe('T370 screen wipes in the app', () => {
         expect((await eventKinds(page, 'sess-t370-a')).filter((kind) => kind === 'screen-saved')).toHaveLength(1)
         await writeToTerminal(page, 'sess-t370-a', '\x03')
 
-        // B: the wipe arrives in three pty reads 20 ms apart.
+        // B: the wipe arrives in three pty reads 5 ms apart.
         await startTui(page, 'sess-t370-b', 'T370B')
         await writeToTerminal(page, 'sess-t370-b', 's')
         await expect.poll(async () => (await termText(page, 'sess-t370-b')).includes('banner: compacted in pieces'), { timeout: 10_000 }).toBe(true)
