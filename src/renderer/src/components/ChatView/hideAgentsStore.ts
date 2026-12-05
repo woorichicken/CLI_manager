@@ -1,72 +1,94 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * The Chat's «Agents» toggle (451d891a), per session and kept (a2ac84b9 «키면 유지가 안되는데»): hiding what other
- * sessions sent stays on for that session when another session is shown and after a restart. localStorage
- * `chat-hide-agents` — on this Mac, and on a phone its own (each device chooses). Only the sessions with it on are
- * stored; a closed session's entry goes when the app prunes (`pruneHiddenAgents`, once the sessions are in).
- * A module store: the chat on screen and a peek pane of the same session read and set the one value.
- * Settings › Chat «Messages from other sessions: Hide» still wins — the chat hides them whatever this says.
+ * The Chat's «Agents» toggle (451d891a): one choice for every chat (fb-1205 2b12a31d «agent hidden 이 각 세션이 아니라
+ * 공통적으로 적용되었다면 좋겠다는거였어»). A press in any chat — the main one, a Board or Map side panel, a thread card —
+ * turns it on or off everywhere, and every chat on screen follows at once (a module store; other windows of the app hear
+ * it through the `storage` event). Kept in localStorage `chat-hide-agents-all` — on this Mac, and on a phone its own
+ * (each device chooses).
+ *
+ * It replaced a per-session list (fb-1204b a2ac84b9, `chat-hide-agents`): read once, any session on it → on, and the old
+ * key goes. Settings › Chat «Messages from other sessions: Hide» still wins — the chat hides them whatever this says.
  */
 
-const STORAGE_KEY = 'chat-hide-agents'
+const STORAGE_KEY = 'chat-hide-agents-all'
+const LEGACY_KEY = 'chat-hide-agents'
 
-function load(): Set<string> {
+function readLegacy(): boolean {
     try {
-        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as unknown
-        return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0) : [])
+        const parsed = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? '[]') as unknown
+        return Array.isArray(parsed) && parsed.some((id) => typeof id === 'string' && id.length > 0)
     } catch {
-        return new Set()
+        return false
     }
 }
 
-let hidden: Set<string> | null = null
+function load(): boolean {
+    try {
+        const saved = localStorage.getItem(STORAGE_KEY)
+        const hadLegacy = localStorage.getItem(LEGACY_KEY) !== null
+        const on = saved !== null ? saved === 'true' : hadLegacy && readLegacy()
+        if (hadLegacy) {
+            localStorage.removeItem(LEGACY_KEY)
+            if (saved === null) localStorage.setItem(STORAGE_KEY, String(on))
+        }
+        return on
+    } catch {
+        return false
+    }
+}
+
+let hidden: boolean | null = null
 const listeners = new Set<() => void>()
 
 /** read on first use, not at import: the phone page and tests set localStorage up before */
-function current(): Set<string> {
-    if (!hidden) hidden = load()
+function current(): boolean {
+    if (hidden === null) hidden = load()
     return hidden
 }
 
-function save(next: Set<string>): void {
-    hidden = next
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]))
-    } catch {
-        // storage full or blocked: the choice still holds for this run
-    }
+function notify(): void {
     for (const listener of listeners) listener()
 }
 
-export function hidesAgents(sessionId: string): boolean {
-    return current().has(sessionId)
+export function hidesAgents(): boolean {
+    return current()
 }
 
-export function setHidesAgents(sessionId: string, on: boolean): void {
-    if (hidesAgents(sessionId) === on) return
-    const next = new Set(current())
-    if (on) next.add(sessionId)
-    else next.delete(sessionId)
-    save(next)
+export function setHidesAgents(on: boolean): void {
+    if (current() === on) return
+    hidden = on
+    try {
+        localStorage.setItem(STORAGE_KEY, String(on))
+    } catch {
+        // storage full or blocked: the choice still holds for this run
+    }
+    notify()
 }
 
-/**
- * Drops the sessions that are gone. Call it only once the session list is really in — a prune against an empty list
- * (before the restore finished) would forget every choice, which is what this store is for.
- */
-export function pruneHiddenAgents(exists: (sessionId: string) => boolean): void {
-    const kept = [...current()].filter(exists)
-    if (kept.length !== current().size) save(new Set(kept))
+/** Another window of the app wrote the choice (the `storage` event fires only in the other windows). */
+function onStorage(event: StorageEvent): void {
+    if (event.key !== STORAGE_KEY && event.key !== null) return
+    const was = current()
+    hidden = null
+    if (current() !== was) notify()
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeHidesAgents(listener: () => void): () => void {
+    if (listeners.size === 0) {
+        // nobody was listening: another window may have changed it meanwhile (no `storage` listener then) — read it again
+        hidden = null
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('storage', onStorage)
+    }
     listeners.add(listener)
-    return () => listeners.delete(listener)
+    return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0 && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('storage', onStorage)
+    }
 }
 
-export function useHidesAgents(sessionId: string): boolean {
-    return useSyncExternalStore(subscribe, () => hidesAgents(sessionId))
+export function useHidesAgents(): boolean {
+    return useSyncExternalStore(subscribeHidesAgents, hidesAgents)
 }
 
 /** tests: start from what localStorage says now */

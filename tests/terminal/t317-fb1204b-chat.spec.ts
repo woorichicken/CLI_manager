@@ -14,7 +14,8 @@ import { APP_ROOT, closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, r
  *    window. Wide, the row does not scroll and its chips sit where they did (results/<label>/t317-row.json — the
  *    review compares the before build's numbers).
  *  - a2ac84b9 «키면 유지가 안되는데»: «Agents» turned on stays on when another session is shown and back, and after a
- *    restart (localStorage, per session); another session's stays off; a session closed leaves nothing stored.
+ *    restart (localStorage). Since fb-1205 2b12a31d it is one choice for every chat (T325): closing a session does not
+ *    take it away.
  * T317_SHOTS=<folder> keeps `<folder>/<report id8>/<T317_LABEL or after>-*.png` before the checks.
  */
 
@@ -238,7 +239,7 @@ test('T317 f5f1634e: a narrow chat scrolls the row sideways — no chip on anoth
     await page.keyboard.press('Escape')
 })
 
-test('T317 a2ac84b9: «Agents» stays on for that session — other sessions, a restart; a closed session leaves nothing', async () => {
+test('T317 a2ac84b9: «Agents» stays on — other sessions, a restart, a closed session (one choice, fb-1205)', async () => {
     test.setTimeout(240_000)
     const b = box()
     const page = await open(b)
@@ -259,7 +260,7 @@ test('T317 a2ac84b9: «Agents» stays on for that session — other sessions, a 
     await expect(chip(page)).toHaveAttribute('aria-pressed', 'true')
     await expect(lead(page)).toHaveCount(0)
     await expect(chat(page).locator('[data-testid="chat-turn"][data-role="user"]').filter({ hasText: 'first from me' })).toHaveCount(1)
-    expect(await page.evaluate(() => localStorage.getItem('chat-hide-agents'))).toBe(JSON.stringify([WORKER]))
+    expect(await page.evaluate(() => localStorage.getItem('chat-hide-agents-all'))).toBe('true')
 
     // a restart (same userData): on, from the first frame of the chat
     const { app, userDataDir } = result!
@@ -278,11 +279,12 @@ test('T317 a2ac84b9: «Agents» stays on for that session — other sessions, a 
     await expect(chip(page2)).toHaveAttribute('aria-pressed', 'true')
     await expect(lead(page2)).toHaveCount(0)
 
-    // a session closed: its choice goes from storage once the app sees it gone
+    // a session closed: the one choice stays (fb-1205 2b12a31d — before, a per-session entry went with it)
     const discovery = JSON.parse(fs.readFileSync(path.join(b.home, 'clim', 'control-api.json'), 'utf8')) as { url: string; token: string }
     const res = await fetch(`${discovery.url}/v1/sessions/${WORKER}`, { method: 'DELETE', headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't317' } })
     expect(res.status).toBe(200)
-    await expect.poll(() => page2.evaluate(() => localStorage.getItem('chat-hide-agents')), { timeout: 10_000 }).toBe('[]')
+    await expect(page2.locator(`[data-session-id="${WORKER}"]`)).toHaveCount(0, { timeout: 10_000 })
+    expect(await page2.evaluate(() => localStorage.getItem('chat-hide-agents-all'))).toBe('true')
     await relaunched.close()
     relaunched = null
     fs.rmSync(userDataDir, { recursive: true, force: true })
