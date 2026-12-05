@@ -21,7 +21,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### Settings › Phone 에 포트 칸이 없다
 - Discovered: 2026-12-05 fb-1205b 갈래 C(폰 포트 겹침 문구 — 팀장 결정).
-- Evidence: `PhoneSettings.tsx` 에 포트 입력이 없다(grep `port` 0건) — 포트는 `config.json` `phone.port`(기본 47830)뿐. 그래서 EADDRINUSE 문구(`phoneListenError`, T350)가 「Settings › Phone 에서 바꾸라」가 아니라 「quit it, or set another port (phone.port in config.json)」를 가리킨다. 배지는 켜졌을 때만 떠서 실패는 Settings 스위치 아래 줄에만 보인다.
+- Evidence: `PhoneSettings.tsx` 에 포트 입력이 없다(grep `port` 0건) — 포트는 `config.json` `phone.port`(기본 47830)뿐. 그래서 EADDRINUSE 문구(`phoneListenError`, T350)는 「Settings › Phone 에서 바꾸라」가 아니라 「quit that program, then turn Phone on again」뿐이다 — 키는 `settings.phone.port` 지만 Settings 저장이 렌더러 사본으로 덮을 수 있어 안내하지 않았다. 배지는 켜졌을 때만 떠서 실패는 Settings 스위치 아래 줄에만 보인다.
 - Why deferred: 이번 회차는 문구만(UI 를 새로 만들지 않음).
 - Trigger: 포트 겹침 제보가 다시 오거나 폰 설정 칸을 고칠 때.
 - Fix direction: Settings › Phone 에 포트 칸(1024–65535, 바꾸면 서버 재시작) + 문구를 「change it in Settings › Phone」로.

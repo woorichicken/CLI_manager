@@ -100,6 +100,28 @@ test('T352: Copy link copies the answer\'s metadata; Comment in chat quotes pick
     // the message box takes the keyboard a moment after the view opens — that focus would move a selection
     await page.waitForTimeout(1000)
 
+    // 20c1c93b: words picked in the second answer → Comment in chat → the box, not sent
+    const box = chat.getByTestId('chat-composer')
+    await pickAndRightClick(page, `[data-session-id="${AGENT}"] [data-role="assistant"][data-turn-index="3"]`, 'one for the empty case')
+    const menu = page.getByTestId('chat-context-menu')
+    await expect(menu).toBeVisible()
+    await shot(page, '20c1c93b-menu')
+    // one line picked: the path items too, as before
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy', 'Comment in chat', 'Open in Editor', 'Reveal in Finder'])
+    await menu.getByTestId('chat-menu-comment').click()
+    await expect(menu).toHaveCount(0)
+    const value = await box.inputValue()
+    const head = /^From "T352 agent" in CLI Manager · climanager:\/\/session\/35200000\nAnswer 2 of 2 · answered [^\n]+\n\n> one for the empty case\n\n$/
+    expect(value, value).toMatch(head)
+    await expect(box).toBeFocused()
+    expect(await box.evaluate((element) => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).value.length])).toEqual([value.length, value.length])
+    await page.keyboard.type('Make it two lines.')
+    await shot(page, '20c1c93b')
+    expect(await box.inputValue()).toBe(`${value}Make it two lines.`)
+    // nothing was sent
+    await page.waitForTimeout(800)
+    expect(await termText(page, AGENT)).not.toContain('ANSWER[')
+
     const saved = await app.evaluate(({ clipboard }) => clipboard.readText())
     try {
         // 952d50ec: Copy link = Copy for agent without the answer
@@ -120,27 +142,6 @@ test('T352: Copy link copies the answer\'s metadata; Comment in chat quotes pick
     } finally {
         await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), saved)
     }
-
-    // 20c1c93b: words picked in the second answer → Comment in chat → the box, not sent
-    const box = chat.getByTestId('chat-composer')
-    await pickAndRightClick(page, `[data-session-id="${AGENT}"] [data-role="assistant"][data-turn-index="3"]`, 'one for the empty case')
-    const menu = page.getByTestId('chat-context-menu')
-    await expect(menu).toBeVisible()
-    // one line picked: the path items too, as before
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy', 'Comment in chat', 'Open in Editor', 'Reveal in Finder'])
-    await menu.getByTestId('chat-menu-comment').click()
-    await expect(menu).toHaveCount(0)
-    const value = await box.inputValue()
-    const head = /^From "T352 agent" in CLI Manager · climanager:\/\/session\/35200000\nAnswer 2 of 2 · answered [^\n]+\n\n> one for the empty case\n\n$/
-    expect(value, value).toMatch(head)
-    await expect(box).toBeFocused()
-    expect(await box.evaluate((element) => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).value.length])).toEqual([value.length, value.length])
-    await page.keyboard.type('Make it two lines.')
-    await shot(page, '20c1c93b')
-    expect(await box.inputValue()).toBe(`${value}Make it two lines.`)
-    // nothing was sent
-    await page.waitForTimeout(800)
-    expect(await termText(page, AGENT)).not.toContain('ANSWER[')
 
     // a draft in the box stays: the block goes after it
     await box.fill('my draft')

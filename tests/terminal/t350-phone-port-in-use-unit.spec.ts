@@ -44,7 +44,7 @@ test('another program on the port: one line naming the port, the server stays of
     try {
         const taken = await server.apply({ enabled: true, port })
         expect(taken.running).toBe(false)
-        expect(taken.error).toBe(`Port ${port} is in use by another program — quit it, or set another port (phone.port in config.json), then turn Phone on again.`)
+        expect(taken.error).toBe(`Port ${port} is in use by another program — quit that program, then turn Phone on again.`)
         expect(taken.error).not.toMatch(/EADDRINUSE|listen /)
         await new Promise<void>((resolve) => holder.close(() => resolve()))
         const free = await server.apply({ enabled: true, port })
@@ -61,7 +61,7 @@ test('the words for each failure: in use names the port; anything else keeps its
     const phoneListenError = (phoneServer as unknown as Record<string, unknown>).phoneListenError as ((error: unknown, port: number) => string) | undefined
     expect(typeof phoneListenError).toBe('function')
     const inUse = Object.assign(new Error('listen EADDRINUSE: address already in use 127.0.0.1:47830'), { code: 'EADDRINUSE' })
-    expect(phoneListenError!(inUse, 47830)).toBe('Port 47830 is in use by another program — quit it, or set another port (phone.port in config.json), then turn Phone on again.')
+    expect(phoneListenError!(inUse, 47830)).toBe('Port 47830 is in use by another program — quit that program, then turn Phone on again.')
     const denied = Object.assign(new Error('listen EACCES: permission denied 127.0.0.1:80'), { code: 'EACCES' })
     expect(phoneListenError!(denied, 80)).toBe('listen EACCES: permission denied 127.0.0.1:80')
     expect(phoneListenError!('boom', 1)).toBe('boom')
