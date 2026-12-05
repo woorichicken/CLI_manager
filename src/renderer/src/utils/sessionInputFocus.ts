@@ -23,9 +23,17 @@ let lastInput: HTMLElement | null = null
 /** The split view's active pane (App sets it; null in single view): the person's pick wins over the last input. */
 let activeSplitSession: string | null = null
 
+/** A session the Control API brought forward (its `focus`, an open with focus) — until the person next clicks. */
+let apiShownSession: string | null = null
+
 /** App: the session of the split view's active pane, or null (single view, a document pane). */
 export function setActiveSplitSession(sessionId: string | null): void {
     activeSplitSession = sessionId
+}
+
+/** App: the Control API brought this session forward — in split view that makes its pane active, not the person. */
+export function noteApiShownSession(sessionId: string): void {
+    apiShownSession = sessionId
 }
 
 /** Starts the record (App calls it once); returns the stop. */
@@ -36,8 +44,16 @@ export function trackSessionInputFocus(): () => void {
         if (target.closest(PAGE_AREA)) return
         lastInput = target
     }
+    // a click is the person's: a pane made active from now on is theirs
+    const onPointerDown = (): void => {
+        apiShownSession = null
+    }
     document.addEventListener('focusin', onFocusIn)
-    return () => document.removeEventListener('focusin', onFocusIn)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+        document.removeEventListener('focusin', onFocusIn)
+        document.removeEventListener('pointerdown', onPointerDown, true)
+    }
 }
 
 function onScreen(element: Element | null): element is HTMLElement {
@@ -60,8 +76,11 @@ export function keyboardIsLost(): boolean {
  */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) {
-        // split view: the pane the person made active since (its header, a tab) — not the one typed in before
-        if (activeSplitSession && sessionOf(lastInput) !== activeSplitSession) return inputOf(activeSplitSession) ?? lastInput
+        // split view: the pane the person made active since (its header, a tab) — not the one typed in before; a pane
+        // the Control API made active gets nothing (as in single view)
+        if (activeSplitSession && activeSplitSession !== apiShownSession && sessionOf(lastInput) !== activeSplitSession) {
+            return inputOf(activeSplitSession) ?? lastInput
+        }
         return lastInput
     }
     if (!sessionId) return null

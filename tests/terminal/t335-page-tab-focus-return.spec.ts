@@ -334,3 +334,40 @@ test('T335 review: split view gives it to the active pane; a dialog opened meanw
     await page.waitForTimeout(1_200)
     expect.soft(await keyboardAt(page), 'keyboard with a dialog open').not.toMatch(/^terminal:/)
 })
+
+/**
+ * Review #303 follow-up: the split view's «active pane first» is the person's pick only — the Control API's `focus` on
+ * the other pane (the Map going back for it) makes that pane active, and it still gets no keyboard nobody gave it.
+ */
+test('T335 review: in split view a pane the Control API made active gets no keyboard', async () => {
+    test.setTimeout(150_000)
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t335-apisplit-'))
+    dirs.push(ws)
+    const home = path.join(ws, '.clim')
+    const B = 's-t335-api-b'
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-t335as', name: 'T335 api split', path: ws, sessions: [{ id: S, name: 'T335 shell' }, { id: B, name: 'T335 api b' }] }],
+        { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_HOME: home } })
+    const { app, page } = ctx
+    await resizeMainWindow(app, 1280, 800)
+    await page.waitForFunction((ids) => ids.every((id) => (window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().includes(id)), [S, B], { timeout: 30_000 })
+    await chooseSidebarView(page, 'list')
+    for (const id of [S, B]) {
+        await page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${id}"]`).hover()
+        await page.locator(`[data-session-select="${id}"]`).click()
+    }
+    await page.getByTestId('session-selection-split').click()
+    await expect(page.locator(`[data-pane-header="${B}"]`)).toBeVisible({ timeout: 10_000 })
+    await page.locator(`[data-session-id="${S}"] .xterm-screen`).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${S}`)
+
+    await press(app, 'L', ['meta', 'shift'])
+    await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:map', { timeout: 5_000 })
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf8')) as { url: string; token: string }
+    const res = await fetch(`${discovery.url}/v1/sessions/${B}/focus`, { method: 'POST', headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't335' } })
+    expect(res.status).toBe(200)
+    await expect(pageInFront(page)).toHaveCount(0, { timeout: 5_000 })
+    await expect(page.locator(`[data-pane-header="${B}"]`)).toHaveClass(/bg-blue-500\/10/, { timeout: 3_000 })
+    await page.waitForTimeout(1_500)
+    await shot(page, 'review-api-split')
+    expect(await keyboardAt(page)).not.toBe(`terminal:${B}`)
+})

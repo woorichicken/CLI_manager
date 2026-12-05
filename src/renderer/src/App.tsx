@@ -35,7 +35,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
-import { returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
+import { noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
@@ -535,6 +535,7 @@ function App() {
                     })
                     if (event.focus && isMainWindow) {
                         apiFocusSessionIds.current.add(session.id)
+                        noteApiShownSession(session.id)
                         setPendingFocusSessionId(session.id)
                     }
                     return
@@ -564,6 +565,7 @@ function App() {
                             focusTerminalInput(event.sessionId)
                         }
                         apiFocusSessionIds.current.add(event.sessionId)
+                        noteApiShownSession(event.sessionId)
                         setPendingFocusSessionId(event.sessionId)
                     }
                     return
