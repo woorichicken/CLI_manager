@@ -141,6 +141,11 @@ const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
 function findInChatBlocked(): boolean {
     const el = document.activeElement as HTMLElement | null
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) && !el.closest('.xterm, .chat-view')) return true
+    return dialogInFront()
+}
+
+/** A dialog covers the app: a file preview or anything aria-modal (New session, a confirm). */
+function dialogInFront(): boolean {
     return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
 }
 
@@ -551,12 +556,13 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 },
             }
 
-            // the views (fb-1205 f23569f9): a held key's repeats are not presses — they would re-open the page each time
+            // the views (fb-1205 f23569f9): a held key's repeats are not presses — they would re-open the page each time.
+            // Nothing behind a dialog (New session, a confirm, a file preview): the view would change out of sight.
             for (const action of VIEW_SHORTCUT_ACTIONS) {
                 if (!matchShortcut(e, shortcuts[action])) continue
                 e.preventDefault()
                 e.stopPropagation()
-                if (e.repeat) return
+                if (e.repeat || dialogInFront()) return
                 console.log(`[Shortcuts] matched: ${action}`)
                 onViewShortcut(action)
                 return

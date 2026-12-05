@@ -75,7 +75,11 @@ function onStorage(event: StorageEvent): void {
 }
 
 export function subscribeHidesAgents(listener: () => void): () => void {
-    if (listeners.size === 0 && typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('storage', onStorage)
+    if (listeners.size === 0) {
+        // nobody was listening: another window may have changed it meanwhile (no `storage` listener then) — read it again
+        hidden = null
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('storage', onStorage)
+    }
     listeners.add(listener)
     return () => {
         listeners.delete(listener)

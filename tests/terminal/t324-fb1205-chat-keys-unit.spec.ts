@@ -98,6 +98,35 @@ test.describe('T324 2b12a31d: «Agents hidden» is one choice for every chat', (
         expect(heard).toBe(2)
     })
 
+    test('another window changed it: a chat that listens hears it, and one opened after nobody listened reads it again (review #294)', () => {
+        const handlers = new Map<string, (event: unknown) => void>()
+        const g = globalThis as unknown as { window?: unknown }
+        const saved = g.window
+        g.window = {
+            addEventListener: (type: string, fn: (event: unknown) => void) => void handlers.set(type, fn),
+            removeEventListener: (type: string) => void handlers.delete(type)
+        }
+        try {
+            // nobody listening: the value is read and kept, then another window writes it
+            expect(api.hidesAgents()).toBe(false)
+            store.set(NEW_KEY, 'true')
+            let heard = 0
+            const stop = api.subscribeHidesAgents!(() => { heard += 1 })
+            expect(api.hidesAgents()).toBe(true)
+            // while listening: the `storage` event brings the next write in
+            store.set(NEW_KEY, 'false')
+            handlers.get('storage')!({ key: NEW_KEY })
+            expect(heard).toBe(1)
+            expect(api.hidesAgents()).toBe(false)
+            handlers.get('storage')!({ key: 'something-else' })
+            expect(heard).toBe(1)
+            stop()
+            expect(handlers.has('storage')).toBe(false)
+        } finally {
+            g.window = saved
+        }
+    })
+
     test('no per-session prune any more', () => {
         expect((hideAgentsStore as Record<string, unknown>).pruneHiddenAgents).toBeUndefined()
     })
