@@ -1,6 +1,7 @@
 import type { SessionMention } from '../../../shared/conversation'
 import type { SessionRelation, Workspace } from '../../../shared/types'
 import { sessionTreeFor, threadSessionIds, type RelatedEntry } from './relatedSessions'
+import { truncateGraphemes } from './middleTruncate'
 
 /** How many sessions the `@` menu lists: the files below it keep their room. */
 export const MAX_SESSION_MENTIONS = 8
@@ -74,7 +75,7 @@ export const MAX_MENTION_NAME_LENGTH = 60
  */
 export function sessionMentionText(mention: Pick<SessionMention, 'id' | 'name'>): string {
     const folded = mention.name.replace(/\s+/g, ' ').trim() || 'session'
-    const name = folded.length > MAX_MENTION_NAME_LENGTH ? `${folded.slice(0, MAX_MENTION_NAME_LENGTH - 1).trimEnd()}…` : folded
+    const name = truncateGraphemes(folded, MAX_MENTION_NAME_LENGTH)
     return `${name} (climanager://session/${mention.id.slice(0, 8)})`
 }
 

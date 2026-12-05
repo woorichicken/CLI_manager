@@ -76,24 +76,31 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
         if (renamingId && !tabs.some((tab) => tab.id === renamingId)) setRenamingId(null)
     }, [renamingId, tabs])
 
-    // The tab on screen stays in view when the row overflows — also when the window narrows.
-    useEffect(() => {
-        const row = rowRef.current
-        if (!activeId || !row) return
-        const reveal = (): void => {
-            row.querySelector<HTMLElement>(`[data-session-tab="${CSS.escape(activeId)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        }
-        reveal()
-        const observer = new ResizeObserver(reveal)
-        observer.observe(row)
-        return () => observer.disconnect()
-    }, [activeId, tabs.length])
-
     const showPages = Boolean(onSelectPage && onClosePage)
     // One row, session tabs and page tabs mixed: a page tab sits where it was dragged (fb-1203 d9eeace2)
     const row = tabRow(tabs.map((tab) => tab.id), showPages ? pages : [])
+    const rowOrderKey = row.map((entry) => `${entry.kind}:${entry.id}`).join('\0')
     const tabById = new Map(tabs.map((tab) => [tab.id, tab]))
     const pageById = new Map(pages.map((page) => [page.id, page]))
+
+    // The tab on screen stays in view when the row overflows — session tabs and app/plugin page tabs alike (7c7a40a3),
+    // also when the window narrows or another tab opens.
+    useEffect(() => {
+        const container = rowRef.current
+        const selector = activePageId
+            ? `[data-page-tab="${CSS.escape(activePageId)}"]`
+            : activeId
+                ? `[data-session-tab="${CSS.escape(activeId)}"]`
+                : null
+        if (!selector || !container) return
+        const reveal = (): void => {
+            container.querySelector<HTMLElement>(selector)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+        reveal()
+        const observer = new ResizeObserver(reveal)
+        observer.observe(container)
+        return () => observer.disconnect()
+    }, [activeId, activePageId, rowOrderKey])
 
     const dropAt = (event: React.DragEvent, index: number): void => {
         if (!event.dataTransfer.types.includes(TAB_DRAG_TYPE)) return
@@ -320,7 +327,7 @@ function SessionTab({ tab, active, visible, dropBefore, dropAfter, onSelect, onC
             {renaming
                 ? <TabNameInput name={tab.name} onFinish={onFinishRename} />
                 : <span className={`truncate flex-1 min-w-0 ${tab.preview ? 'italic' : ''}`} data-session-tab-name>{tab.name}</span>}
-            {tab.remoteHost && !renaming && <RemoteHostMark host={tab.remoteHost} sessionId={tab.id} compact />}
+            {tab.remoteHost && !renaming && <RemoteHostMark host={tab.remoteHost} sessionId={tab.id} iconOnly />}
             <button
                 type="button"
                 data-session-tab-close={tab.id}
