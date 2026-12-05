@@ -6,6 +6,7 @@ import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
 import { useLoopPageActive } from './loopPageActive'
 import type { LoopLayout } from './loopLayout'
+import { NarrowListDrawer } from './NarrowListDrawer'
 
 /**
  * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
@@ -446,13 +447,21 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 // -------------------------------------------------------
 
 export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
+    const active = useLoopPageActive()
     const { crons, runs } = useCrons()
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [editing, setEditing] = useState<'new' | string | null>(null)
     // the job «Save & run now» just made — its detail runs it once, then clears this
     const [runOnOpenId, setRunOnOpenId] = useState<string | null>(null)
     const [listDrawerOpen, setListDrawerOpen] = useState(false)
+    const listToggleRef = useRef<HTMLButtonElement>(null)
     const clearRunOnOpen = useCallback(() => setRunOnOpenId(null), [])
+    const closeListDrawer = useCallback((restoreFocus: boolean) => {
+        setListDrawerOpen(false)
+        if (restoreFocus) {
+            window.requestAnimationFrame(() => listToggleRef.current?.focus())
+        }
+    }, [])
 
     useEffect(() => {
         if (selectedId && !crons.some((c) => c.id === selectedId)) setSelectedId(null)
@@ -460,8 +469,8 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
     }, [crons, selectedId, editing])
 
     useEffect(() => {
-        if (layout.mode !== 'collapsed') setListDrawerOpen(false)
-    }, [layout.mode])
+        if (layout.mode !== 'collapsed' || !active) setListDrawerOpen(false)
+    }, [layout.mode, active])
 
     const selected = crons.find((c) => c.id === selectedId) ?? null
     const runsFor = useCallback((id: string) => runs.filter((r) => r.cronId === id), [runs])
@@ -475,7 +484,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                     className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200"
                     onClick={() => {
                         setEditing('new')
-                        setListDrawerOpen(false)
+                        closeListDrawer(false)
                     }}
                     data-testid={collapsed ? undefined : 'autocron-new'}
                 >
@@ -490,7 +499,7 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                         onClick={() => {
                             setSelectedId(c.id)
                             setEditing(null)
-                            setListDrawerOpen(false)
+                            if (collapsed) closeListDrawer(true)
                         }}
                         className={`w-full text-left px-3 py-2 border-b border-white/5 ${c.id === selectedId && editing === null ? 'bg-white/5' : 'hover:bg-white/[0.03]'}`}
                         data-testid="autocron-item"
@@ -519,24 +528,20 @@ export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: Lo
                 </div>
             )}
 
-            {collapsed && listDrawerOpen && (
-                <div className="absolute inset-0 z-20 flex" data-autocron-list-drawer>
-                    <div className="flex flex-col border-r border-white/10 bg-[#121216] shrink-0 overflow-hidden shadow-2xl w-[260px] max-w-[85%]">
-                        {jobsList}
-                    </div>
-                    <button
-                        type="button"
-                        aria-label="Close jobs list"
-                        className="flex-1 bg-black/40 cursor-default"
-                        onClick={() => setListDrawerOpen(false)}
-                    />
-                </div>
-            )}
+            <NarrowListDrawer
+                open={collapsed && listDrawerOpen}
+                label="Autocron jobs"
+                kind="autocron"
+                onClose={closeListDrawer}
+            >
+                {jobsList}
+            </NarrowListDrawer>
 
-            <div className="flex flex-col flex-1 min-h-0 min-w-0">
+            <div className="flex flex-col flex-1 min-h-0 min-w-0" inert={collapsed && listDrawerOpen}>
                 {collapsed && (
                     <div className="h-8 flex items-center justify-between gap-2 px-3 border-b border-white/5 bg-black/20 shrink-0">
                         <button
+                            ref={listToggleRef}
                             type="button"
                             onClick={() => setListDrawerOpen((open) => !open)}
                             aria-expanded={listDrawerOpen}

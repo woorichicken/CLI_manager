@@ -8,6 +8,7 @@ import { useLoops } from '../../hooks/useLoops'
 import { UserSettings, SessionStatus } from '../../../../shared/types'
 import { LoopPageActiveContext } from './loopPageActive'
 import { computeLoopLayout, type LoopLayout } from './loopLayout'
+import { NarrowListDrawer } from './NarrowListDrawer'
 
 // -------------------------------------------------------
 // Constants
@@ -207,10 +208,18 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
     )
 
     const rootRef = useRef<HTMLDivElement>(null)
+    const listToggleRef = useRef<HTMLButtonElement>(null)
     // Measure this tab's own width (not the window's: an open sidebar takes ~256px).
     // Store only discrete layout tiers so resizing within a tier does not re-render.
     const [layout, setLayout] = useState<LoopLayout>(() => computeLoopLayout(0))
     const [listDrawerOpen, setListDrawerOpen] = useState(false)
+
+    const closeListDrawer = useCallback((restoreFocus: boolean) => {
+        setListDrawerOpen(false)
+        if (restoreFocus) {
+            window.requestAnimationFrame(() => listToggleRef.current?.focus())
+        }
+    }, [])
 
     useLayoutEffect(() => {
         const el = rootRef.current
@@ -226,8 +235,8 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
     }, [])
 
     useEffect(() => {
-        if (layout.mode !== 'collapsed') setListDrawerOpen(false)
-    }, [layout.mode])
+        if (layout.mode !== 'collapsed' || !active || tab !== 'loops') setListDrawerOpen(false)
+    }, [layout.mode, active, tab])
 
     const hasProjects = projects.length > 0
     const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null
@@ -303,39 +312,35 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
                     </div>
                 )}
 
-                {collapsed && listDrawerOpen && (
-                    <div className="absolute inset-0 z-20 flex" data-loop-list-drawer>
-                        <div className="flex flex-col border-r border-white/10 bg-[#121216] shrink-0 overflow-hidden shadow-2xl w-[260px] max-w-[85%]">
-                            <LoopList
-                                projects={projects}
-                                sessions={sessions}
-                                selectedProjectId={selectedProjectId}
-                                onSelectProject={(id) => {
-                                    void handleSelectProject(id)
-                                    setListDrawerOpen(false)
-                                }}
-                                onRestart={handleRestart}
-                                onRemove={handleRemove}
-                                onShowStats={(id) => {
-                                    handleShowStats(id)
-                                    setListDrawerOpen(false)
-                                }}
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            aria-label="Close loop projects list"
-                            className="flex-1 bg-black/40 cursor-default"
-                            onClick={() => setListDrawerOpen(false)}
-                        />
-                    </div>
-                )}
+                <NarrowListDrawer
+                    open={collapsed && listDrawerOpen}
+                    label="Loop projects"
+                    kind="loop"
+                    onClose={closeListDrawer}
+                >
+                    <LoopList
+                        projects={projects}
+                        sessions={sessions}
+                        selectedProjectId={selectedProjectId}
+                        onSelectProject={(id) => {
+                            void handleSelectProject(id)
+                            closeListDrawer(true)
+                        }}
+                        onRestart={handleRestart}
+                        onRemove={handleRemove}
+                        onShowStats={(id) => {
+                            handleShowStats(id)
+                            closeListDrawer(false)
+                        }}
+                    />
+                </NarrowListDrawer>
 
-                {/* Right pane: narrow toggle bar + terminal(s) */}
-                <div className="flex-1 min-w-0 flex flex-col">
+                {/* Right pane: narrow toggle bar + terminal(s) — inert while the overlay drawer is open so Tab/keys never reach the covered terminal */}
+                <div className="flex-1 min-w-0 flex flex-col" inert={collapsed && listDrawerOpen}>
                     {collapsed && (
                         <div className="h-8 flex items-center justify-between gap-2 px-3 border-b border-white/5 bg-black/20 shrink-0">
                             <button
+                                ref={listToggleRef}
                                 type="button"
                                 onClick={() => setListDrawerOpen((open) => !open)}
                                 aria-expanded={listDrawerOpen}

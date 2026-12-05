@@ -90,6 +90,7 @@ test.describe('T360 Loop tab narrow window layout', () => {
         const { page, app } = ctx
 
         // --- 640×800 with sidebar open ------------------------------------------------------------
+        await page.locator('[data-session-item="s-360"]').first().click()
         await resizeMainWindow(app, 640, 800)
         await openLoopTab(page)
         await expect.poll(() => termState(page, TERM), { timeout: 30_000 }).not.toBeNull()
@@ -109,8 +110,45 @@ test.describe('T360 Loop tab narrow window layout', () => {
         const loopsToggle = page.locator('[data-loop-list-toggle]')
         await expect(loopsToggle).toBeVisible()
         await loopsToggle.click()
-        await expect(page.locator(`[data-loop-project="${PROJECT}"]`)).toBeVisible()
-        await page.locator(`[data-loop-project="${PROJECT}"]`).click()
+        const loopDrawer = page.locator('[data-loop-list-drawer]')
+        await expect(loopDrawer).toBeVisible()
+        const firstLoopRow = page.locator(`[data-loop-project="${PROJECT}"]`)
+        await expect(firstLoopRow).toBeVisible()
+
+        // PR #301 nit 1: opening the drawer focuses its first row, Tab never escapes to the covered terminal textarea,
+        // Esc once closes only the drawer (returning focus to the toggle), and the next Esc leaves the Loop tab.
+        await expect(firstLoopRow).toBeFocused()
+        for (let i = 0; i < 6; i++) {
+            await page.keyboard.press('Tab')
+            const focusState = await page.evaluate(() => {
+                const active = document.activeElement
+                return {
+                    inDrawer: Boolean(active?.closest('[data-loop-list-drawer]')),
+                    inXterm: Boolean(active?.closest('.xterm'))
+                }
+            })
+            expect(focusState.inDrawer, `Tab #${i + 1} must stay inside the open Loop drawer`).toBe(true)
+            expect(focusState.inXterm, `Tab #${i + 1} must not reach the covered loop terminal textarea`).toBe(false)
+        }
+
+        await page.keyboard.press('Escape')
+        await expect(loopDrawer).toHaveCount(0)
+        await expect(page.locator('[data-loop-page]')).toHaveAttribute('data-active', 'true')
+        await expect(loopsToggle).toBeFocused()
+
+        // Second Esc leaves the Loop tab for the session tab
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-loop-page]')).not.toHaveAttribute('data-active', 'true')
+
+        // Re-open the Loop tab; drawer stays closed and clicking a project still causes zero PTY resizes
+        await page.locator('[data-page-tab="app:loop"]').click()
+        await expect(page.locator('[data-loop-page]')).toHaveAttribute('data-active', 'true')
+        await expect(loopDrawer).toHaveCount(0)
+        await loopsToggle.click()
+        await expect(firstLoopRow).toBeFocused()
+        await firstLoopRow.click()
+        await expect(loopDrawer).toHaveCount(0)
+        await expect(loopsToggle).toBeFocused()
         await page.waitForTimeout(600)
         expect(sizes(sizeFile), 'opening and closing the narrow Loop projects drawer must not trigger PTY resize').toHaveLength(1)
 
@@ -128,12 +166,25 @@ test.describe('T360 Loop tab narrow window layout', () => {
             expect(box.x + box.width, `${testid} must fit inside 640px window`).toBeLessThanOrEqual(winWidth640 + 1)
             expect(box.x, `${testid} x must be non-negative`).toBeGreaterThanOrEqual(0)
         }
-        // Drawer toggle works in Autocron too
+        // Autocron narrow drawer: focus moves to first job row, Tab stays inside drawer, Esc closes only the drawer and focuses toggle
         const cronToggle = page.locator('[data-autocron-list-toggle]')
         await expect(cronToggle).toBeVisible()
         await cronToggle.click()
+        const cronDrawer = page.locator('[data-autocron-list-drawer]')
+        await expect(cronDrawer).toBeVisible()
+        await expect(page.getByTestId('autocron-item').first()).toBeFocused()
+        await page.keyboard.press('Tab')
+        expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[data-autocron-list-drawer]')))).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(cronDrawer).toHaveCount(0)
+        await expect(page.locator('[data-loop-page]')).toHaveAttribute('data-active', 'true')
+        await expect(cronToggle).toBeFocused()
+
+        await cronToggle.click()
         await expect(page.getByTestId('autocron-item')).toBeVisible()
         await page.getByTestId('autocron-item').first().click()
+        await expect(cronDrawer).toHaveCount(0)
+        await expect(cronToggle).toBeFocused()
 
         // --- 900×800 with sidebar open ------------------------------------------------------------
         await resizeMainWindow(app, 900, 800)
