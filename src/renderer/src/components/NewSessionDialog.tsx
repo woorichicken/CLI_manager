@@ -129,7 +129,7 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
     const layerClass = overlay === 'window' ? 'fixed inset-0 z-50' : 'absolute inset-0 z-10'
 
     return (
-        <div className={`${layerClass} flex items-center justify-center px-4`} role="dialog" aria-label="New session" data-new-session-dialog={source}>
+        <div className={`${layerClass} flex items-center justify-center px-4`} role="dialog" aria-modal="true" aria-label="New session" data-new-session-dialog={source}>
             <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onCancel} />
             <div className="relative w-full max-w-md glass-panel rounded-lg shadow-2xl border border-white/10 px-4 py-3 space-y-3" data-related-new-form>
             <div className="text-sm text-white">New session</div>

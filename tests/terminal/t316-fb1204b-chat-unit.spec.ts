@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test'
 import { placeOverChip } from '../../src/renderer/src/components/ChatView/ComposerChips'
 import {
     hidesAgents,
-    pruneHiddenAgents,
     reloadHiddenAgentsForTest,
     setHidesAgents
 } from '../../src/renderer/src/components/ChatView/hideAgentsStore'
@@ -20,7 +19,8 @@ import {
  *
  *  - f5f1634e: a chip's panel, placed in the composer's coordinates (the status row scrolls and is no longer the
  *    panel's containing block) — the CSS's old spot (6px over the chip, its start or end at the chip's), kept inside.
- *  - a2ac84b9: the «Agents» choice per session, kept in localStorage; a prune drops only the sessions that are gone.
+ *  - a2ac84b9: the «Agents» choice is kept in localStorage — since fb-1205 2b12a31d one choice for every chat (T324 has
+ *    the move from the old per-session list and the listeners).
  *  - c6d99ee3: when a pull down closes a sheet (far enough, or a flick), and the finger's speed.
  * Expected values come from the same constants and arithmetic written out here, not from typed numbers.
  */
@@ -49,7 +49,7 @@ test.describe('T316 f5f1634e: placeOverChip', () => {
     })
 })
 
-test.describe('T316 a2ac84b9: the «Agents» choice per session', () => {
+test.describe('T316 a2ac84b9: the «Agents» choice is kept — one for every chat (fb-1205 2b12a31d)', () => {
     const store = new Map<string, string>()
     test.beforeAll(() => {
         ;(globalThis as unknown as { localStorage: Storage }).localStorage = {
@@ -66,38 +66,23 @@ test.describe('T316 a2ac84b9: the «Agents» choice per session', () => {
         reloadHiddenAgentsForTest()
     })
 
-    test('on for one session only, kept across a reload, off removes it', () => {
-        expect(hidesAgents('a')).toBe(false)
-        setHidesAgents('a', true)
-        expect(hidesAgents('a')).toBe(true)
-        expect(hidesAgents('b')).toBe(false)
-        expect(JSON.parse(store.get('chat-hide-agents')!)).toEqual(['a'])
+    test('on stays on across a reload; off writes off', () => {
+        expect(hidesAgents()).toBe(false)
+        setHidesAgents(true)
+        expect(hidesAgents()).toBe(true)
         reloadHiddenAgentsForTest()
-        expect(hidesAgents('a')).toBe(true)
-        setHidesAgents('a', false)
-        expect(JSON.parse(store.get('chat-hide-agents')!)).toEqual([])
+        expect(hidesAgents()).toBe(true)
+        setHidesAgents(false)
         reloadHiddenAgentsForTest()
-        expect(hidesAgents('a')).toBe(false)
+        expect(hidesAgents()).toBe(false)
     })
-    test('a prune drops the closed sessions only; nothing gone, nothing written', () => {
-        setHidesAgents('a', true)
-        setHidesAgents('b', true)
-        setHidesAgents('c', true)
-        const live = new Set(['a', 'c', 'z'])
-        pruneHiddenAgents((id) => live.has(id))
-        expect(JSON.parse(store.get('chat-hide-agents')!)).toEqual(['a', 'c'])
-        store.set('chat-hide-agents', 'untouched')
-        pruneHiddenAgents((id) => live.has(id))
-        expect(store.get('chat-hide-agents')).toBe('untouched')
-    })
-    test('what was stored by hand: only session ids are read', () => {
-        store.set('chat-hide-agents', JSON.stringify(['a', 3, '', null, 'b']))
+    test('what was stored by hand: only «true» is on', () => {
+        store.set('chat-hide-agents-all', 'yes')
         reloadHiddenAgentsForTest()
-        expect(hidesAgents('a')).toBe(true)
-        expect(hidesAgents('b')).toBe(true)
-        store.set('chat-hide-agents', '{not json')
+        expect(hidesAgents()).toBe(false)
+        store.set('chat-hide-agents-all', 'true')
         reloadHiddenAgentsForTest()
-        expect(hidesAgents('a')).toBe(false)
+        expect(hidesAgents()).toBe(true)
     })
 })
 

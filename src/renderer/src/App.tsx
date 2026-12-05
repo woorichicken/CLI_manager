@@ -15,6 +15,7 @@ import { ConfirmationModal } from './components/Sidebar/Modals'
 import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
+import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -27,7 +28,6 @@ import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
 import { applyOpenInChat, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
-import { pruneHiddenAgents } from './components/ChatView/hideAgentsStore'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
 import { switchSessionView } from './utils/sessionViewSwitch'
 import { buildSessionBreadcrumb } from './utils/sessionBreadcrumb'
@@ -69,7 +69,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
@@ -422,14 +422,6 @@ function App() {
         console.log('[plugin-frame-close] received')
         pluginFrameCloseRef.current()
     }), [])
-    // a closed session's «Agents» choice goes too — only once the sessions are in (an early prune forgets them all)
-    useEffect(() => {
-        // and never against an empty list (a failed load also ends the loading screen)
-        // the main window's alone: another window's copy of the store may be stale and would write it back
-        if (!isMainAppWindow || !sessionsRestored || sessionOwnerById.size === 0) return
-        pruneHiddenAgents((id) => sessionOwnerById.has(id))
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isMainAppWindow, sessionsRestored, sessionIdsKey])
     const sessionTabs = useSessionTabs({
         active: isMainAppWindow,
         enabled: sessionTabsEnabled,
@@ -1793,6 +1785,19 @@ function App() {
             // a plugin page in front covers the Chat: the key is not for the session hidden under it (fb-1201 r3)
             if (pluginTabs.activeId) return
             if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, 'find')
+        },
+        // ⌘1–⌘5 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
+        // it to mount); Tree with Show Session Tree off is nothing at all. Board and Map open or come to the front, as
+        // View ▾ › Board → / Map → (the Map on all sessions) — the same path, never a toggle.
+        onViewShortcut: (action) => {
+            const target = viewShortcutTarget(action, settings.showSessionTree ?? true)
+            if (!target) return
+            if (target.kind === 'page') {
+                requestAppPageTab(target.page === 'board' ? BOARD_TAB_ID : MAP_TAB_ID, target.page === 'board' ? 'Board' : 'Map')
+                return
+            }
+            setIsSidebarOpen(true)
+            requestSidebarView(target.view)
         },
     })
 

@@ -229,10 +229,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [onlyMine, setOnlyMine] = useState(false)
     /**
      * Messages another session sent and their answers, out of this chat (451d891a · 11352cec) — what Settings › Chat
-     * «Messages from other sessions: Hide» does everywhere, here for this session, kept across views and restarts
-     * (a2ac84b9, hideAgentsStore).
+     * «Messages from other sessions: Hide» does, as a chip: one choice for every chat (fb-1205 2b12a31d, hideAgentsStore).
      */
-    const hideAgents = useHidesAgents(sessionId)
+    const hideAgents = useHidesAgents()
     /** the right-click menu over the conversation (62653864) */
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
@@ -990,7 +989,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     {hasOtherSessions && !hideOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
-                                            title={hideAgents ? 'Show what other sessions sent here' : 'Hide what other sessions sent here, and the answers to it'} onClick={() => setHidesAgents(sessionId, !hideAgents)}>
+                                            title={hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat'} onClick={() => setHidesAgents(!hideAgents)}>
                                             {/* a phone's row is narrow: the icon alone, its name read out */}
                                             <Bot size={12} aria-hidden="true" /> {!touch && (hideAgents ? 'Agents hidden' : 'Agents')}
                                         </button>

@@ -24,6 +24,7 @@ import { SidebarHeaderStart } from './SidebarTitle'
 import { CopyNotice, useCopyWithNotice } from './CopyNotice'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
+import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
@@ -977,6 +978,23 @@ export function Sidebar({
         setSearchOpen(false)
         setSearchQuery('')
     }
+
+    // ⌘1–⌘3 (fb-1205 f23569f9): the view asked for, from the keyboard. Search results cover every view, so the search
+    // closes — the key asked to see that view. A request made while the sidebar was closed is waiting for this mount.
+    const chooseViewRef = useRef(chooseView)
+    chooseViewRef.current = (next: SidebarView) => {
+        closeSearch()
+        chooseView(next)
+    }
+    useEffect(() => {
+        const handle = (): void => {
+            const view = takeSidebarViewRequest()
+            if (view) chooseViewRef.current(view)
+        }
+        handle()
+        window.addEventListener(SIDEBAR_VIEW_REQUEST_EVENT, handle)
+        return () => window.removeEventListener(SIDEBAR_VIEW_REQUEST_EVENT, handle)
+    }, [])
 
     // "Go to Folder" (14d866d3): the Folders view, opened down to the session's row, which then
     // scrolls into view and is marked for a moment. The session on screen does not change.
