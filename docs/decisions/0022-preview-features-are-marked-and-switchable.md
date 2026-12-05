@@ -1,14 +1,15 @@
 ---
-description: When adding or removing a Preview mark, changing Settings › Preview features, deciding whether a new feature ships as Preview, or when tempted to add a separate beta build instead
-authority: Rationale for marking little-used features «Preview» inside the one app (a small mark + a switch per feature, on by default) rather than a beta channel, and for what turning one off hides
+description: When adding or removing a Preview mark, deciding whether a new feature ships as Preview, or when tempted to add a separate Preview settings group or a beta build instead
+authority: Rationale for marking little-used features «Preview» inside the one app with a small mark above their names — no separate group, no beta channel — and which features carry it
 status: review-needed
 owner: maintainer
 last-reviewed: 2026-12-05
 ---
 
-# 0022. Little-used features carry a Preview mark and a switch; off hides the way in, not the data
+# 0022. Little-used features carry a small Preview mark above their names — no separate group
 
-**Draft — agreed in review 2026-12-05, not built yet.** The marks and the Settings pane below exist only as mockups
+**Draft — mark and feature list agreed in review 2026-12-05 (round 5), not built yet.** Whether each feature also
+gets an on/off switch, and where, is **open — asked 12-05**. The marks exist only as mockups
 (`_batches/talk-preview-1203/review`). Turn this `active` in the change that builds them.
 
 ## Context
@@ -28,36 +29,38 @@ A separate beta build was considered and set aside: it splits users across two b
   name, left-aligned with it. The row's height, arrow and trailing text do not change. Chosen over a pill beside the
   name (too big), a dot, a flask, a trailing word or tag (each cut «Antigravity» / «OpenCode» in the 220px + menu or
   wrapped «Remote hosts» — review round 3).
-- **Settings › Preview features** — its own group at the bottom of the list (after Editor). One switch per feature,
-  a one-line description, and, while on, links to the settings that belong to it. The pane itself is Preview, so rows
-  carry no mark.
-- **Which features, and what a switch does:**
+- **No separate Preview group in Settings.** A first draft had its own «Preview features» pane at the bottom of the
+  list; the review (2026-12-05, round 5) rejected it: «preview 를 따로 둔다기보다는 목차 이름 위에만 붙으면 된다». In
+  the Settings list only a feature that has its own name there carries the mark (Remote hosts, Plugins). A long-standing
+  category (Sidebar, Agents, Phone) is not marked, because the mark would read as «this whole category is new».
+- **Which features carry the mark** (all five agreed 2026-12-05 — «다 좋고, 이대로 진행»). The «if switched off»
+  column applies only if switches are kept — open:
 
-  | Switch | Mark shows on | Off hides | Off does not touch |
+  | Feature | Mark shows on | If switched off, hides | Never touched |
   |---|---|---|---|
   | Remote sessions | Settings list › Remote hosts | Settings › Remote hosts; New session › Where (This Mac only) | Saved hosts; open remote sessions (they reconnect and end as before — 0021's «off stops only new»); Control API `host` |
   | Board and Map tabs | View ▾ › Board →, Map → | Those two View ▾ rows | ⌘4 · ⌘5 · ⌘⇧L and the header Related icon keep working — Related has no other home (0017), and Header buttons already set «hidden, shortcut still works»; tabs already open |
   | Antigravity and OpenCode | Folder + menu › their two rows | Those two rows | Open agy / OpenCode sessions and their Chat; templates that run them; Control API |
   | Plugin Browse | Settings › Plugins › Find plugins | The Browse button — so no GitHub search request | Installed plugins and their own switch (0016) |
-  | Phone: memo writing, pin, folders | Settings › Phone, beside the row | **A permission, not an entry point:** the phone server answers those three POSTs like a view-only device (403) and the phone drops the items | Reading on the phone; the same actions on the Mac |
+  | Phone: memo writing, pin, folders | Settings › Phone pane, above that part — not the list name (Phone is long-standing) | **A permission, not an entry point:** the phone server answers those three POSTs like a view-only device (403) and the phone drops the items | Reading on the phone; the same actions on the Mac |
 
   Plugins keeps its own global switch (0016) and gets only the mark (Settings list › Plugins) — no second switch.
-- **Default on, for new and existing people.** A feature someone already uses must not vanish after an update. Only
-  an «off» is stored (`previewFeatures: { <id>: false }` in `config.json`); a missing key means on. The key is named
+- **If switches are kept: default on, for new and existing people.** A feature someone already uses must not vanish
+  after an update. Only an «off» is stored (`previewFeatures: { <id>: false }` in `config.json`); a missing key means on. The key is named
   apart from `previewSessionTabs` (temporary tabs).
-- **The phone shows no marks.** It is one narrow screen; the mark is a Mac menu affordance. Its only change is the
-  write permission above. (Phone parity line for the building PR: `폰: 함 (쓰기 권한만) — 표시는 안 함`.)
+- **The phone shows no marks.** It is one narrow screen; the mark is a Mac menu affordance. Its only change, if switches
+  are kept, is the write permission above. (Phone parity line for the building PR: `폰: 함 (쓰기 권한만) — 표시는 안 함`.)
 - **Entering and leaving Preview.** A feature enters when it shipped in the last two releases or has no usage trace,
   *and* it reaches outside this Mac or still has a known gap. It leaves by a person's decision, in one change that
-  removes its mark and switch; a stored `false` for it is then ignored — say so in that release's notes, because it
+  removes its mark (and switch, if any); a stored `false` for it is then ignored — say so in that release's notes, because it
   turns the feature back on for whoever turned it off.
 
 ## Consequences
 
 - «Preview» now means three things in the app: temporary tabs (Settings › Sidebar «Open Sessions as Preview Tabs»),
-  file / HTML preview, and these features. Settings search for «preview» lists both groups; the labels say which.
-- Every hidden entry point is a branch to test: each switch needs one E2E that turns it off and sees the way in gone
-  and the data kept.
+  file / HTML preview, and these features. Settings search for «preview» should find the marked categories as well as the tab setting.
+- If switches are kept, every hidden entry point is a branch to test: each switch needs one E2E that turns it off and
+  sees the way in gone and the data kept.
 - Hiding entry points while sessions stay (remote, agy, OpenCode) means a person can still meet the feature they
   turned off, in a session opened before. That is deliberate.
 

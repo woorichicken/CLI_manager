@@ -19,12 +19,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
-### Preview 표시 + Settings › Preview features 를 만든다(결정 0022 초안)
+### Preview 표시를 만든다(결정 0022 초안)
 - Discovered: 2026-12-05 talk-preview-1203(사람 요청 12-03 「별개로 preview 가 있어야할거 같아」, 리뷰 4회차에서 모양 확정).
-- Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A 켬·끔, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬). 스위치 다섯·끄면 숨는 것·안 건드리는 것은 0022 표.
+- Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A Settings 목록, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬, 5회차). 기능 다섯과 표시 자리는 0022 표. 스위치를 둘지·어디에 둘지는 12-05 사람에게 물음(열림).
 - Why deferred: 대화 세션은 코드를 고치지 않는다(브리프). 구현은 따로 된 세션의 일이다.
 - Trigger: 사람이 구현을 시킬 때. 또는 0022 표의 기능 하나를 다시 고치는 PR 이 생길 때(그 PR 에 표시를 같이 넣는다).
-- Fix direction: `config.json` `previewFeatures`(꺼짐만 저장) · Settings.tsx `categoryGroups` 끝에 Preview 묶음 + `settingsIndex.ts` · 표시 부품 하나(View ▾ `SidebarViewMenu.tsx` · `Sidebar/AgentTemplateRows.tsx` · Settings 목록 · Plugins Browse). Board/Map 을 꺼도 ⌘4·⌘5·⌘⇧L·헤더 Related 는 유지. 폰은 메모·고정·폴더 POST 403 + 항목 숨김만(T255·T264 옆에 꺼짐 시험). 스위치마다 끄고 「입구 없음 · 데이터 그대로」 E2E 하나. 만든 PR 에서 0022 를 `active` 로.
+- Fix direction: 표시 부품 하나(이름 위 `PREVIEW`) — View ▾ `SidebarViewMenu.tsx` Board·Map · `Sidebar/AgentTemplateRows.tsx` agy·OpenCode · Settings 목록 Remote hosts·Plugins(따로 된 Preview 묶음 없음) · Plugins Browse 버튼. 스위치를 두기로 하면: `config.json` `previewFeatures`(꺼짐만 저장), Board/Map 을 꺼도 ⌘4·⌘5·⌘⇧L·헤더 Related 는 유지, 폰은 메모·고정·폴더 POST 403 + 항목 숨김(T255·T264 옆에 꺼짐 시험), 스위치마다 「입구 없음 · 데이터 그대로」 E2E 하나. 만든 PR 에서 0022 를 `active` 로.
 - Owner: 없음
 
 ### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋
