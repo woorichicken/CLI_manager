@@ -108,13 +108,20 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
  * A shell around a child ChatView: keeping it as children avoids a recursive view import. The Board's and the Map's
  * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
  */
-export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, children }: {
+export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, titleExtra, statusExtra, children }: {
     thread: Pick<ChatThread, 'childId' | 'name' | 'status'>
     onClose: () => void
     onOpenSession?: () => void
     onRename?: (name: string) => Promise<boolean>
     /** a whole session beside a page tab, not a reply thread */
     session?: boolean
+    /**
+     * Drawn after the name — the session panel's host mark for a remote session (fb-1205 2081d033). A slot, not an
+     * import: this file is in the phone's bundle too.
+     */
+    titleExtra?: ReactNode
+    /** Drawn after the status words — the session panel's last activity (fb-1205 ddb24d92). */
+    statusExtra?: ReactNode
     children: ReactNode
 }) {
     const panel = useRef<HTMLElement>(null)
@@ -222,6 +229,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
                 <div className="chat-thread-panel-title">
                     {session ? <MessageSquareText size={15} aria-hidden="true" /> : <MessagesSquare size={15} aria-hidden="true" />}
                     <ThreadName name={thread.name} onRename={onRename} />
+                    {titleExtra}
                 </div>
                 <div className="chat-thread-panel-actions">
                     {onOpenSession && <button type="button" className="chat-thread-open-session" data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
@@ -234,6 +242,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
                 <div className="chat-thread-panel-status">
                     <span className="chat-thread-status-dot" data-testid="chat-thread-status-dot" data-status={thread.status} aria-hidden="true" />
                     <span>{STATUS_WORDS[thread.status]}</span>
+                    {statusExtra}
                 </div>
             </header>
             <div className="chat-thread-body">{children}</div>

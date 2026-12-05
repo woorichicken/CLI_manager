@@ -480,6 +480,11 @@ export interface FullscreenTerminalLayout {
 // Keyboard Shortcut Types
 // ============================================
 
+/** The sidebar's views and the Board · Map tabs, one key each (fb-1205 f23569f9) — View ▾ shows them at the right. */
+export type ViewShortcutAction = 'viewFolders' | 'viewList' | 'viewTree' | 'openBoard' | 'openMap'
+
+export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap']
+
 export type ShortcutAction =
     | 'nextSession' | 'prevSession'
     | 'nextTab' | 'prevTab'
@@ -493,6 +498,7 @@ export type ShortcutAction =
     | 'revealInFinder' | 'openInEditor'
     | 'memoNewPage' | 'memoPrevPage' | 'memoNextPage' | 'memoDeletePage' | 'memoCopyPage'
     | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation' | 'findInChat'
+    | ViewShortcutAction
 
 /** The tab menu's actions a shortcut runs on the tab on screen (the focused pane in split view) — fb-1201 r2. */
 export type TabShortcutAction = Extract<ShortcutAction, 'toggleTabPin' | 'closeTab' | 'closeOtherTabs' | 'closeTabsToRight' | 'closeAllTabs'>
@@ -557,6 +563,15 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     toggleDictation: { key: 'D', modifiers: ['mod', 'shift'], code: 'd' },
     // F for find, as in every app: the Chat view's find bar (fb-1201 69b80649). Settings keeps its own ⌘F while open.
     findInChat:      { key: 'F', modifiers: ['mod'], code: 'f' },
+    // ⌘1–⌘5: the sidebar's views, then the Board and the Map tabs, in View ▾'s order (fb-1205 f23569f9) — Finder's View
+    // menu does the same (⌘1 icons · ⌘2 list · ⌘3 columns). No other default sits on ⌘ + a digit; ⌘0 is main's zoom
+    // reset, ⌘⇧3/4/5 are macOS screenshots, ⌥⌘ is the memo's. ⌘ never reaches the terminal, and a digit is not a key the
+    // chat's message box edits with. Pressed within ⌘T's half second, a digit still picks ⌘T's template first.
+    viewFolders:     { key: '1', modifiers: ['mod'], code: '1' },
+    viewList:        { key: '2', modifiers: ['mod'], code: '2' },
+    viewTree:        { key: '3', modifiers: ['mod'], code: '3' },
+    openBoard:       { key: '4', modifiers: ['mod'], code: '4' },
+    openMap:         { key: '5', modifiers: ['mod'], code: '5' },
 }
 
 /**
@@ -578,7 +593,7 @@ export function effectiveShortcuts(overrides?: Partial<KeyboardShortcutMap>): Ke
     return result
 }
 
-export type ShortcutGroup = 'navigation' | 'tabs' | 'splitView' | 'search' | 'ui' | 'actions' | 'memo' | 'chat'
+export type ShortcutGroup = 'navigation' | 'tabs' | 'splitView' | 'search' | 'ui' | 'actions' | 'memo' | 'chat' | 'views'
 
 export interface ShortcutInfo {
     label: string
@@ -625,6 +640,11 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     scrollPaneDown:  { label: 'Scroll Down a Page',  description: 'Scroll the chat (or the terminal) down a page, keeping one line', group: 'chat' },
     toggleDictation: { label: 'Dictate',             description: "Start or stop speech to text in the chat's message box (macOS). It types; you send", group: 'chat' },
     findInChat:      { label: 'Find in Chat',        description: 'Find words in the chat on screen — Enter for the next match, Esc to close', group: 'chat' },
+    viewFolders:     { label: 'Folders View',        description: 'Show sessions under their workspace folders in the sidebar (opens the sidebar)', group: 'views' },
+    viewList:        { label: 'List View',           description: 'Show every session as a list in the sidebar (opens the sidebar)', group: 'views' },
+    viewTree:        { label: 'Tree View',           description: 'Show each session under the session that opened it (needs Show Session Tree)', group: 'views' },
+    openBoard:       { label: 'Board Tab',           description: 'Open the Board tab, or bring it to the front', group: 'views' },
+    openMap:         { label: 'Map Tab',             description: 'Open the Map tab on all sessions, or bring it to the front', group: 'views' },
 }
 
 export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
@@ -636,6 +656,7 @@ export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
     actions: 'Actions',
     memo: 'Memo',
     chat: 'Chat View',
+    views: 'Views',
 }
 
 // ============================================

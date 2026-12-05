@@ -206,6 +206,8 @@ function stepParts(message: OpencodeMessage): ConversationPart[] {
 export function opencodeTurns(messages: readonly OpencodeMessage[], end = messages.length): ConversationTurn[] {
     const turns: ConversationTurn[] = []
     let settled = false
+    // when the prompt a turn answers was sent: how long the turn took is measured from it
+    let askedAt: string | null = null
     for (const message of messages.slice(0, end)) {
         const time = record(message.data.time)
         if (message.data.role === 'user') {
@@ -213,6 +215,7 @@ export function opencodeTurns(messages: readonly OpencodeMessage[], end = messag
             if (message.parts.some((part) => part.type === 'compaction')) continue
             const parts = userParts(message)
             if (parts.length > 0) turns.push({ role: 'user', ts: iso(time.created), parts })
+            askedAt = iso(time.created)
             settled = false
             continue
         }
@@ -233,6 +236,13 @@ export function opencodeTurns(messages: readonly OpencodeMessage[], end = messag
         turn.parts.push(...parts.map((part, index) => (stop && index === parts.length - 1 && part.kind === 'text' ? { ...part, phase: 'final_answer' as const } : part)))
         const finished = iso(time.completed) ?? iso(time.created)
         if (finished !== null) turn.end_ts = finished
+        // the turn-end line (fb-1205 ddb24d92): the step that finished with `stop`, when it says when it completed
+        const completed = iso(time.completed)
+        if (stop && completed !== null) {
+            const started = askedAt ?? turn.ts
+            const took = started === null ? NaN : Date.parse(completed) - Date.parse(started)
+            turn.done = Number.isFinite(took) && took >= 0 ? { at: completed, ms: took } : { at: completed }
+        } else delete turn.done
         settled = stop
     }
     return turns.filter((turn) => turn.parts.length > 0)

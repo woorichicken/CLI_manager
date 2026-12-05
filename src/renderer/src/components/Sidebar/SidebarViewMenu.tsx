@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronDown } from 'lucide-react'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { BOARD_TAB_ID, MAP_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
+import { useShortcutKeys } from '../../utils/shortcutHints'
+import type { ViewShortcutAction } from '../../../../shared/types'
 
 /** What the sidebar shows: the workspace folders, or every session as a list or a tree. */
 export type SidebarView = 'folders' | 'list' | 'tree'
@@ -25,6 +27,15 @@ const TAB_PAGES: ViewTabPage[] = ['board', 'map']
 const TAB_LABELS: Record<ViewTabPage, string> = { board: 'Board', map: 'Map' }
 
 const TAB_IDS: Record<ViewTabPage, string> = { board: BOARD_TAB_ID, map: MAP_TAB_ID }
+
+/** Each row's key (fb-1205 f23569f9, ⌘1–⌘5 by default) — shown at the right as Settings › Keyboard has it, or not at all. */
+const VIEW_ACTIONS: Record<SidebarView, ViewShortcutAction> = { folders: 'viewFolders', list: 'viewList', tree: 'viewTree' }
+const TAB_ACTIONS: Record<ViewTabPage, ViewShortcutAction> = { board: 'openBoard', map: 'openMap' }
+
+function ShortcutKeys({ keys }: { keys: string }) {
+    if (!keys) return null
+    return <span data-view-shortcut className="shrink-0 text-[10px] text-gray-500 tabular-nums">{keys}</span>
+}
 
 const VIEW_HINTS: Record<SidebarView, string> = {
     folders: 'Sessions under their workspace folders',
@@ -114,6 +125,7 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onOpenTab, onClose }: {
     // of view-filter-1127. Here only this menu and its own chip are inside. Esc gives focus back to the chip;
     // a press elsewhere leaves focus where the press put it.
     const menuRef = useRef<HTMLDivElement>(null)
+    const keys = useShortcutKeys()
     const closeRef = useRef(onClose)
     closeRef.current = onClose
     useEffect(() => {
@@ -186,7 +198,8 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onOpenTab, onClose }: {
                     onClick={() => onChoose(option)}
                 >
                     <span className="flex-1">{VIEW_LABELS[option]}</span>
-                    {view === option && <span aria-hidden>✓</span>}
+                    <ShortcutKeys keys={keys(VIEW_ACTIONS[option])} />
+                    <span aria-hidden className="w-3 text-center">{view === option ? '✓' : ''}</span>
                 </button>
             ))}
             {(
@@ -202,7 +215,8 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onOpenTab, onClose }: {
                             onClick={() => onOpenTab(page)}
                         >
                             <span className="flex-1">{TAB_LABELS[page]}</span>
-                            <ArrowRight size={12} className="text-gray-400" aria-hidden />
+                            <ShortcutKeys keys={keys(TAB_ACTIONS[page])} />
+                            <ArrowRight size={12} className="w-3 text-gray-400" aria-hidden />
                         </button>
                     ))}
                 </>

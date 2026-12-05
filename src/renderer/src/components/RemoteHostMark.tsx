@@ -8,6 +8,11 @@ interface RemoteHostMarkProps {
     cwd?: string
     /** Smaller for a tab; the sidebar row's default otherwise. */
     compact?: boolean
+    /**
+     * Its widest, in px — where the row is narrow and the name must keep its room (a Map pill: fb-1205 2081d033).
+     * The sidebar row's 96 otherwise.
+     */
+    maxWidth?: number
 }
 
 /** Colour and words per connection state. Never colour alone: the dot and the title say it too. */
@@ -24,7 +29,7 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; dot: string | nul
  * lists. Kept short — the alias without `user@` — and never truncated before the session name.
  * Its colour is the connection: teal connected, amber waiting to reconnect (대기), red never got through.
  */
-export function RemoteHostMark({ host, sessionId, cwd, compact = false }: RemoteHostMarkProps) {
+export function RemoteHostMark({ host, sessionId, cwd, compact = false, maxWidth }: RemoteHostMarkProps) {
     const label = remoteHostLabel(host)
     const state = useRemoteSessionState(sessionId)
     const look = STATE_LOOK[state ?? 'connected']
@@ -33,6 +38,7 @@ export function RemoteHostMark({ host, sessionId, cwd, compact = false }: Remote
             data-session-host={host}
             data-remote-state={state ?? 'unknown'}
             title={`Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`}
+            style={maxWidth === undefined ? undefined : { maxWidth }}
             className={`shrink-0 max-w-[96px] truncate rounded border inline-flex items-center gap-1 ${look.box} ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
         >
             {look.dot && <span aria-hidden className={`w-1.5 h-1.5 rounded-full shrink-0 ${look.dot}`} />}

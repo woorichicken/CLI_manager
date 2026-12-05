@@ -240,6 +240,9 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
     await expect(agyChat.locator('[data-testid="chat-turn"][data-role="user"]').first()).toContainText('List the files here', { timeout: 15_000 })
     await expect(agyChat.locator('[data-testid="chat-answer"]', { hasText: 'There is one file, notes.txt.' })).toBeVisible()
     await expect(agyChat.getByTestId('chat-turn-agent').first()).toHaveText('Antigravity')
+    // the turn-end line follows to the phone (fb-1205 ddb24d92): agy records when its last answer started, not how long
+    await expect(agyChat.getByTestId('chat-turn-done').first()).toHaveText(/^last answer /)
+    await expect(agyChat.getByTestId('chat-turn-done').first()).not.toContainText('Took')
     await expect(agyChat.getByTestId('chat-model-chip')).toHaveAttribute('data-readonly', 'true')
     await expect(agyChat.getByTestId('chat-fork')).toHaveCount(0)
 

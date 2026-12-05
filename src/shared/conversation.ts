@@ -83,8 +83,13 @@ export interface ConversationTurn {
     /** Last recorded assistant activity, never the next user's timestamp. */
     end_ts?: string
     parts: ConversationPart[]
-    /** Claude's turn-end record (`turn_duration`): when the turn finished and how long it took */
-    done?: { at: string; ms: number }
+    /**
+     * When the turn finished and how long it took. Claude: its turn-end record (`turn_duration`). Codex: a turn's
+     * `task_complete` without an error (`duration_ms`). OpenCode: the step that finished with `stop` (`time.completed`).
+     * Antigravity: the last answer's `created_at`, which is when that step started — no `ms`, and `started` so the
+     * chat says «last answer», not «done» (fb-1205 ddb24d92, #295 review 4).
+     */
+    done?: { at: string; ms?: number; started?: true }
     /** Claude's idle recap (`away_summary`) written after this answer */
     recap?: string
     /**

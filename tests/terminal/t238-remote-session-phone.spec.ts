@@ -131,6 +131,16 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
     const nameBox = await phone.locator(`${row} .phone-row-name`).boundingBox()
     expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(390)
     await shot(phone, 'phone-list')
+    // the phone's Board says it too, as the Mac's Board card does (fb-1205 2081d033)
+    if (!(await phone.getByTestId('phone-board-entry').isVisible())) await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await tap(cdp, phone, '[data-testid="phone-board-entry"]')
+    const boardRow = (id: string) => phone.locator(`[data-testid="phone-board-panel"] [data-testid="phone-board-row"][data-session-id="${id}"]`)
+    await expect(boardRow('s-t238-remote').getByTestId('phone-host-tag')).toHaveText('fakehost')
+    await expect(boardRow('s-t238-remote').getByTestId('phone-host-tag')).toHaveAttribute('data-remote-state', 'connected')
+    await expect(boardRow('s-t238-local').getByTestId('phone-host-tag')).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-board-close"]')
+    await expect(phone.getByTestId('phone-board-panel')).toHaveCount(0)
+    if (!(await phone.locator(row).isVisible())) await tap(cdp, phone, '[data-testid="phone-menu-button"]')
 
     // Opens in Chat: the host's conversation through the Mac's copy; sending goes to the host.
     await tap(cdp, phone, row)

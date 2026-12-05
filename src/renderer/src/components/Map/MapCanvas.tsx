@@ -3,6 +3,8 @@ import type { SessionScreenState } from '../../../../shared/types'
 import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
 import { pressAction } from '../../utils/sessionPeek'
+import { RemoteHostMark } from '../RemoteHostMark'
+import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
 
 /** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
 export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
@@ -29,6 +31,11 @@ const MIN_CANVAS_HEIGHT = CARD_HEIGHT + 8
 /** The card's width (MapNodeCard `w-[264px]`): the canvas is never narrower, so a card always fits inside it. */
 const CARD_WIDTH = 264
 const CARD_GAP = 10
+/**
+ * A remote pill's host mark at its widest (fb-1205 2081d033): a 160px pill keeps about 60px for the name beside it —
+ * the sidebar's 96 would leave the name a few letters.
+ */
+const PILL_HOST_MAX_WIDTH = 60
 
 export interface MapCanvasNotes {
     /** «+N below» under a lower node (Around). */
@@ -47,6 +54,8 @@ interface MapCanvasProps {
     /** The session in the middle (Around): drawn bold. */
     centerId?: string
     names: ReadonlyMap<string, string>
+    /** Where a remote session runs: its pill carries the sidebar's host mark (fb-1205 2081d033). */
+    remotes?: ReadonlyMap<string, Pick<RemoteTarget, 'host' | 'cwd'>>
     stateOf: (id: string) => SessionScreenState
     notes?: MapCanvasNotes
     hoverId: string | null
@@ -109,7 +118,7 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * first half of a double-click does not open the session's panel. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
     const finding = Boolean(found && found.size > 0)
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
@@ -219,6 +228,8 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
                     nodeHeight={nodeHeight}
                     state={stateOf(node.id)}
                     name={names.get(node.id) ?? node.id}
+                    remoteHost={remotes?.get(node.id)?.host}
+                    remoteCwd={remotes?.get(node.id)?.cwd}
                     center={node.id === centerId}
                     hovered={node.id === hoverId}
                     match={!finding ? 'none' : node.id === currentFound ? 'current' : found!.has(node.id) ? 'match' : 'other'}
@@ -259,6 +270,9 @@ interface MapPillProps {
     nodeHeight: number
     state: SessionScreenState
     name: string
+    /** a remote session's host and folder there: plain values, so the memo still holds */
+    remoteHost?: string
+    remoteCwd?: string
     center: boolean
     hovered: boolean
     /** Find in the Map: no query (none), a match, the current match, or a pill the query passed over (other, dimmed) */
@@ -277,7 +291,7 @@ const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
 }
 
 /** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
-const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHost, remoteCwd, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
     const colour = BOARD_STATE_COLOURS[state]
     return (
         <button
@@ -286,7 +300,7 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, h
             data-map-state={state}
             data-map-center={center ? 'true' : undefined}
             data-map-found={match === 'none' ? undefined : match}
-            aria-label={`${name} — ${BOARD_STATE_LABELS[state]}`}
+            aria-label={`${name}${remoteHost ? ` (on ${remoteHostLabel(remoteHost)})` : ''} — ${BOARD_STATE_LABELS[state]}`}
             onClick={event => onPress(event, node.id)}
             onDoubleClick={event => onDoublePress(event, node.id)}
             onMouseEnter={() => onHover(node.id)}
@@ -309,6 +323,8 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, h
         >
             <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
             <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
+            {/* the pill keeps its width: the name gives way first, the mark stops at PILL_HOST_MAX_WIDTH */}
+            {remoteHost && <RemoteHostMark host={remoteHost} sessionId={node.id} cwd={remoteCwd} compact maxWidth={PILL_HOST_MAX_WIDTH} />}
         </button>
     )
 })
