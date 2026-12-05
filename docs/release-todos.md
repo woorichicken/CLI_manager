@@ -29,17 +29,16 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Teach `clim` to add, edit and remove remote hosts, then register the hosts** (branch `feat/remote-hosts-api-1205`, decision 0021 amended 2026-12-05)
-  - **Waits for**: the release with the host edit API — `GET /v1/hosts` answers each host with an `addedBy` field.
-  - **Do**: `climanager-session` — `clim hosts add <name> <target> [--folder] [--account none|aswap|<name>]`,
-    `clim hosts edit <name> …`, `clim hosts remove <name>` over `POST /v1/hosts`, `POST|DELETE /v1/hosts/:host`
-    (help `앱 1.47+` or whichever version ships it; `403 added_by_user` as a one-line hint: «only the user edits it in
-    Settings»), SKILL.md feature map, `references/app.md`. Public release copy follows `references/release.md` (no
-    overwrite). Then register this Mac's hosts with it — the host names and accounts live only in the private skill.
-    Website: `solhun-web-page` `app/docs/remote-hosts/content.ts` 「Control API」 still says «Adding, editing and
-    deleting hosts stay in Settings» — change it (EN/KO) to the API rule (adds, edits and deletes only what it added)
-    by PR; a human merges (main is production).
-  - **Not before**: an older app answers `POST /v1/hosts` with 404, and `clim` would report a host as added that is not.
+- **Remote hosts edit API — the two pieces left after 1.47.0** (PR #298, decision 0021 amended 2026-12-05)
+  - Done 2026-12-05 on 1.47.0: `clim hosts add|edit|remove` in the private `climanager-session` (help `앱 1.47+`, `403
+    added_by_user` hint), this Mac's two hosts added with it (Check passes on both, an `--host` session got its account),
+    website guide change opened as `solhun-web-page` PR #36.
+  - **Waits for**: a person merging `solhun-web-page` PR #36 (main is production).
+  - **Do**: the public `woorichicken/climanager-session` copy (`references/release.md`, no overwrite). It is still on the
+    1.36 feature set — it has no `hosts`, `hosts check`, `relate` or `open --host` at all — so port the remote-host
+    commands (1.43–1.47) together, in English, without this Mac's host names; adding only `hosts add` would point at
+    commands the public copy does not have.
+  - **Not before**: nothing — 1.47.0 is out. Delete this row when both are done.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
