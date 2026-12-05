@@ -5,6 +5,8 @@ import { hasPrimaryModifier } from '../utils/platform'
 import { keyFromCode } from '../hooks/useKeyboardShortcuts'
 import { formatBinding } from '../utils/shortcutHints'
 import { SHORTCUT_LABELS, type KeyBinding, type KeyboardShortcutMap } from '../../../shared/types'
+import { PREVIEW_SETTINGS_CATEGORIES } from '../../../shared/preview'
+import { PreviewMark } from './PreviewMark'
 
 export interface SettingsCategoryGroup {
     label: string
@@ -101,7 +103,7 @@ export function SettingsCategoryList({
                     }`}
             >
                 {category.icon}
-                <span>{category.label}</span>
+                {PREVIEW_SETTINGS_CATEGORIES.has(category.id) ? <PreviewMark>{category.label}</PreviewMark> : <span>{category.label}</span>}
             </button>
             {matches && (
                 <div className="pl-9 pr-2 pb-1" data-testid="settings-search-matches">
