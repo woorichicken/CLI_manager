@@ -96,6 +96,8 @@ export interface TerminalEvents {
     attachTimedOut: (id: string) => void
     /** The user cleared the terminal (Cmd+K). */
     cleared: (id: string) => void
+    /** The program wiped the whole screen row by row; the screen went into the scrollback first (invariant 8). */
+    screenSaved: (id: string, rows: number) => void
 }
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
@@ -850,8 +852,10 @@ export class TerminalManager {
                 clearTimeout(wipe.timer)
                 wipe.timer = null
             }
+            const saved = wipe.guard.decisions.saved
             const output = wipe.guard.push(data)
             if (output) this.deliverOutput(id, output)
+            if (wipe.guard.decisions.saved > saved) this.events.emit('screenSaved', id, this.sizes.get(id)?.rows ?? rows)
             if (wipe.guard.holding) wipe.timer = setTimeout(releaseHeld, SCREEN_WIPE_HOLD_MS)
         })
 

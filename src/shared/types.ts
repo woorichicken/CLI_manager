@@ -1182,6 +1182,11 @@ export type TerminalEventKind =
     | 'resized'
     /** The program sent CSI 3 J, which deletes the scrollback — earlier conversation is gone. */
     | 'scrollback-erased'
+    /**
+     * The program wiped the whole screen row by row (Claude's `/compact` repaint) and the app moved the screen
+     * into the scrollback first, with an ED2 of its own (rendering invariant 8) — that ED2 is in the erase stats.
+     */
+    | 'screen-saved'
     /** The program in the pty exited by itself. */
     | 'exited'
     /** The app closed the pty (session deleted or restarted). */

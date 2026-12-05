@@ -27,6 +27,7 @@ const EVENT_LEVELS: Record<TerminalEventKind, DiagLogEntry['level']> = {
     restored: 'log',
     cleared: 'log',
     resized: 'log',
+    'screen-saved': 'log',
     closed: 'log',
     'phone-input': 'log',
     'phone-file': 'log'

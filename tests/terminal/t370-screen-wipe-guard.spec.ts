@@ -37,6 +37,16 @@ async function mirrorLines(page: Page, id: string): Promise<string[]> {
     return context.terminal?.recentLines ?? []
 }
 
+/** The terminal's event kinds as a feedback report carries them. */
+async function eventKinds(page: Page, id: string): Promise<string[]> {
+    const context = await page.evaluate(
+        (sessionId) => (window as unknown as { api: { feedbackTerminalContext: (id: string) => Promise<{ terminal: { events: { kind: string; count?: number }[] } | null }> } })
+            .api.feedbackTerminalContext(sessionId),
+        id
+    )
+    return (context.terminal?.events ?? []).flatMap((event) => Array.from({ length: event.count ?? 1 }, () => event.kind))
+}
+
 async function both(page: Page, id: string): Promise<{ renderer: Record<string, number>; mirror: Record<string, number> }> {
     return { renderer: miscounted((await termText(page, id)).split('\n')), mirror: miscounted(await mirrorLines(page, id)) }
 }
@@ -71,11 +81,14 @@ test.describe('T370 screen wipes in the app', () => {
         await writeToTerminal(page, 'sess-t370-a', '\x0c')
         await page.waitForTimeout(800)
         expect(await both(page, 'sess-t370-a'), 'after Ctrl+L').toEqual({ renderer: {}, mirror: {} })
+        expect(await eventKinds(page, 'sess-t370-a')).not.toContain('screen-saved')
         await page.waitForTimeout(1200)
         await writeToTerminal(page, 'sess-t370-a', 'c')
         await expect.poll(async () => (await termText(page, 'sess-t370-a')).includes('banner: compacted'), { timeout: 10_000 }).toBe(true)
         await page.waitForTimeout(300)
         expect(await both(page, 'sess-t370-a'), 'after the compaction').toEqual({ renderer: {}, mirror: {} })
+        // The report says the app moved the screen (its ED2 is in the erase stats too).
+        expect((await eventKinds(page, 'sess-t370-a')).filter((kind) => kind === 'screen-saved')).toHaveLength(1)
         await writeToTerminal(page, 'sess-t370-a', '\x03')
 
         // B: the wipe arrives in three pty reads 20 ms apart.
@@ -96,6 +109,7 @@ test.describe('T370 screen wipes in the app', () => {
         expect(Object.values(partial.renderer).every((count) => count === 0)).toBe(true)
         expect(Object.keys(partial.renderer).length).toBeGreaterThan(10)
         expect(partial.mirror).toEqual(partial.renderer)
+        expect(await eventKinds(page, 'sess-t370-c')).not.toContain('screen-saved')
         await writeToTerminal(page, 'sess-t370-c', '\x03')
     })
 })
