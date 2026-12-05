@@ -35,7 +35,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
-import { returnFocusToSession, trackSessionInputFocus } from './utils/sessionInputFocus'
+import { returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
@@ -206,6 +206,9 @@ function App() {
     }, [viewedSessionId])
     // the keyboard's way back to the session (fb-1205b): the last terminal or Chat box that had it
     useEffect(() => trackSessionInputFocus(), [])
+    // split view: the keyboard goes back to the active pane, not the one typed in last (review #303)
+    const activeSplitSessionId = splitLayout ? viewedSessionId : null
+    useEffect(() => setActiveSplitSession(activeSplitSessionId), [activeSplitSessionId])
     // A page tab (Map, Board, Loop, System Monitor, Plugins, a plugin) sent back — Esc, ⌘⇧L again, ⌘W, the header
     // button — left the keyboard on the page's body: back to the session on screen (86fd5a37). A page giving way to
     // another page keeps it; a click that sent the page back (a sidebar row) has put it somewhere already.
@@ -1153,7 +1156,11 @@ function App() {
         liveSessionIdsBefore.current = liveSessionIds
         if (!splitLayout) return
         const gone = splitPanesGone(splitLayout.sessionIds, before, liveSessionIds)
-        if (gone.length > 0) removeFromSplit(gone)
+        if (gone.length === 0) return
+        // the person is on a page (Board, Map, Loop, Plugins) and did not close it: the page stays in front, the
+        // keyboard where it is (review #303 — as the plugin panes closing below)
+        if (pluginTabs.activeId) keepPageForPluginPanes.current = true
+        removeFromSplit(gone)
     }, [liveSessionIds])
 
     const handleRemoveFromSplit = (sessionId: string) => removeFromSplit([sessionId])

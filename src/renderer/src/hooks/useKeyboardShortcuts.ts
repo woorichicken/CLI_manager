@@ -81,6 +81,8 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
 // the key types — '}' for Shift+], 'ㅅ' for T under a Korean input source — so a
 // binding stored as ']' or 't' would never match those presses on its own.
 const MEMO_ACTIONS: MemoShortcutAction[] = ['memoNewPage', 'memoPrevPage', 'memoNextPage', 'memoDeletePage', 'memoCopyPage']
+/** ⌥⌘ keys (fb-1205b) that AltGr would fire off macOS (it reports Ctrl+Alt and types `[` `]` `µ`): left to type, as the memo's. */
+const ALT_GRAPH_LEFT_ALONE = new Set<ShortcutAction>(['sessionHistoryBack', 'sessionHistoryForward', 'chatOnlyMine', 'chatHideAgents'])
 const TAB_ACTIONS: TabShortcutAction[] = ['toggleTabPin', 'closeTab', 'closeOtherTabs', 'closeTabsToRight', 'closeAllTabs']
 
 const PUNCTUATION_BY_CODE: Record<string, string> = {
@@ -419,7 +421,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 ]
                 for (const [action, run] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
-                    if (action === 'findInChat' && findInChatBlocked()) return
+                    if (ALT_GRAPH_LEFT_ALONE.has(action) && e.getModifierState?.('AltGraph')) continue
+                    // as ⌘F: from the chat or the terminal only — in the memo, a checklist or a search box the key is
+                    // that field's (rebound to a plain key it would type there and flip the Chat behind)
+                    if ((action === 'findInChat' || action === 'chatOnlyMine' || action === 'chatHideAgents') && findInChatBlocked()) return
                     const sessionId = activeSessionId()
                     if (!sessionId) return
                     e.preventDefault()
@@ -588,6 +593,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             for (const [action, handler] of Object.entries(actionHandlers)) {
                 const binding = shortcuts[action as ShortcutAction]
                 if (binding && matchShortcut(e, binding)) {
+                    if (ALT_GRAPH_LEFT_ALONE.has(action as ShortcutAction) && e.getModifierState?.('AltGraph')) return
                     console.log(`[Shortcuts] matched: ${action} (key=${e.key}, meta=${e.metaKey}, ctrl=${e.ctrlKey}, shift=${e.shiftKey})`)
                     e.preventDefault()
                     e.stopPropagation()

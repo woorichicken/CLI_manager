@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
+import { chooseSidebarView, closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
 
 /**
  * T335 — 86fd5a37 «앱 탭(Map·Loop·System Monitor)에서 세션으로 돌아오면 키보드 포커스가 body 에 남아», in the app.
@@ -233,4 +233,104 @@ test('T335 review: no keyboard for a session under a page, nor for one the Contr
     await expect(pageInFront(page)).toHaveCount(0, { timeout: 5_000 })
     await page.waitForTimeout(1_500)
     expect(await keyboardAt(page)).not.toBe(`terminal:${OTHER}`)
+})
+
+/**
+ * Review #303 (3), scene A: a Chat box on a page — the Board's session pane (ChatView inPanel) — is not where the
+ * keyboard goes back to. The person types in the terminal, opens the Board, clicks into a session pane's box, closes the
+ * Board: the terminal has the keyboard. On the build before the review the pane's box was the record, gone with the
+ * Board, and the keyboard stayed on the body.
+ */
+test('T335 review: a Board session pane\'s box is not where the keyboard goes back to', async () => {
+    test.setTimeout(180_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t335-peek-'))
+    dirs.push(home)
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project)
+    const claudeDir = path.join(home, 'claude')
+    const transcript = path.join(claudeDir, 'projects', slug(project), `${CONV}.jsonl`)
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.writeFileSync(transcript, '')
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'w-t335p', name: 'T335 peek', path: project, sessions: [
+            { id: S, name: 'T335 shell' },
+            { id: C, name: 'T335 chat', cliSessionId: CONV, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --work-ms 200` }
+        ] }],
+        { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
+    )
+    const { app, page } = ctx
+    await resizeMainWindow(app, 1280, 800)
+    await waitForBufferText(page, C, 'Claude Code (mock)', 20_000)
+    await page.getByText('T335 shell', { exact: true }).first().click()
+    await page.locator(`[data-session-id="${S}"] .xterm-screen`).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${S}`)
+
+    await press(app, '4', ['meta'])
+    await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:board', { timeout: 5_000 })
+    await page.locator(`[data-board-card="${C}"]`).click()
+    const paneBox = page.locator(`[data-session-peek="${C}"] [data-testid="chat-composer"]`).first()
+    await expect(paneBox).toBeVisible({ timeout: 10_000 })
+    await paneBox.click()
+    await expect(paneBox).toBeFocused()
+    await page.locator('[data-page-tab-close="app:board"]').click()
+    await expect(page.locator('[data-page-tab="app:board"]')).toHaveCount(0, { timeout: 3_000 })
+    await shot(page, 'review-board-pane-closed')
+    await typesIntoShell(page, 'the Board closed after its session pane had the keyboard')
+})
+
+/**
+ * Review #303 (3), scene B: split view — after a rename the keyboard goes to the pane the person made active (its tab),
+ * not the one typed in before; and a dialog that opened meanwhile keeps it (no terminal behind it gets it). On the build
+ * before the review the keyboard went to the pane typed in last, and to the terminal behind the dialog.
+ */
+test('T335 review: split view gives it to the active pane; a dialog opened meanwhile keeps it', async () => {
+    test.setTimeout(180_000)
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t335-split-'))
+    dirs.push(ws)
+    const S2 = 's-t335-second'
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-t335s', name: 'T335 split', path: ws, sessions: [{ id: S, name: 'T335 shell' }, { id: S2, name: 'T335 second' }] }],
+        { settings: { showHomeWorkspace: false }, env: { CLIMANAGER_HOME: path.join(ws, '.clim') } })
+    const { app, page } = ctx
+    await resizeMainWindow(app, 1280, 800)
+    await page.waitForFunction((ids) => ids.every((id) => (window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().includes(id)), [S, S2], { timeout: 30_000 })
+    await chooseSidebarView(page, 'list')
+    for (const id of [S, S2]) {
+        await page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${id}"]`).hover()
+        await page.locator(`[data-session-select="${id}"]`).click()
+    }
+    await page.getByTestId('session-selection-split').click()
+    await expect(page.locator(`[data-pane-header="${S2}"]`)).toBeVisible({ timeout: 10_000 })
+    await page.keyboard.press('Escape')
+
+    // typed in the first pane, then the second made active by its tab
+    await page.locator(`[data-session-id="${S}"] .xterm-screen`).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${S}`)
+    await page.locator(`[data-session-tab="${S2}"]`).click()
+    await expect(page.locator(`[data-pane-header="${S2}"]`)).toHaveClass(/bg-blue-500\/10/, { timeout: 3_000 })
+    await press(app, 'R', ['meta'])
+    const field = page.locator('input:focus')
+    await expect(field).toHaveCount(1, { timeout: 3_000 })
+    await field.fill('T335 second renamed')
+    await page.keyboard.press('Enter')
+    let at = await keyboardAt(page)
+    for (let tries = 0; at !== `terminal:${S2}` && tries < 30; tries++) {
+        await page.waitForTimeout(100)
+        at = await keyboardAt(page)
+    }
+    await shot(page, 'review-split-active-pane')
+    expect.soft(at, 'keyboard after a rename in split view').toBe(`terminal:${S2}`)
+
+    // a dialog opens while the keyboard is on its way back: it keeps it
+    await press(app, 'S', ['meta', 'shift'])
+    await expect(page.getByTestId('sidebar-search-input')).toBeFocused({ timeout: 3_000 })
+    await page.evaluate(() => {
+        const dialog = document.createElement('div')
+        dialog.setAttribute('aria-modal', 'true')
+        dialog.setAttribute('data-t335-dialog', '')
+        document.body.appendChild(dialog)
+    })
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('sidebar-search-input')).toHaveCount(0)
+    await page.waitForTimeout(1_200)
+    expect.soft(await keyboardAt(page), 'keyboard with a dialog open').not.toMatch(/^terminal:/)
 })

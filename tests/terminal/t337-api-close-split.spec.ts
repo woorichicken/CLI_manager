@@ -94,3 +94,71 @@ test('T337 58428d34: split panes closed through the Control API leave split view
     await expect.poll(() => onScreen(page), { timeout: 5_000 }).toEqual([IDS[2]])
     await expect(settingsButton.first()).toBeVisible()
 })
+
+/**
+ * Review #303 (1): the split's pane closed through the Control API while the person is on a page (Board here; Map,
+ * Loop, Plugins the same): the page stays in front and the keyboard where it was. The split still loses the pane —
+ * seen when the page is sent back. On the build before the review the page went back and the keyboard to the terminal.
+ */
+test('T337 review: a split pane closed through the Control API leaves the page in front and its keyboard alone', async () => {
+    test.setTimeout(180_000)
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t337-ws-'))
+    dirs.push(ws)
+    const home = path.join(ws, '.clim')
+    const E = 's-t337-e'
+    const F = 's-t337-f'
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'ws-t337', name: 'T337WS', path: ws, sessions: [{ id: E, name: 'T337 E' }, { id: F, name: 'T337 F' }] }],
+        { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_HOME: home } }
+    )
+    const { app, page } = ctx
+    await resizeMainWindow(app, 1200, 800)
+    await page.waitForFunction((ids) => {
+        const debug = (window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug
+        return ids.every((id) => debug?.ids().includes(id))
+    }, [E, F], { timeout: 30_000 })
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf8')) as { url: string; token: string }
+    await chooseSidebarView(page, 'list')
+    for (const id of [E, F]) {
+        await page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${id}"]`).hover()
+        await page.locator(`[data-session-select="${id}"]`).click()
+    }
+    await page.getByTestId('session-selection-split').click()
+    await expect.poll(() => page.evaluate((ids) => ids.filter((id) => {
+        const el = document.querySelector<HTMLElement>(`[data-session-id="${id}"] .xterm`)
+        return Boolean(el?.checkVisibility({ visibilityProperty: true }))
+    }), [E, F]), { timeout: 10_000 }).toEqual([E, F])
+
+    // the Board in front, the keyboard on one of its buttons
+    await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html')) ?? BrowserWindow.getAllWindows()[0]
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: '4', modifiers: ['meta'] })
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: '4', modifiers: ['meta'] })
+    })
+    const board = page.locator('[data-board-page][data-active="true"]')
+    await expect(board).toBeVisible({ timeout: 5_000 })
+    const pill = page.locator('[data-board-page] [data-board-pill]').first()
+    await pill.focus()
+    const focused = (): Promise<string> => page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null
+        if (!el || el === document.body) return 'body'
+        if (el.closest('[data-board-page]')) return `board:${el.getAttribute('data-board-pill') ?? el.tagName.toLowerCase()}`
+        return `other:${el.closest('[data-session-id]')?.getAttribute('data-session-id') ?? el.tagName.toLowerCase()}`
+    })
+    const before = await focused()
+    expect(before).toMatch(/^board:/)
+
+    const res = await fetch(`${discovery.url}/v1/sessions/${F}`, { method: 'DELETE', headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't337' } })
+    expect(res.status).toBe(200)
+    await expect(page.locator(`[data-session-item="${F}"]`)).toHaveCount(0, { timeout: 10_000 })
+    await page.waitForTimeout(1_200)
+    await shot(page, 'review-board-kept')
+    await expect(board).toBeVisible()
+    expect(await focused()).toBe(before)
+
+    // closed: the session left, on its own
+    await page.locator('[data-page-tab-close="app:board"]').click()
+    await expect(board).toHaveCount(0, { timeout: 5_000 })
+    await expect.poll(() => page.evaluate((id) => Boolean(document.querySelector<HTMLElement>(`[data-session-id="${id}"] .xterm`)?.checkVisibility({ visibilityProperty: true })), E)).toBe(true)
+    await expect(page.locator(`[data-session-id="${F}"]`)).toHaveCount(0)
+})

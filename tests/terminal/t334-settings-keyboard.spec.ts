@@ -204,4 +204,57 @@ test('T334 101a2274: from a Chat box, what is typed in Settings stays out of the
     await page.keyboard.press('Escape')
     await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
     await expect(composer).toBeFocused({ timeout: 3_000 })
+
+    // Review #303 (4): the Mine key from the box works (control) — not with AltGr held (off macOS AltGr+M types a
+    // character), and not from the memo's text, where the key is the field's
+    const mine = page.locator(`[data-testid="chat-view"][data-session-id="${C}"]`).first().getByTestId('chat-only-mine')
+    await expect(mine).toHaveAttribute('aria-pressed', 'false')
+    const keyM = (altGraph: boolean) => page.evaluate((altGr) => {
+        const init = { key: 'µ', code: 'KeyM', metaKey: true, altKey: true, modifierAltGraph: altGr, bubbles: true, cancelable: true }
+        ;(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', init))
+    }, altGraph)
+    // soft, and set back: a run on the build before the review shows both the AltGr and the memo case
+    const offAgain = async (): Promise<void> => {
+        if ((await mine.getAttribute('aria-pressed')) === 'true') await mine.click()
+        await expect(mine).toHaveAttribute('aria-pressed', 'false')
+    }
+    await keyM(true)
+    await page.waitForTimeout(400)
+    await expect.soft(mine, 'Mine after ⌥⌘M with AltGr').toHaveAttribute('aria-pressed', 'false')
+    await offAgain()
+    await keyM(false)
+    await expect(mine).toHaveAttribute('aria-pressed', 'true', { timeout: 3_000 })
+    await keyM(false)
+    await expect(mine).toHaveAttribute('aria-pressed', 'false', { timeout: 3_000 })
+    await press(app, 'J')
+    const memoBox = page.locator('[data-session-memo-panel] textarea').first()
+    await expect(memoBox).toBeFocused({ timeout: 3_000 })
+    await press(app, 'M', ['meta', 'alt'])
+    await page.waitForTimeout(400)
+    await shot(page, 'review-mine-from-memo')
+    await expect.soft(mine, 'Mine after ⌥⌘M in the memo').toHaveAttribute('aria-pressed', 'false')
+})
+
+/**
+ * Review #303 (2): Esc in Settings › Remote hosts' add form closes the form only — Settings stays (with what else was
+ * changed); the next Esc closes Settings. On the build before the review Settings closed with the form.
+ */
+test('T334 review: Esc in the remote host form closes the form, not Settings', async () => {
+    test.setTimeout(120_000)
+    const { app, page } = await launch()
+    await focusTerminal(page)
+    await press(app, ',')
+    await expect(settingsOpen(page)).toBeVisible({ timeout: 5_000 })
+    await page.getByTestId('settings-category-remote-hosts').click()
+    await page.getByTestId('remote-host-add').click()
+    const form = page.getByTestId('remote-host-form')
+    await expect(form).toBeVisible()
+    await page.getByTestId('remote-host-name').fill('T334 host')
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+    await shot(page, 'review-remote-form-esc')
+    await expect(form).toHaveCount(0)
+    await expect(settingsOpen(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
 })
