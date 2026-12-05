@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Preview 표시 + Settings › Preview features 를 만든다(결정 0022 초안)
+- Discovered: 2026-12-05 talk-preview-1203(사람 요청 12-03 「별개로 preview 가 있어야할거 같아」, 리뷰 4회차에서 모양 확정).
+- Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A 켬·끔, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬). 스위치 다섯·끄면 숨는 것·안 건드리는 것은 0022 표.
+- Why deferred: 대화 세션은 코드를 고치지 않는다(브리프). 구현은 따로 된 세션의 일이다.
+- Trigger: 사람이 구현을 시킬 때. 또는 0022 표의 기능 하나를 다시 고치는 PR 이 생길 때(그 PR 에 표시를 같이 넣는다).
+- Fix direction: `config.json` `previewFeatures`(꺼짐만 저장) · Settings.tsx `categoryGroups` 끝에 Preview 묶음 + `settingsIndex.ts` · 표시 부품 하나(View ▾ `SidebarViewMenu.tsx` · `Sidebar/AgentTemplateRows.tsx` · Settings 목록 · Plugins Browse). Board/Map 을 꺼도 ⌘4·⌘5·⌘⇧L·헤더 Related 는 유지. 폰은 메모·고정·폴더 POST 403 + 항목 숨김만(T255·T264 옆에 꺼짐 시험). 스위치마다 끄고 「입구 없음 · 데이터 그대로」 E2E 하나. 만든 PR 에서 0022 를 `active` 로.
+- Owner: 없음
+
 ### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋
 - Discovered: 2026-12-05 verify-system 적용(`docs/verification/README.md` 손 등급표).
 - Evidence: P1 여덟 중 지도는 넷(control-api · chat-send · phone-access · agent-hooks). 터미널 히스토리 · 원격 세션 · 플러그인 · Autocron 은 지도가 없다. 지도 넷 중 하네스로 끝까지 몬 것은 control-api 하나(`verify-climanager` 증명 기록) — chat-send · phone-access · agent-hooks 는 증명 스펙 이름만 있고 이 회차에 돌리지 않았다.
