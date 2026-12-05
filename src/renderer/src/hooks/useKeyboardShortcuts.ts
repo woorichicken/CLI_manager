@@ -9,6 +9,8 @@ import {
     ShortcutAction,
     MemoShortcutAction,
     TabShortcutAction,
+    ViewShortcutAction,
+    VIEW_SHORTCUT_ACTIONS,
     DEFAULT_SHORTCUTS,
     effectiveShortcuts,
     TerminalTemplate,
@@ -63,6 +65,8 @@ interface UseKeyboardShortcutsConfig {
     onToggleDictation: (sessionId: string) => void
     /** Chat view: the find bar over the chat (fb-1201 69b80649). */
     onFindInChat: (sessionId: string) => void
+    /** ⌘1–⌘5: a sidebar view (Folders · List · Tree) or the Board · Map tab (fb-1205 f23569f9). */
+    onViewShortcut: (action: ViewShortcutAction) => void
 }
 
 function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
@@ -184,6 +188,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onViewShortcut,
     } = config
 
     // Chord mode state (for Cmd+T → number sequences)
@@ -546,6 +551,17 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 },
             }
 
+            // the views (fb-1205 f23569f9): a held key's repeats are not presses — they would re-open the page each time
+            for (const action of VIEW_SHORTCUT_ACTIONS) {
+                if (!matchShortcut(e, shortcuts[action])) continue
+                e.preventDefault()
+                e.stopPropagation()
+                if (e.repeat) return
+                console.log(`[Shortcuts] matched: ${action}`)
+                onViewShortcut(action)
+                return
+            }
+
             for (const [action, handler] of Object.entries(actionHandlers)) {
                 const binding = shortcuts[action as ShortcutAction]
                 if (binding && matchShortcut(e, binding)) {
@@ -602,6 +618,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onViewShortcut,
         cancelChordMode,
         createSessionWithTemplateIndex,
     ])

@@ -14,7 +14,8 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  - 1c521ddd «이미지 렌더링 되어서 바로 보였으면»: a picture attached from the chat shows in the bubble, and opens the
  *    lightbox; a file that is gone stays the «Attached image» chip.
  *  - 451d891a · 11352cec «에이전트끼리 대화 제외도»: «Agents» beside «Mine» hides what another session sent and the
- *    answer to it, per view; Settings' Hide already hides them, so the chip is not offered then.
+ *    answer to it — one choice for every chat since fb-1205 (T325); Settings' Hide already hides them, so the chip is not
+ *    offered then.
  *  - 4a695796 «submit 이 안된 상태에서 질문이 끝남»: two questions as 2.1.336 draws them (FORM2) — each a card, then the
  *    Submit tab, which has no question line and no key hint: a card too, and its Submit answers submits.
  * T292_SHOTS=<folder> keeps `<folder>/<report id8>/<T292_LABEL or after>.png` before the checks.
@@ -229,7 +230,7 @@ test('T292 1c521ddd: a picture attached from the chat shows in the bubble and op
     await expect(lightbox).toHaveCount(0)
 })
 
-test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and the answers, kept per session', async () => {
+test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and the answers, one choice for every chat', async () => {
     test.setTimeout(150_000)
     const s = setup('agents', 3, [])
     const page = await open(s, 3, 'T292 Worker', { settings: { controlApi: { enabled: true, port: 0 } }, sessions: [{ id: 't292-lead', name: 'T292 Lead' }] })
@@ -265,7 +266,7 @@ test('T292 451d891a · 11352cec: «Agents» hides what other sessions sent and t
     await expect(bubble('first from me')).toHaveCount(1)
     await expect(answerTo('first from me')).toHaveCount(1)
     await shot(page, '451d891a', 'hidden')
-    // another session shown and back here: still on — kept per session (a2ac84b9, T317); off shows them again
+    // another session shown and back here: still on — one choice for every chat (a2ac84b9, fb-1205 T325); off shows them again
     await page.getByText('T292 Lead', { exact: true }).first().click()
     await page.getByText('T292 Worker', { exact: true }).first().click()
     await expect(chip).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 })
