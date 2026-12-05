@@ -88,8 +88,10 @@ export function findScreenWipes(text: string): ScreenWipe[] {
  */
 export const SCREEN_WIPE_RESIZE_WINDOW_MS = 1000
 /**
- * A control key typed on its own (Ctrl+L, Ctrl+O, …) asks the program for a redraw: Claude 2.1.337 wipes 26–27 ms
- * after Ctrl+L and Ctrl+O and writes the conversation back, as after a resize. Same window, same reason.
+ * A control key typed on its own (Ctrl+L, Ctrl+O, …) or Enter asks the program for a redraw: Claude 2.1.337 wipes
+ * 26–27 ms after Ctrl+L and Ctrl+O, 111 ms after Enter approves a plan and 93 ms after Enter sends `/clear`, and
+ * writes the conversation back, as after a resize. Same window, same reason. `/compact`'s wipe comes 5.7 s after its
+ * Enter (the model writes the summary first), well outside it.
  */
 export const SCREEN_WIPE_KEY_WINDOW_MS = SCREEN_WIPE_RESIZE_WINDOW_MS
 /** A chunk that ends inside a wipe waits this long for the rest before it is passed on untouched. */
@@ -139,14 +141,14 @@ export class ScreenWipeGuard {
     }
 
     /**
-     * Input written to the pty. Only a lone control key counts — not Enter, Tab or Esc (a focus or mouse report
-     * starts with Esc and arrives on its own; a command like `/compact` ends with Enter and its wipe comes seconds
-     * later, after the model answered).
+     * Input written to the pty. A lone control key counts, and so does anything ending in Enter — not Tab or Esc
+     * (closing a dialog with Esc does not wipe the whole screen in 2.1.337; reports such as focus `ESC[I` are longer
+     * than one byte and do not end in Enter).
      */
     input(data: string): void {
-        if (data.length !== 1) return
-        const code = data.charCodeAt(0)
-        if (code < 0x20 && data !== '\r' && data !== '\n' && data !== '\t' && data !== '\x1b') this.lastKeyAt = this.now()
+        if (!data) return
+        const lone = data.length === 1 && data.charCodeAt(0) < 0x20 && data !== '\t' && data !== '\x1b'
+        if (lone || data.endsWith('\r')) this.lastKeyAt = this.now()
     }
 
     get holding(): boolean {

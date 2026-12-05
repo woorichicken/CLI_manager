@@ -104,11 +104,23 @@ test.describe('T369 guard', () => {
         clock += 1
         expect(guard.push(wipe(4))).toContain(SAVE_SCREEN)
 
-        // Enter, Tab, Esc, a focus report and typed text do not open the window: `/compact` + Enter is followed by
-        // the compaction's wipe seconds later — that one must be saved.
-        for (const input of ['\r', '\t', ESC, `${ESC}[I`, '/compact', 'a']) guard.input(input)
+        // Enter (alone or ending a write) opens the window too: Claude wipes 111 ms after Enter approves a plan and
+        // writes the conversation back.
+        guard.input('\r')
+        clock += 111
+        expect(guard.push(wipe(4))).toBe(wipe(4))
+        guard.input('/clear\r')
+        clock += 93
+        expect(guard.push(wipe(4))).toBe(wipe(4))
+        // `/compact` + Enter: the compaction's wipe comes 5.7 s later — that one must be saved.
+        guard.input('\r')
+        clock += 5_700
         expect(guard.push(wipe(4))).toContain(SAVE_SCREEN)
-        expect(guard.decisions).toEqual({ saved: 3, skippedResize: 1, skippedKey: 1, skippedAltScreen: 0, released: 0 })
+
+        // Tab, Esc, a focus report and typed text do not open the window.
+        for (const input of ['\t', ESC, `${ESC}[I`, `${ESC}[Z`, '/compact', 'a']) guard.input(input)
+        expect(guard.push(wipe(4))).toContain(SAVE_SCREEN)
+        expect(guard.decisions).toEqual({ saved: 4, skippedResize: 1, skippedKey: 3, skippedAltScreen: 0, released: 0 })
     })
 
     test('the resize sets the rows a whole-screen wipe needs', () => {
