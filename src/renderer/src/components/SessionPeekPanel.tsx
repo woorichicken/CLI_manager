@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatPreferences } from '../../../shared/conversation'
 import type { SessionScreenState, TerminalSession } from '../../../shared/types'
 import { ChatView } from './ChatView'
@@ -7,7 +7,7 @@ import { electronChatTransport } from '../utils/electronChatTransport'
 import { isAgentSession } from '../utils/agentSession'
 import { showSessionTerminal } from '../utils/showSessionTerminal'
 import { lastActivityWords, peekPanelStatus, shellTailLines } from '../utils/sessionPeek'
-import { AGO_REFRESH_MS, useBoardPeeks } from '../hooks/useBoardPeeks'
+import { AGO_REFRESH_MS } from '../hooks/useBoardPeeks'
 import { RemoteHostMark } from './RemoteHostMark'
 
 /**
@@ -30,6 +30,11 @@ interface SessionPeekPanelProps {
      * thread panel does — the forked conversation copies the parent's (#262 review 10). The Map can reach threads.
      */
     forkedAt?: number
+    /**
+     * When the session last printed (its peek's `lastOutputAt`), from the page's own peeks — the Board reads every
+     * card's, the Map the hovered pill's and the panel's — so the panel asks main for nothing more (#295 review 2).
+     */
+    lastOutputAt?: number
     fontSize?: number
     preferences?: ChatPreferences
     onClose: () => void
@@ -38,7 +43,7 @@ interface SessionPeekPanelProps {
     onSessionLink?: (uri: string) => void
 }
 
-export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
+export function SessionPeekPanel({ session, state, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
     const agent = isAgentSession(session)
     return (
         <ThreadPanel
@@ -49,7 +54,7 @@ export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferenc
             onRename={onRename ? (name) => onRename(session.id, name) : undefined}
             // where it runs, as its sidebar row says (fb-1205 2081d033)
             titleExtra={session.remote ? <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} compact /> : undefined}
-            statusExtra={<LastActivity sessionId={session.id} />}
+            statusExtra={<LastActivity sessionId={session.id} lastOutputAt={lastOutputAt} />}
         >
             {agent ? (
                 <ChatView
@@ -77,23 +82,20 @@ export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferenc
 }
 
 /**
- * «· 12m ago» after the status words (fb-1205 ddb24d92): when the session last printed — the Board card's time, read
- * for this one session while the panel is open (the page drops the panel behind another tab, and the reading with it).
- * A shell too: it has no turn foot to say when.
+ * «· 12m ago» after the status words (fb-1205 ddb24d92): when the session last printed — the Board card's time, from
+ * the page's peeks. A shell too: it has no turn foot to say when.
  */
-function LastActivity({ sessionId }: { sessionId: string }): React.ReactElement | null {
-    const ids = useMemo(() => [sessionId], [sessionId])
-    const peek = useBoardPeeks(ids, true).get(sessionId)
+function LastActivity({ sessionId, lastOutputAt }: { sessionId: string; lastOutputAt: number | undefined }): React.ReactElement | null {
     // a quiet session's peek brings nothing new and does not render: its «2m ago» needs this clock
     const [, setClock] = useState(0)
     useEffect(() => {
         const timer = window.setInterval(() => setClock(tick => tick + 1), AGO_REFRESH_MS)
         return () => window.clearInterval(timer)
     }, [])
-    const words = lastActivityWords(peek?.lastOutputAt, Date.now())
-    if (!words) return null
+    const words = lastActivityWords(lastOutputAt, Date.now())
+    if (!words || lastOutputAt === undefined) return null
     return (
-        <span data-session-peek-activity={sessionId} title={`Last output ${new Date(peek!.lastOutputAt!).toLocaleString()}`}>
+        <span data-session-peek-activity={sessionId} title={`Last output ${new Date(lastOutputAt).toLocaleString()}`}>
             <span aria-hidden="true">· </span>{words}
         </span>
     )

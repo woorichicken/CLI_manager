@@ -114,9 +114,12 @@ export const ChatTurn = memo(function ChatTurn({
                     <>
                         <span aria-hidden="true">·</span>
                         {/* The turn-end line: how long the turn took and when it ended (fb-1110 a0ba98c4) — every agent whose
-                            record says so (fb-1205 ddb24d92); Antigravity records no length, only when */}
-                        <span className="chat-turn-done" data-testid="chat-turn-done" title={new Date(turn.done.at).toLocaleString()}>
-                            {turn.done.ms !== undefined && `Took ${formatElapsed(turn.done.ms)} · `}done {clockTime(turn.done.at)}
+                            record says so (fb-1205 ddb24d92); Antigravity records no length, only when its last answer started */}
+                        <span className="chat-turn-done" data-testid="chat-turn-done"
+                            title={turn.done.started
+                                ? `${new Date(turn.done.at).toLocaleString()} — when the last answer started (the agent records no end time)`
+                                : new Date(turn.done.at).toLocaleString()}>
+                            {turn.done.ms !== undefined && `Took ${formatElapsed(turn.done.ms)} · `}{turn.done.started ? 'last answer' : 'done'} {clockTime(turn.done.at)}
                         </span>
                     </>
                 )}

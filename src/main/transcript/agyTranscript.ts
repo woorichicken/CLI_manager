@@ -119,7 +119,7 @@ function turnsOf(steps: readonly Step[]): ConversationTurn[] {
                 // agy records no end time — `created_at` is when a step started (measured 2026-12-05: a planner's
                 // tool results come seconds after its `created_at`) — so `done` is when that answer started, to the
                 // second, without a length. A call or a result after it takes it back.
-                if (step.calls.length === 0 && step.content.trim() && step.ts) turn.done = { at: step.ts }
+                if (step.calls.length === 0 && step.content.trim() && step.ts) turn.done = { at: step.ts, started: true }
                 else delete turn.done
             }
             continue

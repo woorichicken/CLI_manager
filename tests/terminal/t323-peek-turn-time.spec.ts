@@ -8,7 +8,8 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  * T323 — fb-1205 ddb24d92 「언제 마지막 활동? 작업인지 없음」: an Antigravity session beside the Map said only
  * «Antigravity» under its answer, where a Claude turn says «Took 16s · done 8:31».
  *
- * (a) The agy answer's foot says when it was done: «done <time>» — agy records no length (T320), so no «Took».
+ * (a) The agy answer's foot says when its last answer started: «last answer <time>» — agy records no end time and no
+ *     length (T320), so no «Took» and not «done».
  * (b) The panel's status line says when the session last printed, «Idle · 1m ago» — a shell's panel too.
  *
  * The agy is scripts/mock-cli/agy-mock.cjs as `agy` on a PATH with no real one (T178's sandbox), its ledger seeded.
@@ -114,15 +115,17 @@ test('T323 the side panel says when an Antigravity turn was done, and when the s
         await expect(foot.getByTestId('chat-turn-agent')).toHaveText('Antigravity')
         const done = foot.getByTestId('chat-turn-done')
         await expect(done).toBeVisible()
-        // the chat's own clock words for that time (ChatTurn clockTime): another day, so month/day then the time
+        // the chat's own clock words for that time (ChatTurn clockTime): today's time, or month/day then the time
         const expected = await page.evaluate((iso) => {
             const date = new Date(iso)
             const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
             return new Date().toDateString() === date.toDateString() ? time : `${date.toLocaleDateString([], { month: 'numeric', day: 'numeric' })} ${time}`
         }, ANSWERED_AT)
-        await expect(done).toHaveText(`done ${expected}`)
+        // agy records when its last answer started, not when it ended: the foot says so (#295 review 4)
+        await expect(done).toHaveText(`last answer ${expected}`)
         await expect(done).not.toContainText('Took')
-        expect(await done.getAttribute('title')).toBe(await page.evaluate((iso) => new Date(iso).toLocaleString(), ANSWERED_AT))
+        const full = await page.evaluate((iso) => new Date(iso).toLocaleString(), ANSWERED_AT)
+        expect(await done.getAttribute('title')).toBe(`${full} — when the last answer started (the agent records no end time)`)
 
         // --- (b) the panel's status line: when it last printed ------------------------------------------------------
         const activity = peek(page, AGY).locator(`header [data-session-peek-activity="${AGY}"]`)

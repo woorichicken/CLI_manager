@@ -4,7 +4,7 @@ import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, typ
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
 import { pressAction } from '../../utils/sessionPeek'
 import { RemoteHostMark } from '../RemoteHostMark'
-import type { RemoteTarget } from '../../../../shared/remoteSession'
+import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
 
 /** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
 export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
@@ -300,7 +300,7 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHos
             data-map-state={state}
             data-map-center={center ? 'true' : undefined}
             data-map-found={match === 'none' ? undefined : match}
-            aria-label={`${name}${remoteHost ? ` (on ${remoteHost})` : ''} — ${BOARD_STATE_LABELS[state]}`}
+            aria-label={`${name}${remoteHost ? ` (on ${remoteHostLabel(remoteHost)})` : ''} — ${BOARD_STATE_LABELS[state]}`}
             onClick={event => onPress(event, node.id)}
             onDoubleClick={event => onDoublePress(event, node.id)}
             onMouseEnter={() => onHover(node.id)}

@@ -312,6 +312,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                     <SessionPeekPanel
                         session={peekSession}
                         state={stateOf(peekSession.id)}
+                        lastOutputAt={peeks.get(peekSession.id)?.lastOutputAt}
                         fontSize={fontSize}
                         preferences={chatPreferences}
                         onClose={closePeek}

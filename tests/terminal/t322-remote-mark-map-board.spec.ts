@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow, writeToTerminal } from './helpers'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+import { FOREST_NODE_WIDTH } from '../../src/renderer/src/utils/sessionMap'
 
 /**
  * T322 — fb-1205 2081d033 「원격 세션이면 표시는 있어야할듯함」: the sidebar row of a remote session carries its host
@@ -23,8 +24,8 @@ const BEFORE_ONLY = process.env.T322_BEFORE === '1'
 const HOME = 't322-home'
 const REMOTE = 't322-remote'
 const LOCAL = 't322-local'
-/** FOREST_NODE_WIDTH (utils/sessionMap.ts): a pill's width on the whole-forest map */
-const PILL_WIDTH = 160
+/** a host saved with a port and a user: the app stores it as an ssh URI (decision 0021) */
+const PORTED = 't322-ported'
 
 let ctx: LaunchResult | null = null
 const temps: string[] = []
@@ -62,7 +63,8 @@ test('T322 a remote session carries its host mark on the Map, its card, the Boar
         [{ id: 'ws-t322', name: 'T322 project', path: folder, sessions: [
             { id: HOME, name: 'T322 home' },
             { id: REMOTE, name: '원격 세션 시연 — 맥미니', remote: { host: 'fakehost', cwd: '~' } },
-            { id: LOCAL, name: 'T322 local' }
+            { id: LOCAL, name: 'T322 local' },
+            { id: PORTED, name: 'T322 ported', remote: { host: 'ssh://bob@fakehost:2200', cwd: '~' } }
         ] }],
         {
             settings: { showSessionStatus: false, showHomeWorkspace: false },
@@ -92,13 +94,22 @@ test('T322 a remote session carries its host mark on the Map, its card, the Boar
         await expect(pill(page, LOCAL).locator('[data-session-host]')).toHaveCount(0)
         // the pill keeps its width; the name keeps room and the mark stays inside the pill
         const pillBox = (await pill(page, REMOTE).boundingBox())!
-        expect(Math.round(pillBox.width)).toBe(PILL_WIDTH)
+        expect(Math.round(pillBox.width)).toBe(FOREST_NODE_WIDTH)
         const markBox = (await pillMark.boundingBox())!
         expect(markBox.x + markBox.width).toBeLessThanOrEqual(pillBox.x + pillBox.width)
+        // the 20px pill holds the 16px mark top to bottom (#295 review 3)
+        expect(markBox.y).toBeGreaterThanOrEqual(pillBox.y)
+        expect(markBox.y + markBox.height).toBeLessThanOrEqual(pillBox.y + pillBox.height)
         expect(markBox.width).toBeLessThanOrEqual(60)
         const nameBox = (await pill(page, REMOTE).locator('[data-map-node-name]').boundingBox())!
         expect(nameBox.width).toBeGreaterThanOrEqual(50)
         expect(await pill(page, REMOTE).getAttribute('aria-label')).toContain('(on fakehost)')
+        // a host with a port and a user: the short label, as the sidebar shows it — no URI, no user name (#295 review 1)
+        const portedLabel = (await pill(page, PORTED).getAttribute('aria-label'))!
+        expect(portedLabel).toContain('(on fakehost)')
+        expect(portedLabel).not.toContain('bob')
+        expect(portedLabel).not.toContain('ssh://')
+        await expect(pill(page, PORTED).locator('[data-session-host]')).toHaveText('fakehost')
         // the hover card: the same mark on the name's line
         const cardMark = page.locator('[data-map-card] [data-session-host]')
         await expect(cardMark).toHaveAttribute('data-session-host', 'fakehost')

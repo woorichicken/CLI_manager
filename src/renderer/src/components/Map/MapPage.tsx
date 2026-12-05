@@ -399,6 +399,11 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     // A click opens the session in a panel beside the map (fb-1203 b943c54c); Enter and «Go to session» still go there.
     const [panelId, setPanelId] = useState<string | null>(null)
     const panelSession = panelId ? index.get(panelId)?.session ?? null : null
+    // the panel's last activity (#295 review 2): read for that one session while it is open; until the first answer,
+    // the hover card's peek of the same pill (a click comes after a hover) fills it
+    const panelIds = useMemo(() => (panelId ? [panelId] : []), [panelId])
+    const panelPeeks = useBoardPeeks(panelIds, active && panelId !== null)
+    const panelLastOutputAt = panelId ? panelPeeks.get(panelId)?.lastOutputAt ?? hoverPeeks.get(panelId)?.lastOutputAt : undefined
     // a reply thread (an `opened` pair with a reply anchor — threadSessionIds) opens at its fork, as in Chat
     const panelForkedAt = panelId
         ? relations.find(relation => !relation.dismissed && relation.kind === 'opened' && relation.anchor && relation.to === panelId)?.at
@@ -530,6 +535,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                             session={panelSession}
                             state={stateOf(panelSession.id)}
                             forkedAt={panelForkedAt}
+                            lastOutputAt={panelLastOutputAt}
                             fontSize={props.fontSize}
                             preferences={props.chatPreferences}
                             onClose={closePanel}

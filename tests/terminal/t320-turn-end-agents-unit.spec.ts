@@ -71,9 +71,9 @@ const agyTurns = (text: string) => {
 }
 
 test.describe('T320 Antigravity: a planner response without tool calls ends the answer', () => {
-    test('done is when that last answer started — agy records no length', () => {
+    test('done is when that last answer started — agy records no length, and says so', () => {
         const turns = agyTurns(agyUser(0, 'ls') + agyPlanner(1, '', [{ name: 'run_command', args: { CommandLine: 'ls' } }]) + agyResult(2, 'a\nb') + agyPlanner(3, 'Two files.'))
-        expect(turns.at(-1)!.done).toEqual({ at: '2026-12-05T01:55:43Z' })
+        expect(turns.at(-1)!.done).toEqual({ at: '2026-12-05T01:55:43Z', started: true })
     })
 
     test('still calling tools, or waiting for a result: no line', () => {
@@ -84,10 +84,10 @@ test.describe('T320 Antigravity: a planner response without tool calls ends the 
     test('an earlier answer keeps its line when the next prompt comes; a turn that only called tools gets none', () => {
         const turns = agyTurns(agyUser(0, 'one') + agyPlanner(1, 'first') + agyUser(2, 'two') + agyPlanner(3, '', [{ name: 'run_command', args: { CommandLine: 'ls' } }]))
         const answers = turns.filter((turn) => turn.role === 'assistant')
-        expect(answers.map((turn) => turn.done)).toEqual([{ at: '2026-12-05T01:55:41Z' }, undefined])
+        expect(answers.map((turn) => turn.done)).toEqual([{ at: '2026-12-05T01:55:41Z', started: true }, undefined])
         // stopped mid-tools, then asked again: the stopped turn says nothing, as a stopped Codex or OpenCode turn
         const stopped = agyTurns(agyUser(0, 'one') + agyPlanner(1, '', [{ name: 'run_command', args: { CommandLine: 'ls' } }]) + agyResult(2, 'a') + agyUser(3, 'two') + agyPlanner(4, 'second'))
-        expect(stopped.filter((turn) => turn.role === 'assistant').map((turn) => turn.done)).toEqual([undefined, { at: '2026-12-05T01:55:44Z' }])
+        expect(stopped.filter((turn) => turn.role === 'assistant').map((turn) => turn.done)).toEqual([undefined, { at: '2026-12-05T01:55:44Z', started: true }])
     })
 })
 
