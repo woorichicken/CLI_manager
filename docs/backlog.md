@@ -19,6 +19,30 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 스트리밍 중 창 크기 변경이 출력이 멎을 때까지 터미널에 안 닿는다
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 격리 앱 + 진짜 claude 2.1.337).
+- Evidence: 스트리밍 중 창 동작 18번에 PTY resize 5번. 터미널이 72x30 에 머물다 102.1초에 103x41 로 따라갔다 — `TerminalView` 의 `term.onScroll` 이 스트리밍 줄마다 불려 `isScrollingRef` 가 켜진 채라 ResizeObserver 가 건너뛰고, 200ms 조용해진 뒤에만 적용한다(`TerminalView.tsx` onScroll · ResizeObserver).
+- Why deferred: 줄 사라짐 조사 범위 밖이고, 그 덕에 스트리밍 중 resize 폭풍이 PTY 에 안 간다(불변식 2 취지). 체감 문제(긴 답 동안 창에 안 맞는 폭)가 제보된 적은 없다.
+- Trigger: 「창을 키웠는데 터미널이 안 따라온다」 제보, 또는 resize 경로를 다시 만질 때.
+- Fix direction: 「사람이 스크롤 중」과 「출력이 밀어 올림」을 가른다(viewport 가 맨 아래면 출력 스크롤로 보고 보류하지 않음) — T38·T87 로 회귀 확인.
+- Owner: 없음
+
+### 높이 확대가 Claude 프레임 한가운데 떨어지면 `resizeKeepingBottom` 도 중복 5줄
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T366 녹화 height — `tests/terminal/fixtures/claude-337-markers/height.jsonl.gz`).
+- Evidence: 같은 ms 의 두 청크 사이(커서가 상태줄 = 프레임 중간)에 높이 확대가 오면 중복 5 · 손실 0. 10·50ms 앞당긴 재생은 0. 렌더러는 PTY 보다 먼저 xterm 을 resize 하므로 실제 앱에선 드물 것.
+- Why deferred: 손실이 아니라 중복이고 앵커 판정(불변식 7)을 바꾸는 일이다.
+- Trigger: 높이 변경 뒤 중복 제보가 오거나 `terminalResize.ts` 를 다시 만질 때.
+- Fix direction: 커서가 프레임 안(입력 상자 위)일 때 앵커 기준을 「마지막 내용 줄」로 — T86·T366 height 로 확인.
+- Owner: 없음
+
+### Chat 아래에서 resize 하면 렌더러와 미러가 1행 다르게 처리
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 시나리오 ③ Chat↔Terminal).
+- Evidence: 같은 실행에서 렌더러 중복 10 ↔ 미러 9(손실 0). 재현성 미확인(1회).
+- Why deferred: 손실 아님 · 1회 관찰.
+- Trigger: 복원 히스토리가 사용자 화면과 다르다는 제보, 또는 T367 을 다시 돌릴 때 같은 차이가 다시 나면.
+- Fix direction: Chat 보기 중 숨긴 터미널 resize 경로(불변식 2)와 미러 resize 가 같은 크기 순서를 받는지 사건 기록으로 대조.
+- Owner: 없음
+
 ### 라이트 테마
 - Discovered: 2026-12-05 fb-1205b(QA c684259e — Light 를 골라도 아무 일도 안 함).
 - Evidence: `index.css` 의 `.light …` 규칙 57곳이 한 번도 붙지 않았다(`<html>` 에 클래스를 붙이는 코드 없음). 새 컴포넌트의 `text-gray-200`·`bg-white/5` 등은 오버라이드가 없다. 12-05 팀장 결정으로 Light 옵션을 꺼진 채 「not ready yet」 으로 막았다(`found-defects.md`).
