@@ -172,7 +172,8 @@ test.describe('T32 units', () => {
                 lastOutputAt: () => Date.parse('2026-10-18T01:02:03Z'),
                 hasExited: () => false,
                 showsBusy: () => true,
-                showsAwaitingInput: () => false
+                showsAwaitingInput: () => false,
+                eraseStatsSummary: () => '60s 80x24 cuu=0(max 0) cudMax=0 EL=0/0/0 ED=0/0/0/0'
             },
             log,
             agentStatus: () => 'running',
@@ -192,7 +193,8 @@ test.describe('T32 units', () => {
             agentStatus: 'running',
             lastOutputAt: '2026-10-18T01:02:03.000Z',
             recentLines: [`$ echo API_SECRET=${MASK}`, '$ ok'],
-            maskedCount: 1
+            maskedCount: 1,
+            eraseStats: '60s 80x24 cuu=0(max 0) cudMax=0 EL=0/0/0 ED=0/0/0/0'
         })
     })
 
@@ -367,8 +369,9 @@ test.describe('T32 app', () => {
         const resized = (await terminalContext(page, SESSION)).terminal!
         const last = resized.events.at(-1)
         expect(last?.kind).toBe('resized')
-        expect(last?.detail).toMatch(/^\d+x\d+→\d+x\d+$/)
-        expect(last?.detail?.endsWith(`→${resized.size!.cols}x${resized.size!.rows}`)).toBe(true)
+        expect(last?.detail).toMatch(new RegExp(`^\\d+x\\d+→${resized.size!.cols}x${resized.size!.rows} len \\d+→\\d+ baseY \\d+→\\d+$`))
+        expect(resized.events.at(-2)?.kind).toBe('erase-stats')
+        expect(resized.eraseStats).toMatch(/^60s \d+x\d+/)
 
         await writeToTerminal(page, SESSION, 'exit 3\r')
         await expect.poll(async () => (await terminalContext(page, SESSION)).terminal?.events.at(-1), { timeout: 10_000 })

@@ -10,6 +10,8 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { TerminalManager } from './TerminalManager'
 import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
+import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats } from './eraseStats'
+import type { ResizeBufferDelta } from './TerminalEventLog'
 
 /**
  * Keeps a headless xterm copy of every terminal in the main process.
@@ -124,6 +126,15 @@ interface Mirror {
     partial: boolean
     /** The title the program set (OSC 0/2): OpenCode names its session there (`OC | <title>`). Null until set. */
     title: string | null
+    /** Per-second CSI move/erase counts over the last 60s (numbers only, no text). */
+    eraseStats: EraseStatsWindow
+}
+
+export interface MirrorResizeEvent {
+    cols: number
+    rows: number
+    delta: ResizeBufferDelta
+    eraseStats: string
 }
 
 export interface SnapshotOptions {
@@ -156,7 +167,13 @@ export class TerminalMirror {
      */
     public onScrollbackErased?: (id: string) => void
 
-    constructor(private readonly terminals: TerminalManager) {
+    /**
+     * The mirror applied a pty resize: carries the buffer length / baseY delta
+     * across the resize and the pre-resize 60s control-sequence stats.
+     */
+    public onResized?: (id: string, info: MirrorResizeEvent) => void
+
+    constructor(private readonly terminals: TerminalManager, private readonly now: () => number = Date.now) {
         terminals.events.on('created', (id, cols, rows) => {
             // Runs before the new pty's first output is delivered, so a mirror
             // attached here sees everything.
@@ -169,14 +186,14 @@ export class TerminalMirror {
         })
         terminals.events.on('resized', (id, cols, rows) => {
             const mirror = this.mirrors.get(id)
-            if (mirror) this.resize(mirror, cols, rows)
+            if (mirror) this.applyResize(id, mirror, cols, rows)
         })
         terminals.events.on('output', (id, data) => {
             const mirror = this.mirrors.get(id)
             if (!mirror) return
-            mirror.term.write(data)
-            mirror.lastOutputAt = Date.now()
+            mirror.lastOutputAt = this.now()
             mirror.outputCount++
+            mirror.term.write(data)
         })
         terminals.events.on('exited', (id) => {
             const mirror = this.mirrors.get(id)
@@ -200,11 +217,28 @@ export class TerminalMirror {
         })
         const serializer = new SerializeAddon()
         term.loadAddon(serializer)
-        term.parser.registerCsiHandler({ final: 'J' }, (params) => {
-            if (params[0] === ERASE_SCROLLBACK_PARAM) this.onScrollbackErased?.(id)
+        const eraseStats = new EraseStatsWindow()
+        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats }
+        // All CSI handlers return false so xterm's default rendering runs unchanged.
+        // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
+        term.parser.registerCsiHandler({ final: 'A' }, (params) => {
+            eraseStats.recordCuu(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
             return false
         })
-        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null }
+        term.parser.registerCsiHandler({ final: 'B' }, (params) => {
+            eraseStats.recordCud(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            return false
+        })
+        term.parser.registerCsiHandler({ final: 'K' }, (params) => {
+            eraseStats.recordEl(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            return false
+        })
+        term.parser.registerCsiHandler({ final: 'J' }, (params) => {
+            const param = csiParam(params)
+            eraseStats.recordEd(param, mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            if (param === ERASE_SCROLLBACK_PARAM) this.onScrollbackErased?.(id)
+            return false
+        })
         term.onTitleChange((title) => {
             mirror.title = title
         })
@@ -383,6 +417,19 @@ export class TerminalMirror {
     size(id: string): { cols: number; rows: number } | null {
         const mirror = this.mirrors.get(id)
         return mirror ? { cols: mirror.term.cols, rows: mirror.term.rows } : null
+    }
+
+    /** Recent 60s cursor-move and erase CSI counts for this terminal (numbers only). */
+    eraseStats(id: string): EraseStatsSnapshot | null {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return null
+        return mirror.eraseStats.snapshot(this.now(), mirror.term.cols, mirror.term.rows)
+    }
+
+    /** Human-readable one-line summary of the last 60s CSI move/erase counts. */
+    eraseStatsSummary(id: string): string | null {
+        const stats = this.eraseStats(id)
+        return stats ? formatEraseStats(stats) : null
     }
 
     /**
@@ -665,6 +712,28 @@ export class TerminalMirror {
             resizeKeepingBottom(mirror.term, cols, rows)
         }
     }
+
+    private applyResize(id: string, mirror: Mirror, cols: number, rows: number): void {
+        if (cols <= 0 || rows <= 0 || (mirror.term.cols === cols && mirror.term.rows === rows)) return
+        const eraseStats = formatEraseStats(mirror.eraseStats.snapshot(this.now(), mirror.term.cols, mirror.term.rows))
+        const lenBefore = mirror.term.buffer.active.length
+        const baseYBefore = mirror.term.buffer.active.baseY
+        // Same as the renderer's xterm (TerminalView), so the two copies of history stay alike.
+        resizeKeepingBottom(mirror.term, cols, rows)
+        const lenAfter = mirror.term.buffer.active.length
+        const baseYAfter = mirror.term.buffer.active.baseY
+        this.onResized?.(id, {
+            cols,
+            rows,
+            delta: { lenBefore, lenAfter, baseYBefore, baseYAfter },
+            eraseStats
+        })
+    }
+}
+
+function csiParam(params: (number | number[])[]): number {
+    const first = params[0]
+    return typeof first === 'number' ? first : 0
 }
 
 /**

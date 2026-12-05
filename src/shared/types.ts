@@ -1179,6 +1179,8 @@ export type TerminalEventKind =
     | 'resized'
     /** The program sent CSI 3 J, which deletes the scrollback — earlier conversation is gone. */
     | 'scrollback-erased'
+    /** Control-sequence counts from the 60s before a resize (numbers only, no text). */
+    | 'erase-stats'
     /** The program in the pty exited by itself. */
     | 'exited'
     /** The app closed the pty (session deleted or restarted). */
@@ -1221,6 +1223,8 @@ export interface FeedbackTerminalState {
     recentLines: string[]
     /** How many secrets were masked in `recentLines`. */
     maskedCount: number
+    /** Recent 60s cursor-move and erase CSI counts (numbers only, no terminal text). */
+    eraseStats?: string
 }
 
 /** Main -> renderer: what a feedback report carries about terminals. */
