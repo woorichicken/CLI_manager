@@ -787,17 +787,23 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
 
     /**
      * The block «Comment in chat» puts in the box (20c1c93b): only for words picked in one of the agent's answers
-     * here — the answer the pick starts in names the metadata. Not for inline code under the pointer, not where
+     * here — both ends of the pick in that answer's words, which name the metadata. Not for inline code under the pointer, not where
      * nothing can be written (a view-only device).
      */
     const commentFor = (text: string, scope: Element): string | undefined => {
         if (readOnly || !snapshot) return undefined
         const selection = window.getSelection()
         if (!selection || selection.toString().trim() !== text) return undefined
-        const node = selection.anchorNode
-        const element = node instanceof Element ? node : node?.parentElement
-        const answer = element?.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
-        if (!answer || !scope.contains(answer)) return undefined
+        // both ends of the pick, whichever way it was dragged (#302 review): in the answer's words (not its foot or
+        // thread chip), and in the same answer — a pick over several turns names no one answer
+        const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+        const turnOf = (node: Node | null | undefined): HTMLElement | null => {
+            const element = node instanceof Element ? node : node?.parentElement
+            if (!element?.closest('[data-testid="chat-answer"]')) return null
+            return element.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
+        }
+        const answer = turnOf(range?.startContainer)
+        if (!answer || turnOf(range?.endContainer) !== answer || !scope.contains(answer)) return undefined
         const turn = snapshot.turns[Number(answer.dataset.turnIndex)]
         if (!turn) return undefined
         return commentInChat({ sessionName: snapshot.sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber: answerNumbers?.get(turn), answerTotal: answerNumbers?.size }, text)

@@ -121,6 +121,14 @@ test('T353 phone 390: the answer foot with Copy link — one line, 44px targets,
     // shown without a hover (a touch screen has none)
     expect(foot.opacity, detail).toBe('1')
 
+    // #302 review: the 44px rule is the answer foot's — the copy button under the person's bubble keeps its size
+    const mine = await phone.locator('[data-testid="chat-copy-mine"]').first().evaluate((element) => {
+        const rect = element.getBoundingClientRect()
+        return { w: rect.width, h: rect.height }
+    })
+    expect(mine.h, `the bubble's copy button ${JSON.stringify(mine)}`).toBeLessThan(30)
+    expect(mine.w, `the bubble's copy button ${JSON.stringify(mine)}`).toBeLessThan(30)
+
     // a tap on Copy link: the metadata alone
     const saved = await app.evaluate(({ clipboard }) => clipboard.readText())
     try {
