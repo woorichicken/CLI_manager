@@ -19,6 +19,38 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
+- Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
+- Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림).
+- Why deferred: 사람 12-05 「터미널 관련해서는 리뷰가 필요하기는 한데, 일단 보류」 — 지금은 GUI 를 쓴다. 원본 출력 링버퍼(A1, 세션당 0.25~2MB · 비밀값 가림 미정)는 11-14 보류 그대로.
+- Trigger: 사람이 TUI 리뷰를 시작할 때 · T364 통계가 실린 줄 사라짐 제보가 올 때 · TUI 화면 오류 제보가 새로 올 때.
+- Fix direction: 여러 에이전트(task-grade `--count`, Claude·Codex·DeepSeek 섞어)로 ① 실제 TUI(claude) 재현 — Chat 이 아니라 터미널 보기, `script -q -r` 로 원본 확보 ② T363·T364 결과로 C1/C2 가르기 ③ 고칠 때는 렌더링 불변식 1~7·T86/T87 회귀 유지(ED0·EL 억제는 하지 않는다 — 보고서 A8). 필요하면 A1 링버퍼 보류 해제를 사람에게 묻는다. 옛 항목: 아래 「xterm 리사이즈 — 창이 커질 때 커서가 맨 아래면 …」.
+- Owner: 없음
+
+### 스트리밍 중 창 크기 변경이 출력이 멎을 때까지 터미널에 안 닿는다
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 격리 앱 + 진짜 claude 2.1.337).
+- Evidence: 스트리밍 중 창 동작 18번에 PTY resize 5번. 터미널이 72x30 에 머물다 102.1초에 103x41 로 따라갔다 — `TerminalView` 의 `term.onScroll` 이 스트리밍 줄마다 불려 `isScrollingRef` 가 켜진 채라 ResizeObserver 가 건너뛰고, 200ms 조용해진 뒤에만 적용한다(`TerminalView.tsx` onScroll · ResizeObserver).
+- Why deferred: 줄 사라짐 조사 범위 밖이고, 그 덕에 스트리밍 중 resize 폭풍이 PTY 에 안 간다(불변식 2 취지). 체감 문제(긴 답 동안 창에 안 맞는 폭)가 제보된 적은 없다.
+- Trigger: 「창을 키웠는데 터미널이 안 따라온다」 제보, 또는 resize 경로를 다시 만질 때.
+- Fix direction: 「사람이 스크롤 중」과 「출력이 밀어 올림」을 가른다(viewport 가 맨 아래면 출력 스크롤로 보고 보류하지 않음) — T38·T87 로 회귀 확인.
+- Owner: 없음
+
+### 높이 확대가 Claude 프레임 한가운데 떨어지면 `resizeKeepingBottom` 도 중복 5줄
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T366 녹화 height — `tests/terminal/fixtures/claude-337-markers/height.jsonl.gz`).
+- Evidence: 같은 ms 의 두 청크 사이(커서가 상태줄 = 프레임 중간)에 높이 확대가 오면 중복 5 · 손실 0. 10·50ms 앞당긴 재생은 0. 렌더러는 PTY 보다 먼저 xterm 을 resize 하므로 실제 앱에선 드물 것.
+- Why deferred: 손실이 아니라 중복이고 앵커 판정(불변식 7)을 바꾸는 일이다.
+- Trigger: 높이 변경 뒤 중복 제보가 오거나 `terminalResize.ts` 를 다시 만질 때.
+- Fix direction: 커서가 프레임 안(입력 상자 위)일 때 앵커 기준을 「마지막 내용 줄」로 — T86·T366 height 로 확인.
+- Owner: 없음
+
+### Chat 아래에서 resize 하면 렌더러와 미러가 1행 다르게 처리
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 시나리오 ③ Chat↔Terminal).
+- Evidence: 같은 실행에서 렌더러 중복 10 ↔ 미러 9(손실 0). 재현성 미확인(1회).
+- Why deferred: 손실 아님 · 1회 관찰.
+- Trigger: 복원 히스토리가 사용자 화면과 다르다는 제보, 또는 T367 을 다시 돌릴 때 같은 차이가 다시 나면.
+- Fix direction: Chat 보기 중 숨긴 터미널 resize 경로(불변식 2)와 미러 resize 가 같은 크기 순서를 받는지 사건 기록으로 대조.
+- Owner: 없음
+
 ### 라이트 테마
 - Discovered: 2026-12-05 fb-1205b(QA c684259e — Light 를 골라도 아무 일도 안 함).
 - Evidence: `index.css` 의 `.light …` 규칙 57곳이 한 번도 붙지 않았다(`<html>` 에 클래스를 붙이는 코드 없음). 새 컴포넌트의 `text-gray-200`·`bg-white/5` 등은 오버라이드가 없다. 12-05 팀장 결정으로 Light 옵션을 꺼진 채 「not ready yet」 으로 막았다(`found-defects.md`).
@@ -195,6 +227,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
 - Why deferred: 새 저장·새 화면이 드는 기능 요청이라 모양을 사람이 정해야 한다.
 - Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
+- Owner: 없음
+
+### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)
+- Discovered: 2026-12-05 대화 d51d99f0 — b592c929 를 닫으며(PR #170·#228·#205·커밋 827389e 로 해소된 부분) 남긴 것.
+- Evidence: 지금 All sessions 는 세션 폴더로 묶어 보이기만 하고, 폴더 여러 개를 골라 그것만 보는 거르기가 없다. 순서는 최근 본 순(`orderByRecent`)·고정 순(Tree)뿐이라 다른 정렬(이름·만든 순 등)을 고를 수 없다.
+- Why deferred: 거르기 UI(역할/태그 거르기 옆인지)·정렬 종류를 사람이 정해야 한다. 폰 목록도 같은 순서를 따르므로 폰 짝을 같이 정한다.
+- Trigger: 다음 기능 회차에서 사람이 모양을 정할 때.
 - Owner: 없음
 
 ### 세션 삭제 10~20초 되돌리기 (fb-1201 5b9c8949, 기능 요청)

@@ -28,11 +28,12 @@ export class RemoteHostStore {
         return readRemoteHosts(this.store.get(REMOTE_HOSTS_KEY))
     }
 
-    add(input: RemoteHostInput, now = Date.now()): RemoteHostResult {
+    /** `addedBy: 'api'` marks an entry the Control API added — it may later edit or delete only those. */
+    add(input: RemoteHostInput, now = Date.now(), addedBy?: 'api'): RemoteHostResult {
         const hosts = this.list()
         const checked = checkRemoteHostInput(input, hosts)
         if (!checked.ok) return checked
-        const host: RemoteHost = { id: randomUUID(), ...checked.fields, createdAt: now }
+        const host: RemoteHost = { id: randomUUID(), ...checked.fields, createdAt: now, ...(addedBy ? { addedBy } : {}) }
         this.write([...hosts, host])
         return { ok: true, host }
     }
@@ -44,7 +45,13 @@ export class RemoteHostStore {
         if (!current) return { ok: false, error: 'not_found' }
         const checked = checkRemoteHostInput(input, hosts, current)
         if (!checked.ok) return checked
-        const host: RemoteHost = { id, ...checked.fields, createdAt: current.createdAt, updatedAt: now }
+        const host: RemoteHost = {
+            id,
+            ...checked.fields,
+            createdAt: current.createdAt,
+            updatedAt: now,
+            ...(current.addedBy ? { addedBy: current.addedBy } : {})
+        }
         this.write(hosts.map((entry) => (entry.id === id ? host : entry)))
         return { ok: true, host }
     }

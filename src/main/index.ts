@@ -397,8 +397,9 @@ const terminalMirror = new TerminalMirror(terminalManager)
 
 // What happened to each terminal lately (crashes, erased scrollback, exits),
 // so a feedback report can say what led up to it. Memory only.
-const terminalEventLog = new TerminalEventLog(terminalManager)
+const terminalEventLog = new TerminalEventLog(terminalManager, Date.now, { resizeSource: 'mirror' })
 terminalMirror.onScrollbackErased = (id) => terminalEventLog.record(id, 'scrollback-erased')
+terminalMirror.onResized = (id, info) => terminalEventLog.recordResize(id, info.cols, info.rows, info.delta, info.eraseStats)
 
 // ---------------------------------------------------------------------------
 // Terminal history
@@ -662,6 +663,7 @@ const controlApiService = new ControlApiService({
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
+    remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
     remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => {
