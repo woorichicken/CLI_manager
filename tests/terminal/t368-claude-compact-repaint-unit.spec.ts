@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { join } from 'path'
 import { Terminal } from '@xterm/headless'
 import { loadRecording, logicalText, markerVerdict, type Recording } from './marker-replay'
+import { ScreenWipeGuard } from '../../src/main/screenWipeGuard'
 
 /**
  * T368 — Claude Code's manual `/compact` erases the lines on the screen (unit, no Electron; term-loss-1205 lane 3, round 2).
@@ -20,6 +21,10 @@ import { loadRecording, logicalText, markerVerdict, type Recording } from './mar
  * terminal does the same with these bytes (EL clears cells); the app's resize code is not involved (no resize,
  * so anchored = plain = none). The SIGWINCH repaint uses the same `ESC[H` + `ESC[2K` opening but then writes
  * the tail of the transcript back, which is why a resize loses nothing (T366).
+ *
+ * The app keeps them since term-loss-1205 lane 4 (rendering invariant 8): TerminalManager passes every pty chunk
+ * through ScreenWipeGuard, which puts ESC[2J after the ESC[H of a whole-screen wipe — the second test replays the
+ * recording through it. The first test stays on the raw bytes: it is what the program does.
  *
  * Fixture: home masked (make-fixtures.cjs), gzipped.
  */
@@ -79,12 +84,13 @@ test('T368 the /compact repaint erases the screen rows: the markers lost are exa
     }
 })
 
-test('T368 every marker survives a /compact repaint', async () => {
-    // Fails today: the app keeps no copy of rows a program erases line by line (see the test above). Marked
-    // `fail` so it turns red if the behaviour changes — then this is the test to keep.
-    test.fail(true, 'term-loss-1205: Claude 2.1.337 /compact repaint (ESC[H + ESC[2K per row) erases the screen rows; nothing in the app saves them')
+test('T368 every marker survives a /compact repaint through the screen-wipe guard', async () => {
     const recording = loadRecording(FIXTURE)
-    const term = await replay(recording, output(recording))
+    // No resize, no key: the guard's clock is far from any window.
+    const guard = new ScreenWipeGuard(recording.rows, () => 60_000)
+    const guarded = recording.events.map((event) => ('d' in event ? guard.push(event.d) : '')).join('') + guard.release()
+    expect(guard.decisions).toMatchObject({ saved: 1, skippedResize: 0, skippedKey: 0, skippedAltScreen: 0 })
+    const term = await replay(recording, guarded)
     try {
         expect(markerVerdict(logicalText(term), MARKERS)).toMatchObject({ missing: [], broken: [] })
     } finally {

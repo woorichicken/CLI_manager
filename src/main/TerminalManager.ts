@@ -9,6 +9,7 @@ import type { AgentConversationFront } from '../shared/conversation'
 import { readFile } from 'fs/promises'
 import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
+import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -138,6 +139,11 @@ export class TerminalManager {
      * output the windows get, in the same order, and never resize the pty.
      */
     private remoteSinks: Map<string, Set<(data: string) => void>> = new Map()
+    /**
+     * In front of every reader of a pty's output: keeps a screen the program wipes row by row in the
+     * scrollback (rendering invariant 8). One per pty — a recreated pty with the same id gets a new one.
+     */
+    private wipeGuards: Map<string, { guard: ScreenWipeGuard; timer: NodeJS.Timeout | null }> = new Map()
 
     readonly events = new TerminalEventBus()
 
@@ -362,6 +368,8 @@ export class TerminalManager {
             // ended session is shown or the window resized (qa-1203 346e0c05). There is nothing left to resize.
             if (!ptyProcess || this.exitedPtys.has(ptyProcess)) return
             const { cols, rows } = clampPtySize(requestedCols, requestedRows)
+            // Before the program can answer: its next wipe is the repaint for this size.
+            this.wipeGuards.get(id)?.guard.resized(rows)
             try {
                 ptyProcess.resize(cols, rows)
             } catch (error) {
@@ -409,6 +417,7 @@ export class TerminalManager {
     writeInput(id: string, data: string): boolean {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return false
+        this.wipeGuards.get(id)?.guard.input(data)
 
         if (this.cliTracker) {
             const intercepted = this.cliTracker.processInput(
@@ -432,6 +441,7 @@ export class TerminalManager {
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
+        this.clearWipeGuard(id)
         this.cliTracker?.cleanup(id)
         this.events.emit('exited', id, { by: 'app' })
     }
@@ -755,6 +765,7 @@ export class TerminalManager {
         try {
             const ptyProcess = this.terminals.get(id)
             if (ptyProcess) {
+                this.wipeGuards.get(id)?.guard.input(data)
                 ptyProcess.write(data)
             }
         } catch (e) {
@@ -779,6 +790,9 @@ export class TerminalManager {
         }
         for (const id of [...this.pendingOutput.keys()]) {
             this.clearPendingOutput(id)
+        }
+        for (const id of [...this.wipeGuards.keys()]) {
+            this.clearWipeGuard(id)
         }
         this.terminals.clear()
         this.outputBuffers.clear()
@@ -822,18 +836,29 @@ export class TerminalManager {
             } as any
         })
 
+        // One place decides for the renderer, the mirror and every other reader: they all get what the guard passes.
+        const wipe = { guard: new ScreenWipeGuard(rows), timer: null as NodeJS.Timeout | null }
+        this.clearWipeGuard(id)
+        this.wipeGuards.set(id, wipe)
+        const releaseHeld = () => {
+            wipe.timer = null
+            const held = wipe.guard.release()
+            if (held && this.terminals.get(id) === ptyProcess) this.deliverOutput(id, held)
+        }
         ptyProcess.onData((data: string) => {
-            // Store in preview buffer
-            this.appendToBuffer(id, data)
-            this.enqueueOutput(id, data)
-            // Additive hook: notify LoopManager (or any observer) of raw output.
-            // No-op when unset; does not affect existing rendering behavior.
-            this.onOutput?.(id, data)
-            this.events.emit('output', id, data)
+            if (wipe.timer) {
+                clearTimeout(wipe.timer)
+                wipe.timer = null
+            }
+            const output = wipe.guard.push(data)
+            if (output) this.deliverOutput(id, output)
+            if (wipe.guard.holding) wipe.timer = setTimeout(releaseHeld, SCREEN_WIPE_HOLD_MS)
         })
 
         ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
             this.exitedPtys.add(ptyProcess)
+            if (wipe.timer) clearTimeout(wipe.timer)
+            releaseHeld()
             // Only report the pty we spawned: a kill-and-recreate with the same
             // id must not have the old process's exit mark the new one dead.
             if (this.terminals.get(id) === ptyProcess) {
@@ -844,6 +869,23 @@ export class TerminalManager {
         this.terminals.set(id, ptyProcess)
         this.sizes.set(id, { cols, rows })
         this.events.emit('created', id, cols, rows)
+    }
+
+    /** A pty chunk, after the wipe guard, to every reader. */
+    private deliverOutput(id: string, data: string): void {
+        // Store in preview buffer
+        this.appendToBuffer(id, data)
+        this.enqueueOutput(id, data)
+        // Additive hook: notify LoopManager (or any observer) of raw output.
+        // No-op when unset; does not affect existing rendering behavior.
+        this.onOutput?.(id, data)
+        this.events.emit('output', id, data)
+    }
+
+    private clearWipeGuard(id: string): void {
+        const wipe = this.wipeGuards.get(id)
+        if (wipe?.timer) clearTimeout(wipe.timer)
+        this.wipeGuards.delete(id)
     }
 
     /**
