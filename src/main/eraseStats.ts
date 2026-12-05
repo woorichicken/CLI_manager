@@ -3,7 +3,7 @@
  *
  * Pure numbers only — never stores terminal bytes or text. Attached to TerminalMirror's
  * headless xterm parser (every handler returns `false`, so rendering is unchanged) and
- * surfaced in feedback reports (`erase-stats` event on resize and `FeedbackTerminalState.eraseStats`)
+ * surfaced in feedback reports (a ` · 60s …` tail on the `resized` event and `FeedbackTerminalState.eraseStats`)
  * to distinguish TUI over-erasure (C2) from width-reflow drift (C1).
  */
 
