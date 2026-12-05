@@ -349,6 +349,11 @@ export function isFilterActive(filter: BoardFilter): boolean {
     return filter.states.length > 0 || filter.agents.length > 0 || filter.roles.length > 0
 }
 
+/** Empty-state wording for the Board (fb-1205b a9c40760): only blame filters when a filter is active. */
+export function boardEmptyMessage(filtered: boolean): string {
+    return filtered ? 'No sessions match.' : 'No sessions yet.'
+}
+
 /** A lead board with only the cards that pass: a lane stays when its lead or one of its cards passes. */
 export function filterLeadBoard(board: LeadBoard, passes: (id: string) => boolean): LeadBoard {
     return {

@@ -7,7 +7,7 @@ export const isMac = navigator.platform.toUpperCase().includes('MAC')
  * are terminal keys — treating Ctrl as Cmd closed tabs and opened the memo while
  * the user was editing a shell line.
  */
-export function hasPrimaryModifier(e: KeyboardEvent): boolean {
+export function hasPrimaryModifier(e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey'>): boolean {
     return isMac ? e.metaKey : e.ctrlKey
 }
 

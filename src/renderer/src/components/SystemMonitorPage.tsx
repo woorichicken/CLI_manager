@@ -48,7 +48,7 @@ export function SystemMonitorPage({ active, onClose, onBack }: SystemMonitorPage
             data-system-monitor-page
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             {active && <SystemMonitorBody onClose={onClose} />}
         </div>

@@ -45,7 +45,7 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
             data-plugin-tab-page={pluginId}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs" title={`${title} — a plugin's page`}>
