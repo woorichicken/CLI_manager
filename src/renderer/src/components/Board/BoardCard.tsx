@@ -5,6 +5,7 @@ import type { AgentCli } from '../../../../shared/gettingStarted'
 import { AgentLogo } from '../Sidebar/AgentLogo'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
 import type { BoardDisplay } from '../../utils/board'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
 import { RemoteHostMark } from '../RemoteHostMark'
 
@@ -112,8 +113,8 @@ export const BoardCard = React.memo(function BoardCard({ card, display, depth = 
             data-board-card={card.id}
             data-state={card.state}
             data-depth={depth}
-            onClick={event => onShow(card.id, pressAction(event.detail) === 'go')}
-            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · Enter to go to the session · Right-click for its menu`}
+            onClick={event => onShow(card.id, pressAction(event.detail, hasPrimaryModifier(event)) === 'go')}
+            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
             style={depth > 0 ? { marginLeft: Math.min(depth, 2) * 12 } : undefined}
             className={`block w-auto min-w-0 text-left rounded-[7px] border px-2 py-1.5 transition-colors hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${CARD_TONES[card.state]}`}
         >

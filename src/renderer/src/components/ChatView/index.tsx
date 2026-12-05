@@ -20,11 +20,11 @@ import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadG
 import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
-import { setHidesAgents, useHidesAgents } from './hideAgentsStore'
+import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -235,8 +235,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     /** the right-click menu over the conversation (62653864) */
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
+    /** «Comment in chat» (20c1c93b): the block goes in this chat's message box — after a draft — never sent */
+    const commentInBox = useCallback((text: string) => composer.current?.editText(text), [])
     /** ⌘F: the find bar over this chat (fb-1201 69b80649); its number bumps to give the box the keyboard again */
     const [find, setFind] = useState<{ open: boolean; focus: number }>({ open: false, focus: 0 })
+    /** the Agents chip is in the status row — the shortcut toggles it only then (set where the row decides) */
+    const agentsChipShown = useRef(false)
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
     useEffect(() => {
         setOnlyMine(false)
@@ -251,6 +255,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // a thread's pane and a page's panel both: no second command-bus listener, no panel inside the panel
     const panelLike = embedded || inPanel
     const hint = useShortcutHint()
+    /** a chip's tooltip with its key (653d44b2) — not on a phone, which has no such key */
+    const chipTitle = (label: string, action: 'chatOnlyMine' | 'chatHideAgents'): string => (touch ? label : hint(label, action, false))
     const sidePanel = !panelLike && !touch && !threadsAsSessions
     const openThreadSessionRef = useRef(onOpenThreadSession)
     openThreadSessionRef.current = onOpenThreadSession
@@ -446,6 +452,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 if (command === 'focus') composer.current?.focus()
                 else if (command === 'dictation') composer.current?.toggleDictation()
                 else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
+                // the status row's chips by keyboard (653d44b2) — Agents only while its chip is there to click
+                else if (command === 'onlyMine') setOnlyMine((on) => !on)
+                else if (command === 'hideAgents') { if (agentsChipShown.current) setHidesAgents(!hidesAgents()) }
                 else page(command === 'pageUp' ? -1 : 1)
             })
         },
@@ -697,6 +706,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const hideOtherSessions = preferences.otherSessionMessages === 'hide'
     // the toggle is offered only where it changes something: another session wrote here, and Settings shows it
     const hasOtherSessions = useMemo(() => turns.some((turn) => turn.via), [turns])
+    agentsChipShown.current = hasOtherSessions && !hideOtherSessions
     const rail = useMemo(
         () =>
             turns.flatMap((turn, index) => {
@@ -783,6 +793,30 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         return replyQuote(reply)
     }, [selectedThread, sourceSnapshot])
 
+    /**
+     * The block «Comment in chat» puts in the box (20c1c93b): only for words picked in one of the agent's answers
+     * here — both ends of the pick in that answer's words, which name the metadata. Not for inline code under the pointer, not where
+     * nothing can be written (a view-only device).
+     */
+    const commentFor = (text: string, scope: Element): string | undefined => {
+        if (readOnly || !snapshot) return undefined
+        const selection = window.getSelection()
+        if (!selection || selection.toString().trim() !== text) return undefined
+        // both ends of the pick, whichever way it was dragged (#302 review): in the answer's words (not its foot or
+        // thread chip), and in the same answer — a pick over several turns names no one answer
+        const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+        const turnOf = (node: Node | null | undefined): HTMLElement | null => {
+            const element = node instanceof Element ? node : node?.parentElement
+            if (!element?.closest('[data-testid="chat-answer"]')) return null
+            return element.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
+        }
+        const answer = turnOf(range?.startContainer)
+        if (!answer || turnOf(range?.endContainer) !== answer || !scope.contains(answer)) return undefined
+        const turn = snapshot.turns[Number(answer.dataset.turnIndex)]
+        if (!turn) return undefined
+        return commentInChat({ sessionName: snapshot.sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber: answerNumbers?.get(turn), answerTotal: answerNumbers?.size }, text)
+    }
+
     return (
         <ChatActionsContext.Provider value={actions}>
             <div
@@ -791,6 +825,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 data-session-id={sessionId}
                 data-touch={touch ? 'true' : undefined}
                 data-thread-embedded={panelLike ? 'true' : undefined}
+                // the find button and the session memo's toggle float over this chat's top right (chat.css, 8974e535)
+                data-top-buttons={sidePanel ? 'true' : undefined}
                 style={{ fontSize: `${fontSize}px` }}
                 onKeyDownCapture={(event) => {
                     if ((event.target as HTMLElement).closest('.chat-view') !== event.currentTarget) return
@@ -866,7 +902,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         const text = chatMenuText(event.target, event.currentTarget)
                         if (!text) return
                         event.preventDefault()
-                        setChatMenu({ x: event.clientX, y: event.clientY, text })
+                        const comment = commentFor(text, event.currentTarget)
+                        setChatMenu({ x: event.clientX, y: event.clientY, text, ...(comment ? { comment } : {}) })
                     }}>
                     <div className="chat-column" ref={column}>
                         {lead}
@@ -983,13 +1020,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     <BackgroundChip meta={snapshot?.meta ?? null} transport={transport} sessionId={sessionId} />
                                     {/* only what the person said, to read back over it (96d478ed) */}
                                     <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-only-mine" aria-pressed={onlyMine}
-                                        title={onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent'} onClick={() => setOnlyMine((on) => !on)}>
+                                        title={chipTitle(onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent', 'chatOnlyMine')} onClick={() => setOnlyMine((on) => !on)}>
                                         <UserRound size={12} aria-hidden="true" /> {onlyMine ? 'Only mine' : 'Mine'}
                                     </button>
                                     {hasOtherSessions && !hideOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
-                                            title={hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat'} onClick={() => setHidesAgents(!hideAgents)}>
+                                            title={chipTitle(hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat', 'chatHideAgents')} onClick={() => setHidesAgents(!hideAgents)}>
                                             {/* a phone's row is narrow: the icon alone, its name read out */}
                                             <Bot size={12} aria-hidden="true" /> {!touch && (hideAgents ? 'Agents hidden' : 'Agents')}
                                         </button>
@@ -1003,7 +1040,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} />}
+                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {forkTarget && snapshot && (
                     <ForkDialog

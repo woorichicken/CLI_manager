@@ -19,12 +19,36 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
-### Preview 표시 + Settings › Preview features 를 만든다(결정 0022 초안)
+### 라이트 테마
+- Discovered: 2026-12-05 fb-1205b(QA c684259e — Light 를 골라도 아무 일도 안 함).
+- Evidence: `index.css` 의 `.light …` 규칙 57곳이 한 번도 붙지 않았다(`<html>` 에 클래스를 붙이는 코드 없음). 새 컴포넌트의 `text-gray-200`·`bg-white/5` 등은 오버라이드가 없다. 12-05 팀장 결정으로 Light 옵션을 꺼진 채 「not ready yet」 으로 막았다(`found-defects.md`).
+- Why deferred: 규칙이 지금 화면을 감당하는지 검증하지 않았다 — 붙이면 읽을 수 없는 화면이 나올 수 있다.
+- Trigger: 사람이 라이트 테마를 원할 때.
+- Fix direction: 화면마다 라이트 캡처로 대비를 보고 빠진 오버라이드를 채운 뒤, `theme` 에 따라 `<html class="light">`. Settings 의 Light 옵션을 다시 켜고 T338 의 「꺼짐」 단언을 바꾼다.
+- Owner: 없음
+
+### Settings › Phone 에 포트 칸이 없다
+- Discovered: 2026-12-05 fb-1205b 갈래 C(폰 포트 겹침 문구 — 팀장 결정).
+- Evidence: `PhoneSettings.tsx` 에 포트 입력이 없다(grep `port` 0건) — 포트는 `config.json` `phone.port`(기본 47830)뿐. 그래서 EADDRINUSE 문구(`phoneListenError`, T350)는 「Settings › Phone 에서 바꾸라」가 아니라 「quit that program, then turn Phone on again」뿐이다 — 키는 `settings.phone.port` 지만 Settings 저장이 렌더러 사본으로 덮을 수 있어 안내하지 않았다. 배지는 켜졌을 때만 떠서 실패는 Settings 스위치 아래 줄에만 보인다.
+- Why deferred: 이번 회차는 문구만(UI 를 새로 만들지 않음).
+- Trigger: 포트 겹침 제보가 다시 오거나 폰 설정 칸을 고칠 때.
+- Fix direction: Settings › Phone 에 포트 칸(1024–65535, 바꾸면 서버 재시작) + 문구를 「change it in Settings › Phone」로.
+- Owner: 없음
+
+### T307 분할 칸 단언이 main 에서 실패한다
+- Discovered: 2026-12-05 fb-1205b 갈래 C(겹치는 스펙으로 돌림).
+- Evidence: `t307-chat-find-button.spec.ts` 「split 1280px」 — 찾기 버튼과 메모 토글 y 차이 2.34px(origin/main af23a47 빌드) · 2.84px(이 브랜치) > 허용 2px. 분할 칸 머리 높이(h-7) 뒤 메모 자리가 소수점만큼 다르다.
+- Why deferred: 이번 변경 밖(옛 빌드에서 이미 실패).
+- Trigger: 다음에 T307·분할 칸 머리를 만질 때.
+- Fix direction: 메모 토글과 찾기 버튼의 top 기준을 같은 상자로 맞추거나, 시험 허용을 3px 로(원인부터 확인).
+- Owner: 없음
+
+### Preview 표시를 만든다(결정 0022 초안)
 - Discovered: 2026-12-05 talk-preview-1203(사람 요청 12-03 「별개로 preview 가 있어야할거 같아」, 리뷰 4회차에서 모양 확정).
-- Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A 켬·끔, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬). 스위치 다섯·끄면 숨는 것·안 건드리는 것은 0022 표.
+- Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A Settings 목록, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬, 5회차). 기능 다섯과 표시 자리는 0022 표. 스위치를 둘지·어디에 둘지는 12-05 사람에게 물음(열림).
 - Why deferred: 대화 세션은 코드를 고치지 않는다(브리프). 구현은 따로 된 세션의 일이다.
 - Trigger: 사람이 구현을 시킬 때. 또는 0022 표의 기능 하나를 다시 고치는 PR 이 생길 때(그 PR 에 표시를 같이 넣는다).
-- Fix direction: `config.json` `previewFeatures`(꺼짐만 저장) · Settings.tsx `categoryGroups` 끝에 Preview 묶음 + `settingsIndex.ts` · 표시 부품 하나(View ▾ `SidebarViewMenu.tsx` · `Sidebar/AgentTemplateRows.tsx` · Settings 목록 · Plugins Browse). Board/Map 을 꺼도 ⌘4·⌘5·⌘⇧L·헤더 Related 는 유지. 폰은 메모·고정·폴더 POST 403 + 항목 숨김만(T255·T264 옆에 꺼짐 시험). 스위치마다 끄고 「입구 없음 · 데이터 그대로」 E2E 하나. 만든 PR 에서 0022 를 `active` 로.
+- Fix direction: 표시 부품 하나(이름 위 `PREVIEW`) — View ▾ `SidebarViewMenu.tsx` Board·Map · `Sidebar/AgentTemplateRows.tsx` agy·OpenCode · Settings 목록 Remote hosts·Plugins(따로 된 Preview 묶음 없음) · Plugins Browse 버튼. 스위치를 두기로 하면: `config.json` `previewFeatures`(꺼짐만 저장), Board/Map 을 꺼도 ⌘4·⌘5·⌘⇧L·헤더 Related 는 유지, 폰은 메모·고정·폴더 POST 403 + 항목 숨김(T255·T264 옆에 꺼짐 시험), 스위치마다 「입구 없음 · 데이터 그대로」 E2E 하나. 만든 PR 에서 0022 를 `active` 로.
 - Owner: 없음
 
 ### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋

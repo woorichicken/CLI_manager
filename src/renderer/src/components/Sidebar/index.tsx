@@ -53,6 +53,9 @@ interface ReorderableRowProps<T> {
 
 function ReorderableRow<T>({ value, title, children, onDragStart, onDragEnd }: ReorderableRowProps<T>) {
     const dragControls = useDragControls()
+    // Track drag state in React rather than framer-motion's whileDrag.backgroundColor, which sticks after drop.
+    // An opaque surface + shadow keeps an expanded workspace's rows from bleeding through onto siblings below (d95846c6).
+    const [isDragging, setIsDragging] = useState(false)
 
     return (
         <Reorder.Item
@@ -60,8 +63,16 @@ function ReorderableRow<T>({ value, title, children, onDragStart, onDragEnd }: R
             dragListener={false}
             dragControls={dragControls}
             transition={{ layout: { duration: 0 } }}
-            onDragStart={onDragStart}
-            onDragEnd={onDragEnd}
+            data-dragging={isDragging ? 'true' : undefined}
+            className={isDragging ? 'rounded-md bg-[var(--glass-panel-bg)] shadow-lg ring-1 ring-[var(--border-color)]' : undefined}
+            onDragStart={() => {
+                setIsDragging(true)
+                onDragStart()
+            }}
+            onDragEnd={() => {
+                setIsDragging(false)
+                onDragEnd()
+            }}
         >
             <div className="group/workspace relative">
                 {/* Workspace drag handle */}

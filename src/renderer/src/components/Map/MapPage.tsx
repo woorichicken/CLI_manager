@@ -395,7 +395,10 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     )
     const onShowSessionsRef = useRef(props.onShowSessions)
     onShowSessionsRef.current = props.onShowSessions
-    const go = useCallback((id: string) => onShowSessionsRef.current([id]), [])
+    const go = useCallback((id: string) => {
+        setPanelId(null)
+        onShowSessionsRef.current([id])
+    }, [])
     // A click opens the session in a panel beside the map (fb-1203 b943c54c); Enter and «Go to session» still go there.
     const [panelId, setPanelId] = useState<string | null>(null)
     const panelSession = panelId ? index.get(panelId)?.session ?? null : null
@@ -471,7 +474,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             data-map-around={around ?? undefined}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <MapToolbar
                 aroundId={around}
@@ -550,7 +553,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 <span className="truncate min-w-0 flex-1">
                     {around && tree && scope.view === 'list'
                         ? 'Click a session to go there · Esc goes back to the session tab'
-                        : 'Click a session to open it beside the map · Enter to go there · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
+                        : 'Click a session to open it beside the map · ⌘ Click or Enter to go to session · ⌥ Click to open it side by side · Double-click to center the map on it · Right-click for its menu · Esc goes back to the session tab'}
                 </span>
                 {/* the zoom lives in this row, not over the map: there it covered pills and the scroll bar (#261 review) */}
                 {showsCanvas && (

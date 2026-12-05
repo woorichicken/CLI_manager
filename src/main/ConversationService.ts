@@ -31,6 +31,7 @@ import { remoteHostLabel } from '../shared/remoteSession'
 import type { SessionRelationAnchor } from '../shared/types'
 import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
+import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 
 /**
@@ -506,7 +507,10 @@ export class ConversationService {
             if (!read) return undefined
             // this read took the new records: an open thread panel's poll will see nothing new, so it is told here
             if (read.changed) this.bump(childId, entry)
-            return turnsAfterFork(read.turns, forkedAt).length
+            // what the thread panel shows: not the prompts Stop ended before an answer (609a81ef)
+            // the API's messages marked as the panel's snapshot marks them (they are never a stopped prompt there)
+            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(childId, read.turns) : read.turns
+            return shownThreadTurnCount(turnsAfterFork(marked, forkedAt), agent === 'claude')
         } catch (error) {
             console.warn('[conversation] thread reply count read failed', childId, error)
             return undefined

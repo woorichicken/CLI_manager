@@ -206,6 +206,18 @@ test('T309 Reply in thread: a work session whose first message carries the brief
     await expect(panel.locator('[data-testid="chat-turn"][data-role="user"]')).toHaveCount(0, { timeout: 10_000 })
     await expect(panel.getByTestId('chat-sent-bubble')).toHaveCount(0)
 
+    // fb-1205b 609a81ef: the chip's «N replies» counts what the panel shows — the stopped prompt and its «stopped»
+    // marker are not replies (the old count: 2), and the same words sent again and answered are 2 (the old: 4)
+    const repliesOf = (id: string): Promise<number | undefined> =>
+        page.evaluate(([parent, child]) => window.api.getChatThreads(parent).then((rows) => rows.find((row) => row.childId === child)?.replies), [PARENT, id])
+    await expect.poll(() => repliesOf(third.id), { timeout: 15_000 }).toBe(0)
+    await thirdBox.press('Enter')
+    await expect.poll(() => terminalLines(page, third.id), { timeout: 20_000 }).toContain('ANSWER[2]: Stop me')
+    await expect(panel.locator('[data-testid="chat-turn"][data-role="assistant"]')).toHaveCount(1, { timeout: 15_000 })
+    await expect(panel.locator('[data-testid="chat-turn"][data-role="user"]')).toHaveCount(1)
+    await expect.poll(() => repliesOf(third.id), { timeout: 15_000 }).toBe(2)
+    await shot(page, 't309-3-replies')
+
     // a thread on screen stays in the lists while it is shown: still no role/tag filter button (PR #289 review)
     await panel.getByTestId('chat-thread-open-session').click()
     await expect.poll(() => page.evaluate((id) => Array.from(document.querySelectorAll('[data-session-id]')).some((el) => el.getAttribute('data-session-id') === id && getComputedStyle(el).visibility === 'visible'), third.id)).toBe(true)

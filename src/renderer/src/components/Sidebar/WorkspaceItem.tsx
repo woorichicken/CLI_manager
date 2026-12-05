@@ -73,9 +73,24 @@ export function WorkspaceItem({
     return (
         <div data-workspace-item={workspace.id}>
             <div
-                onClick={() => onToggleExpand(workspace.id)}
+                role="button"
+                tabIndex={0}
+                aria-expanded={expanded}
+                onClick={(e) => {
+                    if (e.detail > 0 && document.activeElement === e.currentTarget) {
+                        e.currentTarget.blur()
+                    }
+                    onToggleExpand(workspace.id)
+                }}
+                onKeyDown={(e) => {
+                    if (e.repeat || e.target !== e.currentTarget) return
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onToggleExpand(workspace.id)
+                    }
+                }}
                 onContextMenu={(e) => onContextMenu(e, workspace.id)}
-                className="group relative flex items-center justify-between py-1.5 px-2 rounded hover:bg-white/5 cursor-pointer transition-colors"
+                className="group relative flex items-center justify-between py-1.5 px-2 rounded hover:bg-white/5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
             >
                 <div className="flex flex-col gap-0.5 overflow-hidden flex-1 min-w-0">
                     <div className="flex items-center gap-2 overflow-hidden">
@@ -132,6 +147,8 @@ export function WorkspaceItem({
                     {/* Hide "Open in editor" for home workspace */}
                     {!workspace.isHome && (
                         <button
+                            type="button"
+                            tabIndex={-1}
                             onClick={(e) => {
                                 e.stopPropagation()
                                 onOpenInEditor(workspace.path)
@@ -143,6 +160,8 @@ export function WorkspaceItem({
                         </button>
                     )}
                     <button
+                        type="button"
+                        tabIndex={-1}
                         onClick={(e) => {
                             e.stopPropagation()
                             onContextMenu(e, workspace.id)
@@ -154,6 +173,8 @@ export function WorkspaceItem({
                     {/* Hide delete button for home workspace */}
                     {!workspace.isHome && (
                         <button
+                            type="button"
+                            tabIndex={-1}
                             onClick={(e) => {
                                 e.stopPropagation()
                                 onRemoveWorkspace(workspace.id)

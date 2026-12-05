@@ -3,6 +3,7 @@ import { Columns2, X } from 'lucide-react'
 import { RENAME_FOCUS_GRACE_MS } from '../SessionTabs/SessionTabBar'
 import type { ChatThread, ChatThreadEntry } from '../../../../shared/conversation'
 import { threadDisplayName } from '../ChatView/threadTurns'
+import { returnFocusToSession } from '../../utils/sessionInputFocus'
 
 const TIME_REFRESH_MS = 30_000
 const STATUS_WORDS: Partial<Record<ChatThread['status'], string>> = { waiting: 'Waiting for you', working: 'Working' }
@@ -73,8 +74,9 @@ function RowNameInput({ name, onFinish }: { name: string; onFinish: (name: strin
             }}
             onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return
-                if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value) }
-                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null) }
+                // Enter and Esc leave by keyboard: it goes back to the terminal or Chat box (2436e3ba). A blur leaves it where the click put it.
+                if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value); returnFocusToSession() }
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); returnFocusToSession() }
             }}
         />
     )

@@ -1,17 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, Repeat } from 'lucide-react'
+import { CalendarClock, Play, Pause, Plus, Trash2, Pencil, ExternalLink, FolderOpen, MessageSquareText, PanelLeft, Repeat } from 'lucide-react'
 import type { CronInput, CronRun, CronState, CronView } from '../../../../shared/autocron'
 import { DEFAULT_MISSED, MissedPolicy, nextRun, parseCron, WITHIN_MINUTES_MAX } from '../../../../shared/cron'
 import type { LoopProject } from '../../../../shared/types'
 import { AutocronChat, useOpenSessionIds } from './AutocronChat'
 import { useLoopPageActive } from './loopPageActive'
+import type { LoopLayout } from './loopLayout'
+import { NarrowListDrawer } from './NarrowListDrawer'
 
 /**
  * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
  * or type into a promoted /loop. Same jobs as the Control API `/v1/crons`.
  */
-
-const LIST_WIDTH = 280
 
 const PRESETS: Array<{ label: string; schedule: string }> = [
     { label: 'Every day 08:00', schedule: '0 8 * * *' },
@@ -101,6 +101,11 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     const [error, setError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
 
+    // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
+    useEffect(() => {
+        setError(null)
+    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, prompt, schedule, policy, withinHours])
+
     const preview = useMemo(() => {
         const parsed = parseCron(schedule)
         if (!parsed.ok) return { ok: false, text: parsed.message }
@@ -150,7 +155,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
 
                 <div>
                     <span className={label}>What runs</span>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         {(['new', 'attach'] as const).map((m) => (
                             <button
                                 key={m}
@@ -169,15 +174,15 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                     <>
                         <div>
                             <span className={label}>Agent</span>
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                                 <select className={`${box} w-36 shrink-0`} value={agentKind} onChange={(e) => setAgentKind(e.target.value as 'command' | 'template')}>
                                     <option value="command">Command</option>
                                     <option value="template">Template</option>
                                 </select>
                                 {agentKind === 'command' ? (
-                                    <input className={field} value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="claude" list="autocron-agents" data-testid="autocron-agent" />
+                                    <input className={`${box} flex-1 min-w-[140px]`} value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="claude" list="autocron-agents" data-testid="autocron-agent" />
                                 ) : (
-                                    <input className={field} value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="Template name" />
+                                    <input className={`${box} flex-1 min-w-[140px]`} value={template} onChange={(e) => setTemplate(e.target.value)} placeholder="Template name" />
                                 )}
                                 <datalist id="autocron-agents">
                                     <option value="claude" />
@@ -225,38 +230,38 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
 
                 <div>
                     <span className={label}>When</span>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <select className={`${box} w-44 shrink-0`} value={PRESETS.find((p) => p.schedule === schedule)?.schedule ?? ''} onChange={(e) => e.target.value && setSchedule(e.target.value)}>
                             <option value="">Custom</option>
                             {PRESETS.map((p) => (
                                 <option key={p.schedule} value={p.schedule}>{p.label}</option>
                             ))}
                         </select>
-                        <input className={`${field} font-mono`} value={schedule} onChange={(e) => setSchedule(e.target.value)} data-testid="autocron-schedule" />
+                        <input className={`${box} flex-1 min-w-[140px] font-mono`} value={schedule} onChange={(e) => setSchedule(e.target.value)} data-testid="autocron-schedule" />
                     </div>
                     <p className={`text-xs mt-1 ${preview.ok ? 'text-gray-500' : 'text-red-400'}`} data-testid="autocron-schedule-preview">{preview.text}</p>
                 </div>
 
                 <div>
                     <span className={label}>If it could not run on time (Mac off, asleep, app closed)</span>
-                    <div className="flex gap-2 items-center">
-                        <select className={field} value={policy} onChange={(e) => setPolicy(e.target.value as MissedPolicy)} data-testid="autocron-missed">
+                    <div className="flex flex-wrap gap-2 items-center">
+                        <select className={`${box} flex-1 min-w-[180px]`} value={policy} onChange={(e) => setPolicy(e.target.value as MissedPolicy)} data-testid="autocron-missed">
                             {(Object.keys(MISSED_LABELS) as MissedPolicy[]).map((p) => (
                                 <option key={p} value={p}>{MISSED_LABELS[p]}</option>
                             ))}
                         </select>
                         {policy === 'once' && (
-                            <>
+                            <span className="inline-flex items-center gap-2 shrink-0">
                                 <span className="text-xs text-gray-500 whitespace-nowrap">if within</span>
                                 <input className={`${box} w-16 shrink-0`} type="number" min={1} max={WITHIN_MINUTES_MAX / 60} value={withinHours} onChange={(e) => setWithinHours(e.target.value)} />
                                 <span className="text-xs text-gray-500">h</span>
-                            </>
+                            </span>
                         )}
                     </div>
                 </div>
 
                 {error && <p className="text-xs text-red-400" data-testid="autocron-error">{error}</p>}
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                     {/* A new job is saved and run once by default, so the person sees it work before
                         the first scheduled time. Editing is not a reason to run again — Save only. */}
                     {!initial && (
@@ -344,16 +349,16 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
     // the job's name, buttons, problem line and the Details · Chat switch — shown above either view
     const header = (
         <div>
-            {/* wraps: the Loop tab beside an open sidebar can be ~600px wide (fb-1204) */}
+            {/* wraps: the Loop tab beside an open sidebar can be ~320–600px wide (fb-1204 · fb-1205b bae0d852) */}
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                <div className="min-w-0">
+                <div className="min-w-0 max-w-full">
                     <h2 className="text-base font-semibold text-gray-100 truncate">{cron.name}</h2>
                     <p className="text-xs text-gray-500 mt-0.5 truncate">{what}</p>
                 </div>
-                <div className="flex gap-2 shrink-0">
-                    <button className={btn} disabled={busy} onClick={runNow} data-testid="autocron-run-now"><Play size={12} /> {busy ? 'Starting…' : 'Run now'}</button>
-                    <button className={btn} onClick={toggle} data-testid="autocron-toggle">{cron.enabled ? <><Pause size={12} /> Pause</> : <><Play size={12} /> Resume</>}</button>
-                    <button className={btn} onClick={onEdit}><Pencil size={12} /> Edit</button>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                    <button className={`${btn} whitespace-nowrap`} disabled={busy} onClick={runNow} data-testid="autocron-run-now"><Play size={12} /> {busy ? 'Starting…' : 'Run now'}</button>
+                    <button className={`${btn} whitespace-nowrap`} onClick={toggle} data-testid="autocron-toggle">{cron.enabled ? <><Pause size={12} /> Pause</> : <><Play size={12} /> Resume</>}</button>
+                    <button className={`${btn} whitespace-nowrap`} onClick={onEdit}><Pencil size={12} /> Edit</button>
                     <button className={btn} onClick={remove} title="Delete"><Trash2 size={12} /></button>
                 </div>
             </div>
@@ -381,56 +386,57 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
     if (view === 'chat' && cron.mode === 'new') {
         return (
             <div className="flex flex-col flex-1 min-h-0 min-w-0" data-testid="autocron-detail">
-                <div className="p-5 pb-3 shrink-0">{header}</div>
+                <div className="p-4 pb-3 shrink-0">{header}</div>
                 <AutocronChat sessionId={chatSession} onOpenInMain={(id, terminal) => void open(id, terminal)} />
             </div>
         )
     }
 
     return (
-        <div className="flex-1 min-w-0 overflow-y-auto p-5" data-testid="autocron-detail">
+        <div className="flex-1 min-w-0 overflow-y-auto p-4" data-testid="autocron-detail">
             {header}
 
-            <dl className="grid grid-cols-[120px_1fr] gap-y-1.5 mt-4 text-xs">
-                <dt className="text-gray-500">Schedule</dt><dd className="text-gray-300 font-mono">{cron.schedule}</dd>
-                <dt className="text-gray-500">Next run</dt><dd className="text-gray-300" data-testid="autocron-next">{!cron.enabled ? 'paused' : cron.apiOff ? 'waits for the Control API' : formatWhen(cron.nextRunAt)}</dd>
-                <dt className="text-gray-500">If missed</dt><dd className="text-gray-300">{MISSED_LABELS[cron.missed.policy]}{cron.missed.policy === 'once' ? ` (within ${cron.missed.withinMinutes / 60} h)` : ''}</dd>
-                <dt className="text-gray-500">Made by</dt>
-                <dd className="text-gray-300" data-testid="autocron-made-by">
+            <dl className="grid grid-cols-[minmax(76px,auto)_1fr] gap-x-4 gap-y-1.5 mt-4 text-xs">
+                <dt className="text-gray-500 whitespace-nowrap">Schedule</dt><dd className="text-gray-300 font-mono min-w-0 break-words">{cron.schedule}</dd>
+                <dt className="text-gray-500 whitespace-nowrap">Next run</dt><dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-next">{!cron.enabled ? 'paused' : cron.apiOff ? 'waits for the Control API' : formatWhen(cron.nextRunAt)}</dd>
+                <dt className="text-gray-500 whitespace-nowrap">If missed</dt><dd className="text-gray-300 min-w-0 break-words">{MISSED_LABELS[cron.missed.policy]}{cron.missed.policy === 'once' ? ` (within ${cron.missed.withinMinutes / 60} h)` : ''}</dd>
+                <dt className="text-gray-500 whitespace-nowrap">Made by</dt>
+                <dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-made-by">
                     {cron.createdBy === 'app' ? 'This app' : `Control API client "${cron.createdBy}" — runs only while the API is on`}
                 </dd>
-                <dt className="text-gray-500">Prompt</dt><dd className="text-gray-300 font-mono whitespace-pre-wrap break-words">{cron.prompt}</dd>
+                <dt className="text-gray-500 whitespace-nowrap">Prompt</dt><dd className="text-gray-300 font-mono min-w-0 whitespace-pre-wrap break-words">{cron.prompt}</dd>
             </dl>
 
             <h3 className="mt-6 mb-2 text-[11px] uppercase tracking-wide text-gray-500">Runs</h3>
             {runs.length === 0 ? (
                 <p className="text-xs text-gray-600">No runs yet.</p>
             ) : (
-                <table className="w-full text-xs" data-testid="autocron-runs">
-                    <tbody>
-                        {runs.map((run) => (
-                            <tr key={run.id} className="border-t border-white/5">
-                                <td className="py-1.5 pr-3 text-gray-400 whitespace-nowrap">{formatWhen(run.plannedAt)}</td>
-                                <td className="py-1.5 pr-3 whitespace-nowrap"><RunStatus run={run} /></td>
-                                <td className="py-1.5 pr-3 text-gray-500">{runDetail(run)}</td>
-                                <td className="py-1.5 text-right">
-                                    {run.sessionId && (
-                                        <span className="inline-flex items-center gap-3">
-                                            {cron.mode === 'new' && (
-                                                <button className="inline-flex items-center gap-1 text-purple-300 hover:text-purple-200" onClick={() => talkHere(run.sessionId!)} data-testid="autocron-talk-here">
-                                                    <MessageSquareText size={11} /> Talk here
-                                                </button>
-                                            )}
-                                            <button className="inline-flex items-center gap-1 text-purple-300 hover:text-purple-200" onClick={() => open(run.sessionId!)} data-testid="autocron-open-session">
-                                                <ExternalLink size={11} /> {run.closedAt !== undefined ? 'Resume' : 'Open session'}
+                <div className="divide-y divide-white/5 border-t border-white/5 text-xs" data-testid="autocron-runs">
+                    {runs.map((run) => {
+                        const detail = runDetail(run)
+                        return (
+                            <div key={run.id} className="py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
+                                    <span className="text-gray-400 whitespace-nowrap">{formatWhen(run.plannedAt)}</span>
+                                    <span className="whitespace-nowrap"><RunStatus run={run} /></span>
+                                    {detail && <span className="text-gray-500 break-words">{detail}</span>}
+                                </div>
+                                {run.sessionId && (
+                                    <span className="inline-flex items-center gap-3 shrink-0 ml-auto">
+                                        {cron.mode === 'new' && (
+                                            <button className="inline-flex items-center gap-1 whitespace-nowrap text-purple-300 hover:text-purple-200" onClick={() => talkHere(run.sessionId!)} data-testid="autocron-talk-here">
+                                                <MessageSquareText size={11} className="shrink-0" /> Talk here
                                             </button>
-                                        </span>
-                                    )}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
+                                        )}
+                                        <button className="inline-flex items-center gap-1 whitespace-nowrap text-purple-300 hover:text-purple-200" onClick={() => open(run.sessionId!)} data-testid="autocron-open-session">
+                                            <ExternalLink size={11} className="shrink-0" /> {run.closedAt !== undefined ? 'Resume' : 'Open session'}
+                                        </button>
+                                    </span>
+                                )}
+                            </div>
+                        )
+                    })}
+                </div>
             )}
         </div>
     )
@@ -440,88 +446,157 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 // Panel
 // -------------------------------------------------------
 
-export function AutocronPanel({ loopProjects, onShowLoop }: { loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
+export function AutocronPanel({ layout, loopProjects, onShowLoop }: { layout: LoopLayout; loopProjects: LoopProject[]; onShowLoop: (loopProjectId: string) => void }) {
+    const active = useLoopPageActive()
     const { crons, runs } = useCrons()
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [editing, setEditing] = useState<'new' | string | null>(null)
     // the job «Save & run now» just made — its detail runs it once, then clears this
     const [runOnOpenId, setRunOnOpenId] = useState<string | null>(null)
+    const [listDrawerOpen, setListDrawerOpen] = useState(false)
+    const listToggleRef = useRef<HTMLButtonElement>(null)
     const clearRunOnOpen = useCallback(() => setRunOnOpenId(null), [])
+    const closeListDrawer = useCallback((restoreFocus: boolean) => {
+        setListDrawerOpen(false)
+        if (restoreFocus) {
+            window.requestAnimationFrame(() => listToggleRef.current?.focus())
+        }
+    }, [])
 
     useEffect(() => {
         if (selectedId && !crons.some((c) => c.id === selectedId)) setSelectedId(null)
         if (!selectedId && crons.length > 0 && editing === null) setSelectedId(crons[0].id)
     }, [crons, selectedId, editing])
 
+    useEffect(() => {
+        if (layout.mode !== 'collapsed' || !active) setListDrawerOpen(false)
+    }, [layout.mode, active])
+
     const selected = crons.find((c) => c.id === selectedId) ?? null
     const runsFor = useCallback((id: string) => runs.filter((r) => r.cronId === id), [runs])
+    const collapsed = layout.mode === 'collapsed'
+
+    const jobsList = (
+        <>
+            <div className="flex items-center justify-between px-3 py-2 border-b border-white/5 shrink-0">
+                <span className="text-[11px] uppercase tracking-wide text-gray-500">Jobs</span>
+                <button
+                    className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200"
+                    onClick={() => {
+                        setEditing('new')
+                        closeListDrawer(false)
+                    }}
+                    data-testid={collapsed ? undefined : 'autocron-new'}
+                >
+                    <Plus size={12} /> New
+                </button>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+                {crons.length === 0 && <p className="px-3 py-4 text-xs text-gray-600">No jobs yet.</p>}
+                {crons.map((c) => (
+                    <button
+                        key={c.id}
+                        onClick={() => {
+                            setSelectedId(c.id)
+                            setEditing(null)
+                            if (collapsed) closeListDrawer(true)
+                        }}
+                        className={`w-full text-left px-3 py-2 border-b border-white/5 ${c.id === selectedId && editing === null ? 'bg-white/5' : 'hover:bg-white/[0.03]'}`}
+                        data-testid="autocron-item"
+                    >
+                        <div className="flex items-center gap-2">
+                            <CalendarClock size={12} className={c.enabled ? 'text-purple-400 shrink-0' : 'text-gray-600 shrink-0'} />
+                            <span className={`text-sm truncate ${c.enabled ? 'text-gray-200' : 'text-gray-500'}`}>{c.name}</span>
+                        </div>
+                        <div className="flex justify-between gap-2 text-[11px] mt-0.5 pl-5">
+                            <span className={`truncate ${c.enabled && c.apiOff ? 'text-amber-400' : 'text-gray-500'}`}>
+                                {!c.enabled ? 'paused' : c.apiOff ? 'waits for the Control API' : `next ${formatWhen(c.nextRunAt)}`}
+                            </span>
+                            <span className="shrink-0"><RunStatus run={c.lastRun} /></span>
+                        </div>
+                    </button>
+                ))}
+            </div>
+        </>
+    )
 
     return (
-        <div className="flex flex-1 min-h-0 min-w-0" data-testid="autocron-panel">
-            <div className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden" style={{ width: LIST_WIDTH }}>
-                <div className="flex items-center justify-between px-3 py-2 border-b border-white/5">
-                    <span className="text-[11px] uppercase tracking-wide text-gray-500">Jobs</span>
-                    <button className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200" onClick={() => setEditing('new')} data-testid="autocron-new">
-                        <Plus size={12} /> New
-                    </button>
-                </div>
-                <div className="flex-1 overflow-y-auto">
-                    {crons.length === 0 && <p className="px-3 py-4 text-xs text-gray-600">No jobs yet.</p>}
-                    {crons.map((c) => (
-                        <button
-                            key={c.id}
-                            onClick={() => {
-                                setSelectedId(c.id)
-                                setEditing(null)
-                            }}
-                            className={`w-full text-left px-3 py-2 border-b border-white/5 ${c.id === selectedId && editing === null ? 'bg-white/5' : 'hover:bg-white/[0.03]'}`}
-                            data-testid="autocron-item"
-                        >
-                            <div className="flex items-center gap-2">
-                                <CalendarClock size={12} className={c.enabled ? 'text-purple-400' : 'text-gray-600'} />
-                                <span className={`text-sm truncate ${c.enabled ? 'text-gray-200' : 'text-gray-500'}`}>{c.name}</span>
-                            </div>
-                            <div className="flex justify-between text-[11px] mt-0.5 pl-5">
-                                <span className={c.enabled && c.apiOff ? 'text-amber-400' : 'text-gray-500'}>
-                                    {!c.enabled ? 'paused' : c.apiOff ? 'waits for the Control API' : `next ${formatWhen(c.nextRunAt)}`}
-                                </span>
-                                <RunStatus run={c.lastRun} />
-                            </div>
-                        </button>
-                    ))}
-                </div>
-            </div>
-
-            {editing !== null ? (
-                <CronForm
-                    key={editing}
-                    initial={editing === 'new' ? undefined : crons.find((c) => c.id === editing)}
-                    loopProjects={loopProjects}
-                    onCancel={() => setEditing(null)}
-                    onSaved={(cron, runNow) => {
-                        setEditing(null)
-                        setSelectedId(cron.id)
-                        if (runNow) setRunOnOpenId(cron.id)
-                    }}
-                />
-            ) : selected ? (
-                <CronDetail
-                    key={selected.id}
-                    cron={selected}
-                    runs={runsFor(selected.id)}
-                    onEdit={() => setEditing(selected.id)}
-                    runOnOpen={runOnOpenId === selected.id}
-                    onRanOnOpen={clearRunOnOpen}
-                    onShowLoop={onShowLoop}
-                />
-            ) : (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
-                    <CalendarClock size={36} className="text-purple-400/40" />
-                    <p className="text-sm text-gray-400">Run an agent on a schedule</p>
-                    <p className="text-xs text-gray-600 max-w-xs">Open a new Claude or Codex session with a prompt, or type into a loop — every day, every hour, on weekdays.</p>
-                    <button className="mt-2 px-3 py-1.5 rounded bg-purple-500/80 hover:bg-purple-500 text-xs text-white" onClick={() => setEditing('new')}>New job</button>
+        <div className="flex flex-1 min-h-0 min-w-0 relative" data-testid="autocron-panel">
+            {!collapsed && (
+                <div className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden" style={{ width: layout.listWidth }}>
+                    {jobsList}
                 </div>
             )}
+
+            <NarrowListDrawer
+                open={collapsed && listDrawerOpen}
+                label="Autocron jobs"
+                kind="autocron"
+                onClose={closeListDrawer}
+            >
+                {jobsList}
+            </NarrowListDrawer>
+
+            <div className="flex flex-col flex-1 min-h-0 min-w-0" inert={collapsed && listDrawerOpen}>
+                {collapsed && (
+                    <div className="h-8 flex items-center justify-between gap-2 px-3 border-b border-white/5 bg-black/20 shrink-0">
+                        <button
+                            ref={listToggleRef}
+                            type="button"
+                            onClick={() => setListDrawerOpen((open) => !open)}
+                            aria-expanded={listDrawerOpen}
+                            className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white min-w-0"
+                            data-autocron-list-toggle
+                        >
+                            <PanelLeft size={13} className="shrink-0 text-purple-400" />
+                            <span className="truncate">{selected?.name ?? 'Jobs'}</span>
+                            <span className="text-gray-500 font-mono shrink-0">({crons.length})</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200 shrink-0"
+                            onClick={() => {
+                                setEditing('new')
+                                setListDrawerOpen(false)
+                            }}
+                            data-testid="autocron-new"
+                        >
+                            <Plus size={12} /> New
+                        </button>
+                    </div>
+                )}
+
+                {editing !== null ? (
+                    <CronForm
+                        key={editing}
+                        initial={editing === 'new' ? undefined : crons.find((c) => c.id === editing)}
+                        loopProjects={loopProjects}
+                        onCancel={() => setEditing(null)}
+                        onSaved={(cron, runNow) => {
+                            setEditing(null)
+                            setSelectedId(cron.id)
+                            if (runNow) setRunOnOpenId(cron.id)
+                        }}
+                    />
+                ) : selected ? (
+                    <CronDetail
+                        key={selected.id}
+                        cron={selected}
+                        runs={runsFor(selected.id)}
+                        onEdit={() => setEditing(selected.id)}
+                        runOnOpen={runOnOpenId === selected.id}
+                        onRanOnOpen={clearRunOnOpen}
+                        onShowLoop={onShowLoop}
+                    />
+                ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
+                        <CalendarClock size={36} className="text-purple-400/40" />
+                        <p className="text-sm text-gray-400">Run an agent on a schedule</p>
+                        <p className="text-xs text-gray-600 max-w-xs">Open a new Claude or Codex session with a prompt, or type into a loop — every day, every hour, on weekdays.</p>
+                        <button className="mt-2 px-3 py-1.5 rounded bg-purple-500/80 hover:bg-purple-500 text-xs text-white" onClick={() => setEditing('new')}>New job</button>
+                    </div>
+                )}
+            </div>
         </div>
     )
 }

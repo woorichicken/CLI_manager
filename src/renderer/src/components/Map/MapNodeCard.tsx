@@ -51,7 +51,7 @@ export function MapNodeCard({ model }: { model: MapNodeCardModel }): React.React
             </div>
             <div className="mt-2 pt-1.5 border-t border-white/10 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5" data-map-card-hints>
                 <b className="text-gray-200 font-semibold">Click</b><span>Open beside the map</span>
-                <b className="text-gray-200 font-semibold">Enter</b><span>Go to session</span>
+                <b className="text-gray-200 font-semibold">⌘ Click · Enter</b><span>Go to session</span>
                 <b className="text-gray-200 font-semibold">⌥ Click</b><span>Open side by side</span>
                 <b className="text-gray-200 font-semibold">Double-click</b><span>Center the map here</span>
             </div>

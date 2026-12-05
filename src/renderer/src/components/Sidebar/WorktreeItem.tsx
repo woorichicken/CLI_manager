@@ -54,9 +54,24 @@ export function WorktreeItem({
     return (
         <div>
             <div
-                onClick={() => onToggleExpand(worktree.id)}
+                role="button"
+                tabIndex={0}
+                aria-expanded={expanded}
+                onClick={(e) => {
+                    if (e.detail > 0 && document.activeElement === e.currentTarget) {
+                        e.currentTarget.blur()
+                    }
+                    onToggleExpand(worktree.id)
+                }}
+                onKeyDown={(e) => {
+                    if (e.repeat || e.target !== e.currentTarget) return
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onToggleExpand(worktree.id)
+                    }
+                }}
                 onContextMenu={(e) => onContextMenu(e, worktree.id)}
-                className="group flex items-center justify-between py-1.5 px-2 rounded hover:bg-white/5 cursor-pointer transition-colors"
+                className="group flex items-center justify-between py-1.5 px-2 rounded hover:bg-white/5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
             >
                 <div className="flex items-center gap-2 overflow-hidden flex-1 min-w-0">
                     {expanded ? (
@@ -79,6 +94,8 @@ export function WorktreeItem({
                 </div>
                 <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
+                        type="button"
+                        tabIndex={-1}
                         onClick={(e) => {
                             e.stopPropagation()
                             onOpenInEditor(worktree.path)
@@ -89,6 +106,8 @@ export function WorktreeItem({
                         <FolderOpen size={12} className="text-gray-400 hover:text-blue-400" />
                     </button>
                     <button
+                        type="button"
+                        tabIndex={-1}
                         onClick={(e) => {
                             e.stopPropagation()
                             onContextMenu(e, worktree.id)
@@ -98,6 +117,8 @@ export function WorktreeItem({
                         <Plus size={12} className="text-gray-400" />
                     </button>
                     <button
+                        type="button"
+                        tabIndex={-1}
                         onClick={(e) => {
                             e.stopPropagation()
                             onRemoveWorkspace(worktree.id)
