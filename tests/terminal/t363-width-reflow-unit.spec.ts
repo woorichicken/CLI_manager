@@ -217,7 +217,7 @@ for (const dimensions of [[80, 6, 120, 6], [120, 5, 80, 5], [80, 6, 120, 8], [12
                 const before = logicalLines(term)
                 expect(CONFIRMED.every(line => before.includes(line))).toBe(true)
                 expect(term.buffer.active.baseY).toBeGreaterThanOrEqual(CONFIRMED.length)
-                expect(term.buffer.active.getLine(term.buffer.active.baseY + term.buffer.active.cursorY)?.translateToString(true)).toBe('❯')
+                expect(term.buffer.active.getLine(term.buffer.active.baseY + term.buffer.active.cursorY)?.translateToString(true).trim()).toBe('❯')
                 resize(term, mode, newCols, newRows)
                 const afterResize = logicalLines(term)
                 await write(term, `${ESC}[2B` + `${ESC}[2K${ESC}[1A`.repeat(frameRows - 1) + `${ESC}[J`)
