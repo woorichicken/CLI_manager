@@ -1,6 +1,6 @@
 import type { SessionMention } from '../../../shared/conversation'
 import type { SessionRelation, Workspace } from '../../../shared/types'
-import { sessionTreeFor, threadSessionIds, type RelatedEntry } from './relatedSessions'
+import { sessionTreeFor, unlistedSessionIds, type RelatedEntry } from './relatedSessions'
 
 /** How many sessions the `@` menu lists: the files below it keep their room. */
 export const MAX_SESSION_MENTIONS = 8
@@ -22,8 +22,8 @@ export function getSessionCatalog(): SessionCatalog {
 /**
  * The sessions the `@` menu offers for `sessionId` (89755e23). Order: what this session opened (Below, in
  * the Related window's tree order) → Beside → Above → Also related → every other session, the ones looked
- * at most recently first (`viewedIds`). The session itself and answer threads are left out (the sidebar
- * hides threads too). `query`: every word must be in the session's or its workspace's name, any case.
+ * at most recently first (`viewedIds`). The session itself, answer threads and hidden Autocron runs are left out —
+ * what the sidebar leaves out (`unlistedSessionIds`). `query`: every word must be in the session's or its workspace's name, any case.
  */
 export function sessionMentionsFor(input: {
     relations: SessionRelation[]
@@ -34,10 +34,10 @@ export function sessionMentionsFor(input: {
     limit?: number
 }): SessionMention[] {
     const { relations, sessionId, workspaces, viewedIds = [], query = '', limit = MAX_SESSION_MENTIONS } = input
-    const threads = threadSessionIds(relations)
+    const unlisted = unlistedSessionIds(relations, workspaces)
     const tree = sessionTreeFor(relations, sessionId, workspaces)
     const rows: SessionMention[] = []
-    const placed = new Set<string>([sessionId, ...threads])
+    const placed = new Set<string>([sessionId, ...unlisted])
     const add = (entries: RelatedEntry[], relation: SessionMention['relation']): void => {
         for (const entry of entries) {
             if (placed.has(entry.session.id)) continue

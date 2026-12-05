@@ -109,6 +109,18 @@ export interface PhoneRequestAccess {
     owner: string | null
 }
 
+/**
+ * What Settings › Phone shows when the server could not start (fb-1205b, lead's decision): the port taken by another
+ * program in one line a person can act on — Node's «listen EADDRINUSE: address already in use …» named nothing to do.
+ * The port is `phone.port` in config.json (Settings has no field for it). Anything else keeps its message.
+ */
+export function phoneListenError(error: unknown, port: number): string {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+        return `Port ${port} is in use by another program — quit it, or set another port (phone.port in config.json), then turn Phone on again.`
+    }
+    return error instanceof Error ? error.message : String(error)
+}
+
 export class PhoneServer {
     private server: http.Server | null = null
     private wss: WebSocketServer | null = null
@@ -171,7 +183,7 @@ export class PhoneServer {
                 })
             }, TAILSCALE_RECHECK_MS)
         } catch (error) {
-            this.lastError = error instanceof Error ? error.message : String(error)
+            this.lastError = phoneListenError(error, next.port)
             this.enabled = false
             await this.stop()
         }

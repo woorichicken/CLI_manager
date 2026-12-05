@@ -19,6 +19,22 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Settings › Phone 에 포트 칸이 없다
+- Discovered: 2026-12-05 fb-1205b 갈래 C(폰 포트 겹침 문구 — 팀장 결정).
+- Evidence: `PhoneSettings.tsx` 에 포트 입력이 없다(grep `port` 0건) — 포트는 `config.json` `phone.port`(기본 47830)뿐. 그래서 EADDRINUSE 문구(`phoneListenError`, T350)가 「Settings › Phone 에서 바꾸라」가 아니라 「quit it, or set another port (phone.port in config.json)」를 가리킨다. 배지는 켜졌을 때만 떠서 실패는 Settings 스위치 아래 줄에만 보인다.
+- Why deferred: 이번 회차는 문구만(UI 를 새로 만들지 않음).
+- Trigger: 포트 겹침 제보가 다시 오거나 폰 설정 칸을 고칠 때.
+- Fix direction: Settings › Phone 에 포트 칸(1024–65535, 바꾸면 서버 재시작) + 문구를 「change it in Settings › Phone」로.
+- Owner: 없음
+
+### T307 분할 칸 단언이 main 에서 실패한다
+- Discovered: 2026-12-05 fb-1205b 갈래 C(겹치는 스펙으로 돌림).
+- Evidence: `t307-chat-find-button.spec.ts` 「split 1280px」 — 찾기 버튼과 메모 토글 y 차이 2.34px(origin/main af23a47 빌드) · 2.84px(이 브랜치) > 허용 2px. 분할 칸 머리 높이(h-7) 뒤 메모 자리가 소수점만큼 다르다.
+- Why deferred: 이번 변경 밖(옛 빌드에서 이미 실패).
+- Trigger: 다음에 T307·분할 칸 머리를 만질 때.
+- Fix direction: 메모 토글과 찾기 버튼의 top 기준을 같은 상자로 맞추거나, 시험 허용을 3px 로(원인부터 확인).
+- Owner: 없음
+
 ### Preview 표시를 만든다(결정 0022 초안)
 - Discovered: 2026-12-05 talk-preview-1203(사람 요청 12-03 「별개로 preview 가 있어야할거 같아」, 리뷰 4회차에서 모양 확정).
 - Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A Settings 목록, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬, 5회차). 기능 다섯과 표시 자리는 0022 표. 스위치를 둘지·어디에 둘지는 12-05 사람에게 물음(열림).

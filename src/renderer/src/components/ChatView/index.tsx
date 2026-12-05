@@ -24,7 +24,7 @@ import { setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -235,6 +235,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     /** the right-click menu over the conversation (62653864) */
     const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null)
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
+    /** «Comment in chat» (20c1c93b): the block goes in this chat's message box — after a draft — never sent */
+    const commentInBox = useCallback((text: string) => composer.current?.editText(text), [])
     /** ⌘F: the find bar over this chat (fb-1201 69b80649); its number bumps to give the box the keyboard again */
     const [find, setFind] = useState<{ open: boolean; focus: number }>({ open: false, focus: 0 })
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
@@ -783,6 +785,24 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         return replyQuote(reply)
     }, [selectedThread, sourceSnapshot])
 
+    /**
+     * The block «Comment in chat» puts in the box (20c1c93b): only for words picked in one of the agent's answers
+     * here — the answer the pick starts in names the metadata. Not for inline code under the pointer, not where
+     * nothing can be written (a view-only device).
+     */
+    const commentFor = (text: string, scope: Element): string | undefined => {
+        if (readOnly || !snapshot) return undefined
+        const selection = window.getSelection()
+        if (!selection || selection.toString().trim() !== text) return undefined
+        const node = selection.anchorNode
+        const element = node instanceof Element ? node : node?.parentElement
+        const answer = element?.closest<HTMLElement>('[data-role="assistant"][data-turn-index]')
+        if (!answer || !scope.contains(answer)) return undefined
+        const turn = snapshot.turns[Number(answer.dataset.turnIndex)]
+        if (!turn) return undefined
+        return commentInChat({ sessionName: snapshot.sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber: answerNumbers?.get(turn), answerTotal: answerNumbers?.size }, text)
+    }
+
     return (
         <ChatActionsContext.Provider value={actions}>
             <div
@@ -791,6 +811,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 data-session-id={sessionId}
                 data-touch={touch ? 'true' : undefined}
                 data-thread-embedded={panelLike ? 'true' : undefined}
+                // the find button and the session memo's toggle float over this chat's top right (chat.css, 8974e535)
+                data-top-buttons={sidePanel ? 'true' : undefined}
                 style={{ fontSize: `${fontSize}px` }}
                 onKeyDownCapture={(event) => {
                     if ((event.target as HTMLElement).closest('.chat-view') !== event.currentTarget) return
@@ -866,7 +888,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         const text = chatMenuText(event.target, event.currentTarget)
                         if (!text) return
                         event.preventDefault()
-                        setChatMenu({ x: event.clientX, y: event.clientY, text })
+                        const comment = commentFor(text, event.currentTarget)
+                        setChatMenu({ x: event.clientX, y: event.clientY, text, ...(comment ? { comment } : {}) })
                     }}>
                     <div className="chat-column" ref={column}>
                         {lead}
@@ -1003,7 +1026,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         )}
                     </div>
                 </div>
-                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} />}
+                {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {forkTarget && snapshot && (
                     <ForkDialog

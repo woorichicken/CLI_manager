@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Code, Copy, ExternalLink, FolderOpen } from 'lucide-react'
+import { Code, Copy, ExternalLink, FolderOpen, MessageSquareQuote } from 'lucide-react'
 import type { ChatTransport } from '../../../../shared/conversation'
 
 /**
@@ -12,6 +12,11 @@ export interface ChatMenuTarget {
     x: number
     y: number
     text: string
+    /**
+     * «Comment in chat» (20c1c93b, experimental): words picked in one of the agent's answers, as they go in the
+     * message box — the answer's metadata and the words quoted (chatLib commentInChat). Absent: no such item.
+     */
+    comment?: string
 }
 
 /** The words a right-click in the chat acts on, or null when there are none (no menu then). */
@@ -41,7 +46,7 @@ function oneLine(text: string): boolean {
  */
 const LINK_LIKE = /^(?:https?:\/\/\S+|www\.(?:[\w-]+\.)+[a-z]{2,}(?:[/:?#]\S*)?)$/i
 
-export function ChatContextMenu({ target, sessionId, transport, onClose }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void }) {
+export function ChatContextMenu({ target, sessionId, transport, onClose, onComment }: { target: ChatMenuTarget; sessionId: string; transport: ChatTransport; onClose: () => void; onComment?: (text: string) => void }) {
     const menu = useRef<HTMLDivElement>(null)
     const [place, setPlace] = useState({ left: target.x, top: target.y })
     const [copied, setCopied] = useState(false)
@@ -98,6 +103,15 @@ export function ChatContextMenu({ target, sessionId, transport, onClose }: { tar
             <button type="button" role="menuitem" className={item} data-testid="chat-menu-copy" onClick={() => void copy().catch(() => onClose())}>
                 <Copy size={14} /> {copied ? 'Copied' : 'Copy'}
             </button>
+            {target.comment && onComment && (
+                <button type="button" role="menuitem" className={item} data-testid="chat-menu-comment" title="Put the answer's link and these words in the message box, to comment on them"
+                    onClick={() => {
+                        onClose()
+                        onComment(target.comment!)
+                    }}>
+                    <MessageSquareQuote size={14} /> Comment in chat
+                </button>
+            )}
             {editor && (
                 <button type="button" role="menuitem" className={item} data-testid="chat-menu-editor" onClick={() => run(() => editor(sessionId, target.text))}>
                     <Code size={14} /> Open in Editor
