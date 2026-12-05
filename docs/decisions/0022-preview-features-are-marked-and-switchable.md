@@ -32,8 +32,8 @@ A separate beta build was considered and set aside: it splits users across two b
   the name, left-aligned with it (`PreviewMark`). The row grows by that one line; its icon, arrow, shortcut and
   trailing text stay. Chosen over a pill beside the name (too big), a dot, a flask, a trailing word or tag — each cut
   «Antigravity» / «OpenCode» in the narrow + menu or wrapped «Remote hosts» (review round 3). The word is CSS
-  `::before` with empty alternative text, so a row's text, its accessible name and search stay the name; the hover
-  title says what Preview means. Plain CSS, so the phone page draws the same mark.
+  `::before` with empty alternative text, so a row's text, its accessible name and search stay the name. It adds no
+  tooltip — a title on the name would replace the row's own (the + menu's install hint). Plain CSS, so the phone page draws the same mark.
 - **Where it shows** — the list is `src/shared/preview.ts` plus the phone menu:
 
   | Feature | Mark shows on |
@@ -45,7 +45,9 @@ A separate beta build was considered and set aside: it splits users across two b
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
 
   Only a name that belongs to the feature carries it. A long-standing name (Settings › Sidebar, Agents, Phone) is not
-  marked, because the mark would read as «this whole category is new».
+  marked, because the mark would read as «this whole category is new». The phone's ⋯ «Memo» is the exception: the
+  item is older, but from it the phone now writes the memo (0009 amendment 12-02), and the menu has no other name for
+  that. The phone's ☰ Board row stays unmarked — the phone Board is a read-only list, not the Mac's Board tab.
 - **Entering and leaving Preview.** A feature enters when it shipped in the last two releases or has no usage trace,
   *and* it reaches outside this Mac or still has a known gap. It leaves by a person's decision, in one change that
   removes it from `preview.ts` (or the phone menu) and from this table.
