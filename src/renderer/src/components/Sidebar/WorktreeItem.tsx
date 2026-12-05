@@ -57,7 +57,12 @@ export function WorktreeItem({
                 role="button"
                 tabIndex={0}
                 aria-expanded={expanded}
-                onClick={() => onToggleExpand(worktree.id)}
+                onClick={(e) => {
+                    if (e.detail > 0 && document.activeElement === e.currentTarget) {
+                        e.currentTarget.blur()
+                    }
+                    onToggleExpand(worktree.id)
+                }}
                 onKeyDown={(e) => {
                     if (e.repeat || e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {

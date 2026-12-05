@@ -410,9 +410,12 @@ test('ecad684c: Tab walk through sidebar skips invisible Delete buttons and open
     }
     await page.locator('[data-session-item="s-1"]').click()
     await expect(page.locator('[data-session-breadcrumb] [data-crumb="session"]')).toHaveText('Release prep')
-    // Wait for s-1's terminal to take initial focus so it does not steal focus mid-Tab-walk,
-    // and move pointer away from the sidebar so hover states do not affect keyboard walk or focus checks.
+    // Clicking a session row (first time or when already active) must hand focus to its terminal input,
+    // never leaving focus trapped on the tabIndex=0 sidebar row.
     await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? '')).toContain('xterm-helper-textarea')
+    await page.locator('[data-session-item="s-1"]').click()
+    await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? '')).toContain('xterm-helper-textarea')
+    // Move pointer away from the sidebar so hover states do not affect keyboard walk or focus checks.
     await page.mouse.move(900, 400)
     await page.waitForTimeout(200)
 
@@ -506,6 +509,7 @@ test('ecad684c: Tab walk through sidebar skips invisible Delete buttons and open
 
     if (landedOnVerifyShell) {
         await expect(page.locator('[data-session-breadcrumb] [data-crumb="session"]')).toHaveText('verify-shell')
+        await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? '')).toContain('xterm-helper-textarea')
     }
     const dialogCalls = await app.evaluate(() => (globalThis as unknown as { __t341DialogCalls?: number }).__t341DialogCalls ?? 0)
     expect.soft(dialogCalls, 'no delete confirmation dialog triggered').toBe(0)

@@ -76,7 +76,12 @@ export function WorkspaceItem({
                 role="button"
                 tabIndex={0}
                 aria-expanded={expanded}
-                onClick={() => onToggleExpand(workspace.id)}
+                onClick={(e) => {
+                    if (e.detail > 0 && document.activeElement === e.currentTarget) {
+                        e.currentTarget.blur()
+                    }
+                    onToggleExpand(workspace.id)
+                }}
                 onKeyDown={(e) => {
                     if (e.repeat || e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {

@@ -10,6 +10,8 @@ import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/ty
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { TreeBranchCount } from './TreeBranchCount'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
+import { getSessionViewMode } from '../../hooks/useSessionViewMode'
+import { sendChatCommand } from '../ChatView/chatContext'
 import { InboxDot } from '../Inbox/InboxDot'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
 import type { TreeGuide } from '../../utils/relatedSessions'
@@ -245,6 +247,14 @@ function TreeGuideLines({ depth, guide, leaf }: { depth: number; guide: TreeGuid
             )}
         </>
     )
+}
+
+/** Hands keyboard focus to the selected session's Chat composer or xterm input. */
+function focusSessionInput(sessionId: string): void {
+    if (getSessionViewMode(sessionId) === 'chat' && sendChatCommand(sessionId, 'focus')) return
+    document.querySelector<HTMLTextAreaElement>(
+        `[data-session-id="${CSS.escape(sessionId)}"] .xterm-helper-textarea`
+    )?.focus()
 }
 
 /**
@@ -579,12 +589,36 @@ export function SessionItem({
                 <div
                     role="button"
                     tabIndex={isRenaming ? -1 : 0}
-                    onClick={() => !isRenaming && onSelect(workspace, session)}
+                    onClick={(e) => {
+                        if (isRenaming) return
+                        const rowEl = e.currentTarget
+                        // Mouse clicks (`detail > 0`) on a tabIndex=0 div focus the row; blur it without
+                        // calling mousedown preventDefault (which would cancel HTML5 row drag-and-drop)
+                        // and hand focus to the session's input so typing never stalls on the sidebar row.
+                        if (e.detail > 0 && document.activeElement === rowEl) {
+                            rowEl.blur()
+                        }
+                        onSelect(workspace, session)
+                        if (e.detail > 0) {
+                            requestAnimationFrame(() => {
+                                const active = document.activeElement
+                                // Respect dialogs/inputs that claimed focus during onSelect (e.g. leave confirm).
+                                if (active && active !== document.body && active !== rowEl) return
+                                focusSessionInput(session.id)
+                            })
+                        }
+                    }}
                     onKeyDown={(e) => {
                         if (isRenaming || e.repeat || e.target !== e.currentTarget) return
                         if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
+                            const rowEl = e.currentTarget
                             onSelect(workspace, session)
+                            requestAnimationFrame(() => {
+                                const active = document.activeElement
+                                if (active && active !== document.body && active !== rowEl) return
+                                focusSessionInput(session.id)
+                            })
                         }
                     }}
                     className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
