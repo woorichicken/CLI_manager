@@ -39,16 +39,22 @@ export function keyboardIsLost(): boolean {
     return !active || active === document.body || active === document.documentElement || !onScreen(active)
 }
 
-/** A session input on screen: the one that had the keyboard last, else the given session's (its Chat box first), else any. */
+/**
+ * A session input on screen: the one that had the keyboard last, else — only when the caller names one — that session's
+ * (its Chat box first). Never just «a session on screen»: a session the Control API showed must not get the keyboard
+ * nobody gave it (`apiFocusSessionIds` in App keeps it off on purpose).
+ */
 export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | null {
     if (onScreen(lastInput)) return lastInput
-    const inputs = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
-    if (sessionId) {
-        const own = inputs.filter((input) => input.closest('[data-session-id]')?.getAttribute('data-session-id') === sessionId)
-        const chat = own.find((input) => input.tagName === 'TEXTAREA' && !input.classList.contains('xterm-helper-textarea'))
-        if (chat ?? own[0]) return chat ?? own[0]
-    }
-    return inputs[0] ?? null
+    if (!sessionId) return null
+    const own = Array.from(document.querySelectorAll<HTMLElement>(SESSION_INPUT)).filter(onScreen)
+        .filter((input) => input.closest('[data-session-id]')?.getAttribute('data-session-id') === sessionId)
+    return own.find((input) => !input.classList.contains('xterm-helper-textarea')) ?? own[0] ?? null
+}
+
+/** A page tab (Map, Board, Loop…) covers the sessions: their inputs are under it, out of sight. */
+function pageTabInFront(): boolean {
+    return document.querySelector('[data-page-tab][data-active="true"]') !== null
 }
 
 /**
@@ -58,7 +64,8 @@ export function sessionInputOnScreen(sessionId?: string | null): HTMLElement | n
  */
 export function returnFocusToSession(sessionId?: string | null, triesLeft = TRIES): void {
     window.setTimeout(() => {
-        if (!keyboardIsLost()) return
+        // under a page in front the keyboard would type into a session out of sight (101a2274's fault again)
+        if (!keyboardIsLost() || pageTabInFront()) return
         const input = sessionInputOnScreen(sessionId)
         input?.focus()
         if (document.activeElement !== input && triesLeft > 1) returnFocusToSession(sessionId, triesLeft - 1)

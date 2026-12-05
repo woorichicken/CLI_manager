@@ -212,7 +212,8 @@ function App() {
     const pageTabWasInFront = useRef(false)
     useEffect(() => {
         const inFront = Boolean(pluginTabs.activeId)
-        if (pageTabWasInFront.current && !inFront) returnFocusToSession(viewedSessionId)
+        // the input it came from only: a session that came forward meanwhile (the Control API's focus) gets no keyboard
+        if (pageTabWasInFront.current && !inFront) returnFocusToSession()
         pageTabWasInFront.current = inFront
     }, [pluginTabs.activeId])
 

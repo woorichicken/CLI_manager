@@ -253,6 +253,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // a thread's pane and a page's panel both: no second command-bus listener, no panel inside the panel
     const panelLike = embedded || inPanel
     const hint = useShortcutHint()
+    /** a chip's tooltip with its key (653d44b2) — not on a phone, which has no such key */
+    const chipTitle = (label: string, action: 'chatOnlyMine' | 'chatHideAgents'): string => (touch ? label : hint(label, action, false))
     const sidePanel = !panelLike && !touch && !threadsAsSessions
     const openThreadSessionRef = useRef(onOpenThreadSession)
     openThreadSessionRef.current = onOpenThreadSession
@@ -989,13 +991,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     <BackgroundChip meta={snapshot?.meta ?? null} transport={transport} sessionId={sessionId} />
                                     {/* only what the person said, to read back over it (96d478ed) */}
                                     <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-only-mine" aria-pressed={onlyMine}
-                                        title={hint(onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent', 'chatOnlyMine', false)} onClick={() => setOnlyMine((on) => !on)}>
+                                        title={chipTitle(onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent', 'chatOnlyMine')} onClick={() => setOnlyMine((on) => !on)}>
                                         <UserRound size={12} aria-hidden="true" /> {onlyMine ? 'Only mine' : 'Mine'}
                                     </button>
                                     {hasOtherSessions && !hideOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
-                                            title={hint(hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat', 'chatHideAgents', false)} onClick={() => setHidesAgents(!hideAgents)}>
+                                            title={chipTitle(hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat', 'chatHideAgents')} onClick={() => setHidesAgents(!hideAgents)}>
                                             {/* a phone's row is narrow: the icon alone, its name read out */}
                                             <Bot size={12} aria-hidden="true" /> {!touch && (hideAgents ? 'Agents hidden' : 'Agents')}
                                         </button>

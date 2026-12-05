@@ -14,7 +14,7 @@ interface ModalKeyboardOptions {
  *  - while open, focus that lands behind it — the session area, the sidebar, a memo opened by its key — comes back in;
  *    a window over it (`aria-modal` outside it: the feedback kit's, say) is left alone;
  *  - Esc that nothing inside took (a field clearing its words, a popover closing, a shortcut being recorded) calls
- *    `onEscape`; one inside a dialog of its own (`aria-modal` within `layer`, other than `dialog`) stays that dialog's;
+ *    `onEscape`; while another dialog is open (any `aria-modal` other than `dialog`) it stays that dialog's;
  *  - on close the keyboard goes back where it was (a terminal, a Chat box), or to the session on screen.
  */
 export function useModalKeyboard(layer: RefObject<HTMLElement | null>, dialog: RefObject<HTMLElement | null>, open: boolean, options: ModalKeyboardOptions): void {
@@ -45,8 +45,9 @@ export function useModalKeyboard(layer: RefObject<HTMLElement | null>, dialog: R
             if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
             const root = layer.current
             if (!root) return
-            const innerDialog = Array.from(root.querySelectorAll('[aria-modal="true"]')).some((element) => element !== dialog.current)
-            if (innerDialog) return
+            // a dialog of its own over or inside it (the plugin install, the feedback kit's password) keeps its Esc
+            const otherDialog = Array.from(document.querySelectorAll('[aria-modal="true"]')).some((element) => element !== dialog.current)
+            if (otherDialog) return
             event.preventDefault()
             latest.current.onEscape()
         }

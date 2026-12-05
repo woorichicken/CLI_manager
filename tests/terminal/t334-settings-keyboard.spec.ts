@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow, termText, waitForBufferText } from './helpers'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
 
 /**
  * T334 — Settings and the keyboard (fb-1205b 101a2274 · 4573feea), in the app.
@@ -166,4 +166,42 @@ test('T334 4573feea: Esc clears the search, then closes; closes from a tab butto
     await expect(settingsOpen(page)).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
+})
+
+/** 101a2274's other path: the keyboard in a Chat's message box when ⌘, opens Settings. */
+test('T334 101a2274: from a Chat box, what is typed in Settings stays out of the box, and the box has the keyboard back', async () => {
+    test.setTimeout(150_000)
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t334-'))
+    dirs.push(home)
+    const project = path.join(home, 'project')
+    fs.mkdirSync(project)
+    const claudeDir = path.join(home, 'claude')
+    const conv = '00000000-0000-4000-8000-0000000c3340'
+    const transcript = path.join(claudeDir, 'projects', project.replace(/[^A-Za-z0-9]/g, '-'), `${conv}.jsonl`)
+    fs.mkdirSync(path.dirname(transcript), { recursive: true })
+    fs.writeFileSync(transcript, '')
+    const C = 's-t334-chat'
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'w-t334c', name: 'T334 chat', path: project, sessions: [
+            { id: C, name: 'T334 agent', cliSessionId: conv, cliToolName: 'claude', cliCommand: `node ${path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')} --transcript ${transcript} --work-ms 200` }
+        ] }],
+        { settings: { showHomeWorkspace: false }, env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
+    )
+    const { app, page } = ctx
+    await resizeMainWindow(app, 1200, 800)
+    await waitForBufferText(page, C, 'Claude Code (mock)', 20_000)
+    await page.getByText('T334 agent', { exact: true }).first().click()
+    if ((await page.getByTestId('view-toggle').getAttribute('data-mode')) !== 'chat') await page.getByTestId('view-toggle-chat').click()
+    const composer = page.locator(`[data-testid="chat-view"][data-session-id="${C}"] [data-testid="chat-composer"]`).first()
+    await expect(composer).toBeVisible({ timeout: 15_000 })
+    await composer.click()
+    await press(app, ',')
+    await expect(settingsOpen(page)).toBeVisible({ timeout: 5_000 })
+    await page.keyboard.type('xy')
+    await expect(search(page)).toHaveValue('xy')
+    await expect(composer).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
+    await expect(composer).toBeFocused({ timeout: 3_000 })
 })

@@ -424,8 +424,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     if (!sessionId) return
                     e.preventDefault()
                     e.stopPropagation()
-                    // a held chip key's repeats are not presses: they would flicker the chat between filtered and not
-                    if (e.repeat && (action === 'chatOnlyMine' || action === 'chatHideAgents')) return
+                    // a held chip key's repeats are not presses: they would flicker the chat between filtered and not;
+                    // behind a dialog (New session, a confirm) the chat would change out of sight (as the view keys, #294)
+                    if ((action === 'chatOnlyMine' || action === 'chatHideAgents') && (e.repeat || dialogInFront())) return
                     console.log(`[Shortcuts] matched: ${action}`)
                     run(sessionId)
                     return
@@ -516,8 +517,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 nextSession: () => navigateSession(1),
                 prevSession: () => navigateSession(-1),
                 // a held key steps once — a repeat would run back through the whole history unseen
-                sessionHistoryBack: () => { if (!e.repeat) onSessionHistory(-1) },
-                sessionHistoryForward: () => { if (!e.repeat) onSessionHistory(1) },
+                sessionHistoryBack: () => { if (!e.repeat && !dialogInFront()) onSessionHistory(-1) },
+                sessionHistoryForward: () => { if (!e.repeat && !dialogInFront()) onSessionHistory(1) },
                 nextTab: () => onStepTab(1),
                 prevTab: () => onStepTab(-1),
                 nextWorkspace: () => navigateWorkspace(1),

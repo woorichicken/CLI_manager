@@ -193,3 +193,44 @@ test('T335 team lead: at 640 the header\'s «Select a workspace» stays one line
     const tabRow = await page.locator('[data-page-tab="app:loop"]').boundingBox()
     expect(box!.y + box!.height).toBeLessThanOrEqual(tabRow!.y + 0.5)
 })
+
+/**
+ * Review of the fix (no report): giving the keyboard back must not type into a session nobody gave it to.
+ *  - the sidebar search closed while the Map is in front: the terminal under the Map does not get it;
+ *  - the Control API shows another session while the Map is in front (the Map goes back): that session's terminal
+ *    does not get the keyboard (App keeps an API-shown session's terminal unfocused on purpose).
+ */
+test('T335 review: no keyboard for a session under a page, nor for one the Control API brought forward', async () => {
+    test.setTimeout(150_000)
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t335-api-'))
+    dirs.push(ws)
+    const home = path.join(ws, '.clim')
+    const OTHER = 's-t335-other'
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-t335a', name: 'T335 api', path: ws, sessions: [{ id: S, name: 'T335 shell' }, { id: OTHER, name: 'T335 other' }] }],
+        { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_HOME: home } })
+    const { app, page } = ctx
+    await resizeMainWindow(app, 1200, 800)
+    await page.getByText('T335 shell', { exact: true }).first().click()
+    await page.waitForFunction((ids) => ids.every((id) => (window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().includes(id)), [S, OTHER], { timeout: 30_000 })
+    await page.locator(`[data-session-id="${S}"] .xterm-screen`).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${S}`)
+
+    // the sidebar search over the Map, closed by Esc: the terminal under the Map stays without the keyboard
+    await press(app, 'L', ['meta', 'shift'])
+    await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:map', { timeout: 5_000 })
+    await press(app, 'S', ['meta', 'shift'])
+    await expect(page.getByTestId('sidebar-search-input')).toBeFocused({ timeout: 3_000 })
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('sidebar-search-input')).toHaveCount(0)
+    await page.waitForTimeout(800)
+    expect(await keyboardAt(page)).not.toMatch(/^terminal:/)
+    await expect(pageInFront(page)).toHaveAttribute('data-page-tab', 'app:map')
+
+    // the Control API shows the other session while the Map is in front
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf8')) as { url: string; token: string }
+    const res = await fetch(`${discovery.url}/v1/sessions/${OTHER}/focus`, { method: 'POST', headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't335' } })
+    expect(res.status).toBe(200)
+    await expect(pageInFront(page)).toHaveCount(0, { timeout: 5_000 })
+    await page.waitForTimeout(1_500)
+    expect(await keyboardAt(page)).not.toBe(`terminal:${OTHER}`)
+})
