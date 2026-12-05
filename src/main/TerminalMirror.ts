@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { TerminalManager } from './TerminalManager'
 import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
-import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats } from './eraseStats'
+import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
 
 /**
@@ -128,13 +128,16 @@ interface Mirror {
     title: string | null
     /** Per-second CSI move/erase counts over the last 60s (numbers only, no text). */
     eraseStats: EraseStatsWindow
+    /** Suppresses erase-stats recording while replaying saved history + marker in seed(). */
+    seeding: boolean
 }
 
 export interface MirrorResizeEvent {
     cols: number
     rows: number
     delta: ResizeBufferDelta
-    eraseStats: string
+    /** Pre-resize 60s CSI summary folded onto `resized` detail; omitted when all counters are 0. */
+    eraseStats?: string
 }
 
 export interface SnapshotOptions {
@@ -182,6 +185,8 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.exited = false
             mirror.partial = false
+            // In-place restart reuses the mirror; drop the previous run's CSI stats.
+            mirror.eraseStats.reset()
             this.resize(mirror, cols, rows)
         })
         terminals.events.on('resized', (id, cols, rows) => {
@@ -218,24 +223,24 @@ export class TerminalMirror {
         const serializer = new SerializeAddon()
         term.loadAddon(serializer)
         const eraseStats = new EraseStatsWindow()
-        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats }
+        const mirror: Mirror = { term, serializer, lastOutputAt: 0, outputCount: 0, exited: false, partial: this.terminals.hasTerminal(id), title: null, eraseStats, seeding: false }
         // All CSI handlers return false so xterm's default rendering runs unchanged.
         // Uses lastOutputAt (updated once per output chunk) to avoid Date.now() per CSI sequence.
         term.parser.registerCsiHandler({ final: 'A' }, (params) => {
-            eraseStats.recordCuu(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            if (!mirror.seeding) eraseStats.recordCuu(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
             return false
         })
         term.parser.registerCsiHandler({ final: 'B' }, (params) => {
-            eraseStats.recordCud(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            if (!mirror.seeding) eraseStats.recordCud(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
             return false
         })
         term.parser.registerCsiHandler({ final: 'K' }, (params) => {
-            eraseStats.recordEl(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            if (!mirror.seeding) eraseStats.recordEl(csiParam(params), mirror.lastOutputAt || this.now(), term.cols, term.rows)
             return false
         })
         term.parser.registerCsiHandler({ final: 'J' }, (params) => {
             const param = csiParam(params)
-            eraseStats.recordEd(param, mirror.lastOutputAt || this.now(), term.cols, term.rows)
+            if (!mirror.seeding) eraseStats.recordEd(param, mirror.lastOutputAt || this.now(), term.cols, term.rows)
             if (param === ERASE_SCROLLBACK_PARAM) this.onScrollbackErased?.(id)
             return false
         })
@@ -260,12 +265,17 @@ export class TerminalMirror {
         this.attach(id, size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
+        mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
                 // The saved cursor may sit inside the old screen (an agent's
                 // input box); writing the marker there would overwrite it.
                 // A full clear (with scrollOnEraseInDisplay) moves everything into scrollback.
-                mirror.term.write(cursorBelowContent(mirror.term) + marker + '\x1b[2J\x1b[H', () => resolve())
+                mirror.term.write(cursorBelowContent(mirror.term) + marker + '\x1b[2J\x1b[H', () => {
+                    mirror.seeding = false
+                    mirror.eraseStats.reset()
+                    resolve()
+                })
             })
         })
     }
@@ -715,7 +725,9 @@ export class TerminalMirror {
 
     private applyResize(id: string, mirror: Mirror, cols: number, rows: number): void {
         if (cols <= 0 || rows <= 0 || (mirror.term.cols === cols && mirror.term.rows === rows)) return
-        const eraseStats = formatEraseStats(mirror.eraseStats.snapshot(this.now(), mirror.term.cols, mirror.term.rows))
+        const preCols = mirror.term.cols
+        const preRows = mirror.term.rows
+        const eraseStats = formatEraseStatsForResize(mirror.eraseStats.snapshot(this.now(), preCols, preRows), preCols, preRows)
         const lenBefore = mirror.term.buffer.active.length
         const baseYBefore = mirror.term.buffer.active.baseY
         // Same as the renderer's xterm (TerminalView), so the two copies of history stay alike.
@@ -726,7 +738,7 @@ export class TerminalMirror {
             cols,
             rows,
             delta: { lenBefore, lenAfter, baseYBefore, baseYAfter },
-            eraseStats
+            ...(eraseStats !== undefined ? { eraseStats } : {})
         })
     }
 }

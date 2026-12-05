@@ -44,6 +44,8 @@ interface ResizeRunStart {
     fromSize: string
     lenBefore?: number
     baseYBefore?: number
+    /** Pre-resize 60s erase-stats captured at the start of the drag (preserved across coalesced frames). */
+    preEraseStats?: string
 }
 
 interface StoredEvent {
@@ -128,19 +130,17 @@ export class TerminalEventLog {
                     baseYAfter: delta.baseYAfter
                 }
                 : delta
-            last.detail = formatResizeDetail(last.resizeRun.fromSize, to, mergedDelta)
+            last.detail = formatResizeDetail(last.resizeRun.fromSize, to, mergedDelta, last.resizeRun.preEraseStats)
             last.count++
             last.at = at
             return
         }
-        if (preEraseStats) {
-            this.push(events, EVENTS_PER_TERMINAL, 'erase-stats', preEraseStats)
-        }
-        const detail = formatResizeDetail(from, to, delta)
+        const detail = formatResizeDetail(from, to, delta, preEraseStats)
         const resizeRun: ResizeRunStart | undefined = from
             ? {
                 fromSize: from,
-                ...(delta ? { lenBefore: delta.lenBefore, baseYBefore: delta.baseYBefore } : {})
+                ...(delta ? { lenBefore: delta.lenBefore, baseYBefore: delta.baseYBefore } : {}),
+                ...(preEraseStats ? { preEraseStats } : {})
             }
             : undefined
         this.push(events, EVENTS_PER_TERMINAL, 'resized', detail, resizeRun)
@@ -196,10 +196,12 @@ function sizeLabel(cols: number, rows: number): string {
     return `${cols}x${rows}`
 }
 
-function formatResizeDetail(from: string | undefined, to: string, delta?: ResizeBufferDelta): string {
+function formatResizeDetail(from: string | undefined, to: string, delta?: ResizeBufferDelta, preEraseStats?: string): string {
     const sizePart = from ? `${from}${RESIZE_ARROW}${to}` : to
-    if (!delta) return sizePart
-    return `${sizePart} len ${delta.lenBefore}${RESIZE_ARROW}${delta.lenAfter} baseY ${delta.baseYBefore}${RESIZE_ARROW}${delta.baseYAfter}`
+    const withDelta = delta
+        ? `${sizePart} len ${delta.lenBefore}${RESIZE_ARROW}${delta.lenAfter} baseY ${delta.baseYBefore}${RESIZE_ARROW}${delta.baseYAfter}`
+        : sizePart
+    return preEraseStats ? `${withDelta} · ${preEraseStats}` : withDelta
 }
 
 function toRecord(event: StoredEvent): TerminalEventRecord {

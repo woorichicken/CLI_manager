@@ -369,8 +369,7 @@ test.describe('T32 app', () => {
         const resized = (await terminalContext(page, SESSION)).terminal!
         const last = resized.events.at(-1)
         expect(last?.kind).toBe('resized')
-        expect(last?.detail).toMatch(new RegExp(`^\\d+x\\d+→${resized.size!.cols}x${resized.size!.rows} len \\d+→\\d+ baseY \\d+→\\d+$`))
-        expect(resized.events.at(-2)?.kind).toBe('erase-stats')
+        expect(last?.detail).toMatch(new RegExp(`^\\d+x\\d+→${resized.size!.cols}x${resized.size!.rows} len \\d+→\\d+ baseY \\d+→\\d+ · 60s (?:\\d+x\\d+(?:→\\d+x\\d+)? )?cuu=\\d+\\(max \\d+\\) cudMax=\\d+ EL=\\d+/\\d+/\\d+ ED=\\d+/\\d+/\\d+/\\d+$`))
         expect(resized.eraseStats).toMatch(/^60s \d+x\d+/)
 
         await writeToTerminal(page, SESSION, 'exit 3\r')

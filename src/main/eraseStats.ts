@@ -8,6 +8,12 @@
  */
 
 export const ERASE_STATS_WINDOW_SECONDS = 60
+const MAX_UINT32 = 0xffff_ffff
+
+function clampCount(n: number): number {
+    if (!(n > 0)) return 1
+    return n > MAX_UINT32 ? MAX_UINT32 : Math.floor(n)
+}
 
 export interface EraseStatsSnapshot {
     windowSec: number
@@ -50,6 +56,8 @@ export class EraseStatsWindow {
     private bucket(nowMs: number, cols: number, rows: number): number {
         const s = Math.floor(nowMs / 1000)
         const idx = ((s % ERASE_STATS_WINDOW_SECONDS) + ERASE_STATS_WINDOW_SECONDS) % ERASE_STATS_WINDOW_SECONDS
+        // Note: if the wall clock steps backward by an exact multiple of 60s, this slot
+        // resets and drops that single second's counts; acceptable for diagnostic counters.
         if (this.sec[idx] !== s) {
             this.sec[idx] = s
             this.cuuCount[idx] = 0
@@ -68,15 +76,20 @@ export class EraseStatsWindow {
         return idx
     }
 
+    /** Clears all buckets (used after restoring saved scrollback or restarting a pty in place). */
+    reset(): void {
+        this.sec.fill(-1)
+    }
+
     recordCuu(n: number, nowMs: number, cols: number, rows: number): void {
-        const count = n > 0 ? n : 1
+        const count = clampCount(n)
         const idx = this.bucket(nowMs, cols, rows)
         this.cuuCount[idx]++
         if (count > this.cuuMax[idx]) this.cuuMax[idx] = count
     }
 
     recordCud(n: number, nowMs: number, cols: number, rows: number): void {
-        const count = n > 0 ? n : 1
+        const count = clampCount(n)
         const idx = this.bucket(nowMs, cols, rows)
         if (count > this.cudMax[idx]) this.cudMax[idx] = count
     }
@@ -159,10 +172,33 @@ export class EraseStatsWindow {
     }
 }
 
+/** True when at least one tracked CSI sequence occurred inside the 60s window. */
+export function hasEraseStats(stats: EraseStatsSnapshot): boolean {
+    return stats.cuuCount > 0 || stats.cudMax > 0
+        || stats.el[0] > 0 || stats.el[1] > 0 || stats.el[2] > 0
+        || stats.ed[0] > 0 || stats.ed[1] > 0 || stats.ed[2] > 0 || stats.ed[3] > 0
+}
+
 /** One-line human-readable summary of recent control sequences (numbers only). */
 export function formatEraseStats(stats: EraseStatsSnapshot): string {
     const size = stats.fromCols !== stats.cols || stats.fromRows !== stats.rows
         ? `${stats.fromCols}x${stats.fromRows}→${stats.cols}x${stats.rows}`
         : `${stats.cols}x${stats.rows}`
     return `${stats.windowSec}s ${size} cuu=${stats.cuuCount}(max ${stats.cuuMax}) cudMax=${stats.cudMax} EL=${stats.el[0]}/${stats.el[1]}/${stats.el[2]} ED=${stats.ed[0]}/${stats.ed[1]}/${stats.ed[2]}/${stats.ed[3]}`
+}
+
+/**
+ * Compact one-line tail appended to a `resized` event detail.
+ * Returns undefined when all counters are 0 so idle resizes stay short,
+ * and omits `cols×rows` when it already matches the resize's starting size.
+ */
+export function formatEraseStatsForResize(stats: EraseStatsSnapshot, preCols: number, preRows: number): string | undefined {
+    if (!hasEraseStats(stats)) return undefined
+    const counts = `cuu=${stats.cuuCount}(max ${stats.cuuMax}) cudMax=${stats.cudMax} EL=${stats.el[0]}/${stats.el[1]}/${stats.el[2]} ED=${stats.ed[0]}/${stats.ed[1]}/${stats.ed[2]}/${stats.ed[3]}`
+    const sizeMatches = stats.fromCols === preCols && stats.fromRows === preRows && stats.cols === preCols && stats.rows === preRows
+    if (sizeMatches) return `${stats.windowSec}s ${counts}`
+    const size = stats.fromCols !== stats.cols || stats.fromRows !== stats.rows
+        ? `${stats.fromCols}x${stats.fromRows}→${stats.cols}x${stats.rows}`
+        : `${stats.cols}x${stats.rows}`
+    return `${stats.windowSec}s ${size} ${counts}`
 }

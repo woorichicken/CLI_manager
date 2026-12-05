@@ -1172,15 +1172,16 @@ export type TerminalEventKind =
     /** The user cleared the terminal (Cmd+K). */
     | 'cleared'
     /**
-     * The pty changed size, as `80x30→111x43`. A run of them (a window drag) is one
-     * record from its first size to its last. Rows that grow pull scrollback lines
-     * onto the screen, where a TUI's next repaint erases them.
+     * The pty changed size, as `80x30→111x43`, with mirror buffer length / baseY deltas
+     * (`len 2043→1987 baseY 2000→1944`) and, when non-zero, the pre-resize 60s CSI erase
+     * stats folded onto the end (` · 60s cuu=… cudMax=… EL=… ED=…`). A run of them
+     * (a window drag) collapses into one record from its first size/length/stats to its
+     * last size/length. Rows that grow pull scrollback lines onto the screen, where a
+     * TUI's next repaint erases them.
      */
     | 'resized'
     /** The program sent CSI 3 J, which deletes the scrollback — earlier conversation is gone. */
     | 'scrollback-erased'
-    /** Control-sequence counts from the 60s before a resize (numbers only, no text). */
-    | 'erase-stats'
     /** The program in the pty exited by itself. */
     | 'exited'
     /** The app closed the pty (session deleted or restarted). */

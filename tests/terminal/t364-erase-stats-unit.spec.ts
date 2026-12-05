@@ -5,6 +5,7 @@ import { join } from 'path'
 import { Terminal } from '@xterm/headless'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { TerminalEventLog } from '../../src/main/TerminalEventLog'
+import { EraseStatsWindow } from '../../src/main/eraseStats'
 import { buildFeedbackTerminalContext } from '../../src/main/feedbackTerminalContext'
 import { resizeKeepingBottom } from '../../src/shared/terminalResize'
 import { terminalExtra, withTerminalEvents } from '../../src/renderer/src/components/Feedback/terminalContext'
@@ -16,8 +17,11 @@ import type { TerminalManager } from '../../src/main/TerminalManager'
  * Uses a real TerminalMirror (headless xterm) over a fake TerminalManager and fake clock:
  *  - Known CSI bytes produce exact 60s window counts (CUU, CUD, EL 0/1/2, ED 0/1/2/3, cols×rows).
  *  - Entries expire after 60s (checked at 61s with fake clock).
- *  - Resize records pre-resize `erase-stats` + `resized` with `len before→after baseY before→after`,
- *    preserving start→end coalescing across rapid drag resizes.
+ *  - Resize folds pre-resize 60s stats (when non-zero) onto `resized` detail after `len`/`baseY`
+ *    deltas, preserving drag-start stats and start→end lengths across coalescing, and keeping
+ *    drag-start + first `scrollback-erased` inside EVENTS_PER_TERMINAL.
+ *  - `seed()` and in-place restart (`created`) reset erase stats so only live output is counted.
+ *  - Oversized CUU/CUD params clamp to Uint32 max rather than wrapping to 0.
  *  - Neither stats nor events ever contain terminal text (sentinel appears 0 times).
  *  - Rendering buffer is identical to a bare headless xterm without CSI handlers (replaying e6-rows).
  */
@@ -152,7 +156,7 @@ test.describe('T364 erase-stats (A2) and resize buffer delta (A3) units', () => 
         mirror.disposeAll()
     })
 
-    test('records buffer len and baseY delta on resize, coalescing drags from start to end with one erase-stats line', async () => {
+    test('folds pre-resize erase stats into resized detail, keeps drag-start stats across coalescing, and omits all-zero tail (F1)', async () => {
         let now = Date.parse('2026-12-05T10:00:00Z')
         const terminals = fakeTerminals(80, 10)
         const mirror = new TerminalMirror(terminals as unknown as TerminalManager, () => now)
@@ -170,10 +174,14 @@ test.describe('T364 erase-stats (A2) and resize buffer delta (A3) units', () => 
         const lenBefore = mirrorTerm.buffer.active.length
         const baseYBefore = mirrorTerm.buffer.active.baseY
 
-        // Rapid drag: 80x10 -> 100x10 -> 120x10 within 400ms (must coalesce into 1 resized record, 1 erase-stats)
+        // Rapid drag: 80x10 -> 100x10, mid-drag CSI output, then 100x10 -> 120x10 within 400ms.
+        // Must coalesce into ONE resized record preserving drag-start stats (not mid-drag stats).
         now += 1000
         terminals.events.emit('resized', 's1', 100, 10)
-        now += 200
+        now += 100
+        terminals.events.emit('output', 's1', `${ESC}[9A${ESC}[2K`)
+        await mirror.flush('s1')
+        now += 100
         terminals.events.emit('resized', 's1', 120, 10)
 
         const lenAfter = mirrorTerm.buffer.active.length
@@ -182,16 +190,15 @@ test.describe('T364 erase-stats (A2) and resize buffer delta (A3) units', () => 
         expect(baseYAfter).toBeLessThan(baseYBefore)
 
         const events = log.events('s1')
-        expect(events.map((e) => e.kind)).toEqual(['started', 'erase-stats', 'resized'])
-        expect(events[1].detail).toBe('60s 80x10 cuu=1(max 5) cudMax=0 EL=0/0/3 ED=1/0/0/0')
-        expect(events[2]).toMatchObject({
+        expect(events.map((e) => e.kind)).toEqual(['started', 'resized'])
+        expect(events[1]).toMatchObject({
             kind: 'resized',
-            detail: `80x10→120x10 len ${lenBefore}→${lenAfter} baseY ${baseYBefore}→${baseYAfter}`,
+            detail: `80x10→120x10 len ${lenBefore}→${lenAfter} baseY ${baseYBefore}→${baseYAfter} · 60s cuu=1(max 5) cudMax=0 EL=0/0/3 ED=1/0/0/0`,
             count: 2
         })
 
-        // A later resize after COALESCE_WINDOW_MS starts a new erase-stats + resized pair
-        now += 10_000
+        // After 61s all CSI counts expire: a resize with all-zero stats omits the ` · 60s …` tail.
+        now += 61_000
         const lenBefore2 = mirrorTerm.buffer.active.length
         const baseYBefore2 = mirrorTerm.buffer.active.baseY
         terminals.events.emit('resized', 's1', 120, 14)
@@ -199,13 +206,113 @@ test.describe('T364 erase-stats (A2) and resize buffer delta (A3) units', () => 
         const baseYAfter2 = mirrorTerm.buffer.active.baseY
 
         const events2 = log.events('s1')
-        expect(events2.map((e) => e.kind)).toEqual(['started', 'erase-stats', 'resized', 'erase-stats', 'resized'])
-        expect(events2[4]).toMatchObject({
+        expect(events2.map((e) => e.kind)).toEqual(['started', 'resized', 'resized'])
+        expect(events2[2]).toMatchObject({
             kind: 'resized',
             detail: `120x10→120x14 len ${lenBefore2}→${lenAfter2} baseY ${baseYBefore2}→${baseYAfter2}`
         })
-        expect(events2[4].count).toBeUndefined()
+        expect(events2[2].detail).not.toContain('60s')
+        expect(events2[2].count).toBeUndefined()
         mirror.disposeAll()
+    })
+
+    test('vertical drag interleaved with scrollback-erased keeps drag-start and first scrollback-erased within EVENTS_PER_TERMINAL (F1)', async () => {
+        let now = Date.parse('2026-12-05T10:00:00Z')
+        const terminals = fakeTerminals(100, 40)
+        const mirror = new TerminalMirror(terminals as unknown as TerminalManager, () => now)
+        const log = new TerminalEventLog(terminals as unknown as TerminalManager, () => now, { resizeSource: 'mirror' })
+        mirror.onScrollbackErased = (id) => log.record(id, 'scrollback-erased')
+        mirror.onResized = (id, info) => log.recordResize(id, info.cols, info.rows, info.delta, info.eraseStats)
+
+        terminals.events.emit('created', 's1', 100, 40)
+        terminals.events.emit('output', 's1', `${ESC}[4A${ESC}[2K`)
+        await mirror.flush('s1')
+
+        // 13 vertical drag steps with a CSI 3J (scrollback-erased) between each frame:
+        // folded: 1 started + 13 * 2 = 27 <= 30 (all preserved);
+        // separate erase-stats would be 1 + 13 * 3 = 40 > 30 (evicts started, first resized, first scrollback-erased).
+        for (let i = 1; i <= 13; i++) {
+            now += 30
+            terminals.events.emit('resized', 's1', 100, 40 - i)
+            now += 10
+            terminals.events.emit('output', 's1', `${ESC}[3J`)
+            await mirror.flush('s1')
+        }
+
+        const events = log.events('s1')
+        expect(events).toHaveLength(27)
+        expect(events[0].kind).toBe('started')
+        expect(events[1].kind).toBe('resized')
+        expect(events[1].detail).toContain('100x40→100x39')
+        expect(events[1].detail).toContain(' · 60s cuu=1(max 4)')
+        expect(events[2].kind).toBe('scrollback-erased')
+        mirror.disposeAll()
+    })
+
+    test('resets erase stats after seed() and after in-place restart so only live program output is counted (F2)', async () => {
+        let now = Date.parse('2026-12-05T10:00:00Z')
+        const terminals = fakeTerminals(80, 24)
+        const mirror = new TerminalMirror(terminals as unknown as TerminalManager, () => now)
+
+        // Restored history contains CSI moves/erases, plus seed() itself writes ESC[2J for the marker.
+        const savedHistory = `old line\r\n${ESC}[7A${ESC}[2K${ESC}[2Jrestored\r\n`
+        await mirror.seed('s1', { cols: 80, rows: 24 }, savedHistory, '── Restored ──\r\n')
+
+        // Immediately after seed(): stats must be all zero (neither saved history nor seed's 2J counted).
+        expect(mirror.eraseStats('s1')).toMatchObject({
+            cuuCount: 0,
+            cuuMax: 0,
+            cudMax: 0,
+            el: [0, 0, 0],
+            ed: [0, 0, 0, 0]
+        })
+
+        // After pty starts and emits live output, only the live output is counted.
+        terminals.events.emit('created', 's1', 80, 24)
+        terminals.events.emit('output', 's1', `${ESC}[3A${ESC}[2K`)
+        await mirror.flush('s1')
+        expect(mirror.eraseStats('s1')).toMatchObject({
+            cuuCount: 1,
+            cuuMax: 3,
+            el: [0, 0, 1],
+            ed: [0, 0, 0, 0]
+        })
+
+        // In-place restart within 60s: `created` on the same mirror resets the previous run's stats.
+        now += 5_000
+        terminals.events.emit('exited', 's1', { by: 'program', exitCode: 0 })
+        terminals.events.emit('created', 's1', 80, 24)
+        expect(mirror.eraseStats('s1')).toMatchObject({
+            cuuCount: 0,
+            cuuMax: 0,
+            cudMax: 0,
+            el: [0, 0, 0],
+            ed: [0, 0, 0, 0]
+        })
+
+        // Only output from the restarted run is counted.
+        terminals.events.emit('output', 's1', `${ESC}[2B${ESC}[J`)
+        await mirror.flush('s1')
+        expect(mirror.eraseStats('s1')).toMatchObject({
+            cuuCount: 0,
+            cuuMax: 0,
+            cudMax: 2,
+            el: [0, 0, 0],
+            ed: [1, 0, 0, 0]
+        })
+        mirror.disposeAll()
+    })
+
+    test('clamps oversized CUU/CUD parameters to Uint32 max instead of wrapping to 0 (F4)', () => {
+        const win = new EraseStatsWindow()
+        const now = Date.parse('2026-12-05T10:00:00Z')
+        win.recordCuu(4294967296, now, 80, 24)
+        win.recordCud(4294967296 * 2, now, 80, 24)
+        expect(win.snapshot(now, 80, 24)).toMatchObject({
+            cuuCount: 1,
+            cuuMax: 0xffff_ffff,
+            cudMax: 0xffff_ffff
+        })
     })
 
     test('never leaks terminal output text into stats, events, or feedback diagnostics', async () => {
