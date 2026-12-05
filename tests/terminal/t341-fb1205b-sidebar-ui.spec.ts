@@ -213,8 +213,14 @@ test('48eced07: 4-pane split at 900px and 640px keeps session name visible and c
                 const hRect = h.getBoundingClientRect()
                 const session = h.querySelector<HTMLElement>('[data-crumb="session"]')
                 const close = h.querySelector<HTMLElement>('button[title="Remove from split"]')
+                const grid = h.querySelector<HTMLElement>('button[title="Open in Grid Window"]')
+                const git = h.querySelector<HTMLElement>('button[title="Git Panel"]')
+                const search = h.querySelector<HTMLElement>('button[title="Search Files"]')
+                const settings = h.querySelector<HTMLElement>('button[title="Settings"]')
                 const sRect = session?.getBoundingClientRect()
                 const cRect = close?.getBoundingClientRect()
+                const gridRect = grid?.getBoundingClientRect()
+                const gitRect = git?.getBoundingClientRect()
                 return {
                     id: h.getAttribute('data-pane-header'),
                     headerWidth: Math.round(hRect.width),
@@ -223,7 +229,13 @@ test('48eced07: 4-pane split at 900px and 640px keeps session name visible and c
                     sessionText: session?.textContent ?? '',
                     sessionWidth: sRect ? Math.round(sRect.width) : 0,
                     closeRight: cRect ? Math.round(cRect.right) : 0,
-                    closeWidth: cRect ? Math.round(cRect.width) : 0
+                    closeWidth: cRect ? Math.round(cRect.width) : 0,
+                    gridWidth: gridRect ? Math.round(gridRect.width) : 0,
+                    gridRight: gridRect ? Math.round(gridRect.right) : 0,
+                    gitWidth: gitRect ? Math.round(gitRect.width) : 0,
+                    gitRight: gitRect ? Math.round(gitRect.right) : 0,
+                    hasSearch: Boolean(search),
+                    hasSettings: Boolean(settings)
                 }
             })
         )
@@ -251,6 +263,13 @@ test('48eced07: 4-pane split at 900px and 640px keeps session name visible and c
         expect.soft(pane.closeRight, `640px pane ${pane.id} close inside pane (closeRight=${pane.closeRight}, headerRight=${pane.headerRight})`).toBeLessThanOrEqual(pane.headerRight + 1)
         expect.soft(pane.closeWidth, `640px pane ${pane.id} close button full width`).toBeGreaterThanOrEqual(16)
         expect.soft(pane.headerOverflow, `640px pane ${pane.id} header no overflow`).toBe(false)
+        // PR #300 review: Git and Grid have no shortcuts in split view, so tight hides only Search/Settings.
+        expect.soft(pane.gridWidth, `640px pane ${pane.id} Grid button kept visible`).toBeGreaterThanOrEqual(14)
+        expect.soft(pane.gridRight, `640px pane ${pane.id} Grid button inside pane`).toBeLessThanOrEqual(pane.headerRight + 1)
+        expect.soft(pane.gitWidth, `640px pane ${pane.id} Git button kept visible`).toBeGreaterThanOrEqual(14)
+        expect.soft(pane.gitRight, `640px pane ${pane.id} Git button inside pane`).toBeLessThanOrEqual(pane.headerRight + 1)
+        expect.soft(pane.hasSearch, `640px tight pane ${pane.id} hides Search`).toBe(false)
+        expect.soft(pane.hasSettings, `640px tight pane ${pane.id} hides Settings`).toBe(false)
     }
 })
 
@@ -391,6 +410,11 @@ test('ecad684c: Tab walk through sidebar skips invisible Delete buttons and open
     }
     await page.locator('[data-session-item="s-1"]').click()
     await expect(page.locator('[data-session-breadcrumb] [data-crumb="session"]')).toHaveText('Release prep')
+    // Wait for s-1's terminal to take initial focus so it does not steal focus mid-Tab-walk,
+    // and move pointer away from the sidebar so hover states do not affect keyboard walk or focus checks.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.className ?? '')).toContain('xterm-helper-textarea')
+    await page.mouse.move(900, 400)
+    await page.waitForTimeout(200)
 
     // Spy on dialog.showMessageBox so accidental Delete confirmation cannot block the test
     await app.evaluate(({ dialog }) => {
@@ -458,7 +482,16 @@ test('ecad684c: Tab walk through sidebar skips invisible Delete buttons and open
 
         if (info.sessionId === 's-2' && info.title !== 'Delete session') {
             landedOnVerifyShell = true
-            // Press Enter on the focused session row -> should open s-2, NOT trigger Delete!
+            // Held-key repeat Enter on a session row must be ignored so repeats do not leak into the terminal.
+            await page.evaluate(() => {
+                document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, repeat: true }))
+            })
+            await page.waitForTimeout(100)
+            expect.soft(
+                await page.locator('[data-session-breadcrumb] [data-crumb="session"]').textContent(),
+                'repeat Enter on session row is ignored'
+            ).toBe('Release prep')
+            // Press real Enter on the focused session row -> should open s-2, NOT trigger Delete!
             await page.keyboard.press('Enter')
             break
         }
@@ -476,4 +509,18 @@ test('ecad684c: Tab walk through sidebar skips invisible Delete buttons and open
     }
     const dialogCalls = await app.evaluate(() => (globalThis as unknown as { __t341DialogCalls?: number }).__t341DialogCalls ?? 0)
     expect.soft(dialogCalls, 'no delete confirmation dialog triggered').toBe(0)
+
+    // PR #300 review: focusing a workspace hover button (as a mouse click does) must not pin its action bar visible
+    // after the pointer leaves the row.
+    await page.mouse.move(900, 400)
+    await page.evaluate(() => {
+        const btn = document.querySelector<HTMLButtonElement>('[data-workspace-item="ws-a"] button[title="Open in editor"]')
+        btn?.focus()
+    })
+    await page.waitForTimeout(250)
+    const wsActionOpacity = await page.evaluate(() => {
+        const btn = document.querySelector<HTMLButtonElement>('[data-workspace-item="ws-a"] button[title="Open in editor"]')
+        return btn ? parseFloat(getComputedStyle(btn.parentElement!).opacity) : -1
+    })
+    expect.soft(wsActionOpacity, 'workspace hover action bar stays hidden when button has focus without hover').toBe(0)
 })

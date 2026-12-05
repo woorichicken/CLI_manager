@@ -39,8 +39,9 @@ interface SplitTerminalHeaderProps {
 }
 
 /**
- * Below this compact pane width (px), hide secondary toolbar icons (Search, Grid, Git, Settings)
- * so the session name stays readable and the close button never clips off the pane edge (48eced07).
+ * Below this compact pane width (px), hide only the buttons that still have keyboard shortcuts
+ * (Settings ⌘, and Search ⌘P) and the visual grip icon (the header stays draggable). Git Panel and
+ * Open in Grid Window have no shortcuts in split view, so they stay visible (48eced07, PR #300 review).
  */
 const COMPACT_TIGHT_WIDTH = 250
 
@@ -155,7 +156,7 @@ export function SplitTerminalHeader({
             ref={headerRef}
             data-pane-header={session.id}
             data-pane-wide={wide ? 'true' : 'false'}
-            className={`pane-header ${wide ? 'h-10 pl-2 pr-4 gap-2' : tight ? 'h-8 px-1.5 gap-1 overflow-hidden' : 'h-8 px-2 gap-1 overflow-hidden'} flex items-center justify-between border-b shrink-0 transition-colors ${
+            className={`pane-header ${wide ? 'h-10 pl-2 pr-4 gap-2' : tight ? 'h-8 px-1 gap-1 overflow-hidden' : 'h-8 px-2 gap-1 overflow-hidden'} flex items-center justify-between border-b shrink-0 transition-colors ${
                 isDragOver
                     ? 'bg-blue-500/20 border-blue-500/50'
                     : isActive
@@ -235,48 +236,49 @@ export function SplitTerminalHeader({
     }
 
     function renderCompactActions() {
+        const pad = tight ? 'p-0.5' : 'p-1'
         return (
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className={`flex items-center ${tight ? 'gap-0' : 'gap-0.5'} shrink-0`}>
                 {isAgentSession(session) && <SessionViewToggle sessionId={session.id} compact />}
                 {!tight && (
-                    <>
-                        <button
-                            onClick={handleSearchClick}
-                            className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                            title="Search Files"
-                            disabled={!workspace?.path}
-                        >
-                            <Search size={12} className="text-gray-400" />
-                        </button>
-                        <button
-                            onClick={handleFullscreenClick}
-                            className="p-1 hover:bg-white/10 rounded transition-colors"
-                            title="Open in Grid Window"
-                        >
-                            <LayoutGrid size={12} className="text-gray-400" />
-                        </button>
-                        {onOpenGit && (
-                            <button
-                                onClick={handleGitClick}
-                                className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                                title="Git Panel"
-                                disabled={!workspace?.path}
-                            >
-                                <GitBranch size={12} className="text-gray-400" />
-                            </button>
-                        )}
-                        <button
-                            onClick={handleSettingsClick}
-                            className="p-1 hover:bg-white/10 rounded transition-colors"
-                            title="Settings"
-                        >
-                            <Settings size={12} className="text-gray-400" />
-                        </button>
-                    </>
+                    <button
+                        onClick={handleSearchClick}
+                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        title="Search Files"
+                        disabled={!workspace?.path}
+                    >
+                        <Search size={12} className="text-gray-400" />
+                    </button>
+                )}
+                <button
+                    onClick={handleFullscreenClick}
+                    className={`${pad} hover:bg-white/10 rounded transition-colors`}
+                    title="Open in Grid Window"
+                >
+                    <LayoutGrid size={12} className="text-gray-400" />
+                </button>
+                {onOpenGit && (
+                    <button
+                        onClick={handleGitClick}
+                        className={`${pad} hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed`}
+                        title="Git Panel"
+                        disabled={!workspace?.path}
+                    >
+                        <GitBranch size={12} className="text-gray-400" />
+                    </button>
+                )}
+                {!tight && (
+                    <button
+                        onClick={handleSettingsClick}
+                        className="p-1 hover:bg-white/10 rounded transition-colors"
+                        title="Settings"
+                    >
+                        <Settings size={12} className="text-gray-400" />
+                    </button>
                 )}
                 <button
                     onClick={handleRemoveClick}
-                    className={`p-1 hover:bg-red-500/20 rounded transition-colors ${tight ? 'ml-0.5' : 'ml-1'}`}
+                    className={`${pad} hover:bg-red-500/20 rounded transition-colors ${tight ? 'ml-0.5' : 'ml-1'}`}
                     title="Remove from split"
                 >
                     <X size={12} className="text-gray-400 hover:text-red-400" />

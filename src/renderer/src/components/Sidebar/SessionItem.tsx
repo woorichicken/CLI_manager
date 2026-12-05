@@ -581,7 +581,7 @@ export function SessionItem({
                     tabIndex={isRenaming ? -1 : 0}
                     onClick={() => !isRenaming && onSelect(workspace, session)}
                     onKeyDown={(e) => {
-                        if (isRenaming || e.target !== e.currentTarget) return
+                        if (isRenaming || e.repeat || e.target !== e.currentTarget) return
                         if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
                             onSelect(workspace, session)

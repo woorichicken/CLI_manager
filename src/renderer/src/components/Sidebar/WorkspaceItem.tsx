@@ -78,7 +78,7 @@ export function WorkspaceItem({
                 aria-expanded={expanded}
                 onClick={() => onToggleExpand(workspace.id)}
                 onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return
+                    if (e.repeat || e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
                         onToggleExpand(workspace.id)
@@ -135,7 +135,7 @@ export function WorkspaceItem({
                     )}
                 </div>
                 <div className={clsx(
-                    "absolute right-2 flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity bg-[#0f0f12]",
+                    "absolute right-2 flex items-center opacity-0 group-hover:opacity-100 transition-opacity bg-[#0f0f12]",
                     // Home workspace has fewer buttons, so smaller shadow
                     workspace.isHome ? "shadow-[-4px_0_6px_#0f0f12]" : "shadow-[-10px_0_10px_#0f0f12]"
                 )}>

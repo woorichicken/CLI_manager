@@ -59,7 +59,7 @@ export function WorktreeItem({
                 aria-expanded={expanded}
                 onClick={() => onToggleExpand(worktree.id)}
                 onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return
+                    if (e.repeat || e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
                         onToggleExpand(worktree.id)
@@ -87,7 +87,7 @@ export function WorktreeItem({
                         </span>
                     )}
                 </div>
-                <div className="flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                         type="button"
                         tabIndex={-1}
