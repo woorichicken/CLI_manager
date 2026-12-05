@@ -23,6 +23,11 @@ export interface FirstStartInput {
     freshInstall: boolean
     /** CLIMANGER_TEST_USERDATA is set */
     testMode: boolean
+    /**
+     * app.isPackaged. A dev build (`pnpm dev`) reads its own userData folder, often never made: it is not a new
+     * user, and taking 47821 there would leave the installed app's API failing with «port in use».
+     */
+    packaged: boolean
     /** the spec asked for the first-start default (TEST_FIRST_RUN_API_ENV) — read only in test mode */
     testOptIn: boolean
     saved: Partial<ControlApiSettings> | undefined
@@ -33,6 +38,7 @@ export function controlApiToSeed(input: FirstStartInput): ControlApiSettings | n
     if (input.saved) return null
     if (!input.freshInstall) return null
     if (input.testMode) return input.testOptIn ? { ...DEFAULT_CONTROL_API, enabled: true, port: 0 } : null
+    if (!input.packaged) return null
     return { ...DEFAULT_CONTROL_API, enabled: true }
 }
 

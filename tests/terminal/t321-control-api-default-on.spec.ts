@@ -21,6 +21,8 @@ import { APP_ROOT, closeApp, launchAppWithWorkspaces, type LaunchResult } from '
 const SHOTS = process.env.T321_SHOTS
 const LABEL = process.env.T321_LABEL ?? 'after'
 const OPT_IN = { CLIMANAGER_TEST_FIRST_RUN_API: '1' }
+/** main starts the server after the window is up (`void controlApiServer.apply(…)`); an «off» read before that proves nothing */
+const STARTUP_APPLY_GRACE_MS = 2_500
 
 interface Fresh {
     app: ElectronApplication
@@ -141,9 +143,19 @@ test.describe('T321 Control API on by default', () => {
         await expect(ai).toContainText('install the skill')
         await shot(page, '1-card')
 
-        // Settings › Agents shows the switch on
         expect(readSettings(userDataDir).hasCompletedOnboarding).toBe(true)
         expect((readSettings(userDataDir).controlApi as { enabled: boolean }).enabled).toBe(true)
+
+        // a window whose settings copy predates the switch (or lacks it) cannot save it back off
+        await page.evaluate(async () => {
+            const api = (window as unknown as { api: { getSettings: () => Promise<Record<string, unknown>>; saveSettings: (s: Record<string, unknown>) => Promise<boolean> } }).api
+            const current = await api.getSettings()
+            const { controlApi: _dropped, ...withoutSwitch } = current
+            await api.saveSettings(withoutSwitch)
+            await api.saveSettings({ ...current, controlApi: { enabled: false, port: 0, aiFolderName: 'AI Work' } })
+        })
+        expect(readSettings(userDataDir).controlApi).toEqual({ enabled: true, port: 0, aiFolderName: 'AI Work' })
+        expect((await apiState(page)).running).toBe(true)
     })
 
     test('test mode without the opt-in: a new install stays off', async () => {
@@ -152,6 +164,8 @@ test.describe('T321 Control API on by default', () => {
         const { page, userDataDir, climanagerHome } = fresh
         await expect(page.getByRole('button', { name: /Accept and Continue/ })).toBeVisible({ timeout: 30_000 })
         expect(readSettings(userDataDir).controlApi).toBeUndefined()
+        // the startup apply is async: give it time to run before reading «off»
+        await page.waitForTimeout(STARTUP_APPLY_GRACE_MS)
         // not even tried: a try on a taken default port would leave an error
         expect(await apiState(page)).toMatchObject({ running: false, port: null })
         expect((await apiState(page)).error).toBeUndefined()
@@ -167,6 +181,7 @@ test.describe('T321 Control API on by default', () => {
                 env: { ...OPT_IN, CLIMANAGER_HOME: climanagerHome }
             })
             expect(readSettings(ctx.userDataDir).controlApi).toBeUndefined()
+            await ctx.page.waitForTimeout(STARTUP_APPLY_GRACE_MS)
             expect(await apiState(ctx.page)).toMatchObject({ running: false, port: null })
             expect((await apiState(ctx.page)).error).toBeUndefined()
             expect(fs.existsSync(path.join(climanagerHome, 'control-api.json'))).toBe(false)
@@ -186,6 +201,7 @@ test.describe('T321 Control API on by default', () => {
                 env: { ...OPT_IN, CLIMANAGER_HOME: climanagerHome }
             })
             expect(readSettings(ctx.userDataDir).controlApi).toEqual(saved)
+            await ctx.page.waitForTimeout(STARTUP_APPLY_GRACE_MS)
             expect(await apiState(ctx.page)).toMatchObject({ running: false, port: null })
             expect((await apiState(ctx.page)).error).toBeUndefined()
         } finally {

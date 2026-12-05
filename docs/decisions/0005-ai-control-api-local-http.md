@@ -87,7 +87,9 @@ agent driving sessions; with the switch off, the first thing every new user had 
 - **A new install only.** At the first start — no `config.json` in userData before the store is created —
   main saves `controlApi: { enabled: true, port: 47821, aiFolderName: 'AI Work' }`
   (`src/main/controlApiFirstStart.ts`). It is saved as the person's own value, before any window reads the
-  settings, so the welcome screen's whole-settings save keeps it.
+  settings, so the welcome screen's whole-settings save keeps it. Only a packaged app: a dev build (`pnpm dev`)
+  reads its own, often never-made userData and would otherwise take 47821 from the installed app. Settings › Save
+  keeps the stored `controlApi` like it keeps `phone` — a window copy that predates or lacks it cannot turn it back off.
 - **An existing install keeps what it had.** A saved `controlApi` (on or off) is never touched.
   `DEFAULT_CONTROL_API.enabled` stays `false`: it is what an install without a saved value reads, and every
   install from before this change has none unless the person touched Settings > Agents — flipping the
@@ -106,6 +108,11 @@ agent driving sessions; with the switch off, the first thing every new user had 
   Mac only (127.0.0.1), every call needs the token, turned off in Settings › Agents — and the step is left
   with installing the skill. The line follows the server's real state, not the setting: a port already in use
   shows «Turn on» again.
+
+The server starts before the welcome screen's «Accept and Continue» — the first-run card that says it is on comes
+after it. Accepted with the decision: the welcome screen does not ask about it, and Settings › Agents turns it off.
+A userData folder that loses its `config.json` (deleted, restored from a backup without it) reads as a new install
+and comes back on.
 
 What this opens that «off» did not: any process running as the user can read the token (the trust boundary in
 Consequences above) and drive every session from the first start, before the person has heard of the API.

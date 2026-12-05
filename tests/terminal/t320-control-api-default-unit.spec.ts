@@ -20,14 +20,14 @@ const ON = { ...DEFAULT_CONTROL_API, enabled: true }
 
 test.describe('T320 Control API first start', () => {
     test('a new install is turned on, on the default port', () => {
-        expect(controlApiToSeed({ freshInstall: true, testMode: false, testOptIn: false, saved: undefined }))
+        expect(controlApiToSeed({ freshInstall: true, testMode: false, packaged: true, testOptIn: false, saved: undefined }))
             .toEqual({ enabled: true, port: 47821, aiFolderName: 'AI Work' })
     })
 
     test('an existing install without a saved value keeps the old default (off)', () => {
-        expect(controlApiToSeed({ freshInstall: false, testMode: false, testOptIn: false, saved: undefined })).toBeNull()
-        // what main reads for it: nothing saved → the default, which stays off
-        expect({ ...DEFAULT_CONTROL_API, ...({} as Partial<typeof DEFAULT_CONTROL_API>) }.enabled).toBe(false)
+        expect(controlApiToSeed({ freshInstall: false, testMode: false, packaged: true, testOptIn: false, saved: undefined })).toBeNull()
+        // and the constant such an install falls back to stays off — flipping it would switch them on on update
+        expect(DEFAULT_CONTROL_API.enabled).toBe(false)
     })
 
     test('a saved value is never touched, on or off', () => {
@@ -37,19 +37,24 @@ test.describe('T320 Control API first start', () => {
                 { enabled: true, port: 50000, aiFolderName: '' },
                 { enabled: false, port: 50001, aiFolderName: 'Mine' }
             ]) {
-                expect(controlApiToSeed({ freshInstall, testMode: false, testOptIn: false, saved })).toBeNull()
-                expect(controlApiToSeed({ freshInstall, testMode: true, testOptIn: true, saved })).toBeNull()
+                expect(controlApiToSeed({ freshInstall, testMode: false, packaged: true, testOptIn: false, saved })).toBeNull()
+                expect(controlApiToSeed({ freshInstall, testMode: true, packaged: false, testOptIn: true, saved })).toBeNull()
             }
         }
     })
 
     test('test mode stays off unless a spec opts in, and then on port 0', () => {
-        expect(controlApiToSeed({ freshInstall: true, testMode: true, testOptIn: false, saved: undefined })).toBeNull()
-        expect(controlApiToSeed({ freshInstall: true, testMode: true, testOptIn: true, saved: undefined }))
+        expect(controlApiToSeed({ freshInstall: true, testMode: true, packaged: false, testOptIn: false, saved: undefined })).toBeNull()
+        expect(controlApiToSeed({ freshInstall: true, testMode: true, packaged: false, testOptIn: true, saved: undefined }))
             .toEqual({ ...ON, port: 0 })
-        expect(controlApiToSeed({ freshInstall: false, testMode: true, testOptIn: true, saved: undefined })).toBeNull()
+        expect(controlApiToSeed({ freshInstall: false, testMode: true, packaged: false, testOptIn: true, saved: undefined })).toBeNull()
         // the opt-in means nothing outside test mode: a packaged app seeds the real default port
-        expect(controlApiToSeed({ freshInstall: true, testMode: false, testOptIn: true, saved: undefined })).toEqual(ON)
+        expect(controlApiToSeed({ freshInstall: true, testMode: false, packaged: true, testOptIn: true, saved: undefined })).toEqual(ON)
+    })
+
+    test('a dev build is never a new user: its own fresh userData stays off', () => {
+        expect(controlApiToSeed({ freshInstall: true, testMode: false, packaged: false, testOptIn: false, saved: undefined })).toBeNull()
+        expect(controlApiToSeed({ freshInstall: true, testMode: false, packaged: false, testOptIn: true, saved: undefined })).toBeNull()
     })
 
     test('a new install is a userData folder without config.json', () => {

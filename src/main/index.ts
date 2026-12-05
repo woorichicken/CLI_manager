@@ -233,6 +233,7 @@ const store = new Store<AppConfig>({
     const seed = controlApiToSeed({
         freshInstall,
         testMode: Boolean(process.env.CLIMANGER_TEST_USERDATA),
+        packaged: app.isPackaged,
         testOptIn: process.env[TEST_FIRST_RUN_API_ENV] === '1',
         saved: savedSettings?.controlApi
     })
@@ -2790,8 +2791,11 @@ app.whenReady().then(async () => {
     ipcMain.handle('save-settings', (_, settings: UserSettings) => {
         // The phone switch is applied the moment it is flipped (phone-set-enabled, the sidebar
         // badge); a Settings window opened before that must not save its old value back.
-        const savedPhone = (store.get('settings') as UserSettings | undefined)?.phone
-        if (savedPhone) settings = { ...settings, phone: savedPhone }
+        const saved = store.get('settings') as UserSettings | undefined
+        if (saved?.phone) settings = { ...settings, phone: saved.phone }
+        // The same for the Control API switch (set-control-api, applied at once): a window whose copy predates it —
+        // or lacks it — must not turn the API back off or drop the saved value (decision 0005, 2026-12-05)
+        if (saved?.controlApi) settings = { ...settings, controlApi: saved.controlApi }
         store.set('settings', settings)
         applySessionStatusSetting(settings)
         return true
