@@ -10,9 +10,12 @@ import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/ty
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { TreeBranchCount } from './TreeBranchCount'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
+import { getSessionViewMode } from '../../hooks/useSessionViewMode'
+import { sendChatCommand } from '../ChatView/chatContext'
 import { InboxDot } from '../Inbox/InboxDot'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
 import type { TreeGuide } from '../../utils/relatedSessions'
+import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
 
@@ -162,9 +165,9 @@ const NAME_HEAD_KEEP_WHOLE_CHARS = 8
  */
 function NameWithPath({ name, path, fontSize }: { name: string; path: string; fontSize: number }) {
     const lastFolder = path.split(/[\\/]/).filter(Boolean).pop() ?? path
+    const lastFolderLen = splitGraphemes(lastFolder).length
     const lineHeight = Math.round(fontSize * 1.5)
-    const tailLength = Math.min(NAME_TAIL_CHARS, Math.floor(name.length / 2))
-    const headLength = name.length - tailLength
+    const { head, tail, headCount } = splitMiddleName(name, NAME_TAIL_CHARS)
     return (
         <span
             data-testid="session-name-with-path"
@@ -178,22 +181,22 @@ function NameWithPath({ name, path, fontSize }: { name: string; path: string; fo
                 <span
                     className="truncate min-w-0"
                     style={
-                        headLength <= NAME_HEAD_KEEP_WHOLE_CHARS
+                        headCount <= NAME_HEAD_KEEP_WHOLE_CHARS
                             ? { whiteSpace: 'pre', flexShrink: 0 }
                             : { whiteSpace: 'pre', flexShrink: 1000, minWidth: `${NAME_HEAD_MIN_CHARS}ch` }
                     }
                 >
-                    {name.slice(0, headLength)}
+                    {head}
                 </span>
                 <span data-session-name-tail className="min-w-0 overflow-hidden [direction:rtl]" style={{ whiteSpace: 'pre', flexShrink: 1 }}>
-                    <bdi dir="ltr">{name.slice(name.length - tailLength)}</bdi>
+                    <bdi dir="ltr">{tail}</bdi>
                 </span>
             </span>
             <span
                 data-testid="session-workspace-label"
                 // rtl box cuts at the front; the bdi keeps the text itself left-to-right.
                 className="min-w-0 truncate text-[10px] text-gray-500 text-left [direction:rtl]"
-                style={{ flex: `1 1000 ${Math.min(lastFolder.length + 2, PATH_LABEL_MIN_CH)}ch` }}
+                style={{ flex: `1 1000 ${Math.min(lastFolderLen + 2, PATH_LABEL_MIN_CH)}ch` }}
             >
                 <bdi dir="ltr">{path}</bdi>
             </span>
@@ -245,6 +248,14 @@ function TreeGuideLines({ depth, guide, leaf }: { depth: number; guide: TreeGuid
             )}
         </>
     )
+}
+
+/** Hands keyboard focus to the selected session's Chat composer or xterm input. */
+function focusSessionInput(sessionId: string): void {
+    if (getSessionViewMode(sessionId) === 'chat' && sendChatCommand(sessionId, 'focus')) return
+    document.querySelector<HTMLTextAreaElement>(
+        `[data-session-id="${CSS.escape(sessionId)}"] .xterm-helper-textarea`
+    )?.focus()
 }
 
 /**
@@ -571,8 +582,41 @@ export function SessionItem({
                 </div>}
 
                 <div
-                    onClick={() => !isRenaming && onSelect(workspace, session)}
-                    className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                    role="button"
+                    tabIndex={isRenaming ? -1 : 0}
+                    onClick={(e) => {
+                        if (isRenaming) return
+                        const rowEl = e.currentTarget
+                        // Mouse clicks (`detail > 0`) on a tabIndex=0 div focus the row; blur it without
+                        // calling mousedown preventDefault (which would cancel HTML5 row drag-and-drop)
+                        // and hand focus to the session's input so typing never stalls on the sidebar row.
+                        if (e.detail > 0 && document.activeElement === rowEl) {
+                            rowEl.blur()
+                        }
+                        onSelect(workspace, session)
+                        if (e.detail > 0) {
+                            requestAnimationFrame(() => {
+                                const active = document.activeElement
+                                // Respect dialogs/inputs that claimed focus during onSelect (e.g. leave confirm).
+                                if (active && active !== document.body && active !== rowEl) return
+                                focusSessionInput(session.id)
+                            })
+                        }
+                    }}
+                    onKeyDown={(e) => {
+                        if (isRenaming || e.repeat || e.target !== e.currentTarget) return
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            const rowEl = e.currentTarget
+                            onSelect(workspace, session)
+                            requestAnimationFrame(() => {
+                                const active = document.activeElement
+                                if (active && active !== document.body && active !== rowEl) return
+                                focusSessionInput(session.id)
+                            })
+                        }
+                    }}
+                    className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
                 >
                     {selection ? (
                         // Same 14px slot as the icon, so names do not shift when the box appears.
@@ -636,11 +680,13 @@ export function SessionItem({
                 </div>
                 {!isRenaming && (
                     <button
+                        type="button"
+                        tabIndex={-1}
                         onClick={(e) => {
                             e.stopPropagation()
                             onRemove(workspace.id, session.id)
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-1 hover:bg-red-500/20 rounded transition-all shrink-0"
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-400 p-1 hover:bg-red-500/20 rounded transition-all shrink-0"
                         title="Delete session"
                     >
                         <Trash2 size={12} className="text-gray-500 hover:text-red-400" />

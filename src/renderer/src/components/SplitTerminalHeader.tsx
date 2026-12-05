@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Bot, GripVertical, Search, LayoutGrid, GitBranch, Settings, X } from 'lucide-react'
 import { TerminalSession, Workspace } from '../../../shared/types'
 import { SessionBreadcrumb } from './SessionBreadcrumb'
@@ -39,6 +39,13 @@ interface SplitTerminalHeaderProps {
 }
 
 /**
+ * Below this compact pane width (px), hide only the buttons that still have keyboard shortcuts
+ * (Settings ⌘, and Search ⌘P) and the visual grip icon (the header stays draggable). Git Panel and
+ * Open in Grid Window have no shortcuts in split view, so they stay visible (48eced07, PR #300 review).
+ */
+const COMPACT_TIGHT_WIDTH = 250
+
+/**
  * Header component for split terminal panes
  * This is a lightweight header-only component that doesn't render TerminalView
  * The actual terminal is rendered separately in App.tsx to prevent unmount/remount
@@ -64,6 +71,24 @@ export function SplitTerminalHeader({
     onShowSession
 }: SplitTerminalHeaderProps) {
     const [isDragOver, setIsDragOver] = useState(false)
+    const headerRef = useRef<HTMLDivElement>(null)
+    const [tight, setTight] = useState(false)
+
+    useLayoutEffect(() => {
+        if (wide) {
+            setTight(false)
+            return
+        }
+        const el = headerRef.current
+        if (!el) return
+        const measure = (): void => {
+            setTight(el.clientWidth > 0 && el.clientWidth < COMPACT_TIGHT_WIDTH)
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(el)
+        return () => observer.disconnect()
+    }, [wide])
 
     // Handle drag start for drag-out removal and reorder
     const handleDragStart = useCallback((e: React.DragEvent) => {
@@ -128,9 +153,10 @@ export function SplitTerminalHeader({
 
     return (
         <div
+            ref={headerRef}
             data-pane-header={session.id}
             data-pane-wide={wide ? 'true' : 'false'}
-            className={`pane-header ${wide ? 'h-10 pl-2 pr-4 gap-2' : 'h-8 px-2'} flex items-center justify-between border-b shrink-0 transition-colors ${
+            className={`pane-header ${wide ? 'h-10 pl-2 pr-4 gap-2' : tight ? 'h-8 px-1 gap-1 overflow-hidden' : 'h-8 px-2 gap-1 overflow-hidden'} flex items-center justify-between border-b shrink-0 transition-colors ${
                 isDragOver
                     ? 'bg-blue-500/20 border-blue-500/50'
                     : isActive
@@ -149,14 +175,16 @@ export function SplitTerminalHeader({
                 onDragEnd={handleDragEnd}
                 onClick={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="flex items-center gap-2 min-w-0 flex-1 cursor-grab active:cursor-grabbing"
+                className={`flex items-center ${tight ? 'gap-1' : 'gap-2'} min-w-0 flex-1 overflow-hidden cursor-grab active:cursor-grabbing`}
             >
-                <div
-                    className="p-1 hover:bg-white/10 rounded transition-colors shrink-0"
-                    title="Drag to reorder"
-                >
-                    <GripVertical size={14} className="text-gray-500" />
-                </div>
+                {!tight && (
+                    <div
+                        className="p-1 hover:bg-white/10 rounded transition-colors shrink-0"
+                        title="Drag to reorder"
+                    >
+                        <GripVertical size={14} className="text-gray-500" />
+                    </div>
+                )}
                 {wide && history && onShowSession && (
                     <SessionHistoryButtons history={history} onShow={onShowSession} />
                 )}
@@ -208,20 +236,23 @@ export function SplitTerminalHeader({
     }
 
     function renderCompactActions() {
+        const pad = tight ? 'p-0.5' : 'p-1'
         return (
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className={`flex items-center ${tight ? 'gap-0' : 'gap-0.5'} shrink-0`}>
                 {isAgentSession(session) && <SessionViewToggle sessionId={session.id} compact />}
-                <button
-                    onClick={handleSearchClick}
-                    className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="Search Files"
-                    disabled={!workspace?.path}
-                >
-                    <Search size={12} className="text-gray-400" />
-                </button>
+                {!tight && (
+                    <button
+                        onClick={handleSearchClick}
+                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        title="Search Files"
+                        disabled={!workspace?.path}
+                    >
+                        <Search size={12} className="text-gray-400" />
+                    </button>
+                )}
                 <button
                     onClick={handleFullscreenClick}
-                    className="p-1 hover:bg-white/10 rounded transition-colors"
+                    className={`${pad} hover:bg-white/10 rounded transition-colors`}
                     title="Open in Grid Window"
                 >
                     <LayoutGrid size={12} className="text-gray-400" />
@@ -229,23 +260,25 @@ export function SplitTerminalHeader({
                 {onOpenGit && (
                     <button
                         onClick={handleGitClick}
-                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className={`${pad} hover:bg-white/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed`}
                         title="Git Panel"
                         disabled={!workspace?.path}
                     >
                         <GitBranch size={12} className="text-gray-400" />
                     </button>
                 )}
-                <button
-                    onClick={handleSettingsClick}
-                    className="p-1 hover:bg-white/10 rounded transition-colors"
-                    title="Settings"
-                >
-                    <Settings size={12} className="text-gray-400" />
-                </button>
+                {!tight && (
+                    <button
+                        onClick={handleSettingsClick}
+                        className="p-1 hover:bg-white/10 rounded transition-colors"
+                        title="Settings"
+                    >
+                        <Settings size={12} className="text-gray-400" />
+                    </button>
+                )}
                 <button
                     onClick={handleRemoveClick}
-                    className="p-1 hover:bg-red-500/20 rounded transition-colors ml-1"
+                    className={`${pad} hover:bg-red-500/20 rounded transition-colors ${tight ? 'ml-0.5' : 'ml-1'}`}
                     title="Remove from split"
                 >
                     <X size={12} className="text-gray-400 hover:text-red-400" />
