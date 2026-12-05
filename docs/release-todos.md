@@ -29,6 +29,15 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Teach `clim` to add, edit and remove remote hosts, then register the hosts** (branch `feat/remote-hosts-api-1205`, decision 0021 amended 2026-12-05)
+  - **Waits for**: the release with the host edit API — `GET /v1/hosts` answers each host with an `addedBy` field.
+  - **Do**: `climanager-session` — `clim hosts add <name> <target> [--folder] [--account none|aswap|<name>]`,
+    `clim hosts edit <name> …`, `clim hosts remove <name>` over `POST /v1/hosts`, `POST|DELETE /v1/hosts/:host`
+    (help `앱 1.47+` or whichever version ships it; `403 added_by_user` as a one-line hint: «only the user edits it in
+    Settings»), SKILL.md feature map, `references/app.md`. Public release copy follows `references/release.md` (no
+    overwrite). Then register this Mac's hosts with it — the host names and accounts live only in the private skill.
+  - **Not before**: an older app answers `POST /v1/hosts` with 404, and `clim` would report a host as added that is not.
+
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
   - **Do**: in the installed app open a `.html` preview (and a split document pane), click inside the document, press ⌘+

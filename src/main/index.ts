@@ -662,6 +662,7 @@ const controlApiService = new ControlApiService({
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
+    remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
     remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => {

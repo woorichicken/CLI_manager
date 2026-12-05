@@ -299,8 +299,51 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_hosts',
         description:
-            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions.",
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each: api (you may edit or remove it — update_host, remove_host) or user (theirs).",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'add_host',
+        description:
+            "Add a remote host to CLI Manager's Settings › Remote hosts so sessions can open there (open_session's host). target is an ssh alias, user@host, host:port or user@host:port — it must already connect without a password prompt (check_host tells you). claude_account picks the Claude account new sessions there log in as: none, aswap (the account agent-swap has active on this Mac when a session starts) or a name whose token file ~/.config/climanager-tokens/token-<name> is on the host. The entry is marked as added by the API: you may edit or remove it later; entries the user added are theirs.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'One line, unique in the list.' },
+                target: { type: 'string', description: 'ssh alias, user@host, host:port or user@host:port.' },
+                default_cwd: { type: 'string', description: 'Folder on the host new sessions start in (default: home). It must exist there.' },
+                enabled: { type: 'boolean', description: 'Default true.' },
+                claude_account: { type: 'string', description: '"none", "aswap", or a token name (letters, digits, _ and -).' }
+            },
+            required: ['name', 'target']
+        }
+    },
+    {
+        name: 'update_host',
+        description:
+            'Change a host the API added (its id or name): only the fields you pass change; default_cwd "" clears the folder. Turning it off (enabled false) stops new sessions there; sessions already open keep running. A host the user added is refused (added_by_user).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                host: { type: 'string', description: "The host's id or name." },
+                name: { type: 'string' },
+                target: { type: 'string' },
+                default_cwd: { type: 'string' },
+                enabled: { type: 'boolean' },
+                claude_account: { type: 'string', description: '"none", "aswap", or a token name.' }
+            },
+            required: ['host']
+        }
+    },
+    {
+        name: 'remove_host',
+        description:
+            'Remove a host the API added (its id or name) from Settings › Remote hosts. Sessions already open there keep running. A host the user added is refused (added_by_user).',
+        inputSchema: {
+            type: 'object',
+            properties: { host: { type: 'string', description: "The host's id or name." } },
+            required: ['host']
+        }
     },
     {
         name: 'check_host',
@@ -500,6 +543,20 @@ const TOOLS: ToolDefinition[] = [
 ]
 
 class InvalidParams extends Error {}
+
+/** MCP's snake_case host fields → the REST body shape; only fields that were passed. */
+function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
+    const body: Record<string, unknown> = {}
+    if ('name' in args) body.name = args.name
+    if ('target' in args) body.target = args.target
+    if ('default_cwd' in args) body.defaultCwd = args.default_cwd
+    if ('enabled' in args) body.enabled = args.enabled
+    if ('claude_account' in args) {
+        const account = args.claude_account
+        body.claudeAccount = account === 'none' || account === 'aswap' ? { mode: account } : { mode: 'fixed', name: account }
+    }
+    return body
+}
 
 function str(args: Record<string, unknown>, key: string, required = false): string | undefined {
     const value = args[key]
@@ -714,6 +771,12 @@ async function callTool(
             )
         case 'list_hosts':
             return JSON.stringify(service.listRemoteHosts(), null, 1)
+        case 'add_host':
+            return JSON.stringify(service.addRemoteHost(hostArgs(args)), null, 1)
+        case 'update_host':
+            return JSON.stringify(service.updateRemoteHost(str(args, 'host', true) ?? '', hostArgs(args)), null, 1)
+        case 'remove_host':
+            return JSON.stringify(service.removeRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'check_host':
             return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'inbox_list':
