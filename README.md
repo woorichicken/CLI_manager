@@ -101,6 +101,9 @@ View and interact with two terminals side by side. Ideal for running a dev serve
 ### Fully Configurable Shortcuts
 Every action is bindable. Open the keyboard shortcut editor and make CLI Manager fit your workflow.
 
+### AI Control API — let an agent drive sessions
+Another agent (Claude Code, Codex, a script) can open sessions here, run your templates, type prompts and read the screen — in terminals you watch and can step into. It is a local HTTP API (REST + MCP) that is **on by default** for a new install: it listens on `127.0.0.1` only, every call needs a token (kept in `~/.climanager/control-api.json`, mode 600), and requests from web pages or other hosts are refused. Turn it off in **Settings › Agents**. Installs from before it became the default keep the setting they had.
+
 ### Remote Hosts
 Run a session on another machine over ssh — it lives in tmux there, so a dropped connection only pauses it. Add hosts in **Settings › Remote hosts** (an ssh alias, `user@host` or `user@host:port`), press **Check** to see tmux, Claude Code and its login there, and pick the host under **Where** in New session.
 

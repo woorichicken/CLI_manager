@@ -16,9 +16,16 @@ Code: `src/main/ControlApiServer.ts` (HTTP, auth, routes) · `ControlApiService.
 `controlApiMcp.ts` (MCP tools) · `TerminalMirror.ts` (screen) · tests `tests/terminal/t15-control-api.spec.ts`
 (sessions) and `t21-control-api-workspaces.spec.ts` (workspace registration).
 
-## Turning it on
+## Turning it on (and off)
 
-Settings > Agents > **AI Control API**. Default port 47821. The panel shows the verified state
+**On by default for a new install** (since 2026-12-05, decision [0005](../decisions/0005-ai-control-api-local-http.md)'s
+amendment): at the first start — no `config.json` in userData yet — main saves `controlApi.enabled: true`
+(`src/main/controlApiFirstStart.ts`). An existing install keeps its saved value, and one with no saved value
+stays off (`DEFAULT_CONTROL_API.enabled` is still `false`). The Getting started card says it is on, that it is
+this Mac only with a token, and that Settings › Agents turns it off. Test mode stays off unless a spec sets
+`CLIMANAGER_TEST_FIRST_RUN_API=1` (then port 0) — T320 · T321.
+
+Settings > Agents > **AI Control API** turns it on or off. Default port 47821. The panel shows the verified state
 (listening, or why not), the token, and a copy-ready command:
 
 ```bash

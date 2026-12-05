@@ -6,6 +6,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
+import { controlApiToSeed, isFreshInstall, TEST_FIRST_RUN_API_ENV } from './controlApiFirstStart'
 import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -182,6 +183,9 @@ const execWithShell = async (command: string, options?: { cwd?: string }): Promi
     return execAsync(`${shell} -l -c '${escapedCommand}'`)
 }
 
+// Read before the store exists: its constructor writes config.json (controlApiFirstStart.ts)
+const freshInstall = isFreshInstall(app.getPath('userData'))
+
 const store = new Store<AppConfig>({
     defaults: {
         workspaces: [],
@@ -221,6 +225,19 @@ const store = new Store<AppConfig>({
         }
     }
 }) as any
+
+// AI Control API on by default for a new install (decision 0005, 2026-12-05): saved before any window reads
+// the settings, so the welcome screen's whole-settings save keeps it. A saved value, on or off, is left alone.
+{
+    const savedSettings = store.get('settings') as UserSettings | undefined
+    const seed = controlApiToSeed({
+        freshInstall,
+        testMode: Boolean(process.env.CLIMANGER_TEST_USERDATA),
+        testOptIn: process.env[TEST_FIRST_RUN_API_ENV] === '1',
+        saved: savedSettings?.controlApi
+    })
+    if (seed) store.set('settings', { ...(savedSettings ?? {}), controlApi: seed })
+}
 
 const cliSessionTracker = new CLISessionTracker()
 const codexSessionLocator = new CodexSessionLocator(undefined, {
