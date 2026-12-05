@@ -218,7 +218,7 @@ test.describe('T277 remote hosts', () => {
         expect(checked.json.check).toMatchObject({ connected: true, tmux: 'tmux 3.8-fake', claudeLogin: 'logged-out' })
         expect(JSON.stringify(checked.json)).not.toContain('example.com')
         expect((await api('POST', '/v1/hosts/nope/check')).status).toBe(404)
-        // the API edits only what it added (2026-12-05, T328·T329): the person's entries here are theirs
+        // the API edits only what it added (2026-12-05, T330·T331): the person's entries here are theirs
         expect((await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}`, { enabled: false })).status).toBe(403)
         expect((await api('DELETE', `/v1/hosts/${encodeURIComponent('Port host')}`)).status).toBe(403)
 

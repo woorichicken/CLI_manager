@@ -120,11 +120,11 @@ token, a host restart or a new launch starts without one. The token files on hos
 - `tests/terminal/t277-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
   Where lists enabled entries and prefills the folder; a session from an entry that is turned off and deleted keeps
   running; `/v1/hosts`, `host_disabled`, and an unlisted alias still opening.
-- `tests/terminal/t328-remote-hosts-api-unit.spec.ts` — the API's add, edit and delete through the store: the
+- `tests/terminal/t330-remote-hosts-api-unit.spec.ts` — the API's add, edit and delete through the store: the
   target guards (an ssh option, shell characters, ports), 400/409 codes, the `addedBy` mark set by the route and kept
   through a Settings edit, `403 added_by_user` writing nothing, `host_disabled` for an API entry turned off, MCP
   `add_host` · `update_host` · `remove_host`.
-- `tests/terminal/t329-remote-hosts-api.spec.ts` — in the app with Settings › Remote hosts open: an add over REST
+- `tests/terminal/t331-remote-hosts-api.spec.ts` — in the app with Settings › Remote hosts open: an add over REST
   appears with «Added by API», an edit and a delete follow without reopening, the person's seeded entry answers 403 and
   stays, and a `-oProxyCommand` target never reaches config.json.
 - `tests/terminal/t278-remote-claude-account-unit.spec.ts` — the account choice and its checks, `aswap status` read

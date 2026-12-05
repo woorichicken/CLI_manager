@@ -6,7 +6,7 @@ import { REMOTE_HOSTS_KEY, RemoteHostStore } from '../../src/main/RemoteHostStor
 import { readRemoteHosts, type RemoteHost } from '../../src/shared/remoteHosts'
 
 /**
- * T328 — the Control API adds, edits and deletes Settings › Remote hosts entries (decision 0021, amended
+ * T330 — the Control API adds, edits and deletes Settings › Remote hosts entries (decision 0021, amended
  * 2026-12-05). The API goes through the same store and checks as Settings, marks what it adds, and edits or
  * deletes only those: the person's own entries answer 403 added_by_user. Electron-free.
  */
@@ -52,7 +52,7 @@ function refusal(run: () => unknown): { status: number; code: string; message: s
 
 const stored = (data: Record<string, unknown>): Array<Record<string, unknown>> => (data[REMOTE_HOSTS_KEY] as Array<Record<string, unknown>>) ?? []
 
-test.describe('T328 remote hosts API — add', () => {
+test.describe('T330 remote hosts API — add', () => {
     test('adds through the store: checked, marked api, every window told', () => {
         const { service, data, changes } = make()
         const { host } = service.addRemoteHost({
@@ -121,7 +121,7 @@ test.describe('T328 remote hosts API — add', () => {
     })
 })
 
-test.describe('T328 remote hosts API — edit and delete only what the API added', () => {
+test.describe('T330 remote hosts API — edit and delete only what the API added', () => {
     test('edit by id or name: fields left out keep their value; "" clears the folder; none clears the account', () => {
         const { service, data } = make()
         const { host } = service.addRemoteHost({ name: 'Mini', target: 'mini', defaultCwd: '~/w', claudeAccount: { mode: 'fixed', name: 'work' } })
@@ -182,12 +182,12 @@ test.describe('T328 remote hosts API — edit and delete only what the API added
     })
 })
 
-test.describe('T328 remote hosts API — MCP', () => {
+test.describe('T330 remote hosts API — MCP', () => {
     test('add_host · update_host · remove_host are listed and do what REST does; the person’s entry is an error', async () => {
         const { service, store } = make()
         store.add({ name: 'Theirs', target: 'theirs' })
         const rpc = async (method: string, params?: unknown) => {
-            const out = await handleMcpBody(service, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), 't328', 't328', new AbortController().signal)
+            const out = await handleMcpBody(service, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), 't330', 't330', new AbortController().signal)
             return out as { result?: { tools?: Array<{ name: string; inputSchema: { required?: string[] } }>; content?: Array<{ text: string }>; isError?: boolean } } | null
         }
         const listed = (await rpc('tools/list'))?.result?.tools ?? []

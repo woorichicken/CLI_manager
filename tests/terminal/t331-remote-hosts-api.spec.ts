@@ -5,14 +5,14 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 
 /**
- * T329 — the Control API adds, edits and deletes Settings › Remote hosts entries in the app (decision 0021,
+ * T331 — the Control API adds, edits and deletes Settings › Remote hosts entries in the app (decision 0021,
  * amended 2026-12-05): an open Settings › Remote hosts follows without reopening, the API's entries carry an
  * «Added by API» badge, the person's entry answers 403 added_by_user over HTTP and stays, and a target that
  * is an ssh option never reaches config.json. Seeds the person's entry in config.json.
  */
 
-const SHOTS = process.env.T329_SHOTS
-const LABEL = process.env.T329_LABEL ?? 'after'
+const SHOTS = process.env.T331_SHOTS
+const LABEL = process.env.T331_LABEL ?? 'after'
 
 async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
@@ -30,7 +30,7 @@ async function controlApi(home: string): Promise<(method: string, route: string,
     return async (method, route, body) => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't329' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't331' },
             body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
         })
         const text = await res.text()
@@ -38,7 +38,7 @@ async function controlApi(home: string): Promise<(method: string, route: string,
     }
 }
 
-test.describe('T329 remote hosts API in the app', () => {
+test.describe('T331 remote hosts API in the app', () => {
     let ctx: LaunchResult | undefined
     const temps: string[] = []
     const temp = (prefix: string): string => {
@@ -54,11 +54,11 @@ test.describe('T329 remote hosts API in the app', () => {
 
     test('add · edit · delete over REST; Settings follows; the person’s entry is theirs', async () => {
         test.setTimeout(120_000)
-        const apiHome = temp('climanager-t329-api-')
-        const macHome = temp('climanager-t329-home-')
-        const folder = temp('climanager-t329-ws-')
+        const apiHome = temp('climanager-t331-api-')
+        const macHome = temp('climanager-t331-home-')
+        const folder = temp('climanager-t331-ws-')
         ctx = await launchAppWithWorkspaces(
-            [{ id: 'ws-t329', name: 'T329 project', path: folder, sessions: [{ id: 's-t329', name: 'T329 local' }] }],
+            [{ id: 'ws-t331', name: 'T331 project', path: folder, sessions: [{ id: 's-t331', name: 'T331 local' }] }],
             {
                 settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
                 config: { remoteHosts: [{ id: 'person-host', name: 'Laptop box', target: 'laptop-box', enabled: true, createdAt: 1 }] },
@@ -93,7 +93,7 @@ test.describe('T329 remote hosts API in the app', () => {
         await shot(page, 'settings-added')
 
         // refusals write nothing
-        const optionTarget = await api('POST', '/v1/hosts', { name: 'Evil', target: '-oProxyCommand=touch /tmp/t329' })
+        const optionTarget = await api('POST', '/v1/hosts', { name: 'Evil', target: '-oProxyCommand=touch /tmp/t331' })
         expect(optionTarget.status).toBe(400)
         expect(optionTarget.json.error.code).toBe('bad_target')
         expect((await api('POST', '/v1/hosts', { name: 'build BOX', target: 'other' })).json.error.code).toBe('name_taken')
@@ -126,6 +126,6 @@ test.describe('T329 remote hosts API in the app', () => {
         expect(storedHosts(userDataDir).map((h) => h.id)).toEqual(['person-host'])
         expect((await api('DELETE', `/v1/hosts/${id}`)).status).toBe(404)
         await shot(page, 'settings-after')
-        expect(fs.existsSync('/tmp/t329')).toBe(false)
+        expect(fs.existsSync('/tmp/t331')).toBe(false)
     })
 })
