@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
+- Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
+- Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림).
+- Why deferred: 사람 12-05 「터미널 관련해서는 리뷰가 필요하기는 한데, 일단 보류」 — 지금은 GUI 를 쓴다. 원본 출력 링버퍼(A1, 세션당 0.25~2MB · 비밀값 가림 미정)는 11-14 보류 그대로.
+- Trigger: 사람이 TUI 리뷰를 시작할 때 · T364 통계가 실린 줄 사라짐 제보가 올 때 · TUI 화면 오류 제보가 새로 올 때.
+- Fix direction: 여러 에이전트(task-grade `--count`, Claude·Codex·DeepSeek 섞어)로 ① 실제 TUI(claude) 재현 — Chat 이 아니라 터미널 보기, `script -q -r` 로 원본 확보 ② T363·T364 결과로 C1/C2 가르기 ③ 고칠 때는 렌더링 불변식 1~7·T86/T87 회귀 유지(ED0·EL 억제는 하지 않는다 — 보고서 A8). 필요하면 A1 링버퍼 보류 해제를 사람에게 묻는다. 옛 항목: 아래 「xterm 리사이즈 — 창이 커질 때 커서가 맨 아래면 …」.
+- Owner: 없음
+
 ### 스트리밍 중 창 크기 변경이 출력이 멎을 때까지 터미널에 안 닿는다
 - Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 격리 앱 + 진짜 claude 2.1.337).
 - Evidence: 스트리밍 중 창 동작 18번에 PTY resize 5번. 터미널이 72x30 에 머물다 102.1초에 103x41 로 따라갔다 — `TerminalView` 의 `term.onScroll` 이 스트리밍 줄마다 불려 `isScrollingRef` 가 켜진 채라 ResizeObserver 가 건너뛰고, 200ms 조용해진 뒤에만 적용한다(`TerminalView.tsx` onScroll · ResizeObserver).
