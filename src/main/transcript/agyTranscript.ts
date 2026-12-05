@@ -112,7 +112,16 @@ function turnsOf(steps: readonly Step[]): ConversationTurn[] {
                 parts.push(tool)
                 pending.push(tool)
             }
-            if (parts.length > 0) assistant(step.ts).parts.push(...parts)
+            if (parts.length > 0) {
+                const turn = assistant(step.ts)
+                turn.parts.push(...parts)
+                // The turn-end line (fb-1205 ddb24d92): a planner response that calls no tool answers the prompt.
+                // agy records no end time — `created_at` is when a step started (measured 2026-12-05: a planner's
+                // tool results come seconds after its `created_at`) — so `done` is when that answer started, to the
+                // second, without a length. A call or a result after it takes it back.
+                if (step.calls.length === 0 && step.content.trim() && step.ts) turn.done = { at: step.ts }
+                else delete turn.done
+            }
             continue
         }
         if (step.type === 'GENERIC') {
@@ -125,39 +134,18 @@ function turnsOf(steps: readonly Step[]): ConversationTurn[] {
                 delete tool.state
                 const turn = turns.at(-1)
                 if (turn?.role === 'assistant' && step.ts) turn.end_ts = step.ts
+                if (turn?.role === 'assistant') delete turn.done
             } else if (output.trim()) {
                 const part: ToolPart = { kind: 'tool', name: 'Tool output', summary: `Step ${step.index}`, input: '', output: '' }
                 trimOutput(part, output, `agy-step:${step.index}`)
-                assistant(step.ts).parts.push(part)
+                const turn = assistant(step.ts)
+                turn.parts.push(part)
+                delete turn.done
             }
         }
         // SYSTEM_MESSAGE: agy's own reminders to the model, not the conversation
     }
-    markAgyTurnEnd(turns, steps)
     return turns.filter((turn) => turn.parts.length > 0)
-}
-
-/**
- * The turn-end time (fb-1205 ddb24d92): a turn ends with a planner response that calls no tool. agy records no end
- * time — `created_at` is when a step started (measured 2026-12-05: a planner's tool results come seconds after its
- * `created_at`) — so `done.at` is when that last answer started, to the second, and there is no `ms`. Only the
- * newest step can still be running; the chat leaves a turn's foot empty while it works.
- */
-function markAgyTurnEnd(turns: ConversationTurn[], steps: readonly Step[]): void {
-    let answered: Step | null = null
-    for (const step of steps) {
-        if (step.type === 'USER_INPUT' && step.status === 'DONE' && agyUserText(step.content).trim()) answered = null
-        else if (step.type === 'PLANNER_RESPONSE' || step.type === 'GENERIC') {
-            answered = step.type === 'PLANNER_RESPONSE' && step.status === 'DONE' && step.calls.length === 0 && step.content.trim() ? step : null
-        }
-    }
-    const last = turns.at(-1)
-    if (answered?.ts && last?.role === 'assistant') last.done = { at: answered.ts }
-    // the earlier turns: each ended when the next prompt came — their last planner response is their end
-    for (let index = 0; index < turns.length - 1; index++) {
-        const turn = turns[index]
-        if (turn.role === 'assistant' && turn.end_ts && turns[index + 1].role === 'user') turn.done = { at: turn.end_ts }
-    }
 }
 
 /**

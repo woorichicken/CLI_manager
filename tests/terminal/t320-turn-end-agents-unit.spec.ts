@@ -2,6 +2,11 @@ import { test, expect } from '@playwright/test'
 import { createCodexTranscriptParser, parseCodexTranscript } from '../../src/main/transcript/codexTranscript'
 import { createAgyTranscriptParser } from '../../src/main/transcript/agyTranscript'
 import { opencodeTurns, type OpencodeMessage } from '../../src/main/transcript/opencodeTranscript'
+import { readSession } from '../../src/main/transcript/opencodeStore'
+import { storeV1 } from './ovis-port/opencodeStoreV1'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 
 /**
  * T320 — the turn-end line for agents other than Claude (fb-1205 ddb24d92: a side panel's Antigravity turn said only
@@ -76,10 +81,13 @@ test.describe('T320 Antigravity: a planner response without tool calls ends the 
         expect(agyTurns(agyUser(0, 'ls') + agyPlanner(1, '', [{ name: 'run_command', args: { CommandLine: 'ls' } }]) + agyResult(2, 'a')).at(-1)!.done).toBeUndefined()
     })
 
-    test('an earlier answer keeps its line when the next prompt comes', () => {
+    test('an earlier answer keeps its line when the next prompt comes; a turn that only called tools gets none', () => {
         const turns = agyTurns(agyUser(0, 'one') + agyPlanner(1, 'first') + agyUser(2, 'two') + agyPlanner(3, '', [{ name: 'run_command', args: { CommandLine: 'ls' } }]))
         const answers = turns.filter((turn) => turn.role === 'assistant')
         expect(answers.map((turn) => turn.done)).toEqual([{ at: '2026-12-05T01:55:41Z' }, undefined])
+        // stopped mid-tools, then asked again: the stopped turn says nothing, as a stopped Codex or OpenCode turn
+        const stopped = agyTurns(agyUser(0, 'one') + agyPlanner(1, '', [{ name: 'run_command', args: { CommandLine: 'ls' } }]) + agyResult(2, 'a') + agyUser(3, 'two') + agyPlanner(4, 'second'))
+        expect(stopped.filter((turn) => turn.role === 'assistant').map((turn) => turn.done)).toEqual([undefined, { at: '2026-12-05T01:55:44Z' }])
     })
 })
 
@@ -98,4 +106,37 @@ test.describe('T320 OpenCode: the step that finished with stop ends the answer',
         expect(opencodeTurns([ocUser('u1', 0, 'ls'), ocStep('a1', 1, 4, 'tool-calls', 'looking')]).at(-1)!.done).toBeUndefined()
         expect(opencodeTurns([ocUser('u1', 0, 'ls'), ocStep('a1', 1, undefined, 'stop', 'Two files.')]).at(-1)!.done).toBeUndefined()
     })
+})
+
+test('T320 OpenCode 1.18.15 recorded rows: the two answered turns end, the interrupted one does not', () => {
+    // the same real store rows T194 reads (fixtures/opencode/opencode-1.18.15-session.json)
+    const rows = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'opencode', 'opencode-1.18.15-session.json'), 'utf8'))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-t320-'))
+    try {
+        const s = storeV1('ses_unused', root)
+        s.db.exec('DELETE FROM session')
+        for (const row of rows.session) {
+            s.db.prepare('INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, revert, model, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(row.id, row.project_id, row.parent_id, row.slug, row.directory, row.title, row.version, row.revert, row.model, row.time_created, row.time_updated)
+        }
+        for (const row of rows.message) s.db.prepare('INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)').run(row.id, row.session_id, row.time_created, row.time_updated, row.data)
+        for (const row of rows.part) s.db.prepare('INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.message_id, row.session_id, row.time_created, row.time_updated, row.data)
+        const read = readSession(s.path, rows.session[0].id)
+        if (read.kind !== 'session') throw new Error(read.kind)
+        const turns = opencodeTurns(read.messages, read.end)
+        // expected from the rows themselves: each `stop` step's completed time, minus the prompt before it
+        const messages = rows.message.map((row: { data: string }) => JSON.parse(row.data) as { role: string; finish?: string; time: { created: number; completed?: number } })
+        const expected: Array<{ at: string; ms: number } | undefined> = []
+        let asked = 0
+        for (const message of messages) {
+            if (message.role === 'user') { asked = message.time.created; expected.push(undefined); continue }
+            if (message.finish === 'stop') expected[expected.length - 1] = { at: new Date(message.time.completed!).toISOString(), ms: message.time.completed! - asked }
+        }
+        const answers = turns.filter((turn) => turn.role === 'assistant').map((turn) => turn.done)
+        expect(answers).toEqual(expected)
+        expect(answers.filter(Boolean)).toHaveLength(2)
+        expect(answers.at(-1)).toBeUndefined()
+        s.db.close()
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
 })
