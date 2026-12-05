@@ -2,8 +2,8 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, resizeMainWindow, termText, writeToTerminal, type LaunchResult } from './helpers'
-import { loadRecording, markerVerdict, replayRecording, type MarkerVerdict } from './marker-replay'
+import { closeApp, launchAppWithWorkspaces, resizeMainWindow, termState, termText, writeToTerminal, type LaunchResult } from './helpers'
+import { loadRecording, markerVerdict, replayRecording, resizesWhileStreaming, type MarkerVerdict } from './marker-replay'
 
 /**
  * T367 — the real `claude` streams 200 numbered lines in the app while the window is resized, the
@@ -29,6 +29,8 @@ const LABEL = process.env.METRICS_LABEL ?? 'current'
 const RESULTS = path.join(__dirname, 'results', LABEL)
 const OUT = process.env.T367_OUT ?? path.join(RESULTS, 't367')
 const TAP = path.join(__dirname, 'fixtures', 'pty-tap.cjs')
+/** Run one scenario only: resize | hidden | chat. */
+const ONLY = process.env.T367_ONLY
 const PROMPT = [
     'Do not use any tools. Reply with exactly 200 lines and nothing else: no intro, no outro, no headings, no bullets,',
     'no numbered list, no code block. Each line is the word MARK, a hyphen, a three-digit zero-padded line number starting',
@@ -46,7 +48,7 @@ for (const key of Object.keys(process.env)) {
 test.skip(!REAL, 'opt-in: REAL_CLAUDE=1 (runs the signed-in claude, spends tokens)')
 
 interface Scenario { id: string; name: string; cwd: string; tapped: boolean }
-interface Counted { scenario: string; renderer: MarkerVerdict; mirror: MarkerVerdict; transcript: MarkerVerdict; replay?: MarkerVerdict; mirrorRows: number; actions: string[] }
+interface Counted { scenario: string; resizesWhileStreaming?: number; renderer: MarkerVerdict; mirror: MarkerVerdict; transcript: MarkerVerdict; replay?: MarkerVerdict; mirrorRows: number; actions: string[] }
 
 let result: LaunchResult | null = null
 const rows: Counted[] = []
@@ -128,8 +130,9 @@ async function count(ctx: LaunchResult, discoveryPath: string, scenario: Scenari
     const mirror = markerVerdict(mirrorLines.join(''), MARKERS)
     const transcript = markerVerdict(transcriptText(scenario.cwd), MARKERS)
     const tap = path.join(OUT, `${scenario.name}.jsonl`)
-    const replay = scenario.tapped && fs.existsSync(tap) ? markerVerdict(await replayRecording(loadRecording(tap), 'anchored'), MARKERS) : undefined
-    const counted = { scenario: scenario.name, renderer, mirror, transcript, replay, mirrorRows: mirrorLines.length, actions }
+    const recording = scenario.tapped && fs.existsSync(tap) ? loadRecording(tap) : undefined
+    const replay = recording ? markerVerdict(await replayRecording(recording, 'anchored'), MARKERS) : undefined
+    const counted = { scenario: scenario.name, resizesWhileStreaming: recording && resizesWhileStreaming(recording), renderer, mirror, transcript, replay, mirrorRows: mirrorLines.length, actions }
     rows.push(counted)
     test.info().annotations.push({ type: 'markers', description: JSON.stringify({ ...counted, renderer: brief(renderer), mirror: brief(mirror), transcript: brief(transcript), replay: replay && brief(replay) }) })
     return counted
@@ -157,26 +160,35 @@ test('T367 real claude: no line lost on screen, in the mirror or the transcript'
     const [width, height] = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize() as [number, number])
     const [resize, hidden, chat] = scenarios
 
+    const run = (kind: string) => !ONLY || ONLY === kind
+
     // 1. Window resizes while the answer streams: width, height, both, and a drag (12 steps 16 ms apart, shrinking then growing).
-    {
+    if (run('resize')) {
         const actions: string[] = []
         await startClaude(page, resize)
         const plan: Array<[number, number]> = [[width - 320, height], [width, height - 220], [width + 140, height + 120], [width, height]]
         for (let round = 0; round < 3; round++) {
-            for (const [w, h] of plan) { await resizeMainWindow(app, w, h); actions.push(`${w}x${h}`); await page.waitForTimeout(700) }
+            for (const [w, h] of plan) {
+                await resizeMainWindow(app, w, h)
+                await page.waitForTimeout(700)
+                const state = await termState(page, resize.id)
+                const actual = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize().join('x'))
+                actions.push(`window ${w}x${h} (is ${actual}) → terminal ${state?.cols}x${state?.rows}`)
+            }
             for (let step = 1; step <= 12; step++) await resizeMainWindow(app, width - step * 22, height - step * 15)
             actions.push('drag-shrink')
             await page.waitForTimeout(300)
             for (let step = 11; step >= 0; step--) await resizeMainWindow(app, width - step * 22, height - step * 15)
-            actions.push('drag-grow')
             await page.waitForTimeout(900)
+            const state = await termState(page, resize.id)
+            actions.push(`drag-grow → terminal ${state?.cols}x${state?.rows}`)
         }
         await waitDone(page, resize)
         await count(ctx, discoveryPath, resize, actions)
     }
 
     // 2. The session is hidden while the window changes size, then shown again (renderer waits, pty keeps its size).
-    {
+    if (run('hidden')) {
         const actions: string[] = []
         await startClaude(page, hidden)
         for (const [w, h] of [[width - 300, height - 200], [width + 120, height + 100], [width, height]] as Array<[number, number]>) {
@@ -191,7 +203,7 @@ test('T367 real claude: no line lost on screen, in the mirror or the transcript'
     }
 
     // 3. Chat ↔ Terminal while it streams, with a resize under the Chat view.
-    {
+    if (run('chat')) {
         const actions: string[] = []
         await startClaude(page, chat)
         const toggle = page.getByTestId('view-toggle-chat')
@@ -210,6 +222,9 @@ test('T367 real claude: no line lost on screen, in the mirror or the transcript'
 
     for (const row of rows) {
         expect(row.transcript.missing, `${row.scenario}: the transcript is the reference`).toEqual([])
+        // A pty resize must have hit the streaming answer, or the scenario checked nothing. Resizes while the output
+        // scrolls are held until it pauses for 200 ms (TerminalView, scroll guard), so a drag lands as one late resize.
+        if (row.resizesWhileStreaming !== undefined) expect(row.resizesWhileStreaming, `${row.scenario}: pty resizes while streaming`).toBeGreaterThan(0)
         expect.soft({ scenario: row.scenario, missing: row.renderer.missing, broken: row.renderer.broken }, 'renderer').toEqual({ scenario: row.scenario, missing: [], broken: [] })
         expect.soft({ scenario: row.scenario, missing: row.mirror.missing, broken: row.mirror.broken }, 'mirror').toEqual({ scenario: row.scenario, missing: [], broken: [] })
     }

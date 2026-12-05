@@ -124,3 +124,12 @@ export async function replayRecording(recording: Recording, mode: ReplayMode, ea
         term.dispose()
     }
 }
+
+/** Resizes between the first output holding MARK-001 and the first holding END-200: the ones that hit the streaming answer. */
+export function resizesWhileStreaming(recording: Recording): number {
+    const output = recording.events.filter((event): event is Extract<RecordingEvent, { d: string }> => 'd' in event)
+    const start = output.find((chunk) => chunk.d.includes('MARK-001'))?.t
+    const end = output.find((chunk) => chunk.d.includes('END-200'))?.t
+    if (start === undefined || end === undefined) return 0
+    return recording.events.filter((event) => 'event' in event && event.t >= start && event.t <= end).length
+}

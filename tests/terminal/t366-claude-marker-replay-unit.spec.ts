@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { Terminal } from '@xterm/headless'
-import { loadRecording, logicalText, markerVerdict, replayRecording, type MarkerVerdict, type ReplayMode } from './marker-replay'
+import { loadRecording, logicalText, markerVerdict, replayRecording, resizesWhileStreaming, type MarkerVerdict, type ReplayMode } from './marker-replay'
 
 /**
  * T366 — a real Claude Code 2.1.337 answer streamed through window resizes loses no line (unit, no Electron).
@@ -14,9 +14,9 @@ import { loadRecording, logicalText, markerVerdict, replayRecording, type Marker
  *   width        100x40 → 130 → 80 → 120 → 90 → 110 → 100 columns, every 4 s
  *   height       40 → 30 → 50 → 34 → 45 → 28 → 40 rows, every 4 s
  *   burst        window drags: five steps 100 ms apart (shrink, grow), a 50 ms shrink 118x50 → 90x36, jumps
- *   flap-height  100x40 ↔ 100x32 every 250 ms through the whole answer (160 resizes)
- *   flap-both    100x40 ↔ 88x34 every 250 ms (160)
- *   flap-width   100x40 ↔ 120x40 every 250 ms (160)
+ *   flap-height  100x40 ↔ 100x32 every 250 ms through the whole answer (134 before it ended)
+ *   flap-both    100x40 ↔ 88x34 every 250 ms (129)
+ *   flap-width   100x40 ↔ 120x40 every 250 ms (151)
  *
  * The transcript of every recording held all 200 markers once. The bytes are replayed into a headless
  * xterm with each resize applied by resizeKeepingBottom (what the renderer and the mirror call) at the
@@ -29,8 +29,9 @@ import { loadRecording, logicalText, markerVerdict, replayRecording, type Marker
  * (Claude repaints only the screen — CLAUDE.md, rendering invariant 7), and Claude's own reply to a Stop
  * hook in the recording session can print a summary row. Numbers go to results/<METRICS_LABEL>/t366.json.
  *
- * Fixtures: home directory masked (resize-recordings/make-fixtures.cjs), gzipped; the conversation is
- * the marker lines only. make-fixtures merges the output between two resizes into one chunk, so the
+ * Fixtures: cut before the recording session's Stop-hook exchange that followed the answer, window
+ * titles dropped, home directory masked (resize-recordings/make-fixtures.cjs), gzipped — the
+ * conversation is the prompt and the marker lines only. make-fixtures merges the output between two resizes into one chunk, so the
  * 10 / 50 ms runs can only move a resize to the start of that chunk here; on the raw recordings
  * (chunk by chunk, not committed) they gave the same: 0 missing, 0 broken.
  */
@@ -88,6 +89,8 @@ for (const name of RECORDINGS) {
         const recording = loadRecording(join(FIXTURES, `${name}.jsonl.gz`))
         const resizes = recording.events.filter((event) => 'event' in event).length
         expect(resizes).toBeGreaterThan(0)
+        // The resizes fell while the answer streamed — or the replay checks nothing.
+        expect(resizesWhileStreaming(recording)).toBeGreaterThanOrEqual(Math.min(resizes, 6))
         for (const { mode, earlyMs } of ANCHORED_RUNS) {
             const row = summarize(name, mode, earlyMs, resizes, markerVerdict(await replayRecording(recording, mode, earlyMs), MARKERS))
             expect({ earlyMs, missing: row.missing, broken: row.broken }).toEqual({ earlyMs, missing: [], broken: [] })
