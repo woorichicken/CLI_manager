@@ -474,6 +474,9 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-mine-toggle[aria-pressed="true"] { color: var(--chat-fg); border-color: var(--chat-dim); background: var(--chat-soft); }
 .chat-copy-answer button { color: var(--chat-faint); padding: 2px; border-radius: 4px; }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+/* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the foot's buttons show, each a 44px target, on one line */
+.chat-view[data-touch] .chat-copy-answer { opacity: 1; gap: 0; margin-left: 2px; }
+.chat-view[data-touch] .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
 /* Rail of sent messages */
 .chat-rail { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 2; display: flex; flex-direction: column; gap: 3px; max-height: 70%; }
