@@ -14,8 +14,9 @@ import { handleMcpBody } from './controlApiMcp'
 /**
  * Local HTTP server for the Control API: REST under /v1 and MCP at /mcp.
  *
- * Safety model — the API can type commands into a shell, so every layer is closed by default:
- *   - off until the user turns it on in Settings > Agents
+ * Safety model — the API can type commands into a shell, so every layer but the switch is closed:
+ *   - on by default for a new install only (decision 0005, 2026-12-05 — controlApiFirstStart.ts); an
+ *     existing install keeps what it had, and Settings > Agents turns it off
  *   - bound to 127.0.0.1 only
  *   - every request needs `Authorization: Bearer <token>`
  *   - Host must be 127.0.0.1/localhost (defeats DNS rebinding) and a browser

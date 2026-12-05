@@ -23,6 +23,13 @@ const STEP_TEXT: Record<GettingStartedStep, { title: string; hint: string }> = {
     }
 }
 
+/** The AI step's hint once the API is on (a new install starts with it on): only the skill is left. */
+const AI_HINT_API_ON = 'Let Claude Code or Codex open and drive sessions here: the API is on — install the skill.'
+
+function hintOf(step: GettingStartedStep, state: GettingStartedState): string {
+    return step === 'ai' && state.ai?.apiOn === true ? AI_HINT_API_ON : STEP_TEXT[step].hint
+}
+
 interface GettingStartedCardProps {
     state: GettingStartedState
     /** 'full' on the empty main pane; 'compact' at the sidebar's foot once a session is open */
@@ -62,12 +69,15 @@ function ConnectAiActions({ state, onTurnOnControlApi, onCopyInstallCommand, onO
                     Turning it on starts a server on this Mac only (127.0.0.1, token-protected). An agent can then open, read and type into sessions here — including ones you opened.
                 </div>
             )}
+            {apiOn && (
+                // On by default for a new install (decision 0005, 2026-12-05): say what is open and where it turns off
+                <div className="text-[11px] text-green-300/90 leading-snug" data-getting-started-ai-on>
+                    <Power size={11} className="inline -mt-0.5 mr-1" />
+                    AI Control API is on — reachable only from this Mac (127.0.0.1), and every call needs its token. Turn it off in Settings › Agents.
+                </div>
+            )}
             <div className="flex flex-wrap gap-1.5">
-                {apiOn ? (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-[11px] text-green-300 bg-green-500/10" data-getting-started-ai-on>
-                        <Power size={12} /> AI Control API: On
-                    </span>
-                ) : (
+                {!apiOn && (
                     <button type="button" onClick={onTurnOnControlApi} disabled={controlApiBusy} className={`${ACTION_BUTTON} disabled:opacity-50`} data-getting-started-turn-on-api>
                         <Power size={12} /> Turn on AI Control API
                     </button>
@@ -134,7 +144,7 @@ export function GettingStartedCard({ state, variant, onDismiss, onAddFolder, ...
                 {next && (
                     <div className="text-[11px] leading-snug" data-getting-started-next={next}>
                         <div className="text-gray-200">{STEP_TEXT[next].title}</div>
-                        <div className="text-gray-400">{STEP_TEXT[next].hint}</div>
+                        <div className="text-gray-400">{hintOf(next, state)}</div>
                         {next === 'ai' && <ConnectAiActions state={state} {...aiProps} />}
                     </div>
                 )}
@@ -163,7 +173,7 @@ export function GettingStartedCard({ state, variant, onDismiss, onAddFolder, ...
                                         <span className="text-[10px] text-green-300/80" data-getting-started-already>Already done</span>
                                     )}
                                 </div>
-                                {!done && <div className="text-[11px] text-gray-400 leading-snug">{STEP_TEXT[step].hint}</div>}
+                                {!done && <div className="text-[11px] text-gray-400 leading-snug">{hintOf(step, state)}</div>}
                                 {!done && step === 'folder' && onAddFolder && (
                                     <button
                                         type="button"

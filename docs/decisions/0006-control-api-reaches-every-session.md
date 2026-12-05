@@ -23,7 +23,8 @@ The maintainer decided (2026-09-30): if the API is switched on, all sessions are
 ## Decision
 
 - **Access is the switch, not the mark.** With the API enabled, read, input, wait, focus and close
-  work on any session. Everything else in 0005 stands: off by default, `127.0.0.1`, bearer token,
+  work on any session. Everything else in 0005 stands: off by default (on for a new install since 2026-12-05 —
+  0005's amendment), `127.0.0.1`, bearer token,
   `Host`/`Origin` checks, text refused while a question is on screen.
 - **Reaching is not relating** *(2026-12-04, [0020](0020-reaching-a-session-is-not-a-relation.md))*. None of the
   calls below relates the caller to the session in Related — not even the first input, which did until 0020.

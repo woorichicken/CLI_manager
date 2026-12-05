@@ -1,12 +1,12 @@
 ---
-description: When changing how an external AI drives sessions (Control API), or when a local listening port looks like it contradicts decision 0001
+description: When changing how an external AI drives sessions (Control API) or whether it is on by default, or when a local listening port looks like it contradicts decision 0001
 authority: Rationale for the AI Control API's transport, access rule, and busy/idle detection
 status: active
 owner: maintainer
-last-reviewed: 2026-11-29
+last-reviewed: 2026-12-05
 ---
 
-# 0005. An AI drives sessions through an opt-in local HTTP API
+# 0005. An AI drives sessions through a local HTTP API (opt-in until 2026-12-05)
 
 ## Context
 
@@ -29,7 +29,8 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
   asked to talk to the app; if the app is closed the call fails fast (connection refused), and
   nothing else on the machine is affected. MCP clients also need a transport — a spool cannot
   answer a tool call.
-- **Closed by default at every layer.** Off until enabled in Settings > Agents (switching it off also
+- **Closed at every layer but the switch.** ~~Off until enabled in Settings > Agents~~ — on by default
+  for a new install since 2026-12-05 (amendment below); Settings > Agents turns it off (switching it off also
   stops Autocron jobs a client made over the API — [0006](0006-control-api-reaches-every-session.md)); bound to
   `127.0.0.1`; bearer token on every request; `Host` must be `127.0.0.1`/`localhost` (DNS
   rebinding) and any foreign `Origin` is rejected (a web page cannot drive it).
@@ -73,3 +74,46 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
 - The access rule was widened on 2026-09-30; see [0006](0006-control-api-reaches-every-session.md).
 - If the MCP surface grows past a handful of methods (resources, prompts, server-initiated
   requests), switch to the official SDK instead of extending the hand-rolled handler.
+- The default was turned around on 2026-12-05 (amendment below). Going back to off means writing nothing at
+  the first start (`controlApiToSeed` returns null); installs that were already switched on keep their saved
+  value either way.
+
+## Amendment 2026-12-05 — on by default for a new install
+
+The person, 2026-12-05, reading a Show HN draft that said «off by default»: 「내 생각에, 이건 기본으로 켜져
+있어야할거 같아」 («I think this should be on by default»). The reason the app exists for many users is an
+agent driving sessions; with the switch off, the first thing every new user had to do was find it.
+
+- **A new install only.** At the first start — no `config.json` in userData before the store is created —
+  main saves `controlApi: { enabled: true, port: 47821, aiFolderName: 'AI Work' }`
+  (`src/main/controlApiFirstStart.ts`). It is saved as the person's own value, before any window reads the
+  settings, so the welcome screen's whole-settings save keeps it. Only a packaged app: a dev build (`pnpm dev`)
+  reads its own, often never-made userData and would otherwise take 47821 from the installed app. Settings › Save
+  keeps the stored `controlApi` like it keeps `phone` — a window copy that predates or lacks it cannot turn it back off.
+- **An existing install keeps what it had.** A saved `controlApi` (on or off) is never touched.
+  `DEFAULT_CONTROL_API.enabled` stays `false`: it is what an install without a saved value reads, and every
+  install from before this change has none unless the person touched Settings > Agents — flipping the
+  constant would switch the API on for them on update, unannounced.
+  *Measured (2026-12-05):* `settings.controlApi` is written only by `set-control-api` (the Settings > Agents
+  panel and the Getting started card's «Turn on»); the store defaults and Settings › Save never create it.
+  So «no key» means the person never touched it. Whether to switch those installs on as well is left to the
+  person; a saved `enabled: false` cannot be told apart from «changed only the port or folder name».
+- **Test mode stays off.** Every spec starts with a new userData folder; turning them on would make every app
+  test listen on 47821 next to the CLI Manager the person is using. A spec opts in with
+  `CLIMANAGER_TEST_FIRST_RUN_API=1` (read only in test mode) and gets port 0. `CLIMANAGER_HOME` isolation is
+  unchanged.
+- **No safety layer goes.** `127.0.0.1` only, a bearer token on every request (24 random bytes, discovery file
+  mode 600), `Host`/`Origin` checks, text refused while a question is on screen. Only the switch moved.
+- **It says so.** The Getting started card's «Connect an AI agent» step shows, while the server runs: on, this
+  Mac only (127.0.0.1), every call needs the token, turned off in Settings › Agents — and the step is left
+  with installing the skill. The line follows the server's real state, not the setting: a port already in use
+  shows «Turn on» again.
+
+The server starts before the welcome screen's «Accept and Continue» — the first-run card that says it is on comes
+after it. Accepted with the decision: the welcome screen does not ask about it, and Settings › Agents turns it off.
+A userData folder that loses its `config.json` (deleted, restored from a backup without it) reads as a new install
+and comes back on.
+
+What this opens that «off» did not: any process running as the user can read the token (the trust boundary in
+Consequences above) and drive every session from the first start, before the person has heard of the API.
+That boundary is the same one as the person's shell; the switch no longer adds a second one by default.

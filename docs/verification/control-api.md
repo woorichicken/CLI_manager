@@ -25,11 +25,12 @@ last-reviewed: 2026-12-05
 - `read` · `wait` — 미러 화면(사용자가 보는 것)을 읽고, 쉴 때까지 기다린다
 - `close` · `release` — 세션 종료·삭제 / AI 표시 떼기(걸린 `wait` 는 409 로 끊김)
 - `workspaces` — 자기가 등록한 워크스페이스만 해제(사용자 것은 403 · 불변식 7)
-- `gate` — 토큰 없음·틀림 401 · 남의 Host 403 `forbidden_host` · 남의 Origin 403 `forbidden_origin` · 기본 꺼짐(불변식 1)
+- `gate` — 토큰 없음·틀림 401 · 남의 Host 403 `forbidden_host` · 남의 Origin 403 `forbidden_origin`(불변식 1)
+- `first start` — 새 설치(config.json 없음)만 켜짐 · 옛 설치·저장값(켬·끔)은 그대로 · 테스트 모드는 opt-in 없으면 꺼짐(T328·T329, 0005 2026-12-05 고침)
 
 ## 사용자 경로
 
-- 사람: Settings › Agents › 「Enable AI Control API」 스위치 → 발견 파일이 생긴다
+- 사람: 새 설치는 처음부터 켜져 있다(Getting started 「Connect an AI agent」 칸에 한 줄) · 옛 설치·끈 사람은 Settings › Agents › 「Enable AI Control API」 스위치 → 발견 파일이 생긴다
 - AI: `clim open <폴더> --command … ` → `clim send` → `clim wait` · `clim read` → `clim close`
 - 사이드바에서는 AI 가 만진 세션 줄에 로봇 아이콘(표시일 뿐 권한이 아니다 — 0006)
 

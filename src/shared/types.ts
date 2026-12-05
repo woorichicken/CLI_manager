@@ -1030,6 +1030,11 @@ export interface ControlApiSettings {
     aiFolderName: string
 }
 
+/**
+ * What an install without a saved value reads. `enabled` stays false on purpose: a new install gets
+ * `enabled: true` written at its first start (main/controlApiFirstStart.ts, decision 0005 2026-12-05),
+ * while an install from before that change keeps the API off until the person turns it on.
+ */
 export const DEFAULT_CONTROL_API: ControlApiSettings = {
     enabled: false,
     port: 47821,

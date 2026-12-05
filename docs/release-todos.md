@@ -29,6 +29,17 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **climanager-session onboarding: the API may already be on** (api-default-on-1205, branch `feat/api-default-on-1205`)
+  - **Waits for**: the release that carries `src/main/controlApiFirstStart.ts` (decision 0005, 2026-12-05 amendment).
+    A new install of that version has `settings.controlApi.enabled: true` in `config.json` and `clim doctor` finds the
+    discovery file without the person touching Settings.
+  - **Do**: in `~/skills/macbook-cc/climanager-session` (`SKILL.md` onboarding row, `references/onboarding.md`) make
+    「사람이 API 켜기」 conditional: run `clim doctor` first; only when it finds no server ask the person to turn the
+    API on (Settings › Agents) — an existing install keeps «off», so the step stays for them. Mark it `앱 1.47+`
+    (or the shipped version) and run the skill's tests; publish per its own 「공개 배포본」 rule.
+  - **Not before**: on an older app a new install is still off; a skill that skips the step leaves the person with
+    an onboarding that never connects.
+
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
   - **Do**: in the installed app open a `.html` preview (and a split document pane), click inside the document, press ⌘+

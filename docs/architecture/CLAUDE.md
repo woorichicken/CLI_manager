@@ -93,7 +93,7 @@ rules stay in the root; this file is the inventory.
 #### 12. AI Control API (NEW)
 - 다른 AI(Claude Code 등)가 폴더를 골라 세션을 열고, 템플릿 실행·프롬프트 입력·완료 대기·화면 읽기를 한다
 - 사용자는 그 세션을 앱에서 그대로 보고 끼어들 수 있다 — AI 세션은 사이드바 녹색 + 헤더 "AI connected"
-- REST(`/v1`) + MCP(`/mcp`), 로컬 전용·토큰 필수·기본 꺼짐. 계약: [`control-api.md`](control-api.md)
+- REST(`/v1`) + MCP(`/mcp`), 로컬 전용·토큰 필수. 새 설치는 기본 켜짐, 옛 설치는 저장값 그대로(2026-12-05 — [`../decisions/0005`](../decisions/0005-ai-control-api-local-http.md) 고침). 계약: [`control-api.md`](control-api.md)
 
 #### 14. 관련 세션 (Related sessions)
 - ⌘⇧L(화면의 세션 — 분할이면 활성 칸)·사이드바 View ▾ 「Map →」 + Around ▾ 에서 그 세션과 관련된 세션을 **Map 탭의 「Around 이 세션」 · List** 로 본다(2026-12-02 ④ 부터 — 그 전엔 모달, [`../decisions/0017`](../decisions/0017-related-moves-into-the-map-tab.md)). 아래 「모달」은 그 List(`RelatedList.tsx`)를 가리킨다. 메인 헤더에는 Related 아이콘이 있다(`RelatedSessionsButton.tsx` — 12-02 사람 ④ 리뷰로 뺐다가 12-04 사람 요청으로 아이콘 하나로 복원, ⌘⇧L 과 같은 `toggleMapAround`, Settings › Sidebar › Header buttons 「Related」 스위치 기본 켬). 분할 칸·그리드 창에는 없다. 헤더에서 보던 관계 수도 없다

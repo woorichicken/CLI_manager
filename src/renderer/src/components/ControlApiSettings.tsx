@@ -129,7 +129,7 @@ export function ControlApiSettings({ config, onChange }: ControlApiSettingsProps
                     <p className="text-sm text-gray-300">Enable AI Control API</p>
                     <p className="text-xs text-gray-500 mt-1">
                         Local only (127.0.0.1) and token-protected. While enabled, the AI can read, type into and close every
-                        session in this app, including the ones you opened.
+                        session in this app, including the ones you opened. On by default for a new install.
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
