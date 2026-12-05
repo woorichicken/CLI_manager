@@ -107,15 +107,16 @@ export const ChatTurn = memo(function ChatTurn({
                 )
             })}
             {/* Who answered sits on the turn's last line, beside how long it took (e9756d90) — no header line over
-                the answer. A turn without Claude's turn-end record (working, Codex, an older record) still says who. */}
+                the answer. A turn without a turn-end record (working, stopped, an older record) still says who. */}
             <div className="chat-turn-foot" data-testid="chat-turn-foot">
                 <span className="chat-turn-agent" data-testid="chat-turn-agent" title={turnTime(turn.end_ts ?? turn.ts)}>{AGENT_NAMES[agent]}</span>
                 {turn.done && settled && (
                     <>
                         <span aria-hidden="true">·</span>
-                        {/* Claude's own turn-end line: how long the turn took and when it ended (fb-1110 a0ba98c4) */}
+                        {/* The turn-end line: how long the turn took and when it ended (fb-1110 a0ba98c4) — every agent whose
+                            record says so (fb-1205 ddb24d92); Antigravity records no length, only when */}
                         <span className="chat-turn-done" data-testid="chat-turn-done" title={new Date(turn.done.at).toLocaleString()}>
-                            Took {formatElapsed(turn.done.ms)} · done {clockTime(turn.done.at)}
+                            {turn.done.ms !== undefined && `Took ${formatElapsed(turn.done.ms)} · `}done {clockTime(turn.done.at)}
                         </span>
                     </>
                 )}

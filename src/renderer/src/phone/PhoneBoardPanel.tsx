@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { LayoutGrid, X } from 'lucide-react'
 import type { PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { phoneBoardGroups } from './phoneBoard'
+import { PhoneHostTag } from './SessionRow'
 import './phone-dock.css'
 import './phone-board.css'
 
@@ -20,6 +21,8 @@ function BoardRow({ session, onOpen }: { session: PhoneSession; onOpen: (session
             <span className="phone-row-text">
                 <span className="phone-row-name">{session.name}</span>
                 <span className="phone-row-meta">
+                    {/* a remote session's host, as the list's row and the Mac's Board card say it (fb-1205 2081d033) */}
+                    {session.host && <PhoneHostTag host={session.host} state={session.hostState} />}
                     <span className="phone-row-workspace">{session.workspaceName}</span>
                     {stateText && <span className="phone-row-sub"> · {stateText}</span>}
                 </span>

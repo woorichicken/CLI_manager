@@ -106,6 +106,12 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         return map
     }, [workspaces])
     const names = useMemo(() => new Map([...index].map(([id, { session }]) => [id, session.name])), [index])
+    // remote sessions' host marks on the pills (fb-1205 2081d033)
+    const remotes = useMemo(() => {
+        const map = new Map<string, { host: string; cwd?: string }>()
+        for (const [id, { session }] of index) if (session.remote) map.set(id, { host: session.remote.host, cwd: session.remote.cwd })
+        return map
+    }, [index])
     const stateOf = useCallback((id: string): SessionScreenState => statuses.get(id)?.state ?? 'idle', [statuses])
 
     // The session in the middle closed: back to every session rather than an empty page.
@@ -307,7 +313,9 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
         const up = sessionTreeFor(relations, hoverId, workspaces, 'oldest').ancestors
         return {
+            id: hoverId,
             name: found.session.name,
+            remote: found.session.remote ? { host: found.session.remote.host, cwd: found.session.remote.cwd } : undefined,
             state,
             ...line,
             // ancestors come farthest first; the card reads nearest first
@@ -426,6 +434,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     const canvasHandlers = {
         active,
         names,
+        remotes,
         stateOf,
         hoverId,
         onHover: setHoverId,

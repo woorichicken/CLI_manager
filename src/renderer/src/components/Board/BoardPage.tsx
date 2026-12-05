@@ -164,7 +164,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 sub: subProgress(nodes.get(session.id), stateOf),
                 leadName: leadId && leadId !== session.id ? sessionById.get(leadId)?.name ?? null : null,
                 tags: session.tags ?? [],
-                workspaceName: workspace.name
+                workspaceName: workspace.name,
+                remoteHost: session.remote?.host,
+                remoteCwd: session.remote?.cwd
             }
             const before = previousCards.current.get(session.id)
             map.set(session.id, before && sameCard(before, model) ? before : model)
@@ -326,5 +328,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
     return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
         && a.agent === b.agent && a.templateId === b.templateId && a.leadName === b.leadName && a.workspaceName === b.workspaceName
+        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd
         && a.sub?.finished === b.sub?.finished && a.sub?.total === b.sub?.total && a.tags.join('\n') === b.tags.join('\n')
 }
