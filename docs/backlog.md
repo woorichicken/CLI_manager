@@ -197,6 +197,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
 - Owner: 없음
 
+### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)
+- Discovered: 2026-12-05 대화 d51d99f0 — b592c929 를 닫으며(PR #170·#228·#205·커밋 827389e 로 해소된 부분) 남긴 것.
+- Evidence: 지금 All sessions 는 세션 폴더로 묶어 보이기만 하고, 폴더 여러 개를 골라 그것만 보는 거르기가 없다. 순서는 최근 본 순(`orderByRecent`)·고정 순(Tree)뿐이라 다른 정렬(이름·만든 순 등)을 고를 수 없다.
+- Why deferred: 거르기 UI(역할/태그 거르기 옆인지)·정렬 종류를 사람이 정해야 한다. 폰 목록도 같은 순서를 따르므로 폰 짝을 같이 정한다.
+- Trigger: 다음 기능 회차에서 사람이 모양을 정할 때.
+- Owner: 없음
+
 ### 세션 삭제 10~20초 되돌리기 (fb-1201 5b9c8949, 기능 요청)
 - Discovered: 2026-12-01 fb-1201 트리아지.
 - Evidence: 제보 5b9c8949 — 지운 세션(특히 ⌘W)을 아래 알림에서 10~20초 안에 되돌리기. PTY 종료를 늦춰야 해서 세션 수명·탭·관계 정리·Control API close·히스토리 파일 삭제 시점이 함께 바뀐다.

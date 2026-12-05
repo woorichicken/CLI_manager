@@ -540,8 +540,12 @@ export class ControlApiServer {
                     caller
                 })
             ),
-            // Settings › Remote hosts (decision 0021): read and Check only — adding, editing, deleting are the person's
+            // Settings › Remote hosts (decision 0021): read, Check, and (2026-12-05) add · edit · delete — the API
+            // edits and deletes only the entries it added (403 added_by_user for the person's)
             route('GET', '/v1/hosts', () => service.listRemoteHosts()),
+            route('POST', '/v1/hosts', ({ body }) => created(service.addRemoteHost(body))),
+            route('POST', '/v1/hosts/:host', ({ params, body }) => service.updateRemoteHost(params.host, body)),
+            route('DELETE', '/v1/hosts/:host', ({ params }) => service.removeRemoteHost(params.host)),
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/inbox', ({ query }) => {
                 const unread = query.get('unread')

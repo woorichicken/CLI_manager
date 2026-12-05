@@ -1,5 +1,16 @@
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
-import { findRemoteHost, remoteHostDestination, resolveNewSessionHost, type RemoteHost, type RemoteHostCheckResult, type RemoteHostClaudeAccount } from '../shared/remoteHosts'
+import {
+    findRemoteHost,
+    REMOTE_HOST_ERROR_TEXT,
+    remoteHostDestination,
+    resolveNewSessionHost,
+    type RemoteHost,
+    type RemoteHostCheckResult,
+    type RemoteHostClaudeAccount,
+    type RemoteHostInput,
+    type RemoteHostInputError
+} from '../shared/remoteHosts'
+import type { RemoteHostResult } from './RemoteHostStore'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
@@ -502,6 +513,15 @@ export interface ControlApiDeps {
     remoteInputRefusal?: (sessionId: string) => string | null
     /** Settings › Remote hosts (decision 0021) — `GET /v1/hosts`, and `host` on open. Absent: an empty list. */
     remoteHosts?: () => RemoteHost[]
+    /**
+     * Adding, editing and deleting Settings › Remote hosts entries (decision 0021, 2026-12-05) — the same store
+     * Settings uses, so it validates and tells every window. Absent: 503.
+     */
+    remoteHostStore?: {
+        add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
+        update(id: string, input: RemoteHostInput): RemoteHostResult
+        remove(id: string): boolean
+    }
     /** One Check of a host (ssh, BatchMode) — `POST /v1/hosts/:host/check`. Absent: 503. */
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** The account a new remote session on an entry starts with (decision 0021) — never throws. */
@@ -1591,11 +1611,48 @@ export class ControlApiService {
     }
 
     // ------------------------------------------------------------------
-    // Remote hosts (decision 0021) — read and Check only; editing is the person's, in Settings
+    // Remote hosts (decision 0021) — read, Check, and (2026-12-05) add · edit · delete. The API edits and
+    // deletes only the entries it added; the person's own entries answer 403 `added_by_user`.
     // ------------------------------------------------------------------
 
     listRemoteHosts(): { hosts: ApiRemoteHost[] } {
         return { hosts: (this.deps.remoteHosts?.() ?? []).map(toApiRemoteHost) }
+    }
+
+    addRemoteHost(body: unknown): { host: ApiRemoteHost } {
+        const store = this.hostStore()
+        const result = store.add(remoteHostInputFrom(body), Date.now(), 'api')
+        if (!result.ok) throw remoteHostError(result.error)
+        return { host: toApiRemoteHost(result.host) }
+    }
+
+    updateRemoteHost(ref: string, body: unknown): { host: ApiRemoteHost } {
+        const store = this.hostStore()
+        const entry = this.apiOwnedHost(ref)
+        const result = store.update(entry.id, remoteHostInputFrom(body))
+        if (!result.ok) throw remoteHostError(result.error)
+        return { host: toApiRemoteHost(result.host) }
+    }
+
+    /** Sessions already open on it keep running (decision 0021) — this only takes it off the list. */
+    removeRemoteHost(ref: string): { removed: boolean; host: ApiRemoteHost } {
+        const store = this.hostStore()
+        const entry = this.apiOwnedHost(ref)
+        return { removed: store.remove(entry.id), host: toApiRemoteHost(entry) }
+    }
+
+    private hostStore(): NonNullable<ControlApiDeps['remoteHostStore']> {
+        if (!this.deps.remoteHostStore) throw new ControlApiError(503, 'unavailable', 'Editing hosts is not available in this build.')
+        return this.deps.remoteHostStore
+    }
+
+    private apiOwnedHost(ref: string): RemoteHost {
+        const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
+        if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
+        if (entry.addedBy !== 'api') {
+            throw new ControlApiError(403, 'added_by_user', `"${entry.name}" was added in Settings — only the user edits or deletes it there.`)
+        }
+        return entry
     }
 
     async checkRemoteHost(ref: string): Promise<{ host: ApiRemoteHost; check: RemoteHostCheckResult }> {
@@ -2332,6 +2389,27 @@ export interface ApiRemoteHost {
     enabled: boolean
     /** Which Claude account new sessions there use — the choice only; tokens stay on the host. */
     claudeAccount: { mode: 'none' } | { mode: 'aswap' } | { mode: 'fixed'; name: string }
+    /** `api`: the Control API added it and may edit or delete it; `user`: added in Settings, the person's. */
+    addedBy: 'api' | 'user'
+}
+
+/** The fields a host body may set — anything else is ignored; `checkRemoteHostInput` judges the values. */
+function remoteHostInputFrom(body: unknown): RemoteHostInput {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount? }.')
+    }
+    const raw = body as Record<string, unknown>
+    const input: RemoteHostInput = {}
+    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount'] as const) {
+        if (key in raw) input[key] = raw[key]
+    }
+    return input
+}
+
+function remoteHostError(error: RemoteHostInputError | 'not_found'): ControlApiError {
+    if (error === 'not_found') return new ControlApiError(404, 'unknown_host', 'That host is no longer in the list.')
+    const status = error === 'name_taken' || error === 'too_many' ? 409 : 400
+    return new ControlApiError(status, error, REMOTE_HOST_ERROR_TEXT[error])
 }
 
 function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
@@ -2342,7 +2420,8 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         destination: remoteHostDestination(host.target),
         defaultCwd: host.defaultCwd ?? null,
         enabled: host.enabled,
-        claudeAccount: host.claudeAccount ?? { mode: 'none' }
+        claudeAccount: host.claudeAccount ?? { mode: 'none' },
+        addedBy: host.addedBy === 'api' ? 'api' : 'user'
     }
 }
 

@@ -122,6 +122,15 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                     <div className="flex items-center gap-2 min-w-0">
                         <span className={`text-sm truncate ${host.enabled ? 'text-white' : 'text-gray-400'}`} data-testid="remote-host-row-name">{host.name}</span>
                         {!host.enabled && <span className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-gray-400 bg-white/5">Off</span>}
+                        {host.addedBy === 'api' && (
+                            <span
+                                className="text-[11px] px-1.5 py-0.5 rounded shrink-0 text-violet-300 bg-violet-500/10"
+                                title="Added through the AI Control API — an agent may edit or remove it; you can too"
+                                data-testid="remote-host-added-by-api"
+                            >
+                                Added by API
+                            </span>
+                        )}
                     </div>
                     <p className="text-[11px] text-gray-500 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
                         {host.target}{host.defaultCwd ? ` · ${host.defaultCwd}` : ''}
