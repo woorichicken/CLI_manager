@@ -32,11 +32,38 @@ const COALESCE_WINDOW_MS = 5000
 /** Between the old and the new size in a `resized` record. */
 const RESIZE_ARROW = '→'
 
+/** Before/after buffer dimensions captured by TerminalMirror around a resize. */
+export interface ResizeBufferDelta {
+    lenBefore: number
+    lenAfter: number
+    baseYBefore: number
+    baseYAfter: number
+}
+
+interface ResizeRunStart {
+    fromSize: string
+    lenBefore?: number
+    baseYBefore?: number
+    /** Pre-resize 60s erase-stats captured at the start of the drag (preserved across coalesced frames). */
+    preEraseStats?: string
+}
+
 interface StoredEvent {
     kind: TerminalEventKind
     at: number
     detail?: string
     count: number
+    /** Preserves start size and buffer length across coalesced drag resizes. */
+    resizeRun?: ResizeRunStart
+}
+
+export interface TerminalEventLogOptions {
+    /**
+     * When `'mirror'`, resize events are fed via `TerminalMirror.onResized` (carrying
+     * buffer length/baseY deltas and pre-resize erase stats) instead of `TerminalManager`'s
+     * raw `resized` event.
+     */
+    resizeSource?: 'mirror'
 }
 
 export class TerminalEventLog {
@@ -45,13 +72,19 @@ export class TerminalEventLog {
     /** Last pty size per terminal, so a resize can say what it changed from. */
     private readonly sizes = new Map<string, string>()
 
-    constructor(terminals?: TerminalManager, private readonly now: () => number = Date.now) {
+    constructor(
+        terminals?: TerminalManager,
+        private readonly now: () => number = Date.now,
+        options?: TerminalEventLogOptions
+    ) {
         if (!terminals) return
         terminals.events.on('created', (id, cols, rows) => {
             this.sizes.set(id, sizeLabel(cols, rows))
             this.record(id, 'started')
         })
-        terminals.events.on('resized', (id, cols, rows) => this.recordResize(id, cols, rows))
+        if (options?.resizeSource !== 'mirror') {
+            terminals.events.on('resized', (id, cols, rows) => this.recordResize(id, cols, rows))
+        }
         terminals.events.on('attached', (id, existed) => {
             if (existed) this.record(id, 'reattached')
         })
@@ -78,7 +111,7 @@ export class TerminalEventLog {
      * A window drag sends a run of sizes; the run stays one record, from where it started to where it
      * ended, so it cannot push out the events that explain a report.
      */
-    recordResize(id: string, cols: number, rows: number): void {
+    recordResize(id: string, cols: number, rows: number, delta?: ResizeBufferDelta, preEraseStats?: string): void {
         const to = sizeLabel(cols, rows)
         const from = this.sizes.get(id)
         this.sizes.set(id, to)
@@ -88,14 +121,29 @@ export class TerminalEventLog {
         const at = this.now()
         // A record without a start size (the pty's first size was never seen) stays on its own:
         // joining it would present its first size as where the run started.
-        if (last && last.kind === 'resized' && last.detail?.includes(RESIZE_ARROW) && at - last.at <= COALESCE_WINDOW_MS) {
-            const runStart = last.detail.split(RESIZE_ARROW)[0]
-            last.detail = `${runStart}${RESIZE_ARROW}${to}`
+        if (last && last.kind === 'resized' && last.resizeRun && at - last.at <= COALESCE_WINDOW_MS) {
+            const mergedDelta = delta && last.resizeRun.lenBefore !== undefined && last.resizeRun.baseYBefore !== undefined
+                ? {
+                    lenBefore: last.resizeRun.lenBefore,
+                    lenAfter: delta.lenAfter,
+                    baseYBefore: last.resizeRun.baseYBefore,
+                    baseYAfter: delta.baseYAfter
+                }
+                : delta
+            last.detail = formatResizeDetail(last.resizeRun.fromSize, to, mergedDelta, last.resizeRun.preEraseStats)
             last.count++
             last.at = at
             return
         }
-        this.push(events, EVENTS_PER_TERMINAL, 'resized', from ? `${from}${RESIZE_ARROW}${to}` : to)
+        const detail = formatResizeDetail(from, to, delta, preEraseStats)
+        const resizeRun: ResizeRunStart | undefined = from
+            ? {
+                fromSize: from,
+                ...(delta ? { lenBefore: delta.lenBefore, baseYBefore: delta.baseYBefore } : {}),
+                ...(preEraseStats ? { preEraseStats } : {})
+            }
+            : undefined
+        this.push(events, EVENTS_PER_TERMINAL, 'resized', detail, resizeRun)
     }
 
     recordApp(kind: TerminalEventKind, detail?: string): void {
@@ -131,21 +179,29 @@ export class TerminalEventLog {
         return events
     }
 
-    private push(events: StoredEvent[], limit: number, kind: TerminalEventKind, detail?: string): void {
+    private push(events: StoredEvent[], limit: number, kind: TerminalEventKind, detail?: string, resizeRun?: ResizeRunStart): void {
         const at = this.now()
         const last = events[events.length - 1]
-        if (last && last.kind === kind && last.detail === detail && at - last.at <= COALESCE_WINDOW_MS) {
+        if (last && last.kind === kind && last.detail === detail && !resizeRun && !last.resizeRun && at - last.at <= COALESCE_WINDOW_MS) {
             last.count++
             last.at = at
             return
         }
-        events.push({ kind, at, detail, count: 1 })
+        events.push({ kind, at, detail, count: 1, ...(resizeRun ? { resizeRun } : {}) })
         if (events.length > limit) events.splice(0, events.length - limit)
     }
 }
 
 function sizeLabel(cols: number, rows: number): string {
     return `${cols}x${rows}`
+}
+
+function formatResizeDetail(from: string | undefined, to: string, delta?: ResizeBufferDelta, preEraseStats?: string): string {
+    const sizePart = from ? `${from}${RESIZE_ARROW}${to}` : to
+    const withDelta = delta
+        ? `${sizePart} len ${delta.lenBefore}${RESIZE_ARROW}${delta.lenAfter} baseY ${delta.baseYBefore}${RESIZE_ARROW}${delta.baseYAfter}`
+        : sizePart
+    return preEraseStats ? `${withDelta} · ${preEraseStats}` : withDelta
 }
 
 function toRecord(event: StoredEvent): TerminalEventRecord {
