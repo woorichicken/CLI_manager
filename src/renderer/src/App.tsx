@@ -35,6 +35,7 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
+import { noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
@@ -77,7 +78,7 @@ import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
-import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll } from './utils/docPanes'
+import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
@@ -203,6 +204,21 @@ function App() {
     useEffect(() => {
         if (viewedSessionId) void window.api.pushRecentSession(viewedSessionId)
     }, [viewedSessionId])
+    // the keyboard's way back to the session (fb-1205b): the last terminal or Chat box that had it
+    useEffect(() => trackSessionInputFocus(), [])
+    // split view: the keyboard goes back to the active pane, not the one typed in last (review #303)
+    const activeSplitSessionId = splitLayout ? viewedSessionId : null
+    useEffect(() => setActiveSplitSession(activeSplitSessionId), [activeSplitSessionId])
+    // A page tab (Map, Board, Loop, System Monitor, Plugins, a plugin) sent back — Esc, ⌘⇧L again, ⌘W, the header
+    // button — left the keyboard on the page's body: back to the session on screen (86fd5a37). A page giving way to
+    // another page keeps it; a click that sent the page back (a sidebar row) has put it somewhere already.
+    const pageTabWasInFront = useRef(false)
+    useEffect(() => {
+        const inFront = Boolean(pluginTabs.activeId)
+        // the input it came from only: a session that came forward meanwhile (the Control API's focus) gets no keyboard
+        if (pageTabWasInFront.current && !inFront) returnFocusToSession()
+        pageTabWasInFront.current = inFront
+    }, [pluginTabs.activeId])
 
     // Fullscreen terminal mode (for separate window)
     const [isFullscreenMode, setIsFullscreenMode] = useState(false)
@@ -519,6 +535,7 @@ function App() {
                     })
                     if (event.focus && isMainWindow) {
                         apiFocusSessionIds.current.add(session.id)
+                        noteApiShownSession(session.id)
                         setPendingFocusSessionId(session.id)
                     }
                     return
@@ -548,6 +565,7 @@ function App() {
                             focusTerminalInput(event.sessionId)
                         }
                         apiFocusSessionIds.current.add(event.sessionId)
+                        noteApiShownSession(event.sessionId)
                         setPendingFocusSessionId(event.sessionId)
                     }
                     return
@@ -1129,6 +1147,23 @@ function App() {
         const paneId = splitLayout?.sessionIds[activeSplitIndex]
         if (paneId && isDocPaneId(paneId) && docPanes.panes.get(paneId)?.plugin) handleRemoveFromSplit(paneId)
     }
+
+    // A session in a split pane closed elsewhere — the Control API's close (a lead or a phone ending it): its pane goes
+    // as the sidebar's Delete takes it out, and the last one leaves split view (58428d34 · found-defects 10-03). One
+    // pass over what is gone, after the list changed: two closes in one tick are not judged from a stale layout.
+    const liveSessionIds = useMemo(() => new Set(workspaces.flatMap(w => (w.sessions ?? []).map(s => s.id))), [workspaces])
+    const liveSessionIdsBefore = useRef<ReadonlySet<string>>(liveSessionIds)
+    useEffect(() => {
+        const before = liveSessionIdsBefore.current
+        liveSessionIdsBefore.current = liveSessionIds
+        if (!splitLayout) return
+        const gone = splitPanesGone(splitLayout.sessionIds, before, liveSessionIds)
+        if (gone.length === 0) return
+        // the person is on a page (Board, Map, Loop, Plugins) and did not close it: the page stays in front, the
+        // keyboard where it is (review #303 — as the plugin panes closing below)
+        if (pluginTabs.activeId) keepPageForPluginPanes.current = true
+        removeFromSplit(gone)
+    }, [liveSessionIds])
 
     const handleRemoveFromSplit = (sessionId: string) => removeFromSplit([sessionId])
     const removeFromSplit = (ids: readonly string[]): void => {
@@ -1786,6 +1821,16 @@ function App() {
             if (pluginTabs.activeId) return
             if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, 'find')
         },
+        // Mine · Agents (653d44b2): the chip on the Chat on screen, as a click — nothing in Terminal view, where no chip is
+        onChatChip: (sessionId, chip) => {
+            if (pluginTabs.activeId) return
+            if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, chip)
+        },
+        // the header's ‹ › (d91de9f3): the same steps, from wherever the keyboard is
+        onSessionHistory: (direction) => {
+            const target = direction < 0 ? sessionHistory.goBack() : sessionHistory.goForward()
+            if (target) showSessions([target])
+        },
         // ⌘1–⌘5 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
         // it to mount); Tree with Show Session Tree off is nothing at all. Board and Map open or come to the front, as
         // View ▾ › Board → / Map → (the Map on all sessions) — the same path, never a toggle.
@@ -2248,9 +2293,12 @@ function App() {
                         {!splitLayout && (activeWorkspace ? (
                             <SessionBreadcrumb segments={activeBreadcrumb} fontSize={settings.fontSize} />
                         ) : (
+                            // one line, cut short: wrapped, it ran over the tab row below at 640 (team lead, fb-1205b)
                             <span
-                                className="text-gray-400"
+                                className="text-gray-400 truncate min-w-0"
                                 style={{ fontSize: `${settings.fontSize}px` }}
+                                title="Select a workspace to get started"
+                                data-header-empty-hint
                             >
                                 Select a workspace to get started
                             </span>

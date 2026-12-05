@@ -9,7 +9,7 @@ interface Props {
     logOn: boolean
     audioOn: boolean
     update(patch: Partial<ChatPreferences>): void
-    toggle(on: boolean, onClick: () => void, testId: string, disabled?: boolean): ReactNode
+    toggle(on: boolean, onClick: () => void, testId: string, label: string, disabled?: boolean): ReactNode
 }
 
 /**
@@ -54,14 +54,14 @@ export function DictationLogSettings({ logOn, audioOn, update, toggle }: Props) 
                     </p>
                 </div>
                 {/* turning the log off turns the sound off too: on again starts without it */}
-                {toggle(logOn, () => update(logOn ? { dictationLog: false, dictationLogAudio: false } : { dictationLog: true }), 'chat-setting-dictation-log')}
+                {toggle(logOn, () => update(logOn ? { dictationLog: false, dictationLogAudio: false } : { dictationLog: true }), 'chat-setting-dictation-log', 'Keep dictation log')}
             </div>
             <div className={`flex items-center justify-between gap-3 ${logOn ? '' : 'opacity-60'}`}>
                 <div>
                     <p className="text-sm text-white">Also keep audio</p>
                     <p className="text-xs text-gray-400 mt-0.5">The sound of each dictation as a WAV file. Kept {DICTATION_LOG_AUDIO_DAYS} days. Needs the log on.</p>
                 </div>
-                {toggle(audioOn, () => update({ dictationLogAudio: !audioOn }), 'chat-setting-dictation-audio', !logOn)}
+                {toggle(audioOn, () => update({ dictationLogAudio: !audioOn }), 'chat-setting-dictation-audio', 'Also keep audio', !logOn)}
             </div>
             <div className="flex items-center gap-2">
                 <button

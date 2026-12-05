@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, CornerLeftUp } from 'lucide-react'
 import { SessionHistory } from '../hooks/useSessionHistory'
 import { RelatedEntry } from '../utils/relatedSessions'
+import { useShortcutHint } from '../utils/shortcutHints'
 
 interface SessionHistoryButtonsProps {
     history: SessionHistory
@@ -9,6 +10,7 @@ interface SessionHistoryButtonsProps {
 
 /** ‹ › in the session header: back and forward through the sessions shown, like a browser. */
 export function SessionHistoryButtons({ history, onShow }: SessionHistoryButtonsProps) {
+    const hint = useShortcutHint()
     const go = (target: string | undefined): void => {
         if (target) onShow(target)
     }
@@ -20,7 +22,7 @@ export function SessionHistoryButtons({ history, onShow }: SessionHistoryButtons
                 onClick={() => go(history.goBack())}
                 disabled={!history.canGoBack}
                 className={buttonClass}
-                title="Back to the previous session"
+                title={hint('Back to the previous session', 'sessionHistoryBack', false)}
                 data-session-back
             >
                 <ChevronLeft size={16} />
@@ -29,7 +31,7 @@ export function SessionHistoryButtons({ history, onShow }: SessionHistoryButtons
                 onClick={() => go(history.goForward())}
                 disabled={!history.canGoForward}
                 className={buttonClass}
-                title="Forward to the next session"
+                title={hint('Forward to the next session', 'sessionHistoryForward', false)}
                 data-session-forward
             >
                 <ChevronRight size={16} />

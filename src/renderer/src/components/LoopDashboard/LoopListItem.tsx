@@ -84,14 +84,22 @@ export function LoopListItem({
 
     return (
         <div
+            tabIndex={0}
             className={[
                 'group flex items-center gap-2 px-3 py-2.5 rounded-lg cursor-pointer',
-                'transition-colors select-none',
+                'transition-colors select-none outline-none focus-visible:ring-1 focus-visible:ring-purple-400/70',
                 isSelected
                     ? 'bg-white/10 text-white'
                     : 'text-gray-300 hover:bg-white/5 hover:text-white',
             ].join(' ')}
             onClick={() => onSelect(project.id)}
+            onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelect(project.id)
+                }
+            }}
             title={project.path}
             data-loop-project={project.id}
             data-selected={isSelected ? 'true' : undefined}
@@ -121,7 +129,7 @@ export function LoopListItem({
                         e.stopPropagation()
                         onShowStats(project.id)
                     }}
-                    className="p-1 rounded text-gray-500 hover:text-purple-400 hover:bg-white/10 transition-colors opacity-0 group-hover:opacity-100"
+                    className="p-1 rounded text-gray-500 hover:text-purple-400 hover:bg-white/10 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     title="View loop statistics"
                 >
                     <BarChart3 size={12} />
@@ -141,7 +149,7 @@ export function LoopListItem({
                 {/* Remove button — visible on hover */}
                 <button
                     onClick={handleRemoveClick}
-                    className="p-1 rounded text-gray-600 hover:text-red-400 hover:bg-white/10 transition-colors opacity-0 group-hover:opacity-100"
+                    className="p-1 rounded text-gray-600 hover:text-red-400 hover:bg-white/10 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     title="Remove from Loop Dashboard"
                 >
                     <X size={12} />
