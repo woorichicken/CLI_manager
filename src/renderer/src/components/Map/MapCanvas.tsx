@@ -2,6 +2,7 @@ import React, { memo, useCallback, useEffect, useRef } from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
@@ -144,9 +145,10 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
             if (event.detail < 2) latest.current.onBeside(id)
             return
         }
-        // a keyboard press (detail 0) has no second half to wait for, and goes to the session as before
-        if (pressAction(event.detail) === 'go') {
-            latest.current.onGo(id)
+        // a keyboard press (detail 0) or ⌘-click (fb-1205b 6df972f9) has no second half to wait for, and goes straight to the session
+        if (pressAction(event.detail, hasPrimaryModifier(event)) === 'go') {
+            cancelPending()
+            if (event.detail < 2) latest.current.onGo(id)
             return
         }
         cancelPending()
@@ -159,8 +161,8 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes
     }, [])
     const doublePress = useCallback((event: React.MouseEvent, id: string): void => {
         cancelPending()
-        // ⌥ held: a quick ⌥ click twice, not a request to re-centre
-        if (event.altKey) return
+        // ⌥ or ⌘ held: a quick modified click twice, not a request to re-centre
+        if (event.altKey || hasPrimaryModifier(event)) return
         latest.current.onCenter(id)
     }, [])
     const hover = useCallback((id: string | null): void => latest.current.onHover(id), [])

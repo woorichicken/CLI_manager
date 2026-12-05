@@ -69,12 +69,6 @@ function EmptyProjectsHint() {
             <p className="text-xs text-gray-600 leading-relaxed">
                 No loop projects yet.
             </p>
-            <div className="mt-3 p-3 bg-blue-500/10 border border-blue-500/20 rounded">
-                <p className="text-xs text-blue-200">
-                    <strong>Tip:</strong> Right-click a workspace in the main window and choose{' '}
-                    <em>Promote to Loop</em> to add it here.
-                </p>
-            </div>
         </div>
     )
 }

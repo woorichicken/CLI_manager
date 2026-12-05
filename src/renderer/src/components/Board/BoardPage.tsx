@@ -195,8 +195,12 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const onShowSessionRef = useRef(onShowSession)
     onShowSessionRef.current = onShowSession
     const showSession = useCallback((id: string, byKeyboard: boolean) => {
-        if (byKeyboard) onShowSessionRef.current(id)
-        else setPeekId(id)
+        if (byKeyboard) {
+            setPeekId(null)
+            onShowSessionRef.current(id)
+        } else {
+            setPeekId(id)
+        }
     }, [])
     const peekSession = peekId ? sessionById.get(peekId) ?? null : null
     // the session ended or left the Board's list: its panel goes with it
@@ -279,7 +283,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             onContextMenu={onContextMenu}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <BoardToolbar
                 total={ids.length}
@@ -302,9 +306,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                             Loading…
                         </div>
                     ) : group === 'lead' ? (
-                        <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
+                        <LeadLanes board={lead} cards={cards} display={laneDisplay} filtered={filtered} onShow={showSession} />
                     ) : (
-                        <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
+                        <StatusColumns columns={columns} cards={cards} display={display} filtered={filtered} onShow={showSession} />
                     )}
                 </div>
                 {/* in front only — a Board behind draws nothing; its panel is cleared when it goes behind */}
