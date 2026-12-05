@@ -4,14 +4,16 @@ import { Terminal } from '@xterm/headless'
 import { loadRecording, logicalText, markerVerdict, type Recording } from './marker-replay'
 
 /**
- * T368 — Claude Code's compaction erases the lines on the screen (unit, no Electron; term-loss-1205 lane 3, round 2).
+ * T368 — Claude Code's manual `/compact` erases the lines on the screen (unit, no Electron; term-loss-1205 lane 3, round 2).
  *
- * The shape of the reports f2a636b9 · 477ecebd — a finished line cut in the middle and everything under it
- * gone, right before "Compacted while idle" — reproduced without any resize. Real `claude` 2.1.337 (sonnet,
+ * The same shape as the reports f2a636b9 · 477ecebd — a finished line cut in the middle and everything under
+ * it gone — without any resize. Whether their "Compacted while idle" repaints the same way is NOT known: the
+ * idle compaction did not come in a 75-minute recording, and the two automatic compactions that came inside
+ * a turn (context limit) did not clear the screen at all (no `ESC[H` + `ESC[2K`). Real `claude` 2.1.337 (sonnet,
  * inline TUI `tui: "default"` as this Mac runs it, no user hooks) answered 200 marker lines `MARK-nnn … END-nnn`,
  * then `/compact` was typed (record-claude.cjs, 2026-12-05). The transcript keeps all 200.
  *
- * When the compaction is done Claude repaints from the top of the screen: `ESC[H`, then `ESC[2K` on every row,
+ * When the manual compaction is done Claude repaints from the top of the screen: `ESC[H`, then `ESC[2K` on every row,
  * then its banner and the "Conversation compacted" notice. Erasing row by row (EL) is not erasing the display
  * (ED2), so xterm's `scrollOnEraseInDisplay` does not move the screen into the scrollback first: whatever was
  * on the screen and not yet scrolled off is gone — here MARK-195…200 and the second half of MARK-194. Any
@@ -24,7 +26,7 @@ import { loadRecording, logicalText, markerVerdict, type Recording } from './mar
 
 const FIXTURE = join(__dirname, 'fixtures', 'claude-337-markers', 'compact-manual.jsonl.gz')
 const MARKERS = 200
-/** The compaction repaint: home, then erase-in-line on the first row (the resize repaint opens the same way). */
+/** The `/compact` repaint: home, then erase-in-line on the first row (the resize repaint opens the same way). */
 const REPAINT = '\x1b[H\x1b[2K'
 
 function output(recording: Recording): string {
@@ -47,13 +49,13 @@ function onScreen(term: Terminal): number[] {
     return [...found].sort((a, b) => a - b)
 }
 
-test('T368 the compaction repaint erases the screen rows: the markers lost are exactly the ones on screen', async () => {
+test('T368 the /compact repaint erases the screen rows: the markers lost are exactly the ones on screen', async () => {
     const recording = loadRecording(FIXTURE)
     expect(recording.events.some((event) => 'event' in event)).toBe(false)
     const data = output(recording)
     const at = data.lastIndexOf(REPAINT)
     expect(at).toBeGreaterThan(0)
-    expect(data.indexOf(REPAINT)).toBe(at) // one full repaint in this recording — the compaction's
+    expect(data.indexOf(REPAINT)).toBe(at) // one full repaint in this recording — the /compact one
 
     const before = await replay(recording, data.slice(0, at))
     try {
@@ -77,10 +79,10 @@ test('T368 the compaction repaint erases the screen rows: the markers lost are e
     }
 })
 
-test('T368 every marker survives a compaction repaint', async () => {
+test('T368 every marker survives a /compact repaint', async () => {
     // Fails today: the app keeps no copy of rows a program erases line by line (see the test above). Marked
     // `fail` so it turns red if the behaviour changes — then this is the test to keep.
-    test.fail(true, 'term-loss-1205: Claude 2.1.337 compaction repaint (ESC[H + ESC[2K per row) erases the screen rows; nothing in the app saves them')
+    test.fail(true, 'term-loss-1205: Claude 2.1.337 /compact repaint (ESC[H + ESC[2K per row) erases the screen rows; nothing in the app saves them')
     const recording = loadRecording(FIXTURE)
     const term = await replay(recording, output(recording))
     try {
