@@ -6,6 +6,7 @@ import { SessionTabMenu, type SessionTabMenuActions } from './SessionTabMenu'
 import { PageTab } from './PageTab'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { moveInTabRow, splitTabRow, tabRow, type PageTabSlot } from '../../../../shared/sessionTabs'
+import { returnFocusToSession } from '../../utils/sessionInputFocus'
 
 export interface SessionTabEntry {
     id: string
@@ -265,8 +266,9 @@ function TabNameInput({ name, onFinish }: { name: string; onFinish: (name: strin
             }}
             onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return
-                if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value) }
-                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null) }
+                // by keyboard: back to the terminal or Chat box, as the sidebar's rename (2436e3ba)
+                if (event.key === 'Enter') { event.preventDefault(); finish(event.currentTarget.value); returnFocusToSession() }
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); returnFocusToSession() }
             }}
         />
     )

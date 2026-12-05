@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react'
 import { Workspace, WorkspaceFolder } from '../../../../shared/types'
 import type { SessionEntry } from '../../utils/sessionNavigation'
 import { sessionIdQuery } from '../../utils/sessionLink'
+import { returnFocusToSession } from '../../utils/sessionInputFocus'
 
 // Ranks keep the result the user most likely meant on top, so Enter opens it.
 const RANK_NAME_PREFIX = 0
@@ -113,6 +114,8 @@ export function SidebarSearchInput({ focusTick = 0, query, onQueryChange, onSubm
                         if (e.key === 'Escape') {
                             e.preventDefault()
                             onClose()
+                            // ⌘⇧S then Esc: back to the terminal or Chat box (86fd5a37 — the box went, the keyboard fell to the body)
+                            returnFocusToSession()
                         }
                     }}
                 />

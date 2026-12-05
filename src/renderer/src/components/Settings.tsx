@@ -21,6 +21,7 @@ import { SettingsCategoryList, revealSetting } from './SettingsCategoryList'
 import type { SettingsCategory } from './settingsIndex'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { TemplateLogoField } from './TemplateLogoField'
+import { useModalKeyboard } from '../hooks/useModalKeyboard'
 
 type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'ready' | 'error'
 
@@ -79,6 +80,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     /** the setting the search opened (74c893e6): its tab scrolls to it once drawn */
     const [revealTitle, setRevealTitle] = useState<{ title: string; at: number } | null>(null)
     const contentRef = useRef<HTMLDivElement>(null)
+    /** the whole of it (the template editor is a window beside the main one) and the main window */
+    const layerRef = useRef<HTMLDivElement>(null)
+    const dialogRef = useRef<HTMLDivElement>(null)
     useEffect(() => {
         if (!revealTitle) return
         let tries = 0
@@ -289,6 +293,17 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         }
     }
 
+    // the keyboard stays in Settings while it is open, Esc closes it, and it goes back where it was (101a2274 · 4573feea)
+    useModalKeyboard(layerRef, dialogRef, isOpen, {
+        initialFocus: () => layerRef.current?.querySelector<HTMLElement>('[data-testid="settings-search"]') ?? null,
+        // a window inside first (the template editor, Update help); then Settings itself, as Cancel — unsaved edits go
+        onEscape: () => {
+            if (editingTemplate) setEditingTemplate(null)
+            else if (showUpdateHelp) setShowUpdateHelp(false)
+            else onClose()
+        },
+    })
+
     if (!isOpen) return null
 
     // Grouped so a long flat list reads as four places (e3ac1981). Ids, labels and stored values are
@@ -334,9 +349,10 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     ]
 
     return (
-        <>
+        <div ref={layerRef} className="contents" data-settings-layer>
             <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                <div className="bg-[#1e1e20] border border-white/10 rounded-lg w-[800px] h-[600px] overflow-hidden shadow-2xl flex flex-col">
+                <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} data-settings-dialog
+                    className="bg-[#1e1e20] border border-white/10 rounded-lg w-[800px] h-[600px] overflow-hidden shadow-2xl flex flex-col outline-none">
                     {/* Header */}
                     <div className="flex items-center justify-between p-4 border-b border-white/10">
                         <h2 className="text-lg font-semibold text-white">Settings</h2>
@@ -531,14 +547,21 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         <div className="space-y-4">
                                             <div>
                                                 <label className="block text-xs text-gray-400 mb-1">Theme</label>
+                                                {/* Only the dark theme is drawn: the light one's rules were never checked, so picking it did
+                                                    nothing (c684259e). It cannot be picked until it is ready; a stored «light» shows as Dark
+                                                    and is left as stored. */}
                                                 <select
-                                                    value={settings.theme}
+                                                    value="dark"
+                                                    data-testid="settings-theme"
+                                                    aria-label="Theme"
+                                                    aria-describedby="settings-theme-note"
                                                     onChange={e => setSettings(prev => ({ ...prev, theme: e.target.value as 'dark' | 'light' }))}
                                                     className="w-full bg-black/30 border border-white/10 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                                                 >
                                                     <option value="dark">Dark</option>
-                                                    <option value="light">Light</option>
+                                                    <option value="light" disabled>Light (not ready yet)</option>
                                                 </select>
+                                                <p id="settings-theme-note" className="text-xs text-gray-500 mt-1">Only the dark theme is ready.</p>
                                             </div>
                                         </div>
                                     </div>
@@ -2297,6 +2320,6 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                     </div>
                 </div>
             )}
-        </>
+        </div>
     )
 }

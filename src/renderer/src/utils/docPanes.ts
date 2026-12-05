@@ -80,6 +80,15 @@ export function splitAfterRemoveAll(currentIds: readonly string[], activeIndex: 
     return result
 }
 
+/**
+ * The split's session panes whose session has just gone from the list — closed some other way than the app's own
+ * Delete (the Control API's close, a phone's End session: 58428d34). Only sessions that were there before and are not
+ * now: a layout restored before the list loaded keeps its panes. Document panes are never sessions.
+ */
+export function splitPanesGone(paneIds: readonly string[], liveBefore: ReadonlySet<string>, liveNow: ReadonlySet<string>): string[] {
+    return paneIds.filter((id) => !isDocPaneId(id) && liveBefore.has(id) && !liveNow.has(id))
+}
+
 /** The split panes showing a plugin whose panel can no longer be shown (see `pluginsWithPanel`). */
 export function pluginPanesToClose(currentIds: readonly string[], panes: ReadonlyMap<string, DocPane>, canShow: ReadonlySet<string>): string[] {
     return currentIds.filter((id) => {

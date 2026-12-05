@@ -65,6 +65,10 @@ interface UseKeyboardShortcutsConfig {
     onToggleDictation: (sessionId: string) => void
     /** Chat view: the find bar over the chat (fb-1201 69b80649). */
     onFindInChat: (sessionId: string) => void
+    /** Chat view: the status row's Mine or Agents chip, as a click on it (653d44b2). */
+    onChatChip: (sessionId: string, chip: 'onlyMine' | 'hideAgents') => void
+    /** The header's ‹ ›: back or forward through the sessions shown (d91de9f3). */
+    onSessionHistory: (direction: -1 | 1) => void
     /** ⌘1–⌘5: a sidebar view (Folders · List · Tree) or the Board · Map tab (fb-1205 f23569f9). */
     onViewShortcut: (action: ViewShortcutAction) => void
 }
@@ -77,6 +81,8 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
 // the key types — '}' for Shift+], 'ㅅ' for T under a Korean input source — so a
 // binding stored as ']' or 't' would never match those presses on its own.
 const MEMO_ACTIONS: MemoShortcutAction[] = ['memoNewPage', 'memoPrevPage', 'memoNextPage', 'memoDeletePage', 'memoCopyPage']
+/** ⌥⌘ keys (fb-1205b) that AltGr would fire off macOS (it reports Ctrl+Alt and types `[` `]` `µ`): left to type, as the memo's. */
+const ALT_GRAPH_LEFT_ALONE = new Set<ShortcutAction>(['sessionHistoryBack', 'sessionHistoryForward', 'chatOnlyMine', 'chatHideAgents'])
 const TAB_ACTIONS: TabShortcutAction[] = ['toggleTabPin', 'closeTab', 'closeOtherTabs', 'closeTabsToRight', 'closeAllTabs']
 
 const PUNCTUATION_BY_CODE: Record<string, string> = {
@@ -193,6 +199,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onChatChip,
+        onSessionHistory,
         onViewShortcut,
     } = config
 
@@ -376,20 +384,23 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
-            // Allow toggleMemo even when typing in textarea (memo itself)
+            // Allow toggleMemo even when typing in textarea (memo itself) — not behind Settings: the memo would open out of
+            // sight and take the keyboard from it (101a2274)
             if (matchShortcut(e, shortcuts.toggleMemo)) {
-                console.log('[Shortcuts] matched: toggleMemo')
                 e.preventDefault()
                 e.stopPropagation()
+                if (settingsOpen) return
+                console.log('[Shortcuts] matched: toggleMemo')
                 onToggleMemo()
                 return
             }
 
             // Same for the checklist panel: its fields are inputs, and the key should close it from there too
             if (matchShortcut(e, shortcuts.toggleChecklists)) {
-                console.log('[Shortcuts] matched: toggleChecklists')
                 e.preventDefault()
                 e.stopPropagation()
+                if (settingsOpen) return
+                console.log('[Shortcuts] matched: toggleChecklists')
                 onToggleChecklists()
                 return
             }
@@ -405,14 +416,22 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     ['scrollPaneDown', (sessionId) => onScrollPane(sessionId, 1)],
                     ['toggleDictation', onToggleDictation],
                     ['findInChat', onFindInChat],
+                    ['chatOnlyMine', (sessionId) => onChatChip(sessionId, 'onlyMine')],
+                    ['chatHideAgents', (sessionId) => onChatChip(sessionId, 'hideAgents')],
                 ]
                 for (const [action, run] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
-                    if (action === 'findInChat' && findInChatBlocked()) return
+                    if (ALT_GRAPH_LEFT_ALONE.has(action) && e.getModifierState?.('AltGraph')) continue
+                    // as ⌘F: from the chat or the terminal only — in the memo, a checklist or a search box the key is
+                    // that field's (rebound to a plain key it would type there and flip the Chat behind)
+                    if ((action === 'findInChat' || action === 'chatOnlyMine' || action === 'chatHideAgents') && findInChatBlocked()) return
                     const sessionId = activeSessionId()
                     if (!sessionId) return
                     e.preventDefault()
                     e.stopPropagation()
+                    // a held chip key's repeats are not presses: they would flicker the chat between filtered and not;
+                    // behind a dialog (New session, a confirm) the chat would change out of sight (as the view keys, #294)
+                    if ((action === 'chatOnlyMine' || action === 'chatHideAgents') && (e.repeat || dialogInFront())) return
                     console.log(`[Shortcuts] matched: ${action}`)
                     run(sessionId)
                     return
@@ -502,6 +521,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             const actionHandlers: Partial<Record<ShortcutAction, () => void>> = {
                 nextSession: () => navigateSession(1),
                 prevSession: () => navigateSession(-1),
+                // a held key steps once — a repeat would run back through the whole history unseen
+                sessionHistoryBack: () => { if (!e.repeat && !dialogInFront()) onSessionHistory(-1) },
+                sessionHistoryForward: () => { if (!e.repeat && !dialogInFront()) onSessionHistory(1) },
                 nextTab: () => onStepTab(1),
                 prevTab: () => onStepTab(-1),
                 nextWorkspace: () => navigateWorkspace(1),
@@ -571,6 +593,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             for (const [action, handler] of Object.entries(actionHandlers)) {
                 const binding = shortcuts[action as ShortcutAction]
                 if (binding && matchShortcut(e, binding)) {
+                    if (ALT_GRAPH_LEFT_ALONE.has(action as ShortcutAction) && e.getModifierState?.('AltGraph')) return
                     console.log(`[Shortcuts] matched: ${action} (key=${e.key}, meta=${e.metaKey}, ctrl=${e.ctrlKey}, shift=${e.shiftKey})`)
                     e.preventDefault()
                     e.stopPropagation()
@@ -624,6 +647,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onChatChip,
+        onSessionHistory,
         onViewShortcut,
         cancelChordMode,
         createSessionWithTemplateIndex,

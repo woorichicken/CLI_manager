@@ -52,6 +52,8 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
             }}
             onKeyDown={(event) => {
                 if (event.key === 'Escape') {
+                    // the form's Esc only: Settings (useModalKeyboard) leaves an Esc someone took
+                    event.preventDefault()
                     event.stopPropagation()
                     onDone()
                 }
