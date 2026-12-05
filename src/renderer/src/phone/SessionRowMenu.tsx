@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronRight, Copy, Folder, FolderMinus, MoreHorizo
 import { PHONE_API, type PhoneMoveFolderResponse, type PhonePinResponse, type PhoneSession } from '../../../shared/phone'
 import { postJson } from './api'
 import { copyWords } from './DocSendSheet'
+import { PreviewMark } from '../components/PreviewMark'
 
 /** How long «Copied» shows before the menu closes by itself. */
 const COPIED_MS = 900
@@ -172,7 +173,7 @@ export function SessionRowMenu({
                         onClick={() => change(PHONE_API.pin, { pinned: !session.pinned }, session.pinned ? 'unpin' : 'pin')}
                     >
                         <Pin size={14} aria-hidden="true" className={session.pinned ? 'is-pinned' : undefined} />
-                        {session.pinned ? 'Unpin' : 'Pin to Top'}
+                        <PreviewMark>{session.pinned ? 'Unpin' : 'Pin to Top'}</PreviewMark>
                     </button>
                     {folders.length > 0 && (
                         <button
@@ -184,7 +185,7 @@ export function SessionRowMenu({
                             onClick={() => setFoldersOpen((shown) => !shown)}
                         >
                             <Folder size={14} aria-hidden="true" />
-                            <span className="phone-row-menu-grow">Move to Folder</span>
+                            <span className="phone-row-menu-grow"><PreviewMark>Move to Folder</PreviewMark></span>
                             {foldersOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                         </button>
                     )}
@@ -251,7 +252,7 @@ export function SessionRowMenu({
                     {/* always: the menu is a drive device's, and an empty session's first memo starts here */}
                     <button type="button" role="menuitem" data-testid="phone-row-menu-memo" onClick={onMemo}>
                         <StickyNote size={14} aria-hidden="true" />
-                        Memo
+                        <PreviewMark>Memo</PreviewMark>
                     </button>
                     {/* last and red: the one item that changes more than a label */}
                     <button type="button" role="menuitem" className="is-danger" data-testid="phone-row-menu-end" onClick={onEnd}>

@@ -95,7 +95,8 @@ test('T326 f23569f9: ⌘1–⌘5 show Folders · List · Tree and bring the Boar
     await expect(keyOf('[data-view-tab="map"]')).toHaveText('⌘5')
     // the rows stay one line inside the menu
     const fits = await menu.evaluate((el) => Array.from(el.querySelectorAll<HTMLElement>('[data-view-option], [data-view-tab]'))
-        .every((row) => row.scrollWidth <= row.clientWidth && row.getBoundingClientRect().height < 30))
+        // a Preview row (decision 0022) carries one more 9px line for its PREVIEW word above the name
+        .every((row) => row.scrollWidth <= row.clientWidth && row.getBoundingClientRect().height < (row.querySelector('[data-preview-mark]') ? 40 : 30)))
     expect(fits).toBe(true)
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)

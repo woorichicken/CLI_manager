@@ -3,6 +3,8 @@ import type { TerminalTemplate } from '../../../../shared/types'
 import { builtinTemplatesFor, type AgentCli } from '../../../../shared/gettingStarted'
 import { useAgentCliStatus } from '../../hooks/useAgentCliStatus'
 import { AgentLogo } from './AgentLogo'
+import { PREVIEW_AGENTS } from '../../../../shared/preview'
+import { PreviewMark } from '../PreviewMark'
 
 const INSTALL_HINT: Record<AgentCli, string> = {
     claude: '`claude` was not found in your shell. Install Claude Code, then open this again. (Click to try anyway.)',
@@ -46,7 +48,9 @@ export function AgentTemplateRows({ customTemplates, onPick, rowClassName, iconS
                         data-cli-status={statuses[agent]}
                     >
                         <AgentLogo agent={agent} size={iconSize} className={`shrink-0${MONO_MARK.has(agent) ? ' text-gray-100' : ''}`} />
-                        <span className="truncate">{template.name}</span>
+                        {PREVIEW_AGENTS.has(agent)
+                            ? <PreviewMark><span className="block truncate">{template.name}</span></PreviewMark>
+                            : <span className="truncate">{template.name}</span>}
                         {missing
                             ? <span className="ml-auto shrink-0 text-[10px] text-gray-500">Not installed</span>
                             : <span className="ml-auto shrink-0 text-[10px] text-gray-500 font-mono">{template.command}</span>}

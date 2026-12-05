@@ -1,0 +1,20 @@
+/* Decision 0022. Plain CSS, not Tailwind: the phone page (its own stylesheet) draws the same mark as the Mac. */
+.preview-mark {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.preview-mark::before {
+    content: 'PREVIEW';
+    content: 'PREVIEW' / '';
+    font-size: 7.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    line-height: 8px;
+    margin-bottom: 1px;
+    color: #a78bfa;
+}
