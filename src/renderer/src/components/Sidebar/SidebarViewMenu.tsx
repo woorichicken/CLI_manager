@@ -6,6 +6,8 @@ import { MENU_Z_INDEX } from '../../constants/styles'
 import { BOARD_TAB_ID, MAP_TAB_ID, requestAppPageTab } from '../../hooks/usePluginTabs'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 import type { ViewShortcutAction } from '../../../../shared/types'
+import { PREVIEW_TAB_PAGES } from '../../../../shared/preview'
+import { PreviewMark } from '../PreviewMark'
 
 /** What the sidebar shows: the workspace folders, or every session as a list or a tree. */
 export type SidebarView = 'folders' | 'list' | 'tree'
@@ -214,7 +216,7 @@ function ViewMenu({ anchor, chip, view, views, onChoose, onOpenTab, onClose }: {
                             title={`Opens ${TAB_LABELS[page]} in a tab — the sidebar stays on ${VIEW_LABELS[view]}`}
                             onClick={() => onOpenTab(page)}
                         >
-                            <span className="flex-1">{TAB_LABELS[page]}</span>
+                            <span className="flex-1">{PREVIEW_TAB_PAGES.has(page) ? <PreviewMark>{TAB_LABELS[page]}</PreviewMark> : TAB_LABELS[page]}</span>
                             <ShortcutKeys keys={keys(TAB_ACTIONS[page])} />
                             <ArrowRight size={12} className="w-3 text-gray-400" aria-hidden />
                         </button>

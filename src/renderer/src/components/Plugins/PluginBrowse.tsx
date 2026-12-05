@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Github, Search, Star } from 'lucide-react'
 import { PLUGIN_BROWSE_QUERY_MAX, PLUGIN_BROWSE_TOPIC, type PluginBrowseItem, type PluginBrowseResult, type PluginBrowseSort, type PluginPreviewResult } from '../../../../shared/plugins'
+import { PreviewMark } from '../PreviewMark'
 
 /**
  * Settings › Plugins › Browse (decision 0019). Closed until the person opens it: opening, searching and changing the
@@ -97,7 +98,7 @@ export function PluginBrowse({ installed, onInstall }: { installed: Set<string>;
         <div className="mb-6 pb-6 border-b border-white/10 space-y-3" data-testid="plugin-browse" data-open={open ? 'true' : 'false'}>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h3 className="text-sm font-semibold text-white mb-1">Browse</h3>
+                    <h3 className="text-sm font-semibold text-white mb-1"><PreviewMark>Browse</PreviewMark></h3>
                     <p className="text-xs text-gray-400">
                         Public GitHub repositories tagged <span className="font-mono">{PLUGIN_BROWSE_TOPIC}</span>. Their authors list them; nobody reviews
                         them. Opening this or searching asks api.github.com, without signing in.

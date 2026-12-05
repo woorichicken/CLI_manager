@@ -1,16 +1,16 @@
 ---
 description: When adding or removing a Preview mark, deciding whether a new feature ships as Preview, or when tempted to add a separate Preview settings group or a beta build instead
-authority: Rationale for marking little-used features «Preview» inside the one app with a small mark above their names — no separate group, no beta channel — and which features carry it
-status: review-needed
+authority: Rationale for marking little-used features «Preview» inside the one app with a small mark above their names — no switch, no separate group, no beta channel — and which features carry it
+status: active
 owner: maintainer
 last-reviewed: 2026-12-05
 ---
 
-# 0022. Little-used features carry a small Preview mark above their names — no separate group
+# 0022. Little-used features carry a small Preview mark above their names — no switch, no separate group
 
-**Draft — mark and feature list agreed in review 2026-12-05 (round 5), not built yet.** Whether each feature also
-gets an on/off switch, and where, is **open — asked 12-05**. The marks exist only as mockups
-(`_batches/talk-preview-1203/review`). Turn this `active` in the change that builds them.
+Agreed in review 2026-12-05 (talk-preview-1203, five rounds); built in the same change as this text
+(`components/PreviewMark.tsx`, `src/shared/preview.ts`, T362). The person: «스위치 없이 표시만 … 이게 프리뷰상태라는것만 전달되면
+되는거여서».
 
 ## Context
 
@@ -25,48 +25,46 @@ A separate beta build was considered and set aside: it splits users across two b
 
 ## Decision
 
-- **One mark, one place per entry point.** A small `PREVIEW` word (7.5px, violet, upper case) sits **above** the
-  name, left-aligned with it. The row's height, arrow and trailing text do not change. Chosen over a pill beside the
-  name (too big), a dot, a flask, a trailing word or tag (each cut «Antigravity» / «OpenCode» in the 220px + menu or
-  wrapped «Remote hosts» — review round 3).
-- **No separate Preview group in Settings.** A first draft had its own «Preview features» pane at the bottom of the
-  list; the review (2026-12-05, round 5) rejected it: «preview 를 따로 둔다기보다는 목차 이름 위에만 붙으면 된다». In
-  the Settings list only a feature that has its own name there carries the mark (Remote hosts, Plugins). A long-standing
-  category (Sidebar, Agents, Phone) is not marked, because the mark would read as «this whole category is new».
-- **Which features carry the mark** (all five agreed 2026-12-05 — «다 좋고, 이대로 진행»). The «if switched off»
-  column applies only if switches are kept — open:
+- **A mark, not a switch.** The point is to tell a person «this is new and may still change», nothing more. No
+  feature is turned off, hidden or gated; no setting stores anything. A Settings pane with a switch per feature was
+  drawn (rounds 1–4) and dropped: «preview 를 따로 둔다기보다는 목차 이름 위에만 붙으면 된다» and then «스위치 없이 표시만».
+- **One look everywhere.** A small `PREVIEW` word (7.5px, weight 600, violet `#a78bfa`, upper case) sits **above**
+  the name, left-aligned with it (`PreviewMark`). The row grows by that one line; its icon, arrow, shortcut and
+  trailing text stay. Chosen over a pill beside the name (too big), a dot, a flask, a trailing word or tag — each cut
+  «Antigravity» / «OpenCode» in the narrow + menu or wrapped «Remote hosts» (review round 3). The word is CSS
+  `::before` with empty alternative text, so a row's text, its accessible name and search stay the name. It adds no
+  tooltip — a title on the name would replace the row's own (the + menu's install hint). Plain CSS, so the phone page draws the same mark.
+- **Where it shows** — the list is `src/shared/preview.ts` plus the phone menu:
 
-  | Feature | Mark shows on | If switched off, hides | Never touched |
-  |---|---|---|---|
-  | Remote sessions | Settings list › Remote hosts | Settings › Remote hosts; New session › Where (This Mac only) | Saved hosts; open remote sessions (they reconnect and end as before — 0021's «off stops only new»); Control API `host` |
-  | Board and Map tabs | View ▾ › Board →, Map → | Those two View ▾ rows | ⌘4 · ⌘5 · ⌘⇧L and the header Related icon keep working — Related has no other home (0017), and Header buttons already set «hidden, shortcut still works»; tabs already open |
-  | Antigravity and OpenCode | Folder + menu › their two rows | Those two rows | Open agy / OpenCode sessions and their Chat; templates that run them; Control API |
-  | Plugin Browse | Settings › Plugins › Find plugins | The Browse button — so no GitHub search request | Installed plugins and their own switch (0016) |
-  | Phone: memo writing, pin, folders | Settings › Phone pane, above that part — not the list name (Phone is long-standing) | **A permission, not an entry point:** the phone server answers those three POSTs like a view-only device (403) and the phone drops the items | Reading on the phone; the same actions on the Mac |
+  | Feature | Mark shows on |
+  |---|---|
+  | Remote sessions (0018 · 0021) | Settings list › Remote hosts |
+  | Plugins, Browse (0016 · 0019) | Settings list › Plugins; Settings › Plugins › the Browse heading |
+  | Board and Map tabs (0017) | View ▾ › Board →, Map → |
+  | Antigravity and OpenCode | Folder + menu › their two rows |
+  | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
 
-  Plugins keeps its own global switch (0016) and gets only the mark (Settings list › Plugins) — no second switch.
-- **If switches are kept: default on, for new and existing people.** A feature someone already uses must not vanish
-  after an update. Only an «off» is stored (`previewFeatures: { <id>: false }` in `config.json`); a missing key means on. The key is named
-  apart from `previewSessionTabs` (temporary tabs).
-- **The phone shows no marks.** It is one narrow screen; the mark is a Mac menu affordance. Its only change, if switches
-  are kept, is the write permission above. (Phone parity line for the building PR: `폰: 함 (쓰기 권한만) — 표시는 안 함`.)
+  Only a name that belongs to the feature carries it. A long-standing name (Settings › Sidebar, Agents, Phone) is not
+  marked, because the mark would read as «this whole category is new». The phone's ⋯ «Memo» is the exception: the
+  item is older, but from it the phone now writes the memo (0009 amendment 12-02), and the menu has no other name for
+  that. The phone's ☰ Board row stays unmarked — the phone Board is a read-only list, not the Mac's Board tab.
 - **Entering and leaving Preview.** A feature enters when it shipped in the last two releases or has no usage trace,
   *and* it reaches outside this Mac or still has a known gap. It leaves by a person's decision, in one change that
-  removes its mark (and switch, if any); a stored `false` for it is then ignored — say so in that release's notes, because it
-  turns the feature back on for whoever turned it off.
+  removes it from `preview.ts` (or the phone menu) and from this table.
 
 ## Consequences
 
 - «Preview» now means three things in the app: temporary tabs (Settings › Sidebar «Open Sessions as Preview Tabs»),
-  file / HTML preview, and these features. Settings search for «preview» should find the marked categories as well as the tab setting.
-- If switches are kept, every hidden entry point is a branch to test: each switch needs one E2E that turns it off and
-  sees the way in gone and the data kept.
-- Hiding entry points while sessions stay (remote, agy, OpenCode) means a person can still meet the feature they
-  turned off, in a session opened before. That is deliberate.
+  file / HTML preview, and this mark. The mark's word is not searchable text, so Settings search for «preview» still
+  finds only the tab setting.
+- A marked row is 9px taller than its neighbours (View ▾, + menu, Settings list, phone ⋯). Tests that measured «one
+  line» rows allow that (T326).
+- A mark carries no state: there is nothing to migrate when a feature leaves Preview.
 
 ## Reversal
 
-- If people turn a feature off and then report it «missing», the switch is hiding too much — show the mark only.
-- If the list passes about eight features, or a feature needs to ship to a few people before everyone, the single
-  build is not enough — revisit a beta channel.
+- If people still meet a Preview feature by surprise («I didn't know it was new»), a mark is too quiet — revisit a
+  switch per feature (the dropped round-4 pane, `_batches/talk-preview-1203/review`).
+- If the list passes about eight features, or a feature needs to ship to a few people before everyone, one build is not
+  enough — revisit a beta channel.
 - If marks stay on a feature for more than three releases without a decision, the entry rule is wrong; tighten it.
