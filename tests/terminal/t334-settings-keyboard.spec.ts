@@ -1,0 +1,169 @@
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { closeApp, launchAppWithWorkspaces, LaunchResult, resizeMainWindow, termText, waitForBufferText } from './helpers'
+
+/**
+ * T334 — Settings and the keyboard (fb-1205b 101a2274 · 4573feea), in the app.
+ *
+ *  - 101a2274 «⌘, 로 Settings 를 열어도 키보드 포커스가 뒤의 터미널·Chat 입력칸에 남는다»: from a terminal with the
+ *    keyboard, ⌘, puts it in Settings' search box; what is typed lands there, never in the shell; a click on Settings'
+ *    text keeps it inside; ⌘J does not open the memo behind; closing gives it back to that terminal (a command typed then
+ *    runs in the shell).
+ *  - 4573feea «Settings 창이 Esc 로 닫히지 않음»: Esc clears the search's words first, then closes; from a tab button it
+ *    closes; an edit not saved is dropped (Esc = Cancel); a window inside (the template editor) closes first, and Esc
+ *    while a shortcut is being recorded cancels the recording only.
+ * Judged by `document.activeElement` and the shell's own output (`echo T334-$((40+2))` prints T334-42 only if the shell
+ * ran it). Keys that open Settings go through main (`sendInputEvent`, as T54) — what a real press meets.
+ * On origin/main the keyboard stays in the terminal (the typed letters reach the shell) and Esc leaves Settings open.
+ * T334_SHOTS=<folder> keeps `<T334_LABEL or after>-*.png` there before the checks.
+ */
+
+const LABEL = process.env.T334_LABEL ?? 'after'
+const S = 's-t334-shell'
+
+let ctx: LaunchResult | null = null
+const dirs: string[] = []
+test.afterEach(async () => {
+    if (ctx) await closeApp(ctx)
+    ctx = null
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+async function launch(): Promise<LaunchResult> {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t334-ws-'))
+    dirs.push(ws)
+    ctx = await launchAppWithWorkspaces([{ id: 'ws-t334', name: 'T334WS', path: ws, sessions: [{ id: S, name: 'T334 shell' }] }],
+        { settings: { showHomeWorkspace: false } })
+    await resizeMainWindow(ctx.app, 1200, 800)
+    await ctx.page.getByText('T334 shell', { exact: true }).first().click()
+    await ctx.page.waitForFunction((id) => Boolean((window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().includes(id)), S, { timeout: 30_000 })
+    await waitForBufferText(ctx.page, S, '%', 20_000).catch(() => undefined)
+    return ctx
+}
+
+async function press(app: ElectronApplication, keyCode: string, modifiers: string[] = ['meta']): Promise<void> {
+    await app.evaluate(({ BrowserWindow }, [code, mods]) => {
+        const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('index.html')) ?? BrowserWindow.getAllWindows()[0]
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: code as string, modifiers: mods as never })
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: code as string, modifiers: mods as never })
+    }, [keyCode, modifiers] as const)
+}
+
+/** where the keyboard is: a session's terminal input, inside Settings, or the body */
+async function keyboardAt(page: Page): Promise<string> {
+    return page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null
+        if (!el || el === document.body) return 'body'
+        // Settings' window: the overlay its search box sits in (the same on origin/main, which has no marker of its own)
+        const settings = document.querySelector('[data-testid="settings-search"]')?.closest('.fixed')
+        if (settings?.contains(el)) return `settings:${el.getAttribute('data-testid') ?? el.tagName.toLowerCase()}`
+        const session = el.closest('[data-session-id]')?.getAttribute('data-session-id')
+        if (el.classList.contains('xterm-helper-textarea') && session) return `terminal:${session}`
+        return `other:${el.tagName.toLowerCase()}`
+    })
+}
+
+const settingsOpen = (page: Page) => page.getByTestId('settings-search')
+const search = (page: Page) => page.getByTestId('settings-search')
+
+async function focusTerminal(page: Page): Promise<void> {
+    await page.locator(`[data-session-id="${S}"] .xterm-screen`).click()
+    await expect.poll(() => keyboardAt(page)).toBe(`terminal:${S}`)
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+    const out = process.env.T334_SHOTS
+    if (!out) return
+    fs.mkdirSync(out, { recursive: true })
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: path.join(out, `${LABEL}-${name}.png`) })
+}
+
+test('T334 101a2274: Settings takes the keyboard from the terminal and gives it back on close', async () => {
+    test.setTimeout(150_000)
+    const { app, page } = await launch()
+    await focusTerminal(page)
+    await press(app, ',')
+    await expect(settingsOpen(page)).toBeVisible({ timeout: 5_000 })
+    await page.keyboard.type('qzx')
+    await shot(page, '101a2274-typed')
+    await expect.poll(() => keyboardAt(page), { timeout: 3_000 }).toBe('settings:settings-search')
+    await expect(search(page)).toHaveValue('qzx')
+    expect(await termText(page, S)).not.toContain('qzx')
+
+    // a click on Settings' own text keeps the keyboard in Settings
+    await page.locator('h2', { hasText: /^Settings$/ }).click()
+    expect(await keyboardAt(page)).toMatch(/^settings:/)
+    // ⌘J does not open the memo behind Settings (it would take the keyboard out of sight)
+    await press(app, 'J')
+    await page.waitForTimeout(400)
+    await expect(page.locator('[data-session-memo-panel]')).toHaveCount(0)
+    expect(await keyboardAt(page)).toMatch(/^settings:/)
+
+    // close (Cancel): the keyboard is the terminal's again — a command typed now runs in the shell
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(settingsOpen(page)).toHaveCount(0)
+    await expect.poll(() => keyboardAt(page), { timeout: 3_000 }).toBe(`terminal:${S}`)
+    await page.keyboard.type('echo T334-$((40+2))')
+    await page.keyboard.press('Enter')
+    await waitForBufferText(page, S, 'T334-42', 10_000)
+    expect(await termText(page, S)).not.toContain('qzx')
+})
+
+test('T334 4573feea: Esc clears the search, then closes; closes from a tab button and drops what was not saved', async () => {
+    test.setTimeout(150_000)
+    const { app, page } = await launch()
+    await focusTerminal(page)
+    await press(app, ',')
+    await expect(settingsOpen(page)).toBeVisible({ timeout: 5_000 })
+    await press(app, 'F')
+    await page.keyboard.type('worktree')
+    await expect(search(page)).toHaveValue('worktree')
+    await page.keyboard.press('Escape')
+    await expect(search(page)).toHaveValue('')
+    await expect(settingsOpen(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await shot(page, '4573feea-esc2')
+    await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
+    await expect.poll(() => keyboardAt(page), { timeout: 3_000 }).toBe(`terminal:${S}`)
+
+    // from a tab button
+    await press(app, ',')
+    await page.getByTestId('settings-category-sidebar').click()
+    await page.keyboard.press('Escape')
+    await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
+
+    // an edit not saved is dropped
+    await press(app, ',')
+    await page.getByTestId('settings-category-chat').click()
+    const enterSends = page.getByTestId('chat-setting-enter-sends')
+    const before = await enterSends.getAttribute('aria-pressed')
+    await enterSends.click()
+    await expect(enterSends).not.toHaveAttribute('aria-pressed', before ?? '')
+    await page.keyboard.press('Escape')
+    await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
+    await press(app, ',')
+    await page.getByTestId('settings-category-chat').click()
+    await expect(page.getByTestId('chat-setting-enter-sends')).toHaveAttribute('aria-pressed', before ?? '')
+
+    // a window inside closes first: the template editor
+    await page.getByTestId('settings-category-templates').click()
+    await page.getByRole('button', { name: /Add Template/ }).click()
+    await expect(page.getByTestId('template-edit-dialog')).toBeVisible()
+    await shot(page, '4573feea-template')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('template-edit-dialog')).toHaveCount(0)
+    await expect(settingsOpen(page)).toBeVisible()
+
+    // Esc while a shortcut is recorded cancels the recording, Settings stays
+    await page.getByTestId('settings-category-keyboard').click()
+    await page.getByRole('button', { name: /^⌘\]$/ }).first().click()
+    await expect(page.getByRole('button', { name: 'Press keys...' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Press keys...' })).toHaveCount(0)
+    await expect(settingsOpen(page)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settingsOpen(page)).toHaveCount(0, { timeout: 3_000 })
+})

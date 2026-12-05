@@ -65,6 +65,10 @@ interface UseKeyboardShortcutsConfig {
     onToggleDictation: (sessionId: string) => void
     /** Chat view: the find bar over the chat (fb-1201 69b80649). */
     onFindInChat: (sessionId: string) => void
+    /** Chat view: the status row's Mine or Agents chip, as a click on it (653d44b2). */
+    onChatChip: (sessionId: string, chip: 'onlyMine' | 'hideAgents') => void
+    /** The header's ‹ ›: back or forward through the sessions shown (d91de9f3). */
+    onSessionHistory: (direction: -1 | 1) => void
     /** ⌘1–⌘5: a sidebar view (Folders · List · Tree) or the Board · Map tab (fb-1205 f23569f9). */
     onViewShortcut: (action: ViewShortcutAction) => void
 }
@@ -193,6 +197,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onChatChip,
+        onSessionHistory,
         onViewShortcut,
     } = config
 
@@ -376,20 +382,23 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
-            // Allow toggleMemo even when typing in textarea (memo itself)
+            // Allow toggleMemo even when typing in textarea (memo itself) — not behind Settings: the memo would open out of
+            // sight and take the keyboard from it (101a2274)
             if (matchShortcut(e, shortcuts.toggleMemo)) {
-                console.log('[Shortcuts] matched: toggleMemo')
                 e.preventDefault()
                 e.stopPropagation()
+                if (settingsOpen) return
+                console.log('[Shortcuts] matched: toggleMemo')
                 onToggleMemo()
                 return
             }
 
             // Same for the checklist panel: its fields are inputs, and the key should close it from there too
             if (matchShortcut(e, shortcuts.toggleChecklists)) {
-                console.log('[Shortcuts] matched: toggleChecklists')
                 e.preventDefault()
                 e.stopPropagation()
+                if (settingsOpen) return
+                console.log('[Shortcuts] matched: toggleChecklists')
                 onToggleChecklists()
                 return
             }
@@ -405,6 +414,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     ['scrollPaneDown', (sessionId) => onScrollPane(sessionId, 1)],
                     ['toggleDictation', onToggleDictation],
                     ['findInChat', onFindInChat],
+                    ['chatOnlyMine', (sessionId) => onChatChip(sessionId, 'onlyMine')],
+                    ['chatHideAgents', (sessionId) => onChatChip(sessionId, 'hideAgents')],
                 ]
                 for (const [action, run] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
@@ -413,6 +424,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     if (!sessionId) return
                     e.preventDefault()
                     e.stopPropagation()
+                    // a held chip key's repeats are not presses: they would flicker the chat between filtered and not
+                    if (e.repeat && (action === 'chatOnlyMine' || action === 'chatHideAgents')) return
                     console.log(`[Shortcuts] matched: ${action}`)
                     run(sessionId)
                     return
@@ -502,6 +515,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             const actionHandlers: Partial<Record<ShortcutAction, () => void>> = {
                 nextSession: () => navigateSession(1),
                 prevSession: () => navigateSession(-1),
+                // a held key steps once — a repeat would run back through the whole history unseen
+                sessionHistoryBack: () => { if (!e.repeat) onSessionHistory(-1) },
+                sessionHistoryForward: () => { if (!e.repeat) onSessionHistory(1) },
                 nextTab: () => onStepTab(1),
                 prevTab: () => onStepTab(-1),
                 nextWorkspace: () => navigateWorkspace(1),
@@ -624,6 +640,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onChatChip,
+        onSessionHistory,
         onViewShortcut,
         cancelChordMode,
         createSessionWithTemplateIndex,

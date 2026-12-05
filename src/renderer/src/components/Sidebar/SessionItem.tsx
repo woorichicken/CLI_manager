@@ -14,6 +14,7 @@ import { InboxDot } from '../Inbox/InboxDot'
 import { SESSION_DRAG_TYPE, isSessionDrag, useDropHighlight, useSessionDrop } from './sessionDrop'
 import type { TreeGuide } from '../../utils/relatedSessions'
 import type { SessionSelection } from './SessionSelectionBar'
+import { returnFocusToSession } from '../../utils/sessionInputFocus'
 
 // Session status colors (claude-squad 방식)
 const SESSION_STATUS_COLORS: Record<SessionStatus, string> = {
@@ -414,19 +415,13 @@ export function SessionItem({
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
             handleRenameSubmit()
-            // Focus terminal after rename
-            setTimeout(() => {
-                const xtermTextarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
-                xtermTextarea?.focus()
-            }, 50)
+            // back to the terminal or Chat box the person was typing in — not the first terminal in the page, which is
+            // most often a hidden one (2436e3ba: the keyboard fell to the body)
+            returnFocusToSession()
         } else if (e.key === 'Escape') {
             setTempName(session.name)
             onRenameCancel()
-            // Focus terminal after cancel
-            setTimeout(() => {
-                const xtermTextarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
-                xtermTextarea?.focus()
-            }, 50)
+            returnFocusToSession()
         }
     }
 

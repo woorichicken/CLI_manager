@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 라이트 테마
+- Discovered: 2026-12-05 fb-1205b(QA c684259e — Light 를 골라도 아무 일도 안 함).
+- Evidence: `index.css` 의 `.light …` 규칙 57곳이 한 번도 붙지 않았다(`<html>` 에 클래스를 붙이는 코드 없음). 새 컴포넌트의 `text-gray-200`·`bg-white/5` 등은 오버라이드가 없다. 12-05 팀장 결정으로 Light 옵션을 꺼진 채 「not ready yet」 으로 막았다(`found-defects.md`).
+- Why deferred: 규칙이 지금 화면을 감당하는지 검증하지 않았다 — 붙이면 읽을 수 없는 화면이 나올 수 있다.
+- Trigger: 사람이 라이트 테마를 원할 때.
+- Fix direction: 화면마다 라이트 캡처로 대비를 보고 빠진 오버라이드를 채운 뒤, `theme` 에 따라 `<html class="light">`. Settings 의 Light 옵션을 다시 켜고 T338 의 「꺼짐」 단언을 바꾼다.
+- Owner: 없음
+
 ### Preview 표시를 만든다(결정 0022 초안)
 - Discovered: 2026-12-05 talk-preview-1203(사람 요청 12-03 「별개로 preview 가 있어야할거 같아」, 리뷰 4회차에서 모양 확정).
 - Evidence: 앱에 preview·beta 개념이 없다(12-03 grep). 목업·캡처 `~/Downloads/_batches/talk-preview-1203/review/data.html`(A Settings 목록, B-1 View ▾, C + 메뉴 — 이름 위 7.5px 보라 `PREVIEW`, 왼쪽 정렬, 5회차). 기능 다섯과 표시 자리는 0022 표. 스위치를 둘지·어디에 둘지는 12-05 사람에게 물음(열림).

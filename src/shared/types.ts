@@ -487,6 +487,7 @@ export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'view
 
 export type ShortcutAction =
     | 'nextSession' | 'prevSession'
+    | 'sessionHistoryBack' | 'sessionHistoryForward'
     | 'nextTab' | 'prevTab'
     | 'toggleTabPin' | 'closeTab' | 'closeOtherTabs' | 'closeTabsToRight' | 'closeAllTabs'
     | 'nextWorkspace' | 'prevWorkspace'
@@ -498,6 +499,7 @@ export type ShortcutAction =
     | 'revealInFinder' | 'openInEditor'
     | 'memoNewPage' | 'memoPrevPage' | 'memoNextPage' | 'memoDeletePage' | 'memoCopyPage'
     | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation' | 'findInChat'
+    | 'chatOnlyMine' | 'chatHideAgents'
     | ViewShortcutAction
 
 /** The tab menu's actions a shortcut runs on the tab on screen (the focused pane in split view) — fb-1201 r2. */
@@ -517,6 +519,11 @@ export type KeyboardShortcutMap = Record<ShortcutAction, KeyBinding>
 export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     nextSession:     { key: ']', modifiers: ['mod'], code: ']' },
     prevSession:     { key: '[', modifiers: ['mod'], code: '[' },
+    // The header's ‹ › (sessions shown, like a browser's history — d91de9f3). A browser's ⌘[ ⌘] are Previous / Next
+    // Session here, so the same keys with ⌥: free in the app, its menu and macOS, never typed in the chat's box, and ⌥⌘
+    // never reaches the terminal. Matched on the physical key (⌥[ types “).
+    sessionHistoryBack:    { key: '[', modifiers: ['mod', 'alt'], code: '[' },
+    sessionHistoryForward: { key: ']', modifiers: ['mod', 'alt'], code: ']' },
     // ⌘> / ⌘<: Shift+. and Shift+, — matched on the unshifted key (`keyFromCode`), so any layout works.
     nextTab:         { key: '>', modifiers: ['mod', 'shift'], code: '.' },
     prevTab:         { key: '<', modifiers: ['mod', 'shift'], code: ',' },
@@ -547,7 +554,8 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     toggleChecklists: { key: 'J', modifiers: ['mod', 'shift'], code: 'j' },
     revealInFinder:  { key: 'O', modifiers: ['mod', 'shift'], code: 'o' },
     openInEditor:    { key: 'E', modifiers: ['mod', 'shift'], code: 'e' },
-    // Memo pages share ⌥⌘: free in the app, its menu and macOS, and typing in the memo never uses it.
+    // Memo pages share ⌥⌘: free in the app, its menu and macOS, and typing in the memo never uses it. (⌥⌘[ ⌥⌘] and ⌥⌘M ⌥⌘G are
+    // the history's and the chat chips' — above and below.)
     memoNewPage:     { key: 'N', modifiers: ['mod', 'alt'], code: 'n' },
     memoPrevPage:    { key: 'ArrowLeft', modifiers: ['mod', 'alt'], code: 'ArrowLeft' },
     memoNextPage:    { key: 'ArrowRight', modifiers: ['mod', 'alt'], code: 'ArrowRight' },
@@ -563,6 +571,10 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     toggleDictation: { key: 'D', modifiers: ['mod', 'shift'], code: 'd' },
     // F for find, as in every app: the Chat view's find bar (fb-1201 69b80649). Settings keeps its own ⌘F while open.
     findInChat:      { key: 'F', modifiers: ['mod'], code: 'f' },
+    // The chat's status-row chips Mine and Agents (653d44b2): M for mine, G for aGents — A would be ⌥⌘A, whose A is a key
+    // the message box edits with (`editsText`). ⌥⌘ like the memo's keys: never typed in the box, never the terminal's.
+    chatOnlyMine:    { key: 'M', modifiers: ['mod', 'alt'], code: 'm' },
+    chatHideAgents:  { key: 'G', modifiers: ['mod', 'alt'], code: 'g' },
     // ⌘1–⌘5: the sidebar's views, then the Board and the Map tabs, in View ▾'s order (fb-1205 f23569f9) — Finder's View
     // menu does the same (⌘1 icons · ⌘2 list · ⌘3 columns). No other default sits on ⌘ + a digit; ⌘0 is main's zoom
     // reset, ⌘⇧3/4/5 are macOS screenshots, ⌥⌘ is the memo's. ⌘ never reaches the terminal, and a digit is not a key the
@@ -604,6 +616,8 @@ export interface ShortcutInfo {
 export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     nextSession:     { label: 'Next Session',        description: 'Switch to the next session in sidebar order', group: 'navigation' },
     prevSession:     { label: 'Previous Session',    description: 'Switch to the previous session in sidebar order', group: 'navigation' },
+    sessionHistoryBack:    { label: 'Session History Back', description: 'Go back to the session shown before, like a browser (the header\'s ‹)', group: 'navigation' },
+    sessionHistoryForward: { label: 'Session History Forward', description: 'Go forward again through the sessions shown (the header\'s ›)', group: 'navigation' },
     nextTab:         { label: 'Next Tab',            description: 'Switch to the next tab in the tab row',    group: 'tabs' },
     prevTab:         { label: 'Previous Tab',        description: 'Switch to the previous tab in the tab row', group: 'tabs' },
     toggleTabPin:    { label: 'Keep Tab Open / Unpin', description: 'Keep the preview tab on screen, or make a kept one a preview again', group: 'tabs' },
@@ -640,6 +654,8 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     scrollPaneDown:  { label: 'Scroll Down a Page',  description: 'Scroll the chat (or the terminal) down a page, keeping one line', group: 'chat' },
     toggleDictation: { label: 'Dictate',             description: "Start or stop speech to text in the chat's message box (macOS). It types; you send", group: 'chat' },
     findInChat:      { label: 'Find in Chat',        description: 'Find words in the chat on screen — Enter for the next match, Esc to close', group: 'chat' },
+    chatOnlyMine:    { label: 'Only My Messages',    description: 'Show only what you sent in the chat on screen, or the whole chat again (the Mine chip)', group: 'chat' },
+    chatHideAgents:  { label: 'Hide Agents\' Messages', description: 'Hide or show what other sessions sent, in every chat (the Agents chip)', group: 'chat' },
     viewFolders:     { label: 'Folders View',        description: 'Show sessions under their workspace folders in the sidebar (opens the sidebar)', group: 'views' },
     viewList:        { label: 'List View',           description: 'Show every session as a list in the sidebar (opens the sidebar)', group: 'views' },
     viewTree:        { label: 'Tree View',           description: 'Show each session under the session that opened it (needs Show Session Tree)', group: 'views' },

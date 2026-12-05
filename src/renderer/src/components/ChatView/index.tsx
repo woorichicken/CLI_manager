@@ -20,7 +20,7 @@ import { groupThreadsByTurn, threadsForTurn, type ThreadGroups } from './threadG
 import { hasEarlierThreadReplies, replyForThread, replyQuote, turnsAfterFork } from './threadTurns'
 import { ThreadPanel, ThreadQuote } from './ThreadPanel'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
-import { setHidesAgents, useHidesAgents } from './hideAgentsStore'
+import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
@@ -237,6 +237,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const closeChatMenu = useCallback(() => setChatMenu(null), [])
     /** ⌘F: the find bar over this chat (fb-1201 69b80649); its number bumps to give the box the keyboard again */
     const [find, setFind] = useState<{ open: boolean; focus: number }>({ open: false, focus: 0 })
+    /** the Agents chip is in the status row — the shortcut toggles it only then (set where the row decides) */
+    const agentsChipShown = useRef(false)
     const [returnedPrompt, setReturnedPrompt] = useState<ReturnedDraft | null>(() => returnedPrompts.get(sessionId) ?? null)
     useEffect(() => {
         setOnlyMine(false)
@@ -446,6 +448,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 if (command === 'focus') composer.current?.focus()
                 else if (command === 'dictation') composer.current?.toggleDictation()
                 else if (command === 'find') setFind((current) => ({ open: true, focus: current.focus + 1 }))
+                // the status row's chips by keyboard (653d44b2) — Agents only while its chip is there to click
+                else if (command === 'onlyMine') setOnlyMine((on) => !on)
+                else if (command === 'hideAgents') { if (agentsChipShown.current) setHidesAgents(!hidesAgents()) }
                 else page(command === 'pageUp' ? -1 : 1)
             })
         },
@@ -697,6 +702,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const hideOtherSessions = preferences.otherSessionMessages === 'hide'
     // the toggle is offered only where it changes something: another session wrote here, and Settings shows it
     const hasOtherSessions = useMemo(() => turns.some((turn) => turn.via), [turns])
+    agentsChipShown.current = hasOtherSessions && !hideOtherSessions
     const rail = useMemo(
         () =>
             turns.flatMap((turn, index) => {
@@ -983,13 +989,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     <BackgroundChip meta={snapshot?.meta ?? null} transport={transport} sessionId={sessionId} />
                                     {/* only what the person said, to read back over it (96d478ed) */}
                                     <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-only-mine" aria-pressed={onlyMine}
-                                        title={onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent'} onClick={() => setOnlyMine((on) => !on)}>
+                                        title={hint(onlyMine ? 'Show the whole conversation' : 'Show only your messages — not answers, nor messages other sessions sent', 'chatOnlyMine', false)} onClick={() => setOnlyMine((on) => !on)}>
                                         <UserRound size={12} aria-hidden="true" /> {onlyMine ? 'Only mine' : 'Mine'}
                                     </button>
                                     {hasOtherSessions && !hideOtherSessions && (
                                         <button type="button" className="chat-chip chat-mine-toggle" data-testid="chat-hide-agents" aria-pressed={hideAgents}
                                             aria-label={hideAgents ? 'Agents hidden' : 'Agents'}
-                                            title={hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat'} onClick={() => setHidesAgents(!hideAgents)}>
+                                            title={hint(hideAgents ? 'Show what other sessions sent — in every chat' : 'Hide what other sessions sent, and the answers to it — in every chat', 'chatHideAgents', false)} onClick={() => setHidesAgents(!hideAgents)}>
                                             {/* a phone's row is narrow: the icon alone, its name read out */}
                                             <Bot size={12} aria-hidden="true" /> {!touch && (hideAgents ? 'Agents hidden' : 'Agents')}
                                         </button>
