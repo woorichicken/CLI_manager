@@ -631,6 +631,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 ### Muse Code Chat 지원
 - Discovered: 2026-11-07 사람 결정: 「muse 는 일단 백로그로 두자」.
 - Evidence: `agentOf`(`src/main/ConversationService.ts:871`)가 claude·codex 만 받아 전환 버튼·읽기·보내기·대화 id 추적이 없다. 재료(아직 형식 미확인): `~/.local/share/muse/sessions` · `muse export`(세션 JSON) · `muse serve`(MSP) · ovis 에 Muse 리더가 있었다(`src/main/transcript/metadata.ts:2` 주석).
+- 2026-12-05 fb-1205 실측 덧붙임: Muse 1.4.15 는 `~/.local/share/muse/sessions/<YYYY/MM/DD>/<id>/session.jsonl` 에 MSP 레코드(`record_type`·`payload_type`)를 쓴다 — 프롬프트는 `runtime.user_intent.accepted` 의 `refill_blocks`, pid·cwd 는 `runtime.session.route_facts`, 모델은 `run.model.configured`. 답 본문이 어느 레코드에 있는지는 아직 못 찾았다. 대화 id 는 `--session-id <UUID>` 로 정하고 `muse resume` 로 잇는다.
 - Why deferred: 사람 결정.
 - Trigger: 사람이 Muse 를 Chat 으로 쓰자고 할 때.
 - Fix direction: 읽기·보내기 먼저, 질문 카드는 실제 화면 사본을 모은 뒤.

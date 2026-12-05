@@ -233,6 +233,8 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
       turns.push(turn);
     }
     if (ts) turn.end_ts = ts;
+    // more came after its task_complete: it has not finished after all
+    delete turn.done;
     return turn;
   };
   const message = (role: "user" | "assistant", text: string, source: string, ts: string, phase?: "commentary" | "final_answer", images: ConversationPart[] = []): void => {
@@ -285,6 +287,14 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         if (payload.type === "task_complete" || payload.type === "turn_aborted") {
           const turn = turns.at(-1);
           if (turn?.role === "assistant" && ts) turn.end_ts = ts;
+          // the turn-end line (fb-1205 ddb24d92): a turn that ran to its end, not a stopped or failed one, nor
+          // another turn's completion (a sub-agent's) — `duration_ms` since Codex 0.17x, else from its start
+          const ownTurn = !state.activeTurnId || !payload.turn_id || payload.turn_id === state.activeTurnId;
+          if (payload.type === "task_complete" && turn?.role === "assistant" && ts && ownTurn && !string(record(payload.error).message).trim()) {
+            const took = typeof payload.duration_ms === "number" && Number.isFinite(payload.duration_ms) && payload.duration_ms >= 0
+              ? payload.duration_ms : turn.ts ? Date.parse(ts) - Date.parse(turn.ts) : NaN;
+            turn.done = Number.isFinite(took) && took >= 0 ? { at: ts, ms: took } : { at: ts };
+          }
           state.startedAt = undefined;
         }
         // the person stopped the turn (Esc): marked as Claude Code marks it, so the chat shows «Stopped»

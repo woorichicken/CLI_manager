@@ -2,9 +2,14 @@ import React from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
 import type { AgentCli } from '../../../../shared/gettingStarted'
 import { BoardAgentMark, BoardStatusIcon } from '../Board/BoardCard'
+import { RemoteHostMark } from '../RemoteHostMark'
+import type { RemoteTarget } from '../../../../shared/remoteSession'
 
 export interface MapNodeCardModel {
+    id: string
     name: string
+    /** where a remote session runs — the sidebar's host mark, on the name's line (fb-1205 2081d033) */
+    remote?: Pick<RemoteTarget, 'host' | 'cwd'>
     state: SessionScreenState
     /** the question when waiting, the error's words when error, else the last line */
     line: string
@@ -32,6 +37,7 @@ export function MapNodeCard({ model }: { model: MapNodeCardModel }): React.React
             <div className="flex items-center gap-1.5 font-semibold text-gray-100">
                 <BoardStatusIcon state={model.state} />
                 <span className="truncate" data-map-card-name>{model.name}</span>
+                {model.remote && <RemoteHostMark host={model.remote.host} sessionId={model.id} cwd={model.remote.cwd} compact />}
             </div>
             {model.line && (
                 <div className={`mt-1 mb-1.5 font-mono text-[11px] leading-snug break-words line-clamp-2 ${LINE_TONE[model.lineKind]}`} data-map-card-line>

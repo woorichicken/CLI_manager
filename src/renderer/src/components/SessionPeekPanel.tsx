@@ -6,7 +6,9 @@ import { ThreadPanel } from './ChatView/ThreadPanel'
 import { electronChatTransport } from '../utils/electronChatTransport'
 import { isAgentSession } from '../utils/agentSession'
 import { showSessionTerminal } from '../utils/showSessionTerminal'
-import { peekPanelStatus, shellTailLines } from '../utils/sessionPeek'
+import { lastActivityWords, peekPanelStatus, shellTailLines } from '../utils/sessionPeek'
+import { AGO_REFRESH_MS } from '../hooks/useBoardPeeks'
+import { RemoteHostMark } from './RemoteHostMark'
 
 /**
  * A session beside the Board or the Map (fb-1203 cd60f1da · b943c54c): clicking a card or a pill opens it here instead
@@ -28,6 +30,11 @@ interface SessionPeekPanelProps {
      * thread panel does — the forked conversation copies the parent's (#262 review 10). The Map can reach threads.
      */
     forkedAt?: number
+    /**
+     * When the session last printed (its peek's `lastOutputAt`), from the page's own peeks — the Board reads every
+     * card's, the Map the hovered pill's and the panel's — so the panel asks main for nothing more (#295 review 2).
+     */
+    lastOutputAt?: number
     fontSize?: number
     preferences?: ChatPreferences
     onClose: () => void
@@ -36,7 +43,7 @@ interface SessionPeekPanelProps {
     onSessionLink?: (uri: string) => void
 }
 
-export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
+export function SessionPeekPanel({ session, state, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
     const agent = isAgentSession(session)
     return (
         <ThreadPanel
@@ -45,6 +52,9 @@ export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferenc
             onClose={onClose}
             onOpenSession={() => onGoToSession(session.id)}
             onRename={onRename ? (name) => onRename(session.id, name) : undefined}
+            // where it runs, as its sidebar row says (fb-1205 2081d033)
+            titleExtra={session.remote ? <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} compact /> : undefined}
+            statusExtra={<LastActivity sessionId={session.id} lastOutputAt={lastOutputAt} />}
         >
             {agent ? (
                 <ChatView
@@ -68,6 +78,26 @@ export function SessionPeekPanel({ session, state, forkedAt, fontSize, preferenc
                 <ShellTail key={session.id} sessionId={session.id} />
             )}
         </ThreadPanel>
+    )
+}
+
+/**
+ * «· 12m ago» after the status words (fb-1205 ddb24d92): when the session last printed — the Board card's time, from
+ * the page's peeks. A shell too: it has no turn foot to say when.
+ */
+function LastActivity({ sessionId, lastOutputAt }: { sessionId: string; lastOutputAt: number | undefined }): React.ReactElement | null {
+    // a quiet session's peek brings nothing new and does not render: its «2m ago» needs this clock
+    const [, setClock] = useState(0)
+    useEffect(() => {
+        const timer = window.setInterval(() => setClock(tick => tick + 1), AGO_REFRESH_MS)
+        return () => window.clearInterval(timer)
+    }, [])
+    const words = lastActivityWords(lastOutputAt, Date.now())
+    if (!words || lastOutputAt === undefined) return null
+    return (
+        <span data-session-peek-activity={sessionId} title={`Last output ${new Date(lastOutputAt).toLocaleString()}`}>
+            <span aria-hidden="true">· </span>{words}
+        </span>
     )
 }
 
