@@ -1,11 +1,11 @@
 import { memo, useRef, useState } from 'react'
-import { Bot, Check, Copy, FileText, GitFork, Hammer } from 'lucide-react'
+import { Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
 import { WorkBlock } from './WorkBlock'
 import { isLiveWorkTurn, turnSegments, workBlockStartsOpen } from './workBlocks'
-import { answerForAgent, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
+import { answerForAgent, answerMeta, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
 import { ThreadChip } from './ThreadChip'
 
 const AGENT_NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
@@ -127,6 +127,7 @@ export const ChatTurn = memo(function ChatTurn({
                     <CopyAnswer
                         markdown={answer}
                         forAgent={sessionId ? () => answerForAgent({ sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber, answerTotal, answer }) : undefined}
+                        meta={sessionId ? () => answerMeta({ sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber, answerTotal }) : undefined}
                     />
                 )}
                 {answer && settled && onFork && (
@@ -213,12 +214,13 @@ function CopyMine({ text }: { text: string }) {
  * Copy an answer as Markdown (what the agent wrote) or as plain text (what the chat shows: the
  * rendered words, without `**` and fences) — ovis "Copy an answer as Markdown or plain text".
  */
-function CopyAnswer({ markdown, forAgent }: { markdown: string; forAgent?: () => string }) {
-    const [copied, setCopied] = useState<'md' | 'text' | 'agent' | null>(null)
+function CopyAnswer({ markdown, forAgent, meta }: { markdown: string; forAgent?: () => string; meta?: () => string }) {
+    const [copied, setCopied] = useState<'md' | 'text' | 'agent' | 'meta' | null>(null)
     const anchor = useRef<HTMLSpanElement>(null)
-    const copy = async (kind: 'md' | 'text' | 'agent'): Promise<void> => {
+    const copy = async (kind: 'md' | 'text' | 'agent' | 'meta'): Promise<void> => {
         let text = markdown
         if (kind === 'agent' && forAgent) text = forAgent()
+        if (kind === 'meta' && meta) text = meta()
         if (kind === 'text') {
             const turn = anchor.current?.closest('[data-role="assistant"]')
             const answers = turn ? Array.from(turn.querySelectorAll<HTMLElement>('[data-testid="chat-answer"]')) : []
@@ -244,6 +246,12 @@ function CopyAnswer({ markdown, forAgent }: { markdown: string; forAgent?: () =>
                 // for another agent: the session's name and link and the turn's place and time over the answer (45127b82)
                 <button type="button" data-testid="chat-copy-for-agent" title="Copy for agent — the answer with its session link, turn and time" aria-label="Copy answer for an agent" onClick={() => void copy('agent')}>
                     {copied === 'agent' ? <Check size={12} /> : <Bot size={12} />}
+                </button>
+            )}
+            {meta && (
+                // which answer, without it (952d50ec): the session link, its place and time — the agent reads it there
+                <button type="button" data-testid="chat-copy-meta" title="Copy link — the session link, turn and time, without the answer" aria-label="Copy a link to this answer" onClick={() => void copy('meta')}>
+                    {copied === 'meta' ? <Check size={12} /> : <Link2 size={12} />}
                 </button>
             )}
         </span>

@@ -288,7 +288,24 @@ export function artifactLinks(turns: { parts: ConversationPart[] }[]): { url: st
  * of `answerTotal` counts the agent's answers in the whole conversation; left out when not all of it is read
  * (a long file, «Show earlier» not opened) — then the time alone says which. The time carries its UTC offset.
  */
-export function answerForAgent(input: { sessionName?: string; sessionId: string; at: string | null; answerNumber?: number; answerTotal?: number; answer: string }): string {
+export function answerForAgent(input: AnswerMetaInput & { answer: string }): string {
+    return [answerMeta(input), '', input.answer.trim()].join('\n')
+}
+
+/** Which answer: the session, its place among the answers, its time (`answerForAgent`'s head). */
+export interface AnswerMetaInput {
+    sessionName?: string
+    sessionId: string
+    at: string | null
+    answerNumber?: number
+    answerTotal?: number
+}
+
+/**
+ * The answer's metadata alone (fb-1205b 952d50ec, people's decision 12-04: «메타데이터만 복사»): the session's name
+ * and link, «Answer n of m», its time — no body. Another agent reads the answer itself through the link.
+ */
+export function answerMeta(input: AnswerMetaInput): string {
     const name = input.sessionName ? `"${input.sessionName}"` : 'a session'
     const date = input.at ? new Date(input.at) : null
     const pad = (n: number): string => String(n).padStart(2, '0')
@@ -300,7 +317,22 @@ export function answerForAgent(input: { sessionName?: string; sessionId: string;
     }
     const place = input.answerNumber && input.answerTotal ? `Answer ${input.answerNumber} of ${input.answerTotal}` : null
     const about = [place, when ? `answered ${when}` : null].filter(Boolean).join(' · ')
-    return [`From ${name} in CLI Manager · climanager://session/${input.sessionId.slice(0, 8)}`, ...(about ? [about] : []), '', input.answer.trim()].join('\n')
+    return [`From ${name} in CLI Manager · climanager://session/${input.sessionId.slice(0, 8)}`, ...(about ? [about] : [])].join('\n')
+}
+
+/** How much of a pick «Comment in chat» quotes: a long one is cut so the message box is not swamped. */
+export const MAX_COMMENT_QUOTE = 1500
+
+/**
+ * «Comment in chat» (fb-1205b 20c1c93b, experimental): what goes in the message box for words picked in an answer —
+ * the answer's metadata, the words quoted line by line (`> `), and a blank line where the comment is written. The
+ * blank line keeps the comment out of the quote (a line right under `> …` would continue it).
+ */
+export function commentInChat(meta: AnswerMetaInput, picked: string): string {
+    const words = picked.trim()
+    const cut = words.length > MAX_COMMENT_QUOTE ? `${words.slice(0, MAX_COMMENT_QUOTE - 1).trimEnd()}…` : words
+    const quote = cut.split('\n').map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
+    return `${answerMeta(meta)}\n\n${quote}\n\n`
 }
 
 /** `12s`, `3m 05s`, `1h 02m` — how long a turn has been working. */
@@ -413,6 +445,27 @@ export function stoppedPromptTurns(turns: ConversationTurn[]): Set<number> {
         for (let marker = at; marker < next; marker++) hidden.add(marker)
     }
     return hidden
+}
+
+/**
+ * How many of a thread's turns its panel shows (fb-1205b 609a81ef) — the count on the chip under the parent's reply.
+ * The panel leaves out the prompts Stop ended before an answer (`stoppedPromptTurns`) and, while its words sit back in
+ * the message box, the last one (`returnedPromptTurns`, the Chat's own latch). Main has no latch: it leaves the last
+ * prompt out when the record says it was stopped — «stopped» markers after it and nothing else. A stop without a marker
+ * (newer Claude Code writes none) cannot be told from a prompt still working, so that one still counts. Claude only, as
+ * the panel.
+ */
+export function shownThreadTurnCount(turns: ConversationTurn[], claude: boolean): number {
+    if (!claude) return turns.length
+    const hidden = stoppedPromptTurns(turns)
+    let at = turns.length - 1
+    while (at >= 0 && onlyInterruptMarker(turns[at])) at--
+    const last = turns[at]
+    if (at < turns.length - 1 && last && last.role === 'user' && !last.via) {
+        const words = userTurnWords(last).trim()
+        if (words && !isCommandText(words)) for (let index = at; index < turns.length; index++) hidden.add(index)
+    }
+    return turns.length - hidden.size
 }
 
 /**

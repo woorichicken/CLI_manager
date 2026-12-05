@@ -39,7 +39,7 @@
     color: var(--chat-fg);
     line-height: 1.55;
 }
-.chat-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.chat-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: chat-main / inline-size; }
 /* side by side, the panel stands apart from the chat (bda9e39b): a gap, then a bordered, rounded card. The gap plus
    the card's right margin is THREAD_PANEL_GAP_PX in ThreadPanel.tsx — keep the two in step. */
 .chat-view.has-thread { flex-direction: row; gap: 10px; }
@@ -140,6 +140,15 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 /* room for the session memo button (top right) */
 .chat-scroll > .chat-column { padding-top: 40px; }
 .chat-view[data-thread-embedded] .chat-scroll > .chat-column { padding-top: 16px; }
+/* The find and memo buttons over a Mac chat's top right (8974e535 — data-top-buttons: the chat that has them). Where
+   the column's text reaches under them (its right edge (width − 828px) / 2 from the chat's, under 124px: the find
+   button's left 116px + 8), the scrolling area starts below their row, so no words pass under them; a wider chat keeps
+   its whole height. The pinned last message moves down with it. */
+@container chat-main (max-width: 1079px) {
+    .chat-view[data-top-buttons] .chat-main > .chat-scroll { margin-top: 40px; }
+    .chat-view[data-top-buttons] .chat-main > .chat-scroll > .chat-column { padding-top: 8px; }
+    .chat-view[data-top-buttons] .chat-pinned-last { top: 48px; }
+}
 .chat-column { max-width: 860px; margin: 0 auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 14px; }
 .chat-bottom { border-top: 1px solid var(--chat-line); flex-shrink: 0; }
 .chat-bottom .chat-column { padding-top: 10px; padding-bottom: 12px; gap: 10px; }
@@ -443,14 +452,13 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-turn.is-other-session:hover, .chat-turn.is-other-session:focus-within { opacity: 1; }
 .chat-user-fold { display: block; margin-top: 4px; color: #60a5fa; font-size: 0.82em; }
 .chat-user-fold:hover { text-decoration: underline; }
+/* on the column's text (1dcb137a): left and right with it as the chat or the panel grows — the column is at most 860px
+   less 16px each side. It never reaches the find and memo buttons: a chat narrow enough for that moves it below them. */
 .chat-pinned-last {
-    position: absolute; top: 8px; left: 16px; right: 16px; z-index: 5; max-width: 828px; margin: 0 auto; display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; text-align: left;
+    position: absolute; top: 8px; left: max(16px, calc((100% - 828px) / 2)); right: max(16px, calc((100% - 828px) / 2)); z-index: 5; display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; text-align: left;
     /* solid: --chat-bubble and --chat-bg are both see-through, and the answer would show through it */
     background: var(--chat-pinned-bg); border: 1px solid var(--chat-line); border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); font-size: 0.9em;
 }
-/* the session memo button sits at the top right of a Mac chat */
-/* clear of the memo toggle (right 56px) and the find button beside it (right 88px, 28px wide) */
-.chat-view:not([data-touch]) .chat-pinned-last { right: 124px; }
 .chat-pinned-last { flex-direction: column; gap: 4px; }
 .chat-pinned-last-toggle { display: flex; align-items: flex-start; gap: 8px; min-width: 0; width: 100%; text-align: left; color: inherit; font: inherit; }
 .chat-pinned-last-toggle > svg { flex-shrink: 0; margin-top: 3px; color: var(--chat-faint); }
@@ -466,6 +474,10 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-mine-toggle[aria-pressed="true"] { color: var(--chat-fg); border-color: var(--chat-dim); background: var(--chat-soft); }
 .chat-copy-answer button { color: var(--chat-faint); padding: 2px; border-radius: 4px; }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+/* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the answer foot's buttons show, each a 44px target, on
+   one line. The copy button under the person's bubble keeps its size (#302 review) */
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: 2px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
 /* Rail of sent messages */
 .chat-rail { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 2; display: flex; flex-direction: column; gap: 3px; max-height: 70%; }
