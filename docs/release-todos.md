@@ -36,6 +36,9 @@ whose version has shipped, then deletes them in a commit that says what was done
     (help `앱 1.47+` or whichever version ships it; `403 added_by_user` as a one-line hint: «only the user edits it in
     Settings»), SKILL.md feature map, `references/app.md`. Public release copy follows `references/release.md` (no
     overwrite). Then register this Mac's hosts with it — the host names and accounts live only in the private skill.
+    Website: `solhun-web-page` `app/docs/remote-hosts/content.ts` 「Control API」 still says «Adding, editing and
+    deleting hosts stay in Settings» — change it (EN/KO) to the API rule (adds, edits and deletes only what it added)
+    by PR; a human merges (main is production).
   - **Not before**: an older app answers `POST /v1/hosts` with 404, and `clim` would report a host as added that is not.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
