@@ -43,6 +43,7 @@ know X".
 | [0019](0019-plugins-found-by-a-github-topic.md) | Plugins are found by a GitHub topic — self-published, not reviewed | active |
 | [0020](0020-reaching-a-session-is-not-a-relation.md) | Reaching a session is not a relation — relations come from creating and editing; no crown | active |
 | [0021](0021-remote-hosts-are-a-list-in-the-app.md) | Remote hosts are a list the app keeps; turning one off stops only new sessions | active |
+| [0022](0022-preview-features-are-marked-and-switchable.md) | Little-used features carry a Preview mark and a switch; off hides the way in, not the data | draft — not built (review-needed) |
 
 ## Template
 
