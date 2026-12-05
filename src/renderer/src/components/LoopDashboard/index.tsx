@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Infinity as InfinityIcon, CalendarClock, X } from 'lucide-react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { Infinity as InfinityIcon, CalendarClock, PanelLeft, X } from 'lucide-react'
 import { TerminalView } from '../TerminalView'
 import { LoopList } from './LoopList'
 import { LoopStatsModal } from './LoopStatsModal'
@@ -7,12 +7,12 @@ import { AutocronPanel } from './AutocronPanel'
 import { useLoops } from '../../hooks/useLoops'
 import { UserSettings, SessionStatus } from '../../../../shared/types'
 import { LoopPageActiveContext } from './loopPageActive'
+import { computeLoopLayout, type LoopLayout } from './loopLayout'
+import { NarrowListDrawer } from './NarrowListDrawer'
 
 // -------------------------------------------------------
 // Constants
 // -------------------------------------------------------
-
-const LIST_WIDTH = 280 // px — fixed sidebar width
 
 type DashboardTab = 'loops' | 'autocron'
 
@@ -54,14 +54,13 @@ function EmptyDashboard() {
             <div>
                 <p className="text-gray-400 text-sm font-medium">No loop projects</p>
                 <p className="text-gray-600 text-xs mt-1">
-                    Right-click a workspace in the sidebar and choose{' '}
-                    <span className="text-gray-500 font-medium">Promote to Loop</span>.
+                    Track Claude Code /loop iterations per workspace.
                 </p>
             </div>
-            <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded max-w-xs w-full">
+            <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded max-w-sm w-full">
                 <p className="text-xs text-blue-200 text-left">
-                    <strong>Tip:</strong> Right-click a workspace in the sidebar and choose
-                    &ldquo;Promote to Loop&rdquo; to track Claude Code /loop iterations here.
+                    <strong>Tip:</strong> Switch the sidebar to <strong>Folders</strong> view, right-click a
+                    workspace, and choose &ldquo;Promote to Loop&rdquo; to add it here.
                 </p>
             </div>
         </div>
@@ -208,19 +207,52 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
         []
     )
 
+    const rootRef = useRef<HTMLDivElement>(null)
+    const listToggleRef = useRef<HTMLButtonElement>(null)
+    // Measure this tab's own width (not the window's: an open sidebar takes ~256px).
+    // Store only discrete layout tiers so resizing within a tier does not re-render.
+    const [layout, setLayout] = useState<LoopLayout>(() => computeLoopLayout(0))
+    const [listDrawerOpen, setListDrawerOpen] = useState(false)
+
+    const closeListDrawer = useCallback((restoreFocus: boolean) => {
+        setListDrawerOpen(false)
+        if (restoreFocus) {
+            window.requestAnimationFrame(() => listToggleRef.current?.focus())
+        }
+    }, [])
+
+    useLayoutEffect(() => {
+        const el = rootRef.current
+        if (!el) return
+        const measure = () => {
+            const next = computeLoopLayout(el.clientWidth)
+            setLayout((prev) => (prev.mode === next.mode && prev.listWidth === next.listWidth ? prev : next))
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(el)
+        return () => observer.disconnect()
+    }, [])
+
+    useEffect(() => {
+        if (layout.mode !== 'collapsed' || !active || tab !== 'loops') setListDrawerOpen(false)
+    }, [layout.mode, active, tab])
+
     const hasProjects = projects.length > 0
+    const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null
+    const collapsed = layout.mode === 'collapsed'
 
     return (
         <LoopPageActiveContext.Provider value={active}>
-        <div className="h-full w-full flex flex-col text-white overflow-hidden">
+        <div ref={rootRef} className="h-full w-full flex flex-col text-white overflow-hidden" data-loop-layout={layout.mode}>
             {/* Title row: the two tabs, and the page's close (as the Board's) */}
             <div className="h-9 flex items-center justify-between px-3 shrink-0 border-b border-white/5">
-                <div className="flex items-center gap-1">
-                    <span className="text-xs font-semibold text-gray-400 mr-2">Loop Dashboard</span>
+                <div className="flex items-center gap-1 min-w-0">
+                    {!collapsed && <span className="text-xs font-semibold text-gray-400 mr-2 whitespace-nowrap">Loop Dashboard</span>}
                     <button
                         type="button"
                         onClick={() => setTab('loops')}
-                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs ${tab === 'loops' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
+                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs whitespace-nowrap ${tab === 'loops' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
                         data-testid="loop-tab-loops"
                     >
                         <InfinityIcon size={13} className="text-purple-400" />
@@ -230,7 +262,7 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
                     <button
                         type="button"
                         onClick={() => setTab('autocron')}
-                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs ${tab === 'autocron' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
+                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs whitespace-nowrap ${tab === 'autocron' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
                         data-testid="loop-tab-autocron"
                     >
                         <CalendarClock size={13} className="text-purple-400" />
@@ -240,7 +272,7 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
                 <button
                     type="button"
                     onClick={onClose}
-                    className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white"
+                    className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white shrink-0"
                     title="Close tab"
                     aria-label="Close the Loop tab"
                     data-testid="loop-page-close"
@@ -251,6 +283,7 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
 
             {tab === 'autocron' && (
                 <AutocronPanel
+                    layout={layout}
                     loopProjects={projects}
                     onShowLoop={(loopProjectId) => {
                         void handleSelectProject(loopProjectId)
@@ -260,25 +293,67 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
             )}
 
             {/* Body */}
-            <div className="flex flex-1 min-h-0" style={{ display: tab === 'loops' ? 'flex' : 'none' }}>
-                {/* Left sidebar: loop project list */}
-                <div
-                    className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden"
-                    style={{ width: LIST_WIDTH }}
+            <div className="flex flex-1 min-h-0 relative" style={{ display: tab === 'loops' ? 'flex' : 'none' }}>
+                {/* Left sidebar: docked when wide/compact; collapsed into an overlay drawer when narrow so the terminal keeps readable width without extra PTY resizes */}
+                {!collapsed && (
+                    <div
+                        className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden"
+                        style={{ width: layout.listWidth }}
+                    >
+                        <LoopList
+                            projects={projects}
+                            sessions={sessions}
+                            selectedProjectId={selectedProjectId}
+                            onSelectProject={handleSelectProject}
+                            onRestart={handleRestart}
+                            onRemove={handleRemove}
+                            onShowStats={handleShowStats}
+                        />
+                    </div>
+                )}
+
+                <NarrowListDrawer
+                    open={collapsed && listDrawerOpen}
+                    label="Loop projects"
+                    kind="loop"
+                    onClose={closeListDrawer}
                 >
                     <LoopList
                         projects={projects}
                         sessions={sessions}
                         selectedProjectId={selectedProjectId}
-                        onSelectProject={handleSelectProject}
+                        onSelectProject={(id) => {
+                            void handleSelectProject(id)
+                            closeListDrawer(true)
+                        }}
                         onRestart={handleRestart}
                         onRemove={handleRemove}
-                        onShowStats={handleShowStats}
+                        onShowStats={(id) => {
+                            handleShowStats(id)
+                            closeListDrawer(false)
+                        }}
                     />
-                </div>
+                </NarrowListDrawer>
 
-                {/* Right pane: terminal(s) */}
-                <div className="flex-1 min-w-0 relative bg-black/10">
+                {/* Right pane: narrow toggle bar + terminal(s) — inert while the overlay drawer is open so Tab/keys never reach the covered terminal */}
+                <div className="flex-1 min-w-0 flex flex-col" inert={collapsed && listDrawerOpen}>
+                    {collapsed && (
+                        <div className="h-8 flex items-center justify-between gap-2 px-3 border-b border-white/5 bg-black/20 shrink-0">
+                            <button
+                                ref={listToggleRef}
+                                type="button"
+                                onClick={() => setListDrawerOpen((open) => !open)}
+                                aria-expanded={listDrawerOpen}
+                                className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white min-w-0"
+                                data-loop-list-toggle
+                            >
+                                <PanelLeft size={13} className="shrink-0 text-purple-400" />
+                                <span className="truncate">{selectedProject?.name ?? 'Loop Projects'}</span>
+                                {projects.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length})</span>}
+                            </button>
+                        </div>
+                    )}
+                    <div className="flex-1 min-w-0 relative bg-black/10">
                     {!hasProjects ? (
                         <EmptyDashboard />
                     ) : (
@@ -338,6 +413,7 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
                                 )}
                         </>
                     )}
+                    </div>
                 </div>
             </div>
 

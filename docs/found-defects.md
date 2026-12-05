@@ -251,32 +251,34 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
-### 🐛 `Settings.tsx` — Theme 을 Light 로 바꿔도 화면이 그대로 어둡다
-- Date: 2026-10-09
+### 🐛 `Settings.tsx` — 라이트 테마가 없다(Light 옵션은 막아 둠)
+- Date: 2026-10-09 · 2026-12-05 고침(fb-1205b c684259e — 옵션을 막음, 라이트 테마는 백로그)
 - Where: `src/renderer/src/components/Settings.tsx` 의 Theme 선택(`settings.theme`) ↔
-  `src/renderer/src/assets/index.css` 의 `:root.light` / `.light …` 규칙
-- What: `light` 클래스를 `<html>` 에 붙이는 코드가 renderer 어디에도 없다(`classList` grep 0건). 설정값은 저장되지만
-  CSS 의 라이트 규칙은 한 번도 적용되지 않는다. `theme: 'light'` 로 띄운 캡처가 다크와 눈으로 구분되지 않았다.
-- Surfaced by: 사이드바 검색·복사 알림의 라이트 테마 캡처를 찍다가.
-- Impact: 사용자 — 설정 화면에 고를 수 있는 옵션이 있는데 아무 일도 안 한다.
+  `src/renderer/src/assets/index.css` 의 `:root.light` / `.light …` 규칙(57곳, 한 번도 붙은 적 없음)
+- What: `light` 클래스를 `<html>` 에 붙이는 코드가 renderer 어디에도 없다. 예전엔 Light 를 골라 저장해도 아무 일도 안 해
+  「고장 난 설정」이었다. 12-05 부터 Light 는 꺼진 채 「Light (not ready yet)」로 보이고, 저장값이 `light` 여도 Dark 로 보인다
+  (저장값은 그대로 둔다). 라이트 테마 자체는 아직 없다 — [`backlog.md`](backlog.md) 「라이트 테마」.
+- Surfaced by: 사이드바 검색·복사 알림의 라이트 테마 캡처를 찍다가. QA 제보 c684259e(qa-1205-b4).
+- Impact: 사용자 — 라이트 화면을 쓸 수 없다(고를 수 없다는 것은 화면에 적혀 있다).
 - Workaround: 없음(다크만 쓴다).
 - Fix direction: 연결하기 전에 라이트 규칙이 지금 화면을 감당하는지부터 본다 — 새 컴포넌트들이 쓰는 `text-gray-200`·
-  `bg-white/5` 등은 `.light` 오버라이드가 없다. 지원할 게 아니면 옵션을 지우는 쪽이 정직하다.
+  `bg-white/5` 등은 `.light` 오버라이드가 없다. 연결하면 옵션을 다시 켠다(T338 이 「꺼짐」을 본다 — 같이 고친다).
 
 ---
 
 ### 🐛 `App.tsx` — Control API 로 세션을 닫으면 그 탭이 보이던 화면이 빈 화면이 된다
-- Date: 2026-10-03
+- Date: 2026-10-03 · 2026-12-05 분할 쪽 고침(fb-1205b 58428d34, T337 — 닫힌 세션의 칸이 빠지고 마지막 칸이면 단일 보기)
 - Where: `src/renderer/src/App.tsx` 의 `onSessionEvent` `case 'closed'` —
   `setActiveSession(prev => (prev?.id === event.sessionId ? null : prev))`
 - What: 사이드바 삭제·Cmd+W 는 이제 위(없으면 아래) 탭으로 넘어가지만(T26), API 가 닫은 세션은
-  여전히 `null` 로 떨어진다. 분할 화면에 있던 세션이면 `splitLayout` 에서도 빠지지 않아 빈 칸이 남는다.
-  코드로만 확인했고 재현은 안 했다.
+  여전히 `null` 로 떨어진다(단일 보기). 분할 화면의 빈 칸은 12-05 에 고쳤다 — 남은 것은 단일 보기의 이웃 이동뿐.
 - Surfaced by: 탭 이동·삭제 일관성 수정(T26) 중 같은 상태를 바꾸는 다른 경로를 훑다가.
 - Impact: 사용자 — AI 가 사용자가 보고 있던 세션을 닫으면 화면이 비고, 다음 Cmd+] 는 첫 탭으로 간다.
 - Workaround: 사이드바에서 탭을 다시 클릭.
 - Fix direction: 이 리스너는 `[]` 의존성이라 최신 `sortedWorkspaces` 를 못 본다. ref 로 최신 순서를
-  들고 `neighborSession()`(`utils/sessionNavigation.ts`)을 쓰고, 분할 칸 정리도 같이 한다.
+  들고 `neighborSession()`(`utils/sessionNavigation.ts`)을 쓴다. 분할 칸은 목록에서 사라진 세션을 보는 effect
+  (`splitPanesGone`)가 이미 정리한다 — 같은 자리에서 이웃을 고르면 된다. AI 가 닫은 세션 대신 다른 세션을 띄우는 게
+  맞는지는 사람이 정할 일이다(사이드바 Delete 와 같게 할지).
 
 ---
 

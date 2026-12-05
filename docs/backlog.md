@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 라이트 테마
+- Discovered: 2026-12-05 fb-1205b(QA c684259e — Light 를 골라도 아무 일도 안 함).
+- Evidence: `index.css` 의 `.light …` 규칙 57곳이 한 번도 붙지 않았다(`<html>` 에 클래스를 붙이는 코드 없음). 새 컴포넌트의 `text-gray-200`·`bg-white/5` 등은 오버라이드가 없다. 12-05 팀장 결정으로 Light 옵션을 꺼진 채 「not ready yet」 으로 막았다(`found-defects.md`).
+- Why deferred: 규칙이 지금 화면을 감당하는지 검증하지 않았다 — 붙이면 읽을 수 없는 화면이 나올 수 있다.
+- Trigger: 사람이 라이트 테마를 원할 때.
+- Fix direction: 화면마다 라이트 캡처로 대비를 보고 빠진 오버라이드를 채운 뒤, `theme` 에 따라 `<html class="light">`. Settings 의 Light 옵션을 다시 켜고 T338 의 「꺼짐」 단언을 바꾼다.
+- Owner: 없음
+
 ### Settings › Phone 에 포트 칸이 없다
 - Discovered: 2026-12-05 fb-1205b 갈래 C(폰 포트 겹침 문구 — 팀장 결정).
 - Evidence: `PhoneSettings.tsx` 에 포트 입력이 없다(grep `port` 0건) — 포트는 `config.json` `phone.port`(기본 47830)뿐. 그래서 EADDRINUSE 문구(`phoneListenError`, T350)는 「Settings › Phone 에서 바꾸라」가 아니라 「quit that program, then turn Phone on again」뿐이다 — 키는 `settings.phone.port` 지만 Settings 저장이 렌더러 사본으로 덮을 수 있어 안내하지 않았다. 배지는 켜졌을 때만 떠서 실패는 Settings 스위치 아래 줄에만 보인다.
