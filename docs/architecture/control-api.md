@@ -23,7 +23,7 @@ amendment): at the first start — no `config.json` in userData yet — main sav
 (`src/main/controlApiFirstStart.ts`). An existing install keeps its saved value, and one with no saved value
 stays off (`DEFAULT_CONTROL_API.enabled` is still `false`). The Getting started card says it is on, that it is
 this Mac only with a token, and that Settings › Agents turns it off. Test mode stays off unless a spec sets
-`CLIMANAGER_TEST_FIRST_RUN_API=1` (then port 0) — T320 · T321.
+`CLIMANAGER_TEST_FIRST_RUN_API=1` (then port 0) — T328 · T329.
 
 Settings > Agents > **AI Control API** turns it on or off. Default port 47821. The panel shows the verified state
 (listening, or why not), the token, and a copy-ready command:

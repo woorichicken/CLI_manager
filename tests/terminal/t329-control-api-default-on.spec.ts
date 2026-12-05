@@ -6,7 +6,7 @@ import path from 'path'
 import { APP_ROOT, closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
 
 /**
- * T321 AI Control API on by default for a new install (decision 0005, 2026-12-05), in the real app.
+ * T329 AI Control API on by default for a new install (decision 0005, 2026-12-05), in the real app.
  *
  *  - a new install (no config.json) starts the server and says so on the first-run card: what is open
  *    (this Mac only, token needed) and where to turn it off (Settings › Agents);
@@ -18,8 +18,8 @@ import { APP_ROOT, closeApp, launchAppWithWorkspaces, type LaunchResult } from '
  * and fail on a build that only flips DEFAULT_CONTROL_API.enabled.
  */
 
-const SHOTS = process.env.T321_SHOTS
-const LABEL = process.env.T321_LABEL ?? 'after'
+const SHOTS = process.env.T329_SHOTS
+const LABEL = process.env.T329_LABEL ?? 'after'
 const OPT_IN = { CLIMANAGER_TEST_FIRST_RUN_API: '1' }
 /** main starts the server after the window is up (`void controlApiServer.apply(…)`); an «off» read before that proves nothing */
 const STARTUP_APPLY_GRACE_MS = 2_500
@@ -34,7 +34,7 @@ interface Fresh {
 
 /** Launches with an empty userData folder — what a new install looks like (helpers always write config.json). */
 async function launchFresh(env: Record<string, string>): Promise<Fresh> {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 't321-'))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 't329-'))
     const userDataDir = path.join(root, 'userData')
     const home = path.join(root, 'home')
     const climanagerHome = path.join(root, 'climanager-home')
@@ -81,10 +81,10 @@ function get(port: number, pathName: string, headers: Record<string, string>): P
 async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
     fs.mkdirSync(SHOTS, { recursive: true })
-    await page.screenshot({ path: path.join(SHOTS, `t321-${LABEL}-${name}.png`) })
+    await page.screenshot({ path: path.join(SHOTS, `t329-${LABEL}-${name}.png`) })
 }
 
-test.describe('T321 Control API on by default', () => {
+test.describe('T329 Control API on by default', () => {
     let fresh: Fresh | undefined
     let ctx: LaunchResult | undefined
 
@@ -174,7 +174,7 @@ test.describe('T321 Control API on by default', () => {
 
     test('an existing config.json without a saved value stays off', async () => {
         test.setTimeout(60_000)
-        const climanagerHome = fs.mkdtempSync(path.join(os.tmpdir(), 't321-home-'))
+        const climanagerHome = fs.mkdtempSync(path.join(os.tmpdir(), 't329-home-'))
         try {
             ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'WS', sessions: [] }], {
                 noTerminals: true,
@@ -192,7 +192,7 @@ test.describe('T321 Control API on by default', () => {
 
     test('a saved «off» stays off', async () => {
         test.setTimeout(60_000)
-        const climanagerHome = fs.mkdtempSync(path.join(os.tmpdir(), 't321-home-'))
+        const climanagerHome = fs.mkdtempSync(path.join(os.tmpdir(), 't329-home-'))
         const saved = { enabled: false, port: 0, aiFolderName: 'Mine' }
         try {
             ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'WS', sessions: [] }], {

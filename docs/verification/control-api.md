@@ -26,7 +26,7 @@ last-reviewed: 2026-12-05
 - `close` · `release` — 세션 종료·삭제 / AI 표시 떼기(걸린 `wait` 는 409 로 끊김)
 - `workspaces` — 자기가 등록한 워크스페이스만 해제(사용자 것은 403 · 불변식 7)
 - `gate` — 토큰 없음·틀림 401 · 남의 Host 403 `forbidden_host` · 남의 Origin 403 `forbidden_origin`(불변식 1)
-- `first start` — 새 설치(config.json 없음)만 켜짐 · 옛 설치·저장값(켬·끔)은 그대로 · 테스트 모드는 opt-in 없으면 꺼짐(T320·T321, 0005 2026-12-05 고침)
+- `first start` — 새 설치(config.json 없음)만 켜짐 · 옛 설치·저장값(켬·끔)은 그대로 · 테스트 모드는 opt-in 없으면 꺼짐(T328·T329, 0005 2026-12-05 고침)
 
 ## 사용자 경로
 

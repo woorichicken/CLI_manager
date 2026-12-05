@@ -6,7 +6,7 @@ import { controlApiToSeed, isFreshInstall } from '../../src/main/controlApiFirst
 import { DEFAULT_CONTROL_API } from '../../src/shared/types'
 
 /**
- * T320 AI Control API on by default for a new install (decision 0005, 2026-12-05) — no Electron.
+ * T328 AI Control API on by default for a new install (decision 0005, 2026-12-05) — no Electron.
  *
  * Only a new install is turned on: a config.json that already exists keeps what it says, and an existing
  * config.json without a `controlApi` key keeps the old default (off). Test mode never turns it on unless a
@@ -18,7 +18,7 @@ import { DEFAULT_CONTROL_API } from '../../src/shared/types'
 
 const ON = { ...DEFAULT_CONTROL_API, enabled: true }
 
-test.describe('T320 Control API first start', () => {
+test.describe('T328 Control API first start', () => {
     test('a new install is turned on, on the default port', () => {
         expect(controlApiToSeed({ freshInstall: true, testMode: false, packaged: true, testOptIn: false, saved: undefined }))
             .toEqual({ enabled: true, port: 47821, aiFolderName: 'AI Work' })
@@ -58,7 +58,7 @@ test.describe('T320 Control API first start', () => {
     })
 
     test('a new install is a userData folder without config.json', () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't320-'))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't328-'))
         try {
             expect(isFreshInstall(dir)).toBe(true)
             expect(isFreshInstall(path.join(dir, 'not-made-yet'))).toBe(true)
