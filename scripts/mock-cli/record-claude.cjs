@@ -18,6 +18,7 @@
  *   --cols / --rows    pty size (default 100x30)
  *   --idle <sec>       idle seconds to consider a turn finished (default 6)
  *   --timeout <sec>    hard kill timeout (default 240)
+ *   --prompts-file <f> prompts to send in order, separated by a line holding only "---" (replaces --prompt/--prompt2)
  *   --cwd <dir>        working directory (default: $HOME)
  *   --args <text>      extra arguments appended to the command (e.g. "--model sonnet")
  *   --trust            answer Claude's folder trust dialog with Yes (use only on a scratch folder)
@@ -130,8 +131,14 @@ child.onData((data) => {
 
 // State machine: wait-ready → prompt1 → wait-idle → prompt2 → wait-idle → exit
 const steps = []
-steps.push({ desc: 'send prompt 1', text: PROMPT })
-if (PROMPT2) steps.push({ desc: 'send prompt 2', text: PROMPT2 })
+const PROMPTS_FILE = opt('prompts-file', '')
+if (PROMPTS_FILE) {
+    fs.readFileSync(PROMPTS_FILE, 'utf8').split(/^---$/m).map((text) => text.trim()).filter(Boolean)
+        .forEach((text, index) => steps.push({ desc: `send prompt ${index + 1}`, text }))
+} else {
+    steps.push({ desc: 'send prompt 1', text: PROMPT })
+    if (PROMPT2) steps.push({ desc: 'send prompt 2', text: PROMPT2 })
+}
 if (args.includes('--resize-test')) {
     // Capture what the CLI emits on SIGWINCH — the repaint pattern is the
     // suspected source of scrollback pollution in the app
