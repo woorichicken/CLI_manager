@@ -138,7 +138,6 @@ test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () =
     test('torture_concurrent_spawn_stalled_client_bg_jobs_and_dos_guards — d. out-of-range sizes are refused', async () => {
         // Part d of the same Rust test. Orca sends 65535×65535 (next test); these small bad values show the same gap
         // without making the daemon allocate a 51 GB buffer.
-        test.fail(true, 'orca-port bug: the daemon trusts cols/rows — 0×0 and −1×5 are accepted and listed (catalogue G2)')
         const d = await h.startOwnDaemon()
         const raw = await h.rawClient(d.paths)
         raw.send(spawnLine(1, 'zero', ['-c', 'sleep 30'], { cols: 0, rows: 0 }))
