@@ -250,7 +250,8 @@ export class PtyDaemonClient {
     async attach(id: string): Promise<{ pty: DaemonPty; attach: PtyDaemonAttach } | null> {
         await this.ensure()
         const p = new DaemonPty(this, id, 0)
-        // Registered before asking: held output can follow the reply in the same read.
+        // Its incarnation is learned from the reply; until then it takes nothing that names one. Nothing does arrive:
+        // the daemon queues everything for an attach (output, saved, the exit) until this client sends `attached`.
         this.ptys.set(id, p)
         const reply = await this.request({ t: 'attach', rid: 0, id })
         if (!reply.ok || !reply.attach) {
