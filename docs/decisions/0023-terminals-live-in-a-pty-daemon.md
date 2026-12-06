@@ -128,6 +128,10 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 
 - **A real Squirrel.Mac update.** E2 simulated ShipIt's rename/delete on a copy; a real update between two different
   signed versions has not been run. To do on the next release candidate: turn the switch on, update, check the shells.
+  2026-12-06 on two **packaged, unsigned** builds that differ only in version (`electron-builder --mac dir`): app A
+  SIGKILLed, bundle parked / B moved in / parked deleted (0.45 s) — daemon and shell alive, no HUP; B's first launch
+  reached the Control API in 1.5 s (no freeze), took the same shell (same pid, ticks with no gap) in 0.3 s and started
+  a new pty in the old daemon. Signing and the `_dyld_start` hang below are still untested.
 - **TCC «responsible process».** Shells started by the daemon may be attributed to the app (or to nothing) for
   privacy prompts (Documents, microphone, Local Network). Orca runs its host from a launchd plist partly for this. Not
   tested.
@@ -135,13 +139,22 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   `Resources`) was launched at a path, a later clean copy at **the same path** hung at `_dyld_start` for minutes with
   no dialog on screen. Not reproduced on a fresh path. Never modify the installed bundle; if it shows up in a real
   update, the fallback is Orca's — run the daemon from a copy under Application Support.
-- **Endpoint races** (two apps starting daemons at once, a dying daemon unlinking a live one's socket). The prototype
-  only refuses to start when something answers on the socket. Orca's link-then-rename protocol
-  (`src/main/daemon/AGENTS.md` in Orca) is the reference for stage 2.
+- **Endpoint races** (two apps starting daemons at once, a dying daemon unlinking a live one's socket). Since the cross
+  review (R5) a daemon binds a private path and publishes it with a hard link, and removes an endpoint only when a
+  probe proves it dead and the inode is unchanged; a tiny window between that check and the unlink remains. T376 R5 did
+  not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
+  Cmd+K are not passed to the other (R7, `docs/found-defects.md`).
 - **Orphans.** A pty whose session was deleted while no app was connected stays in the daemon until the app kills it;
   the prototype does not reconcile the daemon's list with the sidebar at startup (loop terminals are not in the
   sidebar, so a naive prune would kill them).
-- **Backpressure.** A slow client is not throttled (Orca bounds per-client queues); a stalled socket grows memory.
+- **Backpressure.** Since the cross review (R6): a client 4 MB behind, or holding an unconfirmed attach, pauses the
+  ptys that feed it; one stalled `CLIMANAGER_PTY_DAEMON_STALL_MS` (60 s) is closed; an 8 MB mirror backlog pauses the
+  pty. A pty shared by a stalled and a live client pauses for both until the stalled one is closed. T378 (10 s `yes`
+  flood beside 41 idle shells): daemon 115–145 MB, a quiet session echoes in 0.26–0.55 s; before the fix a stalled
+  client grew the daemon to 1.3 GB (T376 R6). 42 idle shells: daemon 71 MB, ~0 % CPU.
+- **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
+  turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
+  real-claude run (T377: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
 - **The quit dialog** still offers only «Keep Running in Background» / «Terminate All & Quit». Whether to add «Quit,
   keep sessions» is a person's decision.
 
