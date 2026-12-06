@@ -194,7 +194,7 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         const probe = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         const exited = (await probe.list())?.filter((t) => t.exited) ?? []
         expect(exited.length, 'a bounded number of tombstones').toBeLessThanOrEqual(8)
-        const newest = exited.map((t) => t.id).sort().at(-1)!
+        const newest = exited.map((t) => t.id).sort((x, y) => Number(x.split('-')[1]) - Number(y.split('-')[1])).at(-1)!
         expect(newest, 'the most recent are the ones kept').toBe('gone-11')
         const taken = await probe.attach(newest)
         expect(taken?.attach.snapshot, 'its last screen').toContain('LAST-11')

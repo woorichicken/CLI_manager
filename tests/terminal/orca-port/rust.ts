@@ -67,13 +67,13 @@ test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () =
             await expect.poll(async () => (await d.client.list())?.map((t) => [t.id, t.cols, t.rows]), { timeout: 5_000 }).toEqual([['s1', 100, 30]])
         })
 
-        await test.step('h. a program that ends stays listed with its exit until killed (Orca prunes it — ours keeps it on purpose, protocol.ts `exited`)', async () => {
+        // Since the fourth review (12-07) as Orca: a program whose exit a client heard is pruned. One that ends with no
+        // client attached stays as a bounded tombstone (T398 1b).
+        await test.step('h. a program that ends is pruned from the list once the client heard its exit', async () => {
             const ephemeral = await d.client.spawn({ id: 'ephemeral', file: '/bin/sh', args: ['-c', 'echo BYE && exit 0'], cwd: os.tmpdir(), cols: 80, rows: 24, env: SHELL_ENV })
             const exits: Array<{ exitCode: number }> = []
             ephemeral.onExit((e) => exits.push(e))
             await expect.poll(() => exits, { timeout: 5_000 }).toEqual([{ exitCode: 0 }])
-            expect((await d.client.list())?.find((t) => t.id === 'ephemeral')?.exited).toEqual({ exitCode: 0 })
-            ephemeral.kill()
             await expect.poll(async () => (await d.client.list())?.map((t) => t.id), { timeout: 5_000 }).toEqual(['s1'])
         })
 
