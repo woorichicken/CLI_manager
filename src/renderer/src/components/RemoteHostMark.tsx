@@ -10,8 +10,8 @@ interface RemoteHostMarkProps {
     /** Smaller for a tab; the sidebar row's default otherwise. */
     compact?: boolean
     /**
-     * One icon, no host text — for a session tab where the host name squeezes the session name (fb-1205b ff448922).
-     * Connection colour stays; the host name lives in title and aria-label.
+     * One icon, no host text — for a session tab (fb-1205b ff448922) or Map pill (fb-1206 01accd6f) where the host name
+     * squeezes the session name. Connection colour stays; the host name lives in title and aria-label.
      */
     iconOnly?: boolean
     /**

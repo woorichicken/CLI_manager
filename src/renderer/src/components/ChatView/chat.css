@@ -38,6 +38,7 @@
     background: var(--chat-bg);
     color: var(--chat-fg);
     line-height: 1.55;
+    outline: none;
 }
 .chat-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: chat-main / inline-size; }
 /* side by side, the panel stands apart from the chat (bda9e39b): a gap, then a bordered, rounded card. The gap plus
@@ -136,7 +137,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
     line-height: 1.55;
     padding: 12px 16px 20px;
 }
-.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
 /* room for the session memo button (top right) */
 .chat-scroll > .chat-column { padding-top: 40px; }
 .chat-view[data-thread-embedded] .chat-scroll > .chat-column { padding-top: 16px; }
