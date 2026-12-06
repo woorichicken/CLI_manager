@@ -7,6 +7,7 @@ import Module from 'module'
 import { PtyDaemonClient, ptyDaemonPaths, PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import * as protocol from '../../src/main/ptyDaemon/protocol'
 import { Terminal } from '@xterm/headless'
+import { spawn, execFileSync } from 'child_process'
 import { APP_ROOT } from './helpers'
 
 /**
@@ -26,6 +27,9 @@ import { APP_ROOT } from './helpers'
  *      write two tokens over each other while a daemon already serves (Orca writes it once — endpoint.rs:24-56).
  *      Not reproduced (10 rounds × 4 clients, every value the file took polled): in one process the read and the
  *      write cannot interleave, across processes the window is two system calls. A guard, not a fix.
+ *  6a — a daemon replacing a dead leftover socket unlinks it, then links its own: the name is absent between the
+ *      two calls, and a client that looks then reads «no daemon» (Orca src/main/daemon/AGENTS.md: rename, never
+ *      unlink-then-link — measured gaps on almost every observation).
  *  3s — an attach answers the mirror's size, which a resize queued behind it has not reached (invariant 2).
  */
 
@@ -325,6 +329,43 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         }
         test.info().annotations.push({ type: 'token values per round', description: JSON.stringify(seen) })
         expect(seen.filter((v) => v.length !== 1), 'one token, never an empty or a second one').toEqual([])
+    })
+
+    test('6a: replacing a dead leftover socket never leaves the name missing', async () => {
+        test.setTimeout(120_000)
+        let missing = 0
+        let rounds = 0
+        for (let round = 0; round < 15; round++) {
+            const paths = ptyDaemonPaths(tempDir(`stale${round}`))
+            fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
+            fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+            fs.writeFileSync(paths.token, 'a'.repeat(64) + '\n', { mode: 0o600 })
+            // A daemon that crashed: its socket file stays, nothing listens on it.
+            const holder = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(paths.socket)}, () => process.stdout.write('up'))`], { stdio: ['ignore', 'pipe', 'ignore'] })
+            await new Promise<void>((resolve) => holder.stdout!.once('data', () => resolve()))
+            holder.kill('SIGKILL')
+            await sleep(100)
+            expect(fs.existsSync(paths.socket), 'the leftover is there').toBe(true)
+            let polling = true
+            let sawPublish = false
+            const poll = (): void => {
+                try {
+                    fs.lstatSync(paths.socket)
+                } catch {
+                    missing++
+                }
+                if (polling) setImmediate(poll)
+            }
+            poll()
+            const d = spawn(electronBinary, [entry], { stdio: 'ignore', detached: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLIMANGER_TEST_USERDATA: paths.dir, CLIMANAGER_PTY_DAEMON_DIR: paths.dir, CLIMANAGER_PTY_DAEMON_SOCKET: paths.socket } })
+            d.unref()
+            pids.push(d.pid!)
+            await expect.poll(() => { sawPublish = fs.existsSync(path.join(paths.dir, 'daemon.pid')); return sawPublish }, { timeout: 10_000 }).toBe(true)
+            polling = false
+            rounds++
+        }
+        test.info().annotations.push({ type: 'missing observations', description: `${missing} in ${rounds} rounds` })
+        expect(missing, 'the socket name is never missing while a daemon takes it over').toBe(0)
     })
 
     test('3s: an attach queued behind output answers the size the pty has, or one it reaches before output flows', async () => {
