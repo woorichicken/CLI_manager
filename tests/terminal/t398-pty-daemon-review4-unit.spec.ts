@@ -6,6 +6,7 @@ import net from 'net'
 import Module from 'module'
 import { PtyDaemonClient, ptyDaemonPaths, PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import * as protocol from '../../src/main/ptyDaemon/protocol'
+import { Terminal } from '@xterm/headless'
 import { APP_ROOT } from './helpers'
 
 /**
@@ -18,6 +19,9 @@ import { APP_ROOT } from './helpers'
  *  2 — after a keep-tail `gap`, main's mirror keeps the cut stream (Orca: «Gaps reset downstream», keep-tail-drop.ts).
  *  4 — a dropped connection to a daemon that still runs reads as host loss (Orca tells death from a dropped
  *      connection — daemon-endpoint-errors.ts — and reattaches, daemon-pty-daemon-recovery.ts).
+ *  3 — the snapshot an attach answers is the stock SerializeAddon's: a wrap-pending cursor, a scroll region (DECSTBM)
+ *      are not in it, so a taken-over program's next relative output lands elsewhere (CATALOG §A — Orca patched the
+ *      serializer: emulation/terminal-snapshot-ansi-buffers.ts, terminal-frame-restore-sequences.ts).
  *  3s — an attach answers the mirror's size, which a resize queued behind it has not reached (invariant 2).
  */
 
@@ -260,6 +264,37 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         process.kill(app.daemon!.pid, 'SIGKILL')
         await expect.poll(() => exits.map((e) => e.exit.by), { timeout: 15_000 }).toEqual(['host'])
         expect(mirror.tail('keep', 5).join('\n')).toContain('Terminal host stopped')
+    })
+
+    /** A pty at `cols`×`rows` that draws `screen` and waits; attach from another client and replay the snapshot. */
+    async function adoptedScreen(screen: string, cols: number, rows: number): Promise<Terminal> {
+        const { client: owner, paths } = await startDaemon()
+        await owner.spawn({ id: 'tui', file: '/bin/sh', args: ['-c', `printf '${screen}'; sleep 120`], cwd: os.tmpdir(), cols, rows, env: SH_ENV })
+        await sleep(800)
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        const taken = await app.attach('tui')
+        const term = new Terminal({ cols: taken!.attach.cols, rows: taken!.attach.rows, scrollback: 100, allowProposedApi: true })
+        await new Promise<void>((resolve) => term.write(taken!.attach.snapshot, () => resolve()))
+        app.disconnect()
+        return term
+    }
+    const visible = (term: Terminal): string[] => {
+        const b = term.buffer.active
+        return Array.from({ length: term.rows }, (_, row) => b.getLine(b.baseY + row)?.translateToString(true) ?? '')
+    }
+
+    test('3a: a program taken over inside a scroll region keeps writing below its header (CATALOG §A «continues burst output below the header»)', async () => {
+        test.fail(true, 'review4 #3: the snapshot is stock @xterm/addon-serialize — no DECSTBM, no wrap-pending cursor (needs a shared serializer, a person decides)')
+        const term = await adoptedScreen('HEADER1\\r\\nHEADER2\\r\\nHEADER3\\033[4;8r\\033[8;1H0123456789', 10, 8)
+        // The program goes on as it would have: a new line, then text.
+        await new Promise<void>((resolve) => term.write('\r\nburst1\r\nburst2', () => resolve()))
+        expect(visible(term).map((l) => l.trimEnd())).toEqual(['HEADER1', 'HEADER2', 'HEADER3', '', '', '0123456789', 'burst1', 'burst2'])
+    })
+
+    test('3b: the cursor of a taken-over program is where it was (CATALOG §A «restores the exact cursor»)', async () => {
+        test.fail(true, 'review4 #3: the snapshot is stock @xterm/addon-serialize — the wrap-pending row moves the cursor (needs a shared serializer, a person decides)')
+        const term = await adoptedScreen('0123456789\\033[3;5H', 10, 5)
+        expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual([4, 2])
     })
 
     test('3s: an attach queued behind output answers the size the pty has, or one it reaches before output flows', async () => {
