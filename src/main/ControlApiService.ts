@@ -19,7 +19,8 @@ import type { LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
-import { PLUGIN_LOG_LINES, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
+import { PLUGIN_LOG_LINES, type PluginFeedbackItem, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
+import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
@@ -235,6 +236,8 @@ export interface ApiPlugin {
     mentions: { title: string } | null
     network: string[]
     logCount: number
+    /** panel feedback: on for this plugin, and how many are not done yet */
+    feedback: { enabled: boolean; open: number }
 }
 
 export interface ApiPluginsList {
@@ -250,6 +253,43 @@ export interface ApiPluginLog {
     total: number
     lines: string[]
 }
+
+/** One piece of panel feedback (`GET /v1/plugins/:id/feedback`): the person's words and the spot's text masked, times ISO. */
+export interface ApiPluginFeedback {
+    id: string
+    status: PluginFeedbackStatus
+    text: string
+    target: { selector: string; text: string }
+    /** the spot's picture on this Mac, or null */
+    capturePath: string | null
+    log: string[]
+    version: { version: string; source: PluginSource }
+    createdAt: string
+    updatedAt: string
+    working: { by: string; at: string } | null
+    done: { by: string; note: string; at: string } | null
+}
+
+export interface ApiPluginFeedbackList {
+    id: string
+    name: string
+    enabled: boolean
+    total: number
+    items: ApiPluginFeedback[]
+}
+
+export interface ControlApiPlugins {
+    overview(): Promise<PluginsOverview>
+    statusById(id: string): Promise<PluginStatus | null>
+    feedbackList(id: string): Promise<PluginFeedbackList | null>
+    feedbackCapturePath(id: string, feedbackId: string): string | null
+    markFeedbackWorking(id: string, feedbackId: string, by: string): PluginFeedbackItem
+    markFeedbackDone(id: string, feedbackId: string, by: string, note: unknown): PluginFeedbackItem
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString()
+
+const maskWords = (text: string): string => maskSecretLines(text.split('\n'), { joinLines: false }).lines.join('\n')
 
 export const TURNS_DEFAULT_LIMIT = 20
 export const TURNS_MAX_LIMIT = 200
@@ -415,7 +455,7 @@ export interface ControlApiDeps {
     loops?: () => LoopState
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
-    plugins?: () => { overview(): Promise<PluginsOverview>; statusById(id: string): Promise<PluginStatus | null> } | null
+    plugins?: () => ControlApiPlugins | null
 }
 
 export interface ForkSessionInput {
@@ -602,7 +642,6 @@ export class ControlApiService {
     getUsage(): ApiUsage {
         if (!this.deps.usage) throw new ControlApiError(503, 'unavailable', 'Usage is unavailable.')
         const app = appUsageForPhone(this.deps.usage())
-        const iso = (ms: number): string => new Date(ms).toISOString()
         const claude = app.claude ? { ...app.claude, updatedAt: iso(app.claude.updatedAt) } : null
         const codex = app.codex ? { ...app.codex, updatedAt: iso(app.codex.updatedAt) } : null
         const newest = Math.max(app.claude?.updatedAt ?? 0, app.codex?.updatedAt ?? 0)
@@ -638,6 +677,64 @@ export class ControlApiService {
             lines: masked.slice(-limit)
         }
     }
+
+    async listPluginFeedback(id: string, options: { open?: boolean } = {}): Promise<ApiPluginFeedbackList> {
+        const manager = this.pluginManager()
+        const status = await manager.statusById(id)
+        const list = status ? await manager.feedbackList(id) : null
+        if (!status || !list) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        const items = list.items.filter((item) => !options.open || item.status !== 'done').map((item) => this.describeFeedback(manager, item))
+        return { id: status.id, name: status.name, enabled: list.enabled, total: items.length, items }
+    }
+
+    async markPluginFeedbackWorking(id: string, feedbackId: string, client: string, caller?: string): Promise<ApiPluginFeedback> {
+        return this.changePluginFeedback(id, (manager) => manager.markFeedbackWorking(id, feedbackId, this.feedbackSigner(client, caller)))
+    }
+
+    async markPluginFeedbackDone(id: string, feedbackId: string, note: unknown, client: string, caller?: string): Promise<ApiPluginFeedback> {
+        return this.changePluginFeedback(id, (manager) => manager.markFeedbackDone(id, feedbackId, this.feedbackSigner(client, caller), note))
+    }
+
+    private pluginManager(): ControlApiPlugins {
+        const manager = this.deps.plugins?.()
+        if (!manager) throw new ControlApiError(503, 'unavailable', 'Plugins are unavailable.')
+        return manager
+    }
+
+    private async changePluginFeedback(id: string, change: (manager: ControlApiPlugins) => PluginFeedbackItem): Promise<ApiPluginFeedback> {
+        const manager = this.pluginManager()
+        if (!(await manager.statusById(id))) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        try {
+            return this.describeFeedback(manager, change(manager))
+        } catch (error) {
+            if (!(error instanceof PluginFeedbackError)) throw error
+            if (error.code === 'feedback_not_found') throw new ControlApiError(404, 'feedback_not_found', error.message)
+            if (error.code === 'feedback_done') throw new ControlApiError(409, 'feedback_done', error.message)
+            throw new ControlApiError(400, 'bad_request', error.message)
+        }
+    }
+
+    private feedbackSigner(client: string, caller?: string): string {
+        const session = caller ? this.workspaces().flatMap((workspace) => workspace.sessions).find((entry) => entry.id === caller) : undefined
+        return session?.name || client || 'agent'
+    }
+
+    private describeFeedback(manager: ControlApiPlugins, item: PluginFeedbackItem): ApiPluginFeedback {
+        return {
+            id: item.id,
+            status: item.status,
+            text: maskWords(item.text),
+            target: { selector: item.target.selector, text: maskWords(item.target.text) },
+            capturePath: item.capture ? manager.feedbackCapturePath(item.pluginId, item.id) : null,
+            log: maskSecretLines(item.log, { joinLines: false }).lines,
+            version: item.version,
+            createdAt: iso(item.createdAt),
+            updatedAt: iso(item.updatedAt),
+            working: item.working ? { by: item.working.by, at: iso(item.working.at) } : null,
+            done: item.done ? { by: item.done.by, note: maskWords(item.done.note), at: iso(item.done.at) } : null
+        }
+    }
+
 
     async openSession(input: OpenSessionInput): Promise<OpenSessionResult> {
         const role = input.role === undefined ? undefined : this.checkRole(input.role)

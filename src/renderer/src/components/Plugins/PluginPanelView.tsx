@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { PLUGIN_CALL_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../../../shared/plugins'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { PLUGIN_CALL_MESSAGE, PLUGIN_FEEDBACK_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../../../shared/plugins'
 
 interface PluginPanelViewProps {
     pluginId: string
     /** bumping it loads the page again (the header's Reload) */
     reloadKey: number
     onFrameFocus?: () => void
+    frameRef?: MutableRefObject<HTMLIFrameElement | null>
+    onFeedback?: (data: Record<string, unknown>) => void
 }
 
 /**
@@ -13,8 +15,10 @@ interface PluginPanelViewProps {
  * cannot reach `window.api`. The one way out is the bridge: a message from **this** frame's window calls **this**
  * plugin's server. The plugin id is ours (the frame was made for it), never read from the message.
  */
-export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPanelViewProps) {
-    const frame = useRef<HTMLIFrameElement>(null)
+export function PluginPanelView({ pluginId, reloadKey, onFrameFocus, frameRef, onFeedback }: PluginPanelViewProps) {
+    const frame = useRef<HTMLIFrameElement | null>(null)
+    const feedback = useRef(onFeedback)
+    feedback.current = onFeedback
     const logBudget = useRef({ windowStart: 0, count: 0 })
     const [url, setUrl] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -39,6 +43,10 @@ export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPan
             if (!target || event.source !== target) return
             const data = event.data as { type?: unknown; id?: unknown; method?: unknown; params?: unknown; text?: unknown } | null
             if (!data) return
+            if (data.type === PLUGIN_FEEDBACK_MESSAGE) {
+                feedback.current?.(data as Record<string, unknown>)
+                return
+            }
             if (data.type === PLUGIN_LOG_MESSAGE) {
                 if (typeof data.text === 'string' && data.text.trim()) {
                     // bridge caps at 20/s + 1 summary; guard IPC here too against raw postMessage loops
@@ -87,7 +95,10 @@ export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPan
     if (!url) return <div className="h-full" />
     return (
         <iframe
-            ref={frame}
+            ref={(element) => {
+                frame.current = element
+                if (frameRef) frameRef.current = element
+            }}
             key={url}
             src={url}
             title={`Plugin panel: ${pluginId}`}

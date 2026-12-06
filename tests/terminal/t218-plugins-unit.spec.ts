@@ -84,7 +84,8 @@ test.describe('T218 manifest', () => {
                 server: 'server.js',
                 panel: { title: 'Todos', entry: 'panel/index.html' },
                 mentions: { title: 'Todos' },
-                network: []
+                network: [],
+                feedback: null
             }
         })
     })

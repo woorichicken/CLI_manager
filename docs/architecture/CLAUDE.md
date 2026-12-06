@@ -483,6 +483,7 @@ User Action (Renderer)
 - `plugins-set-global(boolean)` · `plugins-set-enabled(id, boolean)` · `plugins-restart(id)` · `plugins-remove(id)`(폴더 플러그인은 폴더를 안 지움) → `PluginActionResult`
 - 설치: `plugins-choose-folder` → 경로 | null · `plugins-preview-folder(path)` · `plugins-preview-github(spec)` · `plugins-check-update(id)` → `PluginPreviewResult`(`ok` + 토큰·경고·파일·diff | `up_to_date` | `refused`) · `plugins-approve(token)` · `plugins-cancel(token)`. 승인 전에는 아무것도 저장하지 않는다
 - `plugins-mentions(query, sessionId)` → `PluginMentionGroup[]`(설치 순서, 플러그인마다 1.5초) · `plugins-open-panel(id)` → 칸 주소(토큰) · `plugins-call(id, method, params)` → `PluginCallResult` — 칸을 만든 창이 id 를 정한다(칸의 메시지는 id 를 못 고른다)
+- 패널 피드백(0016 고침 2026-12-06): `plugins-feedback-list(id)` → `PluginFeedbackList`(이름·켜짐·최신 순) | null · `plugins-feedback-save(id, {text, target, capture})` · `plugins-feedback-edit(id, fid, text)` · `plugins-feedback-reopen(id, fid)` · `plugins-feedback-delete(id, fid)` → `PluginFeedbackResult` · `plugins-feedback-capture(rect)` → 부른 창의 그 사각형 PNG data URL | null. 로그·판·시각은 main 이 붙이고, 칸(프레임)은 이 IPC 에 못 닿는다
 - 저장: `plugins: { enabled, list: PluginRecord[] }`(electron-store). 스킴 `climanager-plugin://plugin/<token>/<file>` 은 `docPreviewProtocol.ts` 의 같은 `registerSchemesAsPrivileged` 에서 등록, 창 CSP `frame-src` 에 더함
 
 #### Communication Patterns
