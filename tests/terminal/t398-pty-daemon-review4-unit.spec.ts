@@ -209,12 +209,13 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         test.setTimeout(90_000)
         const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '1000' })
         const go = path.join(tempDir('go'), 'go')
-        await owner.spawn(shell('tick', `while [ ! -f '${go}' ]; do sleep 0.1; done; i=0; while [ $i -lt 12000 ]; do i=$((i+1)); printf 'L%06d %0180d\\n' $i 0; done; echo DONE-MARK; sleep 120`))
+        await owner.spawn(shell('tick', `while [ ! -f '${go}' ]; do sleep 0.1; done; i=0; while [ $i -lt 12000 ]; do i=$((i+1)); printf 'L%06d %068d\\n' $i 0; done; echo DONE-MARK; sleep 120`))
         owner.disconnect()
         const { tm, mirror } = appWithMirror()
         const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         tm.setPtyDaemon(app, { spawnNew: true })
-        await (tm as any).attachView('tick', os.tmpdir(), 200, 24)
+        // 76-character lines: one row each in the 80-column pty, so the mirror's rows are the program's lines.
+        await (tm as any).attachView('tick', os.tmpdir(), 80, 24)
         const socket = (app as unknown as { socket: net.Socket }).socket
         socket.pause()
         fs.writeFileSync(go, '')
