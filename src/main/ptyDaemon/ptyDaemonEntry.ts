@@ -514,7 +514,14 @@ function handle(client: net.Socket, m: ClientMessage): void {
                     attach: {
                         gen: h.gen,
                         pid: h.pty.pid,
-                        snapshot: h.serializer.serialize({ scrollback: PTY_DAEMON_SCROLLBACK }),
+                        // An ended pty's screen becomes history under a new shell: without the alternate screen and the
+                        // modes, as the app's disk copy (forDisk) and Orca's durable history
+                        // (durable-history-replay-emulator.ts:22-23) — a program that ended in the alternate screen
+                        // would leave the new shell there, with no scrollback.
+                        snapshot: h.serializer.serialize({
+                            scrollback: PTY_DAEMON_SCROLLBACK,
+                            ...(h.exited ? { excludeAltBuffer: true, excludeModes: true } : {})
+                        }),
                         cols: h.mirror.cols,
                         rows: h.mirror.rows,
                         exited: h.exited,
