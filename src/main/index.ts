@@ -83,6 +83,7 @@ import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
@@ -669,6 +670,8 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
 
+let pluginManager: PluginManager | null = null
+
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     store,
@@ -683,6 +686,7 @@ const controlApiService = new ControlApiService({
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
+    plugins: () => pluginManager,
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
@@ -1751,7 +1755,7 @@ app.whenReady().then(async () => {
     await fixPath()
     setupDocPreview()
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
-    setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
+    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
         for (const ws of store.get('workspaces') as Workspace[]) {
             const session = ws.sessions.find((entry) => entry.id === id)
             if (session) return { name: session.name, cwd: session.cwd || ws.path }

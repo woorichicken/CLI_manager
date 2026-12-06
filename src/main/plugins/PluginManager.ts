@@ -15,9 +15,12 @@ import type {
 } from '../../shared/plugins'
 import {
     PLUGIN_CALL_TIMEOUT_MS,
+    PLUGIN_LOG_LINE_MAX,
+    PLUGIN_LOG_LINES,
     PLUGIN_MENTION_TEXT_MAX,
     PLUGIN_MENTION_TIMEOUT_MS,
     PLUGIN_MENTIONS_MAX,
+    PLUGIN_ORIGIN,
     PLUGIN_RESTART_WINDOW_MS,
     PLUGIN_RESTARTS_PER_WINDOW
 } from '../../shared/plugins'
@@ -36,6 +39,7 @@ import { PluginServer, RestartBudget, type Spawner } from './PluginServer'
 export const PLUGINS_STORE_KEY = 'plugins'
 const RESTART_DELAY_MS = 500
 const METHOD = /^[A-Za-z][A-Za-z0-9._-]{0,79}$/
+const PANEL_TOKEN_URL = new RegExp(`${PLUGIN_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^/\\s)]+/`, 'g')
 
 interface StoredPlugins {
     enabled: boolean
@@ -64,6 +68,8 @@ interface Live {
     manifest: PluginManifest | null
     problem: { state: PluginState; reason: string } | null
     restartTimer: ReturnType<typeof setTimeout> | null
+    /** unified server + `[panel]` log lines, capped at PLUGIN_LOG_LINES */
+    log: string[]
 }
 
 const oneLine = (value: unknown, max: number): string | null => {
@@ -132,6 +138,11 @@ export class PluginManager {
         const plugins: PluginStatus[] = []
         for (const record of this.stored.list) plugins.push(await this.statusOf(record))
         return { enabled: this.stored.enabled, plugins }
+    }
+
+    async statusById(id: string): Promise<PluginStatus | null> {
+        const record = this.record(id)
+        return record ? this.statusOf(record) : null
     }
 
     async setGlobal(enabled: boolean): Promise<void> {
@@ -284,6 +295,18 @@ export class PluginManager {
         }
     }
 
+    /** Records an error forwarded from a plugin's panel frame into the same 200-line log (`[panel] …`). */
+    recordPanelLog(id: string, text: unknown): boolean {
+        if (!this.stored.enabled || typeof text !== 'string') return false
+        const record = this.record(id)
+        const live = record?.enabled ? this.live.get(id) : undefined
+        if (!live || live.problem) return false
+        const cleaned = text.replace(PANEL_TOKEN_URL, '').replace(/\s+/g, ' ').trim()
+        if (!cleaned) return false
+        this.appendLog(live, `[panel] ${cleaned}`)
+        return true
+    }
+
     async openPanel(id: string): Promise<PluginPanelOpenResult> {
         const record = this.record(id)
         if (!this.stored.enabled || !record?.enabled) return { status: 'refused', message: 'The plugin is off' }
@@ -324,7 +347,8 @@ export class PluginManager {
                 budget: new RestartBudget(PLUGIN_RESTARTS_PER_WINDOW, PLUGIN_RESTART_WINDOW_MS, this.options.now),
                 manifest: null,
                 problem: null,
-                restartTimer: null
+                restartTimer: null,
+                log: []
             }
             this.live.set(id, live)
         }
@@ -373,9 +397,21 @@ export class PluginManager {
             CLIMANAGER_PLUGIN_DATA: data,
             CLIMANAGER_APP_VERSION: this.options.appVersion
         }
-        const server = new PluginServer(entry, root, env, (why) => this.onServerExit(record.id, server, why), this.options.spawner)
+        const server = new PluginServer(
+            entry,
+            root,
+            env,
+            (why) => this.onServerExit(record.id, server, why),
+            this.options.spawner,
+            (line) => this.appendLog(live, line)
+        )
         live.server = server
         server.start()
+    }
+
+    private appendLog(live: Live, line: string): void {
+        live.log.push(line.slice(0, PLUGIN_LOG_LINE_MAX))
+        if (live.log.length > PLUGIN_LOG_LINES) live.log.splice(0, live.log.length - PLUGIN_LOG_LINES)
     }
 
     private onServerExit(id: string, server: PluginServer, why: string): void {
@@ -431,7 +467,7 @@ export class PluginManager {
             enabled: record.enabled,
             state,
             reason: state === 'off' ? null : reason,
-            log: live?.server?.log ?? [],
+            log: [...(live?.log ?? [])],
             panel: manifest?.panel ? { title: manifest.panel.title } : null,
             mentions: manifest?.mentions ?? null,
             network: manifest?.network ?? []

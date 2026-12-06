@@ -528,6 +528,7 @@ const api = {
     openPluginPanel: (id: string): Promise<PluginPanelOpenResult> => ipcRenderer.invoke('plugins-open-panel', id),
     parsePluginGithub: (spec: string): Promise<{ repo: string; ref: string | null } | null> => ipcRenderer.invoke('plugins-parse-github', spec),
     callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),
+    logPluginPanelError: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('plugins-panel-log', id, text),
     onPluginsChanged: (callback: () => void) => {
         const listener = () => callback()
         ipcRenderer.on('plugins-changed', listener)

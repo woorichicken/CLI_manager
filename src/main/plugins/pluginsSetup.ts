@@ -68,6 +68,7 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     ipcMain.handle('plugins-open-panel', (_event, pluginId: unknown) => manager.openPanel(id(pluginId)))
     // the window's frame host says which plugin a frame belongs to — it made the frame from openPanel's answer
     ipcMain.handle('plugins-call', (_event, pluginId: unknown, method: unknown, params: unknown) => manager.call(id(pluginId), method, params))
+    ipcMain.handle('plugins-panel-log', (_event, pluginId: unknown, text: unknown) => manager.recordPanelLog(id(pluginId), text))
 
     void manager.start()
     app.on('will-quit', () => manager.stopAll(true))

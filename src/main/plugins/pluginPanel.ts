@@ -5,7 +5,7 @@ import path from 'path'
 import { Readable } from 'stream'
 import { fileExtension } from '../../shared/fileKinds'
 import { bridgeOffset } from '../phone/phoneDoc'
-import { PLUGIN_CALL_MESSAGE, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../shared/plugins'
+import { PLUGIN_CALL_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../shared/plugins'
 
 /**
  * A plugin's panel frame (decision 0016): `climanager-plugin://plugin/<token>/<file>`, the same kind of frame as a
@@ -146,6 +146,83 @@ export const PLUGIN_PANEL_BRIDGE = String.raw`(function () {
         })
     }
     try { Object.defineProperty(window, 'climanager', { value: Object.freeze({ call: call }), configurable: false }) } catch (e) {}
+    // forward console.error, uncaught exceptions and unhandled rejections to this plugin's log (never leaking the frame token)
+    var cleanUrl = function (text) {
+        return String(text).replace(/climanager-plugin:\/\/plugin\/[^/\s)]+\//g, '')
+    }
+    var formatValue = function (value) {
+        if (value instanceof Error) {
+            if (value.stack) return cleanUrl(String(value.stack).split('\n').slice(0, 2).join(' '))
+            return (value.name || 'Error') + ': ' + (value.message || '')
+        }
+        if (typeof value === 'string') return value
+        if (value === null || value === undefined || typeof value !== 'object') return String(value)
+        try { return JSON.stringify(value) } catch (e) { return String(value) }
+    }
+    var postLog = function (text) {
+        try { parent.postMessage({ type: '${PLUGIN_LOG_MESSAGE}', text: cleanUrl(text).slice(0, 1000) }, '*') } catch (e) {}
+    }
+    var logWindowStart = 0
+    var logWindowCount = 0
+    var logDropped = 0
+    var logTimer = 0
+    var flushDropped = function () {
+        if (logDropped <= 0) return
+        var n = logDropped
+        logDropped = 0
+        postLog(n + ' more panel error' + (n === 1 ? '' : 's') + ' suppressed in the last second')
+    }
+    var sendLog = function (text) {
+        if (!text) return
+        var now = Date.now()
+        if (now - logWindowStart >= 1000) {
+            if (logTimer) { clearTimeout(logTimer); logTimer = 0 }
+            flushDropped()
+            logWindowStart = now
+            logWindowCount = 0
+        }
+        if (logWindowCount < 20) {
+            logWindowCount++
+            postLog(text)
+            return
+        }
+        logDropped++
+        if (!logTimer && typeof setTimeout === 'function') {
+            logTimer = setTimeout(function () {
+                logTimer = 0
+                flushDropped()
+                logWindowStart = Date.now()
+                logWindowCount = 0
+            }, Math.max(0, 1000 - (now - logWindowStart)))
+        }
+    }
+    if (typeof console !== 'undefined' && typeof console.error === 'function') {
+        var origError = console.error
+        var inLog = false
+        console.error = function () {
+            if (!inLog) {
+                inLog = true
+                try {
+                    var parts = []
+                    for (var i = 0; i < arguments.length; i++) parts.push(formatValue(arguments[i]))
+                    sendLog(parts.join(' '))
+                } finally {
+                    inLog = false
+                }
+            }
+            return origError.apply(console, arguments)
+        }
+    }
+    window.addEventListener('error', function (event) {
+        var msg = (event && (event.message || (event.error && formatValue(event.error)))) || 'Uncaught error'
+        var file = event && event.filename ? cleanUrl(event.filename) : ''
+        var where = file ? ' (' + file + (event.lineno ? ':' + event.lineno + (event.colno ? ':' + event.colno : '') : '') + ')' : ''
+        sendLog(msg + where)
+    })
+    window.addEventListener('unhandledrejection', function (event) {
+        var reason = event ? event.reason : undefined
+        sendLog('Unhandled rejection: ' + (reason === undefined ? 'unknown' : formatValue(reason)))
+    })
     // links do not navigate the frame: the web opens nothing here (the window's frame-src also refuses it)
     document.addEventListener('click', function (event) {
         var anchor = event.target && event.target.closest && event.target.closest('a[href]')

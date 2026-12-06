@@ -231,6 +231,23 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: {} }
     },
     {
+        name: 'list_plugins',
+        description: "List installed CLI Manager plugins: whether the global Plugins switch is on, and each plugin's id, name, version, source, enabled flag, state (off, running, ready, crashed, incompatible, broken), reason, panel/mentions capabilities, and buffered log line count. Read only.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'plugin_log',
+        description: "Read a plugin's recent log (up to 200 lines: server stderr, non-JSON stdout, app lifecycle notices, and [panel] console.error / uncaught error / unhandled rejection entries). Secrets are masked. Use list_plugins to find installed plugin ids.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                lines: { type: 'number', description: 'How many lines from the end (1-200). Omit for all kept lines.' }
+            },
+            required: ['plugin_id']
+        }
+    },
+    {
         name: 'list_agent_conversations',
         description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
@@ -698,6 +715,10 @@ async function callTool(
             return JSON.stringify(service.listLoops(), null, 1)
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
+        case 'list_plugins':
+            return JSON.stringify(await service.listPlugins(), null, 1)
+        case 'plugin_log':
+            return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
         case 'list_agent_conversations':
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':

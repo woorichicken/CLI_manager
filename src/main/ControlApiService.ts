@@ -18,6 +18,8 @@ import { AgentConversations, AgentConversationError } from './agentConversations
 import type { LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
+import { maskSecretLines } from './maskSecrets'
+import { PLUGIN_LOG_LINES, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
 import path from 'path'
@@ -298,6 +300,37 @@ export interface ApiUsage {
     updatedAt: string | null
 }
 
+/** One installed plugin (`GET /v1/plugins`): state and capabilities without the raw log lines. */
+export interface ApiPlugin {
+    id: string
+    name: string
+    version: string
+    description: string
+    source: PluginSource
+    enabled: boolean
+    state: PluginState
+    reason: string | null
+    panel: { title: string } | null
+    mentions: { title: string } | null
+    network: string[]
+    logCount: number
+}
+
+export interface ApiPluginsList {
+    enabled: boolean
+    plugins: ApiPlugin[]
+}
+
+/** One plugin's recent log (`GET /v1/plugins/:id/log`), masked with maskSecrets. */
+export interface ApiPluginLog {
+    id: string
+    name: string
+    state: PluginState
+    reason: string | null
+    total: number
+    lines: string[]
+}
+
 export const TURNS_DEFAULT_LIMIT = 20
 export const TURNS_MAX_LIMIT = 200
 
@@ -532,6 +565,8 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     /** The Chat's conversation read (ConversationService.getConversation) — `GET /v1/sessions/:id/turns`. Absent: 503. */
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
+    /** Plugins in main (PluginManager) — `GET /v1/plugins` · `GET /v1/plugins/:id/log`. Absent: 503. */
+    plugins?: () => { overview(): Promise<PluginsOverview>; statusById(id: string): Promise<PluginStatus | null> } | null
 }
 
 export interface ForkSessionInput {
@@ -744,6 +779,39 @@ export class ControlApiService {
         const codex = app.codex ? { ...app.codex, updatedAt: iso(app.codex.updatedAt) } : null
         const newest = Math.max(app.claude?.updatedAt ?? 0, app.codex?.updatedAt ?? 0)
         return { claude, codex, updatedAt: newest > 0 ? iso(newest) : null }
+    }
+
+    /** Installed plugins and their state (`GET /v1/plugins`). Read only; raw log lines stay on `/log`. */
+    async listPlugins(): Promise<ApiPluginsList> {
+        const manager = this.deps.plugins?.()
+        if (!manager) throw new ControlApiError(503, 'unavailable', 'Plugins are unavailable.')
+        const overview = await manager.overview()
+        return {
+            enabled: overview.enabled,
+            plugins: overview.plugins.map(({ log, ...rest }) => ({ ...rest, logCount: log.length }))
+        }
+    }
+
+    /** One plugin's log (`GET /v1/plugins/:id/log`): server stderr/stdout and `[panel]` errors, masked with maskSecrets. */
+    async getPluginLog(id: string, options: { lines?: number } = {}): Promise<ApiPluginLog> {
+        const manager = this.deps.plugins?.()
+        if (!manager) throw new ControlApiError(503, 'unavailable', 'Plugins are unavailable.')
+        if (options.lines !== undefined && (!Number.isInteger(options.lines) || options.lines < 1)) {
+            throw new ControlApiError(400, 'bad_request', 'lines must be a whole number of at least 1.')
+        }
+        const status = await manager.statusById(id)
+        if (!status) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        // mask before slicing so a multi-line private key block stays masked even when the slice cuts inside it
+        const masked = maskSecretLines(status.log, { joinLines: false }).lines
+        const limit = options.lines === undefined ? PLUGIN_LOG_LINES : Math.min(options.lines, PLUGIN_LOG_LINES)
+        return {
+            id: status.id,
+            name: status.name,
+            state: status.state,
+            reason: status.reason,
+            total: masked.length,
+            lines: masked.slice(-limit)
+        }
     }
 
     // ------------------------------------------------------------------
