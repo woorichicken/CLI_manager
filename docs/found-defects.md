@@ -23,6 +23,27 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 터미널 데몬 — 이어받은 프로그램의 스냅샷에 줄 끝 대기 커서·스크롤 영역이 없다
+- Date: 2026-12-07
+- Where: `src/main/ptyDaemon/ptyDaemonEntry.ts` attach(`serializer.serialize`) · `src/main/TerminalMirror.ts` `snapshot` — 둘 다 기본 `@xterm/addon-serialize`. Settings › Terminal «Keep Sessions Across Restarts»(Preview, 기본 끔)일 때 이어받기마다. 데몬 없이도 렌더러 새로 고침·창 다시 열기에서 같은 스냅샷을 쓴다.
+- What: 마지막 칸까지 찬 줄(wrap-pending)의 커서가 한 칸 왼쪽으로, 스크롤 영역(DECSTBM)·origin mode·저장 커서는 빠진다 — 이어받은 프로그램의 다음 상대 이동 출력이 한 칸·한 영역 어긋난다(헤더가 스크롤백으로 밀림). T398 3a · 3b `test.fail`, CATALOG §A 17건 중 4건만 통과.
+- Surfaced by: pty-daemon-followup4-1207(DeepSeek 리뷰 #3).
+- Fix direction: Orca 처럼 스냅샷 뒤에 복원 시퀀스(DECSTBM·DECOM·DECSC·절대 커서, wrap-pending 표시)를 붙이는 함수 하나를 데몬과 `TerminalMirror` 가 같이 쓴다 — 두 곳이 쓰는 모듈이라 **사람 컨펌 먼저**. SGR 22→1 순서·OSC 8 은 애드온 패치가 필요(별건).
+
+### 🐛 터미널 데몬 — gap 뒤 이미 열린 터미널 뷰의 스크롤백에는 빈 구간이 남는다
+- Date: 2026-12-07
+- Where: `src/main/TerminalManager.ts` `onReattached`(main 미러만 데몬 스냅샷으로 다시 맞춤) · 렌더러 `TerminalView` 에 「스냅샷으로 다시 그리기」 IPC 가 없다.
+- What: 앱이 60초 넘게 멈춰 keep-tail `gap` 이 나면 main 미러(Control API·폰·다음 attach 의 원본)는 데몬 사본으로 돌아오지만, 그때 열려 있던 xterm 뷰는 빠진 구간을 그대로 둔다(화면은 다음 출력으로 다시 그려짐). 창을 다시 열면 맞다. 연결이 잠깐 끊겼다 다시 붙을 때 그 사이 출력도 같다.
+- Surfaced by: pty-daemon-followup4-1207 #2.
+- Fix direction: main 이 출력을 보류하고 뷰에 `terminal-resync-<id>`(스냅샷·크기·attachToken)를 보내 뷰가 reset → 스냅샷 → `terminal-attached` (불변식 6 순서 그대로).
+
+### 🐛 터미널 데몬 — keep-tail 이 동기 출력(DEC 2026) 프레임 중간을 자를 수 있다
+- Date: 2026-12-07
+- Where: `src/main/ptyDaemon/ptyDaemonEntry.ts` `trimToTail` — 서로게이트 짝은 맞추지만(T398 8) `ESC[?2026h … ESC[?2026l` 경계는 안 본다.
+- What: 잘린 꼬리가 프레임 끝(`?2026l`)만 가지면 그 뒤 출력이 동기 프레임 안으로 들어간 채 그려질 수 있다. 60초 멈춘 앱에서만.
+- Surfaced by: pty-daemon-followup4-1207 #8(Orca `daemon-stream-data-split.ts`).
+- Fix direction: 자를 자리를 마지막 `?2026l` 뒤(또는 열린 프레임 앞)로 옮긴다.
+
 ### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
 - Date: 2026-12-06
 - Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.

@@ -140,10 +140,19 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   no dialog on screen. Not reproduced on a fresh path. Never modify the installed bundle; if it shows up in a real
   update, the fallback is Orca's — run the daemon from a copy under Application Support.
 - **Endpoint races** (two apps starting daemons at once, a dying daemon unlinking a live one's socket). Since the cross
-  review (R5) a daemon binds a private path and publishes it with a hard link, and removes an endpoint only when a
-  probe proves it dead and the inode is unchanged; a tiny window between that check and the unlink remains. T391 R5 did
-  not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
+  review (R5) a daemon binds a private path and publishes it with a hard link; since the fourth review (12-07) a dead
+  leftover is replaced, once proven dead, still the same entry and dead again, with one `rename` — never
+  unlink-then-link, which left the name missing 125 times in 15 rounds (T398 6a; Orca `src/main/daemon/AGENTS.md`).
+  The final probe and the rename are two calls (Orca's residual risk too). A daemon never removes the shared name on
+  exit, only its own private one. A connection that says no hello in 10 s is closed (T398 6c). The token is still
+  written by the client that finds none, not once by the daemon as in Orca — not reproduced as a fault (T398 5,
+  T397 e). The daemon trusts the socket folder it is given; the client checks it (G9) — checking in the daemon too
+  needs that check moved to a module both use. T391 R5 did not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
   Cmd+K are not passed to the other (R7, `docs/found-defects.md`).
+- **Exited ptys** (fourth review, 12-07): one whose exit a client heard is dropped with its mirror; one that ended
+  with no client attached stays — with its last screen, for the app that comes back — at most 8, oldest dropped first
+  (Orca keeps up to 1000 tombstones but only the id). 40 exited ptys of 2,500 lines: daemon 199 MB and 1 listed, before
+  339 MB and 41 listed (T398 1a · 1b).
 - **Orphans.** A pty whose session was deleted while no app was connected stays in the daemon until the app kills it;
   the prototype does not reconcile the daemon's list with the sidebar at startup (loop terminals are not in the
   sidebar, so a naive prune would kill them).
@@ -160,7 +169,22 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **Incarnations** (protocol 2, Orca `incarnationId`): a spawn carries a `gen` the client picks; every output, exit and
   saved names it, as do input, resize, clear and kill from the client. A late message about a pty that ended or was
   killed never reaches the pty that took its id next, and a late kill never ends it. A spawn whose connection dropped
-  is taken over from the daemon (the app asks for the id again), not started a second time in the app.
+  is taken over from the daemon (the app asks for the id again), not started a second time in the app. A session
+  deleted before any view took it over is killed by the incarnation the startup list gave (T398 7).
+- **Reattach — how this keeps 0008** (fourth review): main's mirror stays the one history views, the Control API and
+  the phone read. When it can no longer be that — a keep-tail `gap` dropped output, or the connection dropped while
+  the daemon ran on — the app attaches to the same pty again and main's mirror takes the daemon's snapshot whole
+  (`TerminalMirror.adopt`), then the daemon sends what followed. Up to 5 tries reach the same daemon (same
+  `generation`); nothing listening (ENOENT / ECONNREFUSED) or another generation is host loss — only then the
+  «Terminal host stopped» line (Orca: daemon-endpoint-errors.ts, daemon-pty-daemon-recovery.ts). Not done: a view
+  already open keeps its own scrollback with the hole until it attaches again; a dead daemon is not restarted. T398
+  2 · 4 · 4g.
+- **Snapshot fidelity** (fourth review #3, open): the attach snapshot is the stock `@xterm/addon-serialize` one, as
+  `TerminalMirror.snapshot` is. A wrap-pending cursor and a scroll region (DECSTBM) are not in it, so a taken-over
+  program's next relative output lands a column or a region off (T398 3a · 3b `test.fail`; CATALOG §A 4 of 17). Orca
+  patched the serializer. The fix is one serializer for the daemon and main's mirror — waiting on a person.
+- **Attach size** (fourth review #3 aside): an attach that is answered while a resize waits for the mirror takes its
+  snapshot one turn later, so the size it answers is the pty's (T398 3s).
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
   turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
   real-claude run (T392: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
