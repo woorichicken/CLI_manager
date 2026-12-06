@@ -11,28 +11,11 @@ import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
 
-/**
- * Local HTTP server for the Control API: REST under /v1 and MCP at /mcp.
- *
- * Safety model — the API can type commands into a shell, so every layer is closed by default:
- *   - off until the user turns it on in Settings > Agents
- *   - bound to 127.0.0.1 only
- *   - every request needs `Authorization: Bearer <token>`
- *   - Host must be 127.0.0.1/localhost (defeats DNS rebinding) and a browser
- *     Origin other than our own is rejected (a web page cannot drive it)
- *   - while on, it reaches every session; the AI mark is a label, not a permission (decision 0006)
- *   - the service only unregisters workspaces the API itself registered
- *
- * X-Caller-Session is self-reported by whoever holds the token, so it only
- * changes how the sidebar draws a session — never what the caller may do.
- */
-
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
 const TOKEN_BYTES = 24
 const TOKEN_STORE_KEY = 'controlApiToken'
 const DISCOVERY_FILE = 'control-api.json'
-/** Session ids are UUIDs; this is looser so an unexpected-but-harmless id is not an error. */
 const CALLER_SESSION_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
@@ -53,7 +36,6 @@ interface Route {
     handler: JsonHandler
 }
 
-/** A handler returns this to answer 201 instead of 200. */
 class Created {
     constructor(readonly value: unknown) {}
 }
@@ -76,7 +58,6 @@ function sanitizeClient(value: string | string[] | undefined, fallback: string):
     return cleaned || fallback
 }
 
-/** A malformed header is ignored, not rejected: it is a display hint, and old clients must keep working. */
 function parseCaller(value: string | string[] | undefined): string | undefined {
     const raw = (Array.isArray(value) ? value[0] : value)?.trim()
     return raw && CALLER_SESSION_PATTERN.test(raw) ? raw : undefined
@@ -104,16 +85,11 @@ function optionalBoolean(body: Record<string, unknown>, key: string): boolean | 
 }
 
 export interface ControlApiServerOptions {
-    /** Started/stopped with the server, so mirroring costs nothing while it is off. */
     service: ControlApiService
-    /** Autocron — `/v1/crons`. Absent in setups without a scheduler (the routes answer 404). */
     crons?: CronService
-    /** Status panel queues — `/v1/queues`. Absent in setups without it (the routes answer 404). */
     queues?: StatusService
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     store: any
     appVersion: string
-    /** Directory for the discovery file. CLIMANAGER_HOME in tests. */
     homeDir?: string
 }
 
@@ -130,11 +106,6 @@ export class ControlApiServer {
         this.routes = this.buildRoutes()
     }
 
-    // ------------------------------------------------------------------
-    // Lifecycle
-    // ------------------------------------------------------------------
-
-    /** Brings the server in line with `settings`. Never throws: failures land in `state().error`. */
     async apply(settings: ControlApiSettings): Promise<ControlApiState> {
         const next = { ...DEFAULT_CONTROL_API, ...settings }
         await this.stop()
@@ -142,8 +113,6 @@ export class ControlApiServer {
 
         if (!next.enabled) return this.state()
 
-        // Tests run the real app. Without an isolated CLIMANAGER_HOME a test
-        // would overwrite the user's discovery file (and token) in ~/.climanager.
         if (process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_HOME) {
             this.lastError = 'Disabled in test mode without CLIMANAGER_HOME'
             return this.state()
@@ -195,10 +164,6 @@ export class ControlApiServer {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Internals
-    // ------------------------------------------------------------------
-
     private token(): string {
         let token = this.options.store.get(TOKEN_STORE_KEY) as string | undefined
         if (!token) {
@@ -225,7 +190,6 @@ export class ControlApiServer {
         })
     }
 
-    /** Lets local tools find the server without the user pasting a token around. Owner-only. */
     private writeDiscovery(): void {
         if (!this.boundPort) return
         try {
@@ -244,18 +208,12 @@ export class ControlApiServer {
         }
     }
 
-    /**
-     * Only the process that wrote the file may delete it. A dev build or a test
-     * instance shares the same path, and when it quit it used to delete the file
-     * of the app still running — leaving tools thinking the API was off.
-     */
     private removeDiscovery(): void {
         try {
             const written = JSON.parse(readFileSync(this.discoveryPath, 'utf-8')) as { pid?: unknown }
             if (written.pid !== process.pid) return
             unlinkSync(this.discoveryPath)
         } catch {
-            // Missing or unreadable: not ours to clean up.
         }
     }
 
@@ -265,7 +223,7 @@ export class ControlApiServer {
     }
 
     private isAllowedOrigin(origin: string | undefined): boolean {
-        if (!origin) return true  // CLI clients send none; browsers always do
+        if (!origin) return true
         return origin === `http://${HOST}:${this.boundPort}` || origin === `http://localhost:${this.boundPort}`
     }
 
@@ -291,7 +249,6 @@ export class ControlApiServer {
         }
         const fail = (status: number, code: string, message: string): void => send(status, { error: { code, message } })
 
-        // Abort long waits when the client goes away.
         const abort = new AbortController()
         res.on('close', () => {
             if (!res.writableFinished) abort.abort()
@@ -326,7 +283,6 @@ export class ControlApiServer {
                 try {
                     r.keys.forEach((key, i) => (params[key] = decodeURIComponent(match[i + 1])))
                 } catch (error) {
-                    // a broken %-escape in a path piece (`/v1/crons/%E0%A4%A`) is the caller's mistake, not ours
                     if (error instanceof URIError) return fail(400, 'bad_path', 'A path segment has a broken %-escape')
                     throw error
                 }
@@ -402,7 +358,6 @@ export class ControlApiServer {
                 return service.listSessions({
                     scope,
                     query: query.get('query') ?? undefined,
-                    // An empty role means no filter; a misspelt one is refused like on a write.
                     role: role ? service.checkRole(role) ?? undefined : undefined,
                     tag: query.get('tag') || undefined
                 })
@@ -496,7 +451,6 @@ export class ControlApiServer {
                 return { ok: true, ...service.closeSession(params.id, handTo) }
             }),
             route('GET', '/v1/sessions/:id/relations', ({ params }) => service.sessionRelations(params.id)),
-            // decision 0020: the relation edit API — `:id` becomes the parent of `child`
             route('POST', '/v1/sessions/:id/relations', ({ params, body }) => {
                 const result = service.addRelation(params.id, body.child)
                 return result.added ? created(result) : result
@@ -544,8 +498,6 @@ export class ControlApiServer {
                     caller
                 })
             ),
-            // Settings › Remote hosts (decision 0021): read, Check, and (2026-12-05) add · edit · delete — the API
-            // edits and deletes only the entries it added (403 added_by_user for the person's)
             route('GET', '/v1/hosts', () => service.listRemoteHosts()),
             route('POST', '/v1/hosts', ({ body }) => created(service.addRemoteHost(body))),
             route('POST', '/v1/hosts/:host', ({ params, body }) => service.updateRemoteHost(params.host, body)),
@@ -596,17 +548,12 @@ export class ControlApiServer {
         ]
     }
 
-    /**
-     * Autocron: the same jobs the Loop tab's Autocron shows. A job is named by id or name.
-     * Edits are POST to the job (like checklists); pause/resume are shorthands for `enabled`.
-     */
     private cronRoutes(): Route[] {
         const crons = (): CronService => {
             if (!this.options.crons) throw new ControlApiError(404, 'not_found', 'Autocron is not available in this build.')
             return this.options.crons
         }
         const job = (ref: string) => {
-            // the router already decoded path parameters — decoding again reads `foo%20bar` as `foo bar`
             const found = crons().get(ref)
             if (!found) throw new ControlApiError(404, 'cron_not_found', `No autocron job "${ref}".`)
             return found
@@ -621,10 +568,7 @@ export class ControlApiServer {
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),
-            // A client calling itself «app» must not pass for the window: API-made jobs stop while the API is off.
             route('POST', '/v1/crons', async ({ body, client }) => {
-                // `runNow: true` runs the new job once right away — the same first check the window's
-                // «Save & run now» gives. Checked before anything is saved, so a bad value saves nothing.
                 if (body.runNow !== undefined && typeof body.runNow !== 'boolean') {
                     throw new ControlApiError(400, 'bad_request', 'runNow must be true or false.')
                 }
@@ -643,10 +587,6 @@ export class ControlApiServer {
         ]
     }
 
-    /**
-     * Queues: the Status panel's report, read (GET) or acted on (POST) — decision 0014. Every row says
-     * what it offers; an empty `actions` means read only, and only an offered action ever runs.
-     */
     private queueRoutes(): Route[] {
         const queues = (): StatusService => {
             if (!this.options.queues) throw new ControlApiError(404, 'not_found', 'Queues are not available in this build.')
