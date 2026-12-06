@@ -278,6 +278,12 @@ function dispose(h: Hosted): void {
         h.clients.set(client, null)
         const state = clients.get(client)
         if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
+        // It had already ended, and the exit waited for this attach's confirmation — which now finds no pty. The held
+        // output and the exit go now; the client keeps them until it confirms (third review #2).
+        if (h.exited) {
+            if (held.length > 0) send(client, { t: 'output', id: h.id, data: held.join('') })
+            send(client, { t: 'exit', id: h.id, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
+        }
         caughtUp(client)
     }
 }
