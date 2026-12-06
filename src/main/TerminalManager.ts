@@ -72,8 +72,11 @@ export function clampPtySize(cols: unknown, rows: unknown): { cols: number; rows
  * a reopened window, a reloaded renderer, the grid window — can redraw it.
  */
 export interface TerminalHistoryProvider {
-    /** Before a new pty spawns: lay down history kept from a previous run. */
-    prepare(id: string, cols: number, rows: number): Promise<void>
+    /**
+     * Before a new pty spawns: lay down history kept from a previous run. `lastScreen` is what the terminal daemon kept
+     * of a pty that ended while no app was there — newer than the disk copy, so it takes its place.
+     */
+    prepare(id: string, cols: number, rows: number, lastScreen?: { data: string; cols: number; rows: number }): Promise<void>
     /** Everything printed so far, as escape sequences that redraw it, with the size to replay them at. */
     snapshot(id: string): Promise<{ data: string; cols: number; rows: number } | null>
     /** The user cleared the terminal (Cmd+K). */
@@ -173,6 +176,8 @@ export class TerminalManager {
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
     /** Ptys the daemon kept from an earlier run: id → incarnation (a kill names it — the id may be reused since). */
     private adoptable: Promise<Map<string, string>> | null = null
+    /** The last screen of a daemon pty found ended at takeover, for the history of the shell that starts in its place. */
+    private lastScreens: Map<string, { data: string; cols: number; rows: number }> = new Map()
     /**
      * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
      * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
@@ -651,6 +656,14 @@ export class TerminalManager {
         }
         if (!taken) return false
         const { pty: daemonPty, attach } = taken
+        if (attach.exited) {
+            // Ended while no app was there (a tombstone): not a running session, so it starts again — with its start
+            // or resume command typed, as without the daemon (0008) — and its last screen is the history. Confirming
+            // lets the daemon send the exit, and drop it once heard.
+            this.lastScreens.set(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows })
+            daemonPty.confirmAttached()
+            return false
+        }
         if (this.cancelledStarts.has(id)) {
             daemonPty.kill()
             return true
@@ -679,8 +692,10 @@ export class TerminalManager {
 
     /** Starts a new pty; true only when the daemon already ran one with this id and it was taken over instead (R8). */
     private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+        const lastScreen = this.lastScreens.get(id)
+        this.lastScreens.delete(id)
         try {
-            await this.history?.prepare(id, cols, rows)
+            await this.history?.prepare(id, cols, rows, lastScreen)
         } catch (e) {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)

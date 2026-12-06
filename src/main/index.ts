@@ -435,9 +435,15 @@ function restoredHistoryMarker(savedAt: number): string {
 }
 
 terminalManager.setHistoryProvider({
-    prepare: async (id, cols, rows) => {
+    prepare: async (id, cols, rows, lastScreen) => {
         // A mirror that is still here (the pty was restarted in this run) already holds the history.
         if (terminalMirror.has(id)) return
+        if (lastScreen?.data) {
+            await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(Date.now()))
+            terminalEventLog.record(id, 'restored', 'last screen kept by the terminal daemon')
+            scrollbackStore.markDirty(id)
+            return
+        }
         const saved = scrollbackStore.load(id)
         if (!saved) return
         await terminalMirror.seed(id, { cols, rows }, saved.data, restoredHistoryMarker(saved.savedAt))
