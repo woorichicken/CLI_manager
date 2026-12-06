@@ -30,6 +30,11 @@ import { APP_ROOT } from './helpers'
  *  6a — a daemon replacing a dead leftover socket unlinks it, then links its own: the name is absent between the
  *      two calls, and a client that looks then reads «no daemon» (Orca src/main/daemon/AGENTS.md: rename, never
  *      unlink-then-link — measured gaps on almost every observation).
+ *  6c — a connection that never says hello stays open for good (Orca has no deadline either — ours, by judgement).
+ *  7 — `killDetached` (a session deleted before any view took it over) kills whatever runs under the id, also a pty
+ *      another app started there since the list was read (Orca fences every kill by incarnation).
+ *  8 — keep-tail cuts the kept tail anywhere: a surrogate pair split in two reaches the app as a lone half (Orca
+ *      daemon-stream-data-split.ts aligns the cut).
  *  3s — an attach answers the mirror's size, which a resize queued behind it has not reached (invariant 2).
  */
 
@@ -366,6 +371,61 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         }
         test.info().annotations.push({ type: 'missing observations', description: `${missing} in ${rounds} rounds` })
         expect(missing, 'the socket name is never missing while a daemon takes it over').toBe(0)
+    })
+
+    test('6c: a connection that never says hello is closed', async () => {
+        const { paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_HELLO_MS: '1000' })
+        const silent = net.connect(paths.socket)
+        sockets.push(silent)
+        let closed = false
+        silent.on('close', () => { closed = true })
+        silent.on('error', () => undefined)
+        await sleep(3_000)
+        expect(closed, 'closed after the hello deadline').toBe(true)
+    })
+
+    test('7: deleting a session no view took over does not kill a pty another app started under its id since', async () => {
+        const { client: owner, paths } = await startDaemon()
+        await owner.spawn(shell('x', 'sleep 120'))
+        const { tm } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        await (tm as any).adoptable
+        // Meanwhile another app ends that pty and starts the session again under the same id.
+        await new Promise<void>((resolve) => { owner.send({ t: 'kill', id: 'x' }); setTimeout(resolve, 300) })
+        const again = await owner.spawn(shell('x', 'sleep 120'))
+        // This app deletes the session it never showed.
+        tm.killTerminal('x')
+        await sleep(1_000)
+        const listed = (await owner.list())?.find((t) => t.id === 'x')
+        expect(listed?.exited ?? 'gone', "the other app's pty runs on").toBeNull()
+        expect(listed?.pid).toBe(again.pid)
+    })
+
+    test('8: keep-tail never hands the app half of a surrogate pair', async () => {
+        test.setTimeout(90_000)
+        const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '800' })
+        // Emoji only (two UTF-16 units each), after one odd ASCII byte per line: cuts land on both parities.
+        await owner.spawn(shell('emoji', `while :; do printf 'x'; i=0; while [ $i -lt 400 ]; do printf '\\360\\237\\230\\200'; i=$((i+1)); done; printf '\\n'; done`))
+        owner.disconnect()
+        const c = await raw(paths)
+        c.send({ t: 'attach', rid: 1, id: 'emoji' })
+        await expect.poll(() => c.lines.some((m) => m.t === 'reply' && m.rid === 1), { timeout: 5_000 }).toBe(true)
+        c.send({ t: 'attached', id: 'emoji' })
+        const lone: string[] = []
+        for (let cycle = 0; cycle < 8; cycle++) {
+            const from = c.lines.length
+            c.socket.pause()
+            await sleep(2_500)
+            c.socket.resume()
+            await expect.poll(() => c.lines.slice(from).some((m) => m.t === 'gap'), { timeout: 10_000 }).toBe(true)
+            await sleep(300)
+            const gapAt = c.lines.findIndex((m, i) => i >= from && m.t === 'gap')
+            const next = c.lines.slice(gapAt + 1).find((m) => m.t === 'output')
+            const first = next?.data.charCodeAt(0) ?? 0
+            if (first >= 0xdc00 && first <= 0xdfff) lone.push(`cycle ${cycle}`)
+        }
+        expect(lone, 'no output after a gap starts with a lone low surrogate').toEqual([])
     })
 
     test('3s: an attach queued behind output answers the size the pty has, or one it reaches before output flows', async () => {
