@@ -45,7 +45,9 @@ const PLAYER = [
     'const dir = process.argv[2]',
     "const total = Number(fs.readFileSync(dir + '/count', 'utf8'))",
     'let next = 0',
-    'process.stdin.setRawMode(true)',
+    // Raw input and no output processing: with OPOST the tty turned every \n of the recording into \r\n, so the
+    // character count ran ahead of the chunks and a resize overtook the end of its chunk (lost markers in flap-height).
+    "require('child_process').execSync('stty raw -echo -opost', { stdio: [0, 'ignore', 'ignore'] })",
     'process.stdin.resume()',
     "process.stdin.on('data', (d) => {",
     '  for (let i = 0; i < d.length && next < total; i++) {',
@@ -102,7 +104,12 @@ async function playThroughDaemon(name: string, recording: Recording, work: strin
             cols: recording.cols, rows: recording.rows, env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
         })
         let received = 0
+        // Each screen the guard saved added ESC[2J (4 characters) the recording does not have; without counting them the
+        // wait below ended up to 4 × saves characters early and a resize overtook the end of its chunk (seen as lost
+        // markers in flap-height that went away with a 100 ms pause — a test artifact, not the daemon).
+        let added = 0
         p.onData((data) => { received += data.length })
+        p.onScreenSaved = () => { added += 4 }
         await waitFor(() => fs.existsSync(path.join(chunks, 'ready')), 15_000, 'player ready')
         let expected = 0
         let resizes = 0
@@ -112,7 +119,7 @@ async function playThroughDaemon(name: string, recording: Recording, work: strin
                 p.write('x')
                 // The guard only ever adds (an ESC[2J before a wipe) or holds for SCREEN_WIPE_HOLD_MS: wait for at least
                 // this many characters, so each resize lands between the chunks it fell between in the recording.
-                await waitFor(() => received >= expected, 15_000, `chunk ${step.chunk} of ${name}`)
+                await waitFor(() => received >= expected + added, 15_000, `chunk ${step.chunk} of ${name}`)
             } else {
                 if (SETTLE_MS) await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
                 p.resize(step.cols, step.rows)
