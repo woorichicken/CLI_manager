@@ -8,6 +8,7 @@ import type {
     DraftFromTerminalResult,
     DraftToTerminalResult,
     ChatAgent,
+    CommandAgent,
     ConversationAgent,
     ConversationSnapshot,
     ConversationTurn,
@@ -18,7 +19,7 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
@@ -205,7 +206,7 @@ export interface ConversationServiceDeps {
     agentProcess?(id: string): Promise<string | null>
     onChange(sessionId: string, revision: number): void
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
-    listCommands?(agent: ConversationAgent, cwd: string | undefined): ChatCommand[]
+    listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
     /**
      * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
      * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
@@ -1161,8 +1162,10 @@ export class ConversationService {
      */
     listCommands(sessionId: string): ChatCommand[] {
         const info = this.deps.session(sessionId)
-        const agent = drivenAgentOf(info)
+        const agent = commandAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
+        // an agy chat on another machine is not read (RemoteTranscripts reads Claude only): no host list to show
+        if (info?.remoteHost && agent === 'agy') return []
         // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
         if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
         return this.deps.listCommands(agent, info?.cwd)
@@ -1704,6 +1707,12 @@ function readsOnly(agent: ChatAgent | null): boolean {
 /** The `/` menu's wait for a remote host's list before it shows the built-ins and a «Reading skills…» line (a warm
  *  host answers in about 1 s — macmini 0.8–1.5 s). */
 export const REMOTE_COMMANDS_MENU_WAIT_MS = 1_500
+
+/** The agent whose `/` commands the menu lists (the driven ones and agy, 75c9209c); null for the rest. */
+function commandAgentOf(info: ConversationSessionInfo | null): CommandAgent | null {
+    const agent = agentOf(info)
+    return listsCommands(agent) ? agent : null
+}
 
 /** The agent when the chat drives it (sends, answers, forks); null for one it only reads (agy). */
 function drivenAgentOf(info: ConversationSessionInfo | null): ConversationAgent | null {

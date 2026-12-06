@@ -479,11 +479,19 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 이번 변경은 디스크 코드를 건드리지 않았다(`git diff origin/main -- src/main/systemMonitorInfo.ts` 0줄). 고칠 때는 시험이 `formatStorage` 와 같은 규칙으로 만들고, 사용량은 ±1GB 를 허용한다.
 - Trigger: 디스크 여유가 10GB 아래인 기계에서 t150 을 돌릴 때.
 
-### Antigravity CLI(`agy`) — 남은 것: 되감기 반영 · 질문 카드 · `/` 명령 · 사용량 · fork
+### Antigravity CLI(`agy`) — 남은 것: 되감기 반영 · 질문 카드 · 사용량 · fork
 - Discovered: 2026-11-20 brand 총괄 세션(「climanager 에 백로그로 안티그래비티 파싱도 넣어줘」). 1차는 2026-11-25 `feat/agents-1125` 에서 했다 — 대화 찾기(presence lock)·재시작 resume·Chat 읽기/보내기/Stop·화면 상태·읽기만 모델 칩(T176–T179, CLAUDE.md `AgySessionSync.ts` 줄).
 - Evidence: 본문은 `.db` blob 이 아니라 `brain/<id>/.system_generated/logs/transcript_full.jsonl`(JSONL)에 있다(이 Mac 590개 전부). ovis 는 `.db` 를 되감기 색인(살아 있는 step 번호)으로만 읽는다(server/agy.ts:30–110, bun:sqlite — Electron 39 의 `node:sqlite` `DatabaseSync` 로 열리는 것 확인, ExperimentalWarning 1줄). agy 대화상자는 `↑/↓ Navigate · enter Select · esc Skip`(질문)·`tab Amend`(권한)·`enter Confirm`(신뢰) 힌트로 읽히지만 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐 — ovis 도 agy 카드 없음(server/dialogs/agy.ts 빈 파일). `/` 명령은 ovis server/skills/agy.ts(`~/.gemini/config/skills`). 사용량은 ovis 가 키체인 `gemini/antigravity` OAuth 토큰으로 `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` 를 부른다(server/usage.ts:684) — 새 외부 통신·자격증명 읽기라 사람 결정.
+- `/` 메뉴는 2026-12-06 fb-1206 S1(75c9209c)에서 넣었다 — 아래 「agy `/` 메뉴 — 남은 것」.
 - Why deferred: 1차 범위는 「정상 사용」(사람 11-25). 되감기는 ledger 가 step_index 를 다시 쓸 때만 반영된다 — idle 되감기는 DB 가 먼저 바뀐다(ovis 주석).
 - Trigger: agy 에서 되감은 턴이 Chat 에 남는다는 제보 → `.db` 색인 이식 · agy 질문에 Chat 에서 답하고 싶다는 제보 → 화면 사본(`tests/terminal/fixtures/agy/agy-1.5.16-question.txt`·`-permission.txt`)으로 카드 · 사용량은 사람이 외부 호출을 허락하면.
+- Owner: 없음
+
+### agy `/` 메뉴 — 남은 것: `skills.json` 매니페스트 · 플러그인 스킬 · 별칭 · 실제 스킬 전송
+- Discovered: 2026-12-06 fb-1206 S1(제보 75c9209c, `feat/agy-slash-1206`).
+- Evidence: agy 1.5.25 바이너리 문구에 `.agents/skills.json`(entries·inherits·include_only·exclude)과 `~/.gemini/config/plugins/<이름>/skills` 가 있다 — 이 Mac 에는 둘 다 없어 메뉴로 확인 못 했고 `chatCommands.ts` 는 읽지 않는다(ovis server/skills/agy.ts 는 1.4.0 기준으로 읽는다). 별칭(new·cs·settings·quit·branch·switch·conversation·undo·quota)은 메뉴에 안 넣었다 — 손으로 친 `/switch` 는 터미널로 안 넘어간다. `~/.gemini/config/skills` 와 `~/.agents/skills` 의 우선순위는 agy changelog 문구만 근거(이 Mac 은 두 폴더가 같은 심링크라 실측 불가). 사용자 스킬과 내장 명령의 같은 이름 우선순위도 미실측(내장을 앞에 둠). `/스킬 글` 을 실제로 agy 에 보내 스킬이 펼쳐지는지는 토큰이 들어 안 봤다(내장 `/help ` 는 공백 뒤 Enter 로 실행됨을 확인).
+- Why deferred: 제보 범위는 「`/` 메뉴가 안 뜬다」. 매니페스트·플러그인은 쓰는 사람이 아직 없다.
+- Trigger: `.agents/skills.json` 이나 agy 플러그인을 쓰는 저장소에서 「스킬이 메뉴에 없다」 제보 → 그 폴더로 agy 메뉴를 다시 떠서(T380 opt-in `AGY_MENU_NAMES`) 대조 · agy 판이 바뀌면 내장 목록 표를 다시 뜬다.
 - Owner: 없음
 
 ### 폰 세션 목록 Tree 계산 — 3초 폴링 비용 미측정
