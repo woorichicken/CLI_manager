@@ -21,7 +21,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
 - Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
-- Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림).
+- Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림). 12-05 갈래 3: 진짜 claude 2.1.337 수동 `/compact` 가 `ESC[H`+줄마다 `ESC[2K` 로 화면 줄을 지움을 녹화로 확정(T368). 갈래 4(브랜치 `fix/term-loss-compact-repaint-1205`): 그 지우기 앞에 `ESC[2J` 를 넣어 화면을 스크롤백으로 올림 — 렌더링 불변식 8, T369·T370. **idle 자동 압축이 같은 지우기인지는 아직 미재현**이라 「Compacted while idle」 제보가 고쳐졌다고는 못 한다.
 - Why deferred: 사람 12-05 「터미널 관련해서는 리뷰가 필요하기는 한데, 일단 보류」 — 지금은 GUI 를 쓴다. 원본 출력 링버퍼(A1, 세션당 0.25~2MB · 비밀값 가림 미정)는 11-14 보류 그대로.
 - Trigger: 사람이 TUI 리뷰를 시작할 때 · T364 통계가 실린 줄 사라짐 제보가 올 때 · TUI 화면 오류 제보가 새로 올 때.
 - Fix direction: 여러 에이전트(task-grade `--count`, Claude·Codex·DeepSeek 섞어)로 ① 실제 TUI(claude) 재현 — Chat 이 아니라 터미널 보기, `script -q -r` 로 원본 확보 ② T363·T364 결과로 C1/C2 가르기 ③ 고칠 때는 렌더링 불변식 1~7·T86/T87 회귀 유지(ED0·EL 억제는 하지 않는다 — 보고서 A8). 필요하면 A1 링버퍼 보류 해제를 사람에게 묻는다. 옛 항목: 아래 「xterm 리사이즈 — 창이 커질 때 커서가 맨 아래면 …」.
@@ -825,6 +825,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger hit 2 (크기 변경 **없이**): 2026-10-29 fb-1028 — 제보 477ecebd(1.21.0). 「(페이지 검사」 줄 뒤 약 10줄(표 머리·첫 줄)이 빠졌고 미러 줄에도 똑같이 없다.
   그 세션의 사건 기록은 `restored`·`started` 뿐(`resized` 0 · `scrollback-erased` 0 — PR #59 뒤라 크기 변경이 있었으면 남는다). 빠진 줄은 그 답이 화면 맨 위에 있던
   부분이고 바로 뒤에 Claude Code 의 「Compacted while idle」이 찍혀 있다 → 이 경우는 이 항목(리사이즈)이 아니라 **Claude Code 가 쉬는 동안 압축하며 다시 그릴 때**로 본다(재현 못 함 — 압축을 일부러 일으키기 어렵다).
+  (2026-12-05 갈래 4: 수동 `/compact` 의 같은 모양 지우기는 화면 지우기 가드로 막았다 — 불변식 8. idle 압축이 그 모양인지는 미재현.)
   제보는 needs_review 로 「idleCompaction 끄기」(사용자 Claude 설정)를 추천했다. f2a636b9 도 「오랜만에 돌아오면」이라 같은 원인일 수 있다 — 그러면 아래 보정은 둘 중 리사이즈 쪽만 덮는다.
 - 정정 (2026-10-30, 총괄 재조사 — 사람: 「idleCompaction 이 아니라 터미널(CLI Manager) 문제 같다」): 위 「압축 때 다시 그리기」는 **시각이 겹친다는 정황뿐**이고, 남은 기록으로는 원인을 못 가른다.
   - 원 답(Claude 대화 기록 `~/.claude/projects/-Users-jeong-gyeonghun/031f2aec-….jsonl`, 16:15 KST)과 맞대면 빠진 것은 약 8줄 — 158행 꼬리 「 `check`·`verify` 모두 통과)」, 빈 줄, 표 윗선·머리·구분선, 첫 줄 「넘길 몫」(2줄), 구분선.
