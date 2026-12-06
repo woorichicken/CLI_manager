@@ -131,8 +131,10 @@ test.describe('T371 pty daemon', () => {
         await waitForTerminals(next, 1)
         await expect.poll(() => termText(next, 's-daemon'), { timeout: 20_000 }).toContain('T371-WHILE-AWAY-5')
         const text = await termText(next, 's-daemon')
-        expect(count(text, new RegExp(`T371-LINE-${LINES}\\b`, 'g')), 'history drawn once').toBe(1)
-        expect(text, 'the earliest lines are there too').toMatch(/T371-LINE-1\b/)
+        // Every line, once, in order (cross review S3: first and last alone would pass with lines dropped or repeated).
+        // The command line that printed them also holds `T371-LINE-$i` — only whole numbered lines count.
+        const numbered = [...text.matchAll(/^T371-LINE-(\d+)$/gm)].map((m) => Number(m[1]))
+        expect(numbered, 'history drawn once, every line in order').toEqual(Array.from({ length: LINES }, (_, i) => i + 1))
         expect(count(text, /T371-INIT-7/g), 'start command not typed again').toBe(1)
         expect(text, 'taken over, not restored from disk').not.toContain(RESTORED_MARKER)
 
