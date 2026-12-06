@@ -22,6 +22,10 @@ import { APP_ROOT } from './helpers'
  *  3 — the snapshot an attach answers is the stock SerializeAddon's: a wrap-pending cursor, a scroll region (DECSTBM)
  *      are not in it, so a taken-over program's next relative output lands elsewhere (CATALOG §A — Orca patched the
  *      serializer: emulation/terminal-snapshot-ansi-buffers.ts, terminal-frame-restore-sequences.ts).
+ *  5 — the token is written by whichever client finds none, without excluding the others: two first starts could
+ *      write two tokens over each other while a daemon already serves (Orca writes it once — endpoint.rs:24-56).
+ *      Not reproduced (10 rounds × 4 clients, every value the file took polled): in one process the read and the
+ *      write cannot interleave, across processes the window is two system calls. A guard, not a fix.
  *  3s — an attach answers the mirror's size, which a resize queued behind it has not reached (invariant 2).
  */
 
@@ -295,6 +299,32 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         test.fail(true, 'review4 #3: the snapshot is stock @xterm/addon-serialize — the wrap-pending row moves the cursor (needs a shared serializer, a person decides)')
         const term = await adoptedScreen('0123456789\\033[3;5H', 10, 5)
         expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual([4, 2])
+    })
+
+    test('5: the token, once written, is never written again — four apps starting the first daemon at once', async () => {
+        test.setTimeout(120_000)
+        const seen: string[][] = []
+        for (let round = 0; round < 10; round++) {
+            const paths = ptyDaemonPaths(tempDir(`race${round}`))
+            const values = new Set<string>()
+            let polling = true
+            const poll = (): void => {
+                try {
+                    const v = fs.readFileSync(paths.token, 'utf8')
+                    values.add(v.trim() === '' ? '(empty)' : v.trim().slice(0, 8))
+                } catch { /* not yet */ }
+                if (polling) setImmediate(poll)
+            }
+            poll()
+            const apps = Array.from({ length: 4 }, () => new PtyDaemonClient(paths, { execPath: electronBinary, entry }))
+            await Promise.allSettled(apps.map((a) => a.ensure()))
+            for (const a of apps) if (a.daemon) pids.push(a.daemon.pid)
+            polling = false
+            seen.push([...values])
+            for (const a of apps) a.disconnect()
+        }
+        test.info().annotations.push({ type: 'token values per round', description: JSON.stringify(seen) })
+        expect(seen.filter((v) => v.length !== 1), 'one token, never an empty or a second one').toEqual([])
     })
 
     test('3s: an attach queued behind output answers the size the pty has, or one it reaches before output flows', async () => {
