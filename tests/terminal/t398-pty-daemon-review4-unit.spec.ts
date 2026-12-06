@@ -25,8 +25,8 @@ import { APP_ROOT } from './helpers'
  *      serializer: emulation/terminal-snapshot-ansi-buffers.ts, terminal-frame-restore-sequences.ts).
  *  5 — the token is written by whichever client finds none, without excluding the others: two first starts could
  *      write two tokens over each other while a daemon already serves (Orca writes it once — endpoint.rs:24-56).
- *      Not reproduced (10 rounds × 4 clients, every value the file took polled): in one process the read and the
- *      write cannot interleave, across processes the window is two system calls. A guard, not a fix.
+ *      Two app processes (the client bundled), 10 rounds, every value the file took polled. (Until the fifth review
+ *      this was four clients in one process — whose read and write cannot interleave, so it could not catch it.)
  *  6a — a daemon replacing a dead leftover socket unlinks it, then links its own: the name is absent between the
  *      two calls, and a client that looks then reads «no daemon» (Orca src/main/daemon/AGENTS.md: rename, never
  *      unlink-then-link — measured gaps on almost every observation).
@@ -310,11 +310,55 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual([4, 2])
     })
 
-    test('5: the token, once written, is never written again — four apps starting the first daemon at once', async () => {
-        test.setTimeout(120_000)
-        const seen: string[][] = []
+    test('5: two app processes starting the first daemon at once write the token once and share one daemon', async () => {
+        test.setTimeout(180_000)
+        // Separate processes: in one process the client's read-then-write of the token cannot interleave (fifth review).
+        const work = tempDir('procs')
+        const bundle = path.join(work, 'client.cjs')
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const esbuild = require(require.resolve('esbuild', { paths: [require.resolve('vite')] }))
+        esbuild.buildSync({
+            entryPoints: [path.join(APP_ROOT, 'src/main/ptyDaemon/PtyDaemonClient.ts')],
+            bundle: true,
+            platform: 'node',
+            format: 'cjs',
+            outfile: bundle,
+            logLevel: 'silent'
+        })
+        const runner = path.join(work, 'app.cjs')
+        fs.writeFileSync(
+            runner,
+            `const { PtyDaemonClient, ptyDaemonPaths } = require(${JSON.stringify(bundle)})
+const [userData, execPath, entry, id] = process.argv.slice(2)
+const client = new PtyDaemonClient(ptyDaemonPaths(userData), { execPath, entry })
+client.ensure().then(async () => {
+    const p = await client.spawn({ id, file: '/bin/sh', args: ['-c', 'sleep 60'], cwd: '/tmp', cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+    process.stdout.write(JSON.stringify({ daemon: client.daemon.pid, generation: client.daemon.generation, shell: p.pid }))
+    client.disconnect()
+    setTimeout(() => process.exit(0), 100)
+}, (e) => { process.stdout.write(JSON.stringify({ error: String(e) })); process.exit(1) })
+`
+        )
+        const runApp = (userData: string, id: string): Promise<any> =>
+            new Promise((resolve) => {
+                const child = spawn(process.execPath, [runner, userData, electronBinary, entry, id], {
+                    stdio: ['ignore', 'pipe', 'inherit'],
+                    env: { ...process.env, CLIMANGER_TEST_USERDATA: userData }
+                })
+                let out = ''
+                child.stdout!.on('data', (chunk: Buffer) => { out += chunk.toString() })
+                child.on('exit', () => {
+                    try {
+                        resolve(JSON.parse(out))
+                    } catch {
+                        resolve({ error: `no answer: ${out}` })
+                    }
+                })
+            })
+        const rounds: Array<{ values: string[]; a: any; b: any }> = []
         for (let round = 0; round < 10; round++) {
-            const paths = ptyDaemonPaths(tempDir(`race${round}`))
+            const userData = tempDir(`race${round}`)
+            const paths = ptyDaemonPaths(userData)
             const values = new Set<string>()
             let polling = true
             const poll = (): void => {
@@ -325,15 +369,19 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
                 if (polling) setImmediate(poll)
             }
             poll()
-            const apps = Array.from({ length: 4 }, () => new PtyDaemonClient(paths, { execPath: electronBinary, entry }))
-            await Promise.allSettled(apps.map((a) => a.ensure()))
-            for (const a of apps) if (a.daemon) pids.push(a.daemon.pid)
+            const [a, b] = await Promise.all([runApp(userData, 'one'), runApp(userData, 'two')])
             polling = false
-            seen.push([...values])
-            for (const a of apps) a.disconnect()
+            for (const r of [a, b]) {
+                if (r.daemon) pids.push(r.daemon)
+                if (r.shell) pids.push(r.shell)
+            }
+            rounds.push({ values: [...values], a, b })
         }
-        test.info().annotations.push({ type: 'token values per round', description: JSON.stringify(seen) })
-        expect(seen.filter((v) => v.length !== 1), 'one token, never an empty or a second one').toEqual([])
+        test.info().annotations.push({ type: 'rounds', description: JSON.stringify(rounds.map((r) => r.values)) })
+        console.log('T398 5 rounds:', JSON.stringify(rounds.map((r) => ({ v: r.values, a: r.a.daemon ?? r.a.error, b: r.b.daemon ?? r.b.error }))))
+        expect(rounds.filter((r) => r.a.error || r.b.error).map((r) => [r.a.error, r.b.error]), 'both apps get a shell').toEqual([])
+        expect(rounds.filter((r) => r.a.daemon !== r.b.daemon), 'on one daemon').toEqual([])
+        expect(rounds.filter((r) => r.values.length !== 1).map((r) => r.values), 'one token, never an empty or a second one').toEqual([])
     })
 
     test('6a: replacing a dead leftover socket never leaves the name missing', async () => {
