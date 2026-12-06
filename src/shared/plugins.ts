@@ -18,6 +18,7 @@ export const PLUGIN_PANEL_SANDBOX = 'allow-scripts allow-forms allow-modals'
 export const PLUGIN_CALL_MESSAGE = 'clim-plugin-call'
 export const PLUGIN_RESULT_MESSAGE = 'clim-plugin-result'
 export const PLUGIN_LOG_MESSAGE = 'clim-plugin-log'
+export const PLUGIN_FEEDBACK_MESSAGE = 'clim-plugin-feedback'
 
 /** Kept log lines per plugin and max characters per line (shared by PluginServer and panel errors). */
 export const PLUGIN_LOG_LINES = 200
@@ -53,6 +54,7 @@ export interface PluginManifest {
     mentions: { title: string } | null
     /** origins the plugin says its data goes to (shown before install; the panel's `connect-src`) */
     network: string[]
+    feedback: boolean | null
 }
 
 export type PluginSource =
@@ -97,6 +99,7 @@ export interface PluginStatus {
     panel: { title: string } | null
     mentions: { title: string } | null
     network: string[]
+    feedback: { enabled: boolean; open: number }
 }
 
 export interface PluginsOverview {
@@ -123,6 +126,55 @@ export function pluginsKeptAfterFailedRestart(overview: PluginsOverview, held: R
     if (!overview.enabled || held.size === 0) return new Set()
     return new Set(overview.plugins.filter((plugin) => held.has(plugin.id) && (plugin.state === 'broken' || plugin.state === 'incompatible')).map((plugin) => plugin.id))
 }
+
+export function pluginFeedbackEnabled(source: PluginSource, manifest: Pick<PluginManifest, 'feedback'> | null): boolean {
+    if (manifest?.feedback === true || manifest?.feedback === false) return manifest.feedback
+    return source.kind === 'folder'
+}
+
+export type PluginFeedbackStatus = 'open' | 'working' | 'done'
+
+export const PLUGIN_FEEDBACK_TEXT_MAX = 1_000
+export const PLUGIN_FEEDBACK_NOTE_MAX = 1_000
+export const PLUGIN_FEEDBACK_SELECTOR_MAX = 300
+export const PLUGIN_FEEDBACK_TARGET_TEXT_MAX = 200
+export const PLUGIN_FEEDBACK_LOG_LINES = 20
+export const PLUGIN_FEEDBACK_MAX = 200
+export const PLUGIN_FEEDBACK_ID = /^fb-[a-z0-9]{6,32}$/
+
+export interface PluginFeedbackTarget {
+    selector: string
+    text: string
+}
+
+export interface PluginFeedbackItem {
+    id: string
+    pluginId: string
+    status: PluginFeedbackStatus
+    text: string
+    target: PluginFeedbackTarget
+    capture: boolean
+    log: string[]
+    version: { version: string; source: PluginSource }
+    createdAt: number
+    updatedAt: number
+    working: { by: string; at: number } | null
+    done: { by: string; note: string; at: number } | null
+}
+
+export interface PluginFeedbackList {
+    name: string
+    enabled: boolean
+    items: PluginFeedbackItem[]
+}
+
+export interface PluginFeedbackSaveInput {
+    text: string
+    target: PluginFeedbackTarget
+    capture: string | null
+}
+
+export type PluginFeedbackResult = { status: 'ok'; item: PluginFeedbackItem } | { status: 'refused'; message: string }
 
 export interface PluginMentionItem {
     id: string

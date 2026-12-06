@@ -1,14 +1,5 @@
 import { ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 
-/**
- * Model Context Protocol over Streamable HTTP, stateless, JSON responses only.
- *
- * Hand-rolled on purpose: the server needs four methods (initialize, ping,
- * tools/list, tools/call), and the official SDK would pull an Express stack
- * into the app bundle for them. The spec allows a server that answers every
- * POST with `application/json` and rejects GET with 405, which is all this does.
- */
-
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 
@@ -17,7 +8,6 @@ const JSONRPC_INVALID_REQUEST = -32600
 const JSONRPC_METHOD_NOT_FOUND = -32601
 const JSONRPC_INVALID_PARAMS = -32602
 
-/** MCP clients commonly cap a tool call at a few minutes; stay under that by default. */
 const DEFAULT_WAIT_SECONDS = 120
 const MAX_WAIT_SECONDS = 600
 
@@ -245,6 +235,43 @@ const TOOLS: ToolDefinition[] = [
                 lines: { type: 'number', description: 'How many lines from the end (1-200). Omit for all kept lines.' }
             },
             required: ['plugin_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_list',
+        description: "List the feedback a person left on a plugin's panel (picked spot: selector and text, their words, the plugin's log at that time, its version, and a picture path on this Mac), newest first. Statuses: open, working, done. Process: list → fix the plugin → restart it → plugin_feedback_done with a note.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                open_only: { type: 'boolean', description: 'Only the ones not done yet (open and working). Default false.' }
+            },
+            required: ['plugin_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_working',
+        description: 'Mark a piece of plugin feedback as being worked on (open or working → working). The person sees "Agent working" with your session name. A done one answers an error: the person reopens it.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id.' },
+                feedback_id: { type: 'string', description: 'Feedback id from plugin_feedback_list.' }
+            },
+            required: ['plugin_id', 'feedback_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_done',
+        description: 'Mark a piece of plugin feedback done with a short note of what you changed (shown to the person under the item, who can reopen it).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id.' },
+                feedback_id: { type: 'string', description: 'Feedback id from plugin_feedback_list.' },
+                note: { type: 'string', description: 'What you changed, one or two lines.' }
+            },
+            required: ['plugin_id', 'feedback_id', 'note']
         }
     },
     {
@@ -561,7 +588,6 @@ const TOOLS: ToolDefinition[] = [
 
 class InvalidParams extends Error {}
 
-/** MCP's snake_case host fields → the REST body shape; only fields that were passed. */
 function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     const body: Record<string, unknown> = {}
     if ('name' in args) body.name = args.name
@@ -612,7 +638,6 @@ function seconds(value: number | undefined, fallback: number): number {
     return Math.min(Math.max(value ?? fallback, 0), MAX_WAIT_SECONDS) * 1000
 }
 
-/** Screens read better as text than as a JSON-escaped string. */
 function formatScreen(output: ApiOutput | ApiWaitResult): string {
     const s = output.session
     const header = [
@@ -684,7 +709,6 @@ async function callTool(
                 caller
             })
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
-            // the text still in the input box after the Enter retries: said, so a caller does not type it twice
             const { submitted, ...shown } = session
             const stuck = submitted === false ? { submitted: false, note: 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.' } : {}
             if (waitMs === 0) return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
@@ -719,6 +743,12 @@ async function callTool(
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':
             return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
+        case 'plugin_feedback_list':
+            return JSON.stringify(await service.listPluginFeedback(str(args, 'plugin_id', true)!, { open: args.open_only === true }), null, 1)
+        case 'plugin_feedback_working':
+            return JSON.stringify(await service.markPluginFeedbackWorking(str(args, 'plugin_id', true)!, str(args, 'feedback_id', true)!, client, caller), null, 1)
+        case 'plugin_feedback_done':
+            return JSON.stringify(await service.markPluginFeedbackDone(str(args, 'plugin_id', true)!, str(args, 'feedback_id', true)!, str(args, 'note', true)!, client, caller), null, 1)
         case 'list_agent_conversations':
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':
@@ -861,7 +891,7 @@ async function handleOne(
     }
 
     const isNotification = request.id === undefined
-    if (isNotification) return null  // notifications/initialized, cancelled, … need no answer
+    if (isNotification) return null
 
     const { id, method } = request
     const params = request.params ?? {}
@@ -906,17 +936,12 @@ async function handleOne(
     }
 }
 
-/**
- * Handles one POST body. Returns the JSON to send, or null for "202 Accepted,
- * no body" (the body held only notifications or responses).
- */
 export async function handleMcpBody(
     service: ControlApiService,
     rawBody: string,
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    /** X-Caller-Session, already validated. */
     caller?: string
 ): Promise<unknown | null> {
     let parsed: unknown

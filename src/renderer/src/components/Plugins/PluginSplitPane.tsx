@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { PanelTop, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
+import { PluginFeedbackButton, PluginFeedbackLayer } from './PluginFeedbackLayer'
+import { usePluginFeedback } from './usePluginFeedback'
 
 interface PluginSplitPaneProps {
     paneId: string
@@ -20,6 +22,7 @@ interface PluginSplitPaneProps {
 /** A plugin's panel in split view: the same header place as a document's pane, and its page below (decision 0016). */
 export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose, onOpenAsTab, onRestart }: PluginSplitPaneProps) {
     const [reloadKey, setReloadKey] = useState(0)
+    const feedback = usePluginFeedback(pluginId, true, reloadKey)
     /** «Restart» (fb-1201 1b25118b) — as the tab page's: the server again, then the page */
     const [restart, setRestart] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
     const restartPlugin = (): void => {
@@ -69,6 +72,7 @@ export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, class
                 >
                     <PanelTop size={wide ? 15 : 13} />
                 </button>
+                <PluginFeedbackButton feedback={feedback} testId="plugin-pane-feedback" size={wide ? 15 : 13} />
                 <button
                     type="button"
                     data-testid="plugin-pane-reload"
@@ -108,8 +112,9 @@ export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, class
                     <X size={wide ? 16 : 14} />
                 </button>
             </div>
-            <div className="flex-1 min-h-0">
-                <PluginPanelView pluginId={pluginId} reloadKey={reloadKey} onFrameFocus={onActivate} />
+            <div ref={feedback.hostRef} className="relative flex-1 min-h-0">
+                <PluginPanelView pluginId={pluginId} reloadKey={reloadKey} onFrameFocus={onActivate} frameRef={feedback.frameRef} onFeedback={feedback.onFeedback} />
+                <PluginFeedbackLayer feedback={feedback} pluginId={pluginId} />
             </div>
         </div>
     )

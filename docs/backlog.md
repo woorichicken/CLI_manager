@@ -358,16 +358,26 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
 - Owner: 없음
 
-### 플러그인 개발 — 에이전트가 로그를 못 읽고, 패널 피드백을 전할 길이 없다
+### 패널 피드백 (#324) 머지 전 독립 검증 MINOR 5건
+
+- **무엇**: ① 피드백 저장 IPC(`plugins-feedback-save`)에 속도 제한이 없다 — 플러그인당 최대 200건 × 그림 4MB 까지 쌓일 수 있다. ② 플러그인을 지워도 `userData/plugin-feedback/<id>/` 가 남아, 같은 id 로 다시 깔면 옛 피드백을 이어받는다(의도 — `docs/architecture/plugins.md` 「Panel feedback」에 적힘. 바꾸려면 그 문서부터). ③ `plugins-feedback-capture` 가 영역을 플러그인 칸으로 제한하지 않는다 — 렌더러를 믿는 0016 모델 안이지만 `capturePage` 노출이 넓어진다. ④ T372 경로 탈출 시험의 미끼 파일이 원래 닿지 않는 자리에 있어, id 정규식을 빼도 시험이 통과한다(시험이 아무것도 증명하지 않음). ⑤ 목록의 수정 칸이 `onBlur` 저장과 Esc 취소를 둘 다 가진다 — 지금은 React 배치로 Esc 가 이기지만 순서에 기대는 구조다.
+- **결함 아님**: 리뷰어 MAJOR 「API 의 `capturePath` 가 절대 경로」 — 기존 API 도 절대 `cwd`·경로를 주고, 로컬·토큰 전용이다.
+- **근거**: 2026-12-06 대화 세션 85cc1510 이 띄운 독립 검증(GO · 막을 결함 0) · PR #324(bcf7fe5) · `pluginsSetup.ts` IPC · `PluginFeedbackStore.ts` · `tests/terminal/t372-plugin-feedback-unit.spec.ts` · `PluginFeedbackList.tsx` `FeedbackRow`.
+- **트리거**: ④ 는 이 저장소 시험을 손볼 때 먼저(미끼를 정규식이 막는 자리로 옮기고, 정규식을 뺀 빌드에서 실패를 본다). ①③ 은 공개(GitHub) 플러그인에 피드백을 켜는 요청이 오면. ⑤ 는 수정 칸이 저장되지 않았다·취소가 안 먹었다는 제보.
+
+### 패널 피드백 (#324) 독립 검토 MINOR 3건
+
+- **무엇**: ① 지목 중 다리가 `mousemove` 마다 `hover` 를 보낸다(로그 메시지의 초당 상한이 없음 — 빠르게 움직이면 창이 그만큼 다시 그림) ② 그림이 4MB 를 넘으면 조용히 빠지고(`capture: false`) 시트에 말이 없다 ③ 깨진 JSON 한 건은 목록에서 빠지지만 `remove()` 로도 못 지운다(`get()` 이 못 읽음 — 폴더에 남음).
+- **근거**: 2026-12-06 harsh-critic 독립 검토(GO, BLOCKER·MAJOR 0) · `pluginPanel.ts` 다리 mousemove · `PluginFeedbackStore.ts` `CAPTURE_MAX_BYTES`·`remove`.
+- **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
+
+### 플러그인 개발 — 에이전트가 Restart 를 부를 길이 없다 (로그·피드백은 닫음)
 - Discovered: 2026-12-06 talk-plugin-dev-feedback-1206 사람 고민 「플러그인을 만들 때 피드백을 어떻게 전달하고, 에이전트와 어떻게 주고받으며 진행해야 하는지 모르겠다」.
-- Evidence: ① 로그는 `PluginServer.logLines`(stderr·JSON 아닌 stdout 200줄, 메모리)뿐이고 Settings › Plugins 에만 보인다 — Control API·MCP 에 plugin 경로 0건(`ControlApiServer.ts`·`controlApiMcp.ts`·`ControlApiService.ts` grep). 패널의 console·오류는 아무 데도 안 모인다. ② 피드백 위젯(`components/Feedback/`)은 sandbox 패널 프레임 안을 지목하지 못하고(별도 origin, plugin·iframe 처리 0건), 제보는 CLI Manager 라쏘런으로 가서 작성자·작업 세션에 안 닿는다. ③ 에이전트 혼자 할 수 있는 검증은 `climanager-plugin` 스킬의 `check-plugin.mjs --run` 까지 — 그려진 패널을 보거나 Restart 를 부를 길이 없다. 지금은 사람이 화면·로그를 손으로 옮긴다.
-- Why deferred: 대화 세션(코드 안 고침)에서 방향만 정했다.
-- 사람 결정(12-06): ① 로그 API 는 **무조건 필요**. ② 피드백은 **앱이 자체로 제공하고 작성자는 간편하게 불러 쓴다** — 패널 안에서 남긴 피드백은 **로컬에 저장**되고 **에이전트가 읽어 처리**한다. 기본 대상은 **내가 만든 플러그인**(폴더 설치 = 내가 만들거나, 남의 것을 받아 고쳐 쓰는 경우). 세부 구현은 달라도 이 방향.
-- Trigger: 플러그인 개발 반복(auth-queue 다음 판·새 플러그인)을 시작할 때 — 방향은 사람이 정했다(12-06), 착수 시점은 사람이 고른다.
-- Fix direction:
-  - 로그 API: `GET /v1/plugins`(상태·이유) · `GET /v1/plugins/:id/log` · MCP `list_plugins`·`plugin_log`. 다리 스크립트(`pluginPanel.ts`)가 패널의 `console.error`·`window.onerror`·거절된 Promise 를 같은 로그에 `[panel]` 로 보낸다. Restart(`POST /v1/plugins/:id/restart`)는 같이 넣을지 따로 정한다.
-  - 피드백: 앱이 지목·한 줄 적기·저장·API 를 모두 맡는다. 작성자 쪽은 매니페스트 `"feedback": true`(패널 머리에 버튼) 또는 패널 코드 `window.climanager.feedback.open()`(자기 버튼에서) 한 줄. 폴더 설치 플러그인은 적지 않아도 기본 켬, GitHub 고정 설치는 매니페스트가 켤 때만(남의 플러그인에 쌓이는 피드백은 받을 사람이 없다). 한 건 = 지목한 요소(선택자·글자·패널 캡처) + 사람 글 + 최근 로그 + 시각 + 플러그인 판(폴더·커밋). 저장은 `userData/plugin-feedback/<id>/`(0600, 기본안 — 폴더 플러그인의 `.feedback/` 은 사람이 다르게 정하면) — 패널 프레임은 그 폴더를 못 읽는다. 에이전트는 `GET /v1/plugins/:id/feedback?open=1` → 고침 → Restart → `POST …/feedback/:fid/done`. `climanager-plugin` 스킬에 이 순서를 적는다.
-  - 0016 「Decision」(패널이 앱에 닿는 길은 자기 서버뿐)·`docs/architecture/plugins.md` 「Panel」을 같이 고친다 — 다리에 `feedback.open` 하나가 는다. Mac 만(폰은 위 격차 항목).
+- 닫은 것: ① 로그 API — #318(`8f7154a`, `GET /v1/plugins` · `GET /v1/plugins/:id/log` · 패널 오류 `[panel]`, T371). ② 패널 피드백 — feat/plugin-feedback-1206(탭·분할 칸 머리 버튼 → 지목 → 한 줄 → `userData/plugin-feedback/<id>/` 0600 · `GET /v1/plugins/:id/feedback?open=1` · `POST …/:fid/working` · `POST …/:fid/done` · MCP 셋 · `window.climanager.feedback.open()`, 0016 고침 2026-12-06, T372·T373). 폴더 플러그인은 기본 켬, GitHub 고정은 매니페스트 `"feedback": true` 일 때만(사람 결정 12-06).
+- Evidence(남은 것): 에이전트 혼자 할 수 있는 검증은 `climanager-plugin` 스킬의 `check-plugin.mjs --run` 까지 — 고친 뒤 서버를 다시 띄우는 Restart 와 그려진 패널 보기는 여전히 사람이 탭 머리에서 누른다. 피드백 처리 순서(목록 → 고침 → Restart → done)의 Restart 칸이 사람 손이다.
+- Why deferred: 로그 API(#318)·피드백(위)에서 범위를 나눴다 — Restart 는 「같이 넣을지 따로 정한다」로 남겼다.
+- Trigger: 에이전트가 피드백을 처리하다 Restart 를 사람에게 부탁하는 일이 되풀이될 때.
+- Fix direction: `POST /v1/plugins/:id/restart`(Settings·탭의 Restart 와 같은 `PluginManager.restart`) + MCP `restart_plugin`. 결과는 상태·이유만.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
