@@ -507,6 +507,15 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 in a checklist and check items off as they finish, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
 `isError: true` so the model can read them; screen results are plain text, not JSON.
 
+## 원격 호스트에서 부르기 (2026-12-06, 0005 고침)
+
+API 가 켜져 있고 원격 세션([0018](../decisions/0018-remote-sessions-over-ssh-and-tmux.md))이 연결되어 있으면, 그 호스트에서도
+같은 주소(`http://127.0.0.1:<port>`)로 부른다. `src/main/RemoteApiBridge.ts` 가 `RemoteTranscripts` 의 ssh master 에
+`-O forward -R 127.0.0.1:P:127.0.0.1:P` 를 걸고(같은 포트 번호 — `Host` 검사 그대로), 호스트의 `~/.climanager/control-api.json`
+(0700/0600, 필드는 이 맥과 같고 `remoteFrom` 하나 더)을 ssh stdin 으로 쓴다. 원격 칸에는 `CLIMANAGER_SESSION_ID` 가 export 되어
+`clim` 이 그 세션으로 부른다. `remoteFrom` 없는 파일(호스트 자기 앱)은 안 건드린다. 끄기·포트 바뀜·끊김·종료는 `-O cancel` +
+이 실행이 쓴 파일만 지움. forward 실패·쓰기 실패는 60초 뒤 다시, 로그는 `[remote-api]`.
+
 ## MCP 없이 쓰기 (REST + 셸)
 
 MCP 를 설정하지 않아도 쓸 수 있다. 주소와 토큰은 발견 파일에서 읽는다.

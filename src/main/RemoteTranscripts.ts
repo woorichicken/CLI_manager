@@ -147,6 +147,8 @@ export interface RemoteTranscriptsDeps {
     /** ssh's ControlPath folder: short (a unix socket path is at most 104 bytes) and private. */
     controlDir: string
     tickMs?: number
+    onHostSynced?: (host: string) => void
+    onHostLost?: (host: string) => void
 }
 
 interface Copy {
@@ -229,7 +231,11 @@ export class RemoteTranscripts {
             if (rows.length === 0) return
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`
             const output = await this.run(host, remoteSyncScript(rows, sentinel))
-            if (!output) return
+            if (!output) {
+                this.deps.onHostLost?.(host)
+                return
+            }
+            this.deps.onHostSynced?.(host)
             for (const frame of parseRemoteSync(output, sentinel, new Set(rows.map((row) => row.sessionId)))) this.apply(frame)
         } finally {
             this.busyHosts.delete(host)
@@ -278,6 +284,7 @@ export class RemoteTranscripts {
      */
     dropConnections(hosts: string[]): void {
         for (const host of new Set(hosts)) {
+            this.deps.onHostLost?.(host)
             try {
                 const child = spawn(this.deps.sshBinary ?? 'ssh', ['-O', 'exit', '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`, host], { stdio: 'ignore' })
                 child.on('error', () => undefined)

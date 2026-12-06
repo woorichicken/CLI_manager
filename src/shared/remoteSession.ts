@@ -7,6 +7,8 @@
  * so the renderer can validate and label with the same rules main uses.
  */
 
+import { SESSION_ID_ENV } from './types'
+
 export interface RemoteTarget {
     /** An ssh destination as the person's ssh config knows it: an alias (`macmini`) or `user@host`. */
     host: string
@@ -353,13 +355,14 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
     if (target.tmux) return remoteAttachScript(target.tmux)
     const name = remoteTmuxSessionName(sessionId)
     const account = remoteClaudeAccountLines(target.claudeAccount)
-    const inTmux = target.command || account.length ? [...account, ...(target.command ? [target.command] : []), 'exec "$SHELL" -l'].join('; ') : ''
+    const sessionEnv = `export ${SESSION_ID_ENV}=${shQuote(sessionId)}`
+    const inTmux = [sessionEnv, ...account, ...(target.command ? [target.command] : []), 'exec "$SHELL" -l'].join('; ')
     const tmuxArgs = [
         'tmux', '-L', REMOTE_TMUX_SOCKET, '-f', '/dev/null',
         'start-server', '\\;',
         'set-option', '-s', 'escape-time', '0', '\\;',
         'set-option', '-g', 'terminal-overrides', shQuote(',*:smcup@:rmcup@'), '\\;',
-        'new-session', '-A', '-s', name, ...(inTmux ? [shQuote(inTmux)] : []), '\\;',
+        'new-session', '-A', '-s', name, shQuote(inTmux), '\\;',
         'set-option', 'status', 'off', '\\;',
         'set-option', 'mouse', 'off', '\\;',
         'set-option', 'prefix', 'None', '\\;',
@@ -375,6 +378,7 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string): stri
         `if command -v tmux >/dev/null 2>&1; then exec ${tmuxArgs}; fi`,
         `printf '%s\\r\\n' ${shQuote('[CLI Manager] tmux is not installed here, so this session ends if the connection drops.')}`,
         // without tmux every reconnect runs this again: the token file is read anew each time
+        sessionEnv,
         ...account,
         ...(target.command ? [target.command] : []),
         'exec "$SHELL" -l'
