@@ -418,6 +418,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         if (h.guardTimer) clearTimeout(h.guardTimer)
         releaseHeld()
         h.exited = { exitCode, ...(signal ? { signal } : {}) }
+        ending.delete(h)
         log(`exit ${h.id} pid ${p.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
         // Every client on it learns it ended — also after a kill (dispose already forgot it; S1) — as the last thing in
         // its queue, so after all the output before it, and for an attach not confirmed yet only once it is (second
@@ -434,6 +435,38 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
     return p.pid
 }
 
+/** Ptys sent SIGHUP and not exited yet: a shell may ignore it, and shutdown waits for them. */
+const ending = new Set<Hosted>()
+/** Shutdown: how long ptys get to end on SIGHUP, then how long after a SIGKILL to their process group. */
+const SHUTDOWN_GRACE_MS = 1_000
+const SHUTDOWN_KILL_WAIT_MS = 2_000
+
+async function allEnded(ms: number): Promise<boolean> {
+    const until = Date.now() + ms
+    while (ending.size > 0 && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50))
+    return ending.size === 0
+}
+
+/**
+ * Every pty ended: SIGHUP (dispose), then SIGKILL to the process group of any that outlives the grace — as Orca's
+ * disposal and shutdown deadline (terminal-host-disposal.ts:72-98, daemon-shutdown-deadline.ts:19-24; 04039cd, MIT).
+ */
+async function endAll(): Promise<boolean> {
+    for (const h of [...hosted.values()]) dispose(h)
+    if (await allEnded(SHUTDOWN_GRACE_MS)) return true
+    for (const h of ending) {
+        log(`shutdown: ${h.id} pid ${h.pty.pid} outlived SIGHUP; SIGKILL to its group`)
+        try {
+            process.kill(-h.pty.pid, 'SIGKILL')
+        } catch {
+            try {
+                process.kill(h.pty.pid, 'SIGKILL')
+            } catch { /* gone */ }
+        }
+    }
+    return allEnded(SHUTDOWN_KILL_WAIT_MS)
+}
+
 function dispose(h: Hosted): void {
     if (h.guardTimer) clearTimeout(h.guardTimer)
     // A paused pty would not report its exit (its output side is not read): read it again before it is killed.
@@ -444,6 +477,7 @@ function dispose(h: Hosted): void {
         } catch { /* already gone */ }
     }
     if (!h.exited) {
+        ending.add(h)
         try {
             h.pty.kill()
         } catch (e) {
@@ -599,18 +633,20 @@ function handle(client: net.Socket, m: ClientMessage): void {
         }
         case 'shutdown': {
             log('shutdown requested')
-            for (const h of [...hosted.values()]) dispose(h)
-            // Answered once every pty is ended, so an app that quits right after knows it reached the daemon. The exit
-            // waits for the answer to be written, or a second at most.
-            const exit = setTimeout(() => process.exit(0), 1_000)
-            try {
-                client.write(JSON.stringify({ t: 'reply', rid: m.rid, ok: true } satisfies DaemonMessage) + '\n', () => {
-                    clearTimeout(exit)
+            // Answered once every pty has exited (or the kill deadline passed — `ok: false` then), so an app that quits
+            // right after knows its shells are gone. The exit waits for the answer to be written, or a second at most.
+            void endAll().then((ended) => {
+                const exit = setTimeout(() => process.exit(0), 1_000)
+                try {
+                    const answer: DaemonMessage = { t: 'reply', rid: m.rid, ok: ended, ...(ended ? {} : { error: `still running: ${ending.size}` }) }
+                    client.write(JSON.stringify(answer) + '\n', () => {
+                        clearTimeout(exit)
+                        process.exit(0)
+                    })
+                } catch {
                     process.exit(0)
-                })
-            } catch {
-                process.exit(0)
-            }
+                }
+            })
             return
         }
     }

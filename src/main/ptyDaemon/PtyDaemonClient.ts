@@ -37,7 +37,7 @@ const REQUEST_TIMEOUT_MS = 10_000
  */
 const RETRY_AFTER_FAILURE_MS = 30_000
 /** How long quitting waits for the daemon to confirm it ended every pty. */
-const SHUTDOWN_WAIT_MS = 3_000
+const SHUTDOWN_WAIT_MS = 5_000
 /** A daemon answers hello at once; an endpoint that does not (a hung process, or not a daemon) is given up on. */
 const HELLO_TIMEOUT_MS = 2_000
 /** A dropped connection: tries to reach the same daemon again before its ptys count as lost (Orca: 5 within 60 s). */
