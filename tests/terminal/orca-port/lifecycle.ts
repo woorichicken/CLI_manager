@@ -346,37 +346,6 @@ test.describe('orca transport/stream/daemon-stream-backpressure.test.ts', () => 
         client.shutdown()
     })
 
-    // Was fixme in the catalogue; R6 added the stall rule. Orca's (and our default) stall is 60 s; this test sets
-    // CLIMANAGER_PTY_DAEMON_STALL_MS=3000 so it runs in seconds.
-    test('sheds a stalled consumer at 60 s even while the user keeps typing', async () => {
-        test.setTimeout(60_000)
-        const { client: viewer, paths } = await h.startClient({ CLIMANAGER_PTY_DAEMON_STALL_MS: '3000' })
-        const daemonPid = viewer.daemon!.pid
-        // About 4 MB/s: enough to put a client that does not read 4 MB behind, slow enough for the reading one.
-        const flood = await viewer.spawn({ id: 'flood', file: '/bin/sh', args: ['-c', 'while :; do yes 0123456789abcdef | head -c 200000; sleep 0.05; done'], cwd: os.tmpdir(), cols: 120, rows: 40, env: SHELL_ENV })
-        const typing = await viewer.spawn({ id: 'typing', file: '/bin/cat', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: SHELL_ENV })
-        h.pids.push(flood.pid, typing.pid)
-        let viewerBytes = 0
-        flood.onData((d) => { viewerBytes += d.length })
-
-        const stalled = await h.rawClient(paths)
-        stalled.send('{"t":"attach","rid":1,"id":"flood"}\n')
-        await expect.poll(() => stalled.replies(1).length, { timeout: 10_000 }).toBe(1)
-        stalled.send('{"t":"attached","id":"flood"}\n')
-        stalled.socket.pause()
-        // The user keeps typing on the stalled connection, once a second.
-        const typist = setInterval(() => stalled.send('{"t":"input","id":"typing","data":"k"}\n'), 1_000)
-        try {
-            await expect.poll(() => stalled.closed(), { timeout: 20_000, message: 'the stalled client is let go' }).toBe(true)
-        } finally {
-            clearInterval(typist)
-        }
-        const afterShed = viewerBytes
-        await expect.poll(() => viewerBytes - afterShed, { timeout: 10_000, message: 'the other client keeps getting output' }).toBeGreaterThan(1048576)
-        expect(viewer.connected).toBe(true)
-        expect((await viewer.list())?.map((t) => [t.id, t.exited])).toEqual([['flood', null], ['typing', null]])
-        expect(alive(typing.pid)).toBe(true)
-        expect(alive(daemonPid)).toBe(true)
-        viewer.shutdown()
-    })
+    // «sheds a stalled consumer at 60 s …» moved to ./stream.ts with Orca's expectation (the session goes keep-tail,
+    // the client stays) — the restatement here (the client is let go) was our per-client design, not Orca's.
 })
