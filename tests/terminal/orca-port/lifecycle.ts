@@ -297,7 +297,6 @@ test.describe('orca server/daemon-request-router.test.ts', () => {
 
     test('a write to a session the host lost reads as host loss, not an unconfirmed stop', async () => {
         // Restated: `input` to an id the daemon no longer has. The client must learn the terminal is gone.
-        test.fail(true, 'orca-port bug: input/resize/clear/kill for an unknown or exited id are dropped silently (catalogue G12)')
         const { client, paths } = await h.startClient()
         const raw = await h.rawClient(paths)
         raw.send('{"t":"input","id":"gone","data":"x"}\n')
