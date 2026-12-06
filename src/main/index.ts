@@ -457,6 +457,9 @@ terminalManager.setHistoryProvider({
     adopt: async (id, snapshot) => {
         await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
         terminalEventLog.record(id, 'adopted', `pid ${ptyDaemon.daemon?.pid ?? '?'}`)
+        // Output the daemon kept while no app ran is in no disk copy yet; with the switch off next time the disk copy is
+        // the only history (0008).
+        scrollbackStore.markDirty(id)
     }
 })
 
