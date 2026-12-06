@@ -16,7 +16,6 @@ export interface PickedSpot {
 
 export type FeedbackMode = 'idle' | 'picking' | 'capturing' | 'sheet'
 
-/** How long a «Show spot» box stays, and how long the window waits for its picture of the spot. */
 const SPOT_FLASH_MS = 2_500
 const CAPTURE_WAIT_MS = 1_500
 const BEFORE_CAPTURE_MS = 60
@@ -31,10 +30,6 @@ const rectFrom = (value: unknown): SpotRect | null => {
 
 const textFrom = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
-/**
- * Panel feedback in the window (decision 0016, amended 2026-12-06). The frame is an opaque origin: it finds the spot
- * and says where; the boxes, the one-line sheet and the list are drawn here, and only Save keeps anything (in main).
- */
 export function usePluginFeedback(pluginId: string, active: boolean, resetKey: number) {
     const frameRef = useRef<HTMLIFrameElement | null>(null)
     const hostRef = useRef<HTMLDivElement | null>(null)
@@ -60,7 +55,6 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
 
     useEffect(() => {
         void refresh()
-        // an agent's working · done reaches the list without a click: main tells every window plugins changed
         return window.api.onPluginsChanged(() => void refresh())
     }, [refresh])
 
@@ -77,7 +71,6 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
         setError(null)
     }, [post])
 
-    // Reload, Restart or a tab sent behind: whatever was being picked is gone
     useEffect(() => {
         reset()
         setFlash(null)
@@ -99,7 +92,6 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
         post({ action: 'pick' })
     }, [post])
 
-    /** The header button: nothing kept yet → pick at once; otherwise the list. While picking it cancels. */
     const pressButton = useCallback(() => {
         if (modeRef.current !== 'idle') {
             reset()
@@ -143,7 +135,6 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
                 const picked = { selector: textFrom(data.selector, PLUGIN_FEEDBACK_SELECTOR_MAX), text: textFrom(data.text, PLUGIN_FEEDBACK_TARGET_TEXT_MAX), rect }
                 setHover(null)
                 setMode('capturing')
-                // the picture is taken before the window draws its own box and sheet over the spot
                 setTimeout(() => {
                     void takePicture(rect).then((picture) => {
                         if (modeRef.current !== 'capturing') return
@@ -157,7 +148,6 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
         [enabled, reset, startPick, takePicture]
     )
 
-    // Esc while picking with the keyboard in the window (inside the frame the bridge takes it)
     useEffect(() => {
         if (mode !== 'picking') return
         const onKey = (event: KeyboardEvent): void => {

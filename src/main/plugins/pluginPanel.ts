@@ -145,8 +145,6 @@ export const PLUGIN_PANEL_BRIDGE = String.raw`(function () {
             parent.postMessage({ type: '${PLUGIN_CALL_MESSAGE}', id: id, method: method, params: params === undefined ? null : params }, '*')
         })
     }
-    // panel feedback (0016, amended 2026-12-06): the window draws the boxes and the sheet; here we only find the spot.
-    // Nothing is added to the page, so a selector picked now still matches the page the plugin author sees.
     var postFeedback = function (message) {
         message.type = '${PLUGIN_FEEDBACK_MESSAGE}'
         try { parent.postMessage(message, '*') } catch (e) {}

@@ -6,9 +6,7 @@ interface PluginPanelViewProps {
     /** bumping it loads the page again (the header's Reload) */
     reloadKey: number
     onFrameFocus?: () => void
-    /** the frame element, for the feedback layer to post to it and place its boxes */
     frameRef?: MutableRefObject<HTMLIFrameElement | null>
-    /** a feedback message from this frame (`action` and its fields, still unchecked) */
     onFeedback?: (data: Record<string, unknown>) => void
 }
 

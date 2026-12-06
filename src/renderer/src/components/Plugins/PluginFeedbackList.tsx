@@ -13,7 +13,6 @@ const STATUS: Record<PluginFeedbackStatus, { label: string; className: string }>
     done: { label: 'Done', className: 'bg-emerald-600/80 text-white' }
 }
 
-/** The list on the right of the panel (the same header button opens it): Open · Agent working · Done, newest first. */
 export function PluginFeedbackList({ feedback, pluginId }: { feedback: PluginFeedbackController; pluginId: string }) {
     const [now, setNow] = useState(() => Date.now())
     useEffect(() => {

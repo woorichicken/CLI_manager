@@ -8,7 +8,6 @@ const SHEET_WIDTH = 340
 const SHEET_GAP = 8
 const SHEET_HEIGHT_GUESS = 190
 
-/** The header's feedback button (Reload's left): the open count as a badge; hidden when feedback is off for the plugin. */
 export function PluginFeedbackButton({ feedback, testId, size }: { feedback: PluginFeedbackController; testId: string; size: number }) {
     if (!feedback.enabled) return null
     const on = feedback.listOpen || feedback.mode !== 'idle'
@@ -40,10 +39,6 @@ export function PluginFeedbackButton({ feedback, testId, size }: { feedback: Plu
 
 const boxStyle = (rect: SpotRect): CSSProperties => ({ left: rect.x, top: rect.y, width: rect.width, height: rect.height })
 
-/**
- * Drawn over the panel's frame, in the window (the frame is never touched): the hover box while picking, the picked
- * spot, the one-line sheet under it, and the list on the right.
- */
 export function PluginFeedbackLayer({ feedback, pluginId }: { feedback: PluginFeedbackController; pluginId: string }) {
     const { mode, hover, spot, flash } = feedback
     return (

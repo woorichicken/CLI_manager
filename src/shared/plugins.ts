@@ -18,11 +18,6 @@ export const PLUGIN_PANEL_SANDBOX = 'allow-scripts allow-forms allow-modals'
 export const PLUGIN_CALL_MESSAGE = 'clim-plugin-call'
 export const PLUGIN_RESULT_MESSAGE = 'clim-plugin-result'
 export const PLUGIN_LOG_MESSAGE = 'clim-plugin-log'
-/**
- * Panel feedback (0016, amended 2026-12-06): both ways on one message name, told apart by `action`. The window asks the
- * frame to `pick`, `stop` or `show` a spot; the frame answers `hover`, `picked`, `cancel` or `spot`, or asks to `open`
- * (`window.climanager.feedback.open()`). The frame never saves, lists or changes feedback — the window's Save does.
- */
 export const PLUGIN_FEEDBACK_MESSAGE = 'clim-plugin-feedback'
 
 /** Kept log lines per plugin and max characters per line (shared by PluginServer and panel errors). */
@@ -59,7 +54,6 @@ export interface PluginManifest {
     mentions: { title: string } | null
     /** origins the plugin says its data goes to (shown before install; the panel's `connect-src`) */
     network: string[]
-    /** the panel feedback button: true on, false off, null = the default (on for a folder plugin, off from GitHub) */
     feedback: boolean | null
 }
 
@@ -105,7 +99,6 @@ export interface PluginStatus {
     panel: { title: string } | null
     mentions: { title: string } | null
     network: string[]
-    /** panel feedback: on for this plugin (see `pluginFeedbackEnabled`), and how many are not done yet */
     feedback: { enabled: boolean; open: number }
 }
 
@@ -134,10 +127,6 @@ export function pluginsKeptAfterFailedRestart(overview: PluginsOverview, held: R
     return new Set(overview.plugins.filter((plugin) => held.has(plugin.id) && (plugin.state === 'broken' || plugin.state === 'incompatible')).map((plugin) => plugin.id))
 }
 
-/**
- * Panel feedback is on: what the manifest says, else on for a folder plugin (one I made or keep editing) and off for a
- * pinned GitHub copy — feedback kept on someone else's plugin has nobody to read it.
- */
 export function pluginFeedbackEnabled(source: PluginSource, manifest: Pick<PluginManifest, 'feedback'> | null): boolean {
     if (manifest?.feedback === true || manifest?.feedback === false) return manifest.feedback
     return source.kind === 'folder'
@@ -149,31 +138,23 @@ export const PLUGIN_FEEDBACK_TEXT_MAX = 1_000
 export const PLUGIN_FEEDBACK_NOTE_MAX = 1_000
 export const PLUGIN_FEEDBACK_SELECTOR_MAX = 300
 export const PLUGIN_FEEDBACK_TARGET_TEXT_MAX = 200
-/** recent log lines kept with one feedback item (the sheet says so) */
 export const PLUGIN_FEEDBACK_LOG_LINES = 20
-/** items kept per plugin; the oldest done ones go first */
 export const PLUGIN_FEEDBACK_MAX = 200
-/** a feedback id: what the store writes, and all a path piece may be */
 export const PLUGIN_FEEDBACK_ID = /^fb-[a-z0-9]{6,32}$/
 
-/** The spot a person picked inside the panel, as the frame reported it (untrusted, capped in main). */
 export interface PluginFeedbackTarget {
     selector: string
     text: string
 }
 
-/** One piece of panel feedback, as kept in `userData/plugin-feedback/<plugin id>/<id>.json`. Times are ms. */
 export interface PluginFeedbackItem {
     id: string
     pluginId: string
     status: PluginFeedbackStatus
     text: string
     target: PluginFeedbackTarget
-    /** a picture of the spot was kept beside it (`<id>.png`) */
     capture: boolean
-    /** the plugin's last log lines when it was saved, masked */
     log: string[]
-    /** which plugin it was said about: the manifest's version and the folder or the pinned commit */
     version: { version: string; source: PluginSource }
     createdAt: number
     updatedAt: number
@@ -182,7 +163,6 @@ export interface PluginFeedbackItem {
 }
 
 export interface PluginFeedbackList {
-    /** the plugin's name, for the sheet and the list */
     name: string
     enabled: boolean
     items: PluginFeedbackItem[]
@@ -191,7 +171,6 @@ export interface PluginFeedbackList {
 export interface PluginFeedbackSaveInput {
     text: string
     target: PluginFeedbackTarget
-    /** a PNG data URL of the spot, or null when the window could not take one */
     capture: string | null
 }
 

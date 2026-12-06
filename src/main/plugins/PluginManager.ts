@@ -64,7 +64,6 @@ export interface PluginManagerOptions {
     appVersion: string
     /** `<dataRoot>/<id>`: a plugin's own folder for what it keeps (CLIMANAGER_PLUGIN_DATA) */
     dataRoot: string
-    /** panel feedback, kept on this Mac: `<feedbackRoot>/<id>/` (default: `plugin-feedback` beside `dataRoot`) */
     feedbackRoot?: string
     onChange: () => void
     spawner?: Spawner
@@ -318,9 +317,7 @@ export class PluginManager {
         return true
     }
 
-    // ---- panel feedback (0016, amended 2026-12-06) ---------------------------------------------
 
-    /** The plugin's feedback, newest first, and whether its button is on. Null: no such plugin. */
     async feedbackList(id: string): Promise<PluginFeedbackList | null> {
         const record = this.record(id)
         if (!record) return null
@@ -328,12 +325,10 @@ export class PluginManager {
         return { name: manifest?.name ?? id, enabled: pluginFeedbackEnabled(record.source, manifest), items: this.feedback.list(id) }
     }
 
-    /** Where an item's picture is, for the API (an agent on this Mac reads the file). */
     feedbackCapturePath(id: string, feedbackId: string): string | null {
         return this.feedback.capturePath(id, feedbackId)
     }
 
-    /** The window's Save: the person's line and the spot; the log, the time and the version are added here, never taken from the window. */
     async saveFeedback(id: string, input: unknown): Promise<PluginFeedbackResult> {
         const record = this.record(id)
         if (!record) return { status: 'refused', message: 'No such plugin' }
@@ -370,14 +365,12 @@ export class PluginManager {
         return { status: 'ok' }
     }
 
-    /** An agent took it (Control API). Throws PluginFeedbackError. */
     markFeedbackWorking(id: string, feedbackId: string, by: string): PluginFeedbackItem {
         const item = this.feedback.markWorking(this.knownId(id), feedbackId, by)
         this.options.onChange()
         return item
     }
 
-    /** An agent finished, with what it changed (Control API). Throws PluginFeedbackError. */
     markFeedbackDone(id: string, feedbackId: string, by: string, note: unknown): PluginFeedbackItem {
         const item = this.feedback.markDone(this.knownId(id), feedbackId, by, note)
         this.options.onChange()

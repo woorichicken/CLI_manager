@@ -11,15 +11,6 @@ import {
     PLUGIN_FEEDBACK_TEXT_MAX
 } from '../../shared/plugins'
 
-/**
- * Panel feedback kept on this Mac (decision 0016, amended 2026-12-06): `<root>/<plugin id>/<feedback id>.json`, and the
- * spot's picture beside it as `<feedback id>.png`. Folders 0700, files 0600 — set after writing, the umask would
- * otherwise widen them. Never in the plugin's own folder: the panel frame cannot read this one.
- *
- * Every call is synchronous, so two writers (the person's Edit, an agent's done) cannot interleave a read and a write.
- * No Electron here: the unit test runs it on Node.
- */
-
 const DIR_MODE = 0o700
 const FILE_MODE = 0o600
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{1,39}$/
@@ -38,12 +29,10 @@ export class PluginFeedbackError extends Error {
 
 const oneLine = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
-/** The person's words keep their line breaks; only the ends are trimmed. */
 const words = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
 
 const isStatus = (value: unknown): value is PluginFeedbackStatus => value === 'open' || value === 'working' || value === 'done'
 
-/** A kept file, read defensively: a hand-edited or half-written one is skipped, not trusted. */
 function readItem(raw: string, pluginId: string, id: string): PluginFeedbackItem | null {
     let data: Record<string, unknown>
     try {
@@ -94,14 +83,12 @@ export class PluginFeedbackStore {
         return path.join(this.root, pluginId)
     }
 
-    /** Where the spot's picture of an item is, when it has one. */
     capturePath(pluginId: string, id: string): string | null {
         if (!PLUGIN_FEEDBACK_ID.test(id) || !PLUGIN_ID.test(pluginId)) return null
         const file = path.join(this.folderOf(pluginId), `${id}.png`)
         return fs.existsSync(file) ? file : null
     }
 
-    /** Newest first. */
     list(pluginId: string): PluginFeedbackItem[] {
         if (!PLUGIN_ID.test(pluginId)) return []
         const folder = this.folderOf(pluginId)
@@ -119,7 +106,6 @@ export class PluginFeedbackStore {
                 const item = readItem(fs.readFileSync(path.join(folder, name), 'utf8'), pluginId, id)
                 if (item) items.push(item)
             } catch {
-                // gone between the listing and the read
             }
         }
         return items.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
@@ -180,7 +166,6 @@ export class PluginFeedbackStore {
         return this.write({ ...item, text: next, updatedAt: this.now() })
     }
 
-    /** An agent took it: open or working → working. Done stays done until the person reopens it. */
     markWorking(pluginId: string, id: string, by: string): PluginFeedbackItem {
         const item = this.get(pluginId, id)
         if (item.status === 'done') throw new PluginFeedbackError('feedback_done', 'This feedback is done; the person reopens it if it is not right.')
@@ -197,7 +182,6 @@ export class PluginFeedbackStore {
         return this.write({ ...item, status: 'done', done: { by: oneLine(by, 80), note: text, at }, updatedAt: at })
     }
 
-    /** The person says it is not right yet: back to open, the agent's marks cleared. */
     reopen(pluginId: string, id: string): PluginFeedbackItem {
         const item = this.get(pluginId, id)
         return this.write({ ...item, status: 'open', working: null, done: null, updatedAt: this.now() })
@@ -210,7 +194,6 @@ export class PluginFeedbackStore {
         fs.rmSync(path.join(folder, `${id}.png`), { force: true })
     }
 
-    // ---- inside ---------------------------------------------------------------------------
 
     private readCapture(value: unknown): Buffer | null {
         if (typeof value !== 'string') return null
@@ -233,6 +216,7 @@ export class PluginFeedbackStore {
     private writeFile(file: string, data: string | Buffer): void {
         const temp = `${file}.${randomBytes(4).toString('hex')}.tmp`
         fs.writeFileSync(temp, data, { mode: FILE_MODE })
+        // the umask applies to the create mode; chmod sets the mode exactly
         fs.chmodSync(temp, FILE_MODE)
         fs.renameSync(temp, file)
     }
@@ -244,7 +228,6 @@ export class PluginFeedbackStore {
         return item
     }
 
-    /** Past the cap the oldest done items go first, then the oldest of the rest. */
     private trim(pluginId: string): void {
         const items = this.list(pluginId)
         if (items.length <= PLUGIN_FEEDBACK_MAX) return
