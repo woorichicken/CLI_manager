@@ -1,4 +1,4 @@
-# Orca daemon tests → our terminal daemon (T377): sources
+# Orca daemon tests → our terminal daemon (T389): sources
 
 ## Where the cases come from
 
@@ -47,12 +47,12 @@ one row; a Rust test is one row even when it becomes several tests. Test counts 
 | `herdr.ts` | herdr `session-state.mdx`, `persistence-remote.mdx` | 9 / 2 | 9 / 0 / 2 |
 | **Total** | | **33 / 27** | **40 / 5 / 32** (77 tests) |
 
-`harness.ts` is shared setup (temp `climanger-t377-*` folders, daemons started by `PtyDaemonClient` or by the test
-itself, raw sockets, cleanup of every pid a test learns). `t377-orca-port-unit.spec.ts` imports every group.
+`harness.ts` is shared setup (temp `climanger-t389-*` folders, daemons started by `PtyDaemonClient` or by the test
+itself, raw sockets, cleanup of every pid a test learns). `t389-orca-port-unit.spec.ts` imports every group.
 
 The five `test.fail` (real gaps, catalogue letters): G13 a lost daemon reaches the app as a bare `exitCode: -1`;
 G11 an exited pty keeps the daemon from its idle exit; G12 `input` to an unknown id is dropped silently; G9 the
 relocated socket folder is not checked before the token is sent; G2 the daemon accepts `0×0` and `−1×5`.
 
 Not expressed: the «a line of exactly the cap passes» half of «measures multibyte payloads in UTF-8 bytes» (our cap is
-a fixed 64 MiB; the test sends the over-the-cap half only, as T379 S2 also does).
+a fixed 64 MiB; the test sends the over-the-cap half only, as T391 S2 also does).

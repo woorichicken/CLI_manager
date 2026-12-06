@@ -10,7 +10,7 @@ import * as protocol from '../../src/main/ptyDaemon/protocol'
 import { APP_ROOT } from './helpers'
 
 /**
- * T382 — the second cross review of the terminal daemon (Antigravity, 12-06), each finding checked on the code
+ * T394 — the second cross review of the terminal daemon (Antigravity, 12-06), each finding checked on the code
  * before it is fixed. Electron-less: the built daemon (out/main/ptyDaemon.js) with the real client, raw protocol
  * clients where a misbehaving app is the point, and TerminalManager with node-pty and Electron stubbed out.
  *
@@ -19,7 +19,7 @@ import { APP_ROOT } from './helpers'
  *  2 — kill then spawn of the same id: the old pty's late output and exit land on the new one (S1 follow-up).
  *  3 — the first start (no token yet) launched a daemon into a socket folder that is not private (G9 follow-up).
  *  4 — a spawn that timed out kills whatever runs under that id when the daemon wakes — another app's session (R8).
- *      (4A — the connection dropped instead — moved to T385 d.)
+ *      (4A — the connection dropped instead — moved to T397 d.)
  *  5 — draining output to a client reset its stall clock while an attach stayed unconfirmed (R6 follow-up).
  *  6 — a session deleted while its taken-over history was being laid down (or before any view asked for it) kept
  *      its daemon shell (R9 follow-up).
@@ -95,7 +95,7 @@ async function rawClient(paths: PtyDaemonPaths): Promise<Raw> {
 
 const SH_ENV = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
 
-test.describe('T382 pty daemon second review (unit)', () => {
+test.describe('T394 pty daemon second review (unit)', () => {
     const dirs: string[] = []
     const pids: number[] = []
     const sockets: net.Socket[] = []
@@ -112,7 +112,7 @@ test.describe('T382 pty daemon second review (unit)', () => {
     })
 
     function tempDir(name: string): string {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t382-${name}-`))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t394-${name}-`))
         dirs.push(dir)
         return dir
     }
@@ -250,7 +250,7 @@ test.describe('T382 pty daemon second review (unit)', () => {
 
     // 4A («a spawn whose connection dropped leaves no shell in the daemon») is answered Orca's way instead: the daemon
     // may keep the shell it started, and the app asks for that id again and takes it over — one shell, in the daemon.
-    // T385 d pins that at the TerminalManager.
+    // T397 d pins that at the TerminalManager.
 
     test('5: output draining to a client on one pty does not keep resetting the stall clock of an attach it never confirms', async () => {
         // Restated for Orca's design (2026-12-07): the stall clock is per (client, pty) and only taking from that pty's
@@ -351,7 +351,7 @@ moduleWithLoad._load = function (request, parent, isMain) {
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
 moduleWithLoad._load = realLoad
 
-test.describe('T382 pty daemon second review (TerminalManager)', () => {
+test.describe('T394 pty daemon second review (TerminalManager)', () => {
     const dirs: string[] = []
     const pids: number[] = []
 
@@ -365,7 +365,7 @@ test.describe('T382 pty daemon second review (TerminalManager)', () => {
     })
 
     async function daemonWith(spawns: Array<{ id: string; script: string }>): Promise<{ paths: PtyDaemonPaths; owner: PtyDaemonClient }> {
-        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t382-tm-'))
+        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t394-tm-'))
         dirs.push(userData)
         const paths = ptyDaemonPaths(userData)
         const owner = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
@@ -419,7 +419,7 @@ test.describe('T382 pty daemon second review (TerminalManager)', () => {
     })
 
     test('8: input typed while a spawn finds the id already running reaches the pty it takes over', async () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t382-in-'))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t394-in-'))
         dirs.push(dir)
         const got = path.join(dir, 'got.txt')
         const tm = new TerminalManager()

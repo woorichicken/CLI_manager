@@ -5,7 +5,7 @@ import path from 'path'
 import { launchAppWithWorkspaces, closeApp, termState, activateSession, resizeMainWindow, LaunchResult, APP_ROOT } from './helpers'
 
 /**
- * T383 — a hidden session taken over from the terminal daemon with an empty history (a program that printed nothing,
+ * T395 — a hidden session taken over from the terminal daemon with an empty history (a program that printed nothing,
  * or a terminal just cleared with Cmd+K) keeps its view at its pty's size (rendering invariant 2, second review ①).
  *
  * The view sized itself to the snapshot only when the snapshot had text: an empty one left the hidden view at the new
@@ -33,18 +33,18 @@ function lastSize(file: string): { rows: number; cols: number } | null {
     return { rows, cols }
 }
 
-test('T383 a hidden session taken over with an empty history keeps its view at its pty\'s size', async () => {
+test('T395 a hidden session taken over with an empty history keeps its view at its pty\'s size', async () => {
     test.setTimeout(120_000)
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t383-'))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t395-'))
     const sizes = { quiet: path.join(dir, 'quiet.txt'), cleared: path.join(dir, 'cleared.txt') }
     const env = { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
     let ctx: LaunchResult | null = await launchAppWithWorkspaces([{
-        id: 'ws', name: 'T383WS', path: dir, sessions: [
-            { id: 's-front', name: 'T383FRONT' },
+        id: 'ws', name: 'T395WS', path: dir, sessions: [
+            { id: 's-front', name: 'T395FRONT' },
             // Prints nothing: its history is empty.
-            { id: 's-quiet', name: 'T383QUIET', initialCommand: sizeRecorder(dir, 'quiet', sizes.quiet) },
+            { id: 's-quiet', name: 'T395QUIET', initialCommand: sizeRecorder(dir, 'quiet', sizes.quiet) },
             // Prints, then the person clears it (Cmd+K): empty again.
-            { id: 's-cleared', name: 'T383CLEARED', initialCommand: `for i in $(seq 1 50); do echo T383-LINE-$i; done; ${sizeRecorder(dir, 'cleared', sizes.cleared)}` }
+            { id: 's-cleared', name: 'T395CLEARED', initialCommand: `for i in $(seq 1 50); do echo T395-LINE-$i; done; ${sizeRecorder(dir, 'cleared', sizes.cleared)}` }
         ]
     }], { settings: { keepSessionsAcrossRestarts: true }, env })
     let next: ElectronApplication | null = null
@@ -53,11 +53,11 @@ test('T383 a hidden session taken over with an empty history keeps its view at i
     try {
         await resizeMainWindow(ctx.app, 1280, 800)
         // Each at this window's box once, then hidden behind the front session.
-        await activateSession(ctx.page, 'T383QUIET')
-        await activateSession(ctx.page, 'T383CLEARED')
+        await activateSession(ctx.page, 'T395QUIET')
+        await activateSession(ctx.page, 'T395CLEARED')
         await expect.poll(() => lastSize(sizes.cleared), { timeout: 20_000 }).not.toBeNull()
         await ctx.page.evaluate(() => (window as unknown as { api: { clearTerminal: (id: string) => void } }).api.clearTerminal('s-cleared'))
-        await activateSession(ctx.page, 'T383FRONT')
+        await activateSession(ctx.page, 'T395FRONT')
         await ctx.page.waitForTimeout(1000)
         const before = { quiet: lastSize(sizes.quiet), cleared: lastSize(sizes.cleared) }
         daemon = Number(fs.readFileSync(path.join(userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8').split('\n')[0])
@@ -83,7 +83,7 @@ test('T383 a hidden session taken over with an empty history keeps its view at i
             expect({ cols: view!.cols, rows: view!.rows }, `${id}: the hidden view is at its pty's size`).toEqual({ cols: pty!.cols, rows: pty!.rows })
         }
         // Shown: one resize to the box, view and pty agree.
-        await activateSession(page, 'T383QUIET')
+        await activateSession(page, 'T395QUIET')
         await page.waitForTimeout(1500)
         const shown = await termState(page, 's-quiet')
         expect(lastSize(sizes.quiet)).toEqual({ rows: shown!.rows, cols: shown!.cols })

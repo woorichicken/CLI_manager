@@ -10,7 +10,7 @@ import * as protocol from '../../src/main/ptyDaemon/protocol'
 import { APP_ROOT } from './helpers'
 
 /**
- * T385 — the terminal daemon against Orca's design (stablyai/orca 04039cd, MIT — Copyright (c) 2026 Lovecast Inc.;
+ * T397 — the terminal daemon against Orca's design (stablyai/orca 04039cd, MIT — Copyright (c) 2026 Lovecast Inc.;
  * ~/briefs/pty-daemon-orca-dev-1206.md). Three review rounds kept finding one family of defect; Orca closes it by
  * design and these pin the behaviours it guarantees, restated against our daemon:
  *
@@ -21,7 +21,7 @@ import { APP_ROOT } from './helpers'
  *  e — two apps starting the first daemon at once agree on one token (Orca writes it once, atomically —
  *      endpoint.rs:24-56).
  *  v — a protocol bump leaves the older daemon and its ptys alone (decision 0023 stage 1; Orca's version in the socket
- *      path and hello). Opt-in: T385_OLD_DAEMON=<an older build's out/main/ptyDaemon.js>.
+ *      path and hello). Opt-in: T397_OLD_DAEMON=<an older build's out/main/ptyDaemon.js>.
  */
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -47,7 +47,7 @@ const dirs: string[] = []
 const pids: number[] = []
 
 function tempDir(name: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t385-${name}-`))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t397-${name}-`))
     dirs.push(dir)
     return dir
 }
@@ -72,7 +72,7 @@ moduleWithLoad._load = function (request, parent, isMain) {
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
 moduleWithLoad._load = realLoad
 
-test.describe('T385 pty daemon — Orca design', () => {
+test.describe('T397 pty daemon — Orca design', () => {
     test.afterEach(() => {
         for (const pid of pids.splice(0)) {
             try {
@@ -149,8 +149,8 @@ test.describe('T385 pty daemon — Orca design', () => {
     })
 
     test('v: a newer app leaves an older-protocol daemon and its ptys alone', async () => {
-        const oldEntry = process.env.T385_OLD_DAEMON
-        test.skip(!oldEntry, 'opt-in: T385_OLD_DAEMON=<an older build\'s out/main/ptyDaemon.js>')
+        const oldEntry = process.env.T397_OLD_DAEMON
+        test.skip(!oldEntry, 'opt-in: T397_OLD_DAEMON=<an older build\'s out/main/ptyDaemon.js>')
         const userData = tempDir('compat')
         const paths = ptyDaemonPaths(userData)
         const oldClient = new PtyDaemonClient(paths, { execPath: electronBinary, entry: oldEntry! })

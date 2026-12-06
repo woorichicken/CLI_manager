@@ -7,8 +7,8 @@ import { execFileSync } from 'child_process'
 import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, activateSession, type LaunchResult, APP_ROOT, type SeedSession } from './helpers'
 
 /**
- * T381 — the terminal daemon (decision 0023) when things go wrong, and what it costs. Results go to
- * results/<METRICS_LABEL>/t381.json; the assertions are only the ones a person would call broken.
+ * T393 — the terminal daemon (decision 0023) when things go wrong, and what it costs. Results go to
+ * results/<METRICS_LABEL>/t393.json; the assertions are only the ones a person would call broken.
  *
  *  crash      the daemon is SIGKILLed under a running app: what the terminal shows, whether its socket file is left,
  *             and whether a new session starts (a new daemon takes the dead endpoint over).
@@ -17,7 +17,7 @@ import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, activateS
  *  idle 40    40 idle shells: daemon CPU % and RSS over 20 s.
  *
  * Opt-in (numbers, ~4 min): PTY_DAEMON_FAILURE=1. Not covered: another user account reaching the socket (needs a
- * second account; the 0700 folder, 0600 socket and token are checked by T374).
+ * second account; the 0700 folder, 0600 socket and token are checked by T386).
  */
 
 const RUN = process.env.PTY_DAEMON_FAILURE === '1'
@@ -46,7 +46,7 @@ function cpuSeconds(pid: number): number {
     return parts.reduce((total, part) => total * 60 + part, 0)
 }
 
-test.describe('T381 pty daemon failure paths', () => {
+test.describe('T393 pty daemon failure paths', () => {
     let ctx: LaunchResult | null = null
     let second: ElectronApplication | null = null
     const temps: string[] = []
@@ -67,14 +67,14 @@ test.describe('T381 pty daemon failure paths', () => {
     test.afterAll(() => {
         const dir = path.join(__dirname, 'results', LABEL)
         fs.mkdirSync(dir, { recursive: true })
-        fs.writeFileSync(path.join(dir, 't381.json'), JSON.stringify(results, null, 2) + '\n')
+        fs.writeFileSync(path.join(dir, 't393.json'), JSON.stringify(results, null, 2) + '\n')
     })
 
     async function launch(name: string, sessions: SeedSession[]): Promise<{ dir: string; manager: string }> {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t381-${name}-`))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t393-${name}-`))
         temps.push(dir)
         const manager = path.join(dir, 'manager')
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: `T381${name.toUpperCase()}`, path: dir, sessions }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: `T393${name.toUpperCase()}`, path: dir, sessions }], {
             settings: { keepSessionsAcrossRestarts: true, controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: manager, CODEX_HOME: path.join(dir, 'codex') }
         })
@@ -92,8 +92,8 @@ test.describe('T381 pty daemon failure paths', () => {
     test('crash: the daemon is killed under a running app', async () => {
         const { dir, manager } = await launch('crash', [{ id: 's-crash', name: 'crash' }])
         const page = ctx!.page
-        await writeToTerminal(page, 's-crash', 'echo T381-BEFORE\r')
-        await expect.poll(() => termText(page, 's-crash'), { timeout: 15_000 }).toContain('T381-BEFORE')
+        await writeToTerminal(page, 's-crash', 'echo T393-BEFORE\r')
+        await expect.poll(() => termText(page, 's-crash'), { timeout: 15_000 }).toContain('T393-BEFORE')
         const daemonPid = daemonPidOf(ctx!.userDataDir)
         const socket = path.join(ctx!.userDataDir, 'pty-daemon', socketFileName())
         process.kill(daemonPid, 'SIGKILL')
@@ -103,15 +103,15 @@ test.describe('T381 pty daemon failure paths', () => {
         const shown = (await termText(page, 's-crash')).split('\n').filter(Boolean).slice(-4)
         const socketLeft = fs.existsSync(socket)
         // Typing into the dead session.
-        await writeToTerminal(page, 's-crash', 'echo T381-AFTER\r')
+        await writeToTerminal(page, 's-crash', 'echo T393-AFTER\r')
         await page.waitForTimeout(1500)
-        const typedReached = (await termText(page, 's-crash')).includes('T381-AFTER\n') || /^T381-AFTER$/m.test(await termText(page, 's-crash'))
+        const typedReached = (await termText(page, 's-crash')).includes('T393-AFTER\n') || /^T393-AFTER$/m.test(await termText(page, 's-crash'))
         // A new session: a new daemon must take the dead endpoint over.
-        const opened = await api(manager, 'POST', '/v1/sessions', { path: dir, name: 'T381NEW' })
+        const opened = await api(manager, 'POST', '/v1/sessions', { path: dir, name: 'T393NEW' })
         const id = opened?.session?.id ?? opened?.id
         await page.waitForTimeout(2500)
-        await api(manager, 'POST', `/v1/sessions/${id}/input`, { text: 'echo T381-NEW-$((40+2))' })
-        await expect.poll(async () => ((await api(manager, 'GET', `/v1/sessions/${id}/output?mode=tail&lines=50`))?.lines ?? []).join('\n'), { timeout: 15_000 }).toContain('T381-NEW-42')
+        await api(manager, 'POST', `/v1/sessions/${id}/input`, { text: 'echo T393-NEW-$((40+2))' })
+        await expect.poll(async () => ((await api(manager, 'GET', `/v1/sessions/${id}/output?mode=tail&lines=50`))?.lines ?? []).join('\n'), { timeout: 15_000 }).toContain('T393-NEW-42')
         const newDaemon = daemonPidOf(ctx!.userDataDir)
         leftovers.push(newDaemon)
         results.crash = { shownLastLines: shown, socketLeftAfterKill: socketLeft, typedIntoDeadSessionReachedAShell: typedReached, newSessionWorks: true, newDaemon: newDaemon !== daemonPid }
@@ -133,10 +133,10 @@ test.describe('T381 pty daemon failure paths', () => {
         const page2: Page = await second.firstWindow()
         await page2.waitForFunction(() => Boolean((window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().length), undefined, { timeout: 30_000 })
         await page2.waitForTimeout(2000)
-        await writeToTerminal(page2, 's-two', 'echo T381-FROM-SECOND-$$\r')
+        await writeToTerminal(page2, 's-two', 'echo T393-FROM-SECOND-$$\r')
         await page2.waitForTimeout(1500)
-        const inFirst = (await termText(page, 's-two')).includes(`T381-FROM-SECOND-${shellPid}`)
-        const inSecond = (await termText(page2, 's-two')).includes(`T381-FROM-SECOND-${shellPid}`)
+        const inFirst = (await termText(page, 's-two')).includes(`T393-FROM-SECOND-${shellPid}`)
+        const inSecond = (await termText(page2, 's-two')).includes(`T393-FROM-SECOND-${shellPid}`)
         const shells = execFileSync('pgrep', ['-f', '-l', '--', '-zsh|zsh -l|zsh --login']).toString().split('\n').length
         results.twoApps = { secondAppTookTheSamePty: inSecond, firstAppSawIt: inFirst, shellPid, shellsRoughCount: shells }
         test.info().annotations.push({ type: 'two', description: JSON.stringify(results.twoApps) })
@@ -164,14 +164,14 @@ test.describe('T381 pty daemon failure paths', () => {
             return Date.now() - started
         }
         await activateSession(page, 'quiet')
-        const before = await echoLatency('T381-Q0')
-        await writeToTerminal(page, 's-flood', `yes 'T381 flood 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJ' & sleep 10; kill %1\r`)
+        const before = await echoLatency('T393-Q0')
+        await writeToTerminal(page, 's-flood', `yes 'T393 flood 0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJ' & sleep 10; kill %1\r`)
         const samples: number[] = []
         const latencies: number[] = []
         for (let i = 0; i < 4; i++) {
             await page.waitForTimeout(1500)
             samples.push(rssMb(daemonPid))
-            latencies.push(await echoLatency(`T381-Q${i + 1}`))
+            latencies.push(await echoLatency(`T393-Q${i + 1}`))
         }
         await page.waitForTimeout(6000)
         const flood = { daemonRssMbDuring: samples, daemonRssMbAfter: rssMb(daemonPid), appMainRssMb: rssMb(appPid), echoMsBefore: before, echoMsDuring: latencies, daemonAlive: alive(daemonPid) }

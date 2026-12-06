@@ -1,8 +1,8 @@
-// Shared setup for the Orca daemon test port (T377). Not a test group: the group files import it.
+// Shared setup for the Orca daemon test port (T389). Not a test group: the group files import it.
 //
 // The daemon under test is the built out/main/ptyDaemon.js, run as Electron-in-Node (ELECTRON_RUN_AS_NODE=1) the way
-// PtyDaemonClient starts it — the same setup as T374 «pty daemon protocol» and T379. Every test gets its own temp
-// userData (`climanger-t377-*`); every daemon and shell pid a test learns is SIGKILLed after it, and planted servers
+// PtyDaemonClient starts it — the same setup as T386 «pty daemon protocol» and T391. Every test gets its own temp
+// userData (`climanger-t389-*`); every daemon and shell pid a test learns is SIGKILLed after it, and planted servers
 // are closed. Fake daemons answer with made-up pids that are never put in `pids` (a SIGKILL to them could hit a
 // real process).
 import { test, expect } from '@playwright/test'
@@ -19,7 +19,7 @@ import { APP_ROOT } from '../helpers'
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 export const electronBinary = require('electron') as unknown as string
 export const daemonEntry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
-export const TMP_PREFIX = 'climanger-t377-'
+export const TMP_PREFIX = 'climanger-t389-'
 /** The environment every test shell gets: nothing from the test runner leaks into the pty. */
 export const SHELL_ENV: Record<string, string> = { PATH: '/usr/bin:/bin' }
 

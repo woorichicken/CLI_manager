@@ -8,7 +8,7 @@ import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, LaunchRes
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 
 /**
- * T378 — the terminal daemon (decision 0023) in the app, against the cross review of 384feb17 (2026-12-06).
+ * T390 — the terminal daemon (decision 0023) in the app, against the cross review of 384feb17 (2026-12-06).
  *
  *  R1  an endpoint that accepts but never answers hello (a hung daemon, or anything else on the socket) must not hold
  *      every terminal back at start — with the switch off too, since the app always asks the daemon once.
@@ -62,7 +62,7 @@ interface Home { root: string; project: string; bin: string; env: Record<string,
 
 /** A private HOME (no person's .zshrc), CODEX_HOME, CLAUDE_CONFIG_DIR and a bin folder first on PATH. */
 function home(): Home {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t378-'))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t390-'))
     const dirs = { home: path.join(root, 'home'), project: path.join(root, 'project'), bin: path.join(root, 'bin'), codex: path.join(root, 'codex'), claude: path.join(root, 'claude'), manager: path.join(root, 'manager') }
     for (const dir of Object.values(dirs)) fs.mkdirSync(dir)
     // The login shell's path_helper (/etc/zprofile) moves /opt/homebrew/bin ahead of the fake bin; put it back first,
@@ -89,7 +89,7 @@ async function api(h: Home, method: string, route: string, body?: unknown): Prom
     return { status: response.status, body: await response.json().catch(() => null) }
 }
 
-test.describe('T378 pty daemon review fixes (app)', () => {
+test.describe('T390 pty daemon review fixes (app)', () => {
     let ctx: LaunchResult | null = null
     let relaunched: ElectronApplication | null = null
     const temps: string[] = []
@@ -117,7 +117,7 @@ test.describe('T378 pty daemon review fixes (app)', () => {
 
     async function launch(h: Home, sessions: SeedSession[], keep = true): Promise<LaunchResult> {
         temps.push(h.root)
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T378WS', path: h.project, sessions }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T390WS', path: h.project, sessions }], {
             settings: { keepSessionsAcrossRestarts: keep, controlApi: { enabled: true, port: 0 } },
             env: h.env
         })
@@ -131,7 +131,7 @@ test.describe('T378 pty daemon review fixes (app)', () => {
         proc.kill('SIGKILL')
         await exited
         temps.push(userDataDir)
-        ctx!.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t378-unused-'))
+        ctx!.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t390-unused-'))
         temps.push(ctx!.userDataDir)
         return userDataDir
     }
@@ -164,8 +164,8 @@ test.describe('T378 pty daemon review fixes (app)', () => {
         await page.waitForFunction(() => ((window as unknown as { __termDebug: { ids: () => string[] } }).__termDebug.ids().length >= 1), undefined, { timeout: 30_000 })
         // The shell's prompt first: input typed before the pty exists goes nowhere (the old build never got here).
         await expect.poll(() => termText(page, 's-r1'), { timeout: 15_000, message: 'the shell starts' }).toMatch(/%\s*$/m)
-        await writeToTerminal(page, 's-r1', 'echo T378-R1-$((6*7))\r')
-        await expect.poll(() => termText(page, 's-r1'), { timeout: 15_000, message: 'the shell starts and answers' }).toContain('T378-R1-42')
+        await writeToTerminal(page, 's-r1', 'echo T390-R1-$((6*7))\r')
+        await expect.poll(() => termText(page, 's-r1'), { timeout: 15_000, message: 'the shell starts and answers' }).toContain('T390-R1-42')
     })
 
     test('R2: a taken-over agent session lets Connect/Resume in after the restart', async () => {
@@ -234,7 +234,7 @@ test.describe('T378 pty daemon review fixes (app)', () => {
         leftovers.push(daemonPid)
         const paths = ptyDaemonPaths(ctx!.userDataDir)
         await stopDaemon(daemonPid)
-        const opened = api(h, 'POST', '/v1/sessions', { path: h.project, name: 'T378R8' })
+        const opened = api(h, 'POST', '/v1/sessions', { path: h.project, name: 'T390R8' })
         // Past the client's 10 s request timeout: the app falls back to a shell of its own.
         await new Promise((resolve) => setTimeout(resolve, 12_000))
         process.kill(daemonPid, 'SIGCONT')
@@ -261,13 +261,13 @@ test.describe('T378 pty daemon review fixes (app)', () => {
         const paths = ptyDaemonPaths(ctx!.userDataDir)
         await stopDaemon(daemonPid)
         const stoppedAt = new Date().toISOString()
-        const opened = api(h, 'POST', '/v1/sessions', { path: h.project, name: 'T378R9' })
+        const opened = api(h, 'POST', '/v1/sessions', { path: h.project, name: 'T390R9' })
         // The session exists in the app (the sidebar shows it) while its spawn waits on the stopped daemon.
         let id = ''
         await expect.poll(async () => {
             const listed = await api(h, 'GET', '/v1/sessions')
             const sessions: any[] = listed.body?.sessions ?? listed.body ?? []
-            id = sessions.find((s) => s.name === 'T378R9')?.id ?? ''
+            id = sessions.find((s) => s.name === 'T390R9')?.id ?? ''
             return id
         }, { timeout: 8_000 }).not.toBe('')
         // Let the window ask for its terminal: the start is then waiting on the stopped daemon.

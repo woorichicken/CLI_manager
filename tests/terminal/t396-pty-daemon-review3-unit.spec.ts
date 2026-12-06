@@ -9,7 +9,7 @@ import * as protocol from '../../src/main/ptyDaemon/protocol'
 import { APP_ROOT } from './helpers'
 
 /**
- * T384 — the third cross review of the terminal daemon (Antigravity, 12-06, on 1a10769a), each finding checked on
+ * T396 — the third cross review of the terminal daemon (Antigravity, 12-06, on 1a10769a), each finding checked on
  * the code before it is fixed. Electron-less: the built daemon with the real client, raw protocol clients where a
  * misbehaving peer is the point, and TerminalManager (node-pty and Electron stubbed) with the real TerminalMirror.
  *
@@ -99,7 +99,7 @@ function cleanup(): void {
 }
 
 function tempDir(name: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t384-${name}-`))
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t396-${name}-`))
     dirs.push(dir)
     return dir
 }
@@ -151,7 +151,7 @@ const { TerminalManager } = require('../../src/main/TerminalManager') as typeof 
 const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
 moduleWithLoad._load = realLoad
 
-test.describe('T384 pty daemon third review (unit)', () => {
+test.describe('T396 pty daemon third review (unit)', () => {
     test.afterEach(cleanup)
 
     test('1: a session deleted while its history is parsed into main\'s mirror ends, and the app keeps its connection', async () => {
