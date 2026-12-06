@@ -567,7 +567,8 @@ function commandRanges(text: string, commands: ChatCommand[], codex: boolean, st
         const start = (match.index ?? 0) + match[1].length
         const prefix = match[2]
         const atOpening = start === opening
-        if (startOnly && !atOpening) continue
+        // agy: offset 0 only, as its menu (` /help` opens nothing on 1.5.25)
+        if (startOnly && start !== 0) continue
         const known = commands.some(
             (command) => command.name === match[3] && (command.trigger ?? '/') === prefix && (atOpening || (prefix === midPrefix && command.source !== 'builtin'))
         )

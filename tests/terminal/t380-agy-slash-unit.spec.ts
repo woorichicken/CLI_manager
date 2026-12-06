@@ -173,7 +173,48 @@ test.describe('T380 agy composer: `/` only opening the message', () => {
         expect(painted('/pitch-deck make one', true)).toEqual(['/pitch-deck'])
         expect(painted('hello\n/pitch-deck', true)).toEqual([])
         expect(painted('hello /pitch-deck', true)).toEqual([])
+        // the same opening as the menu: offset 0 (agy opens no menu for ` /zz` either, 2026-12-07)
+        expect(painted(' /help', true)).toEqual([])
+        expect(activeTrigger(' /help', 6, false, true)).toBeNull()
+        expect(painted(' /help', false)).toEqual(['/help'])
         // Claude paints a mid-message skill, as before
         expect(painted('hello /pitch-deck', false)).toEqual(['/pitch-deck'])
+    })
+})
+
+test.describe('T380 agy list cost (opt-in AGY_LIST_PERF=1)', () => {
+    test('first read on this Mac and a home that fills the folder budget', () => {
+        test.skip(!process.env.AGY_LIST_PERF, 'AGY_LIST_PERF not set')
+        const time = (run: () => ChatCommand[]) => {
+            const start = process.hrtime.bigint()
+            const list = run()
+            return { ms: Number(process.hrtime.bigint() - start) / 1e6, list }
+        }
+        const home = process.env.HOME as string
+        const cwd = process.env.AGY_LIST_CWD ?? process.cwd()
+        const mac = [0, 1, 2].map(() => time(() => lister(home, join(home, '.gemini', 'antigravity-cli'))('agy', cwd)))
+        const folders = (root: string) => {
+            try {
+                return require('fs').readdirSync(root).length as number
+            } catch {
+                return 0
+            }
+        }
+        // 3000 skill folders across the global roots: the budget runs out (AGY_MAX_FOLDERS)
+        const fake = join(root, 'perf-home')
+        for (let i = 0; i < 1600; i++) skill(join(fake, '.gemini', 'config', 'skills', `g-${i}`), { name: `g-${i}`, description: `skill ${i}` })
+        for (let i = 0; i < 1600; i++) skill(join(fake, '.agents', 'skills', `a-${i}`), { name: `a-${i}`, description: `skill ${i}` })
+        const full = [0, 1, 2].map(() => time(() => lister(fake)('agy', join(root, 'perf-cwd'))))
+        const report = {
+            mac: {
+                ms: mac.map((run) => Math.round(run.ms * 10) / 10),
+                commands: mac[0].list.length,
+                skills: mac[0].list.filter((command) => command.source !== 'builtin').length,
+                folders: { geminiConfig: folders(join(home, '.gemini', 'config', 'skills')), agents: folders(join(home, '.agents', 'skills')) }
+            },
+            budget: { ms: full.map((run) => Math.round(run.ms * 10) / 10), skillFolders: 3200, listed: full[0].list.length - 48 }
+        }
+        console.log(JSON.stringify(report))
+        expect(report.budget.listed).toBeLessThan(3200)
     })
 })
