@@ -495,6 +495,13 @@ export class TerminalManager {
             if (this.spawning.has(id)) {
                 this.cancelledStarts.add(id)
                 this.daemonStartInput.delete(id)
+            } else if (this.daemon && this.adoptable) {
+                // Kept from the previous run and not taken over yet (no view asked for it): nothing else would ever
+                // end it, and the next app would take over the deleted session again (second review #6).
+                const daemon = this.daemon
+                void this.adoptable.then((ids) => {
+                    if (ids.delete(id)) daemon.killDetached(id)
+                })
             }
             return
         }
@@ -644,6 +651,11 @@ export class TerminalManager {
         } catch (e) {
             console.warn(`[TerminalManager] history adopt(${id}) failed:`, e)
         }
+        // Deleted while its history was laid down (second review #6).
+        if (this.cancelledStarts.has(id)) {
+            daemonPty.kill()
+            return true
+        }
         this.registerPty(id, daemonPty, attach.cols, attach.rows, false)
         // Main's mirror holds the snapshot now; what the daemon held for us follows it, in order (invariant 6).
         daemonPty.confirmAttached()
@@ -672,17 +684,27 @@ export class TerminalManager {
                 return false
             } catch (e) {
                 // Another app started this session in the daemon a moment ago: take that one over, not a second shell.
-                if ((e as { running?: boolean }).running === true && (await this.adoptFromDaemon(id))) return true
+                if ((e as { running?: boolean }).running === true && (await this.adoptFromDaemon(id))) {
+                    // What was typed while the spawn was asked goes to the pty taken over (second review #8).
+                    this.flushStartInput(id)
+                    return true
+                }
                 // A session must still start: it lives in this process then, as it did before the daemon.
                 console.warn(`[TerminalManager] daemon spawn(${id}) failed; starting it in the app:`, e)
             }
         }
         if (this.cancelledStarts.has(id)) return false
         this.createTerminal(id, cwd, cols, rows, shell)
+        this.flushStartInput(id)
+        return false
+    }
+
+    /** Input queued while a daemon spawn was asked goes to the pty the session got (here or in the daemon). */
+    private flushStartInput(id: string): void {
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
+        if (!this.terminals.has(id)) return
         for (const { data, typed } of leftover ?? []) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
-        return false
     }
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
