@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
+import { spawn, type ChildProcess } from 'child_process'
 import os from 'os'
 import path from 'path'
 import { mkdirSync, writeFileSync } from 'fs'
@@ -33,6 +34,12 @@ const FIXTURES = path.join(__dirname, 'fixtures', 'claude-337-markers')
 const MARKERS = 200
 /** Diagnostic only: wait this long before each resize (lets the daemon's mirror parse what came before it). */
 const SETTLE_MS = Number(process.env.T373_SETTLE_MS) || 0
+/**
+ * Busy processes beside the daemon while it plays. A long run once lost two more markers in flap-width; 30 of them
+ * reproduced it (3 of 10 runs, old daemon), as the proof of the resize-order fix: T373_CPU_LOAD=30 --grep flap-width
+ * --repeat-each=10. Not on by default (other sessions share the machine).
+ */
+const CPU_LOAD = Number(process.env.T373_CPU_LOAD) || 0
 const RECORDINGS = ['width', 'height', 'burst', 'flap-height', 'flap-both', 'flap-width', 'compact-manual'] as const
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -60,7 +67,7 @@ const PLAYER = [
     "fs.writeFileSync(dir + '/ready', 'yes')"
 ].join('\n')
 
-interface Row { recording: string; resizes: number; missing: number[]; broken: number[]; dup: number; fragments: number; snapshotBytes: number; cols: number; rows: number; reference?: { missing: number[]; broken: number[]; dup: number } }
+interface Row { recording: string; resizes: number; saves?: number; missing: number[]; broken: number[]; dup: number; fragments: number; snapshotBytes: number; cols: number; rows: number; reference?: { missing: number[]; broken: number[]; dup: number } }
 const rows: Row[] = []
 
 function waitFor(check: () => boolean, timeoutMs: number, what: string): Promise<void> {
@@ -140,7 +147,7 @@ async function playThroughDaemon(name: string, recording: Recording, work: strin
         const verdict = markerVerdict(logicalText(term), MARKERS)
         term.dispose()
         next.disconnect()
-        return { recording: name, resizes, missing: verdict.missing, broken: verdict.broken, dup: verdict.dup.length, fragments: verdict.fragments, snapshotBytes: snapshot.snapshot.length, cols: snapshot.cols, rows: snapshot.rows }
+        return { recording: name, resizes, saves: added / 4, missing: verdict.missing, broken: verdict.broken, dup: verdict.dup.length, fragments: verdict.fragments, snapshotBytes: snapshot.snapshot.length, cols: snapshot.cols, rows: snapshot.rows }
     } finally {
         app.shutdown()
         await new Promise((resolve) => setTimeout(resolve, 300))
@@ -167,7 +174,14 @@ test.describe('T373 daemon mirror replay of the claude 2.1.337 marker recordings
     for (const name of RECORDINGS) {
         test(`${name}: the history a new app gets from the daemon holds every marker whole`, async () => {
             const recording = loadRecording(path.join(FIXTURES, `${name}.jsonl.gz`))
-            const row = await playThroughDaemon(name, recording, work)
+            const burners: ChildProcess[] = []
+            for (let i = 0; i < CPU_LOAD; i++) burners.push(spawn(process.execPath, ['-e', 'for (;;) {}'], { stdio: 'ignore' }))
+            let row: Row
+            try {
+                row = await playThroughDaemon(name, recording, work)
+            } finally {
+                for (const burner of burners) burner.kill('SIGKILL')
+            }
             // What a mirror of the same depth gets when every resize lands exactly between the chunks it fell between
             // (T366's anchored replay): the flap recordings outgrow 2000 rows with Claude's old-width copies and lose
             // their earliest markers there too — the app's own mirror (MIRROR_SCROLLBACK) has the same depth.
@@ -179,6 +193,12 @@ test.describe('T373 daemon mirror replay of the claude 2.1.337 marker recordings
             const lostByReference = new Set(name === 'compact-manual' ? [] : [...reference.missing, ...reference.broken])
             const lostHere = [...row.missing, ...row.broken].filter((n) => !lostByReference.has(n))
             expect(lostHere, 'the daemon\'s copy loses nothing a mirror of its depth keeps').toEqual([])
+            // And no less either: a resize applied before the output ahead of it was parsed made the count drift both
+            // ways (14 or 18 lost against the reference's 16 in flap-width under T373_CPU_LOAD=30). Not compact-manual,
+            // where the guard keeps on purpose what the reference loses.
+            if (name !== 'compact-manual') {
+                expect({ missing: row.missing, broken: row.broken }, 'the same markers as a mirror of its depth').toEqual({ missing: reference.missing, broken: reference.broken })
+            }
             if (!['flap-both', 'flap-width'].includes(name)) expect({ missing: row.missing, broken: row.broken }, 'nothing lost').toEqual({ missing: [], broken: [] })
         })
     }
