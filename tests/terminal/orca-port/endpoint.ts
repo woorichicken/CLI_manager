@@ -40,7 +40,6 @@ test.describe('orca endpoint/publication/testing/daemon-socket-endpoint-path.tes
     })
 
     test('never connects to a listener planted in a shared relocated dir', async () => {
-        test.fail(true, 'orca-port bug: the relocated socket folder is not checked (owner, mode) before the client connects and sends the token (catalogue G9)')
         const paths = ptyDaemonPaths(longDataRoot())
         const relocated = path.dirname(paths.socket)
         h.dirs.push(relocated)
