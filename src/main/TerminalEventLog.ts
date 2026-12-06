@@ -98,6 +98,10 @@ export class TerminalEventLog {
                 this.record(id, 'closed')
                 return
             }
+            if (exit.by === 'host') {
+                this.record(id, 'exited', 'terminal host lost')
+                return
+            }
             const detail = exit.signal ? `signal ${exit.signal}` : `exit code ${exit.exitCode}`
             this.record(id, 'exited', detail)
         })

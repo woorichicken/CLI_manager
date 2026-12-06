@@ -10,7 +10,7 @@ import { readFile } from 'fs/promises'
 import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
-import type { DaemonPty, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
+import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -111,8 +111,13 @@ export interface TerminalEvents {
 }
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
+/** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
+const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell is gone. Restart the session to continue.]\x1b[0m\r\n'
+
 export type TerminalExit =
     | { by: 'program'; exitCode: number; signal?: number }
+    /** The terminal daemon that held this pty is gone (crashed or killed): the program did not end by itself. */
+    | { by: 'host'; exitCode: number }
     | { by: 'app' }
 
 export declare interface TerminalEventBus {
@@ -1052,11 +1057,16 @@ export class TerminalManager {
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)
             })
-            ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
+            ptyProcess.onExit(({ exitCode, signal, hostLost }: DaemonPtyExit) => {
                 this.exitedPtys.add(ptyProcess)
-                if (this.terminals.get(id) === ptyProcess) {
-                    this.events.emit('exited', id, { by: 'program', exitCode, signal: signal || undefined })
+                if (this.terminals.get(id) !== ptyProcess) return
+                if (hostLost) {
+                    // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
+                    this.deliverOutput(id, HOST_LOST_LINE)
+                    this.events.emit('exited', id, { by: 'host', exitCode })
+                    return
                 }
+                this.events.emit('exited', id, { by: 'program', exitCode, signal: signal || undefined })
             })
             return
         }

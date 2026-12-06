@@ -77,10 +77,10 @@ export function checkSocketFolder(socket: string): void {
 /** A pty the daemon owns, shaped like the node-pty object TerminalManager already uses. */
 export class DaemonPty {
     private dataListeners: Array<(data: string) => void> = []
-    private exitListeners: Array<(exit: { exitCode: number; signal?: number }) => void> = []
+    private exitListeners: Array<(exit: DaemonPtyExit) => void> = []
     /** Output and an exit that came before TerminalManager listened — kept, not dropped. */
     private early: string[] = []
-    private earlyExit: { exitCode: number; signal?: number } | null = null
+    private earlyExit: DaemonPtyExit | null = null
     private exited = false
     /** The daemon's screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
     onScreenSaved?: (rows: number) => void
@@ -105,7 +105,7 @@ export class DaemonPty {
         if (early.length > 0) listener(early.join(''))
     }
 
-    onExit(listener: (exit: { exitCode: number; signal?: number }) => void): void {
+    onExit(listener: (exit: DaemonPtyExit) => void): void {
         this.exitListeners.push(listener)
         if (this.earlyExit) listener(this.earlyExit)
     }
@@ -144,13 +144,23 @@ export class DaemonPty {
     }
 
     /** @internal */
-    emitExit(exit: { exitCode: number; signal?: number }): void {
+    emitExit(exit: DaemonPtyExit): void {
         // Once: the daemon may also answer a later message for this id with an exit (G12).
         if (this.exited) return
         this.exited = true
         if (this.exitListeners.length === 0) this.earlyExit = exit
         for (const listener of this.exitListeners) listener(exit)
     }
+}
+
+/**
+ * How a daemon pty ended. `hostLost`: the connection to the daemon dropped (it crashed or was killed) — the program
+ * did not exit, its host did, as Orca tells «agent process lost» from a program exit (catalogue G13).
+ */
+export interface DaemonPtyExit {
+    exitCode: number
+    signal?: number
+    hostLost?: true
 }
 
 /** The daemon did not start a pty. `running`: it already runs one with that id (another app started it). */
@@ -410,7 +420,7 @@ export class PtyDaemonClient {
                 // The daemon is gone (a crash, or someone killed it): so are its ptys, as a crashed app's were.
                 const lost = [...this.ptys.values()]
                 this.ptys.clear()
-                for (const p of lost) p.emitExit({ exitCode: -1 })
+                for (const p of lost) p.emitExit({ exitCode: -1, hostLost: true })
                 this.onLost?.()
             })
             socket.write(JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL } satisfies ClientMessage) + '\n')

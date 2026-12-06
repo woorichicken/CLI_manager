@@ -23,13 +23,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
-### 🐛 터미널 데몬 — 데몬이 죽으면 그 세션은 안내 없이 죽은 터미널로 남는다
-- Date: 2026-12-06
-- Where: `src/main/ptyDaemon/PtyDaemonClient.ts`(연결이 끊기면 모든 `DaemonPty` 에 `exit -1`) → `TerminalManager` 는 평범한 프로그램 종료로 받는다. Settings › Terminal «Keep Sessions Across Restarts»(Preview, 기본 끔)일 때만.
-- What: 앱이 도는 중 데몬을 SIGKILL 하면 그 세션 화면에는 마지막 줄만 있고 종료 안내가 없으며, 친 글은 아무 셸에도 안 간다(T381 crash). 새 세션은 새 데몬이 받아 잘 된다. 「데몬을 잃었다」와 「프로그램이 끝났다」를 못 가른다(T377 G13 `test.fail`).
-- Surfaced by: pty-daemon-develop-1206 5단계.
-- Fix direction: 연결 끊김을 `exit` 와 다른 사건으로 올리고(generation 비교) 화면에 「Terminal host stopped — Restart」 한 줄.
-
 ### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
 - Date: 2026-12-06
 - Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.
