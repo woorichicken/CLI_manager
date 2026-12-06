@@ -28,7 +28,9 @@ the snapshot file's `for` loop is one call site (5 generated cases, listed insid
 
 ## Summary
 
-**After the Orca-design pass (2026-12-07, protocol 2 — `~/briefs/pty-daemon-orca-dev-1206.md`):**
+**Current — the Orca-design pass (2026-12-07, protocol 2; protocol 3 since the fifth review changed only the contract
+row's shapes, no row moved) — `~/briefs/pty-daemon-orca-dev-1206.md`.** The counts further down are earlier states,
+kept as a record; this table and the «T389 runs 81 tests» line below it are the ones that hold.
 
 | Source | Original cases | port | fixme | n/a |
 | --- | ---: | ---: | ---: | ---: |
@@ -51,6 +53,8 @@ the snapshot file's `for` loop is one call site (5 generated cases, listed insid
 - T389 runs 81 tests: 50 pass, 0 `test.fail`, 31 `test.fixme`. T397 (`../t397-pty-daemon-orca-design-unit.spec.ts`)
   holds the cases this pass found by design rather than by a ported Orca test (incarnation exit, dropped-connection
   spawn adopted, token race, protocol-1 daemon left alone).
+
+### Earlier counts (record — superseded by the table above)
 
 After the cross-review fixes (working tree on top of `384feb17`: R1, R4, R5, R6, S1, S2), as ported in T389:
 
@@ -81,8 +85,13 @@ As first catalogued (against `384feb17` alone): 23 / 23 / 230, 2 / 1 / 1, 9 / 2 
   and are plain tests.
 - The 65535×65535 half of the Rust torture row stays a fixme: run as-is it would make the daemon allocate ~51 GB.
 
-T389 runs 77 tests: 40 pass, 5 `test.fail`, 32 `test.fixme` (the snapshot loop row generates 5 fixme tests; each
-`it.each` row is one test).
+Then (superseded): T389 ran 77 tests: 40 pass, 5 `test.fail`, 32 `test.fixme` (the snapshot loop row generates 5
+fixme tests; each `it.each` row is one test).
+
+**Known gap in both the daemon and main's mirror (not a ported row):** G14 — the attach snapshot is the stock
+serializer, and so is `TerminalMirror.snapshot`, which a reopened window and a reloaded renderer draw from. A
+wrap-pending cursor and a scroll region are lost on either path; through the daemon it is T398 3a · 3b (`test.fail`).
+The fix is one serializer both use — waiting on a person (a shared module).
 
 Design differences that decide most n/a rows (from 0023 and the code):
 
@@ -95,7 +104,7 @@ Design differences that decide most n/a rows (from 0023 and the code):
 | shell-readiness markers, typeahead barrier, startup command injection | none; the app types start commands itself (Control API invariant 4) |
 | fenced / idle-guarded kill with incarnation ids, process inspection | since protocol 2: `gen` incarnation on every message and a fenced `kill { id, gen }`; no idle guard and no process inspection — the app does PID walks itself |
 | several protocols attachable at once, router, legacy retirement, handover | one protocol per socket (`v<n>.sock`); a new protocol starts its own daemon; no handover (stage 2) |
-| producer pause, per-session backlog caps, stall shedding | none — `send()` ignores `write()`'s return |
+| producer pause, per-session backlog caps, stall shedding | since protocol 2: per (client, pty) queues 200/32 KiB, keep-tail + `gap` after 60 s (no client is shed) |
 
 ---
 

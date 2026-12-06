@@ -144,15 +144,20 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   leftover is replaced, once proven dead, still the same entry and dead again, with one `rename` — never
   unlink-then-link, which left the name missing 125 times in 15 rounds (T398 6a; Orca `src/main/daemon/AGENTS.md`).
   The final probe and the rename are two calls (Orca's residual risk too). A daemon never removes the shared name on
-  exit, only its own private one. A connection that says no hello in 10 s is closed (T398 6c). The token is still
-  written by the client that finds none, not once by the daemon as in Orca — not reproduced as a fault (T398 5,
-  T397 e). The daemon trusts the socket folder it is given; the client checks it (G9) — checking in the daemon too
-  needs that check moved to a module both use. T391 R5 did not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
+  exit, only its own private one. A connection that says no hello in 10 s is closed (T398 6c), and before hello
+  a line may be 64 KiB (Orca's hello cap; 64 MiB after — T399 3). The token is written by the client that finds none,
+  once and whole since the fifth review: under a private name, then linked into place (two app processes: read empty
+  every round and written twice in some before — T398 5; Orca writes it once, endpoint.rs). The daemon trusts the
+  socket folder it is given; only the client checks it (G9). Not fixed — the check in the daemon too needs it in a
+  module both use, a person's decision. T391 R5 did not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
   Cmd+K are not passed to the other (R7, `docs/found-defects.md`).
 - **Exited ptys** (fourth review, 12-07): one whose exit a client heard is dropped with its mirror; one that ended
   with no client attached stays — with its last screen, for the app that comes back — at most 8, oldest dropped first
   (Orca keeps up to 1000 tombstones but only the id). 40 exited ptys of 2,500 lines: daemon 199 MB and 1 listed, before
-  339 MB and 41 listed (T398 1a · 1b).
+  339 MB and 41 listed (T398 1a · 1b). The app that finds one is not taking over a running session (fifth review):
+  its last screen becomes the restored history under the usual «Restored from previous session» line — newer than the
+  disk copy, which it replaces — and the session starts a new shell with its start or resume command typed, as
+  without the daemon (T399 1, T400).
 - **Orphans.** A pty whose session was deleted while no app was connected stays in the daemon until the app kills it;
   the prototype does not reconcile the daemon's list with the sidebar at startup (loop terminals are not in the
   sidebar, so a naive prune would kill them).
@@ -166,11 +171,19 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   daemon to 1.3 GB (T391 R6); the 2026-12-06 fix (4 MB per client, stalled client closed) ended every session of a
   slow app. T393 (10 s `yes` flood beside 41 idle shells, 2026-12-06 build): daemon 115–145 MB, a quiet session echoes
   in 0.26–0.55 s. 42 idle shells: daemon 71 MB, ~0 % CPU.
-- **Incarnations** (protocol 2, Orca `incarnationId`): a spawn carries a `gen` the client picks; every output, exit and
+- **Incarnations** (protocol 2; protocol 3 adds the confirmation, below — Orca `incarnationId`): a spawn carries a `gen` the client picks; every output, exit and
   saved names it, as do input, resize, clear and kill from the client. A late message about a pty that ended or was
   killed never reaches the pty that took its id next, and a late kill never ends it. A spawn whose connection dropped
   is taken over from the daemon (the app asks for the id again), not started a second time in the app. A session
-  deleted before any view took it over is killed by the incarnation the startup list gave (T398 7).
+  deleted before any view took it over is killed by the incarnation the startup list gave (T398 7). Since protocol 3
+  (fifth review) `attached` names the incarnation it confirms and an attach drops the client's queue on any other
+  incarnation of the id (Orca detaches the earlier attach): a client still holding the old one's queue after another
+  app restarted the id confirmed that one, and the new one's output stayed held for good (T399 2). Protocol 2 never
+  shipped; a daemon of another protocol is left alone (T397 v). `shutdown` is answered once every pty is ended and
+  the quit paths wait for it (≤ 3 s — a shutdown still in the app's write buffer went with the app, T399 6b). A
+  daemon that could not be reached is not asked again for 30 s; new terminals start in the app meanwhile (Orca's
+  degraded routing; 10.4 s per terminal before — T399 6a). After a reattach `getSize` is the daemon's size (T399 4);
+  a takeover marks the history for the next disk save (T400).
 - **Reattach — how this keeps 0008** (fourth review): main's mirror stays the one history views, the Control API and
   the phone read. When it can no longer be that — a keep-tail `gap` dropped output, or the connection dropped while
   the daemon ran on — the app attaches to the same pty again and main's mirror takes the daemon's snapshot whole
