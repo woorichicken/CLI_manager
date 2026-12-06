@@ -22,7 +22,9 @@ import { dropletFor, nextSeen } from '../../src/renderer/src/phone/droplets'
  *    - `/api/phone/sessions` reports `agent: 'agy'` and `agent: 'opencode'`;
  *    - opening each row shows the Chat tab (`phone-lens-chat`) active and renders the seeded turns;
  *    - sending from the phone Chat reaches the mock and its answer appears in Chat;
- *    - unsupported controls stay absent (no `chat-fork`, read-only model chip, empty `/` commands,
+ *    - agy's `/` commands are listed (75c9209c — its built-ins, the same list as the Mac's) and the phone's
+ *      composer opens the menu for a `/` opening the message; OpenCode's list stays empty;
+ *    - unsupported controls stay absent (no `chat-fork`, read-only model chip,
  *      no question card on agy's `ASK` dialog and follow-up send refused as `asking a question`).
  */
 
@@ -220,12 +222,12 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
     await expect(phone.locator(row(AGY_SESSION_ID))).toBeVisible({ timeout: 15_000 })
     await expect(phone.locator(row(OC_SESSION_ID))).toBeVisible({ timeout: 15_000 })
 
-    // --- /api/phone/sessions reports agent: 'agy' and 'opencode', and no `/` commands --------------
+    // --- /api/phone/sessions reports agent: 'agy' and 'opencode'; agy's `/` commands, none for OpenCode ---
     const sessions = await phone.evaluate(async () => ((await (await fetch('/api/phone/sessions')).json()) as { sessions: PhoneSession[] }).sessions)
     expect(sessions.find((s) => s.id === AGY_SESSION_ID)?.agent).toBe('agy')
     expect(sessions.find((s) => s.id === OC_SESSION_ID)?.agent).toBe('opencode')
-    const agyCommands = await phone.evaluate(async (id) => (await (await fetch(`/api/phone/chat/${id}/commands`)).json()) as { commands: unknown[] }, AGY_SESSION_ID)
-    expect(agyCommands.commands).toEqual([])
+    const agyCommands = await phone.evaluate(async (id) => (await (await fetch(`/api/phone/chat/${id}/commands`)).json()) as { commands: Array<{ name: string; source: string }> }, AGY_SESSION_ID)
+    expect(agyCommands.commands.filter((command) => command.source === 'builtin').map((command) => command.name)).toEqual(expect.arrayContaining(['help', 'credits', 'projects']))
     const ocCommands = await phone.evaluate(async (id) => (await (await fetch(`/api/phone/chat/${id}/commands`)).json()) as { commands: unknown[] }, OC_SESSION_ID)
     expect(ocCommands.commands).toEqual([])
 
@@ -247,6 +249,11 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
     await expect(agyChat.getByTestId('chat-fork')).toHaveCount(0)
 
     const agyComposer = agyChat.getByTestId('chat-composer')
+    // the `/` menu opening the message (75c9209c), shut after words
+    await agyComposer.fill('/cred')
+    await expect(agyChat.getByTestId('chat-complete-row').filter({ hasText: '/credits' })).toHaveCount(1, { timeout: 10_000 })
+    await agyComposer.fill('hi /cred')
+    await expect(agyChat.getByTestId('chat-complete')).toHaveCount(0)
     await agyComposer.fill('hello from phone agy')
     await tap(cdp, phone, '[data-testid="chat-send"]')
     await waitForBufferText(page, AGY_SESSION_ID, 'ANSWER[3]: hello from phone agy', 15_000)

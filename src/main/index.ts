@@ -915,7 +915,7 @@ const conversationService = new ConversationService({
         return null
     },
     reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
-    listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
+    listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome, agyHome }),
     remoteCommands: {
         read: (id) => {
             const host = sessionById(id)?.remote?.host

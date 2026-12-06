@@ -108,8 +108,8 @@ export type ConversationAgent = 'claude' | 'codex'
 
 /**
  * Every agent whose conversation the chat reads. `ConversationAgent` stays the agents the chat can
- * also drive (send, Stop, fork, question cards, `/` commands): a function typed with it cannot be
- * handed another agent by mistake. Antigravity CLI (`agy`) and OpenCode (`opencode`) are read only so far.
+ * also drive (fork, question cards): a function typed with it cannot be handed another agent by mistake.
+ * Antigravity CLI (`agy`) and OpenCode (`opencode`) are read and sent to; agy's `/` menu is `CommandAgent`.
  */
 export type ChatAgent = ConversationAgent | 'agy' | 'opencode'
 
@@ -132,6 +132,16 @@ export function chatAgentOf(cliToolName: string | null | undefined): ChatAgent |
 /** The agents the chat drives (see ChatAgent). */
 export function drivesChat(agent: ChatAgent | null): agent is ConversationAgent {
     return agent === 'claude' || agent === 'codex'
+}
+
+/**
+ * The agents whose `/` commands the chat's menu lists: the driven ones, and Antigravity CLI (75c9209c — its
+ * skills and built-ins; a picked one is only typed into the box and sent the usual way). OpenCode lists none yet.
+ */
+export type CommandAgent = ConversationAgent | 'agy'
+
+export function listsCommands(agent: ChatAgent | null): agent is CommandAgent {
+    return drivesChat(agent) || agent === 'agy'
 }
 
 /** One option of a question menu read off the screen. */

@@ -104,6 +104,8 @@ export interface ComposerProps {
     transport: ChatTransport
     agentName: string
     codex: boolean
+    /** `/` commands only opening the message (Antigravity CLI) — no menu or blue word after words or on a later line */
+    slashAtStartOnly?: boolean
     working: boolean
     /** a question card is on screen: its option numbers can be typed here */
     promptOptions: number[] | null
@@ -147,7 +149,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, slashAtStartOnly = false, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => readDraft(sessionId))
@@ -341,7 +343,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     )
 
     // ---- completion menu -------------------------------------------------------------------
-    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex)
+    const trigger = menuDismissed ? null : activeTrigger(text, caret, codex, slashAtStartOnly)
     // the menu needs the list, and so does telling which words in the draft are commands
     // once each: a list saved with the same phrase twice draws one chip (the chip is keyed by its text)
     const quickReplies = [...new Set((preferences.quickReplies ?? DEFAULT_QUICK_REPLIES).filter((reply) => reply.trim()))]
@@ -426,8 +428,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // Only the command reads light blue, wherever it stands (85259f8e · 1fcd9008 · e833d0b9), and a session picked
     // with `@` (a9ed0f1c). A textarea has one colour, so its words go transparent and a copy underneath paints them.
     const pieces = useMemo(
-        () => composerPieces(text, { commands: commands && wantsCommands ? commands : null, codex, sessionName: mentionNameFor }),
-        [text, commands, wantsCommands, codex]
+        () => composerPieces(text, { commands: commands && wantsCommands ? commands : null, codex, startOnly: slashAtStartOnly, sessionName: mentionNameFor }),
+        [text, commands, wantsCommands, codex, slashAtStartOnly]
     )
     const painted = pieces.some((piece) => piece.kind !== null)
     useLayoutEffect(() => {
