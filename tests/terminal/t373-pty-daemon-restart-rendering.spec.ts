@@ -6,9 +6,9 @@ import { launchAppWithWorkspaces, closeApp, termText, termState, writeToTerminal
 import { markerVerdict, MarkerVerdict } from './marker-replay'
 
 /**
- * T372 — the terminal daemon (decision 0023) across an app restart, judged by the rendering invariants.
+ * T373 — the terminal daemon (decision 0023) across an app restart, judged by the rendering invariants.
  *
- * T371 proves a shell survives. These prove the screen does: what the person sees after the next app takes a pty over
+ * T372 proves a shell survives. These prove the screen does: what the person sees after the next app takes a pty over
  * must be what they would have seen had the app never gone away.
  *
  *  1. A program streams numbered marker lines; the app is SIGKILLed mid-stream and started again at a different
@@ -183,7 +183,7 @@ function brief(v: MarkerVerdict): { missing: number[]; broken: number[]; dup: nu
     return { missing: v.missing, broken: v.broken, dup: v.dup }
 }
 
-test.describe('T372 pty daemon restart rendering', () => {
+test.describe('T373 pty daemon restart rendering', () => {
     let ctx: LaunchResult | null = null
     let relaunched: ElectronApplication | null = null
     const temps: string[] = []
@@ -203,10 +203,10 @@ test.describe('T372 pty daemon restart rendering', () => {
     })
 
     async function launch(name: string, sessions: SeedSession[]): Promise<Run> {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t372-${name}-`))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t373-${name}-`))
         temps.push(dir)
         const env = { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: `T372${name.toUpperCase()}`, path: dir, sessions }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: `T373${name.toUpperCase()}`, path: dir, sessions }], {
             settings: { keepSessionsAcrossRestarts: true, controlApi: { enabled: true, port: 0 } },
             env
         })
@@ -223,7 +223,7 @@ test.describe('T372 pty daemon restart rendering', () => {
         await exited
         temps.push(run.userDataDir)
         // closeApp deletes ctx.userDataDir; point it at a throwaway folder so the relaunch keeps the real one.
-        ctx!.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-unused-'))
+        ctx!.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-unused-'))
         temps.push(ctx!.userDataDir)
         expect(alive(pid), 'the daemon outlives the app').toBe(true)
         return pid
@@ -248,7 +248,7 @@ test.describe('T372 pty daemon restart rendering', () => {
     }
 
     test('markers streamed across a SIGKILL are all there, once and whole, after a relaunch at another window size', async () => {
-        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-prog-'))
+        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-prog-'))
         temps.push(dir0)
         const done = path.join(dir0, 'markers-done')
         const run = await launch('markers', [{ id: 's-markers', name: 'markers', initialCommand: markerProgram(dir0, done) }])
@@ -275,15 +275,15 @@ test.describe('T372 pty daemon restart rendering', () => {
     })
 
     test('hidden sessions taken over at restart get no SIGWINCH; showing one resizes it once', async () => {
-        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-prog-'))
+        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-prog-'))
         temps.push(dir0)
         const files = { a: path.join(dir0, 'h1.txt'), b: path.join(dir0, 'h2.txt'), v: path.join(dir0, 'v.txt') }
         const run = await launch('hidden', [
-            { id: 's-visible', name: 'T372VISIBLE', initialCommand: sizeRecorder(dir0, 'v', files.v) },
-            { id: 's-hidden-1', name: 'T372HIDDEN1', initialCommand: sizeRecorder(dir0, 'h1', files.a) },
-            { id: 's-hidden-2', name: 'T372HIDDEN2', initialCommand: sizeRecorder(dir0, 'h2', files.b) }
+            { id: 's-visible', name: 'T373VISIBLE', initialCommand: sizeRecorder(dir0, 'v', files.v) },
+            { id: 's-hidden-1', name: 'T373HIDDEN1', initialCommand: sizeRecorder(dir0, 'h1', files.a) },
+            { id: 's-hidden-2', name: 'T373HIDDEN2', initialCommand: sizeRecorder(dir0, 'h2', files.b) }
         ])
-        await activateSession(ctx!.page, 'T372VISIBLE')
+        await activateSession(ctx!.page, 'T373VISIBLE')
         await expect.poll(() => [files.a, files.b, files.v].every((f) => readSizes(f).length >= 1), { timeout: 20_000 }).toBe(true)
         await ctx!.page.waitForTimeout(1000)
         const startA = readSizes(files.a)
@@ -293,9 +293,9 @@ test.describe('T372 pty daemon restart rendering', () => {
 
         // Same window size: taking the ptys over must not resize anything.
         const next = await relaunch(run)
-        await next.getByText('T372VISIBLE').first().waitFor({ timeout: 30_000 })
+        await next.getByText('T373VISIBLE').first().waitFor({ timeout: 30_000 })
         await next.waitForFunction(() => ((window as unknown as { __termDebug: { ids: () => string[] } }).__termDebug.ids().length >= 3), undefined, { timeout: 30_000 })
-        await activateSession(next, 'T372VISIBLE')
+        await activateSession(next, 'T373VISIBLE')
         await next.waitForTimeout(2500)
         expect(readSizes(files.a), 'hidden 1: no SIGWINCH from the takeover').toEqual(startA)
         expect(readSizes(files.b), 'hidden 2: no SIGWINCH from the takeover').toEqual(startB)
@@ -313,7 +313,7 @@ test.describe('T372 pty daemon restart rendering', () => {
         expect({ rows: hiddenView!.rows, cols: hiddenView!.cols }, 'a hidden view keeps its pty\'s size').toEqual(startA.at(-1))
 
         // Shown: one resize to the box, view and pty agree.
-        await activateSession(next, 'T372HIDDEN1')
+        await activateSession(next, 'T373HIDDEN1')
         await next.waitForTimeout(2000)
         const sizesA = readSizes(files.a)
         const shown = await termState(next, 's-hidden-1')
@@ -324,7 +324,7 @@ test.describe('T372 pty daemon restart rendering', () => {
     })
 
     test('a full-screen program on the alternate screen is on screen after the takeover, and leaving it restores the normal screen', async () => {
-        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-prog-'))
+        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-prog-'))
         temps.push(dir0)
         const ready = path.join(dir0, 'alt-ready')
         const run = await launch('alt', [{ id: 's-alt', name: 'alt', initialCommand: altScreenProgram(dir0, ready) }])
@@ -353,7 +353,7 @@ test.describe('T372 pty daemon restart rendering', () => {
     })
 
     test('UTF-8 cut across reads and across the reattach boundary arrives whole: no U+FFFD, each line once', async () => {
-        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-prog-'))
+        const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-prog-'))
         temps.push(dir0)
         const done = path.join(dir0, 'utf-done')
         const run = await launch('utf', [{ id: 's-utf', name: 'utf', initialCommand: utf8Program(dir0, done) }])

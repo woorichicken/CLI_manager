@@ -342,7 +342,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
             h.cols = m.cols
             h.rows = m.rows
             // After the output that came before it is parsed: xterm parses writes later (in slices, yielding under load),
-            // and a resize applied now laid that old-size output into the new size — under CPU load T373 flap-width lost
+            // and a resize applied now laid that old-size output into the new size — under CPU load T374 flap-width lost
             // 0–2 more markers at the scrollback cap, a different number each run. Same function as the app's mirror and
             // the renderer (rendering invariant 7).
             h.mirror.write('', () => {
@@ -387,7 +387,7 @@ function serve(client: net.Socket): void {
     client.on('data', (chunk: string) => {
         if (client.destroyed) return
         // No line ends in this chunk: only count it. Scanning and measuring the whole buffer on every chunk made a
-        // 66 MB line cost minutes of CPU before the limit was reached (T376 S2).
+        // 66 MB line cost minutes of CPU before the limit was reached (T377 S2).
         if (chunk.indexOf('\n') < 0) {
             bufferBytes += Buffer.byteLength(chunk)
             if (bufferBytes > PTY_DAEMON_MAX_LINE_BYTES) {

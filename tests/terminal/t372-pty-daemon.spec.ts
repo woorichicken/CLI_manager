@@ -7,7 +7,7 @@ import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, LaunchRes
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 
 /**
- * T371 — the terminal daemon keeps sessions alive while the app is gone (decision 0023, Preview).
+ * T372 — the terminal daemon keeps sessions alive while the app is gone (decision 0023, Preview).
  *
  * With Settings › Terminal «Keep Sessions Across Restarts» on, a new pty is spawned by a separate process
  * (out/main/ptyDaemon.js run as the app's executable with ELECTRON_RUN_AS_NODE=1). The app is killed with SIGKILL —
@@ -51,7 +51,7 @@ function count(text: string, needle: RegExp): number {
     return text.match(needle)?.length ?? 0
 }
 
-test.describe('T371 pty daemon', () => {
+test.describe('T372 pty daemon', () => {
     let ctx: LaunchResult | null = null
     let relaunched: ElectronApplication | null = null
     const temps: string[] = []
@@ -72,22 +72,22 @@ test.describe('T371 pty daemon', () => {
     })
 
     test('a shell in the daemon outlives a killed app and the next app takes it over', async () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t371-'))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-'))
         temps.push(dir)
         const env = { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
         ctx = await launchAppWithWorkspaces([{
             id: 'ws',
-            name: 'T371WS',
+            name: 'T372WS',
             path: dir,
-            sessions: [{ id: 's-daemon', name: 'daemon shell', initialCommand: 'echo T371-INIT-$((3+4))' }]
+            sessions: [{ id: 's-daemon', name: 'daemon shell', initialCommand: 'echo T372-INIT-$((3+4))' }]
         }], { settings: { keepSessionsAcrossRestarts: true }, env })
         const page = ctx.page
-        await expect.poll(() => termText(page, 's-daemon'), { timeout: 20_000 }).toContain('T371-INIT-7')
+        await expect.poll(() => termText(page, 's-daemon'), { timeout: 20_000 }).toContain('T372-INIT-7')
 
         const pidFile = path.join(dir, 'shell-pid')
         const hupFile = path.join(dir, 'hup')
-        await writeToTerminal(page, 's-daemon', `echo $$ > '${pidFile}'; trap 'echo HUP >> ${hupFile}' HUP; for i in $(seq 1 ${LINES}); do echo T371-LINE-$i; done; echo T371-DONE-$((1+1))\r`)
-        await expect.poll(() => termText(page, 's-daemon'), { timeout: 20_000 }).toContain('T371-DONE-2')
+        await writeToTerminal(page, 's-daemon', `echo $$ > '${pidFile}'; trap 'echo HUP >> ${hupFile}' HUP; for i in $(seq 1 ${LINES}); do echo T372-LINE-$i; done; echo T372-DONE-$((1+1))\r`)
+        await expect.poll(() => termText(page, 's-daemon'), { timeout: 20_000 }).toContain('T372-DONE-2')
         const shellPid = Number(fs.readFileSync(pidFile, 'utf8').trim())
         const appPid = ctx.app.process().pid!
         const daemonPid = parentOf(shellPid)
@@ -100,7 +100,7 @@ test.describe('T371 pty daemon', () => {
         expect(fs.statSync(path.join(ctx.userDataDir, 'pty-daemon', 'token')).mode & 0o777).toBe(0o600)
 
         // Prints while no app is attached: the daemon must keep it.
-        await writeToTerminal(page, 's-daemon', `(sleep 2; echo T371-WHILE-AWAY-$((2+3))) &\r`)
+        await writeToTerminal(page, 's-daemon', `(sleep 2; echo T372-WHILE-AWAY-$((2+3))) &\r`)
 
         const proc = ctx.app.process()
         const exited = new Promise((resolve) => proc.once('exit', resolve))
@@ -109,7 +109,7 @@ test.describe('T371 pty daemon', () => {
         const userDataDir = ctx.userDataDir
         temps.push(userDataDir)
         // closeApp would delete userData; the relaunch below needs it.
-        ctx.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t371-unused-'))
+        ctx.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-unused-'))
         temps.push(ctx.userDataDir)
 
         await new Promise((resolve) => setTimeout(resolve, 3000))
@@ -129,17 +129,17 @@ test.describe('T371 pty daemon', () => {
         })
         const next = await relaunched.firstWindow()
         await waitForTerminals(next, 1)
-        await expect.poll(() => termText(next, 's-daemon'), { timeout: 20_000 }).toContain('T371-WHILE-AWAY-5')
+        await expect.poll(() => termText(next, 's-daemon'), { timeout: 20_000 }).toContain('T372-WHILE-AWAY-5')
         const text = await termText(next, 's-daemon')
         // Every line, once, in order (cross review S3: first and last alone would pass with lines dropped or repeated).
-        // The command line that printed them also holds `T371-LINE-$i` — only whole numbered lines count.
-        const numbered = [...text.matchAll(/^T371-LINE-(\d+)$/gm)].map((m) => Number(m[1]))
+        // The command line that printed them also holds `T372-LINE-$i` — only whole numbered lines count.
+        const numbered = [...text.matchAll(/^T372-LINE-(\d+)$/gm)].map((m) => Number(m[1]))
         expect(numbered, 'history drawn once, every line in order').toEqual(Array.from({ length: LINES }, (_, i) => i + 1))
-        expect(count(text, /T371-INIT-7/g), 'start command not typed again').toBe(1)
+        expect(count(text, /T372-INIT-7/g), 'start command not typed again').toBe(1)
         expect(text, 'taken over, not restored from disk').not.toContain(RESTORED_MARKER)
 
-        await writeToTerminal(next, 's-daemon', 'echo T371-PID-$$\r')
-        await expect.poll(() => termText(next, 's-daemon'), { timeout: 10_000 }).toContain(`T371-PID-${shellPid}`)
+        await writeToTerminal(next, 's-daemon', 'echo T372-PID-$$\r')
+        await expect.poll(() => termText(next, 's-daemon'), { timeout: 10_000 }).toContain(`T372-PID-${shellPid}`)
         expect(alive(shellPid)).toBe(true)
         expect(fs.existsSync(hupFile)).toBe(false)
 
@@ -151,27 +151,27 @@ test.describe('T371 pty daemon', () => {
     })
 
     test('with the switch off the shell stays the app\'s own child and no daemon starts', async () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t371-off-'))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-off-'))
         temps.push(dir)
         ctx = await launchAppWithWorkspaces([{
             id: 'ws',
-            name: 'T371OFF',
+            name: 'T372OFF',
             path: dir,
             sessions: [{ id: 's-local', name: 'local shell' }]
         }], { env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') } })
         const pidFile = path.join(dir, 'shell-pid')
-        await writeToTerminal(ctx.page, 's-local', `echo $$ > '${pidFile}'; echo T371-OFF-$((1+1))\r`)
-        await expect.poll(() => termText(ctx!.page, 's-local'), { timeout: 20_000 }).toContain('T371-OFF-2')
+        await writeToTerminal(ctx.page, 's-local', `echo $$ > '${pidFile}'; echo T372-OFF-$((1+1))\r`)
+        await expect.poll(() => termText(ctx!.page, 's-local'), { timeout: 20_000 }).toContain('T372-OFF-2')
         const shellPid = Number(fs.readFileSync(pidFile, 'utf8').trim())
         expect(parentOf(shellPid)).toBe(ctx.app.process().pid)
         expect(fs.existsSync(path.join(ctx.userDataDir, 'pty-daemon'))).toBe(false)
     })
 
     test('turning the switch on in Settings sends the next new session to the daemon; the open one stays', async () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t371-ui-'))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-ui-'))
         temps.push(dir)
         const manager = path.join(dir, 'manager')
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T371UI', path: dir, sessions: [{ id: 's-before', name: 'before' }] }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T372UI', path: dir, sessions: [{ id: 's-before', name: 'before' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: manager, CODEX_HOME: path.join(dir, 'codex') }
         })
@@ -186,10 +186,10 @@ test.describe('T371 pty daemon', () => {
         await expect(toggle).toHaveAttribute('aria-checked', 'false')
         await toggle.click()
         await expect(toggle).toHaveAttribute('aria-checked', 'true')
-        if (process.env.T371_SHOTS) {
-            fs.mkdirSync(process.env.T371_SHOTS, { recursive: true })
+        if (process.env.T372_SHOTS) {
+            fs.mkdirSync(process.env.T372_SHOTS, { recursive: true })
             await row.scrollIntoViewIfNeeded()
-            await modal.screenshot({ path: path.join(process.env.T371_SHOTS, 'settings-terminal-keep-sessions.png') })
+            await modal.screenshot({ path: path.join(process.env.T372_SHOTS, 'settings-terminal-keep-sessions.png') })
         }
         await page.getByRole('button', { name: 'Save', exact: true }).click()
         await expect.poll(() => {
@@ -209,7 +209,7 @@ test.describe('T371 pty daemon', () => {
         const before = path.join(dir, 'pid-before')
         const after = path.join(dir, 'pid-after')
         await writeToTerminal(page, 's-before', `echo $$ > '${before}'\r`)
-        const opened = await api('POST', '/v1/sessions', { path: dir, name: 'T371NEW' })
+        const opened = await api('POST', '/v1/sessions', { path: dir, name: 'T372NEW' })
         const newId: string = opened.session?.id ?? opened.id
         expect(newId, JSON.stringify(opened)).toBeTruthy()
         await expect.poll(async () => (await api('POST', `/v1/sessions/${newId}/input`, { text: `echo $$ > '${after}'` })).ok ?? true, { timeout: 15_000 }).toBeTruthy()
@@ -228,7 +228,7 @@ test.describe('T371 pty daemon', () => {
  * The daemon on its own (no app window): the built out/main/ptyDaemon.js run as Electron-in-Node mode, driven by the
  * app's real client (PtyDaemonClient) and a raw socket for what the client never sends.
  */
-test.describe('T371 pty daemon protocol', () => {
+test.describe('T372 pty daemon protocol', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const electronBinary = require('electron') as unknown as string
     const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
@@ -245,7 +245,7 @@ test.describe('T371 pty daemon protocol', () => {
     })
 
     async function startClient(idleMs?: number) {
-        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t371p-'))
+        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372p-'))
         dirs.push(userData)
         if (idleMs) process.env.CLIMANAGER_PTY_DAEMON_IDLE_MS = String(idleMs)
         const client = new PtyDaemonClient(ptyDaemonPaths(userData), { execPath: electronBinary, entry })
@@ -288,7 +288,7 @@ test.describe('T371 pty daemon protocol', () => {
     test('a second client attaching mid-stream gets history then live output with no gap and no repeat', async () => {
         const { client, paths } = await startClient()
         const ticking = await client.spawn({
-            id: 'tick', file: '/bin/sh', args: ['-c', 'i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo "T371-TICK $i"; sleep 0.005; done; sleep 30'],
+            id: 'tick', file: '/bin/sh', args: ['-c', 'i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo "T372-TICK $i"; sleep 0.005; done; sleep 30'],
             cwd: os.tmpdir(), cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' }
         })
         expect(ticking.pid).toBeGreaterThan(0)
@@ -301,8 +301,8 @@ test.describe('T371 pty daemon protocol', () => {
         taken!.pty.onData((data) => { live += data })
         await new Promise((resolve) => setTimeout(resolve, 300)) // output keeps arriving and is held
         taken!.pty.confirmAttached()
-        await expect.poll(() => /T371-TICK 400\b/.test(live), { timeout: 15_000 }).toBe(true)
-        const ticks = [...(taken!.attach.snapshot + live).matchAll(/T371-TICK (\d+)/g)].map((m) => Number(m[1]))
+        await expect.poll(() => /T372-TICK 400\b/.test(live), { timeout: 15_000 }).toBe(true)
+        const ticks = [...(taken!.attach.snapshot + live).matchAll(/T372-TICK (\d+)/g)].map((m) => Number(m[1]))
         expect(ticks[0]).toBe(1)
         expect(ticks.at(-1)).toBe(400)
         expect(ticks.length, 'each tick exactly once, in order').toBe(400)

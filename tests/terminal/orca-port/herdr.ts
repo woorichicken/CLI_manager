@@ -28,7 +28,7 @@ test.describe('herdr docs', () => {
     const h = useHarness()
 
     // H1 — session-state «Live handoff»: «Plain update installs the new client and keeps endpoint-generation-1 servers running».
-    // T371 covers it with the whole app (SIGKILL); this is the protocol half: the app's connection drops without a goodbye.
+    // T372 covers it with the whole app (SIGKILL); this is the protocol half: the app's connection drops without a goodbye.
     test('H1 plain update keeps the running daemon: same pid, generation and shell', async () => {
         const { client, paths } = await h.startClient()
         const before = { ...client.daemon! }
@@ -164,7 +164,7 @@ test.describe('herdr docs', () => {
     })
 
     // H11 — session-state: «Detach and reattach … recent screen returns from the live terminal; processes keep running».
-    // T371 checks attaching mid-stream with a second client; this is detach → output while nobody is there → reattach.
+    // T372 checks attaching mid-stream with a second client; this is detach → output while nobody is there → reattach.
     test('H11 detach and reattach: what the program printed while detached comes back, and it keeps running', async () => {
         const { client, paths } = await h.startClient()
         const p = await client.spawn({

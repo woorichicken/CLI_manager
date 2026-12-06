@@ -11,7 +11,7 @@ import { loadRecording, logicalText, markerVerdict, Recording, replayRecording }
 import { PTY_DAEMON_SCROLLBACK } from '../../src/main/ptyDaemon/protocol'
 
 /**
- * T373 — T366's real Claude Code 2.1.337 recordings replayed through the terminal daemon's mirror (decision 0023).
+ * T374 — T366's real Claude Code 2.1.337 recordings replayed through the terminal daemon's mirror (decision 0023).
  *
  * T366 replays the bytes into a headless xterm the way the renderer and main's mirror resize. With the daemon on, the
  * history the next app gets is the daemon's copy: its own mirror, its own screen-wipe guard (rendering invariant 8)
@@ -27,19 +27,19 @@ import { PTY_DAEMON_SCROLLBACK } from '../../src/main/ptyDaemon/protocol'
  *
  * The chunks are sent as fast as the daemon passes them on, so a resize follows its chunk within a millisecond: the
  * daemon must apply it to its mirror after that chunk is parsed, not as soon as the message arrives. Duplicates are reported: a width change leaves a copy at the old width (Claude's,
- * invariant 7), as in T366. Numbers go to results/<METRICS_LABEL>/t373.json.
+ * invariant 7), as in T366. Numbers go to results/<METRICS_LABEL>/t374.json.
  */
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'claude-337-markers')
 const MARKERS = 200
 /** Diagnostic only: wait this long before each resize (lets the daemon's mirror parse what came before it). */
-const SETTLE_MS = Number(process.env.T373_SETTLE_MS) || 0
+const SETTLE_MS = Number(process.env.T374_SETTLE_MS) || 0
 /**
  * Busy processes beside the daemon while it plays. A long run once lost two more markers in flap-width; 30 of them
- * reproduced it (3 of 10 runs, old daemon), as the proof of the resize-order fix: T373_CPU_LOAD=30 --grep flap-width
+ * reproduced it (3 of 10 runs, old daemon), as the proof of the resize-order fix: T374_CPU_LOAD=30 --grep flap-width
  * --repeat-each=10. Not on by default (other sessions share the machine).
  */
-const CPU_LOAD = Number(process.env.T373_CPU_LOAD) || 0
+const CPU_LOAD = Number(process.env.T374_CPU_LOAD) || 0
 const RECORDINGS = ['width', 'height', 'burst', 'flap-height', 'flap-both', 'flap-width', 'compact-manual'] as const
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -99,7 +99,7 @@ async function playThroughDaemon(name: string, recording: Recording, work: strin
     const player = path.join(work, 'player.js')
     fs.writeFileSync(player, PLAYER)
 
-    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-'))
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t374-'))
     const paths = ptyDaemonPaths(userData)
     const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
     let daemonPid = 0
@@ -160,15 +160,15 @@ async function playThroughDaemon(name: string, recording: Recording, work: strin
     }
 }
 
-test.describe('T373 daemon mirror replay of the claude 2.1.337 marker recordings', () => {
-    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t373-work-'))
+test.describe('T374 daemon mirror replay of the claude 2.1.337 marker recordings', () => {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t374-work-'))
 
     test.afterAll(() => {
         fs.rmSync(work, { recursive: true, force: true })
         const label = process.env.METRICS_LABEL || 'current'
         const dir = path.join(__dirname, 'results', label)
         mkdirSync(dir, { recursive: true })
-        writeFileSync(path.join(dir, 't373.json'), JSON.stringify(rows, null, 2))
+        writeFileSync(path.join(dir, 't374.json'), JSON.stringify(rows, null, 2))
     })
 
     for (const name of RECORDINGS) {
@@ -188,13 +188,13 @@ test.describe('T373 daemon mirror replay of the claude 2.1.337 marker recordings
             const reference = markerVerdict(await replayRecording(recording, 'anchored', 0, PTY_DAEMON_SCROLLBACK), MARKERS)
             row.reference = { missing: reference.missing, broken: reference.broken, dup: reference.dup.length }
             rows.push(row)
-            test.info().annotations.push({ type: 't373', description: JSON.stringify(row) })
+            test.info().annotations.push({ type: 't374', description: JSON.stringify(row) })
             // The reference has no screen-wipe guard: compact-manual loses MARK-194~200 there and must not here (T368).
             const lostByReference = new Set(name === 'compact-manual' ? [] : [...reference.missing, ...reference.broken])
             const lostHere = [...row.missing, ...row.broken].filter((n) => !lostByReference.has(n))
             expect(lostHere, 'the daemon\'s copy loses nothing a mirror of its depth keeps').toEqual([])
             // And no less either: a resize applied before the output ahead of it was parsed made the count drift both
-            // ways (14 or 18 lost against the reference's 16 in flap-width under T373_CPU_LOAD=30). Not compact-manual,
+            // ways (14 or 18 lost against the reference's 16 in flap-width under T374_CPU_LOAD=30). Not compact-manual,
             // where the guard keeps on purpose what the reference loses.
             if (name !== 'compact-manual') {
                 expect({ missing: row.missing, broken: row.broken }, 'the same markers as a mirror of its depth').toEqual({ missing: reference.missing, broken: reference.broken })

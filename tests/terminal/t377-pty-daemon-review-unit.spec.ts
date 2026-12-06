@@ -11,7 +11,7 @@ import { TerminalMirror } from '../../src/main/TerminalMirror'
 import { APP_ROOT } from './helpers'
 
 /**
- * T376 — the terminal daemon (decision 0023) against the cross review of 384feb17 (2026-12-06), without Electron:
+ * T377 — the terminal daemon (decision 0023) against the cross review of 384feb17 (2026-12-06), without Electron:
  * the built out/main/ptyDaemon.js run as Electron-in-Node, driven by the app's real client and by raw sockets.
  *
  *  R1  an endpoint that accepts but never says hello (or closes first) must not hang the app's start: list() gives up,
@@ -75,7 +75,7 @@ async function rawClient(paths: PtyDaemonPaths): Promise<{ socket: net.Socket; l
     return { socket, lines, closed: () => isClosed, send: (text) => socket.write(text) }
 }
 
-test.describe('T376 pty daemon review fixes (unit)', () => {
+test.describe('T377 pty daemon review fixes (unit)', () => {
     const dirs: string[] = []
     const pids: number[] = []
     const servers: net.Server[] = []
@@ -91,7 +91,7 @@ test.describe('T376 pty daemon review fixes (unit)', () => {
     })
 
     async function startClient(env: Record<string, string> = {}): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths }> {
-        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t376-'))
+        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t377-'))
         dirs.push(userData)
         const saved = { ...process.env }
         Object.assign(process.env, env)
@@ -111,7 +111,7 @@ test.describe('T376 pty daemon review fixes (unit)', () => {
 
     /** An endpoint that accepts connections and then does `behaviour` instead of answering hello. */
     function fakeEndpoint(behaviour: 'silent' | 'fin'): PtyDaemonPaths {
-        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t376-fake-'))
+        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t377-fake-'))
         dirs.push(userData)
         const paths = ptyDaemonPaths(userData)
         fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
@@ -211,7 +211,7 @@ test.describe('T376 pty daemon review fixes (unit)', () => {
     })
     test('R5: two daemons started at once leave one endpoint and one owner; the loser exits', async () => {
         for (let round = 0; round < 6; round++) {
-            const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t376-race-'))
+            const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t377-race-'))
             dirs.push(userData)
             const paths = ptyDaemonPaths(userData)
             fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
