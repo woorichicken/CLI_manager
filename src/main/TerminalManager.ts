@@ -1054,6 +1054,16 @@ export class TerminalManager {
             this.events.emit('created', id, cols, rows)
             ;(ptyProcess as DaemonPty).onScreenSaved = (savedRows) => this.events.emit('screenSaved', id, savedRows)
             ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
+            // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
+            // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).
+            ;(ptyProcess as DaemonPty).onReattached = async (attach) => {
+                try {
+                    await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+                } catch (e) {
+                    console.warn(`[TerminalManager] history adopt(${id}) after reattach failed:`, e)
+                }
+                ;(ptyProcess as DaemonPty).confirmAttached()
+            }
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)
             })

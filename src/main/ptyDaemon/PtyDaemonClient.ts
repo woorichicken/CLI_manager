@@ -32,6 +32,9 @@ const CONNECT_RETRY_MS = 100
 const REQUEST_TIMEOUT_MS = 10_000
 /** A daemon answers hello at once; an endpoint that does not (a hung process, or not a daemon) is given up on. */
 const HELLO_TIMEOUT_MS = 2_000
+/** A dropped connection: tries to reach the same daemon again before its ptys count as lost (Orca: 5 within 60 s). */
+const RECOVER_ATTEMPTS = 5
+const RECOVER_RETRY_MS = 500
 
 export interface PtyDaemonPaths {
     dir: string
@@ -86,6 +89,13 @@ export class DaemonPty {
     onScreenSaved?: (rows: number) => void
     /** This client stalled on the pty and the daemon dropped `dropped` bytes of its output (keep-tail). */
     onGap?: (dropped: number) => void
+    /**
+     * Attached again (after a gap or a dropped connection): lay `attach.snapshot` down as the history, then call
+     * `confirmAttached` — what followed the snapshot waits in the daemon until then.
+     */
+    onReattached?: (attach: PtyDaemonAttach) => void | Promise<void>
+    /** @internal */
+    reattaching = false
     readonly owner = 'daemon' as const
 
     constructor(
@@ -411,6 +421,7 @@ export class PtyDaemonClient {
                     return
                 }
                 if (this.socket !== socket) return
+                const generation = this.daemon?.generation ?? null
                 this.socket = null
                 this.daemon = null
                 for (const { resolve: answer, timer } of this.pending.values()) {
@@ -418,14 +429,74 @@ export class PtyDaemonClient {
                     answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })
                 }
                 this.pending.clear()
-                // The daemon is gone (a crash, or someone killed it): so are its ptys, as a crashed app's were.
                 const lost = [...this.ptys.values()]
                 this.ptys.clear()
-                for (const p of lost) p.emitExit({ exitCode: -1, hostLost: true })
-                this.onLost?.()
+                void this.recover(lost, generation)
             })
             socket.write(JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL } satisfies ClientMessage) + '\n')
         })
+    }
+
+    /**
+     * The connection dropped. If the same daemon still answers (same generation), its ptys run on: attach to each again
+     * and let its owner lay the new snapshot down. Only a daemon that is gone (nothing listens, or another daemon took
+     * the socket) ends them as host loss. Orca tells death from a dropped connection (endpoint/identity/daemon-endpoint-
+     * errors.ts) and reattaches (providers/lifecycle/daemon-pty-daemon-recovery.ts) — 04039cd, MIT, Copyright (c) 2026
+     * Lovecast Inc., behaviour only. Starting a new daemon in its place is not done here.
+     */
+    private async recover(lost: DaemonPty[], generation: string | null): Promise<void> {
+        let back = false
+        if (generation !== null && lost.length > 0) {
+            for (let attempt = 0; attempt < RECOVER_ATTEMPTS && !back; attempt++) {
+                if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, RECOVER_RETRY_MS * attempt))
+                try {
+                    await this.connectExisting()
+                } catch (e) {
+                    const code = (e as NodeJS.ErrnoException)?.code
+                    if (code === 'ENOENT' || code === 'ECONNREFUSED' || e instanceof PtyDaemonEndpointError) break
+                    continue
+                }
+                if (this.daemon?.generation !== generation) break
+                back = true
+            }
+        }
+        if (!back) {
+            for (const p of lost) p.emitExit({ exitCode: -1, hostLost: true })
+            this.onLost?.()
+            return
+        }
+        for (const p of lost) {
+            if (this.ptys.has(p.id)) {
+                // Something else took the id meanwhile (this app started it again): the old one is over.
+                p.emitExit({ exitCode: -1 })
+                continue
+            }
+            this.ptys.set(p.id, p)
+            void this.reattach(p)
+        }
+    }
+
+    /**
+     * Attach again to a pty this client holds, on the current connection: the daemon answers a new snapshot and queues
+     * what follows until `attached`. After a keep-tail gap (Orca: «Gaps reset downstream», keep-tail-drop.ts) and after a
+     * dropped connection. Another incarnation under the id, or none, means this pty ended.
+     */
+    async reattach(p: DaemonPty): Promise<void> {
+        if (p.reattaching) return
+        p.reattaching = true
+        try {
+            const reply = await this.request({ t: 'attach', rid: 0, id: p.id })
+            if (this.ptys.get(p.id) !== p) return
+            if (!reply.ok || !reply.attach || reply.attach.gen !== p.gen) {
+                this.forget(p.id, p)
+                p.emitExit({ exitCode: -1 })
+                return
+            }
+            if (p.onReattached) await p.onReattached(reply.attach)
+            else p.confirmAttached()
+        } finally {
+            p.reattaching = false
+        }
     }
 
     /**
@@ -458,9 +529,13 @@ export class PtyDaemonClient {
             case 'saved':
                 this.ptyFor(m)?.onScreenSaved?.(m.rows)
                 return
-            case 'gap':
-                this.ptyFor(m)?.onGap?.(m.dropped)
+            case 'gap': {
+                const p = this.ptyFor(m)
+                if (!p) return
+                p.onGap?.(m.dropped)
+                void this.reattach(p)
                 return
+            }
         }
     }
 
