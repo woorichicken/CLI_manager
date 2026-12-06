@@ -3,7 +3,7 @@ description: When adding, installing, running or drawing a plugin (Settings › 
 authority: Rationale for running a person's chosen plugins as trusted code in a process beside the app, drawn in an isolated frame, shared from a pinned Git commit
 status: active
 owner: maintainer
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-06
 ---
 
 # 0016. Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit
@@ -63,6 +63,13 @@ those do not is three accidents, not a new trust boundary:
   or is not the documented shape is skipped for that keystroke; the menu never waits for it. A `requires.climanager` range the
   app does not meet keeps the plugin off, with the reason shown.
 - **Mac only for now.** The phone (0009) does not show plugin groups or panels; that is a separate decision, kept in the backlog.
+
+## Amended 2026-12-06 — Plugin log API and panel error forwarding
+
+During plugin development an agent could not read a plugin's server log or panel errors without the person copying them out of Settings › Plugins.
+
+- **Panel errors go to the same 200-line log (`[panel] …`).** The panel bridge (`pluginPanel.ts`) listens for `console.error`, uncaught exceptions (`error`) and `unhandledrejection` and posts a `clim-plugin-log` message to the host window, stripping the `climanager-plugin://plugin/<token>/` prefix so the ephemeral frame token never enters the log. The host binds the message to the frame's own `pluginId` (never from message data). Sandbox flags (`allow-scripts allow-forms allow-modals`, no `allow-same-origin`) and CSP stay unchanged; the panel still cannot call another plugin, read logs, or touch `window.api`.
+- **Read-only Control API for logs.** `GET /v1/plugins` lists installed plugins with their state, reason and buffered line count (no raw logs); `GET /v1/plugins/:id/log` (and MCP `list_plugins` · `plugin_log`) returns the unified server + `[panel]` log passed through `maskSecrets` (`maskSecretLines`, `joinLines: false`, masking before any `?lines=` slice). It follows the same Control API bearer-token, Host and Origin gates (0005), works while a plugin is crashed or off, and adds no phone route (0009).
 
 ## Consequences
 

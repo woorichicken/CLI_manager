@@ -14,9 +14,14 @@ export const PLUGIN_ORIGIN = `${PLUGIN_SCHEME}://${PLUGIN_HOST}`
 /** The panel frame's flags: a report's (0013) — never `allow-same-origin`. */
 export const PLUGIN_PANEL_SANDBOX = 'allow-scripts allow-forms allow-modals'
 
-/** Bridge messages: the frame asks (`call`), the window answers (`result`). Anything else is ignored. */
+/** Bridge messages: the frame asks (`call`), the window answers (`result`), and panel errors go to the log (`log`). Anything else is ignored. */
 export const PLUGIN_CALL_MESSAGE = 'clim-plugin-call'
 export const PLUGIN_RESULT_MESSAGE = 'clim-plugin-result'
+export const PLUGIN_LOG_MESSAGE = 'clim-plugin-log'
+
+/** Kept log lines per plugin and max characters per line (shared by PluginServer and panel errors). */
+export const PLUGIN_LOG_LINES = 200
+export const PLUGIN_LOG_LINE_MAX = 500
 
 /** The GitHub field's refusal — the install's and the field's preview line say the same thing. */
 export const PLUGIN_GITHUB_SPEC_HINT = 'Paste a github.com link, or write owner/repo or owner/repo@commit'
@@ -87,7 +92,7 @@ export interface PluginStatus {
     state: PluginState
     /** why it is crashed, incompatible or broken */
     reason: string | null
-    /** the last lines the server printed (stderr, and stdout that is not a reply) */
+    /** the last lines the server printed (stderr, non-JSON stdout) and panel errors (`[panel]`) */
     log: string[]
     panel: { title: string } | null
     mentions: { title: string } | null

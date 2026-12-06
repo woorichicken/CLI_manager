@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { PLUGIN_CALL_MESSAGE, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../../../shared/plugins'
+import { PLUGIN_CALL_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../../../shared/plugins'
 
 interface PluginPanelViewProps {
     pluginId: string
@@ -36,8 +36,15 @@ export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPan
         const onMessage = (event: MessageEvent): void => {
             const target = frame.current?.contentWindow
             if (!target || event.source !== target) return
-            const data = event.data as { type?: unknown; id?: unknown; method?: unknown; params?: unknown } | null
-            if (!data || data.type !== PLUGIN_CALL_MESSAGE || typeof data.id !== 'number') return
+            const data = event.data as { type?: unknown; id?: unknown; method?: unknown; params?: unknown; text?: unknown } | null
+            if (!data) return
+            if (data.type === PLUGIN_LOG_MESSAGE) {
+                if (typeof data.text === 'string' && data.text.trim()) {
+                    void window.api.logPluginPanelError(pluginId, data.text).catch(() => undefined)
+                }
+                return
+            }
+            if (data.type !== PLUGIN_CALL_MESSAGE || typeof data.id !== 'number') return
             const id = data.id
             // the frame's origin is opaque: '*' is the only target a sandboxed frame accepts
             const reply = (message: Record<string, unknown>): void => frame.current?.contentWindow?.postMessage({ type: PLUGIN_RESULT_MESSAGE, id, ...message }, '*')

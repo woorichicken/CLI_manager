@@ -3,7 +3,7 @@ description: When writing a plugin for CLI Manager, or changing the plugin contr
 authority: The plugin contract — manifest, server protocol, panel bridge, install and update rules
 status: active
 owner: maintainer
-last-reviewed: 2026-11-29
+last-reviewed: 2026-12-06
 ---
 
 # Plugins
@@ -54,8 +54,10 @@ panel. Nothing runs until Settings › Plugins is on (off by default) and the pl
 ## Server: one JSON object per line
 
 The app writes `{"id":1,"method":"…","params":…}` to stdin; answer on stdout with `{"id":1,"result":…}` or
-`{"id":1,"error":{"message":"…"}}`. Anything else on stdout, and everything on stderr, is the plugin's log (last 200 lines,
-shown in Settings).
+`{"id":1,"error":{"message":"…"}}`. Anything else on stdout, everything on stderr, app lifecycle notices (`[app] …`),
+and errors forwarded from the panel frame (`[panel] …`) share the plugin's log (last 200 lines, 500 chars per line —
+shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET /v1/plugins/:id/log`, MCP
+`list_plugins` and `plugin_log`, with log lines passed through `maskSecrets`).
 
 | Method the app calls | Params | Answer |
 |---|---|---|
@@ -80,7 +82,9 @@ const todos = await window.climanager.call('todos.list', { project: 'inbox' })
 
 The bridge is put in front of the page — in the tab and in the split pane alike (the separate plugin window was removed 11-30,
 decision 0016). It calls **this plugin's** server only — the app binds the frame to its plugin, the
-message cannot name another. `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
+message cannot name another. It also forwards `console.error`, uncaught exceptions (`error`) and `unhandledrejection`
+into **this plugin's** 200-line log prefixed with `[panel] ` (stripping the frame's `climanager-plugin://plugin/<token>/`
+prefix so the panel token never leaks; sandbox flags and CSP stay unchanged). `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.
 
@@ -103,5 +107,5 @@ row says Not reviewed, a row whose repository is installed from GitHub says Inst
 branch, pinned, approval dialog). GitHub's refusal, its rate limit (10 searches a minute signed out) or no connection is one line in the pane.
 
 Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
-`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app); Browse T257 (unit), T258 (app). Example plugin:
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app), T371 (log API & panel error bridge unit); Browse T257 (unit), T258 (app). Example plugin:
 `tests/fixtures/plugins/hello-todos`.
