@@ -34,6 +34,10 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // per-chunk IPC sends flood the renderer event loop. 4ms is imperceptible
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
+/** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
+const ADOPT_WAIT_MS = 30_000
+/** Between tries at a daemon that is there but did not answer. */
+const DAEMON_RETRY_MS = 1_000
 const OUTPUT_FLUSH_BYTES = 256 * 1024
 
 /**
@@ -388,13 +392,28 @@ export class TerminalManager {
     setPtyDaemon(daemon: PtyDaemonClient, options: { spawnNew: boolean }): void {
         this.daemon = daemon
         this.daemonSpawnsNew = options.spawnNew
-        this.adoptable = daemon.list().then(
-            (terminals) => new Map((terminals ?? []).map((t) => [t.id, t.gen])),
-            () => new Map<string, string>()
-        )
+        this.adoptable = this.readAdoptable(daemon)
         // Start the daemon while the window loads: the first terminal would otherwise wait for it (~0.5s), and
         // a Control API call in that gap finds no pty yet.
         if (options.spawnNew) void this.adoptable.then(() => daemon.ensure()).catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+    }
+
+    /**
+     * What the daemon kept from an earlier run. A daemon that is there but silent is asked again — read as «nothing»,
+     * every session it holds would start a second shell — for up to ADOPT_WAIT_MS; after that the sessions start
+     * (Orca knows its owners from its own records; we only have the daemon's answer).
+     */
+    private async readAdoptable(daemon: PtyDaemonClient): Promise<Map<string, string>> {
+        const until = Date.now() + ADOPT_WAIT_MS
+        for (;;) {
+            const answer = await daemon.listForTakeover().catch(() => null)
+            if (answer !== 'silent') return new Map((answer ?? []).map((t) => [t.id, t.gen]))
+            if (Date.now() >= until) {
+                console.warn('[TerminalManager] pty daemon is there but did not list its ptys; starting sessions without it')
+                return new Map()
+            }
+            await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+        }
     }
 
     /** Settings › Terminal changed: only ptys opened from now on follow it — a running pty stays where it is. */
@@ -649,10 +668,21 @@ export class TerminalManager {
 
     private async adoptFromDaemon(id: string): Promise<boolean> {
         let taken: Awaited<ReturnType<PtyDaemonClient['attach']>> = null
-        try {
-            taken = await this.daemon!.attach(id)
-        } catch (e) {
-            console.warn(`[TerminalManager] daemon attach(${id}) failed:`, e)
+        for (;;) {
+            try {
+                taken = await this.daemon!.attach(id)
+                break
+            } catch (e) {
+                // The daemon process is there and holds this session: wait for it, never start a second shell
+                // (Orca: an attach goes to the owner). It is given up only when the process is gone.
+                if ((e as Error)?.name === 'PtyDaemonSilentError' && !this.cancelledStarts.has(id)) {
+                    console.warn(`[TerminalManager] daemon attach(${id}) waits: ${(e as Error).message}`)
+                    await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+                    continue
+                }
+                console.warn(`[TerminalManager] daemon attach(${id}) failed:`, e)
+                break
+            }
         }
         if (!taken) return false
         const { pty: daemonPty, attach } = taken

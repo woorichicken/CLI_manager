@@ -195,6 +195,15 @@ export class PtyDaemonSpawnError extends Error {
     }
 }
 
+/**
+ * A daemon process that is there but did not answer (stopped, overloaded): what it holds is still its own — an attach
+ * waits for it instead of starting the session again (Orca: an attach goes to the session's owner,
+ * daemon-pty-router.ts:198; only fresh spawns go elsewhere).
+ */
+export class PtyDaemonSilentError extends Error {
+    override readonly name = 'PtyDaemonSilentError'
+}
+
 type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
 
 export interface PtyDaemonLaunch {
@@ -223,7 +232,6 @@ export class PtyDaemonClient {
     /** Connects, starting the daemon first when none answers. */
     ensure(): Promise<void> {
         if (this.socket && !this.socket.destroyed) return Promise.resolve()
-        if (!this.connecting && this.failure && Date.now() < this.failure.until) return Promise.reject(this.failure.error)
         if (!this.connecting) {
             this.connecting = this.connectOrLaunch()
                 .then(
@@ -249,6 +257,8 @@ export class PtyDaemonClient {
     }
 
     async spawn(request: Omit<Extract<ClientMessage, { t: 'spawn' }>, 't' | 'rid'>): Promise<DaemonPty> {
+        // Fresh spawns only: an attach still goes to the daemon that holds the session (Orca degraded routing).
+        if (this.failure && Date.now() < this.failure.until) throw this.failure.error
         await this.ensure()
         // Registered before asking, under its own incarnation: the first output can arrive in the same read as the reply,
         // and whatever an earlier pty under this id still has in flight is not this one's.
@@ -262,10 +272,40 @@ export class PtyDaemonClient {
             // itself (R8). The kill names this incarnation, so it ends that one and never another app's pty under the
             // same id (second review #4; Orca fenced termination). Messages keep their order: it lands after the spawn.
             if (reply.error === 'timeout') this.send({ t: 'kill', id: request.id, gen })
-            throw new PtyDaemonSpawnError(request.id, reply.error)
+            const refused = new PtyDaemonSpawnError(request.id, reply.error)
+            // Connected but silent: the next new terminals do not wait for it either.
+            if (reply.error === 'timeout') this.failure = { error: refused, until: Date.now() + RETRY_AFTER_FAILURE_MS }
+            throw refused
         }
         ;(p as { pid: number }).pid = reply.pid!
         return p
+    }
+
+    /**
+     * As `list`, but 'silent' when a daemon process is there and did not answer — what it holds is unknown then, not
+     * nothing.
+     */
+    async listForTakeover(): Promise<PtyDaemonTerminalInfo[] | null | 'silent'> {
+        try {
+            await this.connectExisting()
+        } catch {
+            return this.daemonAlive() ? 'silent' : null
+        }
+        const reply = await this.request({ t: 'list', rid: 0 })
+        if (reply.ok) return reply.terminals ?? []
+        return this.daemonAlive() ? 'silent' : null
+    }
+
+    /** True while the process that last wrote daemon.pid runs (a stopped one counts — it may answer later). */
+    daemonAlive(): boolean {
+        try {
+            const pid = Number(fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')[0])
+            if (!Number.isInteger(pid) || pid <= 0) return false
+            process.kill(pid, 0)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
@@ -283,8 +323,17 @@ export class PtyDaemonClient {
      * Subscribe to a pty the daemon already runs (one the previous app left behind). Output is held until
      * `confirmAttached` — the caller lays the snapshot into main's mirror first. Null when the daemon has no such pty.
      */
+    /**
+     * Null when the daemon has no such pty (or there is no daemon). Throws PtyDaemonSilentError when a daemon process
+     * is there but did not answer.
+     */
     async attach(id: string): Promise<{ pty: DaemonPty; attach: PtyDaemonAttach } | null> {
-        await this.ensure()
+        try {
+            await this.ensure()
+        } catch (e) {
+            if (this.daemonAlive()) throw new PtyDaemonSilentError(`pty daemon did not answer: ${String(e)}`)
+            throw e
+        }
         const p = new DaemonPty(this, id, 0)
         // Its incarnation is learned from the reply; until then it takes nothing that names one. Nothing does arrive:
         // the daemon queues everything for an attach (output, saved, the exit) until this client sends `attached`.
@@ -292,6 +341,9 @@ export class PtyDaemonClient {
         const reply = await this.request({ t: 'attach', rid: 0, id })
         if (!reply.ok || !reply.attach) {
             if (this.ptys.get(id) === p) this.ptys.delete(id)
+            if (!reply.ok && (reply.error === 'timeout' || reply.error === 'disconnected') && this.daemonAlive()) {
+                throw new PtyDaemonSilentError(`pty daemon did not answer attach ${id}: ${reply.error}`)
+            }
             return null
         }
         ;(p as { pid: number }).pid = reply.attach.pid
