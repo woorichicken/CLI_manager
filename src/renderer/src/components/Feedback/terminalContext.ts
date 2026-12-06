@@ -21,6 +21,7 @@ const EVENT_LEVELS: Record<TerminalEventKind, DiagLogEntry['level']> = {
     'attach-timeout': 'error',
     exited: 'error',
     'scrollback-erased': 'warn',
+    'output-gap': 'warn',
     'renderer-reloaded': 'warn',
     reattached: 'warn',
     started: 'log',

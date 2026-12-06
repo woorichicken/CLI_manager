@@ -91,6 +91,7 @@ export class TerminalEventLog {
         terminals.events.on('attachTimedOut', (id) => this.record(id, 'attach-timeout'))
         terminals.events.on('cleared', (id) => this.record(id, 'cleared'))
         terminals.events.on('screenSaved', (id, rows) => this.record(id, 'screen-saved', `${rows} rows`))
+        terminals.events.on('outputGap', (id, dropped) => this.record(id, 'output-gap', `${dropped} bytes`))
         terminals.events.on('exited', (id, exit) => {
             this.sizes.delete(id)
             if (exit.by === 'app') {

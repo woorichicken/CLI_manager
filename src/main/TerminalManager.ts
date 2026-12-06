@@ -106,6 +106,8 @@ export interface TerminalEvents {
     cleared: (id: string) => void
     /** The program wiped the whole screen row by row; the screen went into the scrollback first (invariant 8). */
     screenSaved: (id: string, rows: number) => void
+    /** The daemon dropped this many bytes of a pty's output the app did not take in time (keep-tail). */
+    outputGap: (id: string, dropped: number) => void
 }
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
@@ -1046,6 +1048,7 @@ export class TerminalManager {
             this.sizes.set(id, { cols, rows })
             this.events.emit('created', id, cols, rows)
             ;(ptyProcess as DaemonPty).onScreenSaved = (savedRows) => this.events.emit('screenSaved', id, savedRows)
+            ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)
             })

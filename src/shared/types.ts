@@ -1194,6 +1194,11 @@ export type TerminalEventKind =
      * into the scrollback first, with an ED2 of its own (rendering invariant 8) — that ED2 is in the erase stats.
      */
     | 'screen-saved'
+    /**
+     * The app fell behind on a daemon pty's output for the stall time, and the daemon dropped the oldest of what it
+     * owed and kept a tail (keep-tail): this many bytes never reached the app's mirror or the view.
+     */
+    | 'output-gap'
     /** The program in the pty exited by itself. */
     | 'exited'
     /** The app closed the pty (session deleted or restarted). */

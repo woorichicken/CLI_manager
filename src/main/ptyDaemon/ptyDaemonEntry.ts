@@ -13,6 +13,12 @@
  * Attach keeps the order of rendering invariant 6: output is held for the attaching client, the mirror is serialized
  * inside a write callback (so it holds exactly the output before the hold), and the held output goes out when the
  * client says it drew the snapshot.
+ *
+ * Output reaches each client through one queue per (client, pty) — Orca's design (stablyai/orca 04039cd, MIT,
+ * Copyright (c) 2026 Lovecast Inc.; transport/stream/daemon-stream-backpressure.ts, sessions/session-producer-pause.ts,
+ * transport/stream/daemon-stream-keep-tail-drop.ts — behaviour moved, no code copied): a pty pauses on its own
+ * backlog, a stalled one is trimmed to a tail with a `gap` instead of the client being let go, and an exit is the last
+ * thing in its queue, so it never overtakes the output before it.
  */
 import net from 'net'
 import fs from 'fs'
@@ -49,13 +55,25 @@ function testClock(name: string): number {
 const IDLE_EXIT_MS = testClock('CLIMANAGER_PTY_DAEMON_IDLE_MS') || 10_000
 const IDLE_CHECK_MS = Math.min(1_000, testClock('CLIMANAGER_PTY_DAEMON_STALL_MS') || 1_000)
 /**
- * Backpressure (cross review R6, Orca daemon-stream-backpressure): output waiting for one client above this pauses
- * the ptys sending to it until it drains — a pty is never read faster than its slowest reader takes it, so the daemon
- * does not hold the difference. Output held for an attach that is not confirmed yet counts the same.
+ * Backpressure per (client, pty), as Orca's daemon (daemon-stream-backpressure.ts:7-15): output queued for one client on
+ * one pty past HIGH pauses that pty until the queue is under LOW. A flooding pty never pauses its quiet sibling, and an
+ * attach that is not confirmed yet queues the same way.
  */
-const CLIENT_HIGH_WATER_BYTES = 4 * 1024 * 1024
-/** A client that has kept a pty paused (or an attach unconfirmed) this long is let go, so the others move again. */
-const CLIENT_STALL_MS = testClock('CLIMANAGER_PTY_DAEMON_STALL_MS') || 60_000
+const SESSION_HIGH_WATER_BYTES = 200 * 1024
+const SESSION_LOW_WATER_BYTES = 32 * 1024
+/** Bytes a client's socket may hold before queued output waits: the queues, not the socket, are where it is measured. */
+const SOCKET_HIGH_WATER_BYTES = 64 * 1024
+/** One output message at most this long, so one pty's queue does not take the socket from the others for long. */
+const SEND_CHUNK_BYTES = 64 * 1024
+/**
+ * A pty a client has kept paused this long, without taking anything from its queue for PROGRESS_MS, goes keep-tail
+ * (Orca session-producer-pause.ts:21-23, keep-tail-drop.ts:11-40): its oldest queued output is dropped down to
+ * KEEP_TAIL_BYTES, the client learns how much with a `gap`, and the pty reads again. The client stays connected and
+ * nothing ends — before Orca's design the daemon let the whole client go, ending every session it had (R6).
+ */
+const STALL_MS = testClock('CLIMANAGER_PTY_DAEMON_STALL_MS') || 60_000
+const PROGRESS_MS = Math.min(10_000, STALL_MS)
+const KEEP_TAIL_BYTES = 128 * 1024
 /** Output the mirror has not parsed yet: past HIGH the pty pauses, below LOW it reads again. */
 const MIRROR_HIGH_WATER_BYTES = 8 * 1024 * 1024
 const MIRROR_LOW_WATER_BYTES = 1024 * 1024
@@ -83,8 +101,8 @@ interface Hosted {
     cols: number
     rows: number
     exited: { exitCode: number; signal?: number } | null
-    /** Attached clients: null = live, an array = output held until the client confirms its snapshot. */
-    clients: Map<net.Socket, string[] | null>
+    /** Attached clients, each with its queue for this pty. */
+    clients: Map<net.Socket, Delivery>
     /** The window title the program set (OSC 0/2) — not part of the serialized history, so carried beside it. */
     title: string | null
     /** Output written to the mirror and not parsed yet. */
@@ -93,14 +111,32 @@ interface Hosted {
     pausedFor: Set<net.Socket | 'mirror'>
 }
 
-/** Per client: bytes held for unconfirmed attaches, and since when it has kept something waiting. */
-interface ClientState {
-    held: number
-    stalledSince: number | null
+/** A queued item: output, or the guard's «a wiped screen went to the scrollback» (kept in order with the output). */
+type Queued = { data: string } | { saved: number }
+
+/** What one client is owed by one pty (Orca's per-session backlog). */
+interface Delivery {
+    items: Queued[]
+    /** Output bytes in `items`. */
+    bytes: number
+    /** False while an attach waits for `attached`: nothing is sent, the queue holds (rendering invariant 6). */
+    confirmed: boolean
+    /** Sent once `items` is empty — the exit never overtakes the output before it. */
+    exit: { exitCode: number; signal?: number } | null
+    /** This queue keeps the pty paused (past HIGH). */
+    pausing: boolean
+    pausedSince: number | null
+    /** When output was last taken from this queue onto the socket. */
+    lastTaken: number
+    /** Stalled: the queue is trimmed to a tail instead of pausing the pty, until the client drains it. */
+    keepTail: boolean
+    /** Output dropped since the client was last sent anything from this queue: the next send starts with a `gap`. */
+    dropped: number
 }
 
 const hosted = new Map<string, Hosted>()
-const clients = new Map<net.Socket, ClientState>()
+/** Every client that said hello, with the ptys it has a queue on — also ptys that are gone but still owe it something. */
+const clients = new Map<net.Socket, Set<Hosted>>()
 let idleSince = Date.now()
 
 function send(client: net.Socket, message: DaemonMessage): void {
@@ -129,25 +165,110 @@ function resumeFor(h: Hosted, reason: net.Socket | 'mirror'): void {
     } catch { /* already gone */ }
 }
 
-function clientBehind(client: net.Socket): boolean {
-    return client.writableLength + (clients.get(client)?.held ?? 0) > CLIENT_HIGH_WATER_BYTES
+function newDelivery(confirmed: boolean): Delivery {
+    return { items: [], bytes: 0, confirmed, exit: null, pausing: false, pausedSince: null, lastTaken: Date.now(), keepTail: false, dropped: 0 }
 }
 
-function noteBehind(client: net.Socket, h: Hosted): void {
-    const state = clients.get(client)
-    if (state && state.stalledSince === null) state.stalledSince = Date.now()
-    pauseFor(h, client)
+function subscribe(h: Hosted, client: net.Socket, d: Delivery): void {
+    const previous = h.clients.get(client)
+    if (previous?.pausing) resumeFor(h, client)
+    h.clients.set(client, d)
+    clients.get(client)?.add(h)
 }
 
-/** The client caught up: every pty it held back reads again (unless something else still holds it). */
-function caughtUp(client: net.Socket): void {
-    if (clientBehind(client)) return
-    const state = clients.get(client)
-    // An attach it has not confirmed keeps its clock running: a drain from its other ptys' output reset it on every
-    // burst, and the unconfirmed attach held its pty's output for good (second review #5).
-    const holding = [...hosted.values()].some((h) => Array.isArray(h.clients.get(client)))
-    if (state && !holding) state.stalledSince = null
-    for (const h of hosted.values()) resumeFor(h, client)
+/** The client owes nothing more on this pty (its exit went out, it killed it, or it left). */
+function unsubscribe(h: Hosted, client: net.Socket): void {
+    const d = h.clients.get(client)
+    if (d?.pausing) resumeFor(h, client)
+    h.clients.delete(client)
+    clients.get(client)?.delete(h)
+}
+
+function enqueue(h: Hosted, client: net.Socket, d: Delivery, item: Queued): void {
+    d.items.push(item)
+    if ('data' in item) d.bytes += item.data.length
+    if (d.keepTail) trimToTail(d)
+    else if (d.bytes > SESSION_HIGH_WATER_BYTES && !d.pausing) {
+        d.pausing = true
+        d.pausedSince = Date.now()
+        pauseFor(h, client)
+    }
+    if (d.confirmed) flush(client)
+}
+
+/** Keep-tail: drop the oldest queued output down to KEEP_TAIL_BYTES and count it for the `gap`. */
+function trimToTail(d: Delivery): void {
+    while (d.bytes > KEEP_TAIL_BYTES && d.items.length > 0) {
+        const first = d.items[0]
+        if (!('data' in first)) {
+            d.items.shift()
+            continue
+        }
+        const over = d.bytes - KEEP_TAIL_BYTES
+        if (first.data.length <= over) {
+            d.items.shift()
+            d.bytes -= first.data.length
+            d.dropped += first.data.length
+        } else {
+            first.data = first.data.slice(over)
+            d.bytes -= over
+            d.dropped += over
+        }
+    }
+}
+
+/** Moves queued output onto the client's socket, a chunk per pty in turn, while the socket has room. */
+function flush(client: net.Socket): void {
+    const hostsOf = clients.get(client)
+    if (!hostsOf || client.destroyed) return
+    let moved = true
+    while (moved && client.writableLength < SOCKET_HIGH_WATER_BYTES) {
+        moved = false
+        for (const h of [...hostsOf]) {
+            const d = h.clients.get(client)
+            if (!d || !d.confirmed) continue
+            if (takeOne(h, client, d)) moved = true
+            if (client.writableLength >= SOCKET_HIGH_WATER_BYTES) break
+        }
+    }
+}
+
+function takeOne(h: Hosted, client: net.Socket, d: Delivery): boolean {
+    if (d.items.length > 0) {
+        if (d.dropped > 0) {
+            send(client, { t: 'gap', id: h.id, gen: h.gen, dropped: d.dropped })
+            d.dropped = 0
+        }
+        const first = d.items[0]
+        if ('saved' in first) {
+            d.items.shift()
+            send(client, { t: 'saved', id: h.id, gen: h.gen, rows: first.saved })
+        } else {
+            let data = ''
+            while (d.items.length > 0 && 'data' in d.items[0] && data.length < SEND_CHUNK_BYTES) data += (d.items.shift() as { data: string }).data
+            d.bytes -= data.length
+            send(client, { t: 'output', id: h.id, gen: h.gen, data })
+        }
+        d.lastTaken = Date.now()
+        if (d.bytes <= SESSION_LOW_WATER_BYTES) {
+            // Drained: the pty reads again, and a stalled queue leaves keep-tail (Orca: a release keeps keep-tail until
+            // the stalled backlog drains, then pauses normally).
+            if (d.pausing) {
+                d.pausing = false
+                resumeFor(h, client)
+            }
+            d.pausedSince = null
+            d.keepTail = false
+        }
+        return true
+    }
+    if (d.exit) {
+        const { exitCode, signal } = d.exit
+        send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode, ...(signal ? { signal } : {}) })
+        unsubscribe(h, client)
+        return true
+    }
+    return false
 }
 
 /**
@@ -178,16 +299,7 @@ function deliver(h: Hosted, data: string): void {
         if (h.mirrorPending < MIRROR_LOW_WATER_BYTES) resumeFor(h, 'mirror')
     })
     if (h.mirrorPending > MIRROR_HIGH_WATER_BYTES) pauseFor(h, 'mirror')
-    for (const [client, held] of h.clients) {
-        if (held) {
-            held.push(data)
-            const state = clients.get(client)
-            if (state) state.held += data.length
-        } else {
-            send(client, { t: 'output', id: h.id, gen: h.gen, data })
-        }
-        if (clientBehind(client)) noteBehind(client, h)
-    }
+    for (const [client, d] of h.clients) enqueue(h, client, d, { data })
 }
 
 function info(h: Hosted): PtyDaemonTerminalInfo {
@@ -224,7 +336,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         rows: m.rows,
         exited: null,
         // The client that spawns it listens from the first byte.
-        clients: new Map([[client, null]]),
+        clients: new Map([[client, newDelivery(true)]]),
         title: null,
         mirrorPending: 0,
         pausedFor: new Set()
@@ -249,7 +361,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         const output = h.guard.push(data)
         if (output) deliver(h, output)
         if (h.guard.decisions.saved > saved) {
-            for (const c of h.clients.keys()) send(c, { t: 'saved', id: h.id, gen: h.gen, rows: h.rows })
+            for (const [c, d] of h.clients) enqueue(h, c, d, { saved: h.rows })
         }
         if (h.guard.holding) h.guardTimer = setTimeout(releaseHeld, SCREEN_WIPE_HOLD_MS)
     })
@@ -258,18 +370,16 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         releaseHeld()
         h.exited = { exitCode, ...(signal ? { signal } : {}) }
         log(`exit ${h.id} pid ${p.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
-        // Also after a kill (dispose already forgot it): every other client attached to it learns it ended (S1).
-        // Not a client already on a new pty under the same id (kill, then spawn again): the exit names only the id, so
-        // it would end the new one there (second review #2).
-        const successor = hosted.get(h.id)
-        for (const [c, held] of h.clients) {
-            if (successor && successor !== h && successor.clients.has(c)) continue
-            // An attach still holding this pty's last output gets the exit after it, when it confirms (second review #9).
-            if (held) continue
-            send(c, { t: 'exit', id: h.id, gen: h.gen, exitCode, ...(signal ? { signal } : {}) })
+        // Every client on it learns it ended — also after a kill (dispose already forgot it; S1) — as the last thing in
+        // its queue, so after all the output before it, and for an attach not confirmed yet only once it is (second
+        // review #9). The exit names this incarnation: a client already on a new pty under the id drops it (#2).
+        for (const [c, d] of h.clients) {
+            d.exit = h.exited
+            if (d.confirmed) flush(c)
         }
     })
     hosted.set(m.id, h)
+    clients.get(client)?.add(h)
     log(`spawn ${m.id} pid ${p.pid} ${m.cols}x${m.rows}`)
     return p.pid
 }
@@ -292,22 +402,8 @@ function dispose(h: Hosted): void {
     }
     h.mirror.dispose()
     if (hosted.get(h.id) === h) hosted.delete(h.id)
-    // Output held for an unconfirmed attach to this pty no longer counts against that client (second review #1): left
-    // counted, it kept the client «behind» for good, paused its other ptys and had it cut off as stalled. The entry
-    // stays (null) so the client still learns of the exit (S1).
-    for (const [client, held] of h.clients) {
-        if (!held) continue
-        h.clients.set(client, null)
-        const state = clients.get(client)
-        if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
-        // It had already ended, and the exit waited for this attach's confirmation — which now finds no pty. The held
-        // output and the exit go now; the client keeps them until it confirms (third review #2).
-        if (h.exited) {
-            if (held.length > 0) send(client, { t: 'output', id: h.id, gen: h.gen, data: held.join('') })
-            send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
-        }
-        caughtUp(client)
-    }
+    // The queues stay: what this pty still owes a client (its last output, its exit) goes out as usual — also to an
+    // attach that confirms after another client killed or respawned the id (third review #2).
 }
 
 function handle(client: net.Socket, m: ClientMessage): void {
@@ -333,10 +429,11 @@ function handle(client: net.Socket, m: ClientMessage): void {
                 send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
                 return
             }
-            const previous = h.clients.get(client)
-            const state = clients.get(client)
-            if (previous && state) state.held -= previous.reduce((n, d) => n + d.length, 0)
-            h.clients.set(client, [])
+            // A fresh queue, held until `attached`: the snapshot below covers everything before it. One that ended
+            // already still sends its exit — after the confirmation, like any other.
+            const d = newDelivery(false)
+            d.exit = h.exited
+            subscribe(h, client, d)
             // Parsed in order: the callback runs after everything written before it and before anything after.
             h.mirror.write('', () => {
                 send(client, {
@@ -357,17 +454,14 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'attached': {
-            const h = hosted.get(m.id)
-            const held = h?.clients.get(client)
-            if (!h || !held) return
-            h.clients.set(client, null)
-            const state = clients.get(client)
-            if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
-            if (held.length > 0) send(client, { t: 'output', id: h.id, gen: h.gen, data: held.join('') })
-            // It ended while this client's output was held: the exit follows that output (second review #9).
-            if (h.exited) send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
-            if (clientBehind(client)) noteBehind(client, h)
-            else caughtUp(client)
+            // The pty may be gone from the list already (another client killed or respawned the id): its queue for this
+            // client is still there and still owes it the output and the exit (third review #2).
+            const hostsOf = clients.get(client)
+            const h = [...(hostsOf ?? [])].find((x) => x.id === m.id && x.clients.get(client)?.confirmed === false)
+            const d = h?.clients.get(client)
+            if (!h || !d) return
+            d.confirmed = true
+            flush(client)
             return
         }
         case 'input': {
@@ -418,12 +512,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
             if (!h) return
             // The client that ends it has already forgotten it, and may spawn the same id next: the exit, sent once
             // the pty is gone, would reach that new pty in its table before the spawn's reply (third review #3).
-            const held = h.clients.get(client)
-            h.clients.delete(client)
-            const state = clients.get(client)
-            if (held && state) state.held -= held.reduce((n, d) => n + d.length, 0)
+            unsubscribe(h, client)
             dispose(h)
-            if (held) caughtUp(client)
             return
         }
         case 'shutdown':
@@ -500,7 +590,7 @@ function serve(client: net.Socket): void {
                     return
                 }
                 authed = true
-                clients.set(client, { held: 0, stalledSince: null })
+                clients.set(client, new Set())
                 return
             }
             // One message that trips the handler must not end the others' sessions, nor be handled again with the
@@ -514,13 +604,10 @@ function serve(client: net.Socket): void {
         bufferBytes = buffer.length === 0 ? 0 : Buffer.byteLength(buffer)
         if (bufferBytes > PTY_DAEMON_MAX_LINE_BYTES) drop('an over-long line')
     })
-    client.on('drain', () => caughtUp(client))
+    client.on('drain', () => flush(client))
     const forget = (): void => {
+        for (const h of [...(clients.get(client) ?? []), ...hosted.values()]) unsubscribe(h, client)
         clients.delete(client)
-        for (const h of hosted.values()) {
-            h.clients.delete(client)
-            resumeFor(h, client)
-        }
         idleSince = Date.now()
     }
     client.on('close', forget)
@@ -643,15 +730,20 @@ async function main(): Promise<void> {
     fs.writeFileSync(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`, { mode: 0o600 })
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
     setInterval(() => {
-        // A client that kept a pty paused, or an attach unconfirmed, for CLIENT_STALL_MS is let go (R6).
+        // A pty a client has kept paused for STALL_MS, taking nothing from its queue for PROGRESS_MS, goes keep-tail:
+        // it reads again and the client is sent a tail and a gap when it reads. Nothing is closed and nothing ends.
         const now = Date.now()
-        for (const [client, state] of clients) {
-            const holding = [...hosted.values()].some((h) => Array.isArray(h.clients.get(client)))
-            if (holding && state.stalledSince === null) state.stalledSince = now
-            if (!holding && !clientBehind(client)) state.stalledSince = null
-            if (state.stalledSince !== null && now - state.stalledSince >= CLIENT_STALL_MS) {
-                log(`client stalled for ${now - state.stalledSince}ms; closing it`)
-                client.destroy()
+        for (const [client, hostsOf] of clients) {
+            for (const h of hostsOf) {
+                const d = h.clients.get(client)
+                if (!d || !d.pausing || d.pausedSince === null) continue
+                if (now - d.pausedSince < STALL_MS || now - d.lastTaken < PROGRESS_MS) continue
+                log(`client stalled on ${h.id} for ${now - d.pausedSince}ms; keeping a tail`)
+                d.keepTail = true
+                trimToTail(d)
+                d.pausing = false
+                d.pausedSince = null
+                resumeFor(h, client)
             }
         }
         // An exited pty does not keep the daemon up (G11): with no app to tell, its exit has no one to reach, and the

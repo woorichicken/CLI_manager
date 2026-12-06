@@ -147,11 +147,20 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **Orphans.** A pty whose session was deleted while no app was connected stays in the daemon until the app kills it;
   the prototype does not reconcile the daemon's list with the sidebar at startup (loop terminals are not in the
   sidebar, so a naive prune would kill them).
-- **Backpressure.** Since the cross review (R6): a client 4 MB behind, or holding an unconfirmed attach, pauses the
-  ptys that feed it; one stalled 60 s is closed (tests shorten it with `CLIMANAGER_PTY_DAEMON_STALL_MS`, read in test mode only); an 8 MB mirror backlog pauses the
-  pty. A pty shared by a stalled and a live client pauses for both until the stalled one is closed. T381 (10 s `yes`
-  flood beside 41 idle shells): daemon 115–145 MB, a quiet session echoes in 0.26–0.55 s; before the fix a stalled
-  client grew the daemon to 1.3 GB (T379 R6). 42 idle shells: daemon 71 MB, ~0 % CPU.
+- **Backpressure** (Orca's design since 2026-12-07 — stablyai/orca 04039cd, MIT; behaviour moved, no code copied): output
+  is queued per (client, pty). One queue past 200 KiB pauses that pty until it is under 32 KiB — a flooding pty never
+  pauses its quiet sibling, and an unconfirmed attach queues the same way. A pty a client has kept paused 60 s, with
+  nothing taken from its queue for 10 s, goes keep-tail: the oldest queued output is dropped to a 128 KiB tail, the pty
+  reads again, and the client gets a `gap` (dropped bytes; the app's terminal event log `output-gap`) before the tail.
+  No client is closed and no session ends for being slow (tests shorten the 60 s with `CLIMANAGER_PTY_DAEMON_STALL_MS`,
+  read in test mode only). An 8 MB mirror backlog pauses the pty. Before the cross review a stalled client grew the
+  daemon to 1.3 GB (T379 R6); the 2026-12-06 fix (4 MB per client, stalled client closed) ended every session of a
+  slow app. T381 (10 s `yes` flood beside 41 idle shells, 2026-12-06 build): daemon 115–145 MB, a quiet session echoes
+  in 0.26–0.55 s. 42 idle shells: daemon 71 MB, ~0 % CPU.
+- **Incarnations** (protocol 2, Orca `incarnationId`): a spawn carries a `gen` the client picks; every output, exit and
+  saved names it, as do input, resize, clear and kill from the client. A late message about a pty that ended or was
+  killed never reaches the pty that took its id next, and a late kill never ends it. A spawn whose connection dropped
+  is taken over from the daemon (the app asks for the id again), not started a second time in the app.
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
   turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
   real-claude run (T380: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
