@@ -132,7 +132,10 @@ function noteBehind(client: net.Socket, h: Hosted): void {
 function caughtUp(client: net.Socket): void {
     if (clientBehind(client)) return
     const state = clients.get(client)
-    if (state) state.stalledSince = null
+    // An attach it has not confirmed keeps its clock running: a drain from its other ptys' output reset it on every
+    // burst, and the unconfirmed attach held its pty's output for good (second review #5).
+    const holding = [...hosted.values()].some((h) => Array.isArray(h.clients.get(client)))
+    if (state && !holding) state.stalledSince = null
     for (const h of hosted.values()) resumeFor(h, client)
 }
 
