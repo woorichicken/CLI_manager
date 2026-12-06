@@ -358,6 +358,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
 - Owner: 없음
 
+### 패널 피드백 (#324) 머지 전 독립 검증 MINOR 5건
+
+- **무엇**: ① 피드백 저장 IPC(`plugins-feedback-save`)에 속도 제한이 없다 — 플러그인당 최대 200건 × 그림 4MB 까지 쌓일 수 있다. ② 플러그인을 지워도 `userData/plugin-feedback/<id>/` 가 남아, 같은 id 로 다시 깔면 옛 피드백을 이어받는다(의도 — `docs/architecture/plugins.md` 「Panel feedback」에 적힘. 바꾸려면 그 문서부터). ③ `plugins-feedback-capture` 가 영역을 플러그인 칸으로 제한하지 않는다 — 렌더러를 믿는 0016 모델 안이지만 `capturePage` 노출이 넓어진다. ④ T372 경로 탈출 시험의 미끼 파일이 원래 닿지 않는 자리에 있어, id 정규식을 빼도 시험이 통과한다(시험이 아무것도 증명하지 않음). ⑤ 목록의 수정 칸이 `onBlur` 저장과 Esc 취소를 둘 다 가진다 — 지금은 React 배치로 Esc 가 이기지만 순서에 기대는 구조다.
+- **결함 아님**: 리뷰어 MAJOR 「API 의 `capturePath` 가 절대 경로」 — 기존 API 도 절대 `cwd`·경로를 주고, 로컬·토큰 전용이다.
+- **근거**: 2026-12-06 대화 세션 85cc1510 이 띄운 독립 검증(GO · 막을 결함 0) · PR #324(bcf7fe5) · `pluginsSetup.ts` IPC · `PluginFeedbackStore.ts` · `tests/terminal/t372-plugin-feedback-unit.spec.ts` · `PluginFeedbackList.tsx` `FeedbackRow`.
+- **트리거**: ④ 는 이 저장소 시험을 손볼 때 먼저(미끼를 정규식이 막는 자리로 옮기고, 정규식을 뺀 빌드에서 실패를 본다). ①③ 은 공개(GitHub) 플러그인에 피드백을 켜는 요청이 오면. ⑤ 는 수정 칸이 저장되지 않았다·취소가 안 먹었다는 제보.
+
 ### 패널 피드백 (#324) 독립 검토 MINOR 3건
 
 - **무엇**: ① 지목 중 다리가 `mousemove` 마다 `hover` 를 보낸다(로그 메시지의 초당 상한이 없음 — 빠르게 움직이면 창이 그만큼 다시 그림) ② 그림이 4MB 를 넘으면 조용히 빠지고(`capture: false`) 시트에 말이 없다 ③ 깨진 JSON 한 건은 목록에서 빠지지만 `remove()` 로도 못 지운다(`get()` 이 못 읽음 — 폴더에 남음).
