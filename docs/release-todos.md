@@ -29,16 +29,13 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Remote hosts edit API — the two pieces left after 1.47.0** (PR #298, decision 0021 amended 2026-12-05)
-  - Done 2026-12-05 on 1.47.0: `clim hosts add|edit|remove` in the private `climanager-session` (help `앱 1.47+`, `403
-    added_by_user` hint), this Mac's two hosts added with it (Check passes on both, an `--host` session got its account),
-    website guide change opened as `solhun-web-page` PR #36.
+- **Remote hosts edit API — website guide** (PR #298, decision 0021 amended 2026-12-05)
+  - Done on 1.47.0: `clim hosts add|edit|remove` (private skill), this Mac's hosts added with it, and the public
+    `woorichicken/climanager-session` copy (`1694b42` — `open --host`, `hosts`, `hosts check`, `hosts add|edit|remove`).
   - **Waits for**: a person merging `solhun-web-page` PR #36 (main is production).
-  - **Do**: the public `woorichicken/climanager-session` copy (`references/release.md`, no overwrite). It is still on the
-    1.36 feature set — it has no `hosts`, `hosts check`, `relate` or `open --host` at all — so port the remote-host
-    commands (1.43–1.47) together, in English, without this Mac's host names; adding only `hosts add` would point at
-    commands the public copy does not have.
-  - **Not before**: nothing — 1.47.0 is out. Delete this row when both are done.
+  - **Do**: after the merge, check `https://climanager.solhun.com/docs/remote-hosts` shows the 1.47 Control API text, then
+    delete this row.
+  - **Not before**: nothing.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
