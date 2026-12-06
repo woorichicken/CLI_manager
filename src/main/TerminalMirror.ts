@@ -285,13 +285,15 @@ export class TerminalMirror {
      * daemon's copy, becomes this mirror's starting point — no marker and no clear, because the program is still
      * running and its screen is current. Resolves once parsed; the caller releases the held output after that.
      */
-    adopt(id: string, size: { cols: number; rows: number }, history: string): Promise<void> {
+    adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null): Promise<void> {
         const existing = this.mirrors.get(id)
         if (existing) existing.term.reset()
         this.attach(id, size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
         this.resize(mirror, size.cols, size.rows)
+        // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
+        mirror.title = title
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {

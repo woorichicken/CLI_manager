@@ -82,7 +82,7 @@ export interface TerminalHistoryProvider {
      * A pty the terminal daemon kept from the previous app run (decision 0023) is taken over: lay its history,
      * serialized by the daemon, into a fresh mirror before its held output is released.
      */
-    adopt?(id: string, snapshot: { data: string; cols: number; rows: number }): Promise<void>
+    adopt?(id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null }): Promise<void>
 }
 
 /**
@@ -96,6 +96,8 @@ export interface TerminalEvents {
     output: (id: string, data: string) => void
     resized: (id: string, cols: number, rows: number) => void
     exited: (id: string, exit: TerminalExit) => void
+    /** A pty the terminal daemon kept from an earlier app run was taken over (decision 0023). */
+    adopted: (id: string) => void
     /** A view attached; `existed` when the pty was already running (reload, reopened window, remount). */
     attached: (id: string, existed: boolean) => void
     /** A view never confirmed drawing its snapshot, so held output went out without it. */
@@ -169,6 +171,11 @@ export class TerminalManager {
      * within the same tick, so it never needed this.
      */
     private daemonStartInput: Map<string, Array<{ data: string; typed: boolean }>> = new Map()
+    /**
+     * Sessions closed while their pty was still starting (cross review R9): the start, when it lands, ends that pty
+     * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
+     */
+    private cancelledStarts = new Set<string>()
 
     /**
      * Optional hook called for every raw PTY output chunk, after buffering and
@@ -484,7 +491,13 @@ export class TerminalManager {
 
     killTerminal(id: string): void {
         const ptyProcess = this.terminals.get(id)
-        if (!ptyProcess) return
+        if (!ptyProcess) {
+            if (this.spawning.has(id)) {
+                this.cancelledStarts.add(id)
+                this.daemonStartInput.delete(id)
+            }
+            return
+        }
         ptyProcess.kill()
         this.terminals.delete(id)
         this.sizes.delete(id)
@@ -571,7 +584,10 @@ export class TerminalManager {
         let spawn = this.spawning.get(id)
         if (!spawn && !this.terminals.has(id)) {
             const opening = this.openPty(id, cwd, cols, rows, shell)
-            spawn = opening.then(() => undefined).finally(() => this.spawning.delete(id))
+            spawn = opening.then(() => undefined).finally(() => {
+                this.spawning.delete(id)
+                this.cancelledStarts.delete(id)
+            })
             this.spawning.set(id, spawn)
             // A pty the daemon kept running counts as existing: its start or resume command must not be typed again.
             existed = await opening
@@ -607,8 +623,7 @@ export class TerminalManager {
             ;(await this.adoptable).delete(id)
             if (await this.adoptFromDaemon(id)) return true
         }
-        await this.spawnWithHistory(id, cwd, cols, rows, shell)
-        return false
+        return this.spawnWithHistory(id, cwd, cols, rows, shell)
     }
 
     private async adoptFromDaemon(id: string): Promise<boolean> {
@@ -620,8 +635,12 @@ export class TerminalManager {
         }
         if (!taken) return false
         const { pty: daemonPty, attach } = taken
+        if (this.cancelledStarts.has(id)) {
+            daemonPty.kill()
+            return true
+        }
         try {
-            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows })
+            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
         } catch (e) {
             console.warn(`[TerminalManager] history adopt(${id}) failed:`, e)
         }
@@ -629,10 +648,15 @@ export class TerminalManager {
         // Main's mirror holds the snapshot now; what the daemon held for us follows it, in order (invariant 6).
         daemonPty.confirmAttached()
         if (attach.exited) daemonPty.emitExit(attach.exited)
+        // Nothing is typed into a pty that kept running (existed: true), so a resume the app was waiting to type is
+        // settled now (cross review R2); listeners re-arm what lived in the previous app's memory (R3).
+        this.events.emit('restoreInputFinished', id)
+        this.events.emit('adopted', id)
         return true
     }
 
-    private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<void> {
+    /** Starts a new pty; true only when the daemon already ran one with this id and it was taken over instead (R8). */
+    private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
         try {
             await this.history?.prepare(id, cols, rows)
         } catch (e) {
@@ -642,16 +666,20 @@ export class TerminalManager {
         if (this.daemon && this.daemonSpawnsNew) {
             try {
                 await this.createDaemonTerminal(id, cwd, cols, rows, shell)
-                return
+                return false
             } catch (e) {
+                // Another app started this session in the daemon a moment ago: take that one over, not a second shell.
+                if ((e as { running?: boolean }).running === true && (await this.adoptFromDaemon(id))) return true
                 // A session must still start: it lives in this process then, as it did before the daemon.
                 console.warn(`[TerminalManager] daemon spawn(${id}) failed; starting it in the app:`, e)
             }
         }
+        if (this.cancelledStarts.has(id)) return false
         this.createTerminal(id, cwd, cols, rows, shell)
         const leftover = this.daemonStartInput.get(id)
         this.daemonStartInput.delete(id)
         for (const { data, typed } of leftover ?? []) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
+        return false
     }
 
     private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
@@ -661,7 +689,7 @@ export class TerminalManager {
             // The daemon's copy of the history starts where main's does (a previous run's saved scrollback).
             const history = (await this.history?.snapshot(id).catch(() => null))?.data
             const daemonPty = await this.daemon!.spawn({ id, file, args, cwd, cols, rows, env, ...(history ? { history } : {}) })
-            if (this.terminals.has(id)) {
+            if (this.terminals.has(id) || this.cancelledStarts.has(id)) {
                 daemonPty.kill()
                 return
             }

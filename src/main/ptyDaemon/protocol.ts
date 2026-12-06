@@ -78,6 +78,8 @@ export interface PtyDaemonAttach {
     cols: number
     rows: number
     exited: { exitCode: number; signal?: number } | null
+    /** The window title the program set (OSC 0/2); the serialized history does not carry it. Older daemons omit it. */
+    title?: string | null
 }
 
 /** Splits a byte stream into JSON lines. Returns the unfinished tail to keep. */

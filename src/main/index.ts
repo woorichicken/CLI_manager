@@ -448,7 +448,7 @@ terminalManager.setHistoryProvider({
         scrollbackStore.markDirty(id)
     },
     adopt: async (id, snapshot) => {
-        await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data)
+        await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
         terminalEventLog.record(id, 'adopted', `pid ${ptyDaemon.daemon?.pid ?? '?'}`)
     }
 })
@@ -2030,14 +2030,15 @@ app.whenReady().then(async () => {
      * watch for the rollout it writes and record the id — the restart then
      * resumes that conversation instead of opening a blank one.
      */
-    const startCodexCapture = (terminalId: string, baseCommand: string): void => {
+    /** `startedAt`: when that Codex started, if it was not just now (a pty taken over from the daemon — R3). */
+    const startCodexCapture = (terminalId: string, baseCommand: string, startedAt = Date.now()): void => {
         const workspaces = store.get('workspaces') as Workspace[]
         const owner = workspaces.find((w) => w.sessions.some((s: TerminalSession) => s.id === terminalId))
         const session = owner?.sessions.find((s: TerminalSession) => s.id === terminalId)
         if (!owner || !session || session.remote) return
         stopCodexCapture(terminalId)
         const shellPid = [...terminalManager.listPtyPids()].find(([, id]) => id === terminalId)?.[0]
-        const stop = codexSessionLocator.watch(session.cwd || owner.path, Date.now(), (cliSessionId) => {
+        const stop = codexSessionLocator.watch(session.cwd || owner.path, startedAt, (cliSessionId) => {
             codexCaptureStops.delete(terminalId)
             console.log(`[codex-session] ${terminalId} → ${cliSessionId}`)
             persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand })
@@ -2049,6 +2050,18 @@ app.whenReady().then(async () => {
     }
     cliSessionTracker.onCodexStarted = startCodexCapture
     watchCodexStart = startCodexCapture
+    // A pty the terminal daemon kept (decision 0023) comes back without what the previous app held in memory: a Codex
+    // still before its first message had a watch for its rollout. Re-arm it from what is running (cross review R3).
+    terminalManager.events.on('adopted', (id: string) => {
+        void (async () => {
+            const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
+            if (!session || session.remote || (session.cliToolName === 'codex' && session.cliSessionId)) return
+            const front = await terminalManager.foregroundAgent(id).catch(() => null)
+            if (front?.kind !== 'codex' || codexCaptureStops.has(id)) return
+            // Its rollout is stamped with when it started (before the restart), not with now.
+            startCodexCapture(id, session.cliToolName === 'codex' && session.cliCommand ? session.cliCommand : 'codex', front.startedAt ?? Date.now())
+        })()
+    })
     const resumeChecks = new Map<string, symbol>()
     cliSessionTracker.onCodexResumed = (terminalId, cliSessionId, baseCommand) => {
         const token = Symbol()

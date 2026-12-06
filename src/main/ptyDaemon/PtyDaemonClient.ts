@@ -16,6 +16,7 @@ import { createHash, randomBytes } from 'crypto'
 import {
     ClientMessage,
     DaemonMessage,
+    PTY_DAEMON_MAX_LINE_BYTES,
     PTY_DAEMON_PROTOCOL,
     PtyDaemonAttach,
     PtyDaemonTerminalInfo,
@@ -29,6 +30,8 @@ const MAX_SOCKET_PATH_BYTES = 103
 const LAUNCH_TIMEOUT_MS = 8_000
 const CONNECT_RETRY_MS = 100
 const REQUEST_TIMEOUT_MS = 10_000
+/** A daemon answers hello at once; an endpoint that does not (a hung process, or not a daemon) is given up on. */
+const HELLO_TIMEOUT_MS = 2_000
 
 export interface PtyDaemonPaths {
     dir: string
@@ -111,6 +114,15 @@ export class DaemonPty {
     }
 }
 
+/** The daemon did not start a pty. `running`: it already runs one with that id (another app started it). */
+export class PtyDaemonSpawnError extends Error {
+    readonly running: boolean
+    constructor(readonly id: string, readonly reason: string) {
+        super(`pty daemon could not start ${id}: ${reason}`)
+        this.running = /already running/.test(reason)
+    }
+}
+
 type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
 
 export interface PtyDaemonLaunch {
@@ -159,7 +171,10 @@ export class PtyDaemonClient {
         const reply = await this.request({ t: 'spawn', rid: 0, ...request })
         if (!reply.ok) {
             this.forget(request.id, p)
-            throw new Error(`pty daemon could not start ${request.id}: ${reply.error}`)
+            // No answer in time (or the connection dropped): the daemon may still start it. The app is about to start
+            // the session itself, so the daemon is told to end that one should it come (R8) — messages keep their order.
+            if (reply.error === 'timeout' || reply.error === 'disconnected') this.send({ t: 'kill', id: request.id })
+            throw new PtyDaemonSpawnError(request.id, reply.error)
         }
         ;(p as { pid: number }).pid = reply.pid!
         return p
@@ -273,18 +288,33 @@ export class PtyDaemonClient {
             socket.setEncoding('utf8')
             let buffer = ''
             let greeted = false
+            // An endpoint that accepts and never answers (or closes first) must not hang the app's start (R1).
+            const timer = setTimeout(() => {
+                if (greeted) return
+                socket.destroy()
+                reject(new Error(`pty daemon did not say hello within ${HELLO_TIMEOUT_MS}ms`))
+            }, HELLO_TIMEOUT_MS)
             socket.once('error', (e) => {
+                clearTimeout(timer)
                 if (!greeted) reject(e)
             })
             socket.on('data', (chunk: string) => {
-                buffer = takeLines(buffer + chunk, (line) => {
+                buffer += chunk
+                if (buffer.length > PTY_DAEMON_MAX_LINE_BYTES) {
+                    // A broken peer; the bytes limit is checked on the daemon side, this bound only keeps memory finite.
+                    socket.destroy()
+                    return
+                }
+                buffer = takeLines(buffer, (line) => {
                     let m: DaemonMessage
                     try {
                         m = JSON.parse(line)
                     } catch {
                         return
                     }
+                    if (!m || typeof m !== 'object') return
                     if (!greeted) {
+                        clearTimeout(timer)
                         if (m.t !== 'hello' || !m.ok) {
                             socket.destroy()
                             reject(new Error(`pty daemon refused: ${m.t === 'hello' ? m.error ?? 'refused' : 'no hello'}`))
@@ -300,6 +330,11 @@ export class PtyDaemonClient {
                 })
             })
             socket.on('close', () => {
+                clearTimeout(timer)
+                if (!greeted) {
+                    reject(new Error('pty daemon closed the connection before hello'))
+                    return
+                }
                 if (this.socket !== socket) return
                 this.socket = null
                 this.daemon = null

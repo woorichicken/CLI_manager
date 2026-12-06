@@ -16,6 +16,7 @@
  */
 import net from 'net'
 import fs from 'fs'
+import path from 'path'
 import { randomBytes } from 'crypto'
 // Bundled by file path, as TerminalMirror does: the packaged app ships only an allowlist of node_modules.
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
@@ -36,7 +37,18 @@ const pty = require('node-pty')
 
 /** With no pty and no app connected for this long, nothing can use this daemon: it exits. */
 const IDLE_EXIT_MS = Number(process.env.CLIMANAGER_PTY_DAEMON_IDLE_MS) || 10_000
-const IDLE_CHECK_MS = 1_000
+const IDLE_CHECK_MS = Math.min(1_000, Number(process.env.CLIMANAGER_PTY_DAEMON_STALL_MS) || 1_000)
+/**
+ * Backpressure (cross review R6, Orca daemon-stream-backpressure): output waiting for one client above this pauses
+ * the ptys sending to it until it drains — a pty is never read faster than its slowest reader takes it, so the daemon
+ * does not hold the difference. Output held for an attach that is not confirmed yet counts the same.
+ */
+const CLIENT_HIGH_WATER_BYTES = 4 * 1024 * 1024
+/** A client that has kept a pty paused (or an attach unconfirmed) this long is let go, so the others move again. */
+const CLIENT_STALL_MS = Number(process.env.CLIMANAGER_PTY_DAEMON_STALL_MS) || 60_000
+/** Output the mirror has not parsed yet: past HIGH the pty pauses, below LOW it reads again. */
+const MIRROR_HIGH_WATER_BYTES = 8 * 1024 * 1024
+const MIRROR_LOW_WATER_BYTES = 1024 * 1024
 
 const dir = process.env.CLIMANAGER_PTY_DAEMON_DIR ?? ''
 const socketPath = process.env.CLIMANAGER_PTY_DAEMON_SOCKET ?? ''
@@ -61,10 +73,22 @@ interface Hosted {
     exited: { exitCode: number; signal?: number } | null
     /** Attached clients: null = live, an array = output held until the client confirms its snapshot. */
     clients: Map<net.Socket, string[] | null>
+    /** The window title the program set (OSC 0/2) — not part of the serialized history, so carried beside it. */
+    title: string | null
+    /** Output written to the mirror and not parsed yet. */
+    mirrorPending: number
+    /** Why reading the pty is paused: clients behind on output, and/or the mirror. */
+    pausedFor: Set<net.Socket | 'mirror'>
+}
+
+/** Per client: bytes held for unconfirmed attaches, and since when it has kept something waiting. */
+interface ClientState {
+    held: number
+    stalledSince: number | null
 }
 
 const hosted = new Map<string, Hosted>()
-const clients = new Set<net.Socket>()
+const clients = new Map<net.Socket, ClientState>()
 let idleSince = Date.now()
 
 function send(client: net.Socket, message: DaemonMessage): void {
@@ -76,11 +100,59 @@ function send(client: net.Socket, message: DaemonMessage): void {
     }
 }
 
+function pauseFor(h: Hosted, reason: net.Socket | 'mirror'): void {
+    if (h.exited || h.pausedFor.has(reason)) return
+    if (h.pausedFor.size === 0) {
+        try {
+            h.pty.pause()
+        } catch { /* already gone */ }
+    }
+    h.pausedFor.add(reason)
+}
+
+function resumeFor(h: Hosted, reason: net.Socket | 'mirror'): void {
+    if (!h.pausedFor.delete(reason) || h.pausedFor.size > 0 || h.exited) return
+    try {
+        h.pty.resume()
+    } catch { /* already gone */ }
+}
+
+function clientBehind(client: net.Socket): boolean {
+    return client.writableLength + (clients.get(client)?.held ?? 0) > CLIENT_HIGH_WATER_BYTES
+}
+
+function noteBehind(client: net.Socket, h: Hosted): void {
+    const state = clients.get(client)
+    if (state && state.stalledSince === null) state.stalledSince = Date.now()
+    pauseFor(h, client)
+}
+
+/** The client caught up: every pty it held back reads again (unless something else still holds it). */
+function caughtUp(client: net.Socket): void {
+    if (clientBehind(client)) return
+    const state = clients.get(client)
+    if (state) state.stalledSince = null
+    for (const h of hosted.values()) resumeFor(h, client)
+}
+
 function deliver(h: Hosted, data: string): void {
-    h.mirror.write(data)
+    // The mirror first: an attach serializes it in a write callback and must see this output before the hold.
+    // Counted until parsed, so a program that writes faster than the parser cannot grow it without bound (R6).
+    h.mirrorPending += data.length
+    h.mirror.write(data, () => {
+        h.mirrorPending -= data.length
+        if (h.mirrorPending < MIRROR_LOW_WATER_BYTES) resumeFor(h, 'mirror')
+    })
+    if (h.mirrorPending > MIRROR_HIGH_WATER_BYTES) pauseFor(h, 'mirror')
     for (const [client, held] of h.clients) {
-        if (held) held.push(data)
-        else send(client, { t: 'output', id: h.id, data })
+        if (held) {
+            held.push(data)
+            const state = clients.get(client)
+            if (state) state.held += data.length
+        } else {
+            send(client, { t: 'output', id: h.id, data })
+        }
+        if (clientBehind(client)) noteBehind(client, h)
     }
 }
 
@@ -117,8 +189,14 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         rows: m.rows,
         exited: null,
         // The client that spawns it listens from the first byte.
-        clients: new Map([[client, null]])
+        clients: new Map([[client, null]]),
+        title: null,
+        mirrorPending: 0,
+        pausedFor: new Set()
     }
+    mirror.onTitleChange((title) => {
+        h.title = title
+    })
     const releaseHeld = (): void => {
         h.guardTimer = null
         const held = h.guard.release()
@@ -142,7 +220,8 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         releaseHeld()
         h.exited = { exitCode, ...(signal ? { signal } : {}) }
         log(`exit ${h.id} pid ${p.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
-        if (hosted.get(h.id) !== h) return
+        // Also after a kill (dispose already forgot it): every other client attached to it learns it ended (S1).
+        // The client that sent the kill dropped it from its table, so a message to it is ignored there.
         for (const c of h.clients.keys()) send(c, { t: 'exit', id: h.id, exitCode, ...(signal ? { signal } : {}) })
     })
     hosted.set(m.id, h)
@@ -152,6 +231,13 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
 
 function dispose(h: Hosted): void {
     if (h.guardTimer) clearTimeout(h.guardTimer)
+    // A paused pty would not report its exit (its output side is not read): read it again before it is killed.
+    if (h.pausedFor.size > 0 && !h.exited) {
+        h.pausedFor.clear()
+        try {
+            h.pty.resume()
+        } catch { /* already gone */ }
+    }
     if (!h.exited) {
         try {
             h.pty.kill()
@@ -182,6 +268,9 @@ function handle(client: net.Socket, m: ClientMessage): void {
                 send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
                 return
             }
+            const previous = h.clients.get(client)
+            const state = clients.get(client)
+            if (previous && state) state.held -= previous.reduce((n, d) => n + d.length, 0)
             h.clients.set(client, [])
             // Parsed in order: the callback runs after everything written before it and before anything after.
             h.mirror.write('', () => {
@@ -194,7 +283,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
                         snapshot: h.serializer.serialize({ scrollback: PTY_DAEMON_SCROLLBACK }),
                         cols: h.mirror.cols,
                         rows: h.mirror.rows,
-                        exited: h.exited
+                        exited: h.exited,
+                        title: h.title
                     }
                 })
             })
@@ -205,7 +295,11 @@ function handle(client: net.Socket, m: ClientMessage): void {
             const held = h?.clients.get(client)
             if (!h || !held) return
             h.clients.set(client, null)
+            const state = clients.get(client)
+            if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
             if (held.length > 0) send(client, { t: 'output', id: h.id, data: held.join('') })
+            if (clientBehind(client)) noteBehind(client, h)
+            else caughtUp(client)
             return
         }
         case 'input': {
@@ -251,49 +345,87 @@ function handle(client: net.Socket, m: ClientMessage): void {
     }
 }
 
+/** A line from a client: an object with a string `t`. Anything else is a broken peer. */
+function isMessage(value: unknown): value is ClientMessage {
+    return typeof value === 'object' && value !== null && typeof (value as { t?: unknown }).t === 'string'
+}
+
 function serve(client: net.Socket): void {
     let buffer = ''
+    // Bytes, as the limit says (S2): a string's length counts UTF-16 units, and 66 MB of Hangul is 22 M of them.
+    let bufferBytes = 0
     let authed = false
+    const drop = (why: string): void => {
+        log(`closing a client: ${why}`)
+        client.destroy()
+    }
     client.setEncoding('utf8')
     client.on('data', (chunk: string) => {
-        buffer += chunk
-        if (buffer.length > PTY_DAEMON_MAX_LINE_BYTES) {
-            log('client sent an over-long line; closing it')
-            client.destroy()
+        if (client.destroyed) return
+        // No line ends in this chunk: only count it. Scanning and measuring the whole buffer on every chunk made a
+        // 66 MB line cost minutes of CPU before the limit was reached (T376 S2).
+        if (chunk.indexOf('\n') < 0) {
+            bufferBytes += Buffer.byteLength(chunk)
+            if (bufferBytes > PTY_DAEMON_MAX_LINE_BYTES) {
+                buffer = ''
+                drop('an over-long line')
+                return
+            }
+            buffer += chunk
             return
         }
+        buffer += chunk
         buffer = takeLines(buffer, (line) => {
-            let m: ClientMessage
+            // A line after the one that closed the connection is not handled.
+            if (client.destroyed) return
+            let m: unknown
             try {
                 m = JSON.parse(line)
             } catch {
+                m = undefined
+            }
+            if (!isMessage(m)) {
+                drop('a line that is not a message')
                 return
             }
             if (!authed) {
                 const token = readToken()
-                const ok = m.t === 'hello' && token !== null && m.token === token && m.protocol === PTY_DAEMON_PROTOCOL
+                const hello = m.t === 'hello' ? m : null
+                const ok = hello !== null && token !== null && hello.token === token && hello.protocol === PTY_DAEMON_PROTOCOL
                 send(client, {
                     t: 'hello',
                     ok,
                     protocol: PTY_DAEMON_PROTOCOL,
                     pid: process.pid,
                     generation,
-                    ...(ok ? {} : { error: m.t === 'hello' && m.protocol !== PTY_DAEMON_PROTOCOL ? 'protocol' : 'token' })
+                    ...(ok ? {} : { error: hello !== null && hello.protocol !== PTY_DAEMON_PROTOCOL ? 'protocol' : 'token' })
                 })
                 if (!ok) {
                     client.end()
                     return
                 }
                 authed = true
-                clients.add(client)
+                clients.set(client, { held: 0, stalledSince: null })
                 return
             }
-            handle(client, m)
+            // One message that trips the handler must not end the others' sessions, nor be handled again with the
+            // next read (an exception here would leave `buffer` unassigned).
+            try {
+                handle(client, m)
+            } catch (e) {
+                log(`message ${m.t} failed: ${(e as Error)?.stack ?? String(e)}`)
+            }
         })
+        bufferBytes = buffer.length === 0 ? 0 : Buffer.byteLength(buffer)
+        if (bufferBytes > PTY_DAEMON_MAX_LINE_BYTES) drop('an over-long line')
     })
+    client.on('drain', () => caughtUp(client))
     const forget = (): void => {
         clients.delete(client)
-        for (const h of hosted.values()) h.clients.delete(client)
+        for (const h of hosted.values()) {
+            h.clients.delete(client)
+            resumeFor(h, client)
+        }
         idleSince = Date.now()
     }
     client.on('close', forget)
@@ -308,18 +440,60 @@ function readToken(): string | null {
     }
 }
 
-/** Another daemon already answers on this socket: leave it be. Only `connected` counts as occupied. */
-function occupied(): Promise<boolean> {
+type Endpoint = 'live' | 'dead' | 'unknown'
+
+/**
+ * Who is on the socket path. Only a refused or missing endpoint counts as dead: a timeout or any other error cannot
+ * tell (it may be a daemon serving every terminal), and «unknown» is never replaced.
+ */
+function probe(): Promise<Endpoint> {
     return new Promise((resolve) => {
-        const probe = net.connect(socketPath)
-        const done = (answer: boolean): void => {
-            probe.destroy()
+        const socket = net.connect(socketPath)
+        let settled = false
+        const done = (answer: Endpoint): void => {
+            if (settled) return
+            settled = true
+            socket.destroy()
             resolve(answer)
         }
-        probe.once('connect', () => done(true))
-        probe.once('error', () => done(false))
-        setTimeout(() => done(true), 2000) // cannot tell: never treat as dead (it may be serving every terminal)
+        socket.once('connect', () => done('live'))
+        socket.once('error', (e: NodeJS.ErrnoException) => done(e.code === 'ECONNREFUSED' || e.code === 'ENOENT' ? 'dead' : 'unknown'))
+        setTimeout(() => done('unknown'), 2000)
     })
+}
+
+function inode(file: string): number | null {
+    try {
+        return fs.lstatSync(file).ino
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Publish the socket only if nobody else owns the path (cross review R5; Orca endpoint.rs does the same): the server
+ * listens on a private name, which is hard-linked to the shared name — link() fails when the name exists, so two
+ * daemons started together cannot both take it, and one never unlinks the other's live socket. A dead leftover is
+ * removed only while it is still the very file that was probed dead.
+ */
+async function publish(privatePath: string): Promise<'published' | 'taken'> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+            fs.linkSync(privatePath, socketPath)
+            return inode(socketPath) === inode(privatePath) ? 'published' : 'taken'
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+        }
+        const seen = inode(socketPath)
+        const state = await probe()
+        if (state !== 'dead') return 'taken'
+        if (seen !== null && inode(socketPath) === seen) {
+            try {
+                fs.unlinkSync(socketPath)
+            } catch { /* someone else removed it */ }
+        }
+    }
+    return 'taken'
 }
 
 async function main(): Promise<void> {
@@ -327,13 +501,10 @@ async function main(): Promise<void> {
         log('CLIMANAGER_PTY_DAEMON_DIR / _SOCKET not set')
         process.exit(2)
     }
-    if (await occupied()) {
-        log('another daemon serves this socket; exiting')
+    if ((await probe()) !== 'dead' && inode(socketPath) !== null) {
+        log('another daemon serves this socket (or it cannot be told); exiting')
         process.exit(0)
     }
-    try {
-        fs.unlinkSync(socketPath)
-    } catch { /* not there */ }
     // A terminal's session must not end because the app's session (or its login window) went away.
     process.on('SIGHUP', () => log('SIGHUP ignored'))
     process.on('SIGTERM', () => {
@@ -343,21 +514,51 @@ async function main(): Promise<void> {
     })
     // One bad message must not end every session this process holds.
     process.on('uncaughtException', (e) => log(`uncaught: ${e?.stack ?? String(e)}`))
+    // Next to the shared name (link() stays on one file system) and no longer than it: macOS caps a socket path at 103 bytes.
+    const privatePath = path.join(path.dirname(socketPath), `.p${process.pid}`.slice(0, path.basename(socketPath).length))
+    try {
+        fs.unlinkSync(privatePath)
+    } catch { /* not there */ }
     const server = net.createServer(serve)
-    const umask = process.umask(0o177)
-    server.listen(socketPath, () => {
-        process.umask(umask)
-        try {
-            fs.chmodSync(socketPath, 0o600)
-        } catch { /* listen made it 0600 already */ }
-        fs.writeFileSync(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`, { mode: 0o600 })
-        log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
-    })
     server.on('error', (e) => {
         log(`listen failed: ${String(e)}`)
         process.exit(1)
     })
+    const umask = process.umask(0o177)
+    await new Promise<void>((resolve) => server.listen(privatePath, () => resolve()))
+    process.umask(umask)
+    try {
+        fs.chmodSync(privatePath, 0o600)
+    } catch { /* listen made it 0600 already */ }
+    let outcome: 'published' | 'taken'
+    try {
+        outcome = await publish(privatePath)
+    } catch (e) {
+        log(`publish failed: ${String(e)}`)
+        outcome = 'taken'
+    }
+    try {
+        fs.unlinkSync(privatePath)
+    } catch { /* gone */ }
+    if (outcome === 'taken') {
+        log('another daemon took this socket first; exiting')
+        server.close()
+        process.exit(0)
+    }
+    fs.writeFileSync(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`, { mode: 0o600 })
+    log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
     setInterval(() => {
+        // A client that kept a pty paused, or an attach unconfirmed, for CLIENT_STALL_MS is let go (R6).
+        const now = Date.now()
+        for (const [client, state] of clients) {
+            const holding = [...hosted.values()].some((h) => Array.isArray(h.clients.get(client)))
+            if (holding && state.stalledSince === null) state.stalledSince = now
+            if (!holding && !clientBehind(client)) state.stalledSince = null
+            if (state.stalledSince !== null && now - state.stalledSince >= CLIENT_STALL_MS) {
+                log(`client stalled for ${now - state.stalledSince}ms; closing it`)
+                client.destroy()
+            }
+        }
         if (clients.size > 0 || hosted.size > 0) {
             idleSince = Date.now()
             return
