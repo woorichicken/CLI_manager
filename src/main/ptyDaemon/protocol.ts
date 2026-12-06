@@ -15,6 +15,23 @@ export const PTY_DAEMON_PROTOCOL = 1
 /** Bytes, not characters: a line this long is a broken peer, not a message. */
 export const PTY_DAEMON_MAX_LINE_BYTES = 64 * 1024 * 1024
 
+/**
+ * The sizes a daemon accepts (G2). The app never sends others: TerminalManager's clampPtySize keeps every size in
+ * 2–1000 × 1–500 before it reaches a pty. Not imported from there — the daemon runs without Electron and node-pty's app
+ * build — so the two must change together.
+ */
+export const PTY_DAEMON_MAX_COLS = 1000
+export const PTY_DAEMON_MAX_ROWS = 500
+
+/** A size from a client: whole numbers, at least 1×1, at most the bounds above (a 65535×65535 xterm would be ~51 GB). */
+export function isPtySize(cols: unknown, rows: unknown): boolean {
+    return (
+        Number.isInteger(cols) && Number.isInteger(rows) &&
+        (cols as number) >= 1 && (rows as number) >= 1 &&
+        (cols as number) <= PTY_DAEMON_MAX_COLS && (rows as number) <= PTY_DAEMON_MAX_ROWS
+    )
+}
+
 /** Same depth as the app's mirror (TerminalMirror MIRROR_SCROLLBACK), so an adopted mirror loses nothing. */
 export const PTY_DAEMON_SCROLLBACK = 2000
 

@@ -30,6 +30,7 @@ import {
     PTY_DAEMON_PROTOCOL,
     PTY_DAEMON_SCROLLBACK,
     PtyDaemonTerminalInfo,
+    isPtySize,
     takeLines
 } from './protocol'
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -252,6 +253,10 @@ function dispose(h: Hosted): void {
 function handle(client: net.Socket, m: ClientMessage): void {
     switch (m.t) {
         case 'spawn': {
+            if (!isPtySize(m.cols, m.rows)) {
+                send(client, { t: 'reply', rid: m.rid, ok: false, error: `bad size ${String(m.cols)}x${String(m.rows)}` })
+                return
+            }
             try {
                 send(client, { t: 'reply', rid: m.rid, ok: true, pid: spawnPty(client, m) })
             } catch (e) {
@@ -315,7 +320,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
         }
         case 'resize': {
             const h = hosted.get(m.id)
-            if (!h || h.exited) return
+            if (!h || h.exited || !isPtySize(m.cols, m.rows)) return
             // Before the program can answer: its next wipe is the repaint for this size.
             h.guard.resized(m.rows)
             try {

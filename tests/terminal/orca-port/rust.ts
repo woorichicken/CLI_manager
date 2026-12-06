@@ -149,7 +149,6 @@ test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () =
     })
 
     test('torture_concurrent_spawn_stalled_client_bg_jobs_and_dos_guards — d. 65535×65535 is refused', async () => {
-        test.fixme(true, 'do not run until the daemon bounds cols/rows (catalogue G2): today it would try to allocate an xterm buffer of ~51 GB')
         const d = await h.startOwnDaemon()
         const raw = await h.rawClient(d.paths)
         raw.send(spawnLine(1, 'huge', ['-c', 'sleep 30'], { cols: 65535, rows: 65535 }))
