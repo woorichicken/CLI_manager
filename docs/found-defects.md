@@ -30,13 +30,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: pty-daemon-develop-1206 5단계.
 - Fix direction: 연결 끊김을 `exit` 와 다른 사건으로 올리고(generation 비교) 화면에 「Terminal host stopped — Restart」 한 줄.
 
-### 🐛 터미널 데몬 — 데몬 소켓을 옮긴 폴더를 확인하지 않고 토큰을 보낸다
-- Date: 2026-12-06
-- Where: `src/main/ptyDaemon/PtyDaemonClient.ts` `ptyDaemonPaths` — userData 경로가 길면 소켓을 임시 폴더로 옮긴다.
-- What: 옮긴 폴더의 주인·권한(0700)을 보지 않고 연결해 hello 에 토큰을 싣는다. 같은 맥의 다른 계정이 그 자리에 미리 폴더(0777)와 리스너를 두면 토큰을 받는다(T374 G9 `test.fail` — Orca `daemon-socket-endpoint-path.test.ts`).
-- Surfaced by: pty-daemon-develop-1206 1단계(Orca 이식). 리뷰 고침 묶음이 크기 상한을 넘어 이번엔 넣지 않았다.
-- Fix direction: 연결 전에 `lstat` 으로 폴더가 링크가 아니고 내 uid·0700 인지 확인, 아니면 데몬을 쓰지 않는다.
-
 ### 🐛 터미널 데몬 — 데몬 쪽 작은 계약 구멍 셋
 - Date: 2026-12-06
 - Where: `src/main/ptyDaemon/ptyDaemonEntry.ts`.

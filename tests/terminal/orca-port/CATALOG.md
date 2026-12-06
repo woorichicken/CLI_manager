@@ -52,9 +52,9 @@ As first catalogued (against `384feb17` alone): 23 / 23 / 230, 2 / 1 / 1, 9 / 2 
 - today FAIL → PASS, still port: ndjson «measures multibyte payloads in UTF-8 bytes» (S2 counts bytes; the at-the-cap
   half is not run — 64 MiB fixed cap); frame validation `null` rows pre-auth and authed (G1 — S2 drops a non-message
   line and no longer re-handles the buffer; pre-auth junk now closes **without** a hello reply, asserted as ours).
-- Still gaps, ported as `test.fail(true, 'orca-port bug: …')`: G2 (0×0, −1×5 accepted), G9 (relocated folder not
-  checked), G11 (exited pty blocks idle exit), G12 (input to an unknown id dropped), G13 (host loss is a bare
-  `exitCode: -1` — the «one exit each» half of that row passes and is a plain test).
+- Still gaps, ported as `test.fail(true, 'orca-port bug: …')`: G2 (0×0, −1×5 accepted), G11 (exited pty blocks idle exit), G12 (input to an unknown id dropped), G13 (host loss is a bare
+  `exitCode: -1` — the «one exit each» half of that row passes and is a plain test). G9 (relocated folder not
+  checked) was fixed afterwards and is a plain test.
 - The 65535×65535 half of the Rust torture row stays a fixme: run as-is it would make the daemon allocate ~51 GB.
 
 T374 runs 77 tests: 40 pass, 5 `test.fail`, 32 `test.fixme` (the snapshot loop row generates 5 fixme tests; each
@@ -488,7 +488,8 @@ Status against the uncommitted working tree seen at the end of this cataloguing 
 | G5 kill | partly: other attached clients now get `exit` after a kill (S1); still SIGHUP only, no escalation or wait |
 | G7 line cap | partly: counted in bytes now (S2); an over-long line still closes the connection |
 | endpoint race (smaller notes) | addressed: listen on a private name + `link()` to the shared one (R5) |
-| G2, G3, G6, G9, G10, G11, G12, G13, G14 | not touched |
+| G2, G3, G6, G10, G11, G12, G13, G14 | not touched |
+| G9 | fixed 2026-12-06: `checkSocketFolder` (lstat — a directory, this uid, no group/other bits) before connecting and before starting a daemon |
 
 Behaviours the Orca tests check that our daemon visibly does not do. «Probe» = run 2026-12-06 against the built
 `out/main/ptyDaemon.js` in a temp dir (scratch scripts, not committed). Ordered by how much they can hurt.
@@ -575,7 +576,7 @@ its terminal host or session is gone») so the UI does not call it a stop. Also 
 `223-224`, `240`, `243-244`). Orca's request router turns a write to a lost session into a host-loss exit. With one
 in-order socket the app rarely sends to a gone id, so this is low.
 
-**G9 — the relocated socket folder is not verified before the token is sent.**
+**G9 — the relocated socket folder is not verified before the token is sent.** (Fixed 2026-12-06 — `checkSocketFolder` in `PtyDaemonClient.ts`; the T374 row passes.)
 When the path is too long the socket moves to `os.tmpdir()/climanager-pty-<hash>/` (`PtyDaemonClient.ts:43-46`);
 `mkdirSync(…, { mode: 0o700 })` (`354`) leaves an existing folder's owner and mode alone, and `greet` connects and sends
 `hello { token }` to whatever listens there (`272`, `317`). On macOS `os.tmpdir()` is a per-user 0700 folder, so this

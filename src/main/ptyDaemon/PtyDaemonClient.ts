@@ -50,6 +50,30 @@ export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
     return { dir, socket, token: path.join(dir, 'token'), log: path.join(dir, 'daemon.log') }
 }
 
+/** The socket's folder is not ours alone: the client neither connects there nor starts a daemon there. */
+export class PtyDaemonEndpointError extends Error {}
+
+/**
+ * The socket's folder must be a real directory (not a link), owned by this user, with no access for anyone else —
+ * checked before connecting, because the hello carries the token. A relocated folder under the shared temp directory
+ * could otherwise be made first by another account, with a listener of its own (cross check G9, Orca
+ * daemon-socket-endpoint-path.test.ts). A folder that does not exist yet is fine: startDaemon makes it 0700.
+ */
+export function checkSocketFolder(socket: string): void {
+    const folder = path.dirname(socket)
+    let stat: fs.Stats
+    try {
+        stat = fs.lstatSync(folder)
+    } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw new PtyDaemonEndpointError(`pty daemon socket folder ${folder} cannot be read: ${String(e)}`)
+    }
+    const uid = typeof process.getuid === 'function' ? process.getuid() : stat.uid
+    if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
+        throw new PtyDaemonEndpointError(`pty daemon socket folder ${folder} is not a private directory (it must be this user's, mode 0700)`)
+    }
+}
+
 /** A pty the daemon owns, shaped like the node-pty object TerminalManager already uses. */
 export class DaemonPty {
     private dataListeners: Array<(data: string) => void> = []
@@ -248,8 +272,14 @@ export class PtyDaemonClient {
         try {
             await this.connectExisting()
             return
-        } catch { /* nothing answers: start one */ }
+        } catch (e) {
+            // Not a folder to trust: no daemon is started there either (the caller keeps ptys in the app).
+            if (e instanceof PtyDaemonEndpointError) throw e
+            /* nothing answers: start one */
+        }
         this.startDaemon()
+        // startDaemon's mkdir leaves an existing folder as it was: look again before the token goes anywhere.
+        checkSocketFolder(this.paths.socket)
         const deadline = Date.now() + LAUNCH_TIMEOUT_MS
         let lastError: unknown = null
         while (Date.now() < deadline) {
@@ -257,6 +287,7 @@ export class PtyDaemonClient {
                 await this.connectExisting()
                 return
             } catch (e) {
+                if (e instanceof PtyDaemonEndpointError) throw e
                 lastError = e
                 await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS))
             }
@@ -282,6 +313,12 @@ export class PtyDaemonClient {
             const token = this.readToken()
             if (!token) {
                 reject(new Error('no token'))
+                return
+            }
+            try {
+                checkSocketFolder(this.paths.socket)
+            } catch (e) {
+                reject(e)
                 return
             }
             const socket = net.connect(this.paths.socket)
