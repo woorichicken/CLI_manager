@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, LaunchResult, REPO_ROOT } from './helpers'
+import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, LaunchResult, APP_ROOT } from './helpers'
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 
 /**
@@ -118,7 +118,7 @@ test.describe('T371 pty daemon', () => {
         expect(fs.existsSync(hupFile), 'the shell got no SIGHUP').toBe(false)
 
         relaunched = await electron.launch({
-            args: [path.join(REPO_ROOT, 'out/main/index.js')],
+            args: [path.join(APP_ROOT, 'out/main/index.js')],
             env: {
                 ...process.env,
                 CLIMANGER_TEST_USERDATA: userDataDir,
@@ -231,7 +231,7 @@ test.describe('T371 pty daemon', () => {
 test.describe('T371 pty daemon protocol', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const electronBinary = require('electron') as unknown as string
-    const entry = path.join(REPO_ROOT, 'out/main/ptyDaemon.js')
+    const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
     const dirs: string[] = []
     const pids: number[] = []
 

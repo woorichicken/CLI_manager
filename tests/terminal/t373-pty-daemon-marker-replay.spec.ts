@@ -5,7 +5,7 @@ import path from 'path'
 import { mkdirSync, writeFileSync } from 'fs'
 import { Terminal } from '@xterm/headless'
 import { PtyDaemonClient, ptyDaemonPaths, DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
-import { REPO_ROOT } from './helpers'
+import { APP_ROOT } from './helpers'
 import { loadRecording, logicalText, markerVerdict, Recording, replayRecording } from './marker-replay'
 import { PTY_DAEMON_SCROLLBACK } from '../../src/main/ptyDaemon/protocol'
 
@@ -37,7 +37,7 @@ const RECORDINGS = ['width', 'height', 'burst', 'flap-height', 'flap-both', 'fla
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const electronBinary = require('electron') as unknown as string
-const entry = path.join(REPO_ROOT, 'out/main/ptyDaemon.js')
+const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
 
 /** Plays chunk files 0..n-1 from a folder, one per byte read from the raw tty; exits after the last. */
 const PLAYER = [

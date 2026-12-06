@@ -3,7 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import net from 'net'
-import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, LaunchResult, REPO_ROOT, SeedSession } from './helpers'
+import { execFileSync } from 'child_process'
+import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, LaunchResult, APP_ROOT, SeedSession } from './helpers'
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 
 /**
@@ -25,7 +26,7 @@ const CODEX_ID = '00000000-0000-4000-8000-000000375003'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const electronBinary = require('electron') as unknown as string
-const daemonEntry = path.join(REPO_ROOT, 'out/main/ptyDaemon.js')
+const daemonEntry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
 
 function alive(pid: number): boolean {
     try {
@@ -34,6 +35,23 @@ function alive(pid: number): boolean {
     } catch {
         return false
     }
+}
+
+/**
+ * Stops the daemon and makes sure it stays stopped. Right after a pty starts, the kernel continues it again (a
+ * spawn-helper leaving the daemon's orphaned process group sends SIGCONT — seen: a spawn logged 42 ms after SIGSTOP),
+ * so the stop is repeated until `ps` shows it held for a moment.
+ */
+async function stopDaemon(pid: number): Promise<void> {
+    for (let attempt = 0; attempt < 20; attempt++) {
+        process.kill(pid, 'SIGSTOP')
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        if (execFileSync('ps', ['-o', 'stat=', '-p', String(pid)]).toString().includes('T')) {
+            await new Promise((resolve) => setTimeout(resolve, 150))
+            if (execFileSync('ps', ['-o', 'stat=', '-p', String(pid)]).toString().includes('T')) return
+        }
+    }
+    throw new Error(`daemon ${pid} would not stay stopped`)
 }
 
 function daemonPidOf(userDataDir: string): number {
@@ -120,7 +138,7 @@ test.describe('T375 pty daemon review fixes (app)', () => {
 
     async function relaunch(h: Home, userDataDir: string): Promise<Page> {
         relaunched = await electron.launch({
-            args: [path.join(REPO_ROOT, 'out/main/index.js')],
+            args: [path.join(APP_ROOT, 'out/main/index.js')],
             env: { ...process.env, CLIMANGER_TEST_USERDATA: userDataDir, CLIMANGER_TERM_DEBUG: '1', CLIMANGER_TEST_HEADLESS: '1', ...h.env } as Record<string, string>
         })
         const page = await relaunched.firstWindow()
@@ -142,6 +160,8 @@ test.describe('T375 pty daemon review fixes (app)', () => {
         servers.push(server)
         const page = await relaunch(h, userDataDir)
         await page.waitForFunction(() => ((window as unknown as { __termDebug: { ids: () => string[] } }).__termDebug.ids().length >= 1), undefined, { timeout: 30_000 })
+        // The shell's prompt first: input typed before the pty exists goes nowhere (the old build never got here).
+        await expect.poll(() => termText(page, 's-r1'), { timeout: 15_000, message: 'the shell starts' }).toMatch(/%\s*$/m)
         await writeToTerminal(page, 's-r1', 'echo T375-R1-$((6*7))\r')
         await expect.poll(() => termText(page, 's-r1'), { timeout: 15_000, message: 'the shell starts and answers' }).toContain('T375-R1-42')
     })
@@ -200,7 +220,7 @@ test.describe('T375 pty daemon review fixes (app)', () => {
         await page.waitForTimeout(1500)
         await writeToTerminal(page, 's-r3', 'first message\r')
         await expect.poll(() => termText(page, 's-r3'), { timeout: 10_000 }).toContain('CODEX-GOT-FIRST')
-        const saved = (): unknown => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8')).workspaces[0].sessions.find((s: any) => s.id === 's-r3')
+        const saved = (): unknown => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf8')).workspaces.flatMap((w: any) => w.sessions).find((s: any) => s.id === 's-r3')
         await expect.poll(saved, { timeout: 30_000, message: 'the conversation the taken-over Codex started is saved' }).toMatchObject({ cliToolName: 'codex', cliSessionId: CODEX_ID })
     })
 
@@ -211,7 +231,7 @@ test.describe('T375 pty daemon review fixes (app)', () => {
         const daemonPid = daemonPidOf(ctx!.userDataDir)
         leftovers.push(daemonPid)
         const paths = ptyDaemonPaths(ctx!.userDataDir)
-        process.kill(daemonPid, 'SIGSTOP')
+        await stopDaemon(daemonPid)
         const opened = api(h, 'POST', '/v1/sessions', { path: h.project, name: 'T375R8' })
         // Past the client's 10 s request timeout: the app falls back to a shell of its own.
         await new Promise((resolve) => setTimeout(resolve, 12_000))
@@ -237,7 +257,8 @@ test.describe('T375 pty daemon review fixes (app)', () => {
         const daemonPid = daemonPidOf(ctx!.userDataDir)
         leftovers.push(daemonPid)
         const paths = ptyDaemonPaths(ctx!.userDataDir)
-        process.kill(daemonPid, 'SIGSTOP')
+        await stopDaemon(daemonPid)
+        const stoppedAt = new Date().toISOString()
         const opened = api(h, 'POST', '/v1/sessions', { path: h.project, name: 'T375R9' })
         // The session exists in the app (the sidebar shows it) while its spawn waits on the stopped daemon.
         let id = ''
@@ -247,6 +268,8 @@ test.describe('T375 pty daemon review fixes (app)', () => {
             id = sessions.find((s) => s.name === 'T375R9')?.id ?? ''
             return id
         }, { timeout: 8_000 }).not.toBe('')
+        // Let the window ask for its terminal: the start is then waiting on the stopped daemon.
+        await new Promise((resolve) => setTimeout(resolve, 2000))
         const deleted = await api(h, 'DELETE', `/v1/sessions/${id}`)
         expect(deleted.status, JSON.stringify(deleted.body)).toBeLessThan(300)
         process.kill(daemonPid, 'SIGCONT')
@@ -255,6 +278,7 @@ test.describe('T375 pty daemon review fixes (app)', () => {
         const probe = new PtyDaemonClient(paths, { execPath: electronBinary, entry: daemonEntry })
         const listed = (await probe.list()) ?? []
         probe.disconnect()
+        test.info().annotations.push({ type: 'r9-daemon-log', description: JSON.stringify({ daemonPid, stoppedAt, id, listed, log: fs.readFileSync(paths.log, 'utf8').split('\n').slice(-12) }) })
         expect(listed.filter((t) => t.id === id && !t.exited), 'the deleted session has no shell in the daemon').toEqual([])
     })
 })

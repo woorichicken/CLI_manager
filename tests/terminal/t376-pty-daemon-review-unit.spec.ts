@@ -8,7 +8,7 @@ import { spawn, execFileSync } from 'child_process'
 import { randomBytes } from 'crypto'
 import { PtyDaemonClient, ptyDaemonPaths, PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
-import { REPO_ROOT } from './helpers'
+import { APP_ROOT } from './helpers'
 
 /**
  * T376 — the terminal daemon (decision 0023) against the cross review of 384feb17 (2026-12-06), without Electron:
@@ -27,7 +27,7 @@ import { REPO_ROOT } from './helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const electronBinary = require('electron') as unknown as string
-const entry = path.join(REPO_ROOT, 'out/main/ptyDaemon.js')
+const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
 
 function alive(pid: number): boolean {
     try {
@@ -272,7 +272,9 @@ test.describe('T376 pty daemon review fixes (unit)', () => {
         test.info().annotations.push({ type: 'rss', description: JSON.stringify({ mb: samples.map((b) => Math.round(b / 1048576)), ticks: ticksAt, floodMB: Math.round(floodBytes / 1048576) }) })
         expect(Math.max(...samples), 'daemon memory stays bounded (under 400 MB)').toBeLessThan(400 * 1048576)
         expect(ticksAt.at(-1)! - ticksAt[3], 'the quiet session keeps flowing').toBeGreaterThan(30)
-        expect(stalled.closed(), 'the client that stopped reading is let go').toBe(true)
+        // A paused socket does not read the end either: read again to see whether the daemon closed it.
+        stalled.socket.resume()
+        await expect.poll(() => stalled.closed(), { timeout: 5_000, message: 'the client that stopped reading is let go' }).toBe(true)
         expect(holding.closed(), 'the client that never confirmed its attach is let go').toBe(true)
         expect(floodBytes, 'the reading client still gets the flood after the stalled ones are gone').toBeGreaterThan(floodAfterShed)
         expect(alive(daemonPid)).toBe(true)

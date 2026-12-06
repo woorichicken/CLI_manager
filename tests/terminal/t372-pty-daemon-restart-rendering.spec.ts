@@ -2,7 +2,7 @@ import { test, expect, _electron as electron, ElectronApplication, Page } from '
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { launchAppWithWorkspaces, closeApp, termText, termState, writeToTerminal, activateSession, resizeMainWindow, debugCounters, LaunchResult, REPO_ROOT, SeedSession } from './helpers'
+import { launchAppWithWorkspaces, closeApp, termText, termState, writeToTerminal, activateSession, resizeMainWindow, debugCounters, LaunchResult, APP_ROOT, SeedSession } from './helpers'
 import { markerVerdict, MarkerVerdict } from './marker-replay'
 
 /**
@@ -231,7 +231,7 @@ test.describe('T372 pty daemon restart rendering', () => {
 
     async function relaunch(run: Run, size?: { width: number; height: number }): Promise<Page> {
         relaunched = await electron.launch({
-            args: [path.join(REPO_ROOT, 'out/main/index.js')],
+            args: [path.join(APP_ROOT, 'out/main/index.js')],
             env: {
                 ...process.env,
                 CLIMANGER_TEST_USERDATA: run.userDataDir,
