@@ -638,7 +638,9 @@ function handle(client: net.Socket, m: ClientMessage): void {
             void endAll().then((ended) => {
                 const exit = setTimeout(() => process.exit(0), 1_000)
                 try {
-                    const answer: DaemonMessage = { t: 'reply', rid: m.rid, ok: ended, ...(ended ? {} : { error: `still running: ${ending.size}` }) }
+                    const answer: DaemonMessage = ended
+                        ? { t: 'reply', rid: m.rid, ok: true }
+                        : { t: 'reply', rid: m.rid, ok: false, error: `still running: ${ending.size}` }
                     client.write(JSON.stringify(answer) + '\n', () => {
                         clearTimeout(exit)
                         process.exit(0)
