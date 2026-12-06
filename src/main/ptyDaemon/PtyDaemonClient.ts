@@ -242,7 +242,7 @@ export class PtyDaemonSpawnError extends Error {
 /**
  * A daemon process that is there but did not answer (stopped, overloaded): what it holds is still its own — an attach
  * waits for it instead of starting the session again (Orca: an attach goes to the session's owner,
- * daemon-pty-router.ts:198; only fresh spawns go elsewhere).
+ * daemon-pty-router.ts:157; only fresh spawns go elsewhere).
  */
 export class PtyDaemonSilentError extends Error {
     override readonly name = 'PtyDaemonSilentError'

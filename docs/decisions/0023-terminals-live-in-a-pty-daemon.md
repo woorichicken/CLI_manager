@@ -187,16 +187,27 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   the sixth review «ended» means exited: a pty that outlives SIGHUP for 1 s gets SIGKILL to its process group, and the
   answer waits up to 2 s more (Orca disposal + shutdown deadline; a shell ignoring HUP and TERM outlived it — T401 6).
 - **A daemon that is there but silent** (sixth review; Orca routes only fresh spawns elsewhere and sends an attach to
-  the owner): «there» is a running process in `daemon.pid`. An attach to a session it holds is retried every second
-  while it runs — never a second shell (before: two 10 s timeouts, then a shell in the app and the daemon's own left
+  the owner — daemon-pty-router.ts:157): «there» is our daemon — since the seventh review not a live pid alone but the
+  pid, protocol and start time `daemon.pid` records, checked against `ps` (start time ±3 s, command line holds our
+  entry), and a connect that finds no socket or no listener (ENOENT · ECONNREFUSED) or no token proves it gone (Orca
+  daemon-pid-identity.ts:71-100, daemon-endpoint-errors.ts:13-21). Before, a recycled pid or a daemon of an older
+  protocol (whose socket is another name) held every start for 30 s (T403 1). An attach to a session it holds is
+  retried every second while it runs — never a second shell (before: two 10 s timeouts, then a shell in the app and the daemon's own left
   behind — T401 3a). The startup list is asked again for up to 30 s, then sessions start without it (before: read as
   «nothing to take over», every held session doubled — T401 3b); we have no owner records, so that is the one place a
   long silence still starts sessions anew. New terminals: after a failed start or a spawn that timed out, they start in
-  the app for 30 s without asking (T399 6a). A daemon that stays alive and never answers leaves its sessions waiting
-  (`docs/found-defects.md`).
+  the app for 30 s without asking (T399 6a). The same holds for the reattach after a gap or a dropped connection
+  (seventh review): a timeout there asks again while our daemon runs; before, one timeout ended the pty as «the program
+  ended» (exit -1) while the shell ran on and took keys (T403 2). A daemon that stays alive and never answers leaves
+  its sessions waiting (`docs/found-defects.md`).
 - **Sizes across a dropped connection**: after a reattach `getSize` is the daemon's size (T399 4) — unless a view
   resized while the connection was down: that size was dropped and is sent once the pty is attached again (T401 2;
-  Orca reports the applied size for the renderer instead). An empty token file is replaced in one rename (T401 4). A
+  Orca reports the applied size for the renderer instead). A kill or a Cmd+K asked while the connection is down is kept
+  too (seventh review): the kill — fenced by its incarnation — goes on the next connection, which is made for it when
+  no other pty would reconnect, and a recovery does not attach to a killed pty; the clear goes before the next attach so
+  the copy that comes back is clear. Before, the deleted session's shell lived on in the daemon for good and a cleared
+  history came back (T403 3 · 3c; Orca fenced termination). Keys typed while the connection is down are still dropped.
+  An empty token file is replaced in one rename (T401 4). A
   takeover marks the history for the next disk save (T400).
 - **Reattach — how this keeps 0008** (fourth review): main's mirror stays the one history views, the Control API and
   the phone read. When it can no longer be that — a keep-tail `gap` dropped output, or the connection dropped while

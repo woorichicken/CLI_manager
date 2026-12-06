@@ -23,7 +23,7 @@ import { APP_ROOT } from './helpers'
  *  3 — a daemon that is connected but silent: the attach times out, the session is started again in the app and the
  *      daemon's own pty (an agent) is left behind; a startup list that timed out reads «nothing to take over» for good
  *      (Orca: fresh spawns only go elsewhere, an attach goes to the owner — degraded-daemon-fresh-spawn-routing.ts,
- *      daemon-pty-router.ts:198).
+ *      daemon-pty-router.ts:157).
  *  4 — an empty token file is never replaced: every start is refused (Orca's daemon writes the token itself, atomically).
  *  5 — a tombstone's last screen is replayed at the view's size, not the size it was taken at (rendering invariant 6;
  *      Orca daemon-durable-history-snapshot.ts:57-63).
