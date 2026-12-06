@@ -3,7 +3,7 @@ description: When changing or proving the AI Control API (REST /v1 · MCP /mcp) 
 authority: Proof map for the Control API feature (sub-features, drive steps, proof, gaps)
 status: active
 owner: maintainer
-last-reviewed: 2026-12-05
+last-reviewed: 2026-12-06
 ---
 
 # control-api
@@ -60,6 +60,7 @@ last-reviewed: 2026-12-05
 | open · input · read · wait · close · release | E2E `t15-control-api`(2026-12-05 이 워크트리에서 1 passed · 25.7s) · `t19`(Enter 재시도·Codex 신뢰 질문) · `t22`(연 세션) · `t288`(동시 입력 순서) · `t290`(관계 API) | **CI 에 없다**(ci.yml 9종에 t15 없음) — 로컬 증명뿐 |
 | workspaces | E2E `t21-control-api-workspaces` · `t60`(세션 폴더) | 이번 회차엔 안 돌림 |
 | gate | `t15`(토큰·Host·Origin) · `t141`(깨진 `%` 경로 400) | — |
+| plugins (`GET /v1/plugins` · `GET /v1/plugins/:id/log` · MCP `list_plugins` · `plugin_log`) | 유닛 `t371-plugin-log-api-unit`(401/404/400/503 · `maskSecrets` 가림 · 200줄 상한 · 초당 20줄 상한 · MCP) · 앱 E2E `t371-plugin-log-api`(실제 `climanager-plugin://` iframe `console.error` + `throw` → `[panel]` 두 줄 · 토큰 주소 미노출) + 기존 `t218-plugins-unit` · `t219-plugins` | — |
 | 손 증명 | 2026-12-05 하네스로 open→input→config→거절→close(증거 19개) | — |
 
 ## 실제 QA

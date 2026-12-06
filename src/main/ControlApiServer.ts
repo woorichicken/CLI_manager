@@ -447,6 +447,10 @@ export class ControlApiServer {
             ),
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),
+            route('GET', '/v1/plugins', () => service.listPlugins()),
+            route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
+                service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
+            ),
             route('POST', '/v1/sessions/:id/input', ({ params, body, client, caller }) => {
                 const keys = body.keys
                 if (keys !== undefined && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string'))) {
