@@ -669,15 +669,21 @@ export class PtyDaemonClient {
         if (p.reattaching) return
         p.reattaching = true
         try {
-            const reply = await this.request({ t: 'attach', rid: 0, id: p.id })
-            if (this.ptys.get(p.id) !== p) return
-            if (!reply.ok || !reply.attach || reply.attach.gen !== p.gen) {
-                this.forget(p.id, p)
-                p.emitExit({ exitCode: -1 })
+            for (;;) {
+                p.sendUnsentClear()
+                const reply = await this.request({ t: 'attach', rid: 0, id: p.id })
+                if (this.ptys.get(p.id) !== p) return
+                // Slow is not ended (Orca: only an endpoint that is gone is death): ask our daemon again while it runs.
+                if (!reply.ok && reply.error === 'timeout' && this.daemonAlive()) continue
+                if (!reply.ok || !reply.attach || reply.attach.gen !== p.gen) {
+                    this.forget(p.id, p)
+                    p.emitExit({ exitCode: -1 })
+                    return
+                }
+                if (p.onReattached) await p.onReattached(reply.attach)
+                else p.confirmAttached()
                 return
             }
-            if (p.onReattached) await p.onReattached(reply.attach)
-            else p.confirmAttached()
         } finally {
             p.reattaching = false
         }
