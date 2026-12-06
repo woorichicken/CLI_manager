@@ -42,6 +42,32 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
         },
         attach: ['cols', 'exited', 'pid', 'rows', 'snapshot', 'title?'],
         terminalInfo: ['cols', 'exited', 'id', 'pid', 'rows']
+    },
+    // 2026-12-07, Orca design: every spawn an incarnation `gen` (Orca incarnationId), fenced input/resize/clear/kill,
+    // and `gap` for keep-tail.
+    2: {
+        client: {
+            hello: ['protocol', 'token'],
+            spawn: ['args', 'cols', 'cwd', 'env', 'file', 'gen?', 'history?', 'id', 'rid', 'rows'],
+            attach: ['id', 'rid'],
+            attached: ['id'],
+            input: ['data', 'gen?', 'id'],
+            resize: ['cols', 'gen?', 'id', 'rows'],
+            clear: ['gen?', 'id'],
+            kill: ['gen?', 'id'],
+            list: ['rid'],
+            shutdown: []
+        },
+        daemon: {
+            hello: ['error?', 'generation', 'ok', 'pid', 'protocol'],
+            reply: ['attach?', 'error?', 'ok', 'pid?', 'rid', 'terminals?'],
+            output: ['data', 'gen', 'id'],
+            exit: ['exitCode', 'gen?', 'id', 'signal?'],
+            saved: ['gen', 'id', 'rows'],
+            gap: ['dropped', 'gen', 'id']
+        },
+        attach: ['cols', 'exited', 'gen', 'pid', 'rows', 'snapshot', 'title?'],
+        terminalInfo: ['cols', 'exited', 'gen', 'id', 'pid', 'rows']
     }
 }
 

@@ -84,12 +84,19 @@ export class DaemonPty {
     private exited = false
     /** The daemon's screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
     onScreenSaved?: (rows: number) => void
+    /** This client stalled on the pty and the daemon dropped `dropped` bytes of its output (keep-tail). */
+    onGap?: (dropped: number) => void
     readonly owner = 'daemon' as const
 
     constructor(
         private readonly client: PtyDaemonClient,
         readonly id: string,
-        readonly pid: number
+        readonly pid: number,
+        /**
+         * The incarnation this object stands for (protocol 2): chosen here for a spawn, learned from the reply for an
+         * attach (null until then). Output and exits of another incarnation under the same id are not this pty's.
+         */
+        public gen: string | null = null
     ) {}
 
     onData(listener: (data: string) => void): void {
@@ -104,26 +111,30 @@ export class DaemonPty {
     }
 
     write(data: string): void {
-        this.client.send({ t: 'input', id: this.id, data })
+        this.client.send({ t: 'input', id: this.id, data, ...this.fence() })
     }
 
     resize(cols: number, rows: number): void {
-        this.client.send({ t: 'resize', id: this.id, cols, rows })
+        this.client.send({ t: 'resize', id: this.id, cols, rows, ...this.fence() })
     }
 
     kill(): void {
-        this.client.send({ t: 'kill', id: this.id })
+        this.client.send({ t: 'kill', id: this.id, ...this.fence() })
         this.client.forget(this.id, this)
     }
 
     /** The view-side history (main's mirror) was cleared: the daemon's copy forgets it too. */
     clearHistory(): void {
-        this.client.send({ t: 'clear', id: this.id })
+        this.client.send({ t: 'clear', id: this.id, ...this.fence() })
     }
 
     /** The adopted history is drawn into main's mirror: the daemon may release the output it held for us. */
     confirmAttached(): void {
         this.client.send({ t: 'attached', id: this.id })
+    }
+
+    private fence(): { gen?: string } {
+        return this.gen ? { gen: this.gen } : {}
     }
 
     /** @internal */
@@ -151,7 +162,7 @@ export class PtyDaemonSpawnError extends Error {
     }
 }
 
-type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout | null }
+type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
 
 export interface PtyDaemonLaunch {
     /** The app's own executable; run with ELECTRON_RUN_AS_NODE=1. */
@@ -193,17 +204,18 @@ export class PtyDaemonClient {
 
     async spawn(request: Omit<Extract<ClientMessage, { t: 'spawn' }>, 't' | 'rid'>): Promise<DaemonPty> {
         await this.ensure()
-        // Registered before asking: the first output can arrive in the same read as the reply.
-        const p = new DaemonPty(this, request.id, 0)
+        // Registered before asking, under its own incarnation: the first output can arrive in the same read as the reply,
+        // and whatever an earlier pty under this id still has in flight is not this one's.
+        const gen = randomBytes(8).toString('hex')
+        const p = new DaemonPty(this, request.id, 0, gen)
         this.ptys.set(request.id, p)
-        // No answer in time: the daemon may still start it, and the app is about to start the session itself (R8). Only
-        // a late answer that says it started this one is killed — a refusal means another app runs that id, and a kill
-        // sent at the timeout ended that app's session when the daemon woke (second review #4).
-        const reply = await this.request({ t: 'spawn', rid: 0, ...request }, (late) => {
-            if (late.ok) this.send({ t: 'kill', id: request.id })
-        })
+        const reply = await this.request({ t: 'spawn', rid: 0, ...request, gen })
         if (!reply.ok) {
             this.forget(request.id, p)
+            // No answer in time: the daemon may still start it when it wakes, and the app is about to start the session
+            // itself (R8). The kill names this incarnation, so it ends that one and never another app's pty under the
+            // same id (second review #4; Orca fenced termination). Messages keep their order: it lands after the spawn.
+            if (reply.error === 'timeout') this.send({ t: 'kill', id: request.id, gen })
             throw new PtyDaemonSpawnError(request.id, reply.error)
         }
         ;(p as { pid: number }).pid = reply.pid!
@@ -236,6 +248,7 @@ export class PtyDaemonClient {
             return null
         }
         ;(p as { pid: number }).pid = reply.attach.pid
+        p.gen = reply.attach.gen
         return { pty: p, attach: reply.attach }
     }
 
@@ -270,16 +283,11 @@ export class PtyDaemonClient {
         if (this.ptys.get(id) === p) this.ptys.delete(id)
     }
 
-    /** `onLate` gets the answer that comes after the timeout (or `disconnected` if none comes). */
-    private request(
-        message: ClientMessage & { rid: number },
-        onLate?: (m: Extract<DaemonMessage, { t: 'reply' }>) => void
-    ): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
+    private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
         const rid = this.nextRid++
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
-                if (onLate) this.pending.set(rid, { resolve: onLate, timer: null })
-                else this.pending.delete(rid)
+                this.pending.delete(rid)
                 resolve({ t: 'reply', rid, ok: false, error: 'timeout' })
             }, REQUEST_TIMEOUT_MS)
             this.pending.set(rid, { resolve, timer })
@@ -395,7 +403,7 @@ export class PtyDaemonClient {
                 this.socket = null
                 this.daemon = null
                 for (const { resolve: answer, timer } of this.pending.values()) {
-                    if (timer) clearTimeout(timer)
+                    clearTimeout(timer)
                     answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })
                 }
                 this.pending.clear()
@@ -409,24 +417,38 @@ export class PtyDaemonClient {
         })
     }
 
+    /**
+     * The pty a message is about: the one under its id, and only if it is the incarnation the message names (Orca
+     * drops an exit whose incarnation is not the pane's). A message without `gen` — the daemon has nothing under that
+     * id at all — is about whatever this client holds there.
+     */
+    private ptyFor(m: { id: string; gen?: string }): DaemonPty | undefined {
+        const p = this.ptys.get(m.id)
+        if (!p) return undefined
+        return m.gen === undefined || p.gen === m.gen ? p : undefined
+    }
+
     private dispatch(m: DaemonMessage): void {
         switch (m.t) {
             case 'reply': {
                 const waiting = this.pending.get(m.rid)
                 if (!waiting) return
-                if (waiting.timer) clearTimeout(waiting.timer)
+                clearTimeout(waiting.timer)
                 this.pending.delete(m.rid)
                 waiting.resolve(m)
                 return
             }
             case 'output':
-                this.ptys.get(m.id)?.emitData(m.data)
+                this.ptyFor(m)?.emitData(m.data)
                 return
             case 'exit':
-                this.ptys.get(m.id)?.emitExit({ exitCode: m.exitCode, ...(m.signal ? { signal: m.signal } : {}) })
+                this.ptyFor(m)?.emitExit({ exitCode: m.exitCode, ...(m.signal ? { signal: m.signal } : {}) })
                 return
             case 'saved':
-                this.ptys.get(m.id)?.onScreenSaved?.(m.rows)
+                this.ptyFor(m)?.onScreenSaved?.(m.rows)
+                return
+            case 'gap':
+                this.ptyFor(m)?.onGap?.(m.dropped)
                 return
         }
     }

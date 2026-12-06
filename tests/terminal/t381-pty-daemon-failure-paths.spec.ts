@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { socketFileName } from '../../src/main/ptyDaemon/protocol'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -94,7 +95,7 @@ test.describe('T381 pty daemon failure paths', () => {
         await writeToTerminal(page, 's-crash', 'echo T381-BEFORE\r')
         await expect.poll(() => termText(page, 's-crash'), { timeout: 15_000 }).toContain('T381-BEFORE')
         const daemonPid = daemonPidOf(ctx!.userDataDir)
-        const socket = path.join(ctx!.userDataDir, 'pty-daemon', 'v1.sock')
+        const socket = path.join(ctx!.userDataDir, 'pty-daemon', socketFileName())
         process.kill(daemonPid, 'SIGKILL')
         await page.waitForTimeout(2000)
         const shown = (await termText(page, 's-crash')).split('\n').filter(Boolean).slice(-4)

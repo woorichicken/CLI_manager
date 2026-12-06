@@ -78,14 +78,14 @@ test.describe('orca providers/routing/daemon-newer-protocol-relay-clients.test.t
         const token = fs.readFileSync(paths.token, 'utf8').trim()
         const raw = await h.rawClient(paths, { hello: false })
         raw.send(
-            JSON.stringify({ t: 'hello', token, protocol: 2 }) + '\n' +
+            JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL + 1 }) + '\n' +
             spawnLine(1, 'intruder', []) +
             '{"t":"kill","id":"survivor"}\n' +
             '{"t":"shutdown"}\n' +
             '{"t":"list","rid":2}\n'
         )
         await expect.poll(() => raw.closed(), { timeout: 5_000 }).toBe(true)
-        expect(raw.lines, 'exactly one answer: the refused hello').toEqual([{ t: 'hello', ok: false, protocol: 1, pid: daemonPid, generation: client.daemon!.generation, error: 'protocol' }])
+        expect(raw.lines, 'exactly one answer: the refused hello').toEqual([{ t: 'hello', ok: false, protocol: PTY_DAEMON_PROTOCOL, pid: daemonPid, generation: client.daemon!.generation, error: 'protocol' }])
         const listed = await client.list()
         expect(listed?.map((t) => t.id)).toEqual(['survivor'])
         expect(listed?.[0].exited).toBeNull()

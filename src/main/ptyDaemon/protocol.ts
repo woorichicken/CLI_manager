@@ -10,7 +10,13 @@
  * an older one alone (stage 1 of 0023 — handing live ptys from one daemon to the next is stage 2).
  */
 
-export const PTY_DAEMON_PROTOCOL = 1
+/**
+ * 2 (2026-12-07, Orca design): every spawn is an incarnation `gen` — on the reply, every output/exit/saved/gap and,
+ * from the client, on input/resize/clear/kill — so a pty that ended or was killed is never mistaken for the one that
+ * took its id next (Orca `incarnationId`). Backlog per (client, session) with keep-tail and `gap` instead of
+ * disconnecting a stalled client.
+ */
+export const PTY_DAEMON_PROTOCOL = 2
 
 /** Bytes, not characters: a line this long is a broken peer, not a message. */
 export const PTY_DAEMON_MAX_LINE_BYTES = 64 * 1024 * 1024
@@ -45,6 +51,8 @@ export interface PtyDaemonTerminalInfo {
      * unless no app is connected: then only live ptys keep the daemon up, and it exits after its idle time (G11).
      */
     exited: { exitCode: number; signal?: number } | null
+    /** The pty's incarnation (protocol 2). */
+    gen: string
 }
 
 export type ClientMessage =
@@ -61,15 +69,24 @@ export type ClientMessage =
           env: Record<string, string>
           /** The app's mirror before this pty starts (a previous run's saved history), laid into the daemon's copy first. */
           history?: string
+          /**
+           * This spawn's incarnation, chosen by the client (random) so it can tell this pty's output and exit from those
+           * of an earlier one under the same id before the reply comes. The daemon makes one when it is missing.
+           */
+          gen?: string
       }
     /** Subscribe to a pty and get its history. Output is held for this client until it sends `attached`. */
     | { t: 'attach'; rid: number; id: string }
     | { t: 'attached'; id: string }
-    | { t: 'input'; id: string; data: string }
-    | { t: 'resize'; id: string; cols: number; rows: number }
+    /**
+     * `gen` on input/resize/clear/kill: only that incarnation is acted on. One that is gone answers `exit` (input,
+     * resize, clear) or nothing (kill) — a late kill never ends the pty that took the id next (Orca fenced termination).
+     */
+    | { t: 'input'; id: string; data: string; gen?: string }
+    | { t: 'resize'; id: string; cols: number; rows: number; gen?: string }
     /** Cmd+K: the daemon's copy of the history forgets it too. */
-    | { t: 'clear'; id: string }
-    | { t: 'kill'; id: string }
+    | { t: 'clear'; id: string; gen?: string }
+    | { t: 'kill'; id: string; gen?: string }
     | { t: 'list'; rid: number }
     /** Kill every pty and exit — "Terminate All & Quit". */
     | { t: 'shutdown' }
@@ -86,13 +103,21 @@ export type DaemonMessage =
       }
     | { t: 'reply'; rid: number; ok: true; pid?: number; terminals?: PtyDaemonTerminalInfo[]; attach?: PtyDaemonAttach }
     | { t: 'reply'; rid: number; ok: false; error: string }
-    | { t: 'output'; id: string; data: string }
-    | { t: 'exit'; id: string; exitCode: number; signal?: number }
+    | { t: 'output'; id: string; gen: string; data: string }
+    /** No `gen`: the daemon has nothing under that id at all (an answer to a message for an id it does not have). */
+    | { t: 'exit'; id: string; gen?: string; exitCode: number; signal?: number }
     /** The screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
-    | { t: 'saved'; id: string; rows: number }
+    | { t: 'saved'; id: string; gen: string; rows: number }
+    /**
+     * This client stalled on the session for the stall time, so the daemon dropped the oldest of its queued output and
+     * kept a tail (Orca keep-tail `dataGap`): `dropped` bytes are missing before the output that follows.
+     */
+    | { t: 'gap'; id: string; gen: string; dropped: number }
 
 export interface PtyDaemonAttach {
     pid: number
+    /** The incarnation taken over (protocol 2). */
+    gen: string
     /** Escape sequences that redraw the pty's history and screen, serialized before the hold began. */
     snapshot: string
     cols: number

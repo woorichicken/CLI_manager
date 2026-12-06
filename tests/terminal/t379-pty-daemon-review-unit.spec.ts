@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { PTY_DAEMON_PROTOCOL } from '../../src/main/ptyDaemon/protocol'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -69,7 +70,7 @@ async function rawClient(paths: PtyDaemonPaths): Promise<{ socket: net.Socket; l
         socket.once('connect', () => resolve())
         socket.once('error', reject)
     })
-    socket.write(JSON.stringify({ t: 'hello', token, protocol: 1 }) + '\n')
+    socket.write(JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL }) + '\n')
     await expect.poll(() => lines.length, { timeout: 5_000 }).toBeGreaterThan(0)
     expect(lines[0]).toMatchObject({ t: 'hello', ok: true })
     return { socket, lines, closed: () => isClosed, send: (text) => socket.write(text) }

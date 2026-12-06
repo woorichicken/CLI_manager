@@ -73,6 +73,8 @@ function log(message: string): void {
 
 interface Hosted {
     id: string
+    /** This spawn's incarnation (protocol 2): on every message about it, so it is never mistaken for a later one. */
+    gen: string
     pty: any
     mirror: Terminal
     serializer: SerializeAddon
@@ -152,8 +154,19 @@ function caughtUp(client: net.Socket): void {
  * A message for a pty this daemon does not have (G12): the client learns it ended, as it would from the pty's own
  * exit, instead of typing into nothing. An exited pty already sent its exit; `kill` of an unknown id needs no answer.
  */
-function gone(client: net.Socket, id: string): void {
-    send(client, { t: 'exit', id, exitCode: -1 })
+function gone(client: net.Socket, id: string, gen?: string): void {
+    send(client, { t: 'exit', id, ...(gen ? { gen } : {}), exitCode: -1 })
+}
+
+/** A client-chosen incarnation: a short plain token (it is echoed on every message about the pty). */
+function isGen(value: unknown): value is string {
+    return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
+}
+
+/** The pty under `id`, if it is the incarnation the message names (or the message names none). */
+function current(id: string, gen?: string): Hosted | undefined {
+    const h = hosted.get(id)
+    return h && (gen === undefined || h.gen === gen) ? h : undefined
 }
 
 function deliver(h: Hosted, data: string): void {
@@ -171,14 +184,14 @@ function deliver(h: Hosted, data: string): void {
             const state = clients.get(client)
             if (state) state.held += data.length
         } else {
-            send(client, { t: 'output', id: h.id, data })
+            send(client, { t: 'output', id: h.id, gen: h.gen, data })
         }
         if (clientBehind(client)) noteBehind(client, h)
     }
 }
 
 function info(h: Hosted): PtyDaemonTerminalInfo {
-    return { id: h.id, pid: h.pty.pid, cols: h.cols, rows: h.rows, exited: h.exited }
+    return { id: h.id, gen: h.gen, pid: h.pty.pid, cols: h.cols, rows: h.rows, exited: h.exited }
 }
 
 function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>): number {
@@ -201,6 +214,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
     const p = pty.spawn(m.file, m.args, { name: 'xterm-256color', cols: m.cols, rows: m.rows, cwd: m.cwd, encoding: 'utf8', env: m.env })
     const h: Hosted = {
         id: m.id,
+        gen: isGen(m.gen) ? m.gen : randomBytes(8).toString('hex'),
         pty: p,
         mirror,
         serializer,
@@ -235,7 +249,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         const output = h.guard.push(data)
         if (output) deliver(h, output)
         if (h.guard.decisions.saved > saved) {
-            for (const c of h.clients.keys()) send(c, { t: 'saved', id: h.id, rows: h.rows })
+            for (const c of h.clients.keys()) send(c, { t: 'saved', id: h.id, gen: h.gen, rows: h.rows })
         }
         if (h.guard.holding) h.guardTimer = setTimeout(releaseHeld, SCREEN_WIPE_HOLD_MS)
     })
@@ -252,7 +266,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
             if (successor && successor !== h && successor.clients.has(c)) continue
             // An attach still holding this pty's last output gets the exit after it, when it confirms (second review #9).
             if (held) continue
-            send(c, { t: 'exit', id: h.id, exitCode, ...(signal ? { signal } : {}) })
+            send(c, { t: 'exit', id: h.id, gen: h.gen, exitCode, ...(signal ? { signal } : {}) })
         }
     })
     hosted.set(m.id, h)
@@ -289,8 +303,8 @@ function dispose(h: Hosted): void {
         // It had already ended, and the exit waited for this attach's confirmation — which now finds no pty. The held
         // output and the exit go now; the client keeps them until it confirms (third review #2).
         if (h.exited) {
-            if (held.length > 0) send(client, { t: 'output', id: h.id, data: held.join('') })
-            send(client, { t: 'exit', id: h.id, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
+            if (held.length > 0) send(client, { t: 'output', id: h.id, gen: h.gen, data: held.join('') })
+            send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
         }
         caughtUp(client)
     }
@@ -330,6 +344,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
                     rid: m.rid,
                     ok: true,
                     attach: {
+                        gen: h.gen,
                         pid: h.pty.pid,
                         snapshot: h.serializer.serialize({ scrollback: PTY_DAEMON_SCROLLBACK }),
                         cols: h.mirror.cols,
@@ -348,16 +363,16 @@ function handle(client: net.Socket, m: ClientMessage): void {
             h.clients.set(client, null)
             const state = clients.get(client)
             if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
-            if (held.length > 0) send(client, { t: 'output', id: h.id, data: held.join('') })
+            if (held.length > 0) send(client, { t: 'output', id: h.id, gen: h.gen, data: held.join('') })
             // It ended while this client's output was held: the exit follows that output (second review #9).
-            if (h.exited) send(client, { t: 'exit', id: h.id, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
+            if (h.exited) send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
             if (clientBehind(client)) noteBehind(client, h)
             else caughtUp(client)
             return
         }
         case 'input': {
-            const h = hosted.get(m.id)
-            if (!h) return gone(client, m.id)
+            const h = current(m.id, m.gen)
+            if (!h) return gone(client, m.id, m.gen)
             if (h.exited) return
             h.guard.input(m.data)
             try {
@@ -368,8 +383,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'resize': {
-            const h = hosted.get(m.id)
-            if (!h) return gone(client, m.id)
+            const h = current(m.id, m.gen)
+            if (!h) return gone(client, m.id, m.gen)
             if (h.exited || !isPtySize(m.cols, m.rows)) return
             // Before the program can answer: its next wipe is the repaint for this size.
             h.guard.resized(m.rows)
@@ -392,13 +407,14 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'clear': {
-            const h = hosted.get(m.id)
-            if (!h) return gone(client, m.id)
+            const h = current(m.id, m.gen)
+            if (!h) return gone(client, m.id, m.gen)
             h.mirror.clear()
             return
         }
         case 'kill': {
-            const h = hosted.get(m.id)
+            // A kill for an incarnation that is gone does not end the one that took its id (Orca fenced termination).
+            const h = current(m.id, m.gen)
             if (!h) return
             // The client that ends it has already forgotten it, and may spawn the same id next: the exit, sent once
             // the pty is gone, would reach that new pty in its table before the spawn's reply (third review #3).

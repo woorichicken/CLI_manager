@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
+import { PTY_DAEMON_PROTOCOL, socketFileName } from '../../src/main/ptyDaemon/protocol'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -95,7 +96,7 @@ test.describe('T374 pty daemon', () => {
         expect(daemonPid, 'the shell is not the app\'s child').not.toBe(appPid)
         const daemonFile = fs.readFileSync(path.join(ctx.userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8')
         expect(Number(daemonFile.split('\n')[0]), 'its parent is the daemon').toBe(daemonPid)
-        const socketMode = fs.statSync(path.join(ctx.userDataDir, 'pty-daemon', 'v1.sock')).mode & 0o777
+        const socketMode = fs.statSync(path.join(ctx.userDataDir, 'pty-daemon', socketFileName())).mode & 0o777
         expect(socketMode, 'socket is private to this user').toBe(0o600)
         expect(fs.statSync(path.join(ctx.userDataDir, 'pty-daemon', 'token')).mode & 0o777).toBe(0o600)
 
@@ -289,9 +290,9 @@ test.describe('T374 pty daemon protocol', () => {
         expect(fs.statSync(paths.socket).mode & 0o777).toBe(0o600)
         expect(fs.statSync(paths.token).mode & 0o777).toBe(0o600)
         const token = fs.readFileSync(paths.token, 'utf8').trim()
-        expect(await rawHello(paths.socket, { t: 'hello', token: 'wrong', protocol: 1 })).toMatchObject({ ok: false, error: 'token' })
-        expect(await rawHello(paths.socket, { t: 'hello', token, protocol: 999 })).toMatchObject({ ok: false, error: 'protocol', protocol: 1 })
-        expect(await rawHello(paths.socket, { t: 'hello', token, protocol: 1 })).toMatchObject({ ok: true, protocol: 1 })
+        expect(await rawHello(paths.socket, { t: 'hello', token: 'wrong', protocol: PTY_DAEMON_PROTOCOL })).toMatchObject({ ok: false, error: 'token' })
+        expect(await rawHello(paths.socket, { t: 'hello', token, protocol: 999 })).toMatchObject({ ok: false, error: 'protocol', protocol: PTY_DAEMON_PROTOCOL })
+        expect(await rawHello(paths.socket, { t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL })).toMatchObject({ ok: true, protocol: PTY_DAEMON_PROTOCOL })
     })
 
     test('a second client attaching mid-stream gets history then live output with no gap and no repeat', async () => {
