@@ -1,14 +1,5 @@
 import { ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 
-/**
- * Model Context Protocol over Streamable HTTP, stateless, JSON responses only.
- *
- * Hand-rolled on purpose: the server needs four methods (initialize, ping,
- * tools/list, tools/call), and the official SDK would pull an Express stack
- * into the app bundle for them. The spec allows a server that answers every
- * POST with `application/json` and rejects GET with 405, which is all this does.
- */
-
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 
@@ -17,7 +8,6 @@ const JSONRPC_INVALID_REQUEST = -32600
 const JSONRPC_METHOD_NOT_FOUND = -32601
 const JSONRPC_INVALID_PARAMS = -32602
 
-/** MCP clients commonly cap a tool call at a few minutes; stay under that by default. */
 const DEFAULT_WAIT_SECONDS = 120
 const MAX_WAIT_SECONDS = 600
 
@@ -598,7 +588,6 @@ const TOOLS: ToolDefinition[] = [
 
 class InvalidParams extends Error {}
 
-/** MCP's snake_case host fields → the REST body shape; only fields that were passed. */
 function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     const body: Record<string, unknown> = {}
     if ('name' in args) body.name = args.name
@@ -649,7 +638,6 @@ function seconds(value: number | undefined, fallback: number): number {
     return Math.min(Math.max(value ?? fallback, 0), MAX_WAIT_SECONDS) * 1000
 }
 
-/** Screens read better as text than as a JSON-escaped string. */
 function formatScreen(output: ApiOutput | ApiWaitResult): string {
     const s = output.session
     const header = [
@@ -721,7 +709,6 @@ async function callTool(
                 caller
             })
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
-            // the text still in the input box after the Enter retries: said, so a caller does not type it twice
             const { submitted, ...shown } = session
             const stuck = submitted === false ? { submitted: false, note: 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.' } : {}
             if (waitMs === 0) return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
@@ -904,7 +891,7 @@ async function handleOne(
     }
 
     const isNotification = request.id === undefined
-    if (isNotification) return null  // notifications/initialized, cancelled, … need no answer
+    if (isNotification) return null
 
     const { id, method } = request
     const params = request.params ?? {}
@@ -949,17 +936,12 @@ async function handleOne(
     }
 }
 
-/**
- * Handles one POST body. Returns the JSON to send, or null for "202 Accepted,
- * no body" (the body held only notifications or responses).
- */
 export async function handleMcpBody(
     service: ControlApiService,
     rawBody: string,
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    /** X-Caller-Session, already validated. */
     caller?: string
 ): Promise<unknown | null> {
     let parsed: unknown

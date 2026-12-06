@@ -50,30 +50,10 @@ import { checkInboxInput, InboxStore } from './InboxStore'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 
-/**
- * What the Control API can do, independent of transport. The HTTP routes and
- * the MCP tools are both thin adapters over this class.
- *
- * Access rule: while the API is switched on it reaches every session in the
- * app, including the ones the user opened (decision 0006). `aiControl` is no
- * longer a permission — it is the visible mark that an AI is working in a
- * session. Opening a session sets it, and so does the first read, input, wait
- * or focus on a session that does not carry it. `release` clears the mark
- * (the sidebar's "Disconnect AI" item went 2026-11-28); switching the API off is what ends access.
- */
-
-/** Output-silence that counts as "settled" when nothing else says the agent is busy. */
 const DEFAULT_QUIET_MS = 1500
 
-/** How long to wait for the renderer to spawn a new session's pty. */
 const PTY_START_TIMEOUT_MS = 15_000
 
-/**
- * Before a first prompt is typed, the start command must be running and done
- * drawing. Output silence alone is not enough: a heavy shell profile can take
- * seconds to print its first prompt, and silence during that time once let a
- * prompt be typed ahead into the shell and land in the program's first dialog.
- */
 const STARTUP_MIN_MS = 1_500
 const STARTUP_QUIET_MS = 2_000
 const STARTUP_TIMEOUT_MS = 60_000
@@ -81,13 +61,7 @@ const STARTUP_TIMEOUT_MS = 60_000
 const WAIT_POLL_MS = 200
 const MAX_WAIT_MS = 10 * 60 * 1000
 
-/**
- * A poll that comes back this much later than it asked to means the process
- * was not running — the machine slept. That time is taken out of a wait's
- * budget: otherwise every wait in flight times out the instant the lid opens.
- * Measured with the app frozen for 8s: a 5s wait returned timedOut after 8.3s.
- */
-const SLEEP_GAP_MS = 5_000
+const SLEPT_WHEN_POLL_LATE_BY_MS = 5_000
 
 /**
  * Agent TUIs treat a burst of characters as a paste; an Enter inside that
@@ -99,17 +73,9 @@ const SUBMIT_DELAY_PER_CHAR_MS = 0.02
 const SUBMIT_DELAY_MAX_MS = 1_500
 const KEY_GAP_MS = 60
 
-/**
- * A fixed delay before Enter is not always enough: under heavy load (load
- * average ~40, six sessions at once) Claude Code left a long prompt sitting in
- * its input box. When the program draws an input box, the API checks that
- * Enter emptied it and presses Enter again if not. An extra Enter on an empty
- * box does nothing, so a late-but-successful submit is harmless.
- */
 const SUBMIT_CONFIRM_MS = 3_000
 const SUBMIT_CONFIRM_POLL_MS = 250
 const SUBMIT_RETRIES = 2
-/** Enough of the prompt to recognise it in the box, short enough not to wrap. */
 const SUBMIT_HEAD_CHARS = 16
 
 /**
@@ -120,21 +86,14 @@ const SUBMIT_HEAD_CHARS = 16
 const ESCAPE_SETTLE_MS = 600
 const ESCAPE = '\x1b'
 
-/**
- * An orchestrator (a session that opened others through the API) that has made
- * no API call for this long stops being shown as one. The agent in it has most
- * likely finished; a stale red row would claim otherwise.
- */
 export const ORCHESTRATOR_IDLE_MS = 30 * 60 * 1000
 const ORCHESTRATOR_SWEEP_MS = 60 * 1000
 
 const MAX_OUTPUT_LINES = 2000
 const DEFAULT_OUTPUT_LINES = 60
 const MAX_TEXT_LENGTH = 100_000
-/** Same cap open_session applies; the sidebar truncates long names anyway. */
 const MAX_NAME_LENGTH = 80
 
-/** Named keys an agent may press. Anything else must be a single literal character. */
 export const NAMED_KEYS: Record<string, string> = {
     enter: '\r',
     escape: '\x1b',
@@ -179,13 +138,9 @@ export interface ApiWorkspace {
     branchName?: string
     sessionCount: number
     aiSessionCount: number
-    /** Sidebar folder (group) it sits in, or null at the top level. */
     folder: ApiFolderRef | null
-    /** 'ai' when the Control API registered it; only those can be unregistered through the API. */
     registeredBy: 'ai' | 'user'
-    /** Client that registered it, or '' for 'user'. */
     registeredByClient: string
-    /** Unregisters itself when its last session closes. */
     ephemeral: boolean
 }
 
@@ -205,39 +160,17 @@ export interface ApiSession {
     command: string | null
     state: SessionState
     awaitingInput: boolean
-    /** Marked in the app as driven by an AI. False for a session no AI has touched (or that was released). */
     aiControlled: boolean
-    /** Client that marked it, or '' when not marked. */
     controlledBy: string
-    /** ISO time it was marked, or '' when not marked. */
     connectedAt: string
-    /**
-     * The screen copy started after the terminal was already running (the API
-     * was switched on mid-session), so output from before that is missing.
-     */
     screenPartial: boolean
-    /** The session's memo pad (Cmd+J). Empty when the user wrote none. */
     memo: string
-    /**
-     * Set while this session is an orchestrator: it sent X-Caller-Session and
-     * opened at least one session. Self-reported, so display only.
-     */
     orchestrator: { since: string; lastSeen: string; client: string; openedCount: number } | null
-    /** Id of the orchestrator session that opened this one, or null. */
     openedBy: string | null
-    /** Session folder of the sidebar's All sessions view it sits in, or null. */
     sessionFolder: { id: string; name: string } | null
-    /** The machine it runs on over ssh (decision 0018), or null for this Mac. */
     remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null } | null
-    /**
-     * Every page of the memo pad, first page first — always at least one. `memoPages[0]` is `memo`.
-     * (The store keeps pages from the second on in `memoPages`; this field counts from the first,
-     * like the app's own page list.)
-     */
     memoPages: string[]
-    /** What the session is for (decision 0015): `lead` · `work` · `talk` · `watch`, or null. */
     role: SessionWorkRole | null
-    /** Free words beside the name; `[]` when none. */
     tags: string[]
 }
 
@@ -254,7 +187,6 @@ export interface ApiRelation {
     name: string
     workspaceName: string
     kind: 'opened' | 'connected' | 'manual'
-    /** 'outgoing': this session is the `from` of the pair (it opened or first used the other one). */
     direction: 'outgoing' | 'incoming'
     /** ISO time the pair was recorded. */
     at: string
@@ -266,21 +198,14 @@ export interface ApiOutput {
     cols: number | null
     rows: number | null
     lines: string[]
-    /**
-     * Text the agent shows dimmed in its empty input box as a suggested next
-     * prompt. It appears in `lines` too, but nobody typed it. Null when none.
-     */
     suggestion: string | null
 }
 
-/** One Loop tab project (`GET /v1/loops`). `id` is what an attach cron's `loopProjectId` takes. */
 export interface ApiLoop {
     id: string
     name: string
     cwd: string
-    /** a loop terminal is alive for this project: an attach cron can type into it now */
     running: boolean
-    /** the loop's own status (`running`·`ready`·`stopped`), null when no loop session exists */
     status: string | null
     loopCount: number
     /** ISO time of the last counted iteration, null when none */
@@ -289,19 +214,15 @@ export interface ApiLoop {
 
 export interface ApiUsageWindow {
     usedPercent: number
-    /** ISO time the window resets, null when unknown */
     resetsAt: string | null
 }
 
-/** The app's own usage reading, as the phone's usage view shows it (no agent-swap accounts). */
 export interface ApiUsage {
     claude: { fiveHour?: ApiUsageWindow; sevenDay?: ApiUsageWindow; updatedAt: string } | null
     codex: { weekly?: ApiUsageWindow; updatedAt: string } | null
-    /** the newer of the two readings (ISO), null when the app has read neither */
     updatedAt: string | null
 }
 
-/** One installed plugin (`GET /v1/plugins`): state and capabilities without the raw log lines. */
 export interface ApiPlugin {
     id: string
     name: string
@@ -324,7 +245,6 @@ export interface ApiPluginsList {
     plugins: ApiPlugin[]
 }
 
-/** One plugin's recent log (`GET /v1/plugins/:id/log`), masked with maskSecrets. */
 export interface ApiPluginLog {
     id: string
     name: string
@@ -358,7 +278,6 @@ export interface ApiPluginFeedbackList {
     items: ApiPluginFeedback[]
 }
 
-/** What the Control API needs from PluginManager. */
 export interface ControlApiPlugins {
     overview(): Promise<PluginsOverview>
     statusById(id: string): Promise<PluginStatus | null>
@@ -375,7 +294,6 @@ const maskWords = (text: string): string => maskSecretLines(text.split('\n'), { 
 export const TURNS_DEFAULT_LIMIT = 20
 export const TURNS_MAX_LIMIT = 200
 
-/** The last turns of a session's agent conversation (`GET /v1/sessions/:id/turns`). */
 export interface ApiTurns {
     session: ApiSession
     agent: 'claude' | 'codex' | 'agy' | 'opencode'
@@ -387,25 +305,19 @@ export interface ApiTurns {
     truncated: boolean
     /** the agent's screen shows a turn in progress */
     working: boolean
-    /** the last `limit` turns, oldest first */
     turns: ConversationTurn[]
 }
 
 export interface ApiWaitResult extends ApiOutput {
     timedOut: boolean
     waitedMs: number
-    /** Time the machine spent asleep during the wait; not counted against the timeout. */
     sleptMs: number
 }
 
 export interface ListSessionsInput {
-    /** 'ai' (default): sessions marked as AI-driven. 'all': every session in the app. */
     scope?: 'ai' | 'all'
-    /** Case-insensitive substring of the session name, workspace name or folder. */
     query?: string
-    /** Only sessions with this role (already checked). */
     role?: SessionWorkRole
-    /** Only sessions carrying this tag (case and a leading `#` ignored). */
     tag?: string
 }
 
@@ -417,31 +329,15 @@ export interface OpenSessionInput {
     name?: string
     focus?: boolean
     prompt?: string
-    /**
-     * Sidebar folder for a newly registered workspace: an existing folder's id
-     * or name, or a new name (created). '' means top level. Omitted means the
-     * folder named in Settings. Ignored when the workspace already exists.
-     */
     folder?: string
-    /** Session folder (id or name; made when no folder has the name) to put the new session in. */
     sessionFolder?: string
-    /** Unregister the new workspace when its last session closes. Ignored when it already exists. */
     ephemeral?: boolean
-    /** Open it out of the session lists (TerminalSession.hidden) — Autocron's background runs. Not on the HTTP API. */
     hidden?: boolean
-    /** Role of the new session (decision 0015) — `lead` · `work` · `talk` · `watch` or its label. */
     role?: unknown
-    /** Tags of the new session; normalized like the app's own editor. */
     tags?: unknown
-    /**
-     * Run it on another machine over ssh (decision 0018): an ssh destination from the person's ssh
-     * config. The template or command then runs there, inside tmux when the host has it.
-     */
     host?: string
-    /** Folder on that host to start in. Default: the home folder there. Needs `host`. */
     remoteCwd?: string
     client: string
-    /** Session id from X-Caller-Session: the session asking, if it said so. */
     caller?: string
 }
 
@@ -449,7 +345,6 @@ export interface OpenSessionResult {
     session: ApiSession
     workspace: ApiWorkspace
     createdWorkspace: boolean
-    /** A sidebar folder was created for the new workspace. */
     createdFolder: boolean
     terminalStarted: boolean
     promptSent: boolean
@@ -460,11 +355,8 @@ export interface SendInputInput {
     text?: string
     submit?: boolean
     keys?: string[]
-    /** Send text even though the screen shows a question. */
     force?: boolean
-    /** Who is typing; recorded when this is the first touch of a session. */
     client?: string
-    /** X-Caller-Session of the request, if it said who it was. */
     caller?: string
 }
 
@@ -481,18 +373,15 @@ export interface NotifyInboxInput {
     kind?: unknown
     text?: unknown
     url?: unknown
-    /** The session asking. Falls back to `caller` (X-Caller-Session). */
     sessionId?: string
     client: string
     caller?: string
 }
 
-/** An inbox request as the API returns it: the stored record plus where it leads. */
 export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' | 'readAt'> {
     sessionName: string
     workspaceName: string
     read: boolean
-    /** ISO times. `at` moves forward when the same unread request is sent again. */
     at: string
     createdAt: string
     readAt: string | null
@@ -500,25 +389,21 @@ export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' |
 
 export interface ApiChecklistItem {
     id: string
-    /** Position in the checklist, from 1 — what checklist_check accepts as item. */
     n: number
     text: string
     done: boolean
     doneAt: string | null
 }
 
-/** A checklist as the API returns it: progress counted, the project and maker named, times in ISO. */
 export interface ApiChecklist {
     id: string
     title: string
     workspaceId: string | null
     workspaceName: string | null
     due: string | null
-    /** The deadline has passed (local date of this Mac) and items are still unchecked. */
     overdue: boolean
     done: number
     total: number
-    /** Every item is checked (an empty checklist is not). */
     complete: boolean
     items: ApiChecklistItem[]
     client: string
@@ -531,82 +416,45 @@ export interface ApiChecklist {
 export interface CreateChecklistInput {
     title?: unknown
     due?: unknown
-    /** Workspace id, name or absolute path. */
     project?: unknown
     items?: unknown
     client: string
     caller?: string
 }
 
-/** Today's local calendar date, YYYY-MM-DD — what a checklist's `due` is compared with. */
 export function localDateKey(date = new Date()): string {
     const pad = (n: number): string => String(n).padStart(2, '0')
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 export interface ControlApiDeps {
-    /** shell aliases, so a template command like `cld` counts as an agent (open-in-Chat flag) */
     resolveAlias?: (name: string) => string | undefined
-    // electron-store has no usable generic type in this codebase (see index.ts)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    store: any
+    store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
     broadcast: (channel: string, payload: unknown) => void
     hookStatus: (terminalId: string) => AgentStatusUpdate | null
-    /** Persistent "related sessions" — which session opened or first worked in which. */
     relations: SessionRelations
-    /** Folders of sessions in the sidebar's All sessions view. */
     sessionFolders: SessionFolders
-    /** Requests sessions send for the user's hands (sign in, review, answer). */
     inbox: InboxStore
-    /** Header checklists — not tied to any session. */
     checklists: ChecklistStore
-    /** Shared desktop/API conversation connection policy. */
     conversations?: () => AgentConversations
-    /** A session is gone for good (closed or deleted): drop what was kept for it elsewhere. */
     onSessionForgotten?: (sessionId: string) => void
-    /**
-     * Watch for the conversation a Codex start in this terminal writes (index.ts startCodexCapture).
-     * `codex fork <id>` is not a start the terminal's own detection takes, so a fork asks for it.
-     */
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
-    /** The Chat's fork (ConversationService.fork) — `fork_session` checks the reply and builds the command there. */
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
-    /**
-     * Words the API typed and submitted into a session — not the person's (ApiInputLog, fb-1128 efa3932b). Called once
-     * the typing went through (a refusal — a question on screen, an exited shell — leaves no entry to take a later
-     * message), with `at` taken before the typing: the agent records the prompt while it is typed.
-     * typeForChat (Chat, phone, inbox Reply) never calls it.
-     */
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
-    /**
-     * A remote session (decision 0018) whose connection is not up: why nothing may be typed now, or
-     * null. Text typed then would reach the launcher on this Mac, not the host.
-     */
     remoteInputRefusal?: (sessionId: string) => string | null
-    /** Settings › Remote hosts (decision 0021) — `GET /v1/hosts`, and `host` on open. Absent: an empty list. */
     remoteHosts?: () => RemoteHost[]
-    /**
-     * Adding, editing and deleting Settings › Remote hosts entries (decision 0021, 2026-12-05) — the same store
-     * Settings uses, so it validates and tells every window. Absent: 503.
-     */
     remoteHostStore?: {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
         update(id: string, input: RemoteHostInput): RemoteHostResult
         remove(id: string): boolean
     }
-    /** One Check of a host (ssh, BatchMode) — `POST /v1/hosts/:host/check`. Absent: 503. */
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
-    /** The account a new remote session on an entry starts with (decision 0021) — never throws. */
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
-    /** The Loop tab's projects and sessions (LoopManager) — `GET /v1/loops`. Absent: 503. */
     loops?: () => LoopState
-    /** The app's own usage reading (UsageTracker) — `GET /v1/usage`. Absent: 503. */
     usage?: () => UsageSnapshot
-    /** The Chat's conversation read (ConversationService.getConversation) — `GET /v1/sessions/:id/turns`. Absent: 503. */
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
-    /** Plugins in main (PluginManager) — `GET /v1/plugins` · `GET /v1/plugins/:id/log`. Absent: 503. */
     plugins?: () => ControlApiPlugins | null
 }
 
@@ -614,7 +462,6 @@ export interface ForkSessionInput {
     scope?: unknown
     message?: string
     quote?: boolean
-    /** the reply's place among all the turns; absent: the latest reply */
     turnIndex?: number
     client: string
     caller?: string
@@ -644,14 +491,13 @@ function canonicalPath(p: string): string {
     }
 }
 
+export interface ControlApiStore {
+    get(key: string): unknown
+    set(key: string, value: unknown): void
+}
+
 export class ControlApiService {
-    /** When each session last received a lone Escape from the API. */
     private readonly lastEscapeAt = new Map<string, number>()
-    /**
-     * One typing at a time per terminal. Each send writes its text, waits, then presses Enter — two sends at
-     * once wrote text, text, Enter, Enter and the shell ran them as one line (qa-1203 fff10c9f). The next send
-     * starts after the previous one is submitted (or failed), and reads the screen it left.
-     */
     private readonly typingLanes = new Map<string, Promise<void>>()
 
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
@@ -665,12 +511,7 @@ export class ControlApiService {
         return run
     }
 
-    /**
-     * Orchestrators and who opened what. Memory only on purpose: after a
-     * restart the agents that made these calls are gone, and a red row
-     * restored from disk would point at nothing.
-     */
-    private readonly masters = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
+    private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
     private readonly openedBy = new Map<string, string>()
     private sweepTimer: NodeJS.Timeout | null = null
 
@@ -679,7 +520,7 @@ export class ControlApiService {
     }
 
     async connectAgentConversation(sessionId: string, input: AgentConversationConnectInput, client?: string, caller?: string): Promise<AgentConversationConnectResult> {
-        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.connect(sessionId, client) } }))
+        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.markAiControlled(sessionId, client) } }))
     }
 
     private async conversationAction<T>(action: (service: AgentConversations) => Promise<T>): Promise<T> {
@@ -692,13 +533,8 @@ export class ControlApiService {
     }
 
     constructor(private readonly deps: ControlApiDeps) {
-        // The orchestrator's shell exited: whatever drove it is gone.
         deps.terminals.events.on('exited', (id: string) => this.dropOrchestrator(id))
     }
-
-    // ------------------------------------------------------------------
-    // Reads
-    // ------------------------------------------------------------------
 
     listWorkspaces(query?: string): ApiWorkspace[] {
         const needle = query?.trim().toLowerCase()
@@ -728,7 +564,6 @@ export class ControlApiService {
             .map(({ workspace, session }) => this.describe(workspace, session))
     }
 
-    /** Looking a session up does not mark it; only working in it does. */
     getSession(sessionId: string): ApiSession {
         const { workspace, session } = this.requireSession(sessionId)
         return this.describe(workspace, session)
@@ -738,7 +573,7 @@ export class ControlApiService {
         sessionId: string,
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string } = {}
     ): Promise<ApiOutput> {
-        const { workspace, session } = this.connect(sessionId, options.client)
+        const { workspace, session } = this.markAiControlled(sessionId, options.client)
         await this.deps.mirror.flush(sessionId)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
@@ -757,17 +592,12 @@ export class ControlApiService {
         }
     }
 
-    /**
-     * The last turns of the session's conversation, read the way the phone's Chat reads them
-     * (ConversationService.getConversation) — the person's own transcript, as the Chat shows it.
-     * Like reading the screen it marks the session as AI-touched but records no relation (decision 0006).
-     */
     async readTurns(sessionId: string, options: { limit?: number; client?: string; caller?: string } = {}): Promise<ApiTurns> {
         const read = this.deps.conversationSnapshot
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
-        const { workspace, session } = this.connect(sessionId, options.client)
+        const { workspace, session } = this.markAiControlled(sessionId, options.client)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
@@ -790,7 +620,6 @@ export class ControlApiService {
         }
     }
 
-    /** The Loop tab's projects, for an attach cron's `loopProjectId`. Read only. */
     listLoops(): { projects: ApiLoop[] } {
         if (!this.deps.loops) throw new ControlApiError(503, 'unavailable', 'Loops are unavailable.')
         const state = this.deps.loops()
@@ -810,10 +639,8 @@ export class ControlApiService {
         }
     }
 
-    /** The app's own Claude/Codex usage windows (UsageTracker). Never runs agent-swap. */
     getUsage(): ApiUsage {
         if (!this.deps.usage) throw new ControlApiError(503, 'unavailable', 'Usage is unavailable.')
-        // the phone's conversion, so both views read the same numbers
         const app = appUsageForPhone(this.deps.usage())
         const claude = app.claude ? { ...app.claude, updatedAt: iso(app.claude.updatedAt) } : null
         const codex = app.codex ? { ...app.codex, updatedAt: iso(app.codex.updatedAt) } : null
@@ -821,7 +648,6 @@ export class ControlApiService {
         return { claude, codex, updatedAt: newest > 0 ? iso(newest) : null }
     }
 
-    /** Installed plugins and their state (`GET /v1/plugins`). Read only; raw log lines stay on `/log`. */
     async listPlugins(): Promise<ApiPluginsList> {
         const manager = this.deps.plugins?.()
         if (!manager) throw new ControlApiError(503, 'unavailable', 'Plugins are unavailable.')
@@ -832,7 +658,6 @@ export class ControlApiService {
         }
     }
 
-    /** One plugin's log (`GET /v1/plugins/:id/log`): server stderr/stdout and `[panel]` errors, masked with maskSecrets. */
     async getPluginLog(id: string, options: { lines?: number } = {}): Promise<ApiPluginLog> {
         const manager = this.deps.plugins?.()
         if (!manager) throw new ControlApiError(503, 'unavailable', 'Plugins are unavailable.')
@@ -841,7 +666,6 @@ export class ControlApiService {
         }
         const status = await manager.statusById(id)
         if (!status) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
-        // mask before slicing so a multi-line private key block stays masked even when the slice cuts inside it
         const masked = maskSecretLines(status.log, { joinLines: false }).lines
         const limit = options.lines === undefined ? PLUGIN_LOG_LINES : Math.min(options.lines, PLUGIN_LOG_LINES)
         return {
@@ -854,7 +678,6 @@ export class ControlApiService {
         }
     }
 
-    /** A plugin's panel feedback (`GET /v1/plugins/:id/feedback`), newest first; `open` keeps the ones not done yet. */
     async listPluginFeedback(id: string, options: { open?: boolean } = {}): Promise<ApiPluginFeedbackList> {
         const manager = this.pluginManager()
         const status = await manager.statusById(id)
@@ -864,12 +687,10 @@ export class ControlApiService {
         return { id: status.id, name: status.name, enabled: list.enabled, total: items.length, items }
     }
 
-    /** An agent took a piece of feedback: open or working → working, signed with the asking session's name. */
     async markPluginFeedbackWorking(id: string, feedbackId: string, client: string, caller?: string): Promise<ApiPluginFeedback> {
         return this.changePluginFeedback(id, (manager) => manager.markFeedbackWorking(id, feedbackId, this.feedbackSigner(client, caller)))
     }
 
-    /** An agent finished a piece of feedback, saying what it changed (`note`). */
     async markPluginFeedbackDone(id: string, feedbackId: string, note: unknown, client: string, caller?: string): Promise<ApiPluginFeedback> {
         return this.changePluginFeedback(id, (manager) => manager.markFeedbackDone(id, feedbackId, this.feedbackSigner(client, caller), note))
     }
@@ -893,7 +714,6 @@ export class ControlApiService {
         }
     }
 
-    /** The asking session's name (X-Caller-Session), else the client's name. */
     private feedbackSigner(client: string, caller?: string): string {
         const session = caller ? this.workspaces().flatMap((workspace) => workspace.sessions).find((entry) => entry.id === caller) : undefined
         return session?.name || client || 'agent'
@@ -915,12 +735,8 @@ export class ControlApiService {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Session lifecycle
-    // ------------------------------------------------------------------
 
     async openSession(input: OpenSessionInput): Promise<OpenSessionResult> {
-        // Checked before anything is made, so a refused call leaves nothing behind.
         const role = input.role === undefined ? undefined : this.checkRole(input.role)
         if (input.tags !== undefined && !Array.isArray(input.tags)) {
             throw new ControlApiError(400, 'bad_request', 'tags must be an array of strings.')
@@ -928,8 +744,6 @@ export class ControlApiService {
         const command = this.resolveCommand(input.template, input.command)
         let remote: RemoteTarget | undefined
         if (input.host !== undefined) {
-            // Settings › Remote hosts (decision 0021): an entry (id, name or target) gives its destination and
-            // folder; one that is off opens nothing. A value in no entry is a raw ssh destination, as in v1.43.0.
             let host: unknown = input.host
             let hostId: string | undefined
             let cwd: unknown = input.remoteCwd
@@ -937,8 +751,6 @@ export class ControlApiService {
             if (typeof input.host === 'string') {
                 const resolved = resolveNewSessionHost(this.deps.remoteHosts?.() ?? [], { host: input.host })
                 if (!resolved.ok) {
-                    // `unknown_host` here means an entry that is on but whose target no longer reads as an ssh
-                    // destination (a hand-edited config.json): saying "turned off" would send the caller to the wrong fix
                     if (resolved.error === 'unknown_host') throw new ControlApiError(400, 'bad_remote', `${input.host} is in Settings › Remote hosts, but its target is not an ssh destination. Edit the host there.`)
                     throw new ControlApiError(409, 'host_disabled', `${input.host} is turned off in Settings › Remote hosts. Turn it on there to open sessions on it.`)
                 }
@@ -949,7 +761,6 @@ export class ControlApiService {
             }
             const target = normalizeRemoteTarget({ host, hostId, cwd, command })
             if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
-            // an unlisted destination has no entry, so no account; an entry's choice is resolved now, once
             if (accountChoice && this.deps.remoteClaudeAccount) {
                 const account = await this.deps.remoteClaudeAccount(accountChoice)
                 if (account) target.claudeAccount = account
@@ -960,7 +771,6 @@ export class ControlApiService {
         }
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
-        // an account never stops a session: when «Follow aswap» could not choose one, the caller hears why
         if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
 
         let newFolder: WorkspaceFolder | undefined
@@ -976,8 +786,6 @@ export class ControlApiService {
                 if (placement.created) newFolder = placement.folder
             }
         } else if (input.folder !== undefined || input.ephemeral) {
-            // Moving or re-flagging a workspace the user may have arranged is not
-            // the API's call; it only places what it registers itself.
             notes.push('The folder was already registered, so folder and ephemeral were ignored.')
         }
 
@@ -1002,9 +810,7 @@ export class ControlApiService {
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
             cwd: workspace.path,
             type: 'regular',
-            // A remote session's command runs on the host: the terminal types only the ssh launcher (0018).
             ...(remote ? { remote } : command ? { initialCommand: command } : {}),
-            // Remembered so the sidebar row can show the template's logo (report 8062e68c).
             ...(template ? { templateId: template.id } : {}),
             ...(!remote && template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
             aiControl: { client: input.client, since: Date.now() },
@@ -1015,7 +821,6 @@ export class ControlApiService {
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
         const caller = input.caller && this.hasSession(input.caller) ? input.caller : undefined
 
-        // Mirror first so the very first bytes the shell prints are captured.
         this.deps.mirror.attach(session.id)
 
         const workspaces = this.workspaces()
@@ -1025,7 +830,6 @@ export class ControlApiService {
             const target = workspaces.find((w) => w.id === workspace.id)!
             target.sessions = [...(target.sessions ?? []), session]
         }
-        // Folder before workspace: the renderer files the workspace under its folder on arrival.
         if (newFolder) this.deps.store.set('folders', [...this.folders(), newFolder])
         this.deps.store.set('workspaces', workspaces)
 
@@ -1092,13 +896,6 @@ export class ControlApiService {
         return result
     }
 
-    /**
-     * Chat «Fork into a new session» (ConversationService.fork): the person's action, not an AI's —
-     * the new session gets no AI mark and the parent does not become an orchestrator. It goes into the
-     * parent's workspace (and session folder), under the parent in Related («Opened»), and opens behind
-     * the current screen (no focus). The first message is typed the way `openSession` types its prompt,
-     * with the Chat's stricter question test, once the agent is up.
-     */
     async openFork(input: ForkOpenInput): Promise<ForkOpenResult> {
         const { workspace, session: parent } = this.requireSession(input.parentId)
         const session: TerminalSession = {
@@ -1107,15 +904,11 @@ export class ControlApiService {
             cwd: parent.cwd || workspace.path,
             type: 'regular',
             initialCommand: input.command,
-            // a reply thread does the work itself (fb-1204 a71d6af7, decision 0015): set once here, so a role the person picks later stays
             role: 'work',
             ...(input.aiClient ? { aiControl: { client: input.aiClient, since: Date.now() } } : {}),
-            // the agent is known before its conversation is: a restart of the new session resumes what
-            // ClaudeSessionSync / the Codex watch find, on the person's own start command
             cliToolName: input.agent,
             cliCommand: input.cliCommand,
             ...(parent.sessionFolderId ? { sessionFolderId: parent.sessionFolderId } : {}),
-            // a fork runs the parent's agent on the parent's start command, so it wears the same logo
             ...(parent.templateId ? { templateId: parent.templateId } : {})
         }
         this.deps.mirror.attach(session.id)
@@ -1145,7 +938,6 @@ export class ControlApiService {
         try {
             const typedAt = Date.now()
             result.messageSent = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true }, input.allowed, (id) => this.deps.mirror.asksQuestion(id))
-            // an AI's fork_session: its first message is the AI's; the Chat's own fork is the person's
             if (input.aiClient && result.messageSent) this.deps.noteApiInput?.(session.id, input.prompt, { client: input.aiClient }, typedAt)
             if (!result.messageSent) result.note = 'The first message is in the new session\'s input box but was not submitted. Press Enter there.'
         } catch (error) {
@@ -1155,10 +947,6 @@ export class ControlApiService {
         return result
     }
 
-    /**
-     * `fork_session`: the same fork as the Chat's Fork button, asked by an AI — for when the user says to split
-     * the conversation. Reading the session marks it as any read does; the new session is marked AI-driven.
-     */
     async forkSession(sessionId: string, input: ForkSessionInput): Promise<ForkSessionResult> {
         const scope = input.scope ?? 'whole'
         if (scope !== 'whole' && scope !== 'excerpt') throw new ControlApiError(400, 'bad_request', 'scope must be "whole" or "excerpt".')
@@ -1168,7 +956,7 @@ export class ControlApiService {
         if (input.message !== undefined && input.message.length > MAX_TEXT_LENGTH) {
             throw new ControlApiError(413, 'too_large', `message is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
-        this.connect(sessionId, input.client)
+        this.markAiControlled(sessionId, input.client)
         if (!this.deps.forkConversation) throw new ControlApiError(503, 'unavailable', 'Forking is unavailable.')
         const result = await this.deps.forkConversation(
             sessionId,
@@ -1179,46 +967,19 @@ export class ControlApiService {
         return { session: this.getSession(result.sessionId), scope, messageSent: result.messageSent, ...(result.note ? { note: result.note } : {}) }
     }
 
-    /**
-     * `submitted: false` (only then): the text is still in the agent's input box after Enter and two more — a long
-     * paste Claude Code folded into `[Pasted text #n …]` included (019248e1). It is there: do not send it again.
-     */
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        this.connect(sessionId, input.client)
+        this.markAiControlled(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
-        // text typed and submitted by an AI: the Chat tells it from the person's (fb-1128 efa3932b) — only once typed
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
-    /**
-     * The Chat view's send (ConversationService): the API's own typing path —
-     * bracketed paste for several lines, Enter retried while the prompt stays in
-     * the box, text refused (409 awaiting_input) while a question is on screen —
-     * but the person is typing, not an AI, so the session gets no AI mark.
-     */
-    /**
-     * `allowed`: the Chat sender may still type (a phone device can be disconnected while this waits
-     * — flush, Escape settle, the submit delay). Asked before the text and before every Enter;
-     * false throws `revoked` and nothing more goes (F02).
-     */
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
-        // the person sees the screen: the stricter question test, as ConversationService's own check
         return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id))
     }
 
-    /**
-     * Autocron's attach (CronService): one line into a promoted /loop terminal. A loop terminal is
-     * not a workspace session, so there is no session lookup and no AI mark, but the typing is the
-     * API's own — the Escape settle, a submit delay for the length, Enter pressed again while the
-     * prompt stays in the input box (T19). Nothing is typed while the box already holds text a
-     * person left there (the Chat's input_busy rule): the draft and the prompt would go out as one.
-     * Only typed text counts — the dim next-prompt suggestion does not. The question/menu guard is
-     * the caller's (index.ts loopRefusal). `agent`: the loop's cliToolName — Codex has no box, its
-     * input is the `›` line (a table's rules read as Claude's box made every Codex loop busy, fb-1117).
-     */
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
         return this.inTypingLane(terminalId, () => this.typeIntoLoopNow(terminalId, text, agent))
     }
@@ -1237,22 +998,16 @@ export class ControlApiService {
         if (!running()) return 'gone'
         this.write(terminalId, '\r')
         if (!(await this.confirmSubmitted(terminalId, line, undefined, 0, agent))) return 'stuck'
-        // Autocron's prompt, not the person's: «From Autocron» in that terminal's Chat (review r2 #7)
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
 
-    /**
-     * Returns false only when the text is provably still sitting unsubmitted in the input box.
-     * `asks`: what counts as a question that refuses text — the API's showsAwaitingInput unless the Chat says.
-     */
     private typeAndSubmit(
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
         asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id)
     ): Promise<boolean> {
-        // a request that can never be typed fails at once, not after the sends queued ahead of it (review #266)
         this.requireSession(sessionId)
         if (input.text === undefined && (input.keys ?? []).length === 0) {
             return Promise.reject(new ControlApiError(400, 'bad_request', 'Provide text, keys, or both.'))
@@ -1288,7 +1043,6 @@ export class ControlApiService {
         if (this.deps.mirror.hasExited(sessionId)) {
             throw new ControlApiError(409, 'exited', 'The shell in this session has exited. Close it and open a new one.')
         }
-        // keys too: an Esc or Enter while it reconnects would go to the launcher, not the host
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
 
@@ -1308,7 +1062,6 @@ export class ControlApiService {
         if (input.text !== undefined) {
             const submit = input.submit !== false
             const text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
-            // the paste placeholders the box holds before this text: one more after Enter is this text, unsent
             const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId) : 0
             if (text.length > 0) {
                 await this.settleAfterEscape(sessionId)
@@ -1335,8 +1088,6 @@ export class ControlApiService {
     }
 
     private write(sessionId: string, data: string): void {
-        // asked again before every write, not only at the start: a send waits between its text, its Enter and
-        // its keys, and a connection dropped in between would take the rest to this Mac's launcher (review)
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
         this.deps.terminals.writeInput(sessionId, data)
@@ -1348,43 +1099,24 @@ export class ControlApiService {
         if (since < ESCAPE_SETTLE_MS) await sleep(ESCAPE_SETTLE_MS - since)
     }
 
-    /**
-     * The program's input box: OpenCode's `┃` composer for an OpenCode session, else Claude Code's
-     * rule-line box. Without it an OpenCode send was never checked for submission (code review). By the
-     * session's agent, not by what the screen shows: a Claude or Codex answer that quotes OpenCode's
-     * composer rows would read as one (Codex review).
-     */
     private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName): ReturnType<TerminalMirror['inputBox']> {
         return agent === 'opencode' ? this.deps.mirror.opencodeInput(sessionId) : this.deps.mirror.inputBox(sessionId)
     }
 
-    /** How many `[Pasted text #n …]` placeholders the agent's input box shows now (0 without a box). */
     private async pastePlaceholders(sessionId: string): Promise<number> {
         await this.deps.mirror.flush(sessionId)
         return countPastePlaceholders(this.promptBox(sessionId)?.typed ?? '')
     }
 
-    /**
-     * After Enter, the prompt should leave the input box. Only checked when the
-     * program draws one; anything else (a shell) is taken as submitted. Still in
-     * the box: its first words, or — a long or multi-line text Claude Code folds
-     * into `[Pasted text #n +L lines]` — one placeholder more than before it was
-     * typed. (019248e1: the placeholder was taken as submitted, so an Enter lost
-     * there left a long Chat message in the box while the Chat called it sent.)
-     */
     private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
         const stillInBox = async (): Promise<boolean> => {
             await this.deps.mirror.flush(sessionId)
-            // a loop terminal is no saved session: its agent comes from the caller (Codex review)
-            const box = this.promptBox(sessionId, agent ?? this.findSession(sessionId)?.session.cliToolName)
+            const box = this.promptBox(sessionId, agent)
             return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
         }
 
-        // «gone» is believed on two reads in a row: a read can land between the clear and the rows of the
-        // program's redraw (seen under load with a mock that redraws the whole screen), where no box — or an
-        // empty one — is drawn for a moment though the text is still there (019248e1)
         const goneTwice = async (): Promise<boolean> => {
             if (await stillInBox()) return false
             await sleep(SUBMIT_CONFIRM_POLL_MS)
@@ -1404,13 +1136,8 @@ export class ControlApiService {
         return goneTwice()
     }
 
-    /**
-     * Waits until the session settles: no output for `quietMs`, no
-     * "esc to interrupt" on screen, and no hook saying a turn is running.
-     * Returns the screen either way, flagged `timedOut` when it never settled.
-     */
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
-        this.connect(sessionId, input.client)
+        this.markAiControlled(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
         const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
         const started = Date.now()
@@ -1421,8 +1148,6 @@ export class ControlApiService {
         for (;;) {
             await this.deps.mirror.flush(sessionId)
             const state = this.stateOf(sessionId, quietMs)
-            // At least one quiet window after the call starts, so a wait issued
-            // right after send_input cannot return before the agent reacted.
             const settled = (state === 'idle' && elapsed() >= quietMs) || state === 'exited'
             if (settled) break
             if (input.signal?.aborted) break
@@ -1433,9 +1158,7 @@ export class ControlApiService {
             const before = Date.now()
             await sleep(WAIT_POLL_MS)
             const gap = Date.now() - before - WAIT_POLL_MS
-            if (gap >= SLEEP_GAP_MS) sleptMs += gap
-            // The user may close the session, or take it back, while we wait.
-            // Stopping here is what makes `release` interrupt the AI.
+            if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
             if (!this.requireSession(sessionId).session.aiControl) {
                 throw new ControlApiError(
                     409,
@@ -1450,17 +1173,12 @@ export class ControlApiService {
     }
 
     focusSession(sessionId: string, client?: string, caller?: string, terminal?: { command?: string }): ApiSession {
-        const { workspace, session } = this.connect(sessionId, client)
-        // shown on purpose: a background session joins the lists before the window moves to it
+        const { workspace, session } = this.markAiControlled(sessionId, client)
         this.revealSession(sessionId)
         this.emit({ type: 'focus', workspaceId: workspace.id, sessionId, ...(terminal ? { terminal } : {}) })
         return this.describe(workspace, session)
     }
 
-    /**
-     * Clears TerminalSession.hidden: the session joins the sidebar, ⌘[ ] and the phone list. False when
-     * it was not hidden (or is gone) — nothing is written then.
-     */
     revealSession(sessionId: string): boolean {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
@@ -1475,15 +1193,10 @@ export class ControlApiService {
         return false
     }
 
-    /** Sessions carrying TerminalSession.hidden (Autocron's background runs). */
     hiddenSessionIds(): string[] {
         return this.workspaces().flatMap((w) => (w.sessions ?? []).filter((s) => s.hidden).map((s) => s.id))
     }
 
-    /**
-     * Renames a session in the sidebar. A label change, not work inside the
-     * terminal, so it does not mark the session as AI-driven.
-     */
     renameSession(sessionId: string, name: string): ApiSession {
         const trimmed = name.trim().slice(0, MAX_NAME_LENGTH)
         if (!trimmed) throw new ControlApiError(400, 'bad_request', 'name must not be empty.')
@@ -1500,11 +1213,6 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    /**
-     * Writes a session's memo pad: page 1 is `memo`, the rest `memoPages` (gone when there are none), as
-     * the Mac's own pad stores it. A note, not work in the terminal: no AI mark, no relation. The window
-     * hears it with `memoWritten`, so an open pad shows the new pages without a click. False for no such session.
-     */
     setSessionMemo(sessionId: string, pages: string[]): boolean {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
@@ -1520,11 +1228,6 @@ export class ControlApiService {
         return false
     }
 
-    /**
-     * Pin to Top / Unpin, as the sidebar's menu stores it (`isPinned`, gone when unpinned). Sets rather than
-     * toggles, and tells the window (`updated`) so the sidebar moves the row without a click — the phone's
-     * row ⋯ (decision 0009 amendment 2026-12-03). A label change: no AI mark, no relation. False for no such session.
-     */
     setSessionPinned(sessionId: string, pinned: boolean): boolean {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
@@ -1539,10 +1242,6 @@ export class ControlApiService {
         return false
     }
 
-    /**
-     * Sets a session's role and/or tags (decision 0015). Omitted keys stay, `role: null` clears,
-     * `tags` replaces the list. A label change like a rename: no AI mark, no relation.
-     */
     setSessionLabels(sessionId: string, change: { role?: unknown; tags?: unknown }): ApiSession {
         const role = change.role === undefined ? undefined : this.checkRole(change.role)
         if (change.tags !== undefined && !Array.isArray(change.tags)) {
@@ -1561,7 +1260,6 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    /** A role from a client, or `400 bad_role` — storing nothing would hide the typo. */
     checkRole(value: unknown): SessionWorkRole | null {
         const role = parseSessionWorkRole(value)
         if (role === 'invalid') {
@@ -1570,16 +1268,13 @@ export class ControlApiService {
         return role
     }
 
-    /** Hands the session to the user: it keeps running and loses its AI mark. */
     releaseSession(sessionId: string): void {
         this.requireSession(sessionId)
         this.clearAiControl(sessionId)
     }
 
-    /** Works on any session, including ones the user opened. */
     closeSession(sessionId: string, handTo?: string): { handedOver: number } {
         const { workspace } = this.requireSession(sessionId)
-        // Check the heir before anything is killed: a refused call must leave the session running.
         if (handTo !== undefined) {
             if (handTo === sessionId) throw new ControlApiError(400, 'bad_request', 'handTo must be a different session.')
             this.requireSession(handTo)
@@ -1602,10 +1297,6 @@ export class ControlApiService {
         return { handedOver }
     }
 
-    // ------------------------------------------------------------------
-    // Session folders and relations
-    // ------------------------------------------------------------------
-
     listSessionFolders(): ApiSessionFolder[] {
         const workspaces = this.workspaces()
         return this.deps.sessionFolders.list().map((f) => ({
@@ -1618,7 +1309,6 @@ export class ControlApiService {
         }))
     }
 
-    /** The same name twice gives back the folder that exists, so an agent repeating the call adds none. */
     createSessionFolder(name: string): { folder: ApiSessionFolder; created: boolean } {
         const made = this.deps.sessionFolders.createOrGet(name.slice(0, MAX_NAME_LENGTH))
         if (!made) throw new ControlApiError(400, 'bad_request', 'name must not be empty.')
@@ -1638,7 +1328,6 @@ export class ControlApiService {
         return this.describeFolder(folder.id)
     }
 
-    /** Removes the folder only; its sessions stay open and go back to "No folder". */
     deleteSessionFolder(ref: string): { removed: true; releasedSessions: number } {
         const folder = this.requireSessionFolder(ref)
         const members = this.deps.sessionFolders.sessionIdsIn(folder.id)
@@ -1648,7 +1337,6 @@ export class ControlApiService {
         return { removed: true, releasedSessions: members.length }
     }
 
-    /** `null` takes the session out of its folder. A label change, so no AI mark and no relation. */
     moveSessionToFolder(sessionId: string, ref: string | null): ApiSession {
         const { workspace, session } = this.requireSession(sessionId)
         const folder = ref === null ? null : this.requireSessionFolder(ref)
@@ -1657,7 +1345,6 @@ export class ControlApiService {
         return this.describe(workspace, this.requireSession(sessionId).session)
     }
 
-    /** Pairs shown in the session's Related dialog; the ones the user removed are left out. */
     sessionRelations(sessionId: string): { sessionId: string; relations: ApiRelation[] } {
         this.requireSession(sessionId)
         const relations: ApiRelation[] = []
@@ -1679,12 +1366,6 @@ export class ControlApiService {
         return { sessionId, relations }
     }
 
-    /**
-     * `parentId` takes `childId` under it (decision 0020) — the way an agent says it now leads a session
-     * that already existed, since typing into one no longer does. Stored as a hand-added pair, so it beats
-     * the session's opener in the tree like a drag does. No AI mark: an edit, not a touch.
-     * 200 `added: false` for a pair already shown (either direction); 409 for a loop or a pair the person removed.
-     */
     addRelation(parentId: string, childId: unknown): { added: boolean; sessionId: string; relations: ApiRelation[] } {
         if (typeof childId !== 'string' || !childId.trim()) throw new ControlApiError(400, 'bad_request', 'Give child: the id of the session to put under this one.')
         if (childId === parentId) throw new ControlApiError(400, 'bad_request', 'A session cannot be related to itself.')
@@ -1702,11 +1383,6 @@ export class ControlApiService {
         return { added: outcome === 'added', ...this.sessionRelations(parentId) }
     }
 
-    /**
-     * Takes apart a pair the API made, either direction; no marker is left, unlike the person's removal.
-     * `removed: false` when there was none. A pair the person dragged in (`409 added_by_user`) or a reply
-     * thread (`409 reply_thread`) is theirs to take apart — the rule of decision 0007, applied in 0020.
-     */
     removeRelation(sessionId: string, otherId: string): { removed: boolean; sessionId: string; relations: ApiRelation[] } {
         this.requireSession(sessionId)
         const outcome = otherId === sessionId ? 'none' : this.deps.relations.deleteFromApi(sessionId, otherId)
@@ -1719,11 +1395,6 @@ export class ControlApiService {
         return { removed: outcome === 'removed', ...this.sessionRelations(sessionId) }
     }
 
-    /**
-     * Unregisters a workspace the API registered. The folder on disk is never
-     * touched — this only takes it off the sidebar. Refused for anything the
-     * user added, and while sessions or worktrees still hang off it.
-     */
     unregisterWorkspace(workspaceId: string): void {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
         if (!workspace) throw new ControlApiError(404, 'workspace_not_found', `No workspace with id ${workspaceId}.`)
@@ -1747,16 +1418,6 @@ export class ControlApiService {
         this.removeWorkspace(workspaceId)
     }
 
-    // ------------------------------------------------------------------
-    // Inbox — a session asks for the user's hands
-    // ------------------------------------------------------------------
-
-    /**
-     * Puts a request in the app's inbox. The session is the one named in the
-     * body, else the caller's own (X-Caller-Session) — a request has to lead
-     * somewhere, so one without an open session is refused. Sending does not
-     * mark the session as AI-driven: the sender is the session itself.
-     */
     notifyInbox(input: NotifyInboxInput): { request: ApiInboxRequest; created: boolean } {
         const check = checkInboxInput(input)
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
@@ -1779,11 +1440,6 @@ export class ControlApiService {
         return { request: this.describeInbox(request), created }
     }
 
-    // ------------------------------------------------------------------
-    // Remote hosts (decision 0021) — read, Check, and (2026-12-05) add · edit · delete. The API edits and
-    // deletes only the entries it added; the person's own entries answer 403 `added_by_user`.
-    // ------------------------------------------------------------------
-
     listRemoteHosts(): { hosts: ApiRemoteHost[] } {
         return { hosts: (this.deps.remoteHosts?.() ?? []).map(toApiRemoteHost) }
     }
@@ -1803,7 +1459,6 @@ export class ControlApiService {
         return { host: toApiRemoteHost(result.host) }
     }
 
-    /** Sessions already open on it keep running (decision 0021) — this only takes it off the list. */
     removeRemoteHost(ref: string): { removed: boolean; host: ApiRemoteHost } {
         const store = this.hostStore()
         const entry = this.apiOwnedHost(ref)
@@ -1840,7 +1495,6 @@ export class ControlApiService {
         }
     }
 
-    /** The sender resolved it itself (the login finished, the question was answered elsewhere). */
     readInbox(requestId: string): ApiInboxRequest {
         const request = this.deps.inbox.markRead(requestId)
         if (!request) throw new ControlApiError(404, 'not_found', `No inbox request with id ${requestId}.`)
@@ -1863,14 +1517,6 @@ export class ControlApiService {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Checklists — header lists that belong to no session
-    // ------------------------------------------------------------------
-
-    /**
-     * Open checklists by default, in the header's order (nearest deadline first).
-     * Reading or editing a checklist never marks a session as AI-driven: it is not a terminal.
-     */
     listChecklists(options: { status?: ChecklistStatus; project?: string } = {}): { checklists: ApiChecklist[] } {
         const workspaceId = options.project ? this.requireProject(options.project).id : undefined
         const names = this.nameIndex()
@@ -1885,10 +1531,6 @@ export class ControlApiService {
         return this.describeChecklist(this.requireChecklist(ref))
     }
 
-    /**
-     * Makes a checklist, items included. An open checklist with the same title is reused
-     * (created: false) — the items it lacks are added — so a repeated call does not stack copies.
-     */
     createChecklist(input: CreateChecklistInput): { checklist: ApiChecklist; created: boolean } {
         const check = checkChecklistInput(input, { requireTitle: true })
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
@@ -1907,7 +1549,6 @@ export class ControlApiService {
         return { checklist: this.describeChecklist(result.checklist), created: result.created }
     }
 
-    /** Title, due (null clears) and project (null clears). */
     updateChecklist(ref: string, input: { title?: unknown; due?: unknown; project?: unknown }): ApiChecklist {
         const check = checkChecklistInput(input, { requireTitle: false })
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
@@ -1925,7 +1566,6 @@ export class ControlApiService {
         this.deps.checklists.remove(this.requireChecklist(ref).id)
     }
 
-    /** Adds items at the end; text the checklist already has is skipped. */
     addChecklistItems(ref: string, itemsInput: unknown): { checklist: ApiChecklist; added: number } {
         const items = checkItemTexts(itemsInput)
         if (!items.ok) throw new ControlApiError(400, 'bad_request', items.message)
@@ -1936,7 +1576,6 @@ export class ControlApiService {
         return { checklist: this.describeChecklist(result.checklist), added: result.added }
     }
 
-    /** Checks or unchecks an item (done), or renames it (text). item is its number from 1, or its id. */
     updateChecklistItem(ref: string, itemRef: unknown, input: { text?: unknown; done?: unknown }): ApiChecklist {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
@@ -1968,7 +1607,6 @@ export class ControlApiService {
         return found
     }
 
-    /** An item by its number from 1 (a number or a numeric string), else by id. */
     private requireItem(checklist: Checklist, ref: unknown): string {
         if (ref === undefined || ref === null || ref === '') throw new ControlApiError(400, 'bad_request', 'item is required (its number from 1, or its id)')
         const asNumber = typeof ref === 'number' ? ref : typeof ref === 'string' && /^\d+$/.test(ref.trim()) ? Number(ref.trim()) : null
@@ -1984,7 +1622,6 @@ export class ControlApiService {
         return item.id
     }
 
-    /** A project given as workspace id, name (case ignored) or absolute path; undefined when none was given. */
     private projectOf(value: unknown): string | undefined {
         if (value === undefined || value === null || value === '') return undefined
         if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', 'project must be a workspace id, name or path')
@@ -2013,7 +1650,6 @@ export class ControlApiService {
         return new ControlApiError(409, 'too_many', 'Too many checklists or items. Remove finished checklists first.')
     }
 
-    /** Workspace and session names by id, for naming a checklist's project and maker. */
     private nameIndex(): { workspaces: Map<string, string>; sessions: Map<string, string> } {
         const workspaces = new Map<string, string>()
         const sessions = new Map<string, string>()
@@ -2053,11 +1689,6 @@ export class ControlApiService {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Hooks for the rest of the app
-    // ------------------------------------------------------------------
-
-    /** `release`, and the unused `control-api-release-session` IPC. Returns false when the session was not under AI control. */
     clearAiControl(sessionId: string): boolean {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
@@ -2065,15 +1696,12 @@ export class ControlApiService {
             if (!session?.aiControl) continue
             delete session.aiControl
             this.deps.store.set('workspaces', workspaces)
-            // The mirror stays: the API can still read this session later, and a
-            // mirror attached then would have missed everything printed until then.
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
             return true
         }
         return false
     }
 
-    /** The user deleted a session or workspace; drop what we held for it. */
     forgetSession(sessionId: string): void {
         this.deps.mirror.detach(sessionId)
         this.deps.onSessionForgotten?.(sessionId)
@@ -2082,11 +1710,6 @@ export class ControlApiService {
         this.deps.relations.forget(sessionId)
     }
 
-    /**
-     * State and last line of each session, for the Related sessions dialog.
-     * Read only: unlike the API's reads it does not mark anything as AI-driven.
-     * Unknown ids are skipped.
-     */
     async peekSessions(sessionIds: string[]): Promise<SessionPeek[]> {
         const peeks: SessionPeek[] = []
         for (const sessionId of sessionIds) {
@@ -2106,21 +1729,14 @@ export class ControlApiService {
         return peeks
     }
 
-    // ------------------------------------------------------------------
-    // Orchestrators — only the API's deprecated `orchestrator` field and `openedBy` read these now;
-    // the sidebar and the phone stopped drawing a crown (decision 0020). Remove with the field.
-    // ------------------------------------------------------------------
-
-    /** Every API call carrying X-Caller-Session. Unknown ids are ignored. */
     noteCaller(callerId: string): void {
-        const master = this.masters.get(callerId)
+        const master = this.orchestrators.get(callerId)
         if (master) master.lastSeen = Date.now()
     }
 
-    /** The API was switched off: nothing can be orchestrating through it any more. */
     clearOrchestrators(): void {
-        if (this.masters.size === 0 && this.openedBy.size === 0) return
-        this.masters.clear()
+        if (this.orchestrators.size === 0 && this.openedBy.size === 0) return
+        this.orchestrators.clear()
         this.openedBy.clear()
         this.stopSweep()
     }
@@ -2128,24 +1744,23 @@ export class ControlApiService {
     private recordOpened(callerId: string, openedId: string, client: string): void {
         if (callerId === openedId) return
         const now = Date.now()
-        const master = this.masters.get(callerId)
+        const master = this.orchestrators.get(callerId)
         if (master) master.lastSeen = now
-        else this.masters.set(callerId, { since: now, lastSeen: now, client })
+        else this.orchestrators.set(callerId, { since: now, lastSeen: now, client })
         this.openedBy.set(openedId, callerId)
         this.startSweep()
     }
 
     private dropOrchestrator(sessionId: string): void {
-        if (!this.masters.delete(sessionId)) return
-        if (this.masters.size === 0) this.stopSweep()
+        if (!this.orchestrators.delete(sessionId)) return
+        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
-    /** A session went away, as an orchestrator, as one it opened, or both. */
     private forgetOrchestration(sessionId: string): void {
-        const wasMaster = this.masters.delete(sessionId)
+        const wasMaster = this.orchestrators.delete(sessionId)
         const wasOpened = this.openedBy.delete(sessionId)
         if (!wasMaster && !wasOpened) return
-        if (this.masters.size === 0) this.stopSweep()
+        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
     private openedCount(masterId: string): number {
@@ -2167,16 +1782,12 @@ export class ControlApiService {
 
     private sweepIdleOrchestrators(): void {
         const cutoff = Date.now() - ORCHESTRATOR_IDLE_MS
-        for (const [id, info] of this.masters) {
-            if (info.lastSeen < cutoff) this.masters.delete(id)
+        for (const [id, info] of this.orchestrators) {
+            if (info.lastSeen < cutoff) this.orchestrators.delete(id)
         }
-        if (this.masters.size === 0) this.stopSweep()
+        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
-    /**
-     * A session was removed from this workspace (by the user or the API). An
-     * ephemeral workspace goes with its last session. Returns true when it did.
-     */
     removeIfSpentEphemeral(workspaceId: string): boolean {
         const workspace = this.workspaces().find((w) => w.id === workspaceId)
         if (!workspace?.aiRegistration?.ephemeral || workspace.sessions.length > 0) return false
@@ -2185,17 +1796,9 @@ export class ControlApiService {
         return true
     }
 
-    /**
-     * Startup sweep: an ephemeral workspace left without sessions (the app quit
-     * between the last close and the cleanup) would otherwise stay forever.
-     */
     pruneSpentEphemeral(): void {
         for (const workspace of this.workspaces()) this.removeIfSpentEphemeral(workspace.id)
     }
-
-    // ------------------------------------------------------------------
-    // Internals
-    // ------------------------------------------------------------------
 
     private broadcastFolders(): void {
         this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -2224,7 +1827,6 @@ export class ControlApiService {
         return undefined
     }
 
-    /** Tells the windows the session changed (a replace, so a dropped field disappears). */
     private emitUpdated(sessionId: string): void {
         const found = this.findSession(sessionId)
         if (found) this.emit({ type: 'updated', workspaceId: found.workspace.id, sessionId, session: { ...found.session } })
@@ -2263,12 +1865,6 @@ export class ControlApiService {
         }
     }
 
-    /**
-     * Where a newly registered workspace goes. An id or a name (case-insensitive)
-     * of an existing folder wins; any other name creates that folder. '' is the
-     * top level, and omitted falls back to the folder named in Settings.
-     * The new folder is returned unsaved — the caller stores it with the workspace.
-     */
     private resolveFolder(requested?: string): { folder: WorkspaceFolder; created: boolean } | null {
         const name = (requested ?? this.defaultFolderName()).trim().slice(0, MAX_NAME_LENGTH)
         if (!name) return null
@@ -2304,17 +1900,7 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    /**
-     * Marks a session as AI-driven the first time the API works in it, so the
-     * user sees which of their terminals something else may type into. A
-     * session that already carries the mark keeps its original client and time.
-     * Reaching a session is not a relation (decision 0020): no read, wait, focus,
-     * input or conversation link relates the caller to it — before 0020 the first
-     * input did (`connected`), so a chief that only typed into a lead became its
-     * parent. Relations come from opening, forking, handing over, the person's hand
-     * and the relation API (`addRelation` / `removeRelation`).
-     */
-    private connect(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
+    private markAiControlled(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
@@ -2324,7 +1910,6 @@ export class ControlApiService {
                 this.deps.store.set('workspaces', workspaces)
                 this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
             }
-            // Covers a session whose terminal has not started yet.
             this.deps.mirror.attach(sessionId)
             return { workspace, session }
         }
@@ -2385,8 +1970,6 @@ export class ControlApiService {
     }
 
     private stateOf(sessionId: string, quietMs: number): SessionState {
-        // A shell that exits on its own stays registered in TerminalManager, so
-        // the exit event is the only reliable signal.
         if (this.deps.mirror.hasExited(sessionId)) return 'exited'
         if (!this.deps.terminals.hasTerminal(sessionId)) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
@@ -2432,7 +2015,7 @@ export class ControlApiService {
     }
 
     private describeOrchestrator(sessionId: string): ApiSession['orchestrator'] {
-        const info = this.masters.get(sessionId)
+        const info = this.orchestrators.get(sessionId)
         if (!info) return null
         return {
             since: new Date(info.since).toISOString(),
@@ -2473,22 +2056,12 @@ export class ControlApiService {
         })
     }
 
-    /**
-     * Lets the start command launch and draw before anything is typed into it.
-     * With a command, "started" means the shell has a child process; the quiet
-     * window is then measured from that moment, never from before it.
-     */
     private async waitForStartup(sessionId: string, expectCommand: boolean, remote = false): Promise<boolean> {
         await sleep(STARTUP_MIN_MS)
         const started = Date.now()
         let programSeenAt = 0
         while (Date.now() - started < STARTUP_TIMEOUT_MS) {
             if (remote) {
-                // A remote session (decision 0018): the local child is ssh from the first moment, and the host
-                // can be silent for seconds (connecting, its login profile, tmux, the agent starting) — the quiet
-                // rule would type into that silence, where an early Enter answers whatever comes up first. Wait
-                // for what the agent draws instead: its input box, or a question (which the caller then reports).
-                // Not before the host's script reported the connection: a box in the restored scrollback is old.
                 if (this.deps.remoteInputRefusal?.(sessionId)) {
                     await sleep(WAIT_POLL_MS)
                     continue
@@ -2548,7 +2121,6 @@ function resolveKey(key: string): string {
     )
 }
 
-/** A Settings › Remote hosts entry as the API shows it (decision 0021). `destination` is what ssh is given. */
 export interface ApiRemoteHost {
     id: string
     name: string
@@ -2556,13 +2128,10 @@ export interface ApiRemoteHost {
     destination: string | null
     defaultCwd: string | null
     enabled: boolean
-    /** Which Claude account new sessions there use — the choice only; tokens stay on the host. */
     claudeAccount: { mode: 'none' } | { mode: 'aswap' } | { mode: 'fixed'; name: string }
-    /** `api`: the Control API added it and may edit or delete it; `user`: added in Settings, the person's. */
     addedBy: 'api' | 'user'
 }
 
-/** The fields a host body may set — anything else is ignored; `checkRemoteHostInput` judges the values. */
 function remoteHostInputFrom(body: unknown): RemoteHostInput {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount? }.')
@@ -2594,7 +2163,6 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
     }
 }
 
-/** The account a remote session started with: its name and how it was chosen, or why it has none. */
 export interface ApiRemoteClaudeAccount {
     via: 'aswap' | 'fixed'
     name: string | null
