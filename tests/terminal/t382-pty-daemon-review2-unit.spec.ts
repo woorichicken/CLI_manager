@@ -252,26 +252,37 @@ test.describe('T382 pty daemon second review (unit)', () => {
     // may keep the shell it started, and the app asks for that id again and takes it over — one shell, in the daemon.
     // T385 d pins that at the TerminalManager.
 
-    test('5: output draining to a client does not keep resetting the stall clock of an attach it never confirms', async () => {
+    test('5: output draining to a client on one pty does not keep resetting the stall clock of an attach it never confirms', async () => {
+        // Restated for Orca's design (2026-12-07): the stall clock is per (client, pty) and only taking from that pty's
+        // queue is progress — so the unconfirmed attach goes keep-tail and its pty reads again, though the same
+        // client keeps draining another pty. Nothing is closed (the old daemon let the whole client go).
         test.setTimeout(30_000)
         const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '1500' })
-        await owner.spawn(shell('quiet', 'sleep 120'))
+        const count = path.join(tempDir('ticks'), 'held.count')
+        const held = await owner.spawn(shell('held', `i=0; while :; do i=$((i+1)); echo $i > '${count}'; head -c 20000 /dev/zero | tr '\\0' a; echo; sleep 0.05; done`))
+        pids.push(held.pid)
         const c = await raw(paths)
         // Bursts large enough that every one fills the socket and drains.
         c.send({ t: 'spawn', rid: 1, ...shell('loud', 'while :; do head -c 300000 /dev/zero | tr "\\0" y; sleep 0.2; done') })
-        c.send({ t: 'attach', rid: 2, id: 'quiet' })
+        c.send({ t: 'attach', rid: 2, id: 'held' })
         await expect.poll(() => c.lines.some((m) => m.t === 'reply' && m.rid === 2), { timeout: 5_000 }).toBe(true)
+        owner.disconnect()
+        const ticks = (): number => Number(fs.readFileSync(count, 'utf8').trim()) || 0
         // A reader that takes short breaks, so the daemon's writes back up and drain again and again.
         const breaks = setInterval(() => {
             c.socket.pause()
             setTimeout(() => c.socket.resume(), 250)
         }, 400)
         try {
-            // Never confirmed: let go after the stall clock (1.5 s, checked each second).
-            await expect.poll(() => c.closed(), { timeout: 6_000, message: 'the client holding an unconfirmed attach is let go' }).toBe(true)
+            // Paused on the unconfirmed attach's queue …
+            await expect.poll(async () => { const t = ticks(); await sleep(600); return ticks() - t }, { timeout: 5_000, message: 'held pauses on the unconfirmed queue' }).toBeLessThanOrEqual(1)
+            // … then released into keep-tail after the stall clock (1.5 s), though «loud» keeps draining.
+            const released = ticks()
+            await expect.poll(() => ticks() - released, { timeout: 6_000, message: 'the stalled attach is released' }).toBeGreaterThanOrEqual(15)
         } finally {
             clearInterval(breaks)
         }
+        expect(c.closed(), 'the client is not let go').toBe(false)
     })
 
     test('7: a line that the chunk carrying its newline takes over the limit is not handled', async () => {

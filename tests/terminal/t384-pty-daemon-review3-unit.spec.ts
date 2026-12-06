@@ -280,12 +280,19 @@ test.describe('T384 pty daemon third review (unit)', () => {
                 CLIMANAGER_PTY_DAEMON_STALL_MS: '1500',
                 ...(mode === 'real' ? { CLIMANGER_TEST_USERDATA: undefined } : {})
             })
-            await owner.spawn(shell('quiet', 'sleep 120'))
+            const count = path.join(tempDir('ticks'), 'held.count')
+            await owner.spawn(shell('held', `i=0; while :; do i=$((i+1)); echo $i > '${count}'; head -c 20000 /dev/zero | tr '\\0' a; echo; sleep 0.05; done`))
             const c = await raw(paths)
-            // Never confirmed: a stalled client, let go after the stall clock.
-            c.send({ t: 'attach', rid: 1, id: 'quiet' })
-            await sleep(4_500)
-            expect(c.closed(), `${mode}: ${mode === 'test' ? 'the 1.5 s clock applies' : 'the 60 s default applies'}`).toBe(mode === 'test')
+            // Never confirmed: its queue pauses the pty, and the stall clock releases it into keep-tail.
+            c.send({ t: 'attach', rid: 1, id: 'held' })
+            owner.disconnect()
+            const ticks = (): number => Number(fs.readFileSync(count, 'utf8').trim()) || 0
+            await sleep(1_500)
+            const paused = ticks()
+            await sleep(4_000)
+            const ran = ticks() - paused
+            expect(ran >= 15, `${mode}: ${mode === 'test' ? 'the 1.5 s clock applies (released)' : 'the 60 s default applies (still paused)'} — ${ran} ticks`).toBe(mode === 'test')
+            expect(c.closed(), `${mode}: the client is not let go`).toBe(false)
             cleanup()
         }
     })

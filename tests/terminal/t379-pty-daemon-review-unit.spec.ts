@@ -242,7 +242,7 @@ test.describe('T379 pty daemon review fixes (unit)', () => {
         }
     })
 
-    test('R6: a client that stops reading does not grow the daemon without bound; a quiet sibling keeps flowing and the stalled client is let go', async () => {
+    test('R6: a client that stops reading does not grow the daemon without bound; a quiet sibling keeps flowing and the stalled ones get a tail, not a hang-up', async () => {
         const { client, paths } = await startClient({ CLIMANAGER_PTY_DAEMON_STALL_MS: '3000' })
         const daemonPid = client.daemon!.pid
         const flood = await client.spawn({ id: 'flood', file: '/bin/sh', args: ['-c', 'exec yes 0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ'], cwd: os.tmpdir(), cols: 120, rows: 40, env: { PATH: '/usr/bin:/bin' } })
@@ -275,11 +275,15 @@ test.describe('T379 pty daemon review fixes (unit)', () => {
         test.info().annotations.push({ type: 'rss', description: JSON.stringify({ mb: samples.map((b) => Math.round(b / 1048576)), ticks: ticksAt, floodMB: Math.round(floodBytes / 1048576) }) })
         expect(Math.max(...samples), 'daemon memory stays bounded (under 400 MB)').toBeLessThan(400 * 1048576)
         expect(ticksAt.at(-1)! - ticksAt[3], 'the quiet session keeps flowing').toBeGreaterThan(30)
-        // A paused socket does not read the end either: read again to see whether the daemon closed it.
+        // Orca's keep-tail (2026-12-07): the stalled clients stay connected, their queues were trimmed, and reading
+        // again starts with a gap before the tail — the old daemon hung them up and ended every session they had.
+        expect(floodBytes, 'the reading client still gets the flood after the stalled ones were released').toBeGreaterThan(floodAfterShed)
         stalled.socket.resume()
-        await expect.poll(() => stalled.closed(), { timeout: 5_000, message: 'the client that stopped reading is let go' }).toBe(true)
-        expect(holding.closed(), 'the client that never confirmed its attach is let go').toBe(true)
-        expect(floodBytes, 'the reading client still gets the flood after the stalled ones are gone').toBeGreaterThan(floodAfterShed)
+        await expect.poll(() => stalled.lines.some((l) => l.t === 'gap' && l.id === 'flood'), { timeout: 10_000, message: 'the stalled client is told what it missed' }).toBe(true)
+        expect(stalled.closed(), 'the client that stopped reading is not hung up').toBe(false)
+        holding.send(JSON.stringify({ t: 'attached', id: 'flood' }) + '\n')
+        await expect.poll(() => holding.lines.some((l) => l.t === 'gap' && l.id === 'flood'), { timeout: 10_000, message: 'the late confirmation gets a gap, then the tail' }).toBe(true)
+        expect(holding.closed(), 'the client that confirmed late is not hung up').toBe(false)
         expect(alive(daemonPid)).toBe(true)
         client.shutdown()
     })
