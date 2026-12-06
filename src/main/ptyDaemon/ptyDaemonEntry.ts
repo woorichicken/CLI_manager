@@ -239,8 +239,10 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         // Not a client already on a new pty under the same id (kill, then spawn again): the exit names only the id, so
         // it would end the new one there (second review #2).
         const successor = hosted.get(h.id)
-        for (const c of h.clients.keys()) {
+        for (const [c, held] of h.clients) {
             if (successor && successor !== h && successor.clients.has(c)) continue
+            // An attach still holding this pty's last output gets the exit after it, when it confirms (second review #9).
+            if (held) continue
             send(c, { t: 'exit', id: h.id, exitCode, ...(signal ? { signal } : {}) })
         }
     })
@@ -332,6 +334,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
             const state = clients.get(client)
             if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
             if (held.length > 0) send(client, { t: 'output', id: h.id, data: held.join('') })
+            // It ended while this client's output was held: the exit follows that output (second review #9).
+            if (h.exited) send(client, { t: 'exit', id: h.id, exitCode: h.exited.exitCode, ...(h.exited.signal ? { signal: h.exited.signal } : {}) })
             if (clientBehind(client)) noteBehind(client, h)
             else caughtUp(client)
             return

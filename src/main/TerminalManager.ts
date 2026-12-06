@@ -647,7 +647,10 @@ export class TerminalManager {
         this.registerPty(id, daemonPty, attach.cols, attach.rows, false)
         // Main's mirror holds the snapshot now; what the daemon held for us follows it, in order (invariant 6).
         daemonPty.confirmAttached()
-        if (attach.exited) daemonPty.emitExit(attach.exited)
+        // Ended before the attach was answered: its exit comes after the output the daemon held for us, so it waits for
+        // one round trip behind `attached` (second review #9; a daemon of this build also sends it then).
+        const ended = attach.exited
+        if (ended) void this.daemon!.list().finally(() => daemonPty.emitExit(ended))
         // Nothing is typed into a pty that kept running (existed: true), so a resume the app was waiting to type is
         // settled now (cross review R2); listeners re-arm what lived in the previous app's memory (R3).
         this.events.emit('restoreInputFinished', id)
