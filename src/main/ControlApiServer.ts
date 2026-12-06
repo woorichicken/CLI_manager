@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'f
 import { homedir } from 'os'
 import { join } from 'path'
 import { CALLER_SESSION_HEADER, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API } from '../shared/types'
-import { ControlApiError, ControlApiService } from './ControlApiService'
+import { ControlApiError, ControlApiService, ControlApiStore } from './ControlApiService'
 import { CRON_MADE_IN_WINDOW, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
@@ -84,11 +84,19 @@ function optionalBoolean(body: Record<string, unknown>, key: string): boolean | 
     return value
 }
 
+function testRunWithoutIsolatedHome(): boolean {
+    return Boolean(process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_HOME)
+}
+
+function cronOwnerOf(client: string): string {
+    return client === CRON_MADE_IN_WINDOW ? 'api' : client
+}
+
 export interface ControlApiServerOptions {
     service: ControlApiService
     crons?: CronService
     queues?: StatusService
-    store: any
+    store: ControlApiStore
     appVersion: string
     homeDir?: string
 }
@@ -113,7 +121,7 @@ export class ControlApiServer {
 
         if (!next.enabled) return this.state()
 
-        if (process.env.CLIMANGER_TEST_USERDATA && !process.env.CLIMANAGER_HOME) {
+        if (testRunWithoutIsolatedHome()) {
             this.lastError = 'Disabled in test mode without CLIMANAGER_HOME'
             return this.state()
         }
@@ -133,7 +141,7 @@ export class ControlApiServer {
 
     async stop(): Promise<void> {
         this.options.service.clearOrchestrators()
-        this.removeDiscovery()
+        this.removeOwnDiscovery()
         const server = this.server
         this.server = null
         this.boundPort = null
@@ -208,7 +216,7 @@ export class ControlApiServer {
         }
     }
 
-    private removeDiscovery(): void {
+    private removeOwnDiscovery(): void {
         try {
             const written = JSON.parse(readFileSync(this.discoveryPath, 'utf-8')) as { pid?: unknown }
             if (written.pid !== process.pid) return
@@ -553,9 +561,9 @@ export class ControlApiServer {
             if (!this.options.crons) throw new ControlApiError(404, 'not_found', 'Autocron is not available in this build.')
             return this.options.crons
         }
-        const job = (ref: string) => {
-            const found = crons().get(ref)
-            if (!found) throw new ControlApiError(404, 'cron_not_found', `No autocron job "${ref}".`)
+        const job = (decodedRef: string) => {
+            const found = crons().get(decodedRef)
+            if (!found) throw new ControlApiError(404, 'cron_not_found', `No autocron job "${decodedRef}".`)
             return found
         }
         const checked = <T>(result: ({ ok: true } & T) | { ok: false; message: string }): T => {
@@ -572,7 +580,7 @@ export class ControlApiServer {
                 if (body.runNow !== undefined && typeof body.runNow !== 'boolean') {
                     throw new ControlApiError(400, 'bad_request', 'runNow must be true or false.')
                 }
-                const { cron } = checked(crons().create(input(body), client === CRON_MADE_IN_WINDOW ? 'api' : client))
+                const { cron } = checked(crons().create(input(body), cronOwnerOf(client)))
                 if (body.runNow !== true) return created({ cron })
                 const run = await crons().runNow(cron.id)
                 return created({ cron: crons().get(cron.id) ?? cron, run })

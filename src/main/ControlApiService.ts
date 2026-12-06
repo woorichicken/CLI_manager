@@ -60,7 +60,7 @@ const STARTUP_TIMEOUT_MS = 60_000
 const WAIT_POLL_MS = 200
 const MAX_WAIT_MS = 10 * 60 * 1000
 
-const SLEEP_GAP_MS = 5_000
+const SLEPT_WHEN_POLL_LATE_BY_MS = 5_000
 
 /**
  * Agent TUIs treat a burst of characters as a paste; an Enter inside that
@@ -389,7 +389,7 @@ export function localDateKey(date = new Date()): string {
 
 export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
-    store: any
+    store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
     broadcast: (channel: string, payload: unknown) => void
@@ -451,6 +451,11 @@ function canonicalPath(p: string): string {
     }
 }
 
+export interface ControlApiStore {
+    get(key: string): unknown
+    set(key: string, value: unknown): void
+}
+
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
@@ -466,7 +471,7 @@ export class ControlApiService {
         return run
     }
 
-    private readonly masters = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
+    private readonly orchestrators = new Map<string, Omit<OrchestratorInfo, 'openedCount'>>()
     private readonly openedBy = new Map<string, string>()
     private sweepTimer: NodeJS.Timeout | null = null
 
@@ -475,7 +480,7 @@ export class ControlApiService {
     }
 
     async connectAgentConversation(sessionId: string, input: AgentConversationConnectInput, client?: string, caller?: string): Promise<AgentConversationConnectResult> {
-        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.connect(sessionId, client) } }))
+        return this.conversationAction((service) => service.connect(sessionId, input, { beforeWrite: () => { this.markAiControlled(sessionId, client) } }))
     }
 
     private async conversationAction<T>(action: (service: AgentConversations) => Promise<T>): Promise<T> {
@@ -528,7 +533,7 @@ export class ControlApiService {
         sessionId: string,
         options: { lines?: number; mode?: 'screen' | 'tail'; client?: string; caller?: string } = {}
     ): Promise<ApiOutput> {
-        const { workspace, session } = this.connect(sessionId, options.client)
+        const { workspace, session } = this.markAiControlled(sessionId, options.client)
         await this.deps.mirror.flush(sessionId)
         const mode = options.mode ?? 'screen'
         const lines = clampLines(options.lines)
@@ -552,7 +557,7 @@ export class ControlApiService {
         if (!read) throw new ControlApiError(503, 'unavailable', 'Conversation reading is unavailable.')
         const requested = options.limit === undefined ? TURNS_DEFAULT_LIMIT : options.limit
         if (!Number.isInteger(requested) || requested < 1) throw new ControlApiError(400, 'bad_request', 'limit must be a whole number of at least 1.')
-        const { workspace, session } = this.connect(sessionId, options.client)
+        const { workspace, session } = this.markAiControlled(sessionId, options.client)
         const limit = Math.min(requested, TURNS_MAX_LIMIT)
         const snapshot = await read(sessionId, limit)
         if (snapshot.agent === null || snapshot.unavailable === 'no-conversation') {
@@ -854,7 +859,7 @@ export class ControlApiService {
         if (input.message !== undefined && input.message.length > MAX_TEXT_LENGTH) {
             throw new ControlApiError(413, 'too_large', `message is limited to ${MAX_TEXT_LENGTH} characters.`)
         }
-        this.connect(sessionId, input.client)
+        this.markAiControlled(sessionId, input.client)
         if (!this.deps.forkConversation) throw new ControlApiError(503, 'unavailable', 'Forking is unavailable.')
         const result = await this.deps.forkConversation(
             sessionId,
@@ -866,7 +871,7 @@ export class ControlApiService {
     }
 
     async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
-        this.connect(sessionId, input.client)
+        this.markAiControlled(sessionId, input.client)
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
@@ -1011,7 +1016,7 @@ export class ControlApiService {
         if (!head) return true
         const stillInBox = async (): Promise<boolean> => {
             await this.deps.mirror.flush(sessionId)
-            const box = this.promptBox(sessionId, agent ?? this.findSession(sessionId)?.session.cliToolName)
+            const box = this.promptBox(sessionId, agent)
             return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
         }
 
@@ -1035,7 +1040,7 @@ export class ControlApiService {
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
-        this.connect(sessionId, input.client)
+        this.markAiControlled(sessionId, input.client)
         const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 120_000, 0), MAX_WAIT_MS)
         const quietMs = Math.max(input.quietMs ?? DEFAULT_QUIET_MS, 200)
         const started = Date.now()
@@ -1056,7 +1061,7 @@ export class ControlApiService {
             const before = Date.now()
             await sleep(WAIT_POLL_MS)
             const gap = Date.now() - before - WAIT_POLL_MS
-            if (gap >= SLEEP_GAP_MS) sleptMs += gap
+            if (gap >= SLEPT_WHEN_POLL_LATE_BY_MS) sleptMs += gap
             if (!this.requireSession(sessionId).session.aiControl) {
                 throw new ControlApiError(
                     409,
@@ -1071,7 +1076,7 @@ export class ControlApiService {
     }
 
     focusSession(sessionId: string, client?: string, caller?: string, terminal?: { command?: string }): ApiSession {
-        const { workspace, session } = this.connect(sessionId, client)
+        const { workspace, session } = this.markAiControlled(sessionId, client)
         this.revealSession(sessionId)
         this.emit({ type: 'focus', workspaceId: workspace.id, sessionId, ...(terminal ? { terminal } : {}) })
         return this.describe(workspace, session)
@@ -1628,13 +1633,13 @@ export class ControlApiService {
     }
 
     noteCaller(callerId: string): void {
-        const master = this.masters.get(callerId)
+        const master = this.orchestrators.get(callerId)
         if (master) master.lastSeen = Date.now()
     }
 
     clearOrchestrators(): void {
-        if (this.masters.size === 0 && this.openedBy.size === 0) return
-        this.masters.clear()
+        if (this.orchestrators.size === 0 && this.openedBy.size === 0) return
+        this.orchestrators.clear()
         this.openedBy.clear()
         this.stopSweep()
     }
@@ -1642,23 +1647,23 @@ export class ControlApiService {
     private recordOpened(callerId: string, openedId: string, client: string): void {
         if (callerId === openedId) return
         const now = Date.now()
-        const master = this.masters.get(callerId)
+        const master = this.orchestrators.get(callerId)
         if (master) master.lastSeen = now
-        else this.masters.set(callerId, { since: now, lastSeen: now, client })
+        else this.orchestrators.set(callerId, { since: now, lastSeen: now, client })
         this.openedBy.set(openedId, callerId)
         this.startSweep()
     }
 
     private dropOrchestrator(sessionId: string): void {
-        if (!this.masters.delete(sessionId)) return
-        if (this.masters.size === 0) this.stopSweep()
+        if (!this.orchestrators.delete(sessionId)) return
+        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
     private forgetOrchestration(sessionId: string): void {
-        const wasMaster = this.masters.delete(sessionId)
+        const wasMaster = this.orchestrators.delete(sessionId)
         const wasOpened = this.openedBy.delete(sessionId)
         if (!wasMaster && !wasOpened) return
-        if (this.masters.size === 0) this.stopSweep()
+        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
     private openedCount(masterId: string): number {
@@ -1680,10 +1685,10 @@ export class ControlApiService {
 
     private sweepIdleOrchestrators(): void {
         const cutoff = Date.now() - ORCHESTRATOR_IDLE_MS
-        for (const [id, info] of this.masters) {
-            if (info.lastSeen < cutoff) this.masters.delete(id)
+        for (const [id, info] of this.orchestrators) {
+            if (info.lastSeen < cutoff) this.orchestrators.delete(id)
         }
-        if (this.masters.size === 0) this.stopSweep()
+        if (this.orchestrators.size === 0) this.stopSweep()
     }
 
     removeIfSpentEphemeral(workspaceId: string): boolean {
@@ -1798,7 +1803,7 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    private connect(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
+    private markAiControlled(sessionId: string, client: string | undefined): { workspace: Workspace; session: TerminalSession } {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
@@ -1913,7 +1918,7 @@ export class ControlApiService {
     }
 
     private describeOrchestrator(sessionId: string): ApiSession['orchestrator'] {
-        const info = this.masters.get(sessionId)
+        const info = this.orchestrators.get(sessionId)
         if (!info) return null
         return {
             since: new Date(info.since).toISOString(),
