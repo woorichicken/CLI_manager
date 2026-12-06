@@ -1080,6 +1080,8 @@ export class TerminalManager {
                 } catch (e) {
                     console.warn(`[TerminalManager] history adopt(${id}) after reattach failed:`, e)
                 }
+                // Another app may have resized it meanwhile: what getSize answers (phone, Control API) is the pty's.
+                this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
                 ;(ptyProcess as DaemonPty).confirmAttached()
             }
             ptyProcess.onData((data: string) => {
