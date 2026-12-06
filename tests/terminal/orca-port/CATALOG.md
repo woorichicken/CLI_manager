@@ -28,6 +28,30 @@ the snapshot file's `for` loop is one call site (5 generated cases, listed insid
 
 ## Summary
 
+**After the Orca-design pass (2026-12-07, protocol 2 — `~/briefs/pty-daemon-orca-dev-1206.md`):**
+
+| Source | Original cases | port | fixme | n/a |
+| --- | ---: | ---: | ---: | ---: |
+| Orca TS tests (53 files) | 276 | 26 | 24 | 226 |
+| Orca Rust integration (`daemon_integration.rs`) | 4 | 2 | 1 | 1 |
+| herdr docs rules | 13 | 9 | 2 | 2 |
+| **Total** | **293** | **37** | **27** | **229** |
+
+- n/a → port (4), all `daemon-stream-backpressure` (`stream.ts`): «a respawn under the same id starts clean after its
+  predecessor exited while paused» and «a respawn does not inherit keep-tail dropping …» (one test), «a viewerless
+  producer is skipped until a client attaches, then pauses again», «closing one connection drops only that
+  connection's delivery credit». They were n/a because we had no per-session queues; the daemon now has them.
+- port, restated: «pauses a flooding session on its own backlog and never pauses its quiet sibling» (per session now,
+  the quiet sibling is no longer paused with it) and «sheds a stalled consumer at 60 s …» (keep-tail + `gap`: the
+  client is not disconnected — the 12-06 restatement «is disconnected» was the old design).
+- `test.fail` → plain test: G13 (`lifecycle.ts`, host loss carries `hostLost`).
+- Fenced kill / incarnations: the design-difference row below changed (we now have `gen` on every message and a
+  fenced `kill`), but the `daemon-fenced-termination` rows stay n/a — they test idle-guarded ends, agent owners and
+  process inspection, which we still do not have.
+- T377 runs 81 tests: 50 pass, 0 `test.fail`, 31 `test.fixme`. T385 (`../t385-pty-daemon-orca-design-unit.spec.ts`)
+  holds the cases this pass found by design rather than by a ported Orca test (incarnation exit, dropped-connection
+  spawn adopted, token race, protocol-1 daemon left alone).
+
 After the cross-review fixes (working tree on top of `384feb17`: R1, R4, R5, R6, S1, S2), as ported in T377:
 
 | Source | Original cases | port | fixme | n/a |
@@ -69,7 +93,7 @@ Design differences that decide most n/a rows (from 0023 and the code):
 | Windows executable host copied out of the bundle, ConPTY | macOS/Unix, daemon = the app's own executable with `ELECTRON_RUN_AS_NODE=1` |
 | daemon-side history (`checkpoint.json`, `output.log`, `meta.json`) | none in the daemon; the app's `ScrollbackStore` keeps disk history |
 | shell-readiness markers, typeahead barrier, startup command injection | none; the app types start commands itself (Control API invariant 4) |
-| fenced / idle-guarded kill with incarnation ids, process inspection | `kill { id }` only; the app does PID walks itself |
+| fenced / idle-guarded kill with incarnation ids, process inspection | since protocol 2: `gen` incarnation on every message and a fenced `kill { id, gen }`; no idle guard and no process inspection — the app does PID walks itself |
 | several protocols attachable at once, router, legacy retirement, handover | one protocol per socket (`v<n>.sock`); a new protocol starts its own daemon; no handover (stage 2) |
 | producer pause, per-session backlog caps, stall shedding | none — `send()` ignores `write()`'s return |
 
@@ -419,21 +443,21 @@ user types; typed input resumes a *draining* consumer without shedding. Our daem
 | Case | Class | Reason / restated expectation |
 | --- | --- | --- |
 | pauses a flooding session on its own backlog and never pauses its quiet sibling | fixme | needs per-client bounded queues. Restated: a client that stops reading while `flood` (`yes` / `cat words` loop) and `tui` (quiet `/bin/sh`) are attached → daemon RSS stays bounded; once the client reads again, `tui`'s output arrives and `flood` resumes. Today: RSS 82 MB → 703 MB in 10 s; 589 MB arrived in the 3 s after resume |
-| sheds a stalled consumer at 60 s even while the user keeps typing | fixme | restated: a client that completes no read for 60 s while `input` keeps arriving every 1 s is disconnected (or switched to tail-only); other clients and the pty are unaffected |
+| sheds a stalled consumer at 60 s even while the user keeps typing | port (2026-12-07: keep-tail) | restated: a client that completes no read for 60 s while `input` keeps arriving every 1 s gets its queue trimmed to a tail; the pty runs again, the client stays connected and gets a `gap` when it reads |
 | treats a client with no completed write as stalled, even one just created | n/a | internal to the producer-pause state machine |
 | resumes a draining consumer on typed input without shedding | n/a | same |
 | sheds a held session at 60 s even while a sibling's writes keep completing | n/a | same |
 | pauses afresh after a detach released the pause, and still sheds at 60 s | n/a | same |
-| a respawn under the same id starts clean after its predecessor exited while paused | n/a | same (incarnations) |
+| a respawn under the same id starts clean after its predecessor exited while paused | port (2026-12-07) | killed and spawned again under the same id while the client does not read: the new pty runs (`stream.ts`) |
 | pauses a respawn whose id earlier answered exited | n/a | same |
-| a respawn does not inherit keep-tail dropping from its stalled predecessor | n/a | same |
+| a respawn does not inherit keep-tail dropping from its stalled predecessor | port (2026-12-07) | same test as the row above: a new incarnation gets a new queue |
 | a termination that fails leaves the session pausable again | n/a | same |
-| a viewerless producer is skipped until a client attaches, then pauses again | n/a | same |
+| a viewerless producer is skipped until a client attaches, then pauses again | port (2026-12-07) | no client: it runs; a viewer attaches and stops reading: paused on that viewer's queue (`stream.ts`) |
 | a release keeps keep-tail until the stalled backlog drains, then pauses normally | n/a | same |
 | keep-tail and unpausable both clear once a stalled, then terminating, session drains | n/a | same |
 | clearing every client leaves no record that later output must look up | n/a | same |
 | does not count an empty refill frame as the held session delivering | n/a | same |
-| closing one connection drops only that connection's delivery credit | n/a | same |
+| closing one connection drops only that connection's delivery credit | port (2026-12-07) | a stalled viewer closes: the pty runs at the reading client's pace (`stream.ts`) |
 | forgets a disconnected client's deliveries | n/a | same |
 | an unrelated update makes no pause calls with %i quiet sessions and 10 paused floods (`each`: 300, 3000) | n/a | perf of that state machine |
 | exited sessions with queued final output get no pause calls on unrelated updates (%i exited) (`each`: 10, 100) | n/a | same |
@@ -484,11 +508,12 @@ Status against the uncommitted working tree seen at the end of this cataloguing 
 | --- | --- |
 | G8 hello hang | addressed: `HELLO_TIMEOUT_MS` 2 s in `greet` (R1) |
 | G1 wedge on `null` | addressed: `isMessage` drops non-messages, `handle` wrapped in try/catch. Pre-auth junk now closes without a `hello` reply (Orca replies `Expected hello` first) |
-| G4 backpressure | addressed in progress: 4 MB per-client high water, pty `pause()`/`resume()`, 60 s stall, mirror watermarks 8 MB / 1 MB (R6) |
+| G4 backpressure | addressed: per (client, pty) queues 200 / 32 KiB, keep-tail + `gap` after 60 s stalled, mirror watermarks 8 MB / 1 MB (Orca design, 2026-12-07 — replaced R6's 4 MB per client and closing a stalled client) |
 | G5 kill | partly: other attached clients now get `exit` after a kill (S1); still SIGHUP only, no escalation or wait |
 | G7 line cap | partly: counted in bytes now (S2); an over-long line still closes the connection |
 | endpoint race (smaller notes) | addressed: listen on a private name + `link()` to the shared one (R5) |
-| G3, G6, G10, G13, G14 | not touched |
+| G13 | fixed 2026-12-07: a lost connection ends each pty `{ exitCode: -1, hostLost: true }`; the app writes «Terminal host stopped …» on its screen and logs `exited { by: 'host' }` |
+| G3, G6, G10, G14 | not touched |
 | G2, G11, G12 | fixed 2026-12-06: `isPtySize` bounds spawn/resize; idle exit counts live ptys only; unknown-id input/resize/clear get an exit -1 |
 | G9 | fixed 2026-12-06: `checkSocketFolder` (lstat — a directory, this uid, no group/other bits) before connecting and before starting a daemon |
 
@@ -566,7 +591,7 @@ daemon was alive 4 s after its last client left. Consequence: after a protocol b
 it) never ends even once all its shells have exited — Orca's «retires a legacy generation once its last PTY exits».
 A grace period for exited entries with no client would fix it.
 
-**G13 — host loss looks like a program exit, and `generation`/`onLost` are unused.**
+**G13 — host loss looks like a program exit, and `generation`/`onLost` are unused.** (Fixed 2026-12-07 — `hostLost` on the exit and a line on screen; reconnect after loss is still not done.)
 `PtyDaemonClient.ts:314` emits `{ exitCode: -1 }`; `TerminalManager.registerPty` turns it into
 `exited { by: 'program', exitCode: -1 }` (`TerminalManager.ts:996-1000`). `PtyDaemonClient.daemon.generation` (`130`)
 and `onLost` (`132`) are read nowhere outside `src/main/ptyDaemon/` (grep). Orca keeps a cause («Agent process lost;
