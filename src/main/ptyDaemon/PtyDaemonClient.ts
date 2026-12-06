@@ -151,7 +151,7 @@ export class PtyDaemonSpawnError extends Error {
     }
 }
 
-type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
+type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout | null }
 
 export interface PtyDaemonLaunch {
     /** The app's own executable; run with ELECTRON_RUN_AS_NODE=1. */
@@ -196,12 +196,14 @@ export class PtyDaemonClient {
         // Registered before asking: the first output can arrive in the same read as the reply.
         const p = new DaemonPty(this, request.id, 0)
         this.ptys.set(request.id, p)
-        const reply = await this.request({ t: 'spawn', rid: 0, ...request })
+        // No answer in time: the daemon may still start it, and the app is about to start the session itself (R8). Only
+        // a late answer that says it started this one is killed — a refusal means another app runs that id, and a kill
+        // sent at the timeout ended that app's session when the daemon woke (second review #4).
+        const reply = await this.request({ t: 'spawn', rid: 0, ...request }, (late) => {
+            if (late.ok) this.send({ t: 'kill', id: request.id })
+        })
         if (!reply.ok) {
             this.forget(request.id, p)
-            // No answer in time (or the connection dropped): the daemon may still start it. The app is about to start
-            // the session itself, so the daemon is told to end that one should it come (R8) — messages keep their order.
-            if (reply.error === 'timeout' || reply.error === 'disconnected') this.send({ t: 'kill', id: request.id })
             throw new PtyDaemonSpawnError(request.id, reply.error)
         }
         ;(p as { pid: number }).pid = reply.pid!
@@ -260,11 +262,16 @@ export class PtyDaemonClient {
         if (this.ptys.get(id) === p) this.ptys.delete(id)
     }
 
-    private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
+    /** `onLate` gets the answer that comes after the timeout (or `disconnected` if none comes). */
+    private request(
+        message: ClientMessage & { rid: number },
+        onLate?: (m: Extract<DaemonMessage, { t: 'reply' }>) => void
+    ): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
         const rid = this.nextRid++
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
-                this.pending.delete(rid)
+                if (onLate) this.pending.set(rid, { resolve: onLate, timer: null })
+                else this.pending.delete(rid)
                 resolve({ t: 'reply', rid, ok: false, error: 'timeout' })
             }, REQUEST_TIMEOUT_MS)
             this.pending.set(rid, { resolve, timer })
@@ -380,7 +387,7 @@ export class PtyDaemonClient {
                 this.socket = null
                 this.daemon = null
                 for (const { resolve: answer, timer } of this.pending.values()) {
-                    clearTimeout(timer)
+                    if (timer) clearTimeout(timer)
                     answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })
                 }
                 this.pending.clear()
@@ -399,7 +406,7 @@ export class PtyDaemonClient {
             case 'reply': {
                 const waiting = this.pending.get(m.rid)
                 if (!waiting) return
-                clearTimeout(waiting.timer)
+                if (waiting.timer) clearTimeout(waiting.timer)
                 this.pending.delete(m.rid)
                 waiting.resolve(m)
                 return
