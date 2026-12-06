@@ -118,3 +118,12 @@ export function takeLines(buffer: string, onLine: (line: string) => void): strin
 export function socketFileName(protocol = PTY_DAEMON_PROTOCOL): string {
     return `v${protocol}.sock`
 }
+
+/**
+ * The daemon's private socket name, beside the shared one and no longer than it (macOS caps a socket path at 103 bytes).
+ * The pid in base 36: `.p` plus the decimal pid cut to the shared name's length kept only five digits, so pids 123450
+ * and 123451 shared a name and unlinked each other's socket (second review #10). Seven digits fit in five.
+ */
+export function privateSocketName(pid: number, sharedName: string): string {
+    return `.p${pid.toString(36)}`.slice(0, Math.max(sharedName.length, 3))
+}

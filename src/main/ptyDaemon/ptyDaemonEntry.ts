@@ -31,6 +31,7 @@ import {
     PTY_DAEMON_SCROLLBACK,
     PtyDaemonTerminalInfo,
     isPtySize,
+    privateSocketName,
     takeLines
 } from './protocol'
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -571,7 +572,7 @@ async function main(): Promise<void> {
     // One bad message must not end every session this process holds.
     process.on('uncaughtException', (e) => log(`uncaught: ${e?.stack ?? String(e)}`))
     // Next to the shared name (link() stays on one file system) and no longer than it: macOS caps a socket path at 103 bytes.
-    const privatePath = path.join(path.dirname(socketPath), `.p${process.pid}`.slice(0, path.basename(socketPath).length))
+    const privatePath = path.join(path.dirname(socketPath), privateSocketName(process.pid, path.basename(socketPath)))
     try {
         fs.unlinkSync(privatePath)
     } catch { /* not there */ }
