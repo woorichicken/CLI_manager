@@ -474,7 +474,26 @@ function handle(client: net.Socket, m: ClientMessage): void {
             d.exit = h.exited
             subscribe(h, client, d)
             // Parsed in order: the callback runs after everything written before it and before anything after.
-            h.mirror.write('', () => {
+            // A resize that came in while earlier output was still being parsed reaches the mirror in a write callback
+            // of its own, queued behind this one: the snapshot would be at the old size while the pty is at the new
+            // one (rendering invariant 2). Take it one turn later then, and drop from the queue what that snapshot now
+            // holds — exactly what was queued before the later turn was asked for (invariant 6).
+            let turns = 0
+            const answer = (): void => {
+                if (hosted.get(h.id) === h && !h.exited && (h.mirror.cols !== h.cols || h.mirror.rows !== h.rows) && turns++ < 3) {
+                    const included = d.items.length
+                    h.mirror.write('', () => {
+                        const dropped = d.items.splice(0, included)
+                        d.bytes -= dropped.reduce((n, item) => n + ('data' in item ? item.data.length : 0), 0)
+                        if (d.pausing && d.bytes <= SESSION_LOW_WATER_BYTES) {
+                            d.pausing = false
+                            d.pausedSince = null
+                            resumeFor(h, client)
+                        }
+                        answer()
+                    })
+                    return
+                }
                 send(client, {
                     t: 'reply',
                     rid: m.rid,
@@ -489,7 +508,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
                         title: h.title
                     }
                 })
-            })
+            }
+            h.mirror.write('', answer)
             return
         }
         case 'attached': {
