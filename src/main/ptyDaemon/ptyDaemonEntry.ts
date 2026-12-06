@@ -72,6 +72,11 @@ const SEND_CHUNK_BYTES = 64 * 1024
  * nothing ends — before Orca's design the daemon let the whole client go, ending every session it had (R6).
  */
 const STALL_MS = testClock('CLIMANAGER_PTY_DAEMON_STALL_MS') || 60_000
+/**
+ * A connection that has not said hello by then is closed: a same-user process that opens connections and stays silent
+ * would otherwise hold a descriptor each for good. Orca has no such deadline; the app's client says hello at once.
+ */
+const HELLO_DEADLINE_MS = testClock('CLIMANAGER_PTY_DAEMON_HELLO_MS') || 10_000
 const PROGRESS_MS = Math.min(10_000, STALL_MS)
 const KEEP_TAIL_BYTES = 128 * 1024
 /** Output the mirror has not parsed yet: past HIGH the pty pauses, below LOW it reads again. */
@@ -240,15 +245,19 @@ function trimToTail(d: Delivery): void {
             d.items.shift()
             continue
         }
-        const over = d.bytes - KEEP_TAIL_BYTES
+        let over = d.bytes - KEEP_TAIL_BYTES
         if (first.data.length <= over) {
             d.items.shift()
             d.bytes -= first.data.length
-            d.dropped += first.data.length
+            d.dropped += Buffer.byteLength(first.data)
         } else {
+            // Never between the two halves of a surrogate pair: a lone half reaches the app as U+FFFD (Orca aligns the
+            // cut — transport/stream/daemon-stream-data-split.ts, 04039cd, MIT).
+            const code = first.data.charCodeAt(over)
+            if (code >= 0xdc00 && code <= 0xdfff) over++
+            d.dropped += Buffer.byteLength(first.data.slice(0, over))
             first.data = first.data.slice(over)
             d.bytes -= over
-            d.dropped += over
         }
     }
 }
@@ -592,6 +601,10 @@ function serve(client: net.Socket): void {
     // Bytes, as the limit says (S2): a string's length counts UTF-16 units, and 66 MB of Hangul is 22 M of them.
     let bufferBytes = 0
     let authed = false
+    const helloDeadline = setTimeout(() => {
+        if (!authed) client.destroy()
+    }, HELLO_DEADLINE_MS)
+    client.once('close', () => clearTimeout(helloDeadline))
     const drop = (why: string): void => {
         log(`closing a client: ${why}`)
         client.destroy()

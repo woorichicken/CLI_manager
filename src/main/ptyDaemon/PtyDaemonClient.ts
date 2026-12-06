@@ -277,8 +277,9 @@ export class PtyDaemonClient {
      * End a pty this client never attached to (a session deleted before any view took it over). Only on a daemon that
      * already answers: none is started for it.
      */
-    killDetached(id: string): void {
-        void this.connectExisting().then(() => this.send({ t: 'kill', id }), () => undefined)
+    killDetached(id: string, gen: string): void {
+        // Fenced: one another app started under the id since the list was read is not this one.
+        void this.connectExisting().then(() => this.send({ t: 'kill', id, gen }), () => undefined)
     }
 
     /** "Terminate All & Quit": end every pty and the daemon. */

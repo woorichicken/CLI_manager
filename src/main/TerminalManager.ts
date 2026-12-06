@@ -171,7 +171,8 @@ export class TerminalManager {
     private daemon: PtyDaemonClient | null = null
     private daemonSpawnsNew = false
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
-    private adoptable: Promise<Set<string>> | null = null
+    /** Ptys the daemon kept from an earlier run: id → incarnation (a kill names it — the id may be reused since). */
+    private adoptable: Promise<Map<string, string>> | null = null
     /**
      * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
      * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
@@ -383,8 +384,8 @@ export class TerminalManager {
         this.daemon = daemon
         this.daemonSpawnsNew = options.spawnNew
         this.adoptable = daemon.list().then(
-            (terminals) => new Set((terminals ?? []).map((t) => t.id)),
-            () => new Set<string>()
+            (terminals) => new Map((terminals ?? []).map((t) => [t.id, t.gen])),
+            () => new Map<string, string>()
         )
         // Start the daemon while the window loads: the first terminal would otherwise wait for it (~0.5s), and
         // a Control API call in that gap finds no pty yet.
@@ -507,7 +508,8 @@ export class TerminalManager {
                 // end it, and the next app would take over the deleted session again (second review #6).
                 const daemon = this.daemon
                 void this.adoptable.then((ids) => {
-                    if (ids.delete(id)) daemon.killDetached(id)
+                    const gen = ids.get(id)
+                    if (gen !== undefined && ids.delete(id)) daemon.killDetached(id, gen)
                 })
             }
             return
