@@ -200,8 +200,10 @@ test.describe('T278 Claude account — the token is read on the host, inside the
             const none = await runLauncher(box, { host: 'fakehost', command: probe(join(box.home, 'n')), claudeAccount: { via: 'aswap', note: 'aswap_missing' } }, [])
             expect(readFileSync(join(box.home, 'n'), 'utf8')).toBe('unset')
             expect(none.output).toContain('[CLI Manager] Claude account: agent-swap (aswap) is not installed on this Mac — this session has none.')
-            // a session with no account runs as before: nothing of ours before its command
-            expect(remoteInnerScript({ host: 'fakehost', command: 'claude' }, SESSION_ID)).toContain(shQuote('claude; exec "$SHELL" -l'))
+            // a session with no account: only its session id before its command, no token line
+            const inner = remoteInnerScript({ host: 'fakehost', command: 'claude' }, SESSION_ID)
+            expect(inner).toContain(shQuote(`export CLIMANAGER_SESSION_ID=${shQuote(SESSION_ID)}; claude; exec "$SHELL" -l`))
+            expect(inner).not.toContain('CLAUDE_CODE_OAUTH_TOKEN')
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }

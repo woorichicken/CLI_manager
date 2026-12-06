@@ -86,6 +86,7 @@ import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
+import { RemoteApiBridge } from './RemoteApiBridge'
 import { RemoteCommands } from './RemoteCommands'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
@@ -565,6 +566,16 @@ terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id
 
 // Remote Chat (0018 ②): each host's Claude conversation and transcript growth, copied here for the
 // Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
+const remoteApiBridge = new RemoteApiBridge({
+    apiTarget: () => {
+        const state = controlApiServer.state()
+        return state.running && state.port ? { port: state.port, token: state.token } : null
+    },
+    instanceId: `${process.pid}-${Date.now().toString(36)}`,
+    pid: process.pid,
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
+})
 const remoteTranscripts = new RemoteTranscripts({
     sessions: () => {
         const states = remoteSessions.states()
@@ -575,6 +586,8 @@ const remoteTranscripts = new RemoteTranscripts({
             .map((s) => ({ sessionId: s.id, target: s.remote! }))
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
+    onHostSynced: (host) => void remoteApiBridge.hostReachable(host),
+    onHostLost: (host) => remoteApiBridge.hostLost(host),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
     // a unix socket path is at most 104 bytes: the temp folder of a Mac is too long for it
     controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
@@ -4807,6 +4820,7 @@ app.on('window-all-closed', () => {
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
     cronService.stop()
+    remoteApiBridge.withdrawAll()
     void controlApiServer.stop()
     void phone?.server.stop()
     terminalMirror.disposeAll()

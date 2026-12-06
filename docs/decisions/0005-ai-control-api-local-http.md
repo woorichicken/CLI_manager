@@ -3,7 +3,7 @@ description: When changing how an external AI drives sessions (Control API), or 
 authority: Rationale for the AI Control API's transport, access rule, and busy/idle detection
 status: active
 owner: maintainer
-last-reviewed: 2026-11-29
+last-reviewed: 2026-12-06
 ---
 
 # 0005. An AI drives sessions through an opt-in local HTTP API
@@ -32,7 +32,8 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
 - **Closed by default at every layer.** Off until enabled in Settings > Agents (switching it off also
   stops Autocron jobs a client made over the API — [0006](0006-control-api-reaches-every-session.md)); bound to
   `127.0.0.1`; bearer token on every request; `Host` must be `127.0.0.1`/`localhost` (DNS
-  rebinding) and any foreign `Origin` is rejected (a web page cannot drive it).
+  rebinding) and any foreign `Origin` is rejected (a web page cannot drive it). Since 2026-12-06 the same port also
+  reaches the remote hosts this app has a live session on — see the amendment below; the server itself is unchanged.
 - ~~**The API reaches only sessions it opened.**~~ Superseded by
   [0006](0006-control-api-reaches-every-session.md): while the API is on it reaches every session,
   and `aiControl` is a visible mark rather than a permission.
@@ -65,11 +66,35 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
 - Each mirrored session costs one extra terminal emulator in the main process. Since 0006 that is
   every terminal while the API is on.
 
+## Amendment 2026-12-06 — remote hosts reach the API too
+
+The person, after asking whether a session on the Mac mini can use the Control API: «맥북과 똑같이 전부로 하자. 일단
+맥미니가 뚫릴일이 없을거 같고 확장을 생각했을때 이게 맞는득함» (make it the same as the MacBook, all of it).
+
+- **How.** While the API is on and a remote session ([0018](0018-remote-sessions-over-ssh-and-tmux.md)) is connected,
+  `RemoteApiBridge` asks the ssh master the app already keeps for that host (`RemoteTranscripts`) to add a reverse
+  forward: `ssh -O forward -R 127.0.0.1:P:127.0.0.1:P`. The same port number on both ends, so the server's `Host`
+  check passes unchanged. Nothing listens on the host's other interfaces; nothing new listens on this Mac.
+- **Discovery on the host.** The bridge writes the host's `~/.climanager/control-api.json` (folder 0700, file 0600)
+  with the same fields as this Mac's, plus `remoteFrom` (this app run). The token goes over ssh's stdin, never argv.
+  A file without `remoteFrom` belongs to an app on that host and is left alone (the bridge logs it and stops).
+- **Who is calling.** The remote launcher exports `CLIMANAGER_SESSION_ID` inside the host's tmux pane, so `clim` and
+  any `X-Caller-Session` caller there are the session itself — relations, inbox and replies work as on this Mac.
+- **Off.** Switching the API off, changing its port, losing the connection or quitting cancels the forward
+  (`-O cancel`) and removes only a file carrying this run's `remoteFrom`.
+- **Trust.** The token now also sits on each such host, readable by processes running as that user there. The person
+  accepted that boundary for hosts they register themselves (0021); a host they do not trust should not run a remote
+  session. Still unverified against a real host's ssh mux (T373 runs a fake host on this Mac); `REAL_REMOTE_HOST`
+  from a machine with a key to the host is the check to run.
+
 ## Reversal
 
 - If hooks gain an exact pane identity (the Orca pane-key design in 0001's reversal), hook events
   can replace screen parsing for busy/idle — keep the screen for question detection unless hooks
   report those too.
 - The access rule was widened on 2026-09-30; see [0006](0006-control-api-reaches-every-session.md).
+- Removing the 2026-12-06 amendment: delete `RemoteApiBridge` and its two hooks in `RemoteTranscripts`; the
+  forwards end with the ssh masters (120 s) and the hosts keep a stale `~/.climanager/control-api.json` carrying
+  `remoteFrom`, safe to delete.
 - If the MCP surface grows past a handful of methods (resources, prompts, server-initiated
   requests), switch to the official SDK instead of extending the hand-rolled handler.

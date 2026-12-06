@@ -61,6 +61,7 @@ last-reviewed: 2026-12-06
 | workspaces | E2E `t21-control-api-workspaces` · `t60`(세션 폴더) | 이번 회차엔 안 돌림 |
 | gate | `t15`(토큰·Host·Origin) · `t141`(깨진 `%` 경로 400) | — |
 | plugins (`GET /v1/plugins` · `GET /v1/plugins/:id/log` · MCP `list_plugins` · `plugin_log`) | 유닛 `t371-plugin-log-api-unit`(401/404/400/503 · `maskSecrets` 가림 · 200줄 상한 · 초당 20줄 상한 · MCP) · 앱 E2E `t371-plugin-log-api`(실제 `climanager-plugin://` iframe `console.error` + `throw` → `[panel]` 두 줄 · 토큰 주소 미노출) + 기존 `t218-plugins-unit` · `t219-plugins` | — |
+| remote hosts (0005 고침 2026-12-06) | 유닛 `t372-remote-api-bridge-unit`(forward·발견 파일 0600·토큰 argv 없음·포트/토큰 바뀜·끄기·남의 파일·실패 재시도·끊김·나쁜 호스트·종료) · 앱 E2E `t373-remote-control-api`(가짜 호스트의 프로그램이 자기 `CLIMANAGER_SESSION_ID` 로 `/v1/sessions` 200, 끄면 파일·forward 사라짐) | **실제 호스트의 ssh mux 로는 안 돌림**(맥미니→자기 키 없음) — 키 있는 맥에서 `REAL_REMOTE_HOST` 로 확인 필요 |
 | 손 증명 | 2026-12-05 하네스로 open→input→config→거절→close(증거 19개) | — |
 
 ## 실제 QA

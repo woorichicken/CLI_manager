@@ -32,8 +32,10 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         `failures=${options.sshFailures ?? 0}`,
         `count_file=${shQuote(join(root, 'ssh-count'))}`,
         'n=$(cat "$count_file" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$count_file"',
-        // `-O exit` asks a kept connection to close (RemoteTranscripts.dropConnections): nothing here to close
-        'tty=""; while [ $# -gt 0 ]; do case "$1" in -t) tty=1; shift ;; -o) shift 2 ;; -O) exit 0 ;; *) break ;; esac; done',
+        // `-O exit` asks a kept connection to close (RemoteTranscripts.dropConnections): nothing here to close.
+        // `-O forward|cancel -R <spec>` (RemoteApiBridge) are logged; a `forward-fail` file makes the forward fail as ssh does (255).
+        'tty=""; op=""; fwd=""; while [ $# -gt 0 ]; do case "$1" in -t) tty=1; shift ;; -o) shift 2 ;; -O) op=$2; shift 2 ;; -R) fwd=$2; shift 2 ;; *) break ;; esac; done',
+        `if [ -n "$op" ]; then [ "$op" = exit ] || printf "ssh-O %s %s %s\\n" "$op" "$fwd" "$1" >> "$log"; [ "$op" = forward ] && [ -f ${shQuote(join(root, 'forward-fail'))} ] && exit 255; exit 0; fi`,
         'host=$1; shift',
         // a real ssh still connecting ends with 130 on SIGINT (143 on SIGTERM, decision 0018 — the launcher reconnects
         // on 130 and 255 only; main sends SIGINT). Without a trap, /bin/sh (bash) drops a SIGINT

@@ -144,6 +144,9 @@ needs ssh access and, to survive a dropped connection, tmux.
   hooks, file links and Finder/editor opening (paths are the host's).
 - Output that tmux redraws instead of scrolling (a fast burst) reaches the app's scrollback only as the final screen; tmux
   keeps the full history on the host.
+- (2026-12-06, amending [0005](0005-ai-control-api-local-http.md)) A remote pane exports `CLIMANAGER_SESSION_ID`, and
+  while the Control API is on the host gets a reverse forward to it plus `~/.climanager/control-api.json` (with
+  `remoteFrom`), so `clim` on the host drives sessions as on this Mac.
 - The daemon split stays deferred. It becomes worth it when hooks, Chat and resume on hosts are all wanted at once, or for
   hosts where a terminal-only view is not enough.
 
@@ -165,6 +168,8 @@ Reverting the merge removes the feature; nothing outside this machine's app data
 - `tests/terminal/t238-remote-session-phone.spec.ts` — a phone (CDP 390, touch): the host tag on the row and header,
   the remote conversation in the phone's Chat (sent, answered), and the tag turning to waiting when the connection drops.
 
+- `tests/terminal/t372-remote-api-bridge-unit.spec.ts` · `t373-remote-control-api.spec.ts` — the reverse forward and
+  the host discovery file (0005 amendment), and a program in a remote pane listing sessions as itself.
 - `tests/terminal/t236-remote-session-unit.spec.ts` — the launcher run through real shells with a fake ssh/tmux: quotes,
   `$( )`, spaces and Korean reach the host unchanged; tmux gets our socket and options; no tmux → direct; exit 255
   reconnects; a missing folder ends it; the kill; host and target validation; ssh config parsing; the launcher file's mode.

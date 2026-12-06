@@ -78,6 +78,19 @@ test.describe('T236 remote sessions — launcher', () => {
         }
     })
 
+    test('the command on the host sees CLIMANAGER_SESSION_ID — with tmux and without', () => {
+        for (const tmux of [true, false]) {
+            const box = sandbox({ tmux })
+            try {
+                const out = join(box.root, 'id.txt')
+                runLauncher(box, { host: 'macmini', command: `printf '%s' "$CLIMANAGER_SESSION_ID" > ${shQuote(out)}; exit 0` })
+                expect(readFileSync(out, 'utf8')).toBe(SESSION_ID)
+            } finally {
+                rmSync(box.root, { recursive: true, force: true })
+            }
+        }
+    })
+
     test('tmux gets our own socket, no config file, this session\'s name, escape-time 0, no alternate screen, no status bar', () => {
         const box = sandbox()
         try {
@@ -90,7 +103,7 @@ test.describe('T236 remote sessions — launcher', () => {
             const joined = args.join(' ')
             expect(joined).toContain('set-option -s escape-time 0')
             expect(joined).toContain('set-option -g terminal-overrides ,*:smcup@:rmcup@')
-            expect(joined).toContain(`new-session -A -s ${remoteTmuxSessionName(SESSION_ID)} exit 0; exec "$SHELL" -l`)
+            expect(joined).toContain(`new-session -A -s ${remoteTmuxSessionName(SESSION_ID)} export CLIMANAGER_SESSION_ID='${SESSION_ID}'; exit 0; exec "$SHELL" -l`)
             expect(joined).toContain('set-option status off')
             // T291: no mouse and no prefix key on this session, and a pane left in copy-mode is let go of
             expect(joined).toContain('set-option status off ; set-option mouse off ; set-option prefix None ; if-shell -F #{pane_in_mode} send-keys -X cancel')
