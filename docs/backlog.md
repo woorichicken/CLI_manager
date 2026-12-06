@@ -199,6 +199,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 ### 원격 세션 2단계 남은 것 — Codex 등 다른 에이전트의 원격 Chat · 호스트 tmux 가 사라진 뒤 resume (결정 0018 ②)
 - Discovered: 2026-12-02 2단계 ②(Claude 원격 Chat — 호스트의 대화 id·기록을 ssh 로 복사해 읽음)를 만들며.
 - Evidence: `RemoteTranscripts` 는 Claude 레지스트리(`~/.claude/sessions/<pid>.json`)와 `projects/*/<id>.jsonl` 만 본다. Codex(rollout)·agy·OpenCode(SQLite)는 원격에서 Chat 이 없다. 호스트가 재부팅돼 tmux 가 사라지면 런처는 처음 명령을 새로 띄운다 — 저장된 `remote.conversation` 으로 `--resume` 하지 않는다. 호스트에 `CLAUDE_CONFIG_DIR` 이 다르면 못 찾는다.
+- 사람 2026-12-06: 다른 에이전트 원격 Chat 은 백로그로 둔다. Chat 화면(GUI) 자체도 넓힐 곳이 많아 보인다 — 범위는 아직 정하지 않았다(따로 목록을 만들 때 이 항목과 함께 본다). 끝난 원격 세션 다시 붙이기(아래 「작은 남은 것들」 「Reconnect」)도 백로그 — 로컬 Claude 는 `--resume` 이 있지만 원격은 tmux 가 살아 있는 동안만 이어진다.
 - Trigger: 원격에서 Codex 를 돌리기 시작할 때 · 호스트 재부팅 뒤 대화가 끊긴 제보.
 - Fix direction: 에이전트별 「호스트에서 찾기」 스크립트를 `remoteSyncScript` 옆에 더한다(Codex 는 rollout 머리 줄). resume 은 tmux 세션이 없을 때만 런처가 `<명령> --resume <id>` 로.
 - Owner: 없음
