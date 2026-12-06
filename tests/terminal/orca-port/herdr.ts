@@ -43,7 +43,7 @@ test.describe('herdr docs', () => {
         const next = h.client(paths)
         await next.ensure()
         expect(next.daemon).toEqual(before)
-        expect(fs.readFileSync(path.join(paths.dir, 'daemon.pid'), 'utf8')).toBe(`${before.pid}\n${before.generation}\n`)
+        expect(fs.readFileSync(path.join(paths.dir, 'daemon.pid'), 'utf8').split('\n').slice(0, 3)).toEqual([String(before.pid), before.generation, String(PTY_DAEMON_PROTOCOL)])
         const taken = await next.attach('sh')
         let live = ''
         taken!.pty.onData((d) => { live += d })
