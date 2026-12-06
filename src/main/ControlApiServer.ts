@@ -451,6 +451,17 @@ export class ControlApiServer {
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
                 service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
             ),
+            route('GET', '/v1/plugins/:id/feedback', ({ params, query }) => {
+                const open = query.get('open')
+                if (open !== null && !['1', '0', 'true', 'false', ''].includes(open)) throw new ControlApiError(400, 'bad_request', 'open must be 1 or 0')
+                return service.listPluginFeedback(params.id, { open: open === '1' || open === 'true' })
+            }),
+            route('POST', '/v1/plugins/:id/feedback/:fid/working', ({ params, client, caller }) =>
+                service.markPluginFeedbackWorking(params.id, params.fid, client, caller)
+            ),
+            route('POST', '/v1/plugins/:id/feedback/:fid/done', ({ params, body, client, caller }) =>
+                service.markPluginFeedbackDone(params.id, params.fid, body.note, client, caller)
+            ),
             route('POST', '/v1/sessions/:id/input', ({ params, body, client, caller }) => {
                 const keys = body.keys
                 if (keys !== undefined && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string'))) {

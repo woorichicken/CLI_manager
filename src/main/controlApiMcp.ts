@@ -248,6 +248,43 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'plugin_feedback_list',
+        description: "List the feedback a person left on a plugin's panel (picked spot: selector and text, their words, the plugin's log at that time, its version, and a picture path on this Mac), newest first. Statuses: open, working, done. Process: list → fix the plugin → restart it → plugin_feedback_done with a note.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                open_only: { type: 'boolean', description: 'Only the ones not done yet (open and working). Default false.' }
+            },
+            required: ['plugin_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_working',
+        description: 'Mark a piece of plugin feedback as being worked on (open or working → working). The person sees "Agent working" with your session name. A done one answers an error: the person reopens it.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id.' },
+                feedback_id: { type: 'string', description: 'Feedback id from plugin_feedback_list.' }
+            },
+            required: ['plugin_id', 'feedback_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_done',
+        description: 'Mark a piece of plugin feedback done with a short note of what you changed (shown to the person under the item, who can reopen it).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id.' },
+                feedback_id: { type: 'string', description: 'Feedback id from plugin_feedback_list.' },
+                note: { type: 'string', description: 'What you changed, one or two lines.' }
+            },
+            required: ['plugin_id', 'feedback_id', 'note']
+        }
+    },
+    {
         name: 'list_agent_conversations',
         description: 'List recent Claude and Codex conversations in the terminal folder, with foreground and connection conflicts.',
         inputSchema: { type: 'object', properties: { ...sessionIdProperty }, required: ['session_id'] }
@@ -719,6 +756,12 @@ async function callTool(
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':
             return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
+        case 'plugin_feedback_list':
+            return JSON.stringify(await service.listPluginFeedback(str(args, 'plugin_id', true)!, { open: args.open_only === true }), null, 1)
+        case 'plugin_feedback_working':
+            return JSON.stringify(await service.markPluginFeedbackWorking(str(args, 'plugin_id', true)!, str(args, 'feedback_id', true)!, client, caller), null, 1)
+        case 'plugin_feedback_done':
+            return JSON.stringify(await service.markPluginFeedbackDone(str(args, 'plugin_id', true)!, str(args, 'feedback_id', true)!, str(args, 'note', true)!, client, caller), null, 1)
         case 'list_agent_conversations':
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':

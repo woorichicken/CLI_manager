@@ -5,7 +5,7 @@ import path from 'path'
 import { Readable } from 'stream'
 import { fileExtension } from '../../shared/fileKinds'
 import { bridgeOffset } from '../phone/phoneDoc'
-import { PLUGIN_CALL_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../shared/plugins'
+import { PLUGIN_CALL_MESSAGE, PLUGIN_FEEDBACK_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_ORIGIN, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../shared/plugins'
 
 /**
  * A plugin's panel frame (decision 0016): `climanager-plugin://plugin/<token>/<file>`, the same kind of frame as a
@@ -145,7 +145,106 @@ export const PLUGIN_PANEL_BRIDGE = String.raw`(function () {
             parent.postMessage({ type: '${PLUGIN_CALL_MESSAGE}', id: id, method: method, params: params === undefined ? null : params }, '*')
         })
     }
-    try { Object.defineProperty(window, 'climanager', { value: Object.freeze({ call: call }), configurable: false }) } catch (e) {}
+    // panel feedback (0016, amended 2026-12-06): the window draws the boxes and the sheet; here we only find the spot.
+    // Nothing is added to the page, so a selector picked now still matches the page the plugin author sees.
+    var postFeedback = function (message) {
+        message.type = '${PLUGIN_FEEDBACK_MESSAGE}'
+        try { parent.postMessage(message, '*') } catch (e) {}
+    }
+    var openFeedback = function () { postFeedback({ action: 'open' }) }
+    var picking = false
+    var hovered = null
+    var savedCursor = ''
+    var rectOf = function (el) {
+        var r = el.getBoundingClientRect()
+        return { x: r.left, y: r.top, width: r.width, height: r.height }
+    }
+    var escapeId = function (value) {
+        if (window.CSS && typeof CSS.escape === 'function') return CSS.escape(value)
+        return String(value).replace(/[^a-zA-Z0-9_-]/g, function (c) { return '\\' + c })
+    }
+    var selectorOf = function (el) {
+        var parts = []
+        var node = el
+        while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement) {
+            if (node.id) { parts.unshift('#' + escapeId(node.id)); break }
+            var part = node.tagName.toLowerCase()
+            var up = node.parentElement
+            if (up) {
+                var same = 0
+                var index = 0
+                for (var i = 0; i < up.children.length; i++) {
+                    if (up.children[i].tagName === node.tagName) same++
+                    if (up.children[i] === node) index = i + 1
+                }
+                if (same > 1) part += ':nth-child(' + index + ')'
+            }
+            parts.unshift(part)
+            node = up
+        }
+        return parts.join(' > ').slice(0, 300)
+    }
+    var pickable = function (target) {
+        return target && target.nodeType === 1 && target !== document.body && target !== document.documentElement ? target : null
+    }
+    var stopPicking = function () {
+        if (!picking) return
+        picking = false
+        hovered = null
+        try { document.documentElement.style.cursor = savedCursor } catch (e) {}
+    }
+    var startPicking = function () {
+        if (picking) return
+        picking = true
+        hovered = null
+        try { savedCursor = document.documentElement.style.cursor; document.documentElement.style.cursor = 'crosshair' } catch (e) {}
+    }
+    window.addEventListener('message', function (event) {
+        if (event.source !== parent) return
+        var data = event.data
+        if (!data || data.type !== '${PLUGIN_FEEDBACK_MESSAGE}') return
+        if (data.action === 'pick') startPicking()
+        else if (data.action === 'stop') stopPicking()
+        else if (data.action === 'show' && typeof data.selector === 'string') {
+            var found = null
+            try { found = data.selector ? document.querySelector(data.selector) : null } catch (e) { found = null }
+            if (found && found.scrollIntoView) found.scrollIntoView({ block: 'center' })
+            setTimeout(function () { postFeedback({ action: 'spot', rect: found ? rectOf(found) : null }) }, 60)
+        }
+    })
+    window.addEventListener('mousemove', function (event) {
+        if (!picking) return
+        var target = pickable(event.target)
+        if (target === hovered) return
+        hovered = target
+        postFeedback({ action: 'hover', rect: target ? rectOf(target) : null })
+    }, true)
+    var swallow = function (event) {
+        if (!picking) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation()
+    }
+    window.addEventListener('mousedown', swallow, true)
+    window.addEventListener('mouseup', swallow, true)
+    window.addEventListener('pointerdown', swallow, true)
+    window.addEventListener('pointerup', swallow, true)
+    window.addEventListener('click', function (event) {
+        if (!picking) return
+        swallow(event)
+        var target = pickable(event.target)
+        if (!target) return
+        stopPicking()
+        var text = String(target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200)
+        postFeedback({ action: 'picked', selector: selectorOf(target), text: text, rect: rectOf(target) })
+    }, true)
+    window.addEventListener('keydown', function (event) {
+        if (!picking || event.key !== 'Escape') return
+        swallow(event)
+        stopPicking()
+        postFeedback({ action: 'cancel' })
+    }, true)
+    try { Object.defineProperty(window, 'climanager', { value: Object.freeze({ call: call, feedback: Object.freeze({ open: openFeedback }) }), configurable: false }) } catch (e) {}
     // forward console.error, uncaught exceptions and unhandled rejections to this plugin's log (never leaking the frame token)
     var cleanUrl = function (text) {
         return String(text).replace(/climanager-plugin:\/\/plugin\/[^/\s)]+\//g, '')

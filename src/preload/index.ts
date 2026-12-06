@@ -8,7 +8,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -529,6 +529,12 @@ const api = {
     parsePluginGithub: (spec: string): Promise<{ repo: string; ref: string | null } | null> => ipcRenderer.invoke('plugins-parse-github', spec),
     callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),
     logPluginPanelError: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('plugins-panel-log', id, text),
+    listPluginFeedback: (id: string): Promise<PluginFeedbackList | null> => ipcRenderer.invoke('plugins-feedback-list', id),
+    savePluginFeedback: (id: string, input: PluginFeedbackSaveInput): Promise<PluginFeedbackResult> => ipcRenderer.invoke('plugins-feedback-save', id, input),
+    editPluginFeedback: (id: string, feedbackId: string, text: string): Promise<PluginFeedbackResult> => ipcRenderer.invoke('plugins-feedback-edit', id, feedbackId, text),
+    reopenPluginFeedback: (id: string, feedbackId: string): Promise<PluginFeedbackResult> => ipcRenderer.invoke('plugins-feedback-reopen', id, feedbackId),
+    deletePluginFeedback: (id: string, feedbackId: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-feedback-delete', id, feedbackId),
+    capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }): Promise<string | null> => ipcRenderer.invoke('plugins-feedback-capture', rect),
     onPluginsChanged: (callback: () => void) => {
         const listener = () => callback()
         ipcRenderer.on('plugins-changed', listener)
