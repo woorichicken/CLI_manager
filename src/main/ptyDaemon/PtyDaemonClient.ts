@@ -577,6 +577,23 @@ export class PtyDaemonClient {
         }
     }
 
+    /**
+     * Whole, and once: written under a private name, then linked into place — a link never replaces a token another app
+     * put there first, and a reader never sees a half-written file (Orca writes the token once, atomically —
+     * native orca-terminal-host endpoint.rs:24-56, 04039cd, MIT).
+     */
+    private writeTokenOnce(): void {
+        const scratch = `${this.paths.token}.${process.pid}.${randomBytes(4).toString('hex')}`
+        fs.writeFileSync(scratch, randomBytes(32).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })
+        try {
+            fs.linkSync(scratch, this.paths.token)
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+        } finally {
+            fs.rmSync(scratch, { force: true })
+        }
+    }
+
     private startDaemon(): void {
         fs.mkdirSync(this.paths.dir, { recursive: true, mode: 0o700 })
         fs.chmodSync(this.paths.dir, 0o700)
@@ -584,7 +601,7 @@ export class PtyDaemonClient {
         // mkdir leaves a folder that was there already as it was: look again before a daemon listens in it (G9).
         checkSocketFolder(this.paths.socket)
         // A token only this user can read: another account on the Mac cannot drive these shells even if it reaches the socket.
-        if (!this.readToken()) fs.writeFileSync(this.paths.token, randomBytes(32).toString('hex') + '\n', { mode: 0o600 })
+        if (!this.readToken()) this.writeTokenOnce()
         const out = fs.openSync(this.paths.log, 'a', 0o600)
         try {
             const child = spawn(this.launch.execPath, [this.launch.entry], {
