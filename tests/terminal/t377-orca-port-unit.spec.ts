@@ -1,5 +1,5 @@
 /**
- * T375 — Orca's own daemon tests (and herdr's documented server rules), run against our terminal daemon (decision
+ * T377 — Orca's own daemon tests (and herdr's documented server rules), run against our terminal daemon (decision
  * 0023). Without the app: the built out/main/ptyDaemon.js run as Electron-in-Node, driven by PtyDaemonClient and by
  * raw sockets; the snapshot group is pure @xterm/headless + @xterm/addon-serialize. Run `pnpm build` first.
  *

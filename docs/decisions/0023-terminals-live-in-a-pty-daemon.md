@@ -60,7 +60,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   - Not a real Squirrel/ShipIt run, and old and new were the same version.
 - **E3 — can a pty held by the daemon give a new app the 0008 attach (history first → confirm → live)?** Yes. The
   daemon holds the client's output, serializes its headless xterm inside a write callback, and releases the held
-  output on `attached`. Every attach above: 0 gaps, 0 repeats in the tick sequence; T372 checks 400 ticks exactly.
+  output on `attached`. Every attach above: 0 gaps, 0 repeats in the tick sequence; T374 checks 400 ticks exactly.
 - Prototype numbers (dev Electron 39.8.10): daemon start → socket answers in 73–111 ms (5 + 5 runs); idle daemon RSS
   ≈ 53 MB.
 
@@ -95,7 +95,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **What ends daemon ptys and what does not.**
   - `install-update`: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended; ptys in the app
     end as before. The new version takes them over.
-  - The app crashing or being killed: the daemon's ptys keep running (T372).
+  - The app crashing or being killed: the daemon's ptys keep running (T374).
   - «Terminate All & Quit», the tray's Quit, a deleted session, and the test app's quit: end them, then `shutdown`.
   - The daemon exits by itself after 10 s with no pty and no app connected.
 - **Stage 1 compatibility rule — the protocol number decides** (herdr's default «keep compatible servers»). The socket
@@ -122,7 +122,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   daemon, so the term-loss measurements (T364, `screen-saved`) are to be retaken on this path.
 - Code: `src/main/ptyDaemon/{protocol,ptyDaemonEntry,PtyDaemonClient}.ts`, `TerminalManager` (`openPty`,
   `adoptFromDaemon`, `createDaemonTerminal`, `registerPty`, `killAll(options)`), `TerminalMirror.adopt`,
-  `index.ts` (wiring, `install-update`). Test T372.
+  `index.ts` (wiring, `install-update`). Test T374.
 
 ## Not known yet
 
@@ -141,7 +141,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   update, the fallback is Orca's — run the daemon from a copy under Application Support.
 - **Endpoint races** (two apps starting daemons at once, a dying daemon unlinking a live one's socket). Since the cross
   review (R5) a daemon binds a private path and publishes it with a hard link, and removes an endpoint only when a
-  probe proves it dead and the inode is unchanged; a tiny window between that check and the unlink remains. T377 R5 did
+  probe proves it dead and the inode is unchanged; a tiny window between that check and the unlink remains. T379 R5 did
   not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
   Cmd+K are not passed to the other (R7, `docs/found-defects.md`).
 - **Orphans.** A pty whose session was deleted while no app was connected stays in the daemon until the app kills it;
@@ -149,12 +149,12 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   sidebar, so a naive prune would kill them).
 - **Backpressure.** Since the cross review (R6): a client 4 MB behind, or holding an unconfirmed attach, pauses the
   ptys that feed it; one stalled `CLIMANAGER_PTY_DAEMON_STALL_MS` (60 s) is closed; an 8 MB mirror backlog pauses the
-  pty. A pty shared by a stalled and a live client pauses for both until the stalled one is closed. T379 (10 s `yes`
+  pty. A pty shared by a stalled and a live client pauses for both until the stalled one is closed. T381 (10 s `yes`
   flood beside 41 idle shells): daemon 115–145 MB, a quiet session echoes in 0.26–0.55 s; before the fix a stalled
-  client grew the daemon to 1.3 GB (T377 R6). 42 idle shells: daemon 71 MB, ~0 % CPU.
+  client grew the daemon to 1.3 GB (T379 R6). 42 idle shells: daemon 71 MB, ~0 % CPU.
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
   turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
-  real-claude run (T378: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
+  real-claude run (T380: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
 - **The quit dialog** still offers only «Keep Running in Background» / «Terminate All & Quit». Whether to add «Quit,
   keep sessions» is a person's decision.
 

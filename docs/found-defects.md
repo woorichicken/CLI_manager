@@ -26,29 +26,29 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 ### 🐛 터미널 데몬 — 데몬이 죽으면 그 세션은 안내 없이 죽은 터미널로 남는다
 - Date: 2026-12-06
 - Where: `src/main/ptyDaemon/PtyDaemonClient.ts`(연결이 끊기면 모든 `DaemonPty` 에 `exit -1`) → `TerminalManager` 는 평범한 프로그램 종료로 받는다. Settings › Terminal «Keep Sessions Across Restarts»(Preview, 기본 끔)일 때만.
-- What: 앱이 도는 중 데몬을 SIGKILL 하면 그 세션 화면에는 마지막 줄만 있고 종료 안내가 없으며, 친 글은 아무 셸에도 안 간다(T379 crash). 새 세션은 새 데몬이 받아 잘 된다. 「데몬을 잃었다」와 「프로그램이 끝났다」를 못 가른다(T375 G13 `test.fail`).
+- What: 앱이 도는 중 데몬을 SIGKILL 하면 그 세션 화면에는 마지막 줄만 있고 종료 안내가 없으며, 친 글은 아무 셸에도 안 간다(T381 crash). 새 세션은 새 데몬이 받아 잘 된다. 「데몬을 잃었다」와 「프로그램이 끝났다」를 못 가른다(T377 G13 `test.fail`).
 - Surfaced by: pty-daemon-develop-1206 5단계.
 - Fix direction: 연결 끊김을 `exit` 와 다른 사건으로 올리고(generation 비교) 화면에 「Terminal host stopped — Restart」 한 줄.
 
 ### 🐛 터미널 데몬 — spawn 직후 연결이 끊기면 데몬에 주인 없는 셸이 남는다
 - Date: 2026-12-06
 - Where: `src/main/ptyDaemon/PtyDaemonClient.ts` `spawn` — 답 전에 연결이 끊기면(`disconnected`) 앱은 그 세션을 자기 안에서 띄우지만, 데몬은 이미 받은 spawn 으로 셸을 띄웠을 수 있다. 끊긴 연결로는 kill 을 못 보내고(예전 코드의 kill 은 소켓이 없어 아무것도 안 갔다), 다시 붙어 그 id 를 지우면 다른 앱이 띄운 같은 id 를 지울 수 있다.
-- What: 데몬 쪽 셸이 남아, 다음 앱 실행이 그 세션을 이어받으면 이번 실행에서 친 것과 다른 셸이 나온다(T380 4A `test.fail`). 연결이 데몬 살아 있는 채로 끊기는 경우(데몬의 stall 끊기 등)에만.
+- What: 데몬 쪽 셸이 남아, 다음 앱 실행이 그 세션을 이어받으면 이번 실행에서 친 것과 다른 셸이 나온다(T382 4A `test.fail`). 연결이 데몬 살아 있는 채로 끊기는 경우(데몬의 stall 끊기 등)에만.
 - Surfaced by: pty-daemon-review2-agy-1206 #4A.
 - Fix direction: 사람이 정할 것 — spawn 에 nonce 를 실어 데몬이 기억하고 「이 nonce 로 띄운 것만 kill」(메시지 모양이 바뀌므로 `PTY_DAEMON_PROTOCOL` 올림).
 
 ### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
 - Date: 2026-12-06
 - Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.
-- What: 같은 userData 로 앱이 둘 뜨면 둘 다 같은 셸을 이어 받고 입력도 둘 다 간다(T379 two apps). 한쪽이 창 크기를 바꾸면 다른 쪽 화면은 옛 크기로 접힌다. 크로스 리뷰 R7.
-- Surfaced by: pty-daemon-review-result-1206 R7 · T379.
+- What: 같은 userData 로 앱이 둘 뜨면 둘 다 같은 셸을 이어 받고 입력도 둘 다 간다(T381 two apps). 한쪽이 창 크기를 바꾸면 다른 쪽 화면은 옛 크기로 접힌다. 크로스 리뷰 R7.
+- Surfaced by: pty-daemon-review-result-1206 R7 · T381.
 - Fix direction: 사람이 정할 것 — 앱 단일 인스턴스 잠금 또는 데몬이 크기 변경을 모든 클라이언트에 방송.
 
 ### ❓ Claude 2.1.337 fullscreen 렌더러 — 터미널에 스크롤백이 남지 않는다
 - Date: 2026-12-06
 - Where: Claude Code 2.1.337 이 체험으로 스스로 켜는 `tui: fullscreen`(대체 화면 `ESC[?1049h`, Claude 가 스크롤을 직접 가짐). 이 맥 `~/.claude.json` `fullscreenUpsellSeenCount` 3.
-- What: 데몬이든 앱이든 대체 화면에는 스크롤백이 없어, 앱을 다시 띄우면 마지막 화면만 보인다(T378: 대화 기록 200줄 · 화면 41행). 데몬 결함은 아니고 `tui: default` 면 200줄이 모두 남는다. 앱의 히스토리 복원(0008)·Chat 아닌 터미널 스크롤이 이 모드에서 뜻이 없다.
-- Surfaced by: pty-daemon-develop-1206 3단계(T378 `T378_TAP` 녹화에 1049h).
+- What: 데몬이든 앱이든 대체 화면에는 스크롤백이 없어, 앱을 다시 띄우면 마지막 화면만 보인다(T380: 대화 기록 200줄 · 화면 41행). 데몬 결함은 아니고 `tui: default` 면 200줄이 모두 남는다. 앱의 히스토리 복원(0008)·Chat 아닌 터미널 스크롤이 이 모드에서 뜻이 없다.
+- Surfaced by: pty-daemon-develop-1206 3단계(T380 `T380_TAP` 녹화에 1049h).
 - Fix direction: 사람이 정할 것 — 그대로 둘지, 세션 시작 명령에 `--settings '{"tui":"default"}'` 를 권할지.
 
 ### 🐛 Chat — 세션을 연 직후 0.15초 안에 끌어 고른 글이 지워진다
