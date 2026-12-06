@@ -341,8 +341,14 @@ function handle(client: net.Socket, m: ClientMessage): void {
             }
             h.cols = m.cols
             h.rows = m.rows
-            // Same as the app's mirror and the renderer (rendering invariant 7).
-            if (h.mirror.cols !== m.cols || h.mirror.rows !== m.rows) resizeKeepingBottom(h.mirror as any, m.cols, m.rows)
+            // After the output that came before it is parsed: xterm parses writes later (in slices, yielding under load),
+            // and a resize applied now laid that old-size output into the new size — under CPU load T373 flap-width lost
+            // 0–2 more markers at the scrollback cap, a different number each run. Same function as the app's mirror and
+            // the renderer (rendering invariant 7).
+            h.mirror.write('', () => {
+                if (hosted.get(h.id) !== h) return
+                if (h.mirror.cols !== m.cols || h.mirror.rows !== m.rows) resizeKeepingBottom(h.mirror as any, m.cols, m.rows)
+            })
             return
         }
         case 'clear': {
