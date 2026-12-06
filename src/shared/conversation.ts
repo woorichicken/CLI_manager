@@ -134,6 +134,16 @@ export function drivesChat(agent: ChatAgent | null): agent is ConversationAgent 
     return agent === 'claude' || agent === 'codex'
 }
 
+/**
+ * The agents whose `/` commands the chat's menu lists: the driven ones, and Antigravity CLI (75c9209c — its
+ * skills and built-ins; a picked one is only typed into the box and sent the usual way). OpenCode lists none yet.
+ */
+export type CommandAgent = ConversationAgent | 'agy'
+
+export function listsCommands(agent: ChatAgent | null): agent is CommandAgent {
+    return drivesChat(agent) || agent === 'agy'
+}
+
 /** One option of a question menu read off the screen. */
 export interface PromptOption {
     /** 0-based position in the menu, top to bottom */

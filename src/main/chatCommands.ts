@@ -5,7 +5,7 @@
 // name folding or walk budget. Claude Code pinned at 2.1.301, codex-rs at rust-v0.163.0, as ovis has them.
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'fs'
 import { basename, dirname, join } from 'path'
-import type { ChatCommand, ConversationAgent } from '../shared/conversation'
+import type { ChatCommand, CommandAgent } from '../shared/conversation'
 
 const CLAUDE_REFERENCE: readonly string[] = [
     'add-dir', 'advisor', 'agents', 'artifacts', 'auto-mode-setup', 'autocompact', 'autofix-pr', 'background', 'batch', 'branch',
@@ -112,6 +112,52 @@ const CODEX_DESCRIPTIONS: Record<string, string> = {
     hooks: 'View and manage lifecycle hooks', mcp: 'List MCP tools', plugins: 'Browse plugins', skills: 'Use skills to improve how Codex performs specific tasks',
     voice: 'Start or stop voice', theme: 'Choose a syntax highlighting theme'
 }
+
+// Antigravity CLI (agy) 1.5.25, read off its own `/` menu on 2026-12-06 (75c9209c): the built-in commands in the
+// order the menu lists them, with its words. Aliases (new, cs, settings, quit, branch, switch, undo, quota) are not
+// listed — the menu shows them only beside their command.
+const AGY_BUILTINS: readonly (readonly [string, string])[] = [
+    ['add-dir', 'Add a directory to the workspace'], ['agents', 'List available custom agents'], ['artifact', 'View and review artifacts'],
+    ['btw', 'Ask a side question without interrupting the current task'], ['changelog', 'Show release notes and changes'],
+    ['clear', 'Clear conversation and start a new one'], ['codesearch', 'Search code in the workspace (usage: /codesearch <query>)'],
+    ['config', 'Open settings panel'], ['context', 'Visualize current context usage'],
+    ['copy', "Copy the last planner response to the clipboard, the n-th with '/copy n', or the /btw answer"],
+    ['credits', 'Show remaining G1 credits and purchase link'], ['diff', 'View uncommitted changes and per-turn diffs'],
+    ['effort', 'Set the reasoning effort'], ['exit', 'Exit the CLI'], ['feedback', 'Submit qualitative feedback to improve the agent'],
+    ['fork', 'Create a branch of the current conversation at this point'], ['help', 'Show available commands and keybindings'],
+    ['hooks', 'Manage hook configurations for tool events'], ['keybindings', 'Set custom keybindings'], ['logout', 'Log out'],
+    ['mcp', 'Manage MCP servers'], ['model', 'Set a model, or run a single prompt on another model'],
+    ['open', 'Open a file or view opened/edited files'], ['permissions', 'Manage tool permissions'],
+    ['plugin', 'Manage, discover, install, uninstall, enable, and disable plugins'], ['projects', 'Create and edit projects'],
+    ['record', 'Dictate a prompt using your microphone'], ['remote-control', 'Turn on remote control for this session (off to disable)'],
+    ['rename', 'Rename the current conversation'], ['resume', 'Browse and resume past conversations'],
+    ['rewind', 'Rewind conversation to a previous message'], ['skills', 'List available skills'], ['statusline', 'Toggle the statusline'],
+    ['tasks', 'View background tasks'], ['theme', 'Select the CLI color scheme'],
+    ['thinking', "Toggle streaming the model's full thinking in the transcript"], ['title', 'Toggle custom terminal window title'],
+    ['usage', 'View model quota usage'], ['voice', 'Dictate a prompt or talk with the agent by voice'],
+    ['goal', 'Run until the specified goal is completely finished.'],
+    ['compact', 'Compact the conversation now (summarize history to free up the context window).'],
+    ['schedule', 'Run an instruction on a recurring schedule or as a one-time timer.'], ['browser', 'Invoke a browser agent for web tasks.'],
+    ['plan', 'Plan carefully before executing a task.'], ['grill-me', 'Interview me to align on a plan.'],
+    ['teamwork', 'Invoke a team of agents to autonomously tackle large projects.'],
+    ['learn', 'Reflect on recent successes or corrections to capture reusable skills or rules.'],
+    ['boost', 'Invoke the Boost multi-agent orchestrator for complex tasks.']
+]
+/** Sent in 1.5.25 these left a panel, picker or editor on screen (2026-12-06; resume, config, permissions, plugin,
+ *  voice, rewind, diff, feedback, logout as ovis server/skills/agy.ts checked them on 1.4.3). */
+const AGY_TERMINAL: ReadonlySet<string> = new Set([
+    'projects', 'artifact', 'credits', 'usage', 'changelog', 'context', 'codesearch', 'agents', 'tasks', 'skills', 'mcp', 'hooks',
+    'keybindings', 'help', 'resume', 'config', 'permissions', 'plugin', 'voice', 'record', 'rewind', 'diff', 'feedback', 'logout'
+])
+/** Bare, these fill in or pick a value on screen; given one they set it and return. */
+const AGY_TERMINAL_BARE: ReadonlySet<string> = new Set(['model', 'effort', 'theme'])
+/** Of agy's bundled skills (`<data dir>/builtin/skills`) only these were on its 1.5.25 menu — the rest are hidden by
+ *  rules the files do not show (automation, migrate-workflows, mcp-app-development have no `disable-slash-command`). */
+const AGY_BUNDLED_ON_MENU: ReadonlySet<string> = new Set(['agy-customizations', 'antigravity-guide', 'run-workflow', 'swarm'])
+/** The project folders agy reads `skills/` from, in each folder from the session's up to the repository root. */
+const AGY_PROJECT_ROOTS: readonly string[] = ['.agents', '.agent', '_agents', '_agent']
+/** agy reads ~/.gemini/config/skills and ~/.agents/skills (263 + 287 folders here): a budget of its own. */
+const AGY_MAX_FOLDERS = 3000
 
 /** A SKILL.md or command file's frontmatter is read up to this much. */
 const MAX_HEAD_BYTES = 16 * 1024
@@ -237,6 +283,61 @@ function skillsIn(root: string, budget: Budget, depth = 1, codex = false): { nam
     return found
 }
 
+/**
+ * agy's skills in `<root>/<name>/SKILL.md` (one level), as its menu shows them (1.5.25, 2026-12-06): named by the
+ * frontmatter `name` (the folder otherwise), `disable-slash-command: true` hidden, `user-invocable: false` shown all
+ * the same, no stand-in description from the body.
+ */
+function agySkillsIn(root: string, budget: Budget): { name: string; description: string }[] {
+    const found: { name: string; description: string }[] = []
+    if (budget.folders <= 0 || !isDirectory(root)) return found
+    budget.folders -= 1
+    let entries: string[]
+    try {
+        entries = readdirSync(root)
+    } catch {
+        return found
+    }
+    for (const entry of entries) {
+        if (budget.folders <= 0) break
+        if (entry.startsWith('.')) continue
+        const directory = join(root, entry)
+        if (!isDirectory(directory)) continue
+        budget.folders -= 1
+        const fields = frontmatter(join(directory, 'SKILL.md'))
+        if (!fields || fields['disable-slash-command']?.trim().toLowerCase() === 'true') continue
+        found.push({ name: fields.name || entry, description: fields.description ?? '' })
+    }
+    return found
+}
+
+/** agy's `/` menu: its built-ins, then the project's, ~/.gemini/config's, ~/.agents' and its own bundled skills. */
+function agyCommands(dirs: ChatCommandDirs, ancestors: string[]): ChatCommand[] {
+    const budget: Budget = { folders: AGY_MAX_FOLDERS }
+    const all: ChatCommand[] = AGY_BUILTINS.map(([name, description]) => ({
+        name,
+        description,
+        source: 'builtin' as const,
+        ...(AGY_TERMINAL.has(name) ? { terminal: 'always' as const } : AGY_TERMINAL_BARE.has(name) ? { terminal: 'bare' as const } : {})
+    }))
+    // a project skill shadows a global one of the same name (measured); ~/.gemini wins over ~/.agents (agy's changelog)
+    for (const directory of ancestors) {
+        for (const prefix of AGY_PROJECT_ROOTS) {
+            for (const skill of agySkillsIn(join(directory, prefix, 'skills'), budget)) all.push({ ...skill, source: 'project' })
+        }
+    }
+    for (const root of [join(dirs.home, '.gemini', 'config', 'skills'), join(dirs.home, '.agents', 'skills')]) {
+        for (const skill of agySkillsIn(root, budget)) all.push({ ...skill, source: 'skill' })
+    }
+    const agyHome = dirs.agyHome?.()
+    if (agyHome) {
+        for (const skill of agySkillsIn(join(agyHome, 'builtin', 'skills'), budget)) {
+            if (AGY_BUNDLED_ON_MENU.has(skill.name)) all.push({ ...skill, source: 'skill' })
+        }
+    }
+    return all
+}
+
 /** Command files: `<root>/a/b.md` is `/a:b`. */
 function commandsIn(root: string, budget: Budget): { name: string; description: string }[] {
     const found: { name: string; description: string }[] = []
@@ -307,6 +408,8 @@ export interface ChatCommandDirs {
     home: string
     claudeConfigDir: () => string
     codexHome: () => string
+    /** Antigravity CLI's data folder (`~/.gemini/antigravity-cli`) — its bundled skills; none listed without it */
+    agyHome?: () => string
 }
 
 /**
@@ -314,7 +417,7 @@ export interface ChatCommandDirs {
  * and project skills and command files. `terminal` marks the ones whose screen only the terminal can
  * show — the chat switches to the terminal after sending one.
  */
-export function createChatCommandLister(dirs: ChatCommandDirs): (agent: ConversationAgent, cwd: string | undefined) => ChatCommand[] {
+export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandAgent, cwd: string | undefined) => ChatCommand[] {
     const cache = new Map<string, { at: number; commands: ChatCommand[] }>()
     return (agent, cwd) => {
         const key = `${agent}\0${cwd ?? ''}`
@@ -323,7 +426,9 @@ export function createChatCommandLister(dirs: ChatCommandDirs): (agent: Conversa
         const budget: Budget = { folders: MAX_FOLDERS }
         const ancestors = cwd ? ancestorsToRepoRoot(cwd, dirs.home) : []
         const all: ChatCommand[] = []
-        if (agent === 'claude') {
+        if (agent === 'agy') {
+            all.push(...agyCommands(dirs, ancestors))
+        } else if (agent === 'claude') {
             const config = dirs.claudeConfigDir()
             for (const skill of skillsIn(join(config, 'skills'), budget)) all.push({ name: skill.name, description: skill.description, source: 'skill' })
             for (const directory of ancestors) {

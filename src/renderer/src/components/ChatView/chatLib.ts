@@ -507,8 +507,18 @@ export function returnedPromptTurns(turns: ConversationTurn[], returned: string 
  */
 export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean } | { kind: 'file'; query: string; start: number }
 
-export function activeTrigger(text: string, caret: number, codex: boolean): Trigger | null {
+/**
+ * `startOnly`: the agent completes `/` only opening the message (Antigravity CLI 1.5.25 — its menu stays shut for a
+ * `/` after words or on a later line, 75c9209c), so ours does too.
+ */
+export function activeTrigger(text: string, caret: number, codex: boolean, startOnly = false): Trigger | null {
     const before = text.slice(0, caret)
+    if (startOnly) {
+        const opening = /^\/([\w:.-]*)$/.exec(before)
+        if (opening) return { kind: 'slash', prefix: '/', query: opening[1], start: 0 }
+        const atFile = /(?:^|\s)@([^\s@"]*)$/.exec(before)
+        return atFile ? { kind: 'file', query: atFile[1], start: caret - atFile[1].length - 1 } : null
+    }
     const slash = /(?:^|\n)([/$])([\w:.-]*)$/.exec(before)
     if (slash && (slash[1] === '/' || codex)) {
         return { kind: 'slash', prefix: slash[1] as '/' | '$', query: slash[2], start: caret - slash[2].length - 1 }
@@ -549,7 +559,7 @@ interface PaintRange {
 }
 
 /** Where commandPieces' blue words stand (the rule is there). */
-function commandRanges(text: string, commands: ChatCommand[], codex: boolean): PaintRange[] {
+function commandRanges(text: string, commands: ChatCommand[], codex: boolean, startOnly = false): PaintRange[] {
     const opening = text.search(/\S/)
     const midPrefix = codex ? '$' : '/'
     const ranges: PaintRange[] = []
@@ -557,6 +567,7 @@ function commandRanges(text: string, commands: ChatCommand[], codex: boolean): P
         const start = (match.index ?? 0) + match[1].length
         const prefix = match[2]
         const atOpening = start === opening
+        if (startOnly && !atOpening) continue
         const known = commands.some(
             (command) => command.name === match[3] && (command.trigger ?? '/') === prefix && (atOpening || (prefix === midPrefix && command.source !== 'builtin'))
         )
@@ -608,10 +619,10 @@ function cutPieces(text: string, ranges: PaintRange[]): { text: string; kind: Pa
  */
 export function composerPieces(
     text: string,
-    options: { commands: ChatCommand[] | null; codex: boolean; sessionName?: (ref: string) => string | undefined }
+    options: { commands: ChatCommand[] | null; codex: boolean; startOnly?: boolean; sessionName?: (ref: string) => string | undefined }
 ): { text: string; kind: PaintKind | null }[] {
     const sessions = sessionRanges(text, options.sessionName)
-    const commands = options.commands ? commandRanges(text, options.commands, options.codex) : []
+    const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.startOnly) : []
     const outside = commands.filter((command) => !sessions.some((session) => command.start < session.end && session.start < command.end))
     return cutPieces(text, [...sessions, ...outside].sort((a, b) => a.start - b.start))
 }
