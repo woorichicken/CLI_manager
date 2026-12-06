@@ -30,13 +30,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: pty-daemon-develop-1206 5단계.
 - Fix direction: 연결 끊김을 `exit` 와 다른 사건으로 올리고(generation 비교) 화면에 「Terminal host stopped — Restart」 한 줄.
 
-### 🐛 터미널 데몬 — 데몬 쪽 작은 계약 구멍 셋
-- Date: 2026-12-06
-- Where: `src/main/ptyDaemon/ptyDaemonEntry.ts`.
-- What: ① `spawn`·`resize` 의 0×0·−1×5 같은 크기를 그대로 받는다(G2) ② 끝난 pty 하나가 남아 있으면 앱이 `kill` 하기 전까지 데몬이 idle 종료를 안 한다(G11) ③ 모르는·끝난 id 로 온 `input`·`resize`·`kill` 은 답 없이 버린다(G12). 모두 T374 `test.fail`.
-- Surfaced by: pty-daemon-develop-1206 1단계.
-- Fix direction: 크기는 앱의 `clampPtySize` 와 같은 범위로 거절, idle 판정은 살아 있는 pty 만 셈, 모르는 id 에는 `exit` 한 줄로 답.
-
 ### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
 - Date: 2026-12-06
 - Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.
