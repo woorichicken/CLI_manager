@@ -18,8 +18,8 @@ import { APP_ROOT } from './helpers'
  *      pty's (Orca `incarnationId`, sessions/session.ts:27, providers/adapter/daemon-pty-adapter.ts:199-241).
  *  d — a spawn whose connection dropped is taken over, not doubled: the app asks for that id again and adopts what
  *      the daemon started (Orca's createOrAttach retry reuses the live session, server.rs:841).
- *  e — two apps starting the first daemon at once agree on one token (Orca writes it once, atomically —
- *      endpoint.rs:24-56).
+ *  e — two apps starting the first daemon at once both get in, on one daemon (Orca writes the token once,
+ *      atomically — endpoint.rs:24-56; that the token is written once is T398 5).
  *  v — a protocol bump leaves the older daemon and its ptys alone (decision 0023 stage 1; Orca's version in the socket
  *      path and hello). Opt-in: T397_OLD_DAEMON=<an older build's out/main/ptyDaemon.js>.
  */
@@ -133,7 +133,7 @@ test.describe('T397 pty daemon — Orca design', () => {
         expect((tm as any).terminals.get('y')?.owner, 'the app took the daemon\'s shell over').toBe('daemon')
     })
 
-    test('e: two apps starting the first daemon at once agree on one token', async () => {
+    test('e: two apps starting the first daemon at once both get in, on the same daemon', async () => {
         for (let round = 0; round < 5; round++) {
             const paths = ptyDaemonPaths(tempDir(`race${round}`))
             const a = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
@@ -143,6 +143,9 @@ test.describe('T397 pty daemon — Orca design', () => {
             expect(results.map((r) => r.status), `round ${round}: both connect`).toEqual(['fulfilled', 'fulfilled'])
             expect(await a.list(), `round ${round}: a is served`).not.toBeNull()
             expect(await b.list(), `round ${round}: b is served`).not.toBeNull()
+            // One daemon serves both (the loser of the socket race exited), and both got in with the token on disk now.
+            expect(a.daemon!.pid, `round ${round}: the same daemon`).toBe(b.daemon!.pid)
+            expect(a.daemon!.generation).toBe(b.daemon!.generation)
             a.disconnect()
             b.disconnect()
         }
