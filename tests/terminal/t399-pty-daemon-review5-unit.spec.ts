@@ -179,14 +179,16 @@ function appWithMirror(): { tm: InstanceType<typeof TerminalManager>; mirror: In
 function appWith(prepared: Array<{ id: string; kept: any }>): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror> } {
     const tm = new TerminalManager()
     const mirror = new TerminalMirror(tm)
-    tm.setHistoryProvider({
+    const provider = {
         prepare: async (id: string, _cols: number, _rows: number, kept?: unknown) => {
             prepared.push({ id, kept })
         },
         snapshot: (id: string) => mirror.snapshot(id),
         clear: () => undefined,
-        adopt: (id, snapshot) => mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
-    } as any)
+        adopt: (id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null }) =>
+            mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+    }
+    tm.setHistoryProvider(provider as Parameters<typeof tm.setHistoryProvider>[0])
     return { tm, mirror }
 }
 
