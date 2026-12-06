@@ -403,7 +403,7 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
     })
 
     test('8: keep-tail never hands the app half of a surrogate pair', async () => {
-        test.setTimeout(90_000)
+        test.setTimeout(180_000)
         const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '800' })
         // Emoji only (two UTF-16 units each), after one odd ASCII byte per line: cuts land on both parities.
         await owner.spawn(shell('emoji', `while :; do printf 'x'; i=0; while [ $i -lt 400 ]; do printf '\\360\\237\\230\\200'; i=$((i+1)); done; printf '\\n'; done`))
@@ -416,7 +416,8 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         for (let cycle = 0; cycle < 8; cycle++) {
             const from = c.lines.length
             c.socket.pause()
-            await sleep(2_500)
+            // Long enough for the sh loop to queue 200 KiB on a loaded machine (2.5 s missed a gap in a full run).
+            await sleep(5_000)
             c.socket.resume()
             await expect.poll(() => c.lines.slice(from).some((m) => m.t === 'gap'), { timeout: 10_000 }).toBe(true)
             await sleep(300)
