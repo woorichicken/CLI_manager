@@ -256,6 +256,16 @@ function dispose(h: Hosted): void {
     }
     h.mirror.dispose()
     if (hosted.get(h.id) === h) hosted.delete(h.id)
+    // Output held for an unconfirmed attach to this pty no longer counts against that client (second review #1): left
+    // counted, it kept the client «behind» for good, paused its other ptys and had it cut off as stalled. The entry
+    // stays (null) so the client still learns of the exit (S1).
+    for (const [client, held] of h.clients) {
+        if (!held) continue
+        h.clients.set(client, null)
+        const state = clients.get(client)
+        if (state) state.held -= held.reduce((n, d) => n + d.length, 0)
+        caughtUp(client)
+    }
 }
 
 function handle(client: net.Socket, m: ClientMessage): void {
