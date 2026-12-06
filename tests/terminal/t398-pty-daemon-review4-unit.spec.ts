@@ -264,9 +264,11 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
 
     test('3s: an attach queued behind output answers the size the pty has, or one it reaches before output flows', async () => {
         const { client: owner, paths } = await startDaemon()
-        await owner.spawn(shell('big', 'i=0; while [ $i -lt 3000 ]; do printf "\\033[3%dmline %d abcdefghijklmnopqrstuvwxyz0123456789\\033[0m\\r\\n" $((i % 7)) $i; i=$((i+1)); done; sleep 120'))
+        await owner.spawn(shell('big', 'i=0; while [ $i -lt 20000 ]; do printf "\\033[3%dmline %d abcdefghijklmnopqrstuvwxyz0123456789\\033[0m\\r\\n" $((i % 7)) $i; i=$((i+1)); done; sleep 120'))
         const c = await raw(paths)
-        // Attach while the mirror is still parsing, then another client resizes before the attach is answered.
+        // An attach while the mirror is still parsing a flood (its snapshot waits in a write callback), and another
+        // client's resize lands before that callback runs: the pty is at the new size, the mirror reaches it only in a
+        // write callback queued behind the attach's.
         c.send({ t: 'attach', rid: 1, id: 'big' })
         owner.send({ t: 'resize', id: 'big', cols: 120, rows: 40 })
         await expect.poll(() => c.lines.find((m) => m.t === 'reply' && m.rid === 1), { timeout: 5_000 }).toBeTruthy()
@@ -274,5 +276,14 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         const pty = (await owner.list())!.find((t) => t.id === 'big')!
         test.info().annotations.push({ type: 'sizes', description: JSON.stringify({ reply: [reply.cols, reply.rows], pty: [pty.cols, pty.rows] }) })
         expect([reply.cols, reply.rows], 'the snapshot is at the pty size').toEqual([pty.cols, pty.rows])
+        // Invariant 6: the snapshot and the output after it hold each line once.
+        c.send({ t: 'attached', id: 'big' })
+        await expect.poll(() => /line 19999 /.test(reply.snapshot + c.lines.filter((m) => m.t === 'output').map((m) => m.data).join('')), { timeout: 30_000 }).toBe(true)
+        await sleep(300)
+        const stream = reply.snapshot + c.lines.filter((m) => m.t === 'output' && m.id === 'big').map((m) => m.data).join('')
+        const seen = new Map<string, number>()
+        for (const [, n] of stream.matchAll(/line (\d+) abc/g)) seen.set(n, (seen.get(n) ?? 0) + 1)
+        expect([...seen.values()].filter((count) => count > 1).length, 'no line twice').toBe(0)
+        expect(seen.has('19999'), 'the last line is there').toBe(true)
     })
 })
