@@ -117,7 +117,6 @@ test.describe('orca providers/routing/daemon-router-drained-legacy.performance.t
 
     test('retires a legacy generation once its last PTY exits and no relays remain', async () => {
         // Restated: our daemon is meant to exit by itself once nothing is left — an exited pty included.
-        test.fail(true, 'orca-port bug: an exited pty keeps the daemon alive until someone sends `kill` — idle exit needs `hosted.size === 0` (catalogue G11)')
         const { client } = await h.startClient({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1500' })
         const daemonPid = client.daemon!.pid
         const p = await client.spawn({ id: 'done', file: '/bin/sh', args: ['-c', 'exit 3'], cwd: os.tmpdir(), cols: 80, rows: 24, env: SHELL_ENV })
