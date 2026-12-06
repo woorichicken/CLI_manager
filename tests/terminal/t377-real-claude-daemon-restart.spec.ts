@@ -36,7 +36,12 @@ const TAP_OUT = process.env.T377_TAP
  * itself; seen on this Mac): the terminal then has no scrollback to keep, so only `default` counts lines in history.
  */
 const TUI = process.env.T377_TUI ?? 'default'
-const CLAUDE = `claude --model ${MODEL} --settings '{"tui":"${TUI}"}'`
+/** REAL_AGENT=codex runs the signed-in codex instead (low reasoning effort), its rollout as the transcript. */
+const AGENT = process.env.REAL_AGENT === 'codex' ? 'codex' : 'claude'
+const CLAUDE = AGENT === 'codex'
+    ? `codex -c model_reasoning_effort=low`
+    : `claude --model ${MODEL} --settings '{"tui":"${TUI}"}'`
+const READY = AGENT === 'codex' ? /OpenAI Codex/ : /Claude Code v\d/
 const LABEL = process.env.METRICS_LABEL ?? 'current'
 const RESULTS = path.join(__dirname, 'results', LABEL)
 const PROMPT = [
@@ -60,7 +65,35 @@ function claudeEnv(): Record<string, string> {
     return token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}
 }
 
+/** Assistant text of the codex rollouts whose session started in `cwd` (~/.codex/sessions, today and yesterday). */
+function codexTranscriptText(cwd: string): string {
+    const base = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'sessions')
+    const days = [0, 1].map((back) => {
+        const d = new Date(Date.now() - back * 86_400_000)
+        return path.join(base, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'))
+    })
+    let text = ''
+    for (const dir of days) {
+        if (!fs.existsSync(dir)) continue
+        for (const file of fs.readdirSync(dir).filter((name) => name.endsWith('.jsonl'))) {
+            const lines = fs.readFileSync(path.join(dir, file), 'utf8').split('\n').filter(Boolean)
+            let meta: { payload?: { cwd?: string } } = {}
+            try { meta = JSON.parse(lines[0]) } catch { continue }
+            if (meta.payload?.cwd !== cwd) continue
+            for (const line of lines) {
+                let record: { type?: string; payload?: { type?: string; role?: string; content?: Array<{ type: string; text?: string }> } }
+                try { record = JSON.parse(line) } catch { continue }
+                const item = record.payload
+                if (record.type !== 'response_item' || item?.type !== 'message' || item.role !== 'assistant') continue
+                for (const part of item.content ?? []) if (part.text) text += part.text + '\n'
+            }
+        }
+    }
+    return text
+}
+
 function transcriptText(cwd: string): string {
+    if (AGENT === 'codex') return codexTranscriptText(cwd)
     const base = path.join(os.homedir(), '.claude', 'projects')
     const dir = fs.readdirSync(base).find((name) => name.endsWith(path.basename(cwd).replace(/[^A-Za-z0-9]/g, '-')))
     if (!dir) return ''
@@ -102,7 +135,8 @@ test('T377 real claude: an answer streamed across an app SIGKILL is whole after 
     const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't377-claude-')))
     const manager = fs.mkdtempSync(path.join(os.tmpdir(), 't377-home-'))
     temps.push(cwd, manager)
-    const env = { CLIMANAGER_HOME: manager, ...claudeEnv() }
+    // Codex's sign-in lives in the person's CODEX_HOME; the test launcher points it at an empty folder otherwise.
+    const env = { CLIMANAGER_HOME: manager, ...claudeEnv(), ...(AGENT === 'codex' ? { CODEX_HOME: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') } : {}) }
     const id = 't377-claude'
     ctx = await launchAppWithWorkspaces(
         [{ id: 'w-t377', name: 'T377 real claude', path: cwd, sessions: [{ id, name: 'T377-claude', cwd, initialCommand: TAP_OUT
@@ -112,23 +146,49 @@ test('T377 real claude: an answer streamed across an app SIGKILL is whole after 
     )
     const page = ctx.page
     await resizeMainWindow(ctx.app, 1280, 860)
-    await expect.poll(async () => /trust\s+this\s+folder|Claude Code v\d|Not logged in|Invalid API key|login/i.test(await termText(page, id)), { timeout: 90_000 }).toBe(true)
+    if (AGENT === 'codex') {
+        // Codex asks to trust a new folder (Enter keeps «Yes») and may offer an update (skip it). A sign-in screen is
+        // never answered: Enter there starts a browser sign-in (seen once) — the run is skipped instead.
+        for (let i = 0; i < 4; i++) {
+            await expect.poll(async () => /trust|Update now|OpenAI Codex|Sign in with|Welcome to Codex/i.test(await termText(page, id)), { timeout: 90_000 }).toBe(true)
+            // The banner draws before the sign-in choices: read the screen once it has settled.
+            await page.waitForTimeout(3000)
+            const screen = await termText(page, id)
+            test.skip(/Sign in with|Finish signing in|Welcome to Codex/.test(screen), 'codex is not signed in for this run (its sign-in screen showed; nothing was pressed)')
+            if (/Update now/.test(screen) && !/OpenAI Codex/.test(screen)) {
+                await page.waitForTimeout(1500)
+                await writeToTerminal(page, id, '\x1b[B')
+                await page.waitForTimeout(400)
+                await writeToTerminal(page, id, '\r')
+            } else if (/Do you trust|trust the (files|contents)/i.test(screen) && !/›\s*$/m.test(screen.split('OpenAI Codex').at(-1) ?? '')) {
+                await page.waitForTimeout(1500)
+                await writeToTerminal(page, id, '\r')
+            } else break
+            await page.waitForTimeout(2500)
+        }
+    }
+    await expect.poll(async () => /trust\s+this\s+folder|Claude Code v\d|OpenAI Codex|Not logged in|Invalid API key|login/i.test(await termText(page, id)), { timeout: 90_000 }).toBe(true)
     const startup = await termText(page, id)
-    test.skip(/Not logged in|Invalid API key|Please run \/login/i.test(startup) && !/Claude Code v\d/.test(startup), 'claude is not signed in on this Mac (set REAL_CLAUDE_TOKEN_FILE)')
-    if (/trust\s+this\s+folder/.test(startup)) {
+    test.skip(/Not logged in|Invalid API key|Please run \/login/i.test(startup) && !READY.test(startup), 'the agent is not signed in on this Mac (set REAL_CLAUDE_TOKEN_FILE)')
+    if (AGENT === 'claude' && /trust\s+this\s+folder/.test(startup)) {
         await page.waitForTimeout(800)
         await writeToTerminal(page, id, '\x1b[B')
         await page.waitForTimeout(500)
         await writeToTerminal(page, id, '\r')
     }
-    await expect.poll(async () => /Claude Code v\d/.test(await termText(page, id)), { timeout: 60_000 }).toBe(true)
+    await expect.poll(async () => READY.test(await termText(page, id)), { timeout: 60_000 }).toBe(true)
     await page.waitForTimeout(4000)
     await writeToTerminal(page, id, PROMPT)
     await page.waitForTimeout(800)
     await writeToTerminal(page, id, '\r')
     await page.waitForTimeout(1200)
     await writeToTerminal(page, id, '\r')
-    await expect.poll(async () => (await termText(page, id)).includes('END-040'), { timeout: 240_000, intervals: [500] }).toBe(true)
+    try {
+        await expect.poll(async () => (await termText(page, id)).includes('END-040'), { timeout: 240_000, intervals: [500] }).toBe(true)
+    } catch (e) {
+        test.info().annotations.push({ type: 'screen', description: (await termText(page, id)).split('\n').filter((l) => l.trim()).slice(-30).join('\n') })
+        throw e
+    }
     const before = await termState(page, id)
     const killedAt = (await termText(page, id)).match(/END-(\d{3})/g)?.at(-1)
 
@@ -182,12 +242,12 @@ test('T377 real claude: an answer streamed across an app SIGKILL is whole after 
     const mirror = markerVerdict(mirrorLines.join(''), MARKERS)
     const transcript = markerVerdict(transcriptText(cwd), MARKERS)
     const row = {
-        model: MODEL, tui: TUI, killedAt, daemonPid,
+        agent: AGENT, model: AGENT === 'codex' ? 'codex default (low effort)' : MODEL, tui: TUI, killedAt, daemonPid,
         before: before && { cols: before.cols, rows: before.rows }, after: after && { cols: after.cols, rows: after.rows },
         daemon: daemonCopy && brief(daemonCopy), daemonRows, renderer: brief(renderer), mirror: brief(mirror), transcript: brief(transcript), mirrorRows: mirrorLines.length
     }
     fs.mkdirSync(RESULTS, { recursive: true })
-    fs.writeFileSync(path.join(RESULTS, 't377.json'), JSON.stringify({ schema: 1, generatedAt: new Date().toISOString(), row }, null, 2) + '\n')
+    fs.writeFileSync(path.join(RESULTS, `t377-${AGENT}.json`), JSON.stringify({ schema: 1, generatedAt: new Date().toISOString(), row }, null, 2) + '\n')
     test.info().annotations.push({ type: 'markers', description: JSON.stringify(row) })
     expect.soft({ missing: transcript.missing, broken: transcript.broken }, 'transcript').toEqual({ missing: [], broken: [] })
     expect.soft({ missing: renderer.missing, broken: renderer.broken }, 'renderer').toEqual({ missing: [], broken: [] })
