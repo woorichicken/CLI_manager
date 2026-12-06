@@ -91,6 +91,8 @@ test.describe('T379 pty daemon review fixes (unit)', () => {
     })
 
     async function startClient(env: Record<string, string> = {}): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths }> {
+        // Test mode for the daemon: it reads its clock settings (STALL_MS, IDLE_MS) only then.
+        env = { CLIMANGER_TEST_USERDATA: 'pty-daemon-test', ...env }
         const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t379-'))
         dirs.push(userData)
         const saved = { ...process.env }

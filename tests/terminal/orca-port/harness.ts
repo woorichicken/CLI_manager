@@ -122,6 +122,8 @@ export function useHarness(): Harness {
     const client = (paths: PtyDaemonPaths): PtyDaemonClient => new PtyDaemonClient(paths, { execPath: electronBinary, entry: daemonEntry })
 
     const startClient = async (env: Record<string, string> = {}): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths }> => {
+        // Test mode for the daemon: it reads its clock settings (STALL_MS, IDLE_MS) only then.
+        env = { CLIMANGER_TEST_USERDATA: 'pty-daemon-test', ...env }
         const paths = ptyDaemonPaths(userData())
         const saved = { ...process.env }
         Object.assign(process.env, env)
@@ -139,6 +141,8 @@ export function useHarness(): Harness {
     }
 
     const startOwnDaemon = async (env: Record<string, string> = {}, root?: string, socket?: string): Promise<OwnDaemon> => {
+        // Test mode for the daemon: it reads its clock settings (STALL_MS, IDLE_MS) only then.
+        env = { CLIMANGER_TEST_USERDATA: 'pty-daemon-test', ...env }
         const paths = { ...ptyDaemonPaths(root ?? userData()), ...(socket ? { socket } : {}) }
         fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
         fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })

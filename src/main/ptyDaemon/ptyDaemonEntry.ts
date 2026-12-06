@@ -37,9 +37,17 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pty = require('node-pty')
 
+/**
+ * A clock the tests shorten. Read only in test mode (the app's CLIMANGER_TEST_USERDATA, which the daemon inherits): a
+ * value left in a user's environment would otherwise cut their sessions off or end the daemon early.
+ */
+function testClock(name: string): number {
+    return process.env.CLIMANGER_TEST_USERDATA ? Number(process.env[name]) || 0 : 0
+}
+
 /** With no pty and no app connected for this long, nothing can use this daemon: it exits. */
-const IDLE_EXIT_MS = Number(process.env.CLIMANAGER_PTY_DAEMON_IDLE_MS) || 10_000
-const IDLE_CHECK_MS = Math.min(1_000, Number(process.env.CLIMANAGER_PTY_DAEMON_STALL_MS) || 1_000)
+const IDLE_EXIT_MS = testClock('CLIMANAGER_PTY_DAEMON_IDLE_MS') || 10_000
+const IDLE_CHECK_MS = Math.min(1_000, testClock('CLIMANAGER_PTY_DAEMON_STALL_MS') || 1_000)
 /**
  * Backpressure (cross review R6, Orca daemon-stream-backpressure): output waiting for one client above this pauses
  * the ptys sending to it until it drains — a pty is never read faster than its slowest reader takes it, so the daemon
@@ -47,7 +55,7 @@ const IDLE_CHECK_MS = Math.min(1_000, Number(process.env.CLIMANAGER_PTY_DAEMON_S
  */
 const CLIENT_HIGH_WATER_BYTES = 4 * 1024 * 1024
 /** A client that has kept a pty paused (or an attach unconfirmed) this long is let go, so the others move again. */
-const CLIENT_STALL_MS = Number(process.env.CLIMANAGER_PTY_DAEMON_STALL_MS) || 60_000
+const CLIENT_STALL_MS = testClock('CLIMANAGER_PTY_DAEMON_STALL_MS') || 60_000
 /** Output the mirror has not parsed yet: past HIGH the pty pauses, below LOW it reads again. */
 const MIRROR_HIGH_WATER_BYTES = 8 * 1024 * 1024
 const MIRROR_LOW_WATER_BYTES = 1024 * 1024

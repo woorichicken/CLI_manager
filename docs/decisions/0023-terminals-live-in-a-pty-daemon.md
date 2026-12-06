@@ -148,7 +148,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   the prototype does not reconcile the daemon's list with the sidebar at startup (loop terminals are not in the
   sidebar, so a naive prune would kill them).
 - **Backpressure.** Since the cross review (R6): a client 4 MB behind, or holding an unconfirmed attach, pauses the
-  ptys that feed it; one stalled `CLIMANAGER_PTY_DAEMON_STALL_MS` (60 s) is closed; an 8 MB mirror backlog pauses the
+  ptys that feed it; one stalled 60 s is closed (tests shorten it with `CLIMANAGER_PTY_DAEMON_STALL_MS`, read in test mode only); an 8 MB mirror backlog pauses the
   pty. A pty shared by a stalled and a live client pauses for both until the stalled one is closed. T381 (10 s `yes`
   flood beside 41 idle shells): daemon 115–145 MB, a quiet session echoes in 0.26–0.55 s; before the fix a stalled
   client grew the daemon to 1.3 GB (T379 R6). 42 idle shells: daemon 71 MB, ~0 % CPU.

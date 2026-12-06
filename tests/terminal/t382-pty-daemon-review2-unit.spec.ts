@@ -118,6 +118,8 @@ test.describe('T382 pty daemon second review (unit)', () => {
 
     /** A daemon of its own (env for the daemon process: stall clock, …) and a client on it. */
     async function startDaemon(env: Record<string, string> = {}): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths }> {
+        // Test mode for the daemon: it reads its clock settings (STALL_MS, IDLE_MS) only then.
+        env = { CLIMANGER_TEST_USERDATA: 'pty-daemon-test', ...env }
         const paths = ptyDaemonPaths(tempDir('ud'))
         const saved = { ...process.env }
         Object.assign(process.env, env)

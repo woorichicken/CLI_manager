@@ -249,10 +249,17 @@ test.describe('T374 pty daemon protocol', () => {
     async function startClient(idleMs?: number) {
         const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t374p-'))
         dirs.push(userData)
-        if (idleMs) process.env.CLIMANAGER_PTY_DAEMON_IDLE_MS = String(idleMs)
+        const testMode = process.env.CLIMANGER_TEST_USERDATA
+        // The daemon reads its clocks in test mode only.
+        if (idleMs) {
+            process.env.CLIMANAGER_PTY_DAEMON_IDLE_MS = String(idleMs)
+            process.env.CLIMANGER_TEST_USERDATA = userData
+        }
         const client = new PtyDaemonClient(ptyDaemonPaths(userData), { execPath: electronBinary, entry })
         await client.ensure()
         delete process.env.CLIMANAGER_PTY_DAEMON_IDLE_MS
+        if (testMode === undefined) delete process.env.CLIMANGER_TEST_USERDATA
+        else process.env.CLIMANGER_TEST_USERDATA = testMode
         pids.push(client.daemon!.pid)
         return { client, userData, paths: ptyDaemonPaths(userData) }
     }
