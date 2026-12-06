@@ -646,17 +646,17 @@ export function TerminalView({
             // History kept by the main process: what this terminal printed
             // before this view existed (a reopened window, a reloaded renderer,
             // a previous run). Live output is held back until we confirm below.
-            if (attach.snapshot) {
-                try {
-                    // Replay at the size it was taken at; the usual fit resizes afterwards.
-                    const size = attach.snapshotSize
-                    if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
-                        term.resize(size.cols, size.rows)
-                    }
-                    term.write(attach.snapshot)
-                } catch (e) {
-                    console.error(`[Terminal ${id.slice(0, 8)}] history restore failed:`, e)
+            try {
+                // Replay at the size it was taken at; the usual fit resizes afterwards. An empty history too (a program
+                // that printed nothing, a terminal just cleared): a hidden view taken over from the terminal daemon
+                // stays at its pty's size, not the new window's box (rendering invariant 2, second review ①).
+                const size = attach.snapshotSize
+                if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
+                    term.resize(size.cols, size.rows)
                 }
+                if (attach.snapshot) term.write(attach.snapshot)
+            } catch (e) {
+                console.error(`[Terminal ${id.slice(0, 8)}] history restore failed:`, e)
             }
 
             // Handle scroll shortcuts (⌘↑/⌘↓)
