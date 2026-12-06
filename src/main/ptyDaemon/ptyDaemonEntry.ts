@@ -391,7 +391,15 @@ function handle(client: net.Socket, m: ClientMessage): void {
         }
         case 'kill': {
             const h = hosted.get(m.id)
-            if (h) dispose(h)
+            if (!h) return
+            // The client that ends it has already forgotten it, and may spawn the same id next: the exit, sent once
+            // the pty is gone, would reach that new pty in its table before the spawn's reply (third review #3).
+            const held = h.clients.get(client)
+            h.clients.delete(client)
+            const state = clients.get(client)
+            if (held && state) state.held -= held.reduce((n, d) => n + d.length, 0)
+            dispose(h)
+            if (held) caughtUp(client)
             return
         }
         case 'shutdown':
