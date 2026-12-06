@@ -828,6 +828,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 // the find button and the session memo's toggle float over this chat's top right (chat.css, 8974e535)
                 data-top-buttons={sidePanel ? 'true' : undefined}
                 style={{ fontSize: `${fontSize}px` }}
+                // keep click focus inside `.chat-view` (e.g. inside a ThreadPanel/SessionPeekPanel whose <aside> has tabIndex=-1)
+                // so ⌘↑/⌘↓ and PageUp/PageDown reach this handler (fb-1206 d4304647)
+                tabIndex={-1}
                 onKeyDownCapture={(event) => {
                     if ((event.target as HTMLElement).closest('.chat-view') !== event.currentTarget) return
                     // plain PageUp/PageDown read the chat, even from the message box (its draft and caret stay)
@@ -897,7 +900,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         }}
                     />
                 )}
-                <div className="chat-scroll" ref={scroller} onScroll={onScroll} onClick={showMineInPlace} data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
+                <div className="chat-scroll" ref={scroller} tabIndex={-1} onScroll={onScroll} onClick={showMineInPlace} data-testid="chat-scroll" data-only-mine={onlyMine ? 'true' : undefined}
                     onContextMenu={touch ? undefined : (event) => {
                         const text = chatMenuText(event.target, event.currentTarget)
                         if (!text) return

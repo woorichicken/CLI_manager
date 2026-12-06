@@ -32,11 +32,6 @@ const MIN_CANVAS_HEIGHT = CARD_HEIGHT + 8
 /** The card's width (MapNodeCard `w-[264px]`): the canvas is never narrower, so a card always fits inside it. */
 const CARD_WIDTH = 264
 const CARD_GAP = 10
-/**
- * A remote pill's host mark at its widest (fb-1205 2081d033): a 160px pill keeps about 60px for the name beside it —
- * the sidebar's 96 would leave the name a few letters.
- */
-const PILL_HOST_MAX_WIDTH = 60
 
 export interface MapCanvasNotes {
     /** «+N below» under a lower node (Around). */
@@ -325,8 +320,8 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHos
         >
             <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
             <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
-            {/* the pill keeps its width: the name gives way first, the mark stops at PILL_HOST_MAX_WIDTH */}
-            {remoteHost && <RemoteHostMark host={remoteHost} sessionId={node.id} cwd={remoteCwd} compact maxWidth={PILL_HOST_MAX_WIDTH} />}
+            {/* icon-only as on session tabs (fb-1206 01accd6f): keeps the pill's width for the session name */}
+            {remoteHost && <RemoteHostMark host={remoteHost} sessionId={node.id} cwd={remoteCwd} iconOnly />}
         </button>
     )
 })
