@@ -1080,9 +1080,18 @@ export class TerminalManager {
                 } catch (e) {
                     console.warn(`[TerminalManager] history adopt(${id}) after reattach failed:`, e)
                 }
-                // Another app may have resized it meanwhile: what getSize answers (phone, Control API) is the pty's.
-                this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
-                ;(ptyProcess as DaemonPty).confirmAttached()
+                const daemonPty = ptyProcess as DaemonPty
+                daemonPty.confirmAttached()
+                // A view resized while the connection was down (only a visible view resizes — invariant 2): that size
+                // was dropped, so the pty is asked again now. Otherwise another app may have resized it meanwhile, and
+                // what getSize answers (phone, Control API) is the pty's.
+                const unsent = daemonPty.unsentSize
+                daemonPty.unsentSize = null
+                if (unsent && (unsent.cols !== attach.cols || unsent.rows !== attach.rows)) {
+                    daemonPty.resize(unsent.cols, unsent.rows)
+                    this.sizes.set(id, unsent)
+                    this.events.emit('resized', id, unsent.cols, unsent.rows)
+                } else this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
             }
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)

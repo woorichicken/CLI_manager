@@ -104,6 +104,11 @@ export class DaemonPty {
     onReattached?: (attach: PtyDaemonAttach) => void | Promise<void>
     /** @internal */
     reattaching = false
+    /**
+     * A size asked while there was no connection: the daemon never got it, so it is sent once the pty is attached again
+     * (Orca: resize notifications can be dropped — daemon-pty-session-control.ts:315-318).
+     */
+    unsentSize: { cols: number; rows: number } | null = null
     readonly owner = 'daemon' as const
 
     constructor(
@@ -133,7 +138,7 @@ export class DaemonPty {
     }
 
     resize(cols: number, rows: number): void {
-        this.client.send({ t: 'resize', id: this.id, cols, rows, ...this.fence() })
+        this.unsentSize = this.client.send({ t: 'resize', id: this.id, cols, rows, ...this.fence() }) ? null : { cols, rows }
     }
 
     kill(): void {
@@ -324,9 +329,11 @@ export class PtyDaemonClient {
     }
 
     /** @internal */
-    send(message: ClientMessage): void {
-        if (!this.socket || this.socket.destroyed) return
+    /** False when there is no connection to write it to (it is dropped). */
+    send(message: ClientMessage): boolean {
+        if (!this.socket || this.socket.destroyed) return false
         this.socket.write(JSON.stringify(message) + '\n')
+        return true
     }
 
     /** @internal */
