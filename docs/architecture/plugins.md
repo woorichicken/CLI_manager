@@ -107,5 +107,5 @@ row says Not reviewed, a row whose repository is installed from GitHub says Inst
 branch, pinned, approval dialog). GitHub's refusal, its rate limit (10 searches a minute signed out) or no connection is one line in the pane.
 
 Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
-`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app), T371 (log API & panel error bridge unit); Browse T257 (unit), T258 (app). Example plugin:
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app), T371 (log API & panel error bridge unit + app E2E); Browse T257 (unit), T258 (app). Example plugin:
 `tests/fixtures/plugins/hello-todos`.
