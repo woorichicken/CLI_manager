@@ -398,7 +398,7 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         tm.killTerminal('x')
         await sleep(1_000)
         const listed = (await owner.list())?.find((t) => t.id === 'x')
-        expect(listed?.exited ?? 'gone', "the other app's pty runs on").toBeNull()
+        expect(listed ? listed.exited : 'gone', "the other app's pty runs on").toBeNull()
         expect(listed?.pid).toBe(again.pid)
     })
 
@@ -432,11 +432,10 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
         const { client: owner, paths } = await startDaemon()
         await owner.spawn(shell('big', 'i=0; while [ $i -lt 20000 ]; do printf "\\033[3%dmline %d abcdefghijklmnopqrstuvwxyz0123456789\\033[0m\\r\\n" $((i % 7)) $i; i=$((i+1)); done; sleep 120'))
         const c = await raw(paths)
-        // An attach while the mirror is still parsing a flood (its snapshot waits in a write callback), and another
-        // client's resize lands before that callback runs: the pty is at the new size, the mirror reaches it only in a
-        // write callback queued behind the attach's.
-        c.send({ t: 'attach', rid: 1, id: 'big' })
-        owner.send({ t: 'resize', id: 'big', cols: 120, rows: 40 })
+        // An attach, then a resize in the same write: the daemon handles both lines in one turn, so the resize reaches
+        // the pty while the attach's snapshot still waits in a write callback, and the mirror reaches the new size only
+        // in a callback queued behind it. (From the app the resize comes from another app — R7.)
+        c.socket.write(JSON.stringify({ t: 'attach', rid: 1, id: 'big' }) + '\n' + JSON.stringify({ t: 'resize', id: 'big', cols: 120, rows: 40 }) + '\n')
         await expect.poll(() => c.lines.find((m) => m.t === 'reply' && m.rid === 1), { timeout: 5_000 }).toBeTruthy()
         const reply = c.lines.find((m) => m.t === 'reply' && m.rid === 1).attach
         const pty = (await owner.list())!.find((t) => t.id === 'big')!
