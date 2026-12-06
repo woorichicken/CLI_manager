@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
 
 /** List or Tree — the phone's two ways to draw the Mac's All sessions (the Mac also has Folders; the phone does not). */
@@ -29,20 +30,28 @@ const HINTS: Record<ListLayout, string> = {
     tree: 'Each session under the session that opened it'
 }
 
+/** Room kept between the portaled menu and the viewport edges. */
+const MENU_MARGIN_PX = 8
+/** Vertical offset from the chip wrapper's top to the menu's top (matches the old inline `top: 28px`). */
+const MENU_TOP_OFFSET_PX = 28
+
 /**
  * `View ▾` at the head of the phone's session list (phone-gap-1202): one chip naming the view and a small menu with a
- * ✓ on it, as the Mac sidebar's View ▾ (SidebarViewMenu, T192) — it replaced the List · Tree buttons. Not that component:
- * it brings the desktop's portal, tab pages (Board · Map) and styles, none of which the phone has. Tree is offered only
- * while the Mac shows its Tree (`treeOffered`); the phone's saved choice is the caller's and is not cleared here.
- * A tap anywhere else closes the menu, as the row ⋯ menu does (SessionRowMenu).
+ * ✓ on it, as the Mac sidebar's View ▾ (SidebarViewMenu, T192) — it replaced the List · Tree buttons. Tree is offered
+ * only while the Mac shows its Tree (`treeOffered`); the phone's saved choice is the caller's and is not cleared here.
+ * Portaled to `document.body` so the 86vw drawer's `.phone-list` scroll box does not clip its right side on narrow
+ * phones (fb-1206 dcaf18b6). A tap anywhere else closes the menu, as the row ⋯ menu does (SessionRowMenu).
  */
 export function PhoneListViewMenu({ view, treeOffered, onChoose }: { view: ListLayout; treeOffered: boolean; onChoose: (view: ListLayout) => void }) {
     const [open, setOpen] = useState(false)
     const box = useRef<HTMLSpanElement>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
     useEffect(() => {
         if (!open) return
         const away = (event: Event): void => {
-            if (box.current && !box.current.contains(event.target as Node)) setOpen(false)
+            const target = event.target as Node
+            if (box.current?.contains(target) || menuRef.current?.contains(target)) return
+            setOpen(false)
         }
         const key = (event: KeyboardEvent): void => {
             if (event.key === 'Escape') setOpen(false)
@@ -54,6 +63,33 @@ export function PhoneListViewMenu({ view, treeOffered, onChoose }: { view: ListL
             document.removeEventListener('keydown', key)
         }
     }, [open])
+    useLayoutEffect(() => {
+        if (!open) return
+        const place = (): void => {
+            const anchor = box.current
+            const menu = menuRef.current
+            if (!anchor || !menu) return
+            const rect = anchor.getBoundingClientRect()
+            const width = menu.offsetWidth
+            const height = menu.offsetHeight
+            const left = Math.max(MENU_MARGIN_PX, Math.min(rect.left, window.innerWidth - width - MENU_MARGIN_PX))
+            const below = rect.top + MENU_TOP_OFFSET_PX
+            const top = below + height + MENU_MARGIN_PX <= window.innerHeight
+                ? below
+                : Math.max(MENU_MARGIN_PX, rect.top - height - 4)
+            menu.style.left = `${left}px`
+            menu.style.top = `${top}px`
+        }
+        place()
+        const list = box.current?.closest('.phone-list')
+        const closeOnScroll = (): void => setOpen(false)
+        list?.addEventListener('scroll', closeOnScroll, { passive: true })
+        window.addEventListener('resize', place)
+        return () => {
+            list?.removeEventListener('scroll', closeOnScroll)
+            window.removeEventListener('resize', place)
+        }
+    }, [open, treeOffered])
     const views: ListLayout[] = treeOffered ? ['list', 'tree'] : ['list']
 
     return (
@@ -71,8 +107,8 @@ export function PhoneListViewMenu({ view, treeOffered, onChoose }: { view: ListL
                 <span>{LABELS[view]}</span>
                 <ChevronDown size={12} aria-hidden="true" />
             </button>
-            {open && (
-                <div className="phone-list-view-menu" role="menu" aria-label="View" data-testid="phone-list-view-menu">
+            {open && createPortal(
+                <div ref={menuRef} className="phone-list-view-menu" role="menu" aria-label="View" data-testid="phone-list-view-menu">
                     <div className="phone-list-view-label">View</div>
                     {views.map((option) => (
                         <button
@@ -95,7 +131,8 @@ export function PhoneListViewMenu({ view, treeOffered, onChoose }: { view: ListL
                             {view === option && <span aria-hidden="true">✓</span>}
                         </button>
                     ))}
-                </div>
+                </div>,
+                document.body
             )}
         </span>
     )
