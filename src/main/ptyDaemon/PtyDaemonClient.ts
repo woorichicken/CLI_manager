@@ -142,6 +142,10 @@ export class DaemonPty {
      * (Orca: resize notifications can be dropped — daemon-pty-session-control.ts:315-318).
      */
     unsentSize: { cols: number; rows: number } | null = null
+    /** A Cmd+K asked while there was no connection: sent before the pty is attached again, so its copy comes back clear. */
+    unsentClear = false
+    /** @internal Killed by this app: a recovery does not attach to it again. */
+    killed = false
     readonly owner = 'daemon' as const
 
     constructor(
@@ -175,13 +179,20 @@ export class DaemonPty {
     }
 
     kill(): void {
-        this.client.send({ t: 'kill', id: this.id, ...this.fence() })
+        this.killed = true
+        // Fenced, and delivered once the connection is back when there is none now (Orca fenced termination).
+        if (!this.client.send({ t: 'kill', id: this.id, ...this.fence() }) && this.gen) this.client.killWhenBack(this.id, this.gen)
         this.client.forget(this.id, this)
     }
 
     /** The view-side history (main's mirror) was cleared: the daemon's copy forgets it too. */
     clearHistory(): void {
-        this.client.send({ t: 'clear', id: this.id, ...this.fence() })
+        this.unsentClear = !this.client.send({ t: 'clear', id: this.id, ...this.fence() })
+    }
+
+    /** @internal */
+    sendUnsentClear(): void {
+        if (this.unsentClear && this.client.send({ t: 'clear', id: this.id, ...this.fence() })) this.unsentClear = false
     }
 
     /** The adopted history is drawn into main's mirror: the daemon may release the output it held for us. */
@@ -438,6 +449,38 @@ export class PtyDaemonClient {
         return true
     }
 
+    /** Kills sent while there was no connection, by id: the incarnation each names. */
+    private unsentKills = new Map<string, string>()
+    private deliveringKills: Promise<void> | null = null
+
+    /**
+     * @internal A kill that found no connection: delivered on the next connection — and one is made for it, as nothing
+     * else may reconnect (no other pty to recover). A daemon that is gone took the pty with it.
+     */
+    killWhenBack(id: string, gen: string): void {
+        this.unsentKills.set(id, gen)
+        if (this.deliveringKills) return
+        this.deliveringKills = (async () => {
+            for (let attempt = 0; attempt < RECOVER_ATTEMPTS && this.unsentKills.size > 0; attempt++) {
+                if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, RECOVER_RETRY_MS * attempt))
+                try {
+                    await this.connectExisting()
+                } catch (e) {
+                    if (daemonGone(e) || e instanceof PtyDaemonEndpointError) break
+                }
+            }
+        })().finally(() => {
+            this.deliveringKills = null
+        })
+    }
+
+    private sendUnsentKills(): void {
+        for (const [id, gen] of this.unsentKills) {
+            if (!this.send({ t: 'kill', id, gen })) return
+            this.unsentKills.delete(id)
+        }
+    }
+
     /** @internal */
     forget(id: string, p: DaemonPty): void {
         if (this.ptys.get(id) === p) this.ptys.delete(id)
@@ -547,6 +590,7 @@ export class PtyDaemonClient {
                         greeted = true
                         this.socket = socket
                         this.daemon = { pid: m.pid, generation: m.generation }
+                        this.sendUnsentKills()
                         resolve()
                         return
                     }
@@ -605,6 +649,7 @@ export class PtyDaemonClient {
             return
         }
         for (const p of lost) {
+            if (p.killed) continue
             if (this.ptys.has(p.id)) {
                 // Something else took the id meanwhile (this app started it again): the old one is over.
                 p.emitExit({ exitCode: -1 })
