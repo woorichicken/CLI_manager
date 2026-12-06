@@ -81,6 +81,7 @@ export class DaemonPty {
     /** Output and an exit that came before TerminalManager listened — kept, not dropped. */
     private early: string[] = []
     private earlyExit: { exitCode: number; signal?: number } | null = null
+    private exited = false
     /** The daemon's screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
     onScreenSaved?: (rows: number) => void
     readonly owner = 'daemon' as const
@@ -133,6 +134,9 @@ export class DaemonPty {
 
     /** @internal */
     emitExit(exit: { exitCode: number; signal?: number }): void {
+        // Once: the daemon may also answer a later message for this id with an exit (G12).
+        if (this.exited) return
+        this.exited = true
         if (this.exitListeners.length === 0) this.earlyExit = exit
         for (const listener of this.exitListeners) listener(exit)
     }

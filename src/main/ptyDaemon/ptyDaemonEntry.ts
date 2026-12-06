@@ -136,6 +136,14 @@ function caughtUp(client: net.Socket): void {
     for (const h of hosted.values()) resumeFor(h, client)
 }
 
+/**
+ * A message for a pty this daemon does not have (G12): the client learns it ended, as it would from the pty's own
+ * exit, instead of typing into nothing. An exited pty already sent its exit; `kill` of an unknown id needs no answer.
+ */
+function gone(client: net.Socket, id: string): void {
+    send(client, { t: 'exit', id, exitCode: -1 })
+}
+
 function deliver(h: Hosted, data: string): void {
     // The mirror first: an attach serializes it in a write callback and must see this output before the hold.
     // Counted until parsed, so a program that writes faster than the parser cannot grow it without bound (R6).
@@ -309,7 +317,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
         }
         case 'input': {
             const h = hosted.get(m.id)
-            if (!h || h.exited) return
+            if (!h) return gone(client, m.id)
+            if (h.exited) return
             h.guard.input(m.data)
             try {
                 h.pty.write(m.data)
@@ -320,7 +329,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
         }
         case 'resize': {
             const h = hosted.get(m.id)
-            if (!h || h.exited || !isPtySize(m.cols, m.rows)) return
+            if (!h) return gone(client, m.id)
+            if (h.exited || !isPtySize(m.cols, m.rows)) return
             // Before the program can answer: its next wipe is the repaint for this size.
             h.guard.resized(m.rows)
             try {
@@ -335,9 +345,12 @@ function handle(client: net.Socket, m: ClientMessage): void {
             if (h.mirror.cols !== m.cols || h.mirror.rows !== m.rows) resizeKeepingBottom(h.mirror as any, m.cols, m.rows)
             return
         }
-        case 'clear':
-            hosted.get(m.id)?.mirror.clear()
+        case 'clear': {
+            const h = hosted.get(m.id)
+            if (!h) return gone(client, m.id)
+            h.mirror.clear()
             return
+        }
         case 'kill': {
             const h = hosted.get(m.id)
             if (h) dispose(h)
