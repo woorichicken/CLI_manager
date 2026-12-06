@@ -439,7 +439,10 @@ terminalManager.setHistoryProvider({
         // A mirror that is still here (the pty was restarted in this run) already holds the history.
         if (terminalMirror.has(id)) return
         if (lastScreen?.data) {
-            await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(Date.now()))
+            await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(Date.now()), {
+                cols: lastScreen.cols,
+                rows: lastScreen.rows
+            })
             terminalEventLog.record(id, 'restored', 'last screen kept by the terminal daemon')
             scrollbackStore.markDirty(id)
             return

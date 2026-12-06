@@ -261,13 +261,22 @@ export class TerminalMirror {
      * screen — measured with a real `claude --resume`: restored lines still
      * on screen and the marker were wiped on the first repaint.
      */
-    seed(id: string, size: { cols: number; rows: number }, history: string, marker: string): Promise<void> {
-        this.attach(id, size)
+    seed(
+        id: string,
+        size: { cols: number; rows: number },
+        history: string,
+        marker: string,
+        takenAt?: { cols: number; rows: number }
+    ): Promise<void> {
+        // A history that says the size it was serialized at is replayed at that size, then resized like any other
+        // resize (rendering invariant 6) — replayed at another width its absolute moves land elsewhere.
+        this.attach(id, takenAt ?? size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
+                this.resize(mirror, size.cols, size.rows)
                 // The saved cursor may sit inside the old screen (an agent's
                 // input box); writing the marker there would overwrite it.
                 // A full clear (with scrollOnEraseInDisplay) moves everything into scrollback.
