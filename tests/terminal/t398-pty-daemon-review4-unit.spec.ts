@@ -1,0 +1,277 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import net from 'net'
+import Module from 'module'
+import { PtyDaemonClient, ptyDaemonPaths, PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import * as protocol from '../../src/main/ptyDaemon/protocol'
+import { APP_ROOT } from './helpers'
+
+/**
+ * T398 — the fourth cross review of the terminal daemon (DeepSeek · Nemotron, 12-07, on 728e1fa6, read against Orca
+ * 04039cd — MIT, Copyright (c) 2026 Lovecast Inc.), each finding checked on the code first. Electron-less, as T396:
+ * the built daemon with the real client, raw protocol clients, TerminalManager with the real TerminalMirror.
+ *
+ *  1 — an exited pty's mirror stays in the daemon for good (Orca keeps a short tombstone instead —
+ *      terminal-host-session-exit.ts, terminal-host-tombstones.ts).
+ *  2 — after a keep-tail `gap`, main's mirror keeps the cut stream (Orca: «Gaps reset downstream», keep-tail-drop.ts).
+ *  4 — a dropped connection to a daemon that still runs reads as host loss (Orca tells death from a dropped
+ *      connection — daemon-endpoint-errors.ts — and reattaches, daemon-pty-daemon-recovery.ts).
+ *  3s — an attach answers the mirror's size, which a resize queued behind it has not reached (invariant 2).
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const electronBinary = require('electron') as unknown as string
+const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+interface Raw {
+    socket: net.Socket
+    lines: any[]
+    closed: () => boolean
+    send: (message: unknown) => void
+}
+
+async function rawClient(paths: PtyDaemonPaths): Promise<Raw> {
+    const token = fs.readFileSync(paths.token, 'utf8').trim()
+    const socket = net.connect(paths.socket)
+    const lines: any[] = []
+    let buffer = ''
+    let isClosed = false
+    socket.setEncoding('utf8')
+    socket.on('data', (chunk: string) => {
+        buffer += chunk
+        let i: number
+        while ((i = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, i)
+            buffer = buffer.slice(i + 1)
+            if (line) lines.push(JSON.parse(line))
+        }
+    })
+    socket.on('close', () => { isClosed = true })
+    socket.on('error', () => undefined)
+    await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve())
+        socket.once('error', reject)
+    })
+    socket.write(JSON.stringify({ t: 'hello', token, protocol: protocol.PTY_DAEMON_PROTOCOL }) + '\n')
+    await expect.poll(() => lines.length, { timeout: 5_000 }).toBeGreaterThan(0)
+    expect(lines[0]).toMatchObject({ t: 'hello', ok: true })
+    return { socket, lines, closed: () => isClosed, send: (message) => socket.write(JSON.stringify(message) + '\n') }
+}
+
+const SH_ENV = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
+
+function shell(id: string, script: string): Omit<Extract<protocol.ClientMessage, { t: 'spawn' }>, 't' | 'rid'> {
+    return { id, file: '/bin/sh', args: ['-c', script], cwd: os.tmpdir(), cols: 80, rows: 24, env: SH_ENV }
+}
+
+const dirs: string[] = []
+const pids: number[] = []
+const sockets: net.Socket[] = []
+
+function cleanup(): void {
+    for (const socket of sockets.splice(0)) socket.destroy()
+    for (const pid of pids.splice(0)) {
+        try {
+            process.kill(pid, 'SIGCONT')
+            process.kill(pid, 'SIGKILL')
+        } catch { /* gone */ }
+    }
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+}
+
+function tempDir(name: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t398-${name}-`))
+    dirs.push(dir)
+    return dir
+}
+
+/**
+ * A daemon of its own and a client on it. `env` is the daemon's environment over this process's: undefined removes
+ * a variable. Test mode (CLIMANGER_TEST_USERDATA) is on unless the caller removes it.
+ */
+async function startDaemon(env: Record<string, string | undefined> = {}): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths }> {
+    const userData = tempDir('ud')
+    const paths = ptyDaemonPaths(userData)
+    const wanted: Record<string, string | undefined> = { CLIMANGER_TEST_USERDATA: userData, ...env }
+    const saved = { ...process.env }
+    for (const [key, value] of Object.entries(wanted)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
+    const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+    try {
+        await client.ensure()
+    } finally {
+        for (const key of Object.keys(wanted)) {
+            if (saved[key] === undefined) delete process.env[key]
+            else process.env[key] = saved[key]
+        }
+    }
+    pids.push(client.daemon!.pid)
+    return { client, paths }
+}
+
+async function raw(paths: PtyDaemonPaths): Promise<Raw> {
+    const r = await rawClient(paths)
+    sockets.push(r.socket)
+    return r
+}
+
+// ── TerminalManager with the real TerminalMirror (1) ──
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+moduleWithLoad._load = function (request, parent, isMain) {
+    if (request === 'node-pty') return {}
+    if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
+    return realLoad.call(this, request, parent, isMain)
+}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
+moduleWithLoad._load = realLoad
+
+async function waitFor<T>(read: () => T | Promise<T>, ok: (v: T) => boolean, ms: number): Promise<T> {
+    const until = Date.now() + ms
+    let v = await read()
+    while (!ok(v) && Date.now() < until) {
+        await sleep(100)
+        v = await read()
+    }
+    return v
+}
+
+function appWithMirror(): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; exits: Array<{ id: string; exit: any }> } {
+    const tm = new TerminalManager()
+    const mirror = new TerminalMirror(tm)
+    const exits: Array<{ id: string; exit: any }> = []
+    tm.events.on('exited', (id: string, exit: any) => exits.push({ id, exit }))
+    tm.setHistoryProvider({
+        prepare: async () => undefined,
+        snapshot: async () => null,
+        clear: () => undefined,
+        adopt: (id, snapshot) => mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+    })
+    return { tm, mirror, exits }
+}
+
+test.describe('T398 pty daemon fourth review (unit)', () => {
+    test.afterEach(cleanup)
+
+    test('1a: an exited pty every client has heard end of leaves the daemon', async () => {
+        const { client } = await startDaemon()
+        await client.spawn(shell('keep', 'sleep 120'))
+        let ended = 0
+        for (let i = 0; i < 12; i++) (await client.spawn(shell(`done-${i}`, `printf 'BYE-${i}'; exit 0`))).onExit(() => { ended++ })
+        await expect.poll(() => ended, { timeout: 5_000 }).toBe(12)
+        const listed = await waitFor(() => client.list(), (l) => (l ?? []).length === 1, 3_000)
+        expect(listed?.map((t) => t.id), 'only the live pty is kept (its mirror is gone with the rest)').toEqual(['keep'])
+    })
+
+    test('1b: one that ended with nobody attached stays as a tombstone until an app takes its exit — and only a few do', async () => {
+        const { client: keeper, paths } = await startDaemon()
+        await keeper.spawn(shell('keep', 'sleep 120'))
+        keeper.disconnect()
+        const spawner = await raw(paths)
+        for (let i = 0; i < 12; i++) spawner.send({ t: 'spawn', rid: i + 1, ...shell(`gone-${i}`, `sleep ${0.5 + i * 0.05}; printf 'LAST-${i}'; exit 3`) })
+        await expect.poll(() => spawner.lines.filter((l) => l.t === 'reply').length, { timeout: 5_000 }).toBe(12)
+        spawner.socket.destroy()
+        await sleep(2_000)
+        const probe = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        const exited = (await probe.list())?.filter((t) => t.exited) ?? []
+        expect(exited.length, 'a bounded number of tombstones').toBeLessThanOrEqual(8)
+        const newest = exited.map((t) => t.id).sort().at(-1)!
+        expect(newest, 'the most recent are the ones kept').toBe('gone-11')
+        const taken = await probe.attach(newest)
+        expect(taken?.attach.snapshot, 'its last screen').toContain('LAST-11')
+        const exit = await new Promise<any>((resolve) => { taken!.pty.onExit(resolve); taken!.pty.confirmAttached() })
+        expect(exit.exitCode).toBe(3)
+        const after = await waitFor(() => probe.list(), (l) => !(l ?? []).some((t) => t.id === newest), 3_000)
+        expect(after?.map((t) => t.id), 'taken: the tombstone is gone').not.toContain(newest)
+        probe.disconnect()
+    })
+
+    test("2: after a keep-tail gap, main's mirror is the daemon's again — no lines missing", async () => {
+        test.setTimeout(90_000)
+        const { client: owner, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_STALL_MS: '1000' })
+        const go = path.join(tempDir('go'), 'go')
+        await owner.spawn(shell('tick', `while [ ! -f '${go}' ]; do sleep 0.1; done; i=0; while [ $i -lt 12000 ]; do i=$((i+1)); printf 'L%06d %0180d\\n' $i 0; done; echo DONE-MARK; sleep 120`))
+        owner.disconnect()
+        const { tm, mirror } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        await (tm as any).attachView('tick', os.tmpdir(), 200, 24)
+        const socket = (app as unknown as { socket: net.Socket }).socket
+        socket.pause()
+        fs.writeFileSync(go, '')
+        await sleep(5_000)
+        socket.resume()
+        await expect.poll(() => mirror.tail('tick', 3).join('\n'), { timeout: 30_000 }).toContain('DONE-MARK')
+        await sleep(500)
+        const numbers = mirror.tail('tick', 1900).map((l) => /^L(\d{6}) /.exec(l)?.[1]).filter(Boolean).map(Number)
+        const jumps = numbers.slice(1).filter((n, i) => n !== numbers[i] + 1).length
+        expect(numbers.length, 'the mirror holds the last lines').toBeGreaterThan(1500)
+        expect(jumps, "no hole in main's mirror after the gap").toBe(0)
+        expect(numbers.at(-1)).toBe(12000)
+    })
+
+    test('4: a dropped connection to a daemon that still runs is not host loss — the session goes on', async () => {
+        test.setTimeout(60_000)
+        const { client: owner, paths } = await startDaemon()
+        await owner.spawn(shell('keep', 'stty -echo; while read l; do echo "KEEP-$l"; done'))
+        owner.disconnect()
+        const { tm, mirror, exits } = appWithMirror()
+        let out = ''
+        tm.events.on('output', (id: string, data: string) => { if (id === 'keep') out += data })
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        await (tm as any).attachView('keep', os.tmpdir(), 80, 24)
+        ;(app as unknown as { socket: net.Socket }).socket.destroy()
+        await sleep(3_000)
+        expect(exits, 'no exit').toEqual([])
+        expect(mirror.tail('keep', 5).join('\n'), 'no «host stopped» line').not.toContain('Terminal host stopped')
+        tm.writeInput('keep', 'ping\r')
+        await expect.poll(() => out, { timeout: 5_000, message: 'the session answers again' }).toContain('KEEP-ping')
+    })
+
+    test('4g: a daemon that is gone is host loss (guard)', async () => {
+        const { client: owner, paths } = await startDaemon()
+        await owner.spawn(shell('keep', 'sleep 120'))
+        owner.disconnect()
+        const { tm, mirror, exits } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: false })
+        await (tm as any).attachView('keep', os.tmpdir(), 80, 24)
+        process.kill(app.daemon!.pid, 'SIGKILL')
+        await expect.poll(() => exits.map((e) => e.exit.by), { timeout: 15_000 }).toEqual(['host'])
+        expect(mirror.tail('keep', 5).join('\n')).toContain('Terminal host stopped')
+    })
+
+    test('3s: an attach queued behind output answers the size the pty has, or one it reaches before output flows', async () => {
+        const { client: owner, paths } = await startDaemon()
+        await owner.spawn(shell('big', 'i=0; while [ $i -lt 3000 ]; do printf "\\033[3%dmline %d abcdefghijklmnopqrstuvwxyz0123456789\\033[0m\\r\\n" $((i % 7)) $i; i=$((i+1)); done; sleep 120'))
+        const c = await raw(paths)
+        // Attach while the mirror is still parsing, then another client resizes before the attach is answered.
+        c.send({ t: 'attach', rid: 1, id: 'big' })
+        owner.send({ t: 'resize', id: 'big', cols: 120, rows: 40 })
+        await expect.poll(() => c.lines.find((m) => m.t === 'reply' && m.rid === 1), { timeout: 5_000 }).toBeTruthy()
+        const reply = c.lines.find((m) => m.t === 'reply' && m.rid === 1).attach
+        const pty = (await owner.list())!.find((t) => t.id === 'big')!
+        test.info().annotations.push({ type: 'sizes', description: JSON.stringify({ reply: [reply.cols, reply.rows], pty: [pty.cols, pty.rows] }) })
+        expect([reply.cols, reply.rows], 'the snapshot is at the pty size').toEqual([pty.cols, pty.rows])
+    })
+})
