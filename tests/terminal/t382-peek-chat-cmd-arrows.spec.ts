@@ -22,7 +22,9 @@ const LABEL = process.env.T382_LABEL ?? 'after'
 const HOME = 't382-home'
 const LEAD = 't382-lead'
 const AGENT = 't382-agent'
+const AGENT_B = 't382-agent-b'
 const CLAUDE_ID = '00000000-0000-4000-8000-00000000f382'
+const CLAUDE_ID_B = '00000000-0000-4000-8000-00000000f38b'
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const claudeProjectSlug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
 
@@ -78,7 +80,9 @@ test('T382 d4304647: ⌘↑ and ⌘↓ scroll Chat in Map peek panel (answer cli
     fs.mkdirSync(project)
     const claudeDir = path.join(home, 'claude')
     const transcript = path.join(claudeDir, 'projects', claudeProjectSlug(project), `${CLAUDE_ID}.jsonl`)
+    const transcriptB = path.join(claudeDir, 'projects', claudeProjectSlug(project), `${CLAUDE_ID_B}.jsonl`)
     writeTranscript(transcript, 40)
+    writeTranscript(transcriptB, 4)
 
     ctx = await launchAppWithWorkspaces(
         [{
@@ -88,7 +92,8 @@ test('T382 d4304647: ⌘↑ and ⌘↓ scroll Chat in Map peek panel (answer cli
             sessions: [
                 { id: HOME, name: 'T382 home' },
                 { id: LEAD, name: 'T382 lead' },
-                { id: AGENT, name: 'T382 agent', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` }
+                { id: AGENT, name: 'T382 agent', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript}` },
+                { id: AGENT_B, name: 'T382 agent B', cliSessionId: CLAUDE_ID_B, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcriptB}` }
             ]
         }],
         {
@@ -101,6 +106,7 @@ test('T382 d4304647: ⌘↑ and ⌘↓ scroll Chat in Map peek panel (answer cli
     await resizeMainWindow(app, 1200, 800)
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1200)
     await waitForBufferText(page, AGENT, 'Claude Code (mock)', 20_000)
+    await waitForBufferText(page, AGENT_B, 'Claude Code (mock)', 20_000)
     await page.locator(`[data-session-item="${HOME}"]`).first().click()
 
     // --- 1. Map pill -> side peek panel ---------------------------------------------------------------------------
@@ -185,4 +191,37 @@ test('T382 d4304647: ⌘↑ and ⌘↓ scroll Chat in Map peek panel (answer cli
     await expect.soft(mainChat.getByTestId('chat-find')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect.soft(mainChat.getByTestId('chat-find')).toHaveCount(0)
+
+    // --- 3. PR #326 review 1: click answer in Chat A -> sidebar switch to Chat B / Terminal B --------------------
+    // Put B into Chat view first, then return to A (Chat view)
+    await page.locator(`[data-session-item="${AGENT_B}"]`).first().click()
+    await page.getByTestId('view-toggle-chat').click()
+    const chatB = page.locator(`[data-testid="chat-view"][data-session-id="${AGENT_B}"]:not([data-thread-embedded]):visible`)
+    await expect(chatB).toBeVisible({ timeout: 15_000 })
+    await expect(chatB.getByTestId('chat-answer').last()).toContainText('Answer 4:', { timeout: 15_000 })
+
+    // Return to A, click an answer text in A, then switch to Chat B via sidebar
+    await page.locator(`[data-session-item="${AGENT}"]`).first().click()
+    const chatA = page.locator(`[data-testid="chat-view"][data-session-id="${AGENT}"]:not([data-thread-embedded]):visible`)
+    await expect(chatA).toBeVisible({ timeout: 15_000 })
+    await chatA.getByTestId('chat-answer').last().click()
+
+    await page.locator(`[data-session-item="${AGENT_B}"]`).first().click()
+    await expect(chatB).toBeVisible({ timeout: 15_000 })
+    const boxB = chatB.locator('textarea').first()
+    await expect.soft(boxB, 'switching from clicked answer in Chat A to Chat B focuses B composer').toBeFocused({ timeout: 5_000 })
+    await page.keyboard.type('typed-in-chat-b')
+    await expect.soft(boxB, 'typing right after switching reaches B composer').toHaveValue('typed-in-chat-b')
+    await boxB.fill('')
+
+    // Return to A, click an answer text in A, then switch to Terminal session (HOME) via sidebar
+    await page.locator(`[data-session-item="${AGENT}"]`).first().click()
+    await expect(chatA).toBeVisible({ timeout: 15_000 })
+    await chatA.getByTestId('chat-answer').last().click()
+
+    await page.locator(`[data-session-item="${HOME}"]`).first().click()
+    const homeInput = page.locator(`[data-session-id="${HOME}"] .xterm-helper-textarea`).first()
+    await expect.soft(homeInput, 'switching from clicked answer in Chat A to Terminal B focuses B terminal').toBeFocused({ timeout: 5_000 })
+    await page.keyboard.type('echo T382-TERM-OK\r')
+    await waitForBufferText(page, HOME, 'T382-TERM-OK', 10_000)
 })
