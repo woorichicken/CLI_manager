@@ -149,7 +149,8 @@ const AGY_TERMINAL: ReadonlySet<string> = new Set([
     'projects', 'artifact', 'credits', 'usage', 'changelog', 'context', 'codesearch', 'agents', 'tasks', 'skills', 'mcp', 'hooks',
     'keybindings', 'help', 'resume', 'config', 'permissions', 'plugin', 'voice', 'record', 'rewind', 'diff', 'feedback', 'logout'
 ])
-/** Bare, these fill in or pick a value on screen; given one they set it and return. */
+/** Bare, these fill in or pick a value on screen; given one they set it and return. Measured on 1.5.25: `/model` and
+ *  `/theme` + Enter put the current value in the box and wait; `effort` is ovis's 1.4.3 reading, not measured here. */
 const AGY_TERMINAL_BARE: ReadonlySet<string> = new Set(['model', 'effort', 'theme'])
 /** Of agy's bundled skills (`<data dir>/builtin/skills`) only these were on its 1.5.25 menu — the rest are hidden by
  *  rules the files do not show (automation, migrate-workflows, mcp-app-development have no `disable-slash-command`). */

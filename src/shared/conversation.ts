@@ -108,8 +108,8 @@ export type ConversationAgent = 'claude' | 'codex'
 
 /**
  * Every agent whose conversation the chat reads. `ConversationAgent` stays the agents the chat can
- * also drive (send, Stop, fork, question cards, `/` commands): a function typed with it cannot be
- * handed another agent by mistake. Antigravity CLI (`agy`) and OpenCode (`opencode`) are read only so far.
+ * also drive (fork, question cards): a function typed with it cannot be handed another agent by mistake.
+ * Antigravity CLI (`agy`) and OpenCode (`opencode`) are read and sent to; agy's `/` menu is `CommandAgent`.
  */
 export type ChatAgent = ConversationAgent | 'agy' | 'opencode'
 
