@@ -45,6 +45,8 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
     const [error, setError] = useState<string | null>(null)
     const modeRef = useRef(mode)
     modeRef.current = mode
+    const activeRef = useRef(active)
+    activeRef.current = active
 
     const refresh = useCallback(async () => {
         const list = await window.api.listPluginFeedback(pluginId).catch(() => null)
@@ -117,7 +119,7 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
     const onFeedback = useCallback(
         (data: Record<string, unknown>) => {
             if (data.action === 'open') {
-                if (enabled && modeRef.current === 'idle') startPick()
+                if (enabled && activeRef.current && modeRef.current === 'idle') startPick()
                 return
             }
             if (data.action === 'spot') {
@@ -152,6 +154,8 @@ export function usePluginFeedback(pluginId: string, active: boolean, resetKey: n
         if (mode !== 'picking') return
         const onKey = (event: KeyboardEvent): void => {
             if (event.key !== 'Escape') return
+            const target = event.target
+            if (target instanceof Element && !hostRef.current?.contains(target) && target.closest('.xterm, .chat-view, input, textarea, [contenteditable="true"]')) return
             event.preventDefault()
             event.stopPropagation()
             reset()

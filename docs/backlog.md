@@ -358,6 +358,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
 - Owner: 없음
 
+### 패널 피드백 (#324) 독립 검토 MINOR 3건
+
+- **무엇**: ① 지목 중 다리가 `mousemove` 마다 `hover` 를 보낸다(로그 메시지의 초당 상한이 없음 — 빠르게 움직이면 창이 그만큼 다시 그림) ② 그림이 4MB 를 넘으면 조용히 빠지고(`capture: false`) 시트에 말이 없다 ③ 깨진 JSON 한 건은 목록에서 빠지지만 `remove()` 로도 못 지운다(`get()` 이 못 읽음 — 폴더에 남음).
+- **근거**: 2026-12-06 harsh-critic 독립 검토(GO, BLOCKER·MAJOR 0) · `pluginPanel.ts` 다리 mousemove · `PluginFeedbackStore.ts` `CAPTURE_MAX_BYTES`·`remove`.
+- **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
+
 ### 플러그인 개발 — 에이전트가 Restart 를 부를 길이 없다 (로그·피드백은 닫음)
 - Discovered: 2026-12-06 talk-plugin-dev-feedback-1206 사람 고민 「플러그인을 만들 때 피드백을 어떻게 전달하고, 에이전트와 어떻게 주고받으며 진행해야 하는지 모르겠다」.
 - 닫은 것: ① 로그 API — #318(`8f7154a`, `GET /v1/plugins` · `GET /v1/plugins/:id/log` · 패널 오류 `[panel]`, T371). ② 패널 피드백 — feat/plugin-feedback-1206(탭·분할 칸 머리 버튼 → 지목 → 한 줄 → `userData/plugin-feedback/<id>/` 0600 · `GET /v1/plugins/:id/feedback?open=1` · `POST …/:fid/working` · `POST …/:fid/done` · MCP 셋 · `window.climanager.feedback.open()`, 0016 고침 2026-12-06, T372·T373). 폴더 플러그인은 기본 켬, GitHub 고정은 매니페스트 `"feedback": true` 일 때만(사람 결정 12-06).

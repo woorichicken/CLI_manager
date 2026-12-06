@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Publish the `climanager-plugin` skill's panel-feedback section** (PR #324, plugin panel feedback)
+  - **Waits for**: the release that carries `GET /v1/plugins/:id/feedback` — `GET /v1/plugins` answers with a `feedback` field on each plugin.
+  - **Do**: push the skills repo commits `a1a1e05` · `2c41b07` (「피드백 읽고 처리하는 순서」 + the manifest copy's `feedback` field) and sync its public
+    copy the way that skill says; add «Panel feedback» to the website's `/docs/plugins` (button, `"feedback"` field, `feedback.open()`, the three routes).
+  - **Not before**: the installed app answers 404 to the feedback routes, and the skill's `manifest.test.mjs` fails against a repo without the field.
+
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
   - **Do**: in the installed app open a `.html` preview (and a split document pane), click inside the document, press ⌘+

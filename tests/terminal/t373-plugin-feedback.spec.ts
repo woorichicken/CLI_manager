@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT } from './helpers'
+import { activateSession, closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, waitForBufferText, writeToTerminal } from './helpers'
 
 /**
  * T373 (app) — plugin panel feedback (decision 0016, amended 2026-12-06):
@@ -238,4 +238,87 @@ test('T373 pick a spot in the panel, save one line, an agent reads it and marks 
         await expect(list.locator('[data-plugin-feedback-row]')).toHaveCount(3)
         await shot(page, 'list-mixed')
     }
+})
+
+test('T373 split pane: pick and save inside the pane; Esc in the terminal beside it reaches the terminal; a tab behind ignores feedback.open()', async () => {
+    test.setTimeout(180_000)
+    const sessionId = '37300002-0000-4000-8000-000000000002'
+    const workspaceDir = tempDir('climanager-t373b-ws-')
+    const pluginDir = path.join(tempDir('climanager-t373b-plugin-'), 'hello-todos')
+    fs.cpSync(FIXTURE, pluginDir, { recursive: true })
+    const htmlPath = path.join(pluginDir, 'panel/index.html')
+    fs.writeFileSync(
+        htmlPath,
+        fs.readFileSync(htmlPath, 'utf8').replace('</body>', '<button id="own-feedback" onclick="window.climanager.feedback.open()">Feedback</button>\n</body>')
+    )
+    ctx = await launchAppWithWorkspaces(
+        [{ id: 'ws-t373b', name: 'T373B', path: workspaceDir, sessions: [{ id: sessionId, name: 'pane dev' }] }],
+        {
+            config: {
+                plugins: {
+                    enabled: true,
+                    list: [{ id: 'hello-todos', source: { kind: 'folder', path: pluginDir }, dir: pluginDir, enabled: true, installedAt: 1 }]
+                }
+            }
+        }
+    )
+    const { page } = ctx
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await activateSession(page, 'pane dev')
+    await writeToTerminal(page, sessionId, 'stty -icanon -iexten -isig -echo; echo T373$((1+1))READY; cat -v\r')
+    await waitForBufferText(page, sessionId, 'T3732READY', 15_000)
+
+    // the plugin as a split pane beside the session
+    await page.getByTestId('plugins-header-button').click()
+    await page.locator('[data-plugin-panel-open="hello-todos"]').click()
+    const pane = page.locator('[data-plugin-pane="hello-todos"]')
+    await expect(pane).toBeVisible()
+    const panel = page.frameLocator('[data-plugin-pane="hello-todos"] [data-plugin-frame="hello-todos"]')
+    await expect(panel.locator('body')).toHaveAttribute('data-loaded', '3', { timeout: 15_000 })
+    const paneButton = pane.getByTestId('plugin-pane-feedback')
+    await expect(paneButton).toBeVisible()
+
+    // picking in the pane, Esc typed in the terminal beside it goes to the terminal and picking stays
+    await paneButton.click()
+    const picking = page.locator('[data-plugin-feedback-picking="hello-todos"]')
+    await expect(picking).toBeVisible()
+    await page.locator(`[data-session-id="${sessionId}"] .xterm-helper-textarea`).focus()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Enter')
+    await waitForBufferText(page, sessionId, '^[', 5_000)
+    await expect(picking).toBeVisible()
+    await paneButton.click()
+    await expect(picking).toHaveCount(0)
+
+    // pick a todo in the pane: the sheet sits inside the pane, Save keeps it
+    await paneButton.click()
+    await expect(picking).toBeVisible()
+    const todo = (await panel.locator('#list > li').first().boundingBox())!
+    await page.mouse.move(todo.x + 20, todo.y + todo.height / 2)
+    await page.mouse.click(todo.x + 20, todo.y + todo.height / 2)
+    const sheet = page.locator('[data-plugin-feedback-sheet]')
+    await expect(sheet).toBeVisible({ timeout: 10_000 })
+    const paneBox = (await pane.boundingBox())!
+    const sheetBox = (await sheet.boundingBox())!
+    expect(sheetBox.x).toBeGreaterThanOrEqual(paneBox.x)
+    expect(sheetBox.x + sheetBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width + 1)
+    expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(paneBox.y + paneBox.height + 1)
+    await page.getByTestId('plugin-feedback-input').fill('Pane: show the due date')
+    await shot(page, 'pane-sheet')
+    await page.getByTestId('plugin-feedback-save').click()
+    await expect(sheet).toHaveCount(0)
+    await expect(paneButton.locator('[data-feedback-badge]')).toHaveText('1')
+
+    // as a tab sent behind: the panel's own feedback.open() starts nothing; in front again, nothing is being picked
+    await pane.getByTestId('plugin-pane-tab').click()
+    const pageTab = page.locator('[data-page-tab="hello-todos"]')
+    await expect(pageTab).toBeVisible()
+    const tabPanel = page.frameLocator('iframe[data-plugin-frame="hello-todos"]')
+    await expect(tabPanel.locator('body')).toHaveAttribute('data-loaded', '3', { timeout: 15_000 })
+    await activateSession(page, 'pane dev')
+    await tabPanel.locator('#own-feedback').evaluate((element) => (element as HTMLButtonElement).click())
+    await page.waitForTimeout(300)
+    await pageTab.click()
+    await expect(page.locator('[data-testid="plugin-tab-feedback"]')).toBeVisible()
+    await expect(page.locator('[data-plugin-feedback-picking]')).toHaveCount(0)
 })
