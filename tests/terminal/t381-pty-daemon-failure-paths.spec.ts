@@ -98,6 +98,8 @@ test.describe('T381 pty daemon failure paths', () => {
         const socket = path.join(ctx!.userDataDir, 'pty-daemon', socketFileName())
         process.kill(daemonPid, 'SIGKILL')
         await page.waitForTimeout(2000)
+        // The stop has a reason on screen (catalogue G13): the screen does not just freeze.
+        await expect.poll(() => termText(page, 's-crash'), { timeout: 5_000 }).toContain('Terminal host stopped')
         const shown = (await termText(page, 's-crash')).split('\n').filter(Boolean).slice(-4)
         const socketLeft = fs.existsSync(socket)
         // Typing into the dead session.

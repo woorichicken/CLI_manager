@@ -50,18 +50,17 @@ test.describe('orca providers/lifecycle/daemon-provider-restart.test.ts', () => 
         expect(await inFlight, 'the request in flight is answered, not left to time out').toMatchObject({ ok: false, error: 'disconnected' })
         await expect.poll(() => exits.a.length + exits.b.length, { timeout: 5_000 }).toBe(2)
         await sleep(300)
-        expect(exits.a, 'exactly one exit each').toEqual([{ exitCode: -1 }])
-        expect(exits.b).toEqual([{ exitCode: -1 }])
+        expect(exits.a, 'exactly one exit each').toEqual([{ exitCode: -1, hostLost: true }])
+        expect(exits.b).toEqual([{ exitCode: -1, hostLost: true }])
         expect(lost(), 'onLost once').toBe(1)
     })
 
     test('ends its sessions as host loss — the exit says why', async () => {
         // The second half of the same Orca case: its exit carries «Agent process lost; its terminal host or session is
-        // gone», so the UI does not call it a program exit. Ours is a bare `{ exitCode: -1 }` (catalogue G13).
-        test.fail(true, 'orca-port bug: a lost daemon reaches the app as a plain program exit `{ exitCode: -1 }` — no cause (catalogue G13)')
+        // gone», so the UI does not call it a program exit. Ours carries `hostLost` (catalogue G13, fixed 2026-12-07).
         const { exits } = await twoShellsAndALostDaemon()
         await expect.poll(() => exits.a.length, { timeout: 5_000 }).toBe(1)
-        expect(Object.keys(exits.a[0] as object).sort(), 'the exit names its cause, not only exitCode -1').not.toEqual(['exitCode'])
+        expect(exits.a[0], 'the exit names its cause, not only exitCode -1').toEqual({ exitCode: -1, hostLost: true })
     })
 })
 
