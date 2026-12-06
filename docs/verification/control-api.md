@@ -62,6 +62,7 @@ last-reviewed: 2026-12-06
 | gate | `t15`(토큰·Host·Origin) · `t141`(깨진 `%` 경로 400) | — |
 | plugins (`GET /v1/plugins` · `GET /v1/plugins/:id/log` · MCP `list_plugins` · `plugin_log`) | 유닛 `t371-plugin-log-api-unit`(401/404/400/503 · `maskSecrets` 가림 · 200줄 상한 · 초당 20줄 상한 · MCP) · 앱 E2E `t371-plugin-log-api`(실제 `climanager-plugin://` iframe `console.error` + `throw` → `[panel]` 두 줄 · 토큰 주소 미노출) + 기존 `t218-plugins-unit` · `t219-plugins` | — |
 | 손 증명 | 2026-12-05 하네스로 open→input→config→거절→close(증거 19개) | — |
+| 주석 정리(no-comments, 2026-12-06) | 맥미니에서 typecheck·build 0 · `t15`·`t21`·`t213` 8 passed(31.4s) · 이름 바꾼 곳 `t19`·`t22`·`t128`·`t288` 8 passed(1.1m) — 지우기 커밋은 파서 토큰 동일(`same-tokens` SAME) | 주석이 말하던 제약 중 시험이 없는 것: 시험 모드 `CLIMANAGER_HOME` 거부 · `/v1/crons` 의 `X-Client-Name: app` 위장 · 기존 발견 파일 chmod · Origin 없는 요청 |
 
 ## 실제 QA
 
