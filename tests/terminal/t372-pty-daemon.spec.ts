@@ -153,12 +153,13 @@ test.describe('T372 pty daemon', () => {
     test('with the switch off the shell stays the app\'s own child and no daemon starts', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t372-off-'))
         temps.push(dir)
+        // The switch-off path even when the suite runs with every pty in the daemon (CLIMANAGER_TEST_PTY_DAEMON=1).
         ctx = await launchAppWithWorkspaces([{
             id: 'ws',
             name: 'T372OFF',
             path: dir,
             sessions: [{ id: 's-local', name: 'local shell' }]
-        }], { env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') } })
+        }], { env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex'), CLIMANAGER_TEST_PTY_DAEMON: '0' } })
         const pidFile = path.join(dir, 'shell-pid')
         await writeToTerminal(ctx.page, 's-local', `echo $$ > '${pidFile}'; echo T372-OFF-$((1+1))\r`)
         await expect.poll(() => termText(ctx!.page, 's-local'), { timeout: 20_000 }).toContain('T372-OFF-2')
@@ -173,7 +174,8 @@ test.describe('T372 pty daemon', () => {
         const manager = path.join(dir, 'manager')
         ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T372UI', path: dir, sessions: [{ id: 's-before', name: 'before' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: manager, CODEX_HOME: path.join(dir, 'codex') }
+            // The switch starts off even when the suite runs with every pty in the daemon (CLIMANAGER_TEST_PTY_DAEMON=1).
+            env: { CLIMANAGER_HOME: manager, CODEX_HOME: path.join(dir, 'codex'), CLIMANAGER_TEST_PTY_DAEMON: '0' }
         })
         const { page } = ctx
         const appPid = ctx.app.process().pid!

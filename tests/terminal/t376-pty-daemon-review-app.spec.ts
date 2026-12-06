@@ -148,6 +148,8 @@ test.describe('T376 pty daemon review fixes (app)', () => {
 
     test('R1: a socket that never answers hello does not hold terminals back at start (switch off)', async () => {
         const h = home()
+        // The switch-off path even when the suite runs with every pty in the daemon (CLIMANAGER_TEST_PTY_DAEMON=1).
+        h.env.CLIMANAGER_TEST_PTY_DAEMON = '0'
         await launch(h, [{ id: 's-r1', name: 'r1' }], false)
         const userDataDir = await killApp()
         // Something sits on the daemon's endpoint and never says hello (a hung daemon would look the same).
