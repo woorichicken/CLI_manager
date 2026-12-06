@@ -282,8 +282,6 @@ export class PtyDaemonClient {
             /* nothing answers: start one */
         }
         this.startDaemon()
-        // startDaemon's mkdir leaves an existing folder as it was: look again before the token goes anywhere.
-        checkSocketFolder(this.paths.socket)
         const deadline = Date.now() + LAUNCH_TIMEOUT_MS
         let lastError: unknown = null
         while (Date.now() < deadline) {
@@ -314,15 +312,17 @@ export class PtyDaemonClient {
 
     private greet(): Promise<void> {
         return new Promise((resolve, reject) => {
-            const token = this.readToken()
-            if (!token) {
-                reject(new Error('no token'))
-                return
-            }
+            // The folder first (second review #3): on a first start there is no token yet, and «no token» led straight
+            // to starting a daemon there.
             try {
                 checkSocketFolder(this.paths.socket)
             } catch (e) {
                 reject(e)
+                return
+            }
+            const token = this.readToken()
+            if (!token) {
+                reject(new Error('no token'))
                 return
             }
             const socket = net.connect(this.paths.socket)
@@ -428,6 +428,8 @@ export class PtyDaemonClient {
         fs.mkdirSync(this.paths.dir, { recursive: true, mode: 0o700 })
         fs.chmodSync(this.paths.dir, 0o700)
         fs.mkdirSync(path.dirname(this.paths.socket), { recursive: true, mode: 0o700 })
+        // mkdir leaves a folder that was there already as it was: look again before a daemon listens in it (G9).
+        checkSocketFolder(this.paths.socket)
         // A token only this user can read: another account on the Mac cannot drive these shells even if it reaches the socket.
         if (!this.readToken()) fs.writeFileSync(this.paths.token, randomBytes(32).toString('hex') + '\n', { mode: 0o600 })
         const out = fs.openSync(this.paths.log, 'a', 0o600)
