@@ -43,6 +43,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
+  | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
 
   Only a name that belongs to the feature carries it. A long-standing name (Settings › Sidebar, Agents, Phone) is not
   marked, because the mark would read as «this whole category is new». The phone's ⋯ «Memo» is the exception: the

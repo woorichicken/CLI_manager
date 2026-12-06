@@ -281,6 +281,28 @@ export class TerminalMirror {
     }
 
     /**
+     * A pty the terminal daemon kept running while the app was away (decision 0023): its history, serialized by the
+     * daemon's copy, becomes this mirror's starting point — no marker and no clear, because the program is still
+     * running and its screen is current. Resolves once parsed; the caller releases the held output after that.
+     */
+    adopt(id: string, size: { cols: number; rows: number }, history: string): Promise<void> {
+        const existing = this.mirrors.get(id)
+        if (existing) existing.term.reset()
+        this.attach(id, size)
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return Promise.resolve()
+        this.resize(mirror, size.cols, size.rows)
+        mirror.seeding = true
+        return new Promise((resolve) => {
+            mirror.term.write(history, () => {
+                mirror.seeding = false
+                mirror.eraseStats.reset()
+                resolve()
+            })
+        })
+    }
+
+    /**
      * The terminal's history and screen as escape sequences that redraw it.
      * Serialized inside a write callback, so the result holds exactly the
      * output written before this call — the caller can hold back later output

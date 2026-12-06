@@ -16,6 +16,7 @@ import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager } from './TerminalManager'
+import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
@@ -445,7 +446,30 @@ terminalManager.setHistoryProvider({
     clear: (id) => {
         terminalMirror.clear(id)
         scrollbackStore.markDirty(id)
+    },
+    adopt: async (id, snapshot) => {
+        await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data)
+        terminalEventLog.record(id, 'adopted', `pid ${ptyDaemon.daemon?.pid ?? '?'}`)
     }
+})
+
+// ---------------------------------------------------------------------------
+// Terminal daemon (decision 0023, Preview)
+//
+// Settings › Terminal «Keep Sessions Across Restarts»: new ptys are spawned by a separate process, so updating or
+// quitting the app does not hang up the shells; the next app run takes them over. Off (the default): every pty lives
+// in this process, as before — the daemon is asked once at startup only if an earlier run left one behind.
+// ---------------------------------------------------------------------------
+
+const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
+    execPath: process.execPath,
+    entry: path.join(__dirname, 'ptyDaemon.js')
+})
+terminalManager.setPtyDaemon(ptyDaemon, {
+    spawnNew:
+        Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
+        // Test mode only: run an existing spec with every pty in the daemon, to check the invariants hold there too.
+        (Boolean(process.env.CLIMANGER_TEST_USERDATA) && process.env.CLIMANAGER_TEST_PTY_DAEMON === '1')
 })
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
@@ -2779,6 +2803,7 @@ app.whenReady().then(async () => {
         if (savedPhone) settings = { ...settings, phone: savedPhone }
         store.set('settings', settings)
         applySessionStatusSetting(settings)
+        terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
         return true
     })
 
@@ -5066,8 +5091,9 @@ ipcMain.handle('install-update', () => {
     sendUpdateStatus('installing')
     setTimeout(() => {
         void saveHistoryBeforeQuit().then(() => {
-            // Clean up all terminals before installing update
-            terminalManager.killAll()
+            // Clean up all terminals before installing update — except the terminal daemon's (decision 0023):
+            // they keep running through the update and the new version takes them over.
+            terminalManager.killAll({ keepDaemonPtys: true })
             // Install and restart with update
             autoUpdater.quitAndInstall()
         })

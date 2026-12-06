@@ -1,0 +1,98 @@
+/**
+ * The terminal daemon's wire contract (decision 0023). Shared by the daemon (ptyDaemonEntry.ts, a separate
+ * process) and the app's client (PtyDaemonClient.ts). No Electron imports: the daemon runs as plain Node.
+ *
+ * Framing: one JSON object per line over a Unix socket. The first line from a client is `hello` with the token;
+ * the daemon answers `hello` and closes the connection when the token or the protocol does not match.
+ *
+ * Bump PTY_DAEMON_PROTOCOL whenever a message changes shape or meaning. A daemon only serves clients of its own
+ * protocol, and its socket name carries the number, so an app with a new protocol starts its own daemon and leaves
+ * an older one alone (stage 1 of 0023 — handing live ptys from one daemon to the next is stage 2).
+ */
+
+export const PTY_DAEMON_PROTOCOL = 1
+
+/** Bytes, not characters: a line this long is a broken peer, not a message. */
+export const PTY_DAEMON_MAX_LINE_BYTES = 64 * 1024 * 1024
+
+/** Same depth as the app's mirror (TerminalMirror MIRROR_SCROLLBACK), so an adopted mirror loses nothing. */
+export const PTY_DAEMON_SCROLLBACK = 2000
+
+export interface PtyDaemonTerminalInfo {
+    id: string
+    pid: number
+    cols: number
+    rows: number
+    /** Set once the program ended; the daemon keeps the entry until the app kills it, so the app learns how it ended. */
+    exited: { exitCode: number; signal?: number } | null
+}
+
+export type ClientMessage =
+    | { t: 'hello'; token: string; protocol: number }
+    | {
+          t: 'spawn'
+          rid: number
+          id: string
+          file: string
+          args: string[]
+          cwd: string
+          cols: number
+          rows: number
+          env: Record<string, string>
+          /** The app's mirror before this pty starts (a previous run's saved history), laid into the daemon's copy first. */
+          history?: string
+      }
+    /** Subscribe to a pty and get its history. Output is held for this client until it sends `attached`. */
+    | { t: 'attach'; rid: number; id: string }
+    | { t: 'attached'; id: string }
+    | { t: 'input'; id: string; data: string }
+    | { t: 'resize'; id: string; cols: number; rows: number }
+    /** Cmd+K: the daemon's copy of the history forgets it too. */
+    | { t: 'clear'; id: string }
+    | { t: 'kill'; id: string }
+    | { t: 'list'; rid: number }
+    /** Kill every pty and exit — "Terminate All & Quit". */
+    | { t: 'shutdown' }
+
+export type DaemonMessage =
+    | {
+          t: 'hello'
+          ok: boolean
+          protocol: number
+          pid: number
+          /** Random per daemon start: a different value means the earlier daemon (and its ptys) are gone. */
+          generation: string
+          error?: string
+      }
+    | { t: 'reply'; rid: number; ok: true; pid?: number; terminals?: PtyDaemonTerminalInfo[]; attach?: PtyDaemonAttach }
+    | { t: 'reply'; rid: number; ok: false; error: string }
+    | { t: 'output'; id: string; data: string }
+    | { t: 'exit'; id: string; exitCode: number; signal?: number }
+    /** The screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
+    | { t: 'saved'; id: string; rows: number }
+
+export interface PtyDaemonAttach {
+    pid: number
+    /** Escape sequences that redraw the pty's history and screen, serialized before the hold began. */
+    snapshot: string
+    cols: number
+    rows: number
+    exited: { exitCode: number; signal?: number } | null
+}
+
+/** Splits a byte stream into JSON lines. Returns the unfinished tail to keep. */
+export function takeLines(buffer: string, onLine: (line: string) => void): string {
+    let start = 0
+    let end: number
+    while ((end = buffer.indexOf('\n', start)) >= 0) {
+        const line = buffer.slice(start, end)
+        start = end + 1
+        if (line) onLine(line)
+    }
+    return buffer.slice(start)
+}
+
+/** The socket's file name: the protocol is in it, so daemons of different protocols never share an endpoint. */
+export function socketFileName(protocol = PTY_DAEMON_PROTOCOL): string {
+    return `v${protocol}.sock`
+}

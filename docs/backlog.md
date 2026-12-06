@@ -742,6 +742,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger: 앱을 끈 뒤에도 세션을 계속 돌려야 하는 요구가 실제로 나올 때. 다른 기계의 세션은 2026-12-02 결정 [`0018`](decisions/0018-remote-sessions-over-ssh-and-tmux.md)(ssh + tmux, 설치 없음)로 먼저 풀었다 — 원격 호스트에 훅·Chat·resume 이 모두 필요해지면 이 항목이 다시 트리거된다.
 - Fix direction: 폰 기능 작업과 분리해 따로 기획한다. 터미널 히스토리 원본(결정 [`0008`](decisions/0008-terminal-history-lives-in-main.md))과 폰 서버(결정 [`0009`](decisions/0009-phone-connection-second-server.md))가 main 에 있다는 전제가 함께 바뀐다.
 - 옮길 때 지킬 것(term-loss-1205, 2026-12-06): 화면 지우기 가드(`src/main/screenWipeGuard.ts`, 렌더링 불변식 8)는 pty 출력을 읽는 **모든 곳보다 앞** 한 곳에 있어야 한다 — 데몬으로 pty 를 옮기면 가드도 데몬의 출력 지점으로 같이 옮긴다(입력·resize 시각도 그쪽에서 받아야 1초 창이 맞다). 회귀는 T368·T369·T370. 옮긴 뒤 위 「TUI 에이전트 화면 오류」 항목의 남은 일을 다시 연다.
+- 2026-12-06 1단계 시제품(브랜치 `feat/pty-daemon-1206`, 결정 [`0023`](decisions/0023-terminals-live-in-a-pty-daemon.md), Settings › Terminal «Keep Sessions Across Restarts» PREVIEW · 기본 끔, T371): Node 데몬이 pty·미러·가드를 쥐고, 같은 프로토콜이면 업데이트 뒤 새 앱이 이어 받는다. 가드는 데몬으로 옮겼다(위 조건 충족). 남은 것 — ① 2단계: 프로토콜이 바뀌는 업데이트에서 살아 있는 pty 를 새 데몬으로 넘기기(SCM_RIGHTS) ② 실제 Squirrel 업데이트(서로 다른 서명 판) 확인 ③ TCC 책임 프로세스 ④ 고아 pty 정리(루프 터미널은 사이드바에 없어 단순 비교로는 지우면 안 됨) ⑤ 느린 클라이언트 backpressure ⑥ 종료 창 「세션 남기고 끄기」는 사람 결정 ⑦ 엔드포인트 경쟁(Orca link→rename) ⑧ 「TUI 에이전트 화면 오류」 측정을 데몬 경로에서 다시.
 - Owner: 없음
 
 ### 폰 연결 — N시간 안 쓰면 자동으로 끄기

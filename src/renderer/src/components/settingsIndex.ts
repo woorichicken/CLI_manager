@@ -60,6 +60,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'terminal', title: 'Show Preview on Hover', keywords: 'preview hover' },
     { category: 'terminal', title: 'File Links in Terminal', keywords: 'file link links path click' },
     { category: 'terminal', title: 'App Links in Terminal', keywords: 'app link links scheme url obsidian' },
+    { category: 'terminal', title: 'Keep Sessions Across Restarts', keywords: 'daemon update restart keep sessions alive background process persist' },
     { category: 'chat', title: 'Chat view', keywords: 'chat' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },
     { category: 'chat', title: 'Collapse work', keywords: 'collapse fold tools work' },

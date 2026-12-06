@@ -200,6 +200,11 @@ export interface UserSettings {
      */
     terminalLinkSchemes?: string[]
     /**
+     * Settings › Terminal «Keep Sessions Across Restarts» (Preview, decision 0023, default off): new ptys are spawned
+     * by the terminal daemon instead of the app, so updating or quitting the app does not end them.
+     */
+    keepSessionsAcrossRestarts?: boolean
+    /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
      * the JSON is there (`queues status --json` exits 3 when something is blocked). Empty or unset
@@ -1167,6 +1172,8 @@ export type TerminalEventKind =
     | 'restored'
     /** A view attached to a pty that was already running: a renderer reload, a reopened window, a remount. */
     | 'reattached'
+    /** The app took over a pty the terminal daemon kept running while the app was away (decision 0023). */
+    | 'adopted'
     /** A view never confirmed it had drawn its snapshot; output was released without it. */
     | 'attach-timeout'
     /** The user cleared the terminal (Cmd+K). */

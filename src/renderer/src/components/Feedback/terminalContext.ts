@@ -25,6 +25,7 @@ const EVENT_LEVELS: Record<TerminalEventKind, DiagLogEntry['level']> = {
     reattached: 'warn',
     started: 'log',
     restored: 'log',
+    adopted: 'log',
     cleared: 'log',
     resized: 'log',
     'screen-saved': 'log',

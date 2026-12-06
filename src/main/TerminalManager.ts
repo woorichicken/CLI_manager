@@ -10,6 +10,7 @@ import { readFile } from 'fs/promises'
 import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
+import type { DaemonPty, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -77,6 +78,11 @@ export interface TerminalHistoryProvider {
     snapshot(id: string): Promise<{ data: string; cols: number; rows: number } | null>
     /** The user cleared the terminal (Cmd+K). */
     clear(id: string): void
+    /**
+     * A pty the terminal daemon kept from the previous app run (decision 0023) is taken over: lay its history,
+     * serialized by the daemon, into a fresh mirror before its held output is released.
+     */
+    adopt?(id: string, snapshot: { data: string; cols: number; rows: number }): Promise<void>
 }
 
 /**
@@ -148,6 +154,21 @@ export class TerminalManager {
     private wipeGuards: Map<string, { guard: ScreenWipeGuard; timer: NodeJS.Timeout | null }> = new Map()
 
     readonly events = new TerminalEventBus()
+
+    /**
+     * The terminal daemon (decision 0023). Null: every pty lives in this process, as before. `spawnNew` says where a
+     * new pty goes; ptys the daemon kept from an earlier run are taken over whatever it says (they are running).
+     */
+    private daemon: PtyDaemonClient | null = null
+    private daemonSpawnsNew = false
+    /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
+    private adoptable: Promise<Set<string>> | null = null
+    /**
+     * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
+     * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
+     * within the same tick, so it never needed this.
+     */
+    private daemonStartInput: Map<string, Array<{ data: string; typed: boolean }>> = new Map()
 
     /**
      * Optional hook called for every raw PTY output chunk, after buffering and
@@ -343,6 +364,32 @@ export class TerminalManager {
         this.history = history
     }
 
+    /** Wire the terminal daemon in (decision 0023). Asks it once, now, which ptys it kept from an earlier run. */
+    setPtyDaemon(daemon: PtyDaemonClient, options: { spawnNew: boolean }): void {
+        this.daemon = daemon
+        this.daemonSpawnsNew = options.spawnNew
+        this.adoptable = daemon.list().then(
+            (terminals) => new Set((terminals ?? []).map((t) => t.id)),
+            () => new Set<string>()
+        )
+        // Start the daemon while the window loads: the first terminal would otherwise wait for it (~0.5s), and
+        // a Control API call in that gap finds no pty yet.
+        if (options.spawnNew) void this.adoptable.then(() => daemon.ensure()).catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+    }
+
+    /** Settings › Terminal changed: only ptys opened from now on follow it — a running pty stays where it is. */
+    setDaemonSpawnsNew(spawnNew: boolean): void {
+        this.daemonSpawnsNew = spawnNew
+        if (spawnNew) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+    }
+
+    /** Where a terminal's pty lives — for the event log and the Control API's session details. */
+    ptyOwner(id: string): 'app' | 'daemon' | null {
+        const p = this.terminals.get(id)
+        if (!p) return null
+        return (p as Partial<DaemonPty>).owner === 'daemon' ? 'daemon' : 'app'
+    }
+
     private setupIpc() {
         ipcMain.handle('terminal-create', (_, id: string, cwd: string, cols: number, rows: number, shell?: string) => {
             const size = clampPtySize(cols, rows)
@@ -401,6 +448,7 @@ export class TerminalManager {
         // Clear terminal buffer (Cmd+K) - broadcasts clear event to all windows
         ipcMain.on('terminal-clear', (_, id: string) => {
             this.history?.clear(id)
+            ;(this.terminals.get(id) as Partial<DaemonPty> | undefined)?.clearHistory?.()
             this.events.emit('cleared', id)
             // Broadcast clear event to all windows (renderer will call xterm.clear())
             const channel = `terminal-clear-${id}`
@@ -418,7 +466,7 @@ export class TerminalManager {
      */
     writeInput(id: string, data: string): boolean {
         const ptyProcess = this.terminals.get(id)
-        if (!ptyProcess) return false
+        if (!ptyProcess) return this.queueDaemonStartInput(id, data, true)
         this.wipeGuards.get(id)?.guard.input(data)
 
         if (this.cliTracker) {
@@ -522,9 +570,11 @@ export class TerminalManager {
         let existed = true
         let spawn = this.spawning.get(id)
         if (!spawn && !this.terminals.has(id)) {
-            existed = false
-            spawn = this.spawnWithHistory(id, cwd, cols, rows, shell).finally(() => this.spawning.delete(id))
+            const opening = this.openPty(id, cwd, cols, rows, shell)
+            spawn = opening.then(() => undefined).finally(() => this.spawning.delete(id))
             this.spawning.set(id, spawn)
+            // A pty the daemon kept running counts as existing: its start or resume command must not be typed again.
+            existed = await opening
         }
         if (spawn) await spawn
 
@@ -551,6 +601,37 @@ export class TerminalManager {
         }
     }
 
+    /** True when a pty the daemon kept from an earlier run was taken over; false when a new one started. */
+    private async openPty(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+        if (this.daemon && this.adoptable && (await this.adoptable).has(id)) {
+            ;(await this.adoptable).delete(id)
+            if (await this.adoptFromDaemon(id)) return true
+        }
+        await this.spawnWithHistory(id, cwd, cols, rows, shell)
+        return false
+    }
+
+    private async adoptFromDaemon(id: string): Promise<boolean> {
+        let taken: Awaited<ReturnType<PtyDaemonClient['attach']>> = null
+        try {
+            taken = await this.daemon!.attach(id)
+        } catch (e) {
+            console.warn(`[TerminalManager] daemon attach(${id}) failed:`, e)
+        }
+        if (!taken) return false
+        const { pty: daemonPty, attach } = taken
+        try {
+            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows })
+        } catch (e) {
+            console.warn(`[TerminalManager] history adopt(${id}) failed:`, e)
+        }
+        this.registerPty(id, daemonPty, attach.cols, attach.rows, false)
+        // Main's mirror holds the snapshot now; what the daemon held for us follows it, in order (invariant 6).
+        daemonPty.confirmAttached()
+        if (attach.exited) daemonPty.emitExit(attach.exited)
+        return true
+    }
+
     private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<void> {
         try {
             await this.history?.prepare(id, cols, rows)
@@ -558,7 +639,48 @@ export class TerminalManager {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)
         }
+        if (this.daemon && this.daemonSpawnsNew) {
+            try {
+                await this.createDaemonTerminal(id, cwd, cols, rows, shell)
+                return
+            } catch (e) {
+                // A session must still start: it lives in this process then, as it did before the daemon.
+                console.warn(`[TerminalManager] daemon spawn(${id}) failed; starting it in the app:`, e)
+            }
+        }
         this.createTerminal(id, cwd, cols, rows, shell)
+        const leftover = this.daemonStartInput.get(id)
+        this.daemonStartInput.delete(id)
+        for (const { data, typed } of leftover ?? []) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
+    }
+
+    private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
+        const { file, args, env } = this.spawnSpec(id, requestedShell)
+        this.daemonStartInput.set(id, [])
+        try {
+            // The daemon's copy of the history starts where main's does (a previous run's saved scrollback).
+            const history = (await this.history?.snapshot(id).catch(() => null))?.data
+            const daemonPty = await this.daemon!.spawn({ id, file, args, cwd, cols, rows, env, ...(history ? { history } : {}) })
+            if (this.terminals.has(id)) {
+                daemonPty.kill()
+                return
+            }
+            this.registerPty(id, daemonPty, cols, rows, false)
+        } finally {
+            const queued = this.daemonStartInput.get(id) ?? []
+            this.daemonStartInput.delete(id)
+            // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
+            if (this.terminals.has(id)) for (const { data, typed } of queued) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
+            else if (queued.length > 0) this.daemonStartInput.set(id, queued)
+        }
+    }
+
+    /** True when the input waits for a daemon pty that is starting (see `daemonStartInput`). */
+    private queueDaemonStartInput(id: string, data: string, typed: boolean): boolean {
+        const queued = this.daemonStartInput.get(id)
+        if (!queued) return false
+        queued.push({ data, typed })
+        return true
     }
 
     private holdOutput(id: string): number {
@@ -766,6 +888,7 @@ export class TerminalManager {
     public writeToTerminal(id: string, data: string): void {
         try {
             const ptyProcess = this.terminals.get(id)
+            if (!ptyProcess) this.queueDaemonStartInput(id, data, false)
             if (ptyProcess) {
                 this.wipeGuards.get(id)?.guard.input(data)
                 ptyProcess.write(data)
@@ -778,8 +901,10 @@ export class TerminalManager {
     /**
      * Kill all terminal processes
      */
-    killAll(): void {
+    killAll(options: { keepDaemonPtys?: boolean } = {}): void {
         for (const [id, ptyProcess] of this.terminals) {
+            // Updating the app: the daemon's ptys are the point of it (decision 0023) — let go of them, do not end them.
+            if (options.keepDaemonPtys && (ptyProcess as Partial<DaemonPty>).owner === 'daemon') continue
             try {
                 ptyProcess.kill()
                 console.log(`Killed terminal: ${id}`)
@@ -787,6 +912,8 @@ export class TerminalManager {
                 console.error(`Failed to kill terminal ${id}:`, e)
             }
         }
+        if (options.keepDaemonPtys) this.daemon?.disconnect()
+        else this.daemon?.shutdown()
         for (const id of [...this.holds.keys()]) {
             this.clearHolds(id)
         }
@@ -807,6 +934,20 @@ export class TerminalManager {
             return
         }
 
+        const { file, args, env } = this.spawnSpec(id, requestedShell)
+        const ptyProcess = pty.spawn(file, args, {
+            name: 'xterm-256color',
+            cols,
+            rows,
+            cwd,
+            encoding: 'utf8',  // Enable UTF-8 for Korean/CJK input
+            env
+        })
+        this.registerPty(id, ptyProcess, cols, rows, true)
+    }
+
+    /** The shell, its arguments and its environment — the same wherever the pty is spawned (here or in the daemon). */
+    private spawnSpec(id: string, requestedShell?: string): { file: string; args: string[]; env: Record<string, string> } {
         // Resolve shell with validation and fallback
         const shell = this.resolveShell(requestedShell)
         console.log(`Creating terminal with shell: ${shell}`)
@@ -817,12 +958,9 @@ export class TerminalManager {
         // Windows shells (PowerShell, cmd) don't use --login flag
         const shellArgs = os.platform() === 'win32' ? [] : ['--login']
 
-        const ptyProcess = pty.spawn(shell, shellArgs, {
-            name: 'xterm-256color',
-            cols,
-            rows,
-            cwd,
-            encoding: 'utf8',  // Enable UTF-8 for Korean/CJK input
+        return {
+            file: shell,
+            args: shellArgs,
             env: {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',
@@ -835,12 +973,37 @@ export class TerminalManager {
                 // Ensure UTF-8 locale for proper Korean input
                 LANG: process.env.LANG || 'en_US.UTF-8',
                 LC_ALL: process.env.LC_ALL || 'en_US.UTF-8'
-            } as any
-        })
+            } as Record<string, string>
+        }
+    }
+
+    /**
+     * Track a started pty and route its output. `guarded`: run the screen-wipe guard here. A daemon pty is guarded
+     * in the daemon — its output reaches the daemon first, also while no app is attached — so not twice.
+     */
+    private registerPty(id: string, ptyProcess: any, cols: number, rows: number, guarded: boolean): void {
+        this.clearWipeGuard(id)
+        if (!guarded) {
+            // Registered and announced first: a daemon pty may already have printed (its output waits in the
+            // DaemonPty), and subscribing hands that over at once — the mirror attaches on 'created' and must see it.
+            this.terminals.set(id, ptyProcess)
+            this.sizes.set(id, { cols, rows })
+            this.events.emit('created', id, cols, rows)
+            ;(ptyProcess as DaemonPty).onScreenSaved = (savedRows) => this.events.emit('screenSaved', id, savedRows)
+            ptyProcess.onData((data: string) => {
+                if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)
+            })
+            ptyProcess.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
+                this.exitedPtys.add(ptyProcess)
+                if (this.terminals.get(id) === ptyProcess) {
+                    this.events.emit('exited', id, { by: 'program', exitCode, signal: signal || undefined })
+                }
+            })
+            return
+        }
 
         // One place decides for the renderer, the mirror and every other reader: they all get what the guard passes.
         const wipe = { guard: new ScreenWipeGuard(rows), timer: null as NodeJS.Timeout | null }
-        this.clearWipeGuard(id)
         this.wipeGuards.set(id, wipe)
         const releaseHeld = () => {
             wipe.timer = null

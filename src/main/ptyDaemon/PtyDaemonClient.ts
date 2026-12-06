@@ -1,0 +1,376 @@
+/**
+ * The app's side of the terminal daemon (decision 0023): starts the daemon when none answers, talks to it over its
+ * Unix socket, and hands TerminalManager pty objects that look like node-pty's (pid · write · resize · kill · onData
+ * · onExit) so the rest of the app does not care where a pty lives.
+ *
+ * Endpoint: `<userData>/pty-daemon/` (0700) holds `token` (0600), `daemon.log`, `daemon.pid` and the socket
+ * `v<protocol>.sock` (0600). A socket path longer than macOS allows (104 bytes) moves to a short folder under the
+ * temp directory named by a hash of the long one.
+ */
+import net from 'net'
+import fs from 'fs'
+import path from 'path'
+import os from 'os'
+import { spawn } from 'child_process'
+import { createHash, randomBytes } from 'crypto'
+import {
+    ClientMessage,
+    DaemonMessage,
+    PTY_DAEMON_PROTOCOL,
+    PtyDaemonAttach,
+    PtyDaemonTerminalInfo,
+    socketFileName,
+    takeLines
+} from './protocol'
+
+/** `sun_path` is 104 bytes on macOS including the terminating NUL. */
+const MAX_SOCKET_PATH_BYTES = 103
+/** A started daemon answers within this, or the app gives up and keeps ptys in its own process. */
+const LAUNCH_TIMEOUT_MS = 8_000
+const CONNECT_RETRY_MS = 100
+const REQUEST_TIMEOUT_MS = 10_000
+
+export interface PtyDaemonPaths {
+    dir: string
+    socket: string
+    token: string
+    log: string
+}
+
+export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
+    const dir = path.join(userData, 'pty-daemon')
+    let socket = path.join(dir, socketFileName())
+    if (Buffer.byteLength(socket) > MAX_SOCKET_PATH_BYTES) {
+        const hash = createHash('sha256').update(dir).digest('hex').slice(0, 12)
+        socket = path.join(os.tmpdir(), `climanager-pty-${hash}`, socketFileName())
+    }
+    return { dir, socket, token: path.join(dir, 'token'), log: path.join(dir, 'daemon.log') }
+}
+
+/** A pty the daemon owns, shaped like the node-pty object TerminalManager already uses. */
+export class DaemonPty {
+    private dataListeners: Array<(data: string) => void> = []
+    private exitListeners: Array<(exit: { exitCode: number; signal?: number }) => void> = []
+    /** Output and an exit that came before TerminalManager listened — kept, not dropped. */
+    private early: string[] = []
+    private earlyExit: { exitCode: number; signal?: number } | null = null
+    /** The daemon's screen-wipe guard moved a wiped screen into the scrollback (rendering invariant 8). */
+    onScreenSaved?: (rows: number) => void
+    readonly owner = 'daemon' as const
+
+    constructor(
+        private readonly client: PtyDaemonClient,
+        readonly id: string,
+        readonly pid: number
+    ) {}
+
+    onData(listener: (data: string) => void): void {
+        this.dataListeners.push(listener)
+        const early = this.early.splice(0)
+        if (early.length > 0) listener(early.join(''))
+    }
+
+    onExit(listener: (exit: { exitCode: number; signal?: number }) => void): void {
+        this.exitListeners.push(listener)
+        if (this.earlyExit) listener(this.earlyExit)
+    }
+
+    write(data: string): void {
+        this.client.send({ t: 'input', id: this.id, data })
+    }
+
+    resize(cols: number, rows: number): void {
+        this.client.send({ t: 'resize', id: this.id, cols, rows })
+    }
+
+    kill(): void {
+        this.client.send({ t: 'kill', id: this.id })
+        this.client.forget(this.id, this)
+    }
+
+    /** The view-side history (main's mirror) was cleared: the daemon's copy forgets it too. */
+    clearHistory(): void {
+        this.client.send({ t: 'clear', id: this.id })
+    }
+
+    /** The adopted history is drawn into main's mirror: the daemon may release the output it held for us. */
+    confirmAttached(): void {
+        this.client.send({ t: 'attached', id: this.id })
+    }
+
+    /** @internal */
+    emitData(data: string): void {
+        if (this.dataListeners.length === 0) this.early.push(data)
+        for (const listener of this.dataListeners) listener(data)
+    }
+
+    /** @internal */
+    emitExit(exit: { exitCode: number; signal?: number }): void {
+        if (this.exitListeners.length === 0) this.earlyExit = exit
+        for (const listener of this.exitListeners) listener(exit)
+    }
+}
+
+type Pending = { resolve: (m: Extract<DaemonMessage, { t: 'reply' }>) => void; timer: NodeJS.Timeout }
+
+export interface PtyDaemonLaunch {
+    /** The app's own executable; run with ELECTRON_RUN_AS_NODE=1. */
+    execPath: string
+    /** Bundled daemon entry (out/main/ptyDaemon.js). */
+    entry: string
+}
+
+export class PtyDaemonClient {
+    private socket: net.Socket | null = null
+    private connecting: Promise<void> | null = null
+    private nextRid = 1
+    private pending = new Map<number, Pending>()
+    private ptys = new Map<string, DaemonPty>()
+    /** The daemon this client talks to (pid · generation), once connected. */
+    daemon: { pid: number; generation: string } | null = null
+    /** The connection dropped (the daemon died): every pty it held is gone. */
+    onLost?: () => void
+
+    constructor(
+        readonly paths: PtyDaemonPaths,
+        private readonly launch: PtyDaemonLaunch
+    ) {}
+
+    /** Connects, starting the daemon first when none answers. */
+    ensure(): Promise<void> {
+        if (this.socket && !this.socket.destroyed) return Promise.resolve()
+        if (!this.connecting) {
+            this.connecting = this.connectOrLaunch().finally(() => {
+                this.connecting = null
+            })
+        }
+        return this.connecting
+    }
+
+    get connected(): boolean {
+        return Boolean(this.socket && !this.socket.destroyed && this.daemon)
+    }
+
+    async spawn(request: Omit<Extract<ClientMessage, { t: 'spawn' }>, 't' | 'rid'>): Promise<DaemonPty> {
+        await this.ensure()
+        // Registered before asking: the first output can arrive in the same read as the reply.
+        const p = new DaemonPty(this, request.id, 0)
+        this.ptys.set(request.id, p)
+        const reply = await this.request({ t: 'spawn', rid: 0, ...request })
+        if (!reply.ok) {
+            this.forget(request.id, p)
+            throw new Error(`pty daemon could not start ${request.id}: ${reply.error}`)
+        }
+        ;(p as { pid: number }).pid = reply.pid!
+        return p
+    }
+
+    /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
+    async list(): Promise<PtyDaemonTerminalInfo[] | null> {
+        try {
+            await this.connectExisting()
+        } catch {
+            return null
+        }
+        const reply = await this.request({ t: 'list', rid: 0 })
+        return reply.ok ? reply.terminals ?? [] : null
+    }
+
+    /**
+     * Subscribe to a pty the daemon already runs (one the previous app left behind). Output is held until
+     * `confirmAttached` — the caller lays the snapshot into main's mirror first. Null when the daemon has no such pty.
+     */
+    async attach(id: string): Promise<{ pty: DaemonPty; attach: PtyDaemonAttach } | null> {
+        await this.ensure()
+        const p = new DaemonPty(this, id, 0)
+        // Registered before asking: held output can follow the reply in the same read.
+        this.ptys.set(id, p)
+        const reply = await this.request({ t: 'attach', rid: 0, id })
+        if (!reply.ok || !reply.attach) {
+            if (this.ptys.get(id) === p) this.ptys.delete(id)
+            return null
+        }
+        ;(p as { pid: number }).pid = reply.attach.pid
+        return { pty: p, attach: reply.attach }
+    }
+
+    /** "Terminate All & Quit": end every pty and the daemon. */
+    shutdown(): void {
+        this.send({ t: 'shutdown' })
+    }
+
+    /** The app is going away; the daemon and its ptys stay. */
+    disconnect(): void {
+        this.socket?.end()
+        this.socket = null
+        this.daemon = null
+    }
+
+    /** @internal */
+    send(message: ClientMessage): void {
+        if (!this.socket || this.socket.destroyed) return
+        this.socket.write(JSON.stringify(message) + '\n')
+    }
+
+    /** @internal */
+    forget(id: string, p: DaemonPty): void {
+        if (this.ptys.get(id) === p) this.ptys.delete(id)
+    }
+
+    private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
+        const rid = this.nextRid++
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                this.pending.delete(rid)
+                resolve({ t: 'reply', rid, ok: false, error: 'timeout' })
+            }, REQUEST_TIMEOUT_MS)
+            this.pending.set(rid, { resolve, timer })
+            this.send({ ...message, rid } as ClientMessage)
+        })
+    }
+
+    private async connectOrLaunch(): Promise<void> {
+        try {
+            await this.connectExisting()
+            return
+        } catch { /* nothing answers: start one */ }
+        this.startDaemon()
+        const deadline = Date.now() + LAUNCH_TIMEOUT_MS
+        let lastError: unknown = null
+        while (Date.now() < deadline) {
+            try {
+                await this.connectExisting()
+                return
+            } catch (e) {
+                lastError = e
+                await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS))
+            }
+        }
+        throw new Error(`pty daemon did not answer within ${LAUNCH_TIMEOUT_MS}ms: ${String(lastError)}`)
+    }
+
+    private greeting: Promise<void> | null = null
+
+    /** One connection attempt at a time: terminals attach all at once at startup. */
+    private connectExisting(): Promise<void> {
+        if (this.socket && !this.socket.destroyed && this.daemon) return Promise.resolve()
+        if (!this.greeting) {
+            this.greeting = this.greet().finally(() => {
+                this.greeting = null
+            })
+        }
+        return this.greeting
+    }
+
+    private greet(): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const token = this.readToken()
+            if (!token) {
+                reject(new Error('no token'))
+                return
+            }
+            const socket = net.connect(this.paths.socket)
+            socket.setEncoding('utf8')
+            let buffer = ''
+            let greeted = false
+            socket.once('error', (e) => {
+                if (!greeted) reject(e)
+            })
+            socket.on('data', (chunk: string) => {
+                buffer = takeLines(buffer + chunk, (line) => {
+                    let m: DaemonMessage
+                    try {
+                        m = JSON.parse(line)
+                    } catch {
+                        return
+                    }
+                    if (!greeted) {
+                        if (m.t !== 'hello' || !m.ok) {
+                            socket.destroy()
+                            reject(new Error(`pty daemon refused: ${m.t === 'hello' ? m.error ?? 'refused' : 'no hello'}`))
+                            return
+                        }
+                        greeted = true
+                        this.socket = socket
+                        this.daemon = { pid: m.pid, generation: m.generation }
+                        resolve()
+                        return
+                    }
+                    this.dispatch(m)
+                })
+            })
+            socket.on('close', () => {
+                if (this.socket !== socket) return
+                this.socket = null
+                this.daemon = null
+                for (const { resolve: answer, timer } of this.pending.values()) {
+                    clearTimeout(timer)
+                    answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })
+                }
+                this.pending.clear()
+                // The daemon is gone (a crash, or someone killed it): so are its ptys, as a crashed app's were.
+                const lost = [...this.ptys.values()]
+                this.ptys.clear()
+                for (const p of lost) p.emitExit({ exitCode: -1 })
+                this.onLost?.()
+            })
+            socket.write(JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL } satisfies ClientMessage) + '\n')
+        })
+    }
+
+    private dispatch(m: DaemonMessage): void {
+        switch (m.t) {
+            case 'reply': {
+                const waiting = this.pending.get(m.rid)
+                if (!waiting) return
+                clearTimeout(waiting.timer)
+                this.pending.delete(m.rid)
+                waiting.resolve(m)
+                return
+            }
+            case 'output':
+                this.ptys.get(m.id)?.emitData(m.data)
+                return
+            case 'exit':
+                this.ptys.get(m.id)?.emitExit({ exitCode: m.exitCode, ...(m.signal ? { signal: m.signal } : {}) })
+                return
+            case 'saved':
+                this.ptys.get(m.id)?.onScreenSaved?.(m.rows)
+                return
+        }
+    }
+
+    private readToken(): string | null {
+        try {
+            return fs.readFileSync(this.paths.token, 'utf8').trim() || null
+        } catch {
+            return null
+        }
+    }
+
+    private startDaemon(): void {
+        fs.mkdirSync(this.paths.dir, { recursive: true, mode: 0o700 })
+        fs.chmodSync(this.paths.dir, 0o700)
+        fs.mkdirSync(path.dirname(this.paths.socket), { recursive: true, mode: 0o700 })
+        // A token only this user can read: another account on the Mac cannot drive these shells even if it reaches the socket.
+        if (!this.readToken()) fs.writeFileSync(this.paths.token, randomBytes(32).toString('hex') + '\n', { mode: 0o600 })
+        const out = fs.openSync(this.paths.log, 'a', 0o600)
+        try {
+            const child = spawn(this.launch.execPath, [this.launch.entry], {
+                // Its own session: the app quitting (or being killed) does not hang up the daemon or its shells.
+                detached: true,
+                stdio: ['ignore', out, out],
+                cwd: this.paths.dir,
+                env: {
+                    ...process.env,
+                    ELECTRON_RUN_AS_NODE: '1',
+                    CLIMANAGER_PTY_DAEMON_DIR: this.paths.dir,
+                    CLIMANAGER_PTY_DAEMON_SOCKET: this.paths.socket
+                }
+            })
+            child.unref()
+        } finally {
+            fs.closeSync(out)
+        }
+    }
+}
