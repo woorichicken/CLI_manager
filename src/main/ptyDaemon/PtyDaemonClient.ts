@@ -589,6 +589,9 @@ export class PtyDaemonClient {
             fs.linkSync(scratch, this.paths.token)
         } catch (e) {
             if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+            // One that is there but empty (cut short by an older app, or emptied by hand) would refuse every start for
+            // good: replaced, whole, in one rename.
+            if (!this.readToken()) fs.renameSync(scratch, this.paths.token)
         } finally {
             fs.rmSync(scratch, { force: true })
         }
