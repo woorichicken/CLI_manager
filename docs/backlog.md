@@ -19,6 +19,17 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
+- Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
+- Evidence:
+  1. `src/main/plugins/PluginServer.ts:200-204` — 서버 로그가 `PluginServer.logLines` 와 `PluginManager` 의 `Live.log` 두 곳에 200줄씩 이중 저장된다. `PluginServer.log` getter 는 앱 코드에서 더 이상 읽지 않는다(직접 `PluginServer` 유닛 시험 T218 만 사용 — 플러그인당 최대 ~200KB 중복).
+  2. `src/main/plugins/PluginManager.ts:42` (`PANEL_TOKEN_URL`) · `src/main/plugins/pluginPanel.ts:150-152` (`cleanUrl`) — `climanager-plugin://plugin/[^/\s)]+/` 패턴이 토큰 뒤 `/` 를 요구한다. `climanager-plugin://plugin/<token>` 처럼 `/` 없이 적은 개발자 로그에는 토큰이 남는다(`docs/decisions/0016`·`docs/architecture/plugins.md` 의 "never enters the log" / "never leaks" 표현이 과장).
+  3. `src/renderer/src/components/Plugins/PluginPanelView.tsx:51` — `data.text` 를 길이 자름 없이 `window.api.logPluginPanelError` IPC 로 넘긴다. 브리지(1,000자 상한)를 우회한 raw `postMessage` 가 거대 문자열을 보내면 main `recordPanelLog` 가 `appendLog` 의 500자 절단 전에 정규식 2번을 전체 문자열에 돌린다.
+- Why deferred: 세 건 모두 차단 결함이 아닌 MINOR 라 #318(GO) 머지 뒤 후속 정리로 분리했다.
+- Trigger: 플러그인 개발 ②(패널 피드백) 구현이나 `src/main/plugins/` (`PluginServer`·`PluginManager`·`pluginPanel`·`PluginPanelView`) 를 다시 만질 때 함께 정리한다.
+- Fix direction: (1) `PluginServer` 에 `onLog` 가 주어지면 내부 `logLines` 저장을 생략하거나 로그 버퍼를 한 곳으로 통합(T218 의 `PluginServer` 단독 시험 유지). (2) `PANEL_TOKEN_URL`·`cleanUrl` 의 뒤 `/` 를 선택(`/?`)으로 바꾸고 토큰 없는 꼬리 처리 + 단위 시험 추가. (3) `PluginPanelView.tsx:51` 과 `PluginManager.recordPanelLog` 입구에서 문자열을 먼저 상한(예: 1,000자)으로 자른 뒤 정규식을 적용.
+- Owner: 없음
+
 ### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
 - Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
 - Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림). 12-05 갈래 3: 진짜 claude 2.1.337 수동 `/compact` 가 `ESC[H`+줄마다 `ESC[2K` 로 화면 줄을 지움을 녹화로 확정(T368). 갈래 4(PR #312, 838affe — 제보 셋에 코멘트, 보류 유지): 그 지우기 앞에 `ESC[2J` 를 넣어 화면을 스크롤백으로 올림 — 렌더링 불변식 8, T369·T370. **idle 자동 압축이 같은 지우기인지는 아직 미재현**이라 「Compacted while idle」 제보가 고쳐졌다고는 못 한다. #312 에 남은 한계(독립 리뷰 `~/Downloads/_batches/term-loss-1205/reports/review-a11.md`): F1 T369 녹화 재생이 50ms 보류 내보내기를 흉내 내지 않는다(지우기가 50ms 넘게 끊긴 녹화면 앱과 셈이 다르다) · F3 Enter 뒤 1초 안에 끝난 `/compact` 는 키 창에 걸려 안 올라간다(실측 5.7초) · 실제 Codex 오탐 0 은 사용량 한도로 답이 안 흐른 시작·끝 화면뿐인 녹화에서 잰 것 — 답이 흐르는 Codex 녹화로 다시 잴 것.
