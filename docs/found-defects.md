@@ -30,6 +30,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: pty-daemon-develop-1206 5단계.
 - Fix direction: 연결 끊김을 `exit` 와 다른 사건으로 올리고(generation 비교) 화면에 「Terminal host stopped — Restart」 한 줄.
 
+### 🐛 터미널 데몬 — spawn 직후 연결이 끊기면 데몬에 주인 없는 셸이 남는다
+- Date: 2026-12-06
+- Where: `src/main/ptyDaemon/PtyDaemonClient.ts` `spawn` — 답 전에 연결이 끊기면(`disconnected`) 앱은 그 세션을 자기 안에서 띄우지만, 데몬은 이미 받은 spawn 으로 셸을 띄웠을 수 있다. 끊긴 연결로는 kill 을 못 보내고(예전 코드의 kill 은 소켓이 없어 아무것도 안 갔다), 다시 붙어 그 id 를 지우면 다른 앱이 띄운 같은 id 를 지울 수 있다.
+- What: 데몬 쪽 셸이 남아, 다음 앱 실행이 그 세션을 이어받으면 이번 실행에서 친 것과 다른 셸이 나온다(T380 4A `test.fail`). 연결이 데몬 살아 있는 채로 끊기는 경우(데몬의 stall 끊기 등)에만.
+- Surfaced by: pty-daemon-review2-agy-1206 #4A.
+- Fix direction: 사람이 정할 것 — spawn 에 nonce 를 실어 데몬이 기억하고 「이 nonce 로 띄운 것만 kill」(메시지 모양이 바뀌므로 `PTY_DAEMON_PROTOCOL` 올림).
+
 ### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
 - Date: 2026-12-06
 - Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.
