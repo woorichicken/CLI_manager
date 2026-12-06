@@ -30,6 +30,12 @@ const MAX_SOCKET_PATH_BYTES = 103
 const LAUNCH_TIMEOUT_MS = 8_000
 const CONNECT_RETRY_MS = 100
 const REQUEST_TIMEOUT_MS = 10_000
+/**
+ * After the daemon could not be reached or started, new terminals start in the app for this long without asking again
+ * — a daemon that is alive but silent would otherwise cost every new terminal the whole launch wait (Orca
+ * DEGRADED_DAEMON_RECOVERY_RETRY_MS, degraded-daemon-fresh-spawn-routing.ts — 04039cd, MIT).
+ */
+const RETRY_AFTER_FAILURE_MS = 30_000
 /** How long quitting waits for the daemon to confirm it ended every pty. */
 const SHUTDOWN_WAIT_MS = 3_000
 /** A daemon answers hello at once; an endpoint that does not (a hung process, or not a daemon) is given up on. */
@@ -212,13 +218,26 @@ export class PtyDaemonClient {
     /** Connects, starting the daemon first when none answers. */
     ensure(): Promise<void> {
         if (this.socket && !this.socket.destroyed) return Promise.resolve()
+        if (!this.connecting && this.failure && Date.now() < this.failure.until) return Promise.reject(this.failure.error)
         if (!this.connecting) {
-            this.connecting = this.connectOrLaunch().finally(() => {
-                this.connecting = null
-            })
+            this.connecting = this.connectOrLaunch()
+                .then(
+                    () => {
+                        this.failure = null
+                    },
+                    (e: unknown) => {
+                        this.failure = { error: e, until: Date.now() + RETRY_AFTER_FAILURE_MS }
+                        throw e
+                    }
+                )
+                .finally(() => {
+                    this.connecting = null
+                })
         }
         return this.connecting
     }
+
+    private failure: { error: unknown; until: number } | null = null
 
     get connected(): boolean {
         return Boolean(this.socket && !this.socket.destroyed && this.daemon)
