@@ -30,6 +30,8 @@ const MAX_SOCKET_PATH_BYTES = 103
 const LAUNCH_TIMEOUT_MS = 8_000
 const CONNECT_RETRY_MS = 100
 const REQUEST_TIMEOUT_MS = 10_000
+/** How long quitting waits for the daemon to confirm it ended every pty. */
+const SHUTDOWN_WAIT_MS = 3_000
 /** A daemon answers hello at once; an endpoint that does not (a hung process, or not a daemon) is given up on. */
 const HELLO_TIMEOUT_MS = 2_000
 /** A dropped connection: tries to reach the same daemon again before its ptys count as lost (Orca: 5 within 60 s). */
@@ -140,7 +142,7 @@ export class DaemonPty {
 
     /** The adopted history is drawn into main's mirror: the daemon may release the output it held for us. */
     confirmAttached(): void {
-        this.client.send({ t: 'attached', id: this.id })
+        this.client.send({ t: 'attached', id: this.id, ...this.fence() })
     }
 
     private fence(): { gen?: string } {
@@ -282,9 +284,17 @@ export class PtyDaemonClient {
         void this.connectExisting().then(() => this.send({ t: 'kill', id, gen }), () => undefined)
     }
 
-    /** "Terminate All & Quit": end every pty and the daemon. */
-    shutdown(): void {
-        this.send({ t: 'shutdown' })
+    /**
+     * "Terminate All & Quit": end every pty and the daemon. Resolves once the daemon answered (every pty ended) — or
+     * after SHUTDOWN_WAIT_MS, so quitting never hangs on a daemon that does not answer. Await it before the app goes:
+     * a message still in this process's write buffer goes with it.
+     */
+    shutdown(): Promise<void> {
+        if (!this.socket || this.socket.destroyed) return Promise.resolve()
+        return Promise.race([
+            this.request({ t: 'shutdown', rid: 0 }).then(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))
+        ])
     }
 
     /** The app is going away; the daemon and its ptys stay. */

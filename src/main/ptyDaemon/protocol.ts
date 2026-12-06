@@ -15,11 +15,17 @@
  * from the client, on input/resize/clear/kill — so a pty that ended or was killed is never mistaken for the one that
  * took its id next (Orca `incarnationId`). Backlog per (client, session) with keep-tail and `gap` instead of
  * disconnecting a stalled client.
+ *
+ * 3 (2026-12-07, fifth review): `attached` names the incarnation it confirms, and an attach drops the client's queue on
+ * any other incarnation of the id (Orca detaches the earlier attach). `shutdown` carries a `rid` and is answered once
+ * every pty has been ended (Orca answers shutdown after disposing — daemon-shutdown-requests.ts).
  */
-export const PTY_DAEMON_PROTOCOL = 2
+export const PTY_DAEMON_PROTOCOL = 3
 
 /** Bytes, not characters: a line this long is a broken peer, not a message. */
 export const PTY_DAEMON_MAX_LINE_BYTES = 64 * 1024 * 1024
+/** Before hello: the only line allowed is the hello. */
+export const PTY_DAEMON_MAX_HELLO_LINE_BYTES = 64 * 1024
 
 /**
  * The sizes a daemon accepts (G2). The app never sends others: TerminalManager's clampPtySize keeps every size in
@@ -77,7 +83,11 @@ export type ClientMessage =
       }
     /** Subscribe to a pty and get its history. Output is held for this client until it sends `attached`. */
     | { t: 'attach'; rid: number; id: string }
-    | { t: 'attached'; id: string }
+    /**
+     * `gen`: the incarnation the attach answered. Without it the daemon takes this client's unconfirmed attach of that
+     * id — there is at most one, since an attach drops the client's queue on any other incarnation of the id.
+     */
+    | { t: 'attached'; id: string; gen?: string }
     /**
      * `gen` on input/resize/clear/kill: only that incarnation is acted on. One that is gone answers `exit` (input,
      * resize, clear) or nothing (kill) — a late kill never ends the pty that took the id next (Orca fenced termination).
@@ -89,7 +99,7 @@ export type ClientMessage =
     | { t: 'kill'; id: string; gen?: string }
     | { t: 'list'; rid: number }
     /** Kill every pty and exit — "Terminate All & Quit". */
-    | { t: 'shutdown' }
+    | { t: 'shutdown'; rid: number }
 
 export type DaemonMessage =
     | {

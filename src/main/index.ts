@@ -4868,7 +4868,8 @@ app.on('before-quit', async (event) => {
     // Automated tests must never be blocked by the quit confirmation dialog
     if (process.env.CLIMANGER_TEST_USERDATA) {
         isQuitting = true
-        terminalManager.killAll()
+        event.preventDefault()
+        void terminalManager.killAll().finally(() => app.quit())
         return
     }
 
@@ -4912,11 +4913,8 @@ app.on('before-quit', async (event) => {
         // Session IDs preserved — validateCliSessionIds() cleans up on next startup
         isQuitting = true
         await saveHistoryBeforeQuit()
-        terminalManager.killAll()
-        // Quit after a short delay to ensure cleanup (use quit() not exit() for proper cleanup)
-        setTimeout(() => {
-            app.quit()
-        }, 100)
+        await terminalManager.killAll()
+        app.quit()
     }
     // Cancel (2) - do nothing, stay open
 })
@@ -4953,7 +4951,7 @@ function createTray(): void {
             click: async () => {
                 isQuitting = true
                 await saveHistoryBeforeQuit()
-                terminalManager.killAll()
+                await terminalManager.killAll()
                 app.quit()
             }
         }

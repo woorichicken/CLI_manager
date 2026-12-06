@@ -979,7 +979,8 @@ export class TerminalManager {
     /**
      * Kill all terminal processes
      */
-    killAll(options: { keepDaemonPtys?: boolean } = {}): void {
+    /** Resolves once the daemon confirmed it ended its ptys too (bounded) — quit after it, not before. */
+    killAll(options: { keepDaemonPtys?: boolean } = {}): Promise<void> {
         for (const [id, ptyProcess] of this.terminals) {
             // Updating the app: the daemon's ptys are the point of it (decision 0023) — let go of them, do not end them.
             if (options.keepDaemonPtys && (ptyProcess as Partial<DaemonPty>).owner === 'daemon') continue
@@ -990,8 +991,9 @@ export class TerminalManager {
                 console.error(`Failed to kill terminal ${id}:`, e)
             }
         }
+        let daemonEnded: Promise<void> = Promise.resolve()
         if (options.keepDaemonPtys) this.daemon?.disconnect()
-        else this.daemon?.shutdown()
+        else if (this.daemon) daemonEnded = this.daemon.shutdown()
         for (const id of [...this.holds.keys()]) {
             this.clearHolds(id)
         }
@@ -1003,6 +1005,7 @@ export class TerminalManager {
         }
         this.terminals.clear()
         this.outputBuffers.clear()
+        return daemonEnded
     }
 
     private createTerminal(id: string, cwd: string, cols: number = PTY_DEFAULT_COLS, rows: number = PTY_DEFAULT_ROWS, requestedShell?: string) {

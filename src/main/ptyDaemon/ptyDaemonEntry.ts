@@ -33,6 +33,7 @@ import {
     ClientMessage,
     DaemonMessage,
     PTY_DAEMON_MAX_LINE_BYTES,
+    PTY_DAEMON_MAX_HELLO_LINE_BYTES,
     PTY_DAEMON_PROTOCOL,
     PTY_DAEMON_SCROLLBACK,
     PtyDaemonTerminalInfo,
@@ -477,6 +478,9 @@ function handle(client: net.Socket, m: ClientMessage): void {
                 send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
                 return
             }
+            // This client asks for what runs under the id now: what an earlier incarnation of it still owes this client
+            // is not wanted any more (Orca: an attach detaches the earlier one — terminal-host-session-create.ts:68-70).
+            for (const other of [...(clients.get(client) ?? [])]) if (other !== h && other.id === h.id) unsubscribe(other, client)
             // A fresh queue, held until `attached`: the snapshot below covers everything before it. One that ended
             // already still sends its exit — after the confirmation, like any other.
             const d = newDelivery(false)
@@ -525,7 +529,9 @@ function handle(client: net.Socket, m: ClientMessage): void {
             // The pty may be gone from the list already (another client killed or respawned the id): its queue for this
             // client is still there and still owes it the output and the exit (third review #2).
             const hostsOf = clients.get(client)
-            const h = [...(hostsOf ?? [])].find((x) => x.id === m.id && x.clients.get(client)?.confirmed === false)
+            const h = [...(hostsOf ?? [])].find(
+                (x) => x.id === m.id && (m.gen === undefined || x.gen === m.gen) && x.clients.get(client)?.confirmed === false
+            )
             const d = h?.clients.get(client)
             if (!h || !d) return
             d.confirmed = true
@@ -584,10 +590,22 @@ function handle(client: net.Socket, m: ClientMessage): void {
             dispose(h)
             return
         }
-        case 'shutdown':
+        case 'shutdown': {
             log('shutdown requested')
             for (const h of [...hosted.values()]) dispose(h)
-            process.exit(0)
+            // Answered once every pty is ended, so an app that quits right after knows it reached the daemon. The exit
+            // waits for the answer to be written, or a second at most.
+            const exit = setTimeout(() => process.exit(0), 1_000)
+            try {
+                client.write(JSON.stringify({ t: 'reply', rid: m.rid, ok: true } satisfies DaemonMessage) + '\n', () => {
+                    clearTimeout(exit)
+                    process.exit(0)
+                })
+            } catch {
+                process.exit(0)
+            }
+            return
+        }
     }
 }
 
@@ -614,9 +632,12 @@ function serve(client: net.Socket): void {
         if (client.destroyed) return
         // No line ends in this chunk: only count it. Scanning and measuring the whole buffer on every chunk made a
         // 66 MB line cost minutes of CPU before the limit was reached (T391 S2).
+        // Before hello a line is the hello, a few dozen bytes: a peer without the token is not let grow it (Orca reads
+        // the hello within 64 KiB — native orca-terminal-host framing.rs:6).
+        const limit = authed ? PTY_DAEMON_MAX_LINE_BYTES : PTY_DAEMON_MAX_HELLO_LINE_BYTES
         if (chunk.indexOf('\n') < 0) {
             bufferBytes += Buffer.byteLength(chunk)
-            if (bufferBytes > PTY_DAEMON_MAX_LINE_BYTES) {
+            if (bufferBytes > limit) {
                 buffer = ''
                 drop('an over-long line')
                 return
@@ -626,7 +647,7 @@ function serve(client: net.Socket): void {
         }
         // The line this chunk ends is counted before it is handled: the bytes before its newline can take it over
         // the limit too, and it was parsed whole (second review #7).
-        if (bufferBytes + Buffer.byteLength(chunk.slice(0, chunk.indexOf('\n'))) > PTY_DAEMON_MAX_LINE_BYTES) {
+        if (bufferBytes + Buffer.byteLength(chunk.slice(0, chunk.indexOf('\n'))) > limit) {
             buffer = ''
             drop('an over-long line')
             return
@@ -674,7 +695,7 @@ function serve(client: net.Socket): void {
             }
         })
         bufferBytes = buffer.length === 0 ? 0 : Buffer.byteLength(buffer)
-        if (bufferBytes > PTY_DAEMON_MAX_LINE_BYTES) drop('an over-long line')
+        if (bufferBytes > (authed ? PTY_DAEMON_MAX_LINE_BYTES : PTY_DAEMON_MAX_HELLO_LINE_BYTES)) drop('an over-long line')
     })
     client.on('drain', () => flush(client))
     const forget = (): void => {
