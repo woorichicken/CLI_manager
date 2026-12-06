@@ -217,6 +217,7 @@ test.describe('T403 pty daemon seventh review (unit)', () => {
         fs.writeFileSync(path.join(paths.dir, 'daemon.pid'), `${process.pid}\nold-generation\n`, { mode: 0o600 })
         const { tm } = appWithMirror()
         const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        expect(app.daemonAlive(), 'the runner is not our daemon').toBe(false)
         const started = Date.now()
         const result = await inTestMode(userData, async () => {
             tm.setPtyDaemon(app, { spawnNew: true })
@@ -227,7 +228,6 @@ test.describe('T403 pty daemon seventh review (unit)', () => {
         expect(result.existed).toBe(false)
         expect(tm.ptyOwner('x'), 'started').not.toBeNull()
         expect(took, `the session started after ${took} ms`).toBeLessThan(5_000)
-        expect(app.daemonAlive(), 'the runner is not our daemon').toBe(false)
     })
 
     test('2: a reattach the daemon does not answer in time waits for it — the program has not ended', async () => {
