@@ -15,6 +15,7 @@ interface PluginPanelViewProps {
  */
 export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPanelViewProps) {
     const frame = useRef<HTMLIFrameElement>(null)
+    const logBudget = useRef({ windowStart: 0, count: 0 })
     const [url, setUrl] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
 
@@ -40,7 +41,15 @@ export function PluginPanelView({ pluginId, reloadKey, onFrameFocus }: PluginPan
             if (!data) return
             if (data.type === PLUGIN_LOG_MESSAGE) {
                 if (typeof data.text === 'string' && data.text.trim()) {
-                    void window.api.logPluginPanelError(pluginId, data.text).catch(() => undefined)
+                    // bridge caps at 20/s + 1 summary; guard IPC here too against raw postMessage loops
+                    const now = Date.now()
+                    if (now - logBudget.current.windowStart >= 1000) {
+                        logBudget.current = { windowStart: now, count: 0 }
+                    }
+                    if (logBudget.current.count < 25) {
+                        logBudget.current.count++
+                        void window.api.logPluginPanelError(pluginId, data.text).catch(() => undefined)
+                    }
                 }
                 return
             }

@@ -159,9 +159,42 @@ export const PLUGIN_PANEL_BRIDGE = String.raw`(function () {
         if (value === null || value === undefined || typeof value !== 'object') return String(value)
         try { return JSON.stringify(value) } catch (e) { return String(value) }
     }
+    var postLog = function (text) {
+        try { parent.postMessage({ type: '${PLUGIN_LOG_MESSAGE}', text: cleanUrl(text).slice(0, 1000) }, '*') } catch (e) {}
+    }
+    var logWindowStart = 0
+    var logWindowCount = 0
+    var logDropped = 0
+    var logTimer = 0
+    var flushDropped = function () {
+        if (logDropped <= 0) return
+        var n = logDropped
+        logDropped = 0
+        postLog(n + ' more panel error' + (n === 1 ? '' : 's') + ' suppressed in the last second')
+    }
     var sendLog = function (text) {
         if (!text) return
-        try { parent.postMessage({ type: '${PLUGIN_LOG_MESSAGE}', text: cleanUrl(text).slice(0, 1000) }, '*') } catch (e) {}
+        var now = Date.now()
+        if (now - logWindowStart >= 1000) {
+            if (logTimer) { clearTimeout(logTimer); logTimer = 0 }
+            flushDropped()
+            logWindowStart = now
+            logWindowCount = 0
+        }
+        if (logWindowCount < 20) {
+            logWindowCount++
+            postLog(text)
+            return
+        }
+        logDropped++
+        if (!logTimer && typeof setTimeout === 'function') {
+            logTimer = setTimeout(function () {
+                logTimer = 0
+                flushDropped()
+                logWindowStart = Date.now()
+                logWindowCount = 0
+            }, Math.max(0, 1000 - (now - logWindowStart)))
+        }
     }
     if (typeof console !== 'undefined' && typeof console.error === 'function') {
         var origError = console.error

@@ -83,7 +83,7 @@ const todos = await window.climanager.call('todos.list', { project: 'inbox' })
 The bridge is put in front of the page — in the tab and in the split pane alike (the separate plugin window was removed 11-30,
 decision 0016). It calls **this plugin's** server only — the app binds the frame to its plugin, the
 message cannot name another. It also forwards `console.error`, uncaught exceptions (`error`) and `unhandledrejection`
-into **this plugin's** 200-line log prefixed with `[panel] ` (stripping the frame's `climanager-plugin://plugin/<token>/`
+into **this plugin's** 200-line log prefixed with `[panel] ` (capped at 20 lines/sec with one summary line for suppressed bursts, and stripping the frame's `climanager-plugin://plugin/<token>/`
 prefix so the panel token never leaks; sandbox flags and CSP stay unchanged). `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.

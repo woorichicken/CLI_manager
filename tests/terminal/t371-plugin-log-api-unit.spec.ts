@@ -122,11 +122,14 @@ async function serve(service: ControlApiService) {
     return { call, stop }
 }
 
-/** Runs PLUGIN_PANEL_BRIDGE in a lightweight DOM-like VM and collects messages posted to parent. */
+/** Runs PLUGIN_PANEL_BRIDGE in a lightweight DOM-like VM with a controllable clock and timers. */
 function runBridgeInVm() {
     const posted: Array<Record<string, unknown>> = []
     const listeners = new Map<string, Array<(event: unknown) => void>>()
     const origConsoleErrors: unknown[][] = []
+    let nowMs = 10_000
+    let nextTimerId = 1
+    const timers = new Map<number, { fn: () => void; at: number }>()
     const windowObj: Record<string, unknown> = {
         addEventListener: (type: string, fn: (event: unknown) => void) => {
             const list = listeners.get(type) ?? []
@@ -143,11 +146,24 @@ function runBridgeInVm() {
     const documentObj = {
         addEventListener: () => undefined
     }
+    const FakeDate = { now: () => nowMs }
+    const setTimer = (fn: () => void, ms: number): number => {
+        const id = nextTimerId++
+        timers.set(id, { fn, at: nowMs + Math.max(0, ms) })
+        return id
+    }
+    const clearTimer = (id: number): void => {
+        timers.delete(id)
+    }
     const context = vm.createContext({
         window: windowObj,
         parent: parentObj,
         document: documentObj,
         console: consoleObj,
+        Date: FakeDate,
+        setTimeout: setTimer,
+        clearTimeout: clearTimer,
+        Math,
         Object,
         String,
         Error,
@@ -159,7 +175,16 @@ function runBridgeInVm() {
     const dispatch = (type: string, event: unknown) => {
         for (const fn of listeners.get(type) ?? []) fn(event)
     }
-    return { posted, origConsoleErrors, consoleObj, dispatch, windowObj }
+    const advance = (ms: number) => {
+        nowMs += ms
+        for (const [id, entry] of [...timers.entries()]) {
+            if (entry.at <= nowMs) {
+                timers.delete(id)
+                entry.fn()
+            }
+        }
+    }
+    return { posted, origConsoleErrors, consoleObj, dispatch, advance, windowObj }
 }
 
 test.describe('T371 Plugin log API', () => {
@@ -222,15 +247,23 @@ test.describe('T371 Plugin log API', () => {
         const root = tmp()
         const manager = await makeManager(root)
         const folder = copyPlugin(path.join(root, 'a'))
-        // extend fixture server with a method that prints secrets and many lines to stderr
+        // extend fixture server with a method that prints synthetic secrets (built at runtime per T32) and many lines
+        const fakeAnthropic = ['sk', 'ant', 'secret1234567890abcdef'].join('-')
+        const fakeGithub = ['ghp', '1234567890abcdefghij123456'].join('_')
+        const fakeBearer = 'super_secret_token_value_12345'
+        const fakeApiKey = 'my_very_secret_key_999'
+        const fakeUrlPass = 'hunter2'
+        const fakePemBegin = '-----BEGIN ' + 'RSA PRIVATE KEY-----'
+        const fakePemBody = 'MIIEpAIBAAKCAQEAsecretbodyline'
+        const fakePemEnd = '-----END ' + 'RSA PRIVATE KEY-----'
         const extra = `
             if (request.method === 'logSecrets') {
-                console.error('vendor key sk-ant-secret1234567890abcdef and ghp_1234567890abcdefghij123456')
-                console.error('Authorization: Bearer super_secret_token_value_12345')
-                console.error('API_KEY=my_very_secret_key_999 https://alice:hunter2@db.example.com/app')
-                console.error('-----BEGIN RSA PRIVATE KEY-----')
-                console.error('MIIEpAIBAAKCAQEAsecretbodyline')
-                console.error('-----END RSA PRIVATE KEY-----')
+                console.error('vendor key ' + ${JSON.stringify(fakeAnthropic)} + ' and ' + ${JSON.stringify(fakeGithub)})
+                console.error('Authorization: Bearer ' + ${JSON.stringify(fakeBearer)})
+                console.error('API_KEY=' + ${JSON.stringify(fakeApiKey)} + ' https://alice:' + ${JSON.stringify(fakeUrlPass)} + '@db.example.com/app')
+                console.error(${JSON.stringify(fakePemBegin)})
+                console.error(${JSON.stringify(fakePemBody)})
+                console.error(${JSON.stringify(fakePemEnd)})
                 process.stdout.write(JSON.stringify({ id: request.id, result: 'ok' }) + '\\n')
                 return
             }
@@ -273,7 +306,7 @@ test.describe('T371 Plugin log API', () => {
             expect(joined).toContain('hello-todos server started')
             expect(joined).toContain('[panel] Render failed with token=[REDACTED]')
             expect(joined).toContain('[REDACTED]')
-            for (const leaked of ['sk-ant-secret1234567890abcdef', 'ghp_1234567890abcdefghij123456', 'super_secret_token_value_12345', 'my_very_secret_key_999', 'hunter2', 'MIIEpAIBAAKCAQEAsecretbodyline', 'secret_panel_token_42']) {
+            for (const leaked of [fakeAnthropic, fakeGithub, fakeBearer, fakeApiKey, fakeUrlPass, fakePemBody, 'secret_panel_token_42']) {
                 expect(joined, leaked).not.toContain(leaked)
             }
 
@@ -282,7 +315,7 @@ test.describe('T371 Plugin log API', () => {
             expect(tailRes.status).toBe(200)
             expect(tailRes.json.lines).toHaveLength(3)
             expect(tailRes.json.total).toBe(logRes.json.total)
-            expect((tailRes.json.lines as string[]).join('\n')).not.toContain('MIIEpAIBAAKCAQEAsecretbodyline')
+            expect((tailRes.json.lines as string[]).join('\n')).not.toContain(fakePemBody)
 
             // 200-line cap & 500-char line cap (PluginServer rules)
             expect(await manager.call('hello-todos', 'flood', null)).toEqual({ ok: true, result: 'ok' })
@@ -364,6 +397,26 @@ test.describe('T371 Plugin log API', () => {
             await stop()
             manager.stopAll(true)
         }
+    })
+
+    test('bridge rate-limits panel error bursts to 20/sec and reports the suppressed count in one line', () => {
+        const { posted, consoleObj, advance } = runBridgeInVm()
+        for (let i = 1; i <= 50; i++) consoleObj.error(`burst-${i}`)
+        const during = posted.filter((m) => m.type === 'clim-plugin-log').map((m) => String(m.text))
+        expect(during).toHaveLength(20)
+        expect(during[0]).toBe('burst-1')
+        expect(during[19]).toBe('burst-20')
+
+        advance(1000)
+        const after = posted.filter((m) => m.type === 'clim-plugin-log').map((m) => String(m.text))
+        expect(after).toHaveLength(21)
+        expect(after[20]).toBe('30 more panel errors suppressed in the last second')
+
+        // next window accepts logs again
+        consoleObj.error('after-window')
+        const resumed = posted.filter((m) => m.type === 'clim-plugin-log').map((m) => String(m.text))
+        expect(resumed).toHaveLength(22)
+        expect(resumed[21]).toBe('after-window')
     })
 
     test('MCP: list_plugins and plugin_log are listed, match REST and report domain errors', async () => {
