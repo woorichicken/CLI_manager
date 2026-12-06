@@ -153,11 +153,14 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   Cmd+K are not passed to the other (R7, `docs/found-defects.md`).
 - **Exited ptys** (fourth review, 12-07): one whose exit a client heard is dropped with its mirror; one that ended
   with no client attached stays — with its last screen, for the app that comes back — at most 8, oldest dropped first
-  (Orca keeps up to 1000 tombstones but only the id). 40 exited ptys of 2,500 lines: daemon 199 MB and 1 listed, before
-  339 MB and 41 listed (T398 1a · 1b). The app that finds one is not taking over a running session (fifth review):
+  (Orca keeps up to 1000 tombstones but only the id). 40 exited ptys of 2,500 lines: daemon RSS 199 MB and 1 listed,
+  before 339 MB and 41 listed (T398 1a · 1b) — RSS only, not split into mirrors and heap, so not on its own proof that
+  nothing else grows; up to 8 tombstone mirrors (2.5–8 MB each) are kept on purpose. The app that finds one is not taking over a running session (fifth review):
   its last screen becomes the restored history under the usual «Restored from previous session» line — newer than the
   disk copy, which it replaces — and the session starts a new shell with its start or resume command typed, as
-  without the daemon (T399 1, T400).
+  without the daemon (T399 1, T400). Since the sixth review that screen leaves out the alternate screen and the modes
+  (as the disk copy and Orca's durable history: a program that ended in alt left the new shell there, with no
+  scrollback) and is replayed at the size it was taken at, then fitted (invariant 6) — T401 1 · 5, T402.
 - **Orphans.** A pty whose session was deleted while no app was connected stays in the daemon until the app kills it;
   the prototype does not reconcile the daemon's list with the sidebar at startup (loop terminals are not in the
   sidebar, so a naive prune would kill them).
@@ -180,10 +183,21 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   incarnation of the id (Orca detaches the earlier attach): a client still holding the old one's queue after another
   app restarted the id confirmed that one, and the new one's output stayed held for good (T399 2). Protocol 2 never
   shipped; a daemon of another protocol is left alone (T397 v). `shutdown` is answered once every pty is ended and
-  the quit paths wait for it (≤ 3 s — a shutdown still in the app's write buffer went with the app, T399 6b). A
-  daemon that could not be reached is not asked again for 30 s; new terminals start in the app meanwhile (Orca's
-  degraded routing; 10.4 s per terminal before — T399 6a). After a reattach `getSize` is the daemon's size (T399 4);
-  a takeover marks the history for the next disk save (T400).
+  the quit paths wait for it (≤ 5 s — a shutdown still in the app's write buffer went with the app, T399 6b). Since
+  the sixth review «ended» means exited: a pty that outlives SIGHUP for 1 s gets SIGKILL to its process group, and the
+  answer waits up to 2 s more (Orca disposal + shutdown deadline; a shell ignoring HUP and TERM outlived it — T401 6).
+- **A daemon that is there but silent** (sixth review; Orca routes only fresh spawns elsewhere and sends an attach to
+  the owner): «there» is a running process in `daemon.pid`. An attach to a session it holds is retried every second
+  while it runs — never a second shell (before: two 10 s timeouts, then a shell in the app and the daemon's own left
+  behind — T401 3a). The startup list is asked again for up to 30 s, then sessions start without it (before: read as
+  «nothing to take over», every held session doubled — T401 3b); we have no owner records, so that is the one place a
+  long silence still starts sessions anew. New terminals: after a failed start or a spawn that timed out, they start in
+  the app for 30 s without asking (T399 6a). A daemon that stays alive and never answers leaves its sessions waiting
+  (`docs/found-defects.md`).
+- **Sizes across a dropped connection**: after a reattach `getSize` is the daemon's size (T399 4) — unless a view
+  resized while the connection was down: that size was dropped and is sent once the pty is attached again (T401 2;
+  Orca reports the applied size for the renderer instead). An empty token file is replaced in one rename (T401 4). A
+  takeover marks the history for the next disk save (T400).
 - **Reattach — how this keeps 0008** (fourth review): main's mirror stays the one history views, the Control API and
   the phone read. When it can no longer be that — a keep-tail `gap` dropped output, or the connection dropped while
   the daemon ran on — the app attaches to the same pty again and main's mirror takes the daemon's snapshot whole

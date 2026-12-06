@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### ❓ 터미널 데몬 — 살아 있지만 끝내 답하지 않는 데몬의 세션은 빈 화면으로 기다린다
+- Date: 2026-12-07
+- Where: `src/main/TerminalManager.ts` `adoptFromDaemon`(조용한 데몬이면 1초마다 다시 attach — 프로세스가 사는 동안 끝없이) · `readAdoptable`(시작 목록은 30초까지만)
+- What: 데몬 프로세스가 멈추거나(SIGSTOP) 막혀 영영 답하지 않으면, 그 데몬이 쥔 세션의 터미널은 뷰가 뜨지 않은 채 기다린다. 그 전엔 두 번째 셸을 앱에 띄워 데몬 쪽(에이전트)을 버렸다 — 6차 리뷰가 그것을 결함으로 봤고 Orca 도 주인에게만 attach 한다. 빠져나가는 길은 데몬을 끝내는 것(Terminate All & Quit 은 답을 5초만 기다림)뿐이고 화면에 안내가 없다.
+- Surfaced by: pty-daemon-followup6-1207 #3.
+- Fix direction: 기다리는 동안 그 터미널에 「Waiting for the terminal host…」 한 줄, N초 넘으면 「Start a new shell instead」 버튼 — 무엇을 버릴지는 사람이 고른다(❓ 사람 결정).
+
 ### 🐛 터미널 데몬 — 이어받은 프로그램의 스냅샷에 줄 끝 대기 커서·스크롤 영역이 없다
 - Date: 2026-12-07
 - Where: `src/main/ptyDaemon/ptyDaemonEntry.ts` attach(`serializer.serialize`) · `src/main/TerminalMirror.ts` `snapshot` — 둘 다 기본 `@xterm/addon-serialize`. Settings › Terminal «Keep Sessions Across Restarts»(Preview, 기본 끔)일 때 이어받기마다. 데몬 없이도 렌더러 새로 고침·창 다시 열기에서 같은 스냅샷을 쓴다.
