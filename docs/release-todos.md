@@ -29,14 +29,6 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Remote hosts edit API — website guide** (PR #298, decision 0021 amended 2026-12-05)
-  - Done on 1.47.0: `clim hosts add|edit|remove` (private skill), this Mac's hosts added with it, and the public
-    `woorichicken/climanager-session` copy (`1694b42` — `open --host`, `hosts`, `hosts check`, `hosts add|edit|remove`).
-  - **Waits for**: a person merging `solhun-web-page` PR #36 (main is production).
-  - **Do**: after the merge, check `https://climanager.solhun.com/docs/remote-hosts` shows the 1.47 Control API text, then
-    delete this row.
-  - **Not before**: nothing.
-
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
   - **Do**: in the installed app open a `.html` preview (and a split document pane), click inside the document, press ⌘+
