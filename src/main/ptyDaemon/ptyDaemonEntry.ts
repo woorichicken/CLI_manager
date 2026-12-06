@@ -419,6 +419,13 @@ function serve(client: net.Socket): void {
             buffer += chunk
             return
         }
+        // The line this chunk ends is counted before it is handled: the bytes before its newline can take it over
+        // the limit too, and it was parsed whole (second review #7).
+        if (bufferBytes + Buffer.byteLength(chunk.slice(0, chunk.indexOf('\n'))) > PTY_DAEMON_MAX_LINE_BYTES) {
+            buffer = ''
+            drop('an over-long line')
+            return
+        }
         buffer += chunk
         buffer = takeLines(buffer, (line) => {
             // A line after the one that closed the connection is not handled.
