@@ -683,8 +683,11 @@ export class TerminalManager {
                 await this.createDaemonTerminal(id, cwd, cols, rows, shell)
                 return false
             } catch (e) {
-                // Another app started this session in the daemon a moment ago: take that one over, not a second shell.
-                if ((e as { running?: boolean }).running === true && (await this.adoptFromDaemon(id))) {
+                // Another app started this session in the daemon a moment ago — or the connection dropped after the
+                // spawn went out, so the daemon may have started it for us (review2 #4A): ask for that id and take over
+                // what is there, not a second shell (Orca retries createOrAttach, which reuses a live session).
+                const refused = e as { running?: boolean; reason?: string }
+                if ((refused.running === true || refused.reason === 'disconnected') && (await this.adoptFromDaemon(id))) {
                     // What was typed while the spawn was asked goes to the pty taken over (second review #8).
                     this.flushStartInput(id)
                     return true

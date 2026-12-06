@@ -19,6 +19,7 @@ import { APP_ROOT } from './helpers'
  *  2 — kill then spawn of the same id: the old pty's late output and exit land on the new one (S1 follow-up).
  *  3 — the first start (no token yet) launched a daemon into a socket folder that is not private (G9 follow-up).
  *  4 — a spawn that timed out kills whatever runs under that id when the daemon wakes — another app's session (R8).
+ *      (4A — the connection dropped instead — moved to T385 d.)
  *  5 — draining output to a client reset its stall clock while an attach stayed unconfirmed (R6 follow-up).
  *  6 — a session deleted while its taken-over history was being laid down (or before any view asked for it) kept
  *      its daemon shell (R9 follow-up).
@@ -247,24 +248,9 @@ test.describe('T382 pty daemon second review (unit)', () => {
         appB.disconnect()
     })
 
-    test('4A: a spawn whose connection dropped right after it was sent leaves no shell in the daemon', async () => {
-        test.fail(true, 'review2 #4A: the client cannot tell a shell the daemon started for it from another app\'s without a spawn nonce (a protocol change) — a person decides')
-        const { client: appA, paths } = await startDaemon()
-        const appB = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
-        await appB.ensure()
-        // The spawn line goes out, then the connection drops before any answer.
-        const socket = (appB as unknown as { socket: net.Socket }).socket
-        const write = socket.write.bind(socket)
-        ;(socket as unknown as { write: typeof write }).write = ((data: string) => {
-            const ok = write(data)
-            if (String(data).includes('"spawn"')) setImmediate(() => socket.destroy())
-            return ok
-        }) as typeof write
-        const tried = await appB.spawn(shell('y', 'sleep 120')).then(() => 'started', (e) => String(e))
-        expect(tried).toContain('disconnected')
-        await sleep(1_000)
-        expect((await appA.list())?.map((t) => t.id), 'the app starts the session itself; the daemon keeps none').toEqual([])
-    })
+    // 4A («a spawn whose connection dropped leaves no shell in the daemon») is answered Orca's way instead: the daemon
+    // may keep the shell it started, and the app asks for that id again and takes it over — one shell, in the daemon.
+    // T385 d pins that at the TerminalManager.
 
     test('5: output draining to a client does not keep resetting the stall clock of an attach it never confirms', async () => {
         test.setTimeout(30_000)
