@@ -875,7 +875,9 @@ async function main(): Promise<void> {
         server.close()
         process.exit(0)
     }
-    fs.writeFileSync(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`, { mode: 0o600 })
+    // pid, generation, protocol, start time: what a client checks before it reads a live pid as this daemon.
+    const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
+    fs.writeFileSync(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n${PTY_DAEMON_PROTOCOL}\n${startedAtMs}\n`, { mode: 0o600 })
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
     setInterval(() => {
         // A pty a client has kept paused for STALL_MS, taking nothing from its queue for PROGRESS_MS, goes keep-tail:

@@ -11,7 +11,7 @@ import net from 'net'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import {
     ClientMessage,
@@ -43,6 +43,39 @@ const HELLO_TIMEOUT_MS = 2_000
 /** A dropped connection: tries to reach the same daemon again before its ptys count as lost (Orca: 5 within 60 s). */
 const RECOVER_ATTEMPTS = 5
 const RECOVER_RETRY_MS = 500
+/** `ps` reports elapsed time in whole seconds. */
+const START_TIME_TOLERANCE_MS = 3_000
+
+/**
+ * A connect that proves nothing listens there (Orca isDaemonGoneError, endpoint/identity/daemon-endpoint-errors.ts:
+ * 13-21 — 04039cd, MIT). A hello that times out does not: a stopped daemon accepts and answers later.
+ */
+function daemonGone(e: unknown): boolean {
+    const code = (e as NodeJS.ErrnoException)?.code
+    return code === 'ENOENT' || code === 'ECONNREFUSED' || (e instanceof Error && e.message === NO_TOKEN)
+}
+const NO_TOKEN = 'no token'
+
+/** `[[dd-]hh:]mm:ss` */
+function elapsedSeconds(etime: string): number | null {
+    const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(etime)
+    if (!m) return null
+    return Number(m[1] ?? 0) * 86_400 + Number(m[2] ?? 0) * 3_600 + Number(m[3]) * 60 + Number(m[4])
+}
+
+/** Start time and command line of a running process, or null when `ps` cannot tell. */
+function processIdentity(pid: number): { startedAtMs: number; command: string } | null {
+    try {
+        const out = execFileSync('/bin/ps', ['-ww', '-o', 'etime=,command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2_000 })
+        const line = out.split('\n').find((l) => l.trim()) ?? ''
+        const [etime, ...command] = line.trim().split(/\s+/)
+        const seconds = elapsedSeconds(etime ?? '')
+        if (seconds === null) return null
+        return { startedAtMs: Date.now() - seconds * 1000, command: command.join(' ') }
+    } catch {
+        return null
+    }
+}
 
 export interface PtyDaemonPaths {
     dir: string
@@ -288,7 +321,8 @@ export class PtyDaemonClient {
     async listForTakeover(): Promise<PtyDaemonTerminalInfo[] | null | 'silent'> {
         try {
             await this.connectExisting()
-        } catch {
+        } catch (e) {
+            if (daemonGone(e)) return null
             return this.daemonAlive() ? 'silent' : null
         }
         const reply = await this.request({ t: 'list', rid: 0 })
@@ -296,16 +330,32 @@ export class PtyDaemonClient {
         return this.daemonAlive() ? 'silent' : null
     }
 
-    /** True while the process that last wrote daemon.pid runs (a stopped one counts — it may answer later). */
+    /**
+     * True while our daemon — the one that wrote daemon.pid — runs (a stopped one counts: it may answer later). A live
+     * pid is not enough (Orca daemon-pid-identity.ts:71-100): the file must name this protocol (another protocol listens
+     * on another socket), and the process must have started when it says, running our entry. When `ps` cannot tell, it
+     * counts as ours — the sessions it may hold are kept rather than started twice.
+     */
     daemonAlive(): boolean {
+        let fields: string[]
         try {
-            const pid = Number(fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')[0])
-            if (!Number.isInteger(pid) || pid <= 0) return false
-            process.kill(pid, 0)
-            return true
+            fields = fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')
         } catch {
             return false
         }
+        const pid = Number(fields[0])
+        const startedAtMs = Number(fields[3])
+        if (!Number.isInteger(pid) || pid <= 0) return false
+        if (Number(fields[2]) !== PTY_DAEMON_PROTOCOL || !Number.isFinite(startedAtMs)) return false
+        try {
+            process.kill(pid, 0)
+        } catch {
+            // ESRCH: gone. EPERM: another user's process, not a daemon this user started.
+            return false
+        }
+        const identity = processIdentity(pid)
+        if (!identity) return true
+        return identity.command.includes(this.launch.entry) && Math.abs(identity.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
     }
 
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
@@ -455,7 +505,7 @@ export class PtyDaemonClient {
             }
             const token = this.readToken()
             if (!token) {
-                reject(new Error('no token'))
+                reject(new Error(NO_TOKEN))
                 return
             }
             const socket = net.connect(this.paths.socket)
