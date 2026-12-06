@@ -152,6 +152,8 @@ moduleWithLoad._load = function (request, parent, isMain) {
     if (request === 'electron') return { ipcMain: { handle: (name: string, fn: IpcHandler) => { ipcHandlers.set(name, fn) }, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
     return realLoad.call(this, request, parent, isMain)
 }
+// Loaded afresh: another spec in this worker may have loaded it with an electron stub that drops IPC handlers.
+for (const key of Object.keys(require.cache)) if (/src[\\/]main[\\/](TerminalManager|TerminalMirror)\.ts$/.test(key)) delete require.cache[key]
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
 // eslint-disable-next-line @typescript-eslint/no-require-imports
