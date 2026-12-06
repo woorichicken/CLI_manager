@@ -717,22 +717,32 @@ function inode(file: string): number | null {
  * daemons started together cannot both take it, and one never unlinks the other's live socket. A dead leftover is
  * removed only while it is still the very file that was probed dead.
  */
+/**
+ * Put this daemon's socket at the shared name. An exclusive link first — it never displaces a daemon that serves. A
+ * name that is taken is replaced only once proven dead (nothing accepts), still the same entry, and dead again just
+ * before: then one rename, so the name is never missing on the way (Orca src/main/daemon/AGENTS.md — «rename, never
+ * unlink-then-link»; 04039cd, MIT, Copyright (c) 2026 Lovecast Inc., behaviour only).
+ */
 async function publish(privatePath: string): Promise<'published' | 'taken'> {
+    const ours = inode(privatePath)
     for (let attempt = 0; attempt < 5; attempt++) {
         try {
             fs.linkSync(privatePath, socketPath)
-            return inode(socketPath) === inode(privatePath) ? 'published' : 'taken'
+            return inode(socketPath) === ours ? 'published' : 'taken'
         } catch (e) {
             if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
         }
         const seen = inode(socketPath)
-        const state = await probe()
-        if (state !== 'dead') return 'taken'
-        if (seen !== null && inode(socketPath) === seen) {
-            try {
-                fs.unlinkSync(socketPath)
-            } catch { /* someone else removed it */ }
+        if ((await probe()) !== 'dead') return 'taken'
+        if (seen === null || inode(socketPath) !== seen) continue
+        if ((await probe()) !== 'dead') return 'taken'
+        try {
+            fs.renameSync(privatePath, socketPath)
+        } catch (e) {
+            log(`rename onto ${socketPath} failed: ${String(e)}`)
+            return 'taken'
         }
+        return inode(socketPath) === ours ? 'published' : 'taken'
     }
     return 'taken'
 }
