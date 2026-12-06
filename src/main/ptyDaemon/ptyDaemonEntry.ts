@@ -109,6 +109,10 @@ interface Hosted {
     mirrorPending: number
     /** Why reading the pty is paused: clients behind on output, and/or the mirror. */
     pausedFor: Set<net.Socket | 'mirror'>
+    /** A client was sent its exit — once it has ended and no client is left, nothing needs it. */
+    exitHeard: boolean
+    /** Its mirror is disposed and it is out of `hosted`. */
+    gone: boolean
 }
 
 /** A queued item: output, or the guard's «a wiped screen went to the scrollback» (kept in order with the output). */
@@ -135,6 +139,13 @@ interface Delivery {
 }
 
 const hosted = new Map<string, Hosted>()
+/**
+ * Exited ptys no client heard end of, oldest first: kept (with the screen) for the app that comes back, at most
+ * MAX_TOMBSTONES. Orca keeps a tombstone per ended session too (terminal-host-tombstones.ts — 04039cd, MIT, Copyright
+ * (c) 2026 Lovecast Inc.), but only its id; ours keeps the last screen, a mirror of 2.5–8 MB, so far fewer.
+ */
+const tombstones: Hosted[] = []
+const MAX_TOMBSTONES = 8
 /** Every client that said hello, with the ptys it has a queue on — also ptys that are gone but still owe it something. */
 const clients = new Map<net.Socket, Set<Hosted>>()
 let idleSince = Date.now()
@@ -170,6 +181,8 @@ function newDelivery(confirmed: boolean): Delivery {
 }
 
 function subscribe(h: Hosted, client: net.Socket, d: Delivery): void {
+    const at = tombstones.indexOf(h)
+    if (at >= 0) tombstones.splice(at, 1)
     const previous = h.clients.get(client)
     if (previous?.pausing) resumeFor(h, client)
     h.clients.set(client, d)
@@ -182,6 +195,29 @@ function unsubscribe(h: Hosted, client: net.Socket): void {
     if (d?.pausing) resumeFor(h, client)
     h.clients.delete(client)
     clients.get(client)?.delete(h)
+    settleExited(h)
+}
+
+/**
+ * An exited pty with no client left: gone if one heard its exit, otherwise a tombstone (the screen and the exit wait
+ * for the next app). The oldest tombstones past MAX_TOMBSTONES go.
+ */
+function settleExited(h: Hosted): void {
+    if (!h.exited || h.gone || h.clients.size > 0) return
+    if (h.exitHeard) return reap(h)
+    if (tombstones.includes(h)) return
+    tombstones.push(h)
+    while (tombstones.length > MAX_TOMBSTONES) reap(tombstones[0])
+}
+
+function reap(h: Hosted): void {
+    const at = tombstones.indexOf(h)
+    if (at >= 0) tombstones.splice(at, 1)
+    if (h.gone) return
+    h.gone = true
+    if (h.guardTimer) clearTimeout(h.guardTimer)
+    h.mirror.dispose()
+    if (hosted.get(h.id) === h) hosted.delete(h.id)
 }
 
 function enqueue(h: Hosted, client: net.Socket, d: Delivery, item: Queued): void {
@@ -265,6 +301,7 @@ function takeOne(h: Hosted, client: net.Socket, d: Delivery): boolean {
     if (d.exit) {
         const { exitCode, signal } = d.exit
         send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode, ...(signal ? { signal } : {}) })
+        h.exitHeard = true
         unsubscribe(h, client)
         return true
     }
@@ -339,7 +376,9 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         clients: new Map([[client, newDelivery(true)]]),
         title: null,
         mirrorPending: 0,
-        pausedFor: new Set()
+        pausedFor: new Set(),
+        exitHeard: false,
+        gone: false
     }
     mirror.onTitleChange((title) => {
         h.title = title
@@ -373,10 +412,11 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         // Every client on it learns it ended — also after a kill (dispose already forgot it; S1) — as the last thing in
         // its queue, so after all the output before it, and for an attach not confirmed yet only once it is (second
         // review #9). The exit names this incarnation: a client already on a new pty under the id drops it (#2).
-        for (const [c, d] of h.clients) {
+        for (const [c, d] of [...h.clients]) {
             d.exit = h.exited
             if (d.confirmed) flush(c)
         }
+        settleExited(h)
     })
     hosted.set(m.id, h)
     clients.get(client)?.add(h)
@@ -400,8 +440,7 @@ function dispose(h: Hosted): void {
             log(`kill ${h.id} failed: ${String(e)}`)
         }
     }
-    h.mirror.dispose()
-    if (hosted.get(h.id) === h) hosted.delete(h.id)
+    reap(h)
     // The queues stay: what this pty still owes a client (its last output, its exit) goes out as usual — also to an
     // attach that confirms after another client killed or respawned the id (third review #2).
 }
