@@ -287,11 +287,13 @@ test.describe('T399 pty daemon fifth review (unit)', () => {
         first.disconnect()
         process.kill(stopped, 'SIGSTOP')
         const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        // New terminals (spawns): since the sixth review the wait is remembered for fresh spawns only — an attach still
+        // goes to the daemon that holds the session (T401 3a).
         const t0 = Date.now()
-        await expect(app.ensure()).rejects.toThrow()
+        await expect(app.spawn(shell('n1', 'sleep 60'))).rejects.toThrow()
         const firstWait = Date.now() - t0
         const t1 = Date.now()
-        await expect(app.ensure()).rejects.toThrow()
+        await expect(app.spawn(shell('n2', 'sleep 60'))).rejects.toThrow()
         const secondWait = Date.now() - t1
         process.kill(stopped, 'SIGCONT')
         console.log(`T399 6a: first ${firstWait} ms, second ${secondWait} ms`)
