@@ -212,6 +212,9 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         if (held && hosted.get(h.id) === h) deliver(h, held)
     }
     p.onData((data: string) => {
+        // A killed pty's last words (it may answer the hangup) belong to nobody: a new pty may already carry this id
+        // and its clients, and the mirror is disposed (second review #2).
+        if (hosted.get(h.id) !== h) return
         if (h.guardTimer) {
             clearTimeout(h.guardTimer)
             h.guardTimer = null
@@ -230,8 +233,13 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         h.exited = { exitCode, ...(signal ? { signal } : {}) }
         log(`exit ${h.id} pid ${p.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
         // Also after a kill (dispose already forgot it): every other client attached to it learns it ended (S1).
-        // The client that sent the kill dropped it from its table, so a message to it is ignored there.
-        for (const c of h.clients.keys()) send(c, { t: 'exit', id: h.id, exitCode, ...(signal ? { signal } : {}) })
+        // Not a client already on a new pty under the same id (kill, then spawn again): the exit names only the id, so
+        // it would end the new one there (second review #2).
+        const successor = hosted.get(h.id)
+        for (const c of h.clients.keys()) {
+            if (successor && successor !== h && successor.clients.has(c)) continue
+            send(c, { t: 'exit', id: h.id, exitCode, ...(signal ? { signal } : {}) })
+        }
     })
     hosted.set(m.id, h)
     log(`spawn ${m.id} pid ${p.pid} ${m.cols}x${m.rows}`)
