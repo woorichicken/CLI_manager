@@ -40,7 +40,10 @@ export interface PtyDaemonTerminalInfo {
     pid: number
     cols: number
     rows: number
-    /** Set once the program ended; the daemon keeps the entry until the app kills it, so the app learns how it ended. */
+    /**
+     * Set once the program ended; the daemon keeps the entry until the app kills it, so the app learns how it ended —
+     * unless no app is connected: then only live ptys keep the daemon up, and it exits after its idle time (G11).
+     */
     exited: { exitCode: number; signal?: number } | null
 }
 

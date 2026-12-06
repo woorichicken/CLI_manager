@@ -564,7 +564,9 @@ async function main(): Promise<void> {
                 client.destroy()
             }
         }
-        if (clients.size > 0 || hosted.size > 0) {
+        // An exited pty does not keep the daemon up (G11): with no app to tell, its exit has no one to reach, and the
+        // next app starts that session anew as it would without the daemon.
+        if (clients.size > 0 || [...hosted.values()].some((h) => !h.exited)) {
             idleSince = Date.now()
             return
         }
