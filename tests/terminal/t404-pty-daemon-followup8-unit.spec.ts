@@ -508,3 +508,85 @@ test.describe('QA-04: a daemon folder this user owns but left 0755 (qa X11)', ()
         }
     })
 })
+
+test.describe('7: a dead daemon is started again, five times a minute at most (Orca daemon-respawn-throttle.ts)', () => {
+    test('the throttle admits five launches in sixty seconds, then refuses until the oldest leaves the window', async () => {
+        const { DaemonRespawnThrottle } = require('../../src/main/ptyDaemon/PtyDaemonClient') as typeof import('../../src/main/ptyDaemon/PtyDaemonClient')
+        let now = 1_000_000
+        const throttle = new DaemonRespawnThrottle({ now: () => now })
+        for (let i = 0; i < 5; i++) {
+            expect(throttle.admit()).toEqual({ allowed: true })
+            now += 1_000
+        }
+        const refused = throttle.admit()
+        expect(refused).toMatchObject({ allowed: false, reason: 'crash_loop', attemptsInWindow: 5 })
+        expect((refused as { retryAfterMs: number }).retryAfterMs).toBe(55_000)
+        now += 55_000
+        expect(throttle.admit()).toEqual({ allowed: true })
+    })
+
+    test('a client whose launches crash-loop does not launch a sixth daemon', async () => {
+        const userData = tempDir('loop')
+        const client = new PtyDaemonClient(ptyDaemonPaths(userData), { execPath: electronBinary, entry })
+        const throttle = (client as unknown as { respawns: { admit: () => unknown } }).respawns
+        for (let i = 0; i < 5; i++) throttle.admit()
+        await expect(client.ensure()).rejects.toThrow(/failed 5 times/)
+        expect(fs.existsSync(path.join(userData, 'pty-daemon', 'daemon.pid')), 'no daemon was launched').toBe(false)
+    })
+})
+
+test.describe('6: the daemon reports the size it applied; the app asks again when it differs (Orca getAppliedSize)', () => {
+    test('a resize is answered with the applied size — and a size it cannot apply with the size it kept', async () => {
+        const { paths } = await startDaemon()
+        const r = await raw(paths)
+        r.send({ t: 'spawn', rid: 1, ...shell('s6', 'sleep 60'), gen: 'g6' })
+        await expect.poll(() => r.lines.find((m) => m.t === 'reply' && m.rid === 1), { timeout: 5_000 }).toBeTruthy()
+        pids.push(r.lines.find((m) => m.t === 'reply' && m.rid === 1).pid)
+        r.send({ t: 'resize', id: 's6', gen: 'g6', cols: 100, rows: 30 })
+        await expect.poll(() => r.lines.filter((m) => m.t === 'size').map((m) => [m.id, m.gen, m.cols, m.rows]), { timeout: 5_000 }).toEqual([['s6', 'g6', 100, 30]])
+        r.send({ t: 'resize', id: 's6', gen: 'g6', cols: 0, rows: 0 })
+        await expect.poll(() => r.lines.filter((m) => m.t === 'size').length, { timeout: 5_000 }).toBe(2)
+        expect(r.lines.filter((m) => m.t === 'size')[1]).toMatchObject({ cols: 100, rows: 30 })
+    })
+
+    test('a resize that never reached the daemon (written, then the connection died) is asked again after the reattach', async () => {
+        const { client, paths } = await startDaemon()
+        const p = await client.spawn(shell('s6b', 'sleep 60'))
+        pids.push(p.pid)
+        const send = client.send.bind(client)
+        // Written into a connection that is about to die: the write «succeeds», the daemon never reads it.
+        ;(client as any).send = (m: any) => (m.t === 'resize' ? true : send(m))
+        p.resize(100, 30)
+        ;(client as any).send = send
+        p.onReattached = async () => { p.confirmAttached() }
+        ;(client as any).socket.destroy()
+        const probe = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        await expect.poll(async () => (await probe.list())?.find((t) => t.id === 's6b')?.cols, { timeout: 15_000 }).toBe(100)
+        probe.disconnect()
+        client.disconnect()
+    })
+})
+
+test.describe('10: keys typed while the connection is down are refused and the terminal says so (Orca daemon-pty-session-input.ts:21-63, write-input.ts:57-73)', () => {
+    test('the person is told once in that terminal; once it is back, keys go through', async () => {
+        const { paths } = await startDaemon()
+        const { tm, mirror } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        await (tm as any).attachView('k', os.tmpdir(), 80, 24)
+        const shellPid = (tm as any).terminals.get('k').pid
+        pids.push(shellPid)
+        ;(app as any).socket.destroy()
+        tm.writeInput('k', 'echo LOST-ONE\r')
+        tm.writeInput('k', 'echo LOST-TWO\r')
+        await sleep(300)
+        const text = bufferText(mirrorTerm(mirror, 'k'))
+        expect(text.match(/Not sent — the terminal host is reconnecting/g)?.length, 'told once').toBe(1)
+        await waitFor(() => (app as any).connected, (c) => c === true, 15_000)
+        await sleep(1_000)
+        tm.writeInput('k', 'echo BACK-$((4+4))\r')
+        await expect.poll(() => bufferText(mirrorTerm(mirror, 'k')), { timeout: 10_000 }).toMatch(/^BACK-8$/m)
+        expect(bufferText(mirrorTerm(mirror, 'k'))).not.toMatch(/^LOST-ONE$/m)
+        tm.killAll()
+    })
+})

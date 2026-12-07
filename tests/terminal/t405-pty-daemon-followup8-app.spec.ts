@@ -126,4 +126,95 @@ test.describe('T405 pty daemon eighth follow-up (app)', () => {
         }, dir)
         expect(text).toMatch(/will not survive an update/)
     })
+
+    test('7 · QA-03: a killed terminal host is started again; Enter in a session it took down starts a new shell there, under its history', async () => {
+        test.setTimeout(120_000)
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t405-'))
+        temps.push(dir)
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T405WS', path: dir, sessions: [{ id: 's-host', name: 'host' }] }], {
+            settings: { keepSessionsAcrossRestarts: true },
+            env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
+        })
+        const page = ctx.page
+        await waitForTerminals(page, 1)
+        await activateSession(page, 'host')
+        await expect.poll(() => daemonPid(ctx!.userDataDir), { timeout: 15_000 }).not.toBeNull()
+        const first = daemonPid(ctx.userDataDir)!
+        leftovers.push(first)
+        const pidFile = path.join(dir, 'pid')
+        await writeToTerminal(page, 's-host', `echo T405-BEFORE; echo $$ > '${pidFile}'\r`)
+        await expect.poll(() => fs.existsSync(pidFile), { timeout: 10_000 }).toBe(true)
+        const oldShell = Number(fs.readFileSync(pidFile, 'utf8').trim())
+        fs.rmSync(pidFile)
+        process.kill(first, 'SIGKILL')
+        await expect.poll(() => termText(page, 's-host'), { timeout: 20_000 }).toContain('Press Enter to start a new shell here')
+        // The host is up again without anyone asking for a new terminal.
+        await expect.poll(() => { const d = daemonPid(ctx!.userDataDir); return d !== null && d !== first }, { timeout: 15_000 }).toBe(true)
+        const second = daemonPid(ctx.userDataDir)!
+        leftovers.push(second)
+        await writeToTerminal(page, 's-host', '\r')
+        await writeToTerminal(page, 's-host', `echo $$ > '${pidFile}'; echo T405-AFTER-$((2+3))\r`)
+        await expect.poll(() => termText(page, 's-host'), { timeout: 15_000 }).toMatch(/^T405-AFTER-5$/m)
+        const newShell = Number(fs.readFileSync(pidFile, 'utf8').trim())
+        leftovers.push(newShell)
+        expect(newShell).not.toBe(oldShell)
+        const parent = Number((await import('child_process')).execFileSync('ps', ['-o', 'ppid=', '-p', String(newShell)]).toString().trim())
+        expect(parent, 'the new shell lives in the restarted host').toBe(second)
+        const text = await termText(page, 's-host')
+        expect(text.indexOf('T405-BEFORE'), 'the history is still above').toBeLessThan(text.search(/^T405-AFTER-5$/m))
+    })
+
+    test('2: sessions a silent terminal host holds wait with a notice; «Start a new shell» starts that one in the app and leaves the host\'s shell alone', async () => {
+        test.setTimeout(180_000)
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t405-'))
+        temps.push(dir)
+        const env = { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T405WS', path: dir, sessions: [{ id: 's-held', name: 'held' }] }], {
+            settings: { keepSessionsAcrossRestarts: true },
+            env
+        })
+        const page = ctx.page
+        await waitForTerminals(page, 1)
+        await activateSession(page, 'held')
+        await expect.poll(() => daemonPid(ctx!.userDataDir), { timeout: 15_000 }).not.toBeNull()
+        const daemon = daemonPid(ctx.userDataDir)!
+        leftovers.push(daemon)
+        const pidFile = path.join(dir, 'pid')
+        await writeToTerminal(page, 's-held', `echo $$ > '${pidFile}'\r`)
+        await expect.poll(() => fs.existsSync(pidFile), { timeout: 10_000 }).toBe(true)
+        const heldShell = Number(fs.readFileSync(pidFile, 'utf8').trim())
+        fs.rmSync(pidFile)
+        leftovers.push(heldShell)
+        const proc = ctx.app.process()
+        const gone = new Promise((resolve) => proc.once('exit', resolve))
+        proc.kill('SIGKILL')
+        await gone
+        process.kill(daemon, 'SIGSTOP')
+        const { _electron: electron } = await import('@playwright/test')
+        const { APP_ROOT } = await import('./helpers')
+        const again = await electron.launch({
+            args: [path.join(APP_ROOT, 'out/main/index.js')],
+            env: { ...process.env, CLIMANGER_TEST_USERDATA: ctx.userDataDir, CLIMANGER_TERM_DEBUG: '1', CLIMANGER_TEST_HEADLESS: '1', ...env } as Record<string, string>
+        })
+        ctx = { ...ctx, app: again, page: await again.firstWindow() }
+        const next = ctx.page
+        const notice = next.locator('[data-terminal-host-waiting="s-held"]')
+        await expect(notice).toBeVisible({ timeout: 20_000 })
+        await expect(notice).toContainText('Waiting for the terminal host')
+        // Longer than the startup list used to wait: still waiting, no second shell.
+        await sleep(35_000)
+        await expect(notice).toBeVisible()
+        expect(fs.existsSync(pidFile), 'no shell started on its own').toBe(false)
+        await notice.getByRole('button', { name: 'Start a new shell' }).click()
+        await expect(notice).toBeHidden({ timeout: 10_000 })
+        await writeToTerminal(next, 's-held', `echo $$ > '${pidFile}'; echo T405-FRESH-$((1+6))\r`)
+        await expect.poll(() => termText(next, 's-held'), { timeout: 15_000 }).toMatch(/^T405-FRESH-7$/m)
+        const fresh = Number(fs.readFileSync(pidFile, 'utf8').trim())
+        expect(fresh).not.toBe(heldShell)
+        const parent = Number((await import('child_process')).execFileSync('ps', ['-o', 'ppid=', '-p', String(fresh)]).toString().trim())
+        expect(parent, 'the new shell runs in the app').toBe(again.process().pid)
+        process.kill(daemon, 'SIGCONT')
+        await sleep(2_000)
+        expect(() => process.kill(heldShell, 0), 'the host\'s shell is left alone').not.toThrow()
+    })
 })
