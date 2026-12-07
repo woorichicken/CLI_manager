@@ -124,6 +124,7 @@ declare global {
             getTerminalPreview: (id: string, lineCount?: number) => Promise<string[]>
             writeTerminal: (id: string, data: string) => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
+            onTerminalRedraw: (id: string, callback: () => void) => () => void
 
             // CLI Session Tracking
             onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId: string; cliToolName: string; cliCommand?: string }) => void) => () => void

@@ -1122,6 +1122,12 @@ export class TerminalManager {
                     this.sizes.set(id, unsent)
                     this.events.emit('resized', id, unsent.cols, unsent.rows)
                 } else this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
+                // An open view still shows what it had: draw it again from the refilled mirror, as a view attaching now
+                // would (snapshot → attached → live, invariant 6). Output queued before this goes first.
+                this.flushOutput(id)
+                for (const win of BrowserWindow.getAllWindows()) {
+                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
+                }
             }
             ptyProcess.onData((data: string) => {
                 if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)

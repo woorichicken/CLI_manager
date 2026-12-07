@@ -196,6 +196,13 @@ const api = {
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },
+    /** Main refilled this terminal's history (after the terminal daemon dropped output): attach again to draw it. */
+    onTerminalRedraw: (id: string, callback: () => void): () => void => {
+        const channel = `terminal-redraw-${id}`
+        const listener = () => callback()
+        ipcRenderer.on(channel, listener)
+        return () => ipcRenderer.removeListener(channel, listener)
+    },
 
     // CLI Session Tracking
     onCliSessionDetected: (callback: (data: { workspaceId: string; sessionId: string; cliSessionId: string; cliToolName: string; cliCommand?: string }) => void): () => void => {

@@ -88,6 +88,7 @@ declare global {
             hasRunningProcess: (id: string) => Promise<boolean>
             writeTerminal: (id: string, data: string) => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
+            onTerminalRedraw: (id: string, callback: () => void) => () => void
 
             // Ports
             onPortUpdate: (callback: (ports: PortInfo[]) => void) => () => void
