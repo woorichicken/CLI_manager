@@ -224,6 +224,48 @@ export class PtyDaemonSpawnError extends Error {
  * waits for it instead of starting the session again (Orca: an attach goes to the session's owner,
  * daemon-pty-router.ts:157; only fresh spawns go elsewhere).
  */
+/**
+ * A sliding window that lets a dead daemon be started again but contains a crash loop (Orca 04039cd
+ * src/main/daemon/launch/daemon-respawn-throttle.ts, MIT): five launches a minute.
+ */
+export type DaemonRespawnAdmission =
+    | { allowed: true }
+    | { allowed: false; reason: 'crash_loop'; attemptsInWindow: number; retryAfterMs: number }
+
+export class DaemonRespawnThrottle {
+    private readonly maxAttempts: number
+    private readonly windowMs: number
+    private readonly now: () => number
+    private attempts: number[] = []
+
+    constructor(options: { maxAttempts?: number; windowMs?: number; now?: () => number } = {}) {
+        this.maxAttempts = options.maxAttempts ?? 5
+        this.windowMs = options.windowMs ?? 60_000
+        this.now = options.now ?? Date.now
+    }
+
+    admit(): DaemonRespawnAdmission {
+        const now = this.now()
+        this.attempts = this.attempts.filter((at) => now - at < this.windowMs)
+        if (this.attempts.length >= this.maxAttempts) {
+            const oldest = this.attempts[0] as number
+            return { allowed: false, reason: 'crash_loop', attemptsInWindow: this.attempts.length, retryAfterMs: Math.max(0, this.windowMs - (now - oldest)) }
+        }
+        this.attempts.push(now)
+        return { allowed: true }
+    }
+}
+
+export class DaemonCrashLoopError extends Error {
+    override readonly name = 'DaemonCrashLoopError'
+    constructor(admission: Extract<DaemonRespawnAdmission, { allowed: false }>) {
+        super(
+            `the terminal host failed ${admission.attemptsInWindow} times in a row; not starting it again for ` +
+                `${Math.ceil(admission.retryAfterMs / 1000)}s (see daemon.log)`
+        )
+    }
+}
+
 export class PtyDaemonSilentError extends Error {
     override readonly name = 'PtyDaemonSilentError'
 }
@@ -716,7 +758,11 @@ export class PtyDaemonClient {
         }
     }
 
+    private readonly respawns = new DaemonRespawnThrottle()
+
     private startDaemon(): void {
+        const admission = this.respawns.admit()
+        if (!admission.allowed) throw new DaemonCrashLoopError(admission)
         fs.mkdirSync(this.paths.dir, { recursive: true, mode: 0o700 })
         fs.chmodSync(this.paths.dir, 0o700)
         fs.mkdirSync(path.dirname(this.paths.socket), { recursive: true, mode: 0o700 })

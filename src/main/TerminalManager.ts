@@ -119,7 +119,7 @@ export interface TerminalEvents {
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
-const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell is gone. Restart the session to continue.]\x1b[0m\r\n'
+const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 
 function hostUnavailableLine(e: unknown): string {
     const reason = (e instanceof Error ? e.message : String(e)).replace(/[\r\n\x1b]/g, ' ').slice(0, 160)
@@ -198,6 +198,10 @@ export class TerminalManager {
      * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
      */
     private cancelledStarts = new Set<string>()
+    /** Sessions whose shell went with the terminal host: Enter there starts a new one (QA-03). */
+    private hostLost = new Set<string>()
+    /** Where each session opened — a new shell after host loss starts there again. */
+    private openedIn = new Map<string, { cwd: string; shell?: string }>()
 
     /**
      * Optional hook called for every raw PTY output chunk, after buffering and
@@ -509,6 +513,10 @@ export class TerminalManager {
      * Returns false when the terminal does not exist (yet).
      */
     writeInput(id: string, data: string): boolean {
+        if (this.hostLost.has(id)) {
+            if (/[\r\n]/.test(data)) void this.restartAfterHostLoss(id)
+            return true
+        }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, true)
         this.wipeGuards.get(id)?.guard.input(data)
@@ -546,6 +554,8 @@ export class TerminalManager {
         ptyProcess.kill()
         this.terminals.delete(id)
         this.sizes.delete(id)
+        this.hostLost.delete(id)
+        this.openedIn.delete(id)
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
@@ -625,6 +635,7 @@ export class TerminalManager {
      * whatever runs there (a live agent takes it as a prompt).
      */
     private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
+        if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
         let existed = true
         let spawn = this.spawning.get(id)
         if (!spawn && !this.terminals.has(id)) {
@@ -660,6 +671,20 @@ export class TerminalManager {
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
             attachToken
         }
+    }
+
+    /** A new shell in a session the terminal host took down, under its history (the mirror is still here). */
+    private async restartAfterHostLoss(id: string): Promise<void> {
+        if (!this.hostLost.delete(id) || this.spawning.has(id)) return
+        const size = this.sizes.get(id) ?? { cols: 80, rows: 24 }
+        const opened = this.openedIn.get(id) ?? { cwd: os.homedir() }
+        this.terminals.delete(id)
+        const start = this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell)
+            .then(() => undefined)
+            .catch((e) => console.warn(`[TerminalManager] new shell after host loss (${id}) failed:`, e))
+            .finally(() => this.spawning.delete(id))
+        this.spawning.set(id, start)
+        await start
     }
 
     /** True when a pty the daemon kept from an earlier run was taken over; false when a new one started. */
@@ -1149,7 +1174,10 @@ export class TerminalManager {
                 if (hostLost) {
                     // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
                     this.deliverOutput(id, HOST_LOST_LINE)
+                    this.hostLost.add(id)
                     this.events.emit('exited', id, { by: 'host', exitCode })
+                    // Started again now (five a minute — Orca daemon-respawn-throttle.ts), so the next shell is ready.
+                    if (this.daemonSpawnsNew) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] terminal host did not start again:', e))
                     return
                 }
                 this.events.emit('exited', id, { by: 'program', exitCode, signal: signal || undefined })
