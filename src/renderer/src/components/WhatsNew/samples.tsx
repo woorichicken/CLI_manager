@@ -76,6 +76,25 @@ export function RemoteHostsSample() {
     )
 }
 
+export function KeepSessionsSample() {
+    return (
+        <div className={FRAME} aria-hidden="true" data-whats-new-sample="keep-sessions">
+            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 300 92" preserveAspectRatio="none">
+                <path d="M112 46 L 176 46" stroke="#a78bfa" strokeWidth="1.2" fill="none" />
+            </svg>
+            <span className="absolute left-[120px] top-[30px] text-[9.5px] text-gray-500">reattach</span>
+            <div className="absolute left-3 top-[18px] w-[100px] rounded-md border border-dashed border-white/15 bg-[#1f1f27] p-1.5 text-[10px] text-gray-400">
+                <div className="mb-1 text-[9.5px] text-gray-500">CLI Manager</div>
+                <div>Updating…</div>
+            </div>
+            <div className="absolute left-[180px] top-[18px] w-[108px] rounded-md border border-violet-400/40 bg-[#1f1f27] p-1.5 text-[10px] text-gray-300">
+                <div className="mb-1 text-[9.5px] text-violet-300/80">terminal host</div>
+                <div className="flex items-center gap-1.5"><i className={`${DOT} bg-blue-400`} />claude · working</div>
+            </div>
+        </div>
+    )
+}
+
 export function MapHideSample() {
     return (
         <div className={FRAME} aria-hidden="true" data-whats-new-sample="map-hide">

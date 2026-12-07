@@ -1,9 +1,9 @@
 import type { ComponentType } from 'react'
 import type { ShortcutAction } from '../../../../shared/types'
-import { PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
+import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
 import { BOARD_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import type { RequestableSettingsTab } from '../../utils/openSettings'
-import { BoardSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
+import { BoardSample, KeepSessionsSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
 
 export type WhatsNewPlace =
     | { kind: 'page'; tabId: string; tabName: string }
@@ -64,6 +64,16 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         place: { kind: 'settings', tab: 'remote-hosts' },
         path: 'Settings › Remote hosts',
         preview: PREVIEW_SETTINGS_CATEGORIES.has('remote-hosts')
+    },
+    {
+        id: 'keep-sessions',
+        title: 'Keep Sessions Across Restarts',
+        tip: 'Turn it on and your shells and agents keep running while CLI Manager updates or restarts.',
+        body: 'Under Settings › Terminal, turn on Keep Sessions Across Restarts. New sessions then run in a small host beside the app, so an update or a restart no longer ends them — the app reattaches to the same shells when it comes back. Sessions already open before you turn it on are not moved over.',
+        Sample: KeepSessionsSample,
+        place: { kind: 'settings', tab: 'terminal' },
+        path: 'Settings › Terminal › Keep Sessions Across Restarts',
+        preview: PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts')
     },
     {
         id: 'map-hide',
