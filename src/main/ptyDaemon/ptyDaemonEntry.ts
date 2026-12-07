@@ -32,6 +32,7 @@ import { checkSocketFolder } from './socketFolder'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from '../screenWipeGuard'
 import { resizeKeepingBottom } from '../../shared/terminalResize'
 import {
+    type PtyDaemonExited,
     ClientMessage,
     DaemonMessage,
     PTY_DAEMON_MAX_LINE_BYTES,
@@ -108,7 +109,7 @@ interface Hosted {
     guardTimer: NodeJS.Timeout | null
     cols: number
     rows: number
-    exited: { exitCode: number; signal?: number } | null
+    exited: PtyDaemonExited | null
     /** Attached clients, each with its queue for this pty. */
     clients: Map<net.Socket, Delivery>
     /** The window title the program set (OSC 0/2) — not part of the serialized history, so carried beside it. */
@@ -419,7 +420,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
     p.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
         if (h.guardTimer) clearTimeout(h.guardTimer)
         releaseHeld()
-        h.exited = { exitCode, ...(signal ? { signal } : {}) }
+        h.exited = { exitCode, ...(signal ? { signal } : {}), exitedAt: Date.now() }
         ending.delete(h)
         log(`exit ${h.id} pid ${p.pid} code ${exitCode}${signal ? ` signal ${signal}` : ''}`)
         // Every client on it learns it ended — also after a kill (dispose already forgot it; S1) — as the last thing in

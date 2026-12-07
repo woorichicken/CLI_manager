@@ -56,7 +56,7 @@ export interface PtyDaemonTerminalInfo {
      * Set once the program ended; the daemon keeps the entry until the app kills it, so the app learns how it ended —
      * unless no app is connected: then only live ptys keep the daemon up, and it exits after its idle time (G11).
      */
-    exited: { exitCode: number; signal?: number } | null
+    exited: PtyDaemonExited | null
     /** The pty's incarnation (protocol 2). */
     gen: string
 }
@@ -132,7 +132,7 @@ export interface PtyDaemonAttach {
     snapshot: string
     cols: number
     rows: number
-    exited: { exitCode: number; signal?: number } | null
+    exited: PtyDaemonExited | null
     /** The window title the program set (OSC 0/2); the serialized history does not carry it. Older daemons omit it. */
     title?: string | null
 }
@@ -161,4 +161,11 @@ export function socketFileName(protocol = PTY_DAEMON_PROTOCOL): string {
  */
 export function privateSocketName(pid: number, sharedName: string): string {
     return `.p${pid.toString(36)}`.slice(0, Math.max(sharedName.length, 3))
+}
+
+/** How a pty ended. `exitedAt` (ms since epoch, optional — daemons before it omit it): when, for a tombstone's marker. */
+export interface PtyDaemonExited {
+    exitCode: number
+    signal?: number
+    exitedAt?: number
 }

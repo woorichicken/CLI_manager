@@ -95,6 +95,7 @@ import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REM
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { checkRemoteHost } from './RemoteHostCheck'
+import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -426,20 +427,12 @@ const scrollbackStore = new ScrollbackStore(
     Number(process.env.CLIMANAGER_SCROLLBACK_SAVE_MS) || undefined
 )
 
-/** Marks where restored history ends and the new run begins. */
-function restoredHistoryMarker(savedAt: number): string {
-    const saved = new Date(savedAt)
-    const pad = (n: number): string => String(n).padStart(2, '0')
-    const stamp = `${saved.getFullYear()}-${pad(saved.getMonth() + 1)}-${pad(saved.getDate())} ${pad(saved.getHours())}:${pad(saved.getMinutes())}`
-    return `\x1b[2m── Restored from previous session · saved ${stamp} ──\x1b[0m\r\n`
-}
-
 terminalManager.setHistoryProvider({
     prepare: async (id, cols, rows, lastScreen) => {
         // A mirror that is still here (the pty was restarted in this run) already holds the history.
         if (terminalMirror.has(id)) return
         if (lastScreen?.data) {
-            await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(Date.now()), {
+            await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(lastScreen.exitedAt ?? Date.now(), 'ended'), {
                 cols: lastScreen.cols,
                 rows: lastScreen.rows
             })
@@ -449,7 +442,7 @@ terminalManager.setHistoryProvider({
         }
         const saved = scrollbackStore.load(id)
         if (!saved) return
-        await terminalMirror.seed(id, { cols, rows }, saved.data, restoredHistoryMarker(saved.savedAt))
+        await terminalMirror.seed(id, { cols, rows }, saved.data, restoredHistoryMarker(saved.savedAt, 'saved'))
         terminalEventLog.record(id, 'restored', `saved ${new Date(saved.savedAt).toISOString()}`)
     },
     snapshot: (id) => terminalMirror.snapshot(id),

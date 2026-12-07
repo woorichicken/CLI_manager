@@ -80,7 +80,7 @@ export interface TerminalHistoryProvider {
      * Before a new pty spawns: lay down history kept from a previous run. `lastScreen` is what the terminal daemon kept
      * of a pty that ended while no app was there — newer than the disk copy, so it takes its place.
      */
-    prepare(id: string, cols: number, rows: number, lastScreen?: { data: string; cols: number; rows: number }): Promise<void>
+    prepare(id: string, cols: number, rows: number, lastScreen?: { data: string; cols: number; rows: number; exitedAt?: number }): Promise<void>
     /** Everything printed so far, as escape sequences that redraw it, with the size to replay them at. */
     snapshot(id: string): Promise<{ data: string; cols: number; rows: number } | null>
     /** The user cleared the terminal (Cmd+K). */
@@ -181,7 +181,7 @@ export class TerminalManager {
     /** Ptys the daemon kept from an earlier run: id → incarnation (a kill names it — the id may be reused since). */
     private adoptable: Promise<Map<string, string>> | null = null
     /** The last screen of a daemon pty found ended at takeover, for the history of the shell that starts in its place. */
-    private lastScreens: Map<string, { data: string; cols: number; rows: number }> = new Map()
+    private lastScreens: Map<string, { data: string; cols: number; rows: number; exitedAt?: number }> = new Map()
     /**
      * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
      * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
@@ -690,7 +690,7 @@ export class TerminalManager {
             // Ended while no app was there (a tombstone): not a running session, so it starts again — with its start
             // or resume command typed, as without the daemon (0008) — and its last screen is the history. Confirming
             // lets the daemon send the exit, and drop it once heard.
-            this.lastScreens.set(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows })
+            this.lastScreens.set(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, ...(attach.exited.exitedAt ? { exitedAt: attach.exited.exitedAt } : {}) })
             daemonPty.confirmAttached()
             return false
         }
