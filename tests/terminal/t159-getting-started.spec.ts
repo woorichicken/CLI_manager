@@ -67,6 +67,7 @@ function makeSandbox(): Sandbox {
 async function shot(page: LaunchResult['page'], name: string): Promise<void> {
     if (!SHOTS) return
     fs.mkdirSync(SHOTS, { recursive: true })
+    await page.waitForTimeout(400)
     await page.screenshot({ path: path.join(SHOTS, `t159-${LABEL}-${name}.png`) })
 }
 

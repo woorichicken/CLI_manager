@@ -90,7 +90,7 @@ test.describe('T385 first run', () => {
         sandbox = undefined
     })
 
-    test('film → four steps → a Codex session in the folder, Codex first in +, the Map tip once', async () => {
+    test('film → four steps → a Codex session in the folder, Codex first in +, What\'s new once', async () => {
         test.setTimeout(180_000)
         sandbox = makeSandbox()
         ctx = await launch(sandbox, { hasCompletedOnboarding: false })
