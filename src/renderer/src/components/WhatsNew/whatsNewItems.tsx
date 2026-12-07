@@ -68,8 +68,8 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
     {
         id: 'keep-sessions',
         title: 'Keep Sessions Across Restarts',
-        tip: 'Turn it on and your shells and agents keep running while CLI Manager updates or restarts.',
-        body: 'Under Settings › Terminal, turn on Keep Sessions Across Restarts. New sessions then run in a small host beside the app, so an update or a restart no longer ends them — the app reattaches to the same shells when it comes back. Sessions already open before you turn it on are not moved over.',
+        tip: 'Turn it on and your shells and agents keep running while CLI Manager installs an update.',
+        body: 'Under Settings › Terminal, turn on Keep Sessions Across Restarts. New sessions then run in a small host beside the app, so installing an update no longer ends them — the app reattaches to the same shells when it comes back. Quitting CLI Manager still ends everything, and sessions already open before you turn it on are not moved over.',
         Sample: KeepSessionsSample,
         place: { kind: 'settings', tab: 'terminal' },
         path: 'Settings › Terminal › Keep Sessions Across Restarts',
@@ -82,7 +82,6 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         body: 'Right-click a pill in the Map and choose Hide in Map to drop a session, its branch or its whole project from the Map only — the sidebar, the Board and notifications stay as they are. Save what you hid under Focus ▾ and switch back with one click.',
         Sample: MapHideSample,
         place: { kind: 'page', tabId: MAP_TAB_ID, tabName: 'Map' },
-        shortcut: 'openMap',
         path: 'Map › right-click a pill › Hide in Map',
         preview: PREVIEW_TAB_PAGES.has('map')
     },
@@ -90,10 +89,10 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         id: 'plugin-feedback',
         title: 'Plugin feedback',
         tip: 'Point at a spot in a plugin panel and leave a note an agent can pick up and fix.',
-        body: 'In the tab of a plugin you are building (one added from a folder), press the speech-bubble button, point at the part of the panel you mean and write one line. The note stays on this Mac, and an agent reads it through the AI Control API, fixes the plugin and marks it done.',
+        body: 'Turn on Plugins here and add the plugin you are building from its folder. In that plugin\'s tab, press the speech-bubble button, point at the part of the panel you mean and write one line. The note stays on this Mac, and an agent reads it through the AI Control API, fixes the plugin and marks it done.',
         Sample: PluginFeedbackSample,
         place: { kind: 'page', tabId: PLUGINS_TAB_ID, tabName: 'Plugins' },
-        path: 'Plugin tab › speech-bubble button',
+        path: 'Plugins › add from a folder › its tab › speech-bubble button',
         preview: PREVIEW_SETTINGS_CATEGORIES.has('plugins')
     }
 ]
