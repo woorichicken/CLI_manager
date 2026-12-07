@@ -260,7 +260,14 @@ the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless s
 - **A socket name deleted while the daemon runs** (QA-02): the daemon watches its name every second; a missing name is
   listened under again, a name another daemon holds is Orca's «ownership lost» — it ends once its terminals end. Orca
   retires on a missing name too (daemon-endpoint-ownership.ts:212-226); we put it back, as nothing else would and the
-  shells would be out of every app's reach (T404 QA-02).
+  shells would be out of every app's reach (T404 QA-02). An app that launches within that second must not read the
+  missing name as «no daemon» (qa rounds 5–8: it started a second daemon and the first retired behind it, its shells
+  outside the app): when daemon.pid + daemon.identity name our running daemon of this protocol, the app sends it
+  SIGUSR1 (listen again now — identity names the signal, so an older daemon is never sent one it would take as
+  «terminate») and waits 3 s for the socket. Not back: it is ended as Orca ends a stale daemon (launch/daemon-stale-kill.ts
+  — SIGTERM, identity again before SIGKILL, one that survives keeps its name and no second starts), its terminals'
+  process groups with it, and a session started on the new host says «The terminal host was not answering and was
+  restarted» (T404 «QA-02 race»).
 - **A dead daemon is started again** (#7 · QA-03; Orca daemon-respawn-throttle.ts, PR #40095): host loss ends each of
   its sessions with «Terminal host stopped — this shell ended. Press Enter to start a new shell here.», the daemon is
   started again at once (with the switch on), and Enter in such a session starts a shell there under its history.
