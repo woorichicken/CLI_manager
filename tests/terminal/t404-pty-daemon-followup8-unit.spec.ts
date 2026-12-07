@@ -301,10 +301,12 @@ test.describe('1b: the daemon checks its socket folder too (checkSocketFolder sh
                 fs.chmodSync(folder, 0o777)
             }
             const socket = path.join(folder, 'v3.sock')
+            const out = fs.openSync(path.join(dir, 'daemon.log'), 'a', 0o600)
             const child = (await import('child_process')).spawn(electronBinary, [entry], {
-                stdio: 'ignore',
+                stdio: ['ignore', out, out],
                 env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLIMANGER_TEST_USERDATA: dir, CLIMANAGER_PTY_DAEMON_DIR: dir, CLIMANAGER_PTY_DAEMON_SOCKET: socket }
             })
+            fs.closeSync(out)
             pids.push(child.pid!)
             const code = await Promise.race([new Promise<number | null>((resolve) => child.once('exit', (c) => resolve(c))), sleep(8_000).then(() => 'running' as const)])
             expect(code, 'the daemon exits instead of listening').not.toBe('running')
