@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
+import { spawn } from 'child_process'
 import path from 'path'
 import net from 'net'
 import Module from 'module'
@@ -721,6 +722,120 @@ test.describe('QA-01: a daemon of an earlier protocol left by an update (Orca da
         old.close()
     })
 })
+
+test.describe('QA-01 (qa round 9): the earlier daemon reads the shared token file on every hello, which the new daemon rewrites', () => {
+    test('it is still counted and ended from Settings after the new daemon wrote its own token', async () => {
+        const userData = tempDir('legacy-reread')
+        const paths = ptyDaemonPaths(userData)
+        fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+        fs.writeFileSync(paths.token, 'OLD-TOKEN\n', { mode: 0o600 })
+        const old = qa01LegacyDaemon(paths, 2)
+        const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await client.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(client.daemon!.pid)
+        expect(fs.readFileSync(paths.token, 'utf8').trim(), 'the new daemon wrote its own').not.toBe('OLD-TOKEN')
+        expect(await client.legacyTerminalCount(), 'counted (qa: 0 — the Settings button never showed)').toBe(2)
+        await client.endLegacy()
+        expect(old.got.at(-1), 'told to end').toBe('shutdown')
+        expect(await client.legacyTerminalCount()).toBe(0)
+        client.disconnect()
+        old.close()
+    })
+
+    const oldP2 = process.env.T404_OLD_P2_BUILD ?? path.join(os.homedir(), 'Downloads/_verify/climanager/pty-daemon-qa/builds/old-p2')
+    test('the real protocol-2 build: its shell and background job are counted and ended', async () => {
+        test.skip(!fs.existsSync(path.join(oldP2, 'out/main/ptyDaemon.js')), `no old-p2 build at ${oldP2} (T404_OLD_P2_BUILD)`)
+        test.setTimeout(60_000)
+        const userData = tempDir('legacy-p2')
+        const paths = ptyDaemonPaths(userData)
+        fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+        // Protocol 2 apps wrote the token themselves.
+        fs.writeFileSync(paths.token, 'P2-TOKEN-0123456789\n', { mode: 0o600 })
+        const p2Socket = path.join(path.dirname(paths.socket), protocol.socketFileName(2))
+        const daemon = spawn(electronBinary, [path.join(oldP2, 'out/main/ptyDaemon.js')], {
+            stdio: 'ignore',
+            detached: true,
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLIMANAGER_PTY_DAEMON_DIR: paths.dir, CLIMANAGER_PTY_DAEMON_SOCKET: p2Socket }
+        })
+        pids.push(daemon.pid!)
+        await expect.poll(() => fs.existsSync(p2Socket), { timeout: 10_000 }).toBe(true)
+        const job = path.join(userData, 'job-pid')
+        const shellPid = await new Promise<number>((resolve, reject) => {
+            const s = net.connect(p2Socket)
+            let buffer = ''
+            s.on('error', reject)
+            s.on('data', (chunk) => {
+                buffer += chunk.toString('utf8')
+                for (const line of buffer.split('\n').slice(0, -1)) {
+                    const m = JSON.parse(line)
+                    if (m.t === 'reply' && m.rid === 1) {
+                        s.end()
+                        m.ok ? resolve(m.pid) : reject(new Error(m.error))
+                    }
+                }
+                buffer = buffer.slice(buffer.lastIndexOf('\n') + 1)
+            })
+            s.write(JSON.stringify({ t: 'hello', token: 'P2-TOKEN-0123456789', protocol: 2 }) + '\n')
+            s.write(JSON.stringify({ t: 'spawn', rid: 1, id: 'p2-shell', file: '/bin/sh', args: ['-c', `sleep 300 & echo $! > '${job}'; wait`], cwd: os.tmpdir(), cols: 80, rows: 24, env: SH_ENV }) + '\n')
+        })
+        pids.push(shellPid)
+        await expect.poll(() => fs.existsSync(job), { timeout: 5_000 }).toBe(true)
+        const jobPid = Number(fs.readFileSync(job, 'utf8').trim())
+        pids.push(jobPid)
+
+        const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await client.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(client.daemon!.pid)
+        expect(alive(daemon.pid!) && alive(shellPid), 'left running at start: it holds a live terminal').toBe(true)
+        expect(await client.legacyTerminalCount(), 'counted for Settings').toBe(1)
+        await client.endLegacy()
+        await expect.poll(() => [alive(daemon.pid!), alive(shellPid), alive(jobPid)], { timeout: 10_000 }).toEqual([false, false, false])
+        expect(await client.legacyTerminalCount()).toBe(0)
+        expect(alive(client.daemon!.pid), 'our daemon untouched').toBe(true)
+        client.disconnect()
+    })
+})
+
+
+/** A protocol-`n` daemon as the real one behaves: it reads `<dir>/token` on every hello (old-p2 ptyDaemonEntry.ts:649,691). */
+function qa01LegacyDaemon(paths: PtyDaemonPaths, protocolNumber: number): { got: string[]; close: () => void } {
+    const got: string[] = []
+    fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
+    const server = net.createServer((socket) => {
+        let buffer = ''
+        socket.on('data', (chunk) => {
+            buffer += chunk.toString('utf8')
+            let at: number
+            while ((at = buffer.indexOf('\n')) >= 0) {
+                const m = JSON.parse(buffer.slice(0, at))
+                buffer = buffer.slice(at + 1)
+                got.push(m.t)
+                if (m.t === 'hello') {
+                    const current = fs.existsSync(paths.token) ? fs.readFileSync(paths.token, 'utf8').trim() : null
+                    const ok = m.protocol === protocolNumber && current !== null && m.token === current
+                    socket.write(JSON.stringify({ t: 'hello', ok, pid: 4242, protocol: protocolNumber, generation: 'old', ...(ok ? {} : { error: 'token' }) }) + '\n')
+                } else if (m.t === 'list') {
+                    socket.write(JSON.stringify({ t: 'reply', rid: m.rid, ok: true, terminals: [0, 1].map((i) => ({ id: `old-${i}`, pid: 5000 + i, cols: 80, rows: 24, exited: null })) }) + '\n')
+                } else if (m.t === 'shutdown') {
+                    socket.end()
+                    server.close()
+                }
+            }
+        })
+    })
+    server.listen(path.join(path.dirname(paths.socket), protocol.socketFileName(protocolNumber)))
+    return { got, close: () => server.close() }
+}
 
 test.describe('QA-08: with the switch off, an app holds no connection to a daemon that runs nothing for it (qa G06)', () => {
     test('an empty daemon found at start is let go, and it ends by itself', async () => {
