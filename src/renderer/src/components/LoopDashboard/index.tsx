@@ -1,38 +1,42 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Infinity as InfinityIcon, CalendarClock } from 'lucide-react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { Infinity as InfinityIcon, CalendarClock, PanelLeft, X } from 'lucide-react'
 import { TerminalView } from '../TerminalView'
 import { LoopList } from './LoopList'
 import { LoopStatsModal } from './LoopStatsModal'
 import { AutocronPanel } from './AutocronPanel'
 import { useLoops } from '../../hooks/useLoops'
 import { UserSettings, SessionStatus } from '../../../../shared/types'
+import { LoopPageActiveContext } from './loopPageActive'
+import { computeLoopLayout, type LoopLayout } from './loopLayout'
+import { NarrowListDrawer } from './NarrowListDrawer'
 
 // -------------------------------------------------------
 // Constants
 // -------------------------------------------------------
 
-const LIST_WIDTH = 280 // px — fixed sidebar width
+type DashboardTab = 'loops' | 'autocron'
+
+/**
+ * Which tab and loop were on screen, kept for the app's run (memory only) — the Loop tab is not saved (fb-1204
+ * 6a5d4ff2), and closing it and opening it again comes back where the person was, as the window used to.
+ */
+const remembered: { tab: DashboardTab; projectId: string | null; revealSeq: number | null } = { tab: 'loops', projectId: null, revealSeq: null }
 
 // -------------------------------------------------------
 // Helper: load settings once for terminal font/shell prefs
 // -------------------------------------------------------
 
 interface TerminalPrefs {
-    fontSize: number
     fontFamily?: string
     shell?: string
 }
 
 function useTerminalPrefs(): TerminalPrefs {
-    const [prefs, setPrefs] = useState<TerminalPrefs>({ fontSize: 14 })
+    const [prefs, setPrefs] = useState<TerminalPrefs>({})
 
     useEffect(() => {
         window.api.getSettings().then((s: UserSettings) => {
-            setPrefs({
-                fontSize: 14, // terminal font size managed separately from UI fontSize
-                fontFamily: s.terminalFontFamily,
-                shell: s.defaultShell,
-            })
+            setPrefs({ fontFamily: s.terminalFontFamily, shell: s.defaultShell })
         }).catch(() => {/* stay at defaults */})
     }, [])
 
@@ -50,14 +54,13 @@ function EmptyDashboard() {
             <div>
                 <p className="text-gray-400 text-sm font-medium">No loop projects</p>
                 <p className="text-gray-600 text-xs mt-1">
-                    Right-click a workspace in the main window and choose{' '}
-                    <span className="text-gray-500 font-medium">Promote to Loop</span>.
+                    Track Claude Code /loop iterations per workspace.
                 </p>
             </div>
-            <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded max-w-xs w-full">
+            <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded max-w-sm w-full">
                 <p className="text-xs text-blue-200 text-left">
-                    <strong>Tip:</strong> Right-click a workspace in the main window and choose
-                    &ldquo;Promote to Loop&rdquo; to track Claude Code /loop iterations here.
+                    <strong>Tip:</strong> Switch the sidebar to <strong>Folders</strong> view, right-click a
+                    workspace, and choose &ldquo;Promote to Loop&rdquo; to add it here.
                 </p>
             </div>
         </div>
@@ -68,15 +71,38 @@ function EmptyDashboard() {
 // Main component
 // -------------------------------------------------------
 
-export function LoopDashboard() {
-    const { projects, sessions, sessionForProject, openTerminal, restart, remove } = useLoops()
+export interface LoopDashboardProps {
+    /** the Loop tab is in front: behind, its terminals are hidden (no PTY resize) and nothing asks main anything */
+    active: boolean
+    /** the session terminals' size (⌘+ / ⌘-), shared with the loop terminals */
+    terminalFontSize: number
+    /** closes the Loop tab */
+    onClose: () => void
+    /** a loop terminal to show (an attach run's «Open session»); `seq` changes for each request */
+    reveal?: { terminalId: string; seq: number } | null
+}
+
+/**
+ * The Loop Dashboard: the promoted /loop terminals and the Autocron jobs. A tab of the main window since fb-1204
+ * 6a5d4ff2 (LoopPage) — it was a window of its own (`?mode=loop`).
+ */
+export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: LoopDashboardProps) {
+    const { projects, sessions, sessionForProject, openTerminal, restart, remove } = useLoops(active)
     const prefs = useTerminalPrefs()
 
     // Loops (the /loop terminals) or Autocron (scheduled jobs). Loop terminals stay mounted while hidden.
-    const [tab, setTab] = useState<'loops' | 'autocron'>('loops')
+    const [tab, setTabState] = useState<DashboardTab>(remembered.tab)
+    const setTab = useCallback((next: DashboardTab) => {
+        remembered.tab = next
+        setTabState(next)
+    }, [])
 
     // Which project is currently selected in the list
-    const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+    const [selectedProjectId, setSelectedState] = useState<string | null>(remembered.projectId)
+    const setSelectedProjectId = useCallback((id: string | null) => {
+        remembered.projectId = id
+        setSelectedState(id)
+    }, [])
 
     // Track which project IDs have had terminals opened (so we mount TerminalView once and keep it)
     const [openedProjectIds, setOpenedProjectIds] = useState<string[]>([])
@@ -99,14 +125,16 @@ export function LoopDashboard() {
         if (projects.length > 0 && selectedProjectId === null) {
             setSelectedProjectId(projects[0].id)
         }
-        // If selected project was removed, fall back to first available
+        // If selected project was removed, fall back to first available — once the list is loaded: the first render
+        // has none yet, and reading that as «removed» wiped the remembered project (PR #288 review)
         if (
+            projects.length > 0 &&
             selectedProjectId !== null &&
             !projects.find((p) => p.id === selectedProjectId)
         ) {
             setSelectedProjectId(projects.length > 0 ? projects[0].id : null)
         }
-    }, [projects, selectedProjectId])
+    }, [projects, selectedProjectId, setSelectedProjectId])
 
     // When a project is selected, ensure we request a terminal for it (once)
     const handleSelectProject = useCallback(
@@ -119,21 +147,34 @@ export function LoopDashboard() {
                 await openTerminal(projectId)
             }
         },
-        [openedProjectIds, openTerminal]
+        [openedProjectIds, openTerminal, setSelectedProjectId]
     )
 
-    // On mount: if there's a selected/first project, open its terminal
+    // On mount: open the terminal of the remembered project (or the first one) — once the Loops tab shows: a
+    // terminal first drawn inside the hidden (display: none) Loops body would start its PTY with no box to fit
     const didInitRef = useRef(false)
     useEffect(() => {
         if (didInitRef.current) return
-        if (projects.length === 0) return
+        if (projects.length === 0 || tab !== 'loops') return
         didInitRef.current = true
 
-        const firstId = projects[0].id
+        const firstId = projects.find((p) => p.id === remembered.projectId)?.id ?? projects[0].id
         setSelectedProjectId(firstId)
         setOpenedProjectIds([firstId])
         openTerminal(firstId)
-    }, [projects, openTerminal])
+    }, [projects, tab, openTerminal, setSelectedProjectId])
+
+    // An attach run's «Open session» named a loop terminal: its project, on the Loops tab. Applied once per request
+    // for the app's run (module memory, not a ref): the tab closed and opened again must not take the person back
+    // to that old loop (PR #288 review)
+    useEffect(() => {
+        if (!reveal || remembered.revealSeq === reveal.seq) return
+        const session = sessions.find((s) => s.terminalId === reveal.terminalId)
+        if (!session) return
+        remembered.revealSeq = reveal.seq
+        setTab('loops')
+        void handleSelectProject(session.loopProjectId)
+    }, [reveal, sessions, setTab, handleSelectProject])
 
     // Handle restart action
     const handleRestart = useCallback(
@@ -166,18 +207,52 @@ export function LoopDashboard() {
         []
     )
 
+    const rootRef = useRef<HTMLDivElement>(null)
+    const listToggleRef = useRef<HTMLButtonElement>(null)
+    // Measure this tab's own width (not the window's: an open sidebar takes ~256px).
+    // Store only discrete layout tiers so resizing within a tier does not re-render.
+    const [layout, setLayout] = useState<LoopLayout>(() => computeLoopLayout(0))
+    const [listDrawerOpen, setListDrawerOpen] = useState(false)
+
+    const closeListDrawer = useCallback((restoreFocus: boolean) => {
+        setListDrawerOpen(false)
+        if (restoreFocus) {
+            window.requestAnimationFrame(() => listToggleRef.current?.focus())
+        }
+    }, [])
+
+    useLayoutEffect(() => {
+        const el = rootRef.current
+        if (!el) return
+        const measure = () => {
+            const next = computeLoopLayout(el.clientWidth)
+            setLayout((prev) => (prev.mode === next.mode && prev.listWidth === next.listWidth ? prev : next))
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(el)
+        return () => observer.disconnect()
+    }, [])
+
+    useEffect(() => {
+        if (layout.mode !== 'collapsed' || !active || tab !== 'loops') setListDrawerOpen(false)
+    }, [layout.mode, active, tab])
+
     const hasProjects = projects.length > 0
+    const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null
+    const collapsed = layout.mode === 'collapsed'
 
     return (
-        <div className="h-screen w-screen flex flex-col bg-black/90 text-white overflow-hidden">
-            {/* Draggable title bar */}
-            <div className="h-8 draggable flex items-center px-4 shrink-0 border-b border-white/5">
-                <div className="flex items-center gap-1 no-drag pl-16">
-                    <span className="text-xs font-semibold text-gray-400 mr-2">Loop Dashboard</span>
+        <LoopPageActiveContext.Provider value={active}>
+        <div ref={rootRef} className="h-full w-full flex flex-col text-white overflow-hidden" data-loop-layout={layout.mode}>
+            {/* Title row: the two tabs, and the page's close (as the Board's) */}
+            <div className="h-9 flex items-center justify-between px-3 shrink-0 border-b border-white/5">
+                <div className="flex items-center gap-1 min-w-0">
+                    {!collapsed && <span className="text-xs font-semibold text-gray-400 mr-2 whitespace-nowrap">Loop Dashboard</span>}
                     <button
                         type="button"
                         onClick={() => setTab('loops')}
-                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs ${tab === 'loops' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
+                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs whitespace-nowrap ${tab === 'loops' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
                         data-testid="loop-tab-loops"
                     >
                         <InfinityIcon size={13} className="text-purple-400" />
@@ -187,17 +262,28 @@ export function LoopDashboard() {
                     <button
                         type="button"
                         onClick={() => setTab('autocron')}
-                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs ${tab === 'autocron' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
+                        className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-xs whitespace-nowrap ${tab === 'autocron' ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`}
                         data-testid="loop-tab-autocron"
                     >
                         <CalendarClock size={13} className="text-purple-400" />
                         <span className="font-semibold">Autocron</span>
                     </button>
                 </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white shrink-0"
+                    title="Close tab"
+                    aria-label="Close the Loop tab"
+                    data-testid="loop-page-close"
+                >
+                    <X size={14} />
+                </button>
             </div>
 
             {tab === 'autocron' && (
                 <AutocronPanel
+                    layout={layout}
                     loopProjects={projects}
                     onShowLoop={(loopProjectId) => {
                         void handleSelectProject(loopProjectId)
@@ -207,25 +293,67 @@ export function LoopDashboard() {
             )}
 
             {/* Body */}
-            <div className="flex flex-1 min-h-0" style={{ display: tab === 'loops' ? 'flex' : 'none' }}>
-                {/* Left sidebar: loop project list */}
-                <div
-                    className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden"
-                    style={{ width: LIST_WIDTH }}
+            <div className="flex flex-1 min-h-0 relative" style={{ display: tab === 'loops' ? 'flex' : 'none' }}>
+                {/* Left sidebar: docked when wide/compact; collapsed into an overlay drawer when narrow so the terminal keeps readable width without extra PTY resizes */}
+                {!collapsed && (
+                    <div
+                        className="flex flex-col border-r border-white/10 bg-black/30 shrink-0 overflow-hidden"
+                        style={{ width: layout.listWidth }}
+                    >
+                        <LoopList
+                            projects={projects}
+                            sessions={sessions}
+                            selectedProjectId={selectedProjectId}
+                            onSelectProject={handleSelectProject}
+                            onRestart={handleRestart}
+                            onRemove={handleRemove}
+                            onShowStats={handleShowStats}
+                        />
+                    </div>
+                )}
+
+                <NarrowListDrawer
+                    open={collapsed && listDrawerOpen}
+                    label="Loop projects"
+                    kind="loop"
+                    onClose={closeListDrawer}
                 >
                     <LoopList
                         projects={projects}
                         sessions={sessions}
                         selectedProjectId={selectedProjectId}
-                        onSelectProject={handleSelectProject}
+                        onSelectProject={(id) => {
+                            void handleSelectProject(id)
+                            closeListDrawer(true)
+                        }}
                         onRestart={handleRestart}
                         onRemove={handleRemove}
-                        onShowStats={handleShowStats}
+                        onShowStats={(id) => {
+                            handleShowStats(id)
+                            closeListDrawer(false)
+                        }}
                     />
-                </div>
+                </NarrowListDrawer>
 
-                {/* Right pane: terminal(s) */}
-                <div className="flex-1 min-w-0 relative bg-black/10">
+                {/* Right pane: narrow toggle bar + terminal(s) — inert while the overlay drawer is open so Tab/keys never reach the covered terminal */}
+                <div className="flex-1 min-w-0 flex flex-col" inert={collapsed && listDrawerOpen}>
+                    {collapsed && (
+                        <div className="h-8 flex items-center justify-between gap-2 px-3 border-b border-white/5 bg-black/20 shrink-0">
+                            <button
+                                ref={listToggleRef}
+                                type="button"
+                                onClick={() => setListDrawerOpen((open) => !open)}
+                                aria-expanded={listDrawerOpen}
+                                className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white min-w-0"
+                                data-loop-list-toggle
+                            >
+                                <PanelLeft size={13} className="shrink-0 text-purple-400" />
+                                <span className="truncate">{selectedProject?.name ?? 'Loop Projects'}</span>
+                                {projects.length > 0 && <span className="text-gray-500 font-mono shrink-0">({projects.length})</span>}
+                            </button>
+                        </div>
+                    )}
+                    <div className="flex-1 min-w-0 relative bg-black/10">
                     {!hasProjects ? (
                         <EmptyDashboard />
                     ) : (
@@ -262,9 +390,10 @@ export function LoopDashboard() {
                                             <TerminalView
                                                 id={terminalId}
                                                 cwd={project.path}
-                                                visible={isVisible}
+                                                // behind the sessions (or on Autocron) it is hidden: no PTY resize (rendering invariant 2)
+                                                visible={active && tab === 'loops' && isVisible}
                                                 onSessionStatusChange={handleSessionStatusChange}
-                                                fontSize={prefs.fontSize}
+                                                fontSize={terminalFontSize}
                                                 fontFamily={prefs.fontFamily}
                                                 shell={prefs.shell}
                                             />
@@ -284,6 +413,7 @@ export function LoopDashboard() {
                                 )}
                         </>
                     )}
+                    </div>
                 </div>
             </div>
 
@@ -301,5 +431,6 @@ export function LoopDashboard() {
                     )
                 })()}
         </div>
+        </LoopPageActiveContext.Provider>
     )
 }

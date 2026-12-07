@@ -38,8 +38,9 @@
     background: var(--chat-bg);
     color: var(--chat-fg);
     line-height: 1.55;
+    outline: none;
 }
-.chat-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.chat-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: chat-main / inline-size; }
 /* side by side, the panel stands apart from the chat (bda9e39b): a gap, then a bordered, rounded card. The gap plus
    the card's right margin is THREAD_PANEL_GAP_PX in ThreadPanel.tsx — keep the two in step. */
 .chat-view.has-thread { flex-direction: row; gap: 10px; }
@@ -50,11 +51,9 @@
 }
 /* a dragged width (fb-1117 9a135707), never squeezing the chat below 360px when the window narrows */
 .chat-thread-panel[data-resized] { flex: 0 0 clamp(300px, var(--chat-thread-panel-width), calc(100% - 360px - 18px)); max-width: none; min-width: 300px; }
-/* The memo button floats over the top right of the session (SessionMemo: top 8px, right 56px) — exactly where the
-   thread card's top border runs (margin 8px). With the card open it moves down into the card's title row, beside its
-   close button, instead of sitting on the border (fb-1129 19053ff0). 8px margin + 1px border + 8px = the close
-   button's top. Under 760px the card covers the chat without margin or border, and the button just sits a little lower. */
-[data-session-id]:has(> .chat-view.has-thread) > [data-session-memo-toggle] { top: 17px; }
+/* A thread is a session of its own (fb-1204 7d23416f): with the card open, the parent's memo is drawn in the chat
+   left of the card (.chat-main, its top right) and the card holds the thread's memo, in its title row left of the
+   close button (SessionMemo: top 8px, right 56px of the card — the title keeps 84px clear). components/memoHosts.ts */
 .chat-thread-panel-resize {
     /* in the gap left of the card (its 8px inside the 10px gap), above the embedded child chat (z-45 inside the panel) */
     position: absolute; top: 0; bottom: 0; left: -9px; width: 8px; z-index: 50; cursor: col-resize; touch-action: none; outline: none;
@@ -95,6 +94,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
     .chat-thread-body { border-radius: 0; }
     /* the panel covers the chat here: nothing to resize */
     .chat-thread-panel-resize { display: none; }
+    /* the card covers the chat here: the parent's memo would float over the card's own */
+    .chat-main > [data-memo-place="main"], .chat-main > [data-session-memo-panel] { display: none; }
 }
 :root.light .chat-view, :root.light .session-peek-row {
     --chat-soft: rgba(0, 0, 0, 0.04);
@@ -136,10 +137,19 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
     line-height: 1.55;
     padding: 12px 16px 20px;
 }
-.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; }
 /* room for the session memo button (top right) */
 .chat-scroll > .chat-column { padding-top: 40px; }
 .chat-view[data-thread-embedded] .chat-scroll > .chat-column { padding-top: 16px; }
+/* The find and memo buttons over a Mac chat's top right (8974e535 — data-top-buttons: the chat that has them). Where
+   the column's text reaches under them (its right edge (width − 828px) / 2 from the chat's, under 124px: the find
+   button's left 116px + 8), the scrolling area starts below their row, so no words pass under them; a wider chat keeps
+   its whole height. The pinned last message moves down with it. */
+@container chat-main (max-width: 1079px) {
+    .chat-view[data-top-buttons] .chat-main > .chat-scroll { margin-top: 40px; }
+    .chat-view[data-top-buttons] .chat-main > .chat-scroll > .chat-column { padding-top: 8px; }
+    .chat-view[data-top-buttons] .chat-pinned-last { top: 48px; }
+}
 .chat-column { max-width: 860px; margin: 0 auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 14px; }
 .chat-bottom { border-top: 1px solid var(--chat-line); flex-shrink: 0; }
 .chat-bottom .chat-column { padding-top: 10px; padding-bottom: 12px; gap: 10px; }
@@ -283,8 +293,26 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-busy-draft-ask { flex-basis: 100%; color: var(--chat-dim); }
 .chat-busy-draft-button { padding: 5px 10px; min-height: 30px; border-radius: 6px; border: 1px solid var(--chat-line); color: var(--chat-fg); background: var(--chat-soft); font-size: 1em; }
 .chat-busy-draft-button.is-danger { border-color: rgba(248, 113, 113, 0.6); color: #fecaca; background: rgba(185, 28, 28, 0.35); }
-.chat-composer-status { display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; overflow: visible; }
-.chat-status-spacer { flex: 1; min-width: 4px; }
+/*
+ * f5f1634e «겹칠때는 … 차라리 가로 스크롤»: a narrow chat (a Map/Board pane, a thread pane, a phone) scrolls the row
+ * sideways instead of squeezing the chips onto each other. Nothing in it shrinks; the spacer keeps the model chip to
+ * the right while it fits. The row is not positioned, so the chips' panels (Popover) take their place from the
+ * composer and are not clipped by the scroll; Popover works out where over the chip. The 2px pad (all sides, taken back by the margin) keeps focus rings.
+ */
+.chat-composer-status {
+    display: flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap;
+    overflow-x: auto; overflow-y: hidden; padding: 2px; margin: -2px; scrollbar-width: thin;
+    /* its chips' width must not widen the chat (min-content up the flex chain): the row takes the width it is given */
+    contain: inline-size;
+}
+.chat-composer-status::-webkit-scrollbar { height: 4px; }
+.chat-composer-status::-webkit-scrollbar-thumb { background: var(--chat-line); border-radius: 999px; }
+.chat-composer-status > * { flex-shrink: 0; }
+.chat-composer-status .chat-chip-anchor { position: static; }
+/* sized as when the chip was its box (shrink-to-fit with no room: its narrowest, but min-width 220) — the wide look kept */
+.chat-composer-status .chat-popover { width: min-content; }
+.chat-composer-status .chat-chip, .chat-composer-status .chat-meta-chip { white-space: nowrap; }
+.chat-composer-status > .chat-status-spacer { flex: 1 0 4px; min-width: 4px; }
 .chat-composer-hint { font-size: 0.75em; color: var(--chat-faint); white-space: nowrap; }
 .chat-composer-hint.is-over { color: #fca5a5; }
 .chat-meta-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 7px; border-radius: 999px; font-size: 0.75em; color: var(--chat-dim); border: 1px solid transparent; white-space: nowrap; }
@@ -425,13 +453,13 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-turn.is-other-session:hover, .chat-turn.is-other-session:focus-within { opacity: 1; }
 .chat-user-fold { display: block; margin-top: 4px; color: #60a5fa; font-size: 0.82em; }
 .chat-user-fold:hover { text-decoration: underline; }
+/* on the column's text (1dcb137a): left and right with it as the chat or the panel grows — the column is at most 860px
+   less 16px each side. It never reaches the find and memo buttons: a chat narrow enough for that moves it below them. */
 .chat-pinned-last {
-    position: absolute; top: 8px; left: 16px; right: 16px; z-index: 5; max-width: 828px; margin: 0 auto; display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; text-align: left;
+    position: absolute; top: 8px; left: max(16px, calc((100% - 828px) / 2)); right: max(16px, calc((100% - 828px) / 2)); z-index: 5; display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; text-align: left;
     /* solid: --chat-bubble and --chat-bg are both see-through, and the answer would show through it */
     background: var(--chat-pinned-bg); border: 1px solid var(--chat-line); border-radius: 10px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); font-size: 0.9em;
 }
-/* the session memo button sits at the top right of a Mac chat */
-.chat-view:not([data-touch]) .chat-pinned-last { right: 56px; }
 .chat-pinned-last { flex-direction: column; gap: 4px; }
 .chat-pinned-last-toggle { display: flex; align-items: flex-start; gap: 8px; min-width: 0; width: 100%; text-align: left; color: inherit; font: inherit; }
 .chat-pinned-last-toggle > svg { flex-shrink: 0; margin-top: 3px; color: var(--chat-faint); }
@@ -447,6 +475,10 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-mine-toggle[aria-pressed="true"] { color: var(--chat-fg); border-color: var(--chat-dim); background: var(--chat-soft); }
 .chat-copy-answer button { color: var(--chat-faint); padding: 2px; border-radius: 4px; }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
+/* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the answer foot's buttons show, each a 44px target, on
+   one line. The copy button under the person's bubble keeps its size (#302 review) */
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: 2px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
 /* Rail of sent messages */
 .chat-rail { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 2; display: flex; flex-direction: column; gap: 3px; max-height: 70%; }
@@ -458,6 +490,9 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-tool-detail .chat-images { justify-content: flex-start; }
 .chat-image-thumb { width: 120px; height: 90px; border-radius: 8px; overflow: hidden; border: 1px solid var(--chat-line); background: var(--chat-soft); display: flex; align-items: center; justify-content: center; }
 .chat-image-thumb img { width: 100%; height: 100%; object-fit: cover; }
+/* a picture the person attached, in their bubble (1c521ddd): whole, not cropped, on its own line */
+.chat-image-thumb.chat-attachment-thumb { display: flex; width: auto; height: auto; max-width: min(320px, 100%); margin: 2px 0 6px; background: transparent; cursor: zoom-in; }
+.chat-attachment-thumb img { width: auto; height: auto; max-width: 100%; max-height: 240px; object-fit: contain; }
 .chat-image-missing { color: var(--chat-faint); font-size: 0.75em; padding: 4px; text-align: center; }
 .chat-image-loading { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--chat-line); border-top-color: #60a5fa; animation: chat-spin 0.8s linear infinite; }
 @keyframes chat-spin { to { transform: rotate(360deg); } }
@@ -647,11 +682,23 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 
 /* Find in this chat (⌘F — fb-1201 69b80649): a bar over the chat's top right, left of the session memo's button
    (SessionMemo: right-14, 28px); matches painted, the text untouched */
+/* the bar sits left of the find button (right 88px) and the session memo's toggle (right 56px), clear of both */
 .chat-find {
-    position: absolute; top: 8px; right: 96px; z-index: 6; display: flex; align-items: center; gap: 4px;
+    position: absolute; top: 8px; right: 124px; z-index: 6; display: flex; align-items: center; gap: 4px;
     padding: 4px 6px; border-radius: 8px; background: var(--chat-bg); border: 1px solid var(--chat-line);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 112px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12px; max-width: calc(100% - 140px);
 }
+/* the find button (chat-find-btn-1204): on the memo toggle's row (SessionMemo — top-2 right-14, 28px), 4px left of it.
+   The memo is drawn in .chat-main too while a thread card is open, so both stay side by side there. */
+.chat-find-open {
+    position: absolute; top: 8px; right: 88px; z-index: 7; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center; border-radius: 6px;
+    background: var(--chat-soft); color: var(--chat-dim); opacity: 0.5; transition: opacity 0.2s;
+}
+.chat-find-open:hover, .chat-find-open:focus-visible { opacity: 1; color: var(--chat-fg); }
+/* the Loop tab's Autocron Chat has no session memo beside it (fb-1204, #287 note): the button takes the memo's place */
+.autocron-chat-box .chat-find-open { right: 56px; }
+.autocron-chat-box .chat-find { right: 92px; max-width: calc(100% - 108px); }
 .chat-find-icon { color: var(--chat-faint); flex-shrink: 0; }
 .chat-find input { width: 200px; min-width: 0; background: transparent; border: 0; outline: none; color: var(--chat-fg); font-size: 12px; }
 .chat-find-count { color: var(--chat-dim); white-space: nowrap; min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }

@@ -34,8 +34,14 @@ export function SessionBreadcrumb({ segments, fontSize }: SessionBreadcrumbProps
 
     useLayoutEffect(() => {
         const nav = navRef.current
-        if (!nav) return
-        if (hidden < segments.length - 1 && nav.scrollWidth > nav.clientWidth) {
+        if (!nav || hidden >= segments.length - 1) return
+        // The last segment (session name) shrinks with `truncate` before `nav` itself overflows:
+        // drop leading folder/project segments whenever the session name would clip or shrink to 0 (48eced07).
+        const lastText = nav.querySelector<HTMLElement>('[data-crumb-last-text]')
+        const lastClipped =
+            lastText !== null &&
+            (lastText.scrollWidth > lastText.clientWidth + 1 || (lastText.clientWidth === 0 && lastText.scrollWidth > 0))
+        if (nav.scrollWidth > nav.clientWidth || lastClipped) {
             setDrop({ key: searchKey, count: hidden + 1 })
         }
     }, [hidden, segments.length, searchKey])
@@ -87,7 +93,7 @@ export function SessionBreadcrumb({ segments, fontSize }: SessionBreadcrumbProps
                             title={segment.label}
                         >
                             {segment.isHome && <Home size={12} className="shrink-0" />}
-                            <span className="truncate">{segment.isHome ? HOME_LABEL : segment.label}</span>
+                            <span className="truncate" data-crumb-last-text={isLast ? '' : undefined}>{segment.isHome ? HOME_LABEL : segment.label}</span>
                         </span>
                     </span>
                 )

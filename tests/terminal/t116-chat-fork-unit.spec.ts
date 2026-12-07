@@ -16,6 +16,7 @@ import {
 } from '../../src/main/chatFork'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { TranscriptReader, claudeProjectSlug } from '../../src/main/TranscriptReader'
+import { withThreadBrief } from '../../src/main/threadBrief'
 
 /**
  * T116 — Chat «Fork into a new session», without Electron.
@@ -228,12 +229,12 @@ test.describe('ConversationService.fork', () => {
         ...over
     })
 
-    test('whole: the fork command on the saved alias, the person\'s words as the first message', async () => {
+    test('whole: the fork command on the saved alias, the person\'s words as the first message (after the thread\'s work-session brief, T308)', async () => {
         const { service, calls } = setup()
         const result = await service.fork('parent', request())
         expect(result).toEqual({ status: 'forked', sessionId: 'new-session', name: 'T116 parent · thread', messageSent: true })
         expect(calls).toEqual([
-            { parentId: 'parent', anchor: { turnTs: '2026-11-10T10:00:05.000Z', turnIndex: 1 }, agent: 'claude', name: 'T116 parent · thread', command: `cldy --resume ${ID} --fork-session`, cliCommand: 'cldy', prompt: 'Branch here', watchCodex: false }
+            { parentId: 'parent', anchor: { turnTs: '2026-11-10T10:00:05.000Z', turnIndex: 1 }, agent: 'claude', name: 'T116 parent · thread', command: `cldy --resume ${ID} --fork-session`, cliCommand: 'cldy', prompt: withThreadBrief('Branch here'), watchCodex: false, onOpened: expect.any(Function) }
         ])
     })
 

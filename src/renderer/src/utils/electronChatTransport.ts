@@ -118,6 +118,16 @@ export const electronChatTransport: ChatTransport = {
     openLink(url) {
         if (/^(https?:|mailto:)/i.test(url)) void window.api.openExternal(url)
     },
+    // the terminal's right-click items (TerminalView), on the words picked in the chat (62653864)
+    async revealPath(sessionId, path) {
+        return window.api.revealInFinder(path.replace(/:\d+(:\d+)?$/, ''), cwdBySession.get(sessionId))
+    },
+    async openPathInEditor(sessionId, path) {
+        const match = /^(.+?)(?::(\d+))?(?::(\d+))?$/.exec(path)
+        if (!match) return false
+        const result = await window.api.openFileInEditor(match[1], cwdBySession.get(sessionId) ?? '', match[2] ? Number(match[2]) : undefined, match[3] ? Number(match[3]) : undefined)
+        return result.success
+    },
     dictation: {
         status: () => window.api.dictationStatus(),
         start: (context) => window.api.startDictation(context),

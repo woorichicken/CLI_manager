@@ -24,6 +24,7 @@ import { SidebarHeaderStart } from './SidebarTitle'
 import { CopyNotice, useCopyWithNotice } from './CopyNotice'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
+import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
@@ -52,6 +53,9 @@ interface ReorderableRowProps<T> {
 
 function ReorderableRow<T>({ value, title, children, onDragStart, onDragEnd }: ReorderableRowProps<T>) {
     const dragControls = useDragControls()
+    // Track drag state in React rather than framer-motion's whileDrag.backgroundColor, which sticks after drop.
+    // An opaque surface + shadow keeps an expanded workspace's rows from bleeding through onto siblings below (d95846c6).
+    const [isDragging, setIsDragging] = useState(false)
 
     return (
         <Reorder.Item
@@ -59,8 +63,16 @@ function ReorderableRow<T>({ value, title, children, onDragStart, onDragEnd }: R
             dragListener={false}
             dragControls={dragControls}
             transition={{ layout: { duration: 0 } }}
-            onDragStart={onDragStart}
-            onDragEnd={onDragEnd}
+            data-dragging={isDragging ? 'true' : undefined}
+            className={isDragging ? 'rounded-md bg-[var(--glass-panel-bg)] shadow-lg ring-1 ring-[var(--border-color)]' : undefined}
+            onDragStart={() => {
+                setIsDragging(true)
+                onDragStart()
+            }}
+            onDragEnd={() => {
+                setIsDragging(false)
+                onDragEnd()
+            }}
         >
             <div className="group/workspace relative">
                 {/* Workspace drag handle */}
@@ -860,7 +872,9 @@ export function Sidebar({
     // the folder view and ⌘[ ] keep every session.
     const labelFilter = useSessionLabelFilter()
     const knownTags = useMemo(() => tagsInUse(workspaces.flatMap(w => w.sessions)), [workspaces])
-    const anyLabels = knownTags.length > 0 || workspaces.some(w => w.sessions.some(s => s.role))
+    // a reply thread opens with role work (fb-1204 a71d6af7) but the lists leave it out: it alone does not bring the button —
+    // not while one is on screen either (the lists keep it then: the button would come and go)
+    const anyLabels = knownTags.length > 0 || workspaces.some(w => w.sessions.some(s => s.role && !threadIds.has(s.id)))
     const labelledSessionEntries = labelFilter.active
         ? allSessionEntries.filter(entry => matchesSessionLabels(entry.session, labelFilter.filter))
         : allSessionEntries
@@ -975,6 +989,23 @@ export function Sidebar({
         setSearchOpen(false)
         setSearchQuery('')
     }
+
+    // ⌘1–⌘3 (fb-1205 f23569f9): the view asked for, from the keyboard. Search results cover every view, so the search
+    // closes — the key asked to see that view. A request made while the sidebar was closed is waiting for this mount.
+    const chooseViewRef = useRef(chooseView)
+    chooseViewRef.current = (next: SidebarView) => {
+        closeSearch()
+        chooseView(next)
+    }
+    useEffect(() => {
+        const handle = (): void => {
+            const view = takeSidebarViewRequest()
+            if (view) chooseViewRef.current(view)
+        }
+        handle()
+        window.addEventListener(SIDEBAR_VIEW_REQUEST_EVENT, handle)
+        return () => window.removeEventListener(SIDEBAR_VIEW_REQUEST_EVENT, handle)
+    }, [])
 
     // "Go to Folder" (14d866d3): the Folders view, opened down to the session's row, which then
     // scrolls into view and is marked for a moment. The session on screen does not change.

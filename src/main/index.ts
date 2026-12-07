@@ -82,9 +82,11 @@ import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
 import { RemoteTranscripts } from './RemoteTranscripts'
+import { RemoteCommands } from './RemoteCommands'
 import type { RemoteConversation, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
@@ -311,17 +313,34 @@ const statusService = createStatusService(() => {
 })
 registerStatusCommandIpc(statusService)
 
+/**
+ * The Loop tab in the main window is in front (fb-1204 6a5d4ff2 — it was a window of its own). Loop and Autocron
+ * updates go only then: a tab behind, or no tab, gets no IPC. Set by the main window alone; its close and a dead
+ * renderer clear it (see clearPageTabReasons), and the renderer says false on mount, so a reload clears it too.
+ */
+let loopPageActive = false
+function sendToLoopPage(channel: string, payload: unknown): void {
+    if (!loopPageActive || !mainWindow || mainWindow.isDestroyed()) return
+    mainWindow.webContents.send(channel, payload)
+}
+/**
+ * Shows the main window's Loop tab on a loop terminal. Its one caller is «Open session» on an attach run, which the
+ * Loop tab itself sends — so the main window is there; false when it is not.
+ */
+function showLoopPage(terminalId: string): boolean {
+    if (!mainWindow || mainWindow.isDestroyed()) return false
+    mainWindow.webContents.send(LOOP_CHANNELS.showPage, terminalId)
+    bringMainWindowForward()
+    return true
+}
+
 // LoopManager: instantiated after terminalManager so it can register onOutput.
-// The broadcast callback sends LOOP_UPDATE to loopWindow whenever state changes.
+// The broadcast callback sends LOOP_UPDATE to the Loop tab whenever state changes.
 const loopManager = new LoopManager(
     store,
     terminalManager,
     cliSessionTracker,
-    (payload) => {
-        if (loopWindow && !loopWindow.isDestroyed()) {
-            loopWindow.webContents.send(LOOP_CHANNELS.update, payload)
-        }
-    },
+    (payload) => sendToLoopPage(LOOP_CHANNELS.update, payload),
 )
 
 // ---------------------------------------------------------------------------
@@ -379,8 +398,9 @@ const terminalMirror = new TerminalMirror(terminalManager)
 
 // What happened to each terminal lately (crashes, erased scrollback, exits),
 // so a feedback report can say what led up to it. Memory only.
-const terminalEventLog = new TerminalEventLog(terminalManager)
+const terminalEventLog = new TerminalEventLog(terminalManager, Date.now, { resizeSource: 'mirror' })
 terminalMirror.onScrollbackErased = (id) => terminalEventLog.record(id, 'scrollback-erased')
+terminalMirror.onResized = (id, info) => terminalEventLog.recordResize(id, info.cols, info.rows, info.delta, info.eraseStats)
 
 // ---------------------------------------------------------------------------
 // Terminal history
@@ -565,6 +585,14 @@ for (const session of ((store.get('workspaces') as Workspace[] | undefined) ?? [
 }
 remoteTranscripts.start()
 
+// A remote session's `/` menu: the host's skills and command files, read there over the same kept connection
+// (decision 0018, 2026-12-04). Once per host when a menu first asks, kept 10 minutes.
+const remoteCommands = new RemoteCommands({
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    macHome: os.homedir(),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {})
+})
+
 /** The pty's process of a terminal: a remote session's launcher (it replaced the shell). */
 function ptyPidOf(sessionId: string): number | undefined {
     return [...terminalManager.listPtyPids()].find(([, id]) => id === sessionId)?.[0]
@@ -618,6 +646,8 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
     ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []).find((s) => s.id === sessionId)
 
 
+let pluginManager: PluginManager | null = null
+
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     store,
@@ -632,13 +662,19 @@ const controlApiService = new ControlApiService({
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
+    plugins: () => pluginManager,
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
+    remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
     remoteClaudeAccount: remoteClaudeAccountFor,
-    noteApiInput: (sessionId, text, origin, at) => apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at),
+    noteApiInput: (sessionId, text, origin, at) => {
+        apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
+        // the Chat may have read the turn before this note: it reads again, now marked
+        conversationService.marksChanged(sessionId)
+    },
     forkConversation: async (sessionId, request, aiClient): Promise<ChatForkResult> => {
         await ensureShellAliases()
         return conversationService.fork(sessionId, request, undefined, { aiClient })
@@ -663,11 +699,11 @@ const controlApiService = new ControlApiService({
     }
 })
 // ---------------------------------------------------------------------------
-// Autocron (Loop window › Autocron tab, Control API /v1/crons): jobs CLI Manager starts on a
+// Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
 // ---------------------------------------------------------------------------
 const sendCronState = (): void => {
-    if (loopWindow && !loopWindow.isDestroyed()) loopWindow.webContents.send(CRON_CHANNELS.update_broadcast, cronService.state())
+    if (loopPageActive) sendToLoopPage(CRON_CHANNELS.update_broadcast, cronService.state())
 }
 const cronStore = new CronStore(store, () => sendCronState())
 /** How long a main window opened for Autocron may take to load before that run fails. */
@@ -761,7 +797,7 @@ const cronService: CronService = new CronService({
         }
         await terminalMirror.flush(terminalId)
         if (terminalMirror.showsAwaitingInput(terminalId)) {
-            return 'the loop is showing a question or menu, where Enter would pick the highlighted option — answer it in the Loop window'
+            return 'the loop is showing a question or menu, where Enter would pick the highlighted option — answer it in the Loop tab'
         }
         return null
     },
@@ -777,8 +813,8 @@ const cronService: CronService = new CronService({
     },
     focusSession: (sessionId, terminal) => {
         if (loopManager.getState().sessions.some((s) => s.terminalId === sessionId)) {
-            createLoopWindow()
-            return true
+            // the Loop tab, on that loop's terminal (it was the Loop window)
+            return showLoopPage(sessionId)
         }
         try {
             controlApiService.focusSession(sessionId, 'autocron', undefined, terminal)
@@ -855,7 +891,18 @@ const conversationService = new ConversationService({
         return null
     },
     reader: new TranscriptReader({ claudeConfigDir, codexHome, agyHome, opencodeStore, pinnedFile: (id) => remoteTranscripts.fileFor(id) }),
-    listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome }),
+    listCommands: createChatCommandLister({ home: os.homedir(), claudeConfigDir, codexHome, agyHome }),
+    remoteCommands: {
+        read: (id) => {
+            const host = sessionById(id)?.remote?.host
+            if (!host) return Promise.resolve({ commands: [] })
+            return remoteSessions.states()[id] === 'connected' ? remoteCommands.forHost(host) : Promise.resolve(RemoteCommands.notConnected(host))
+        },
+        cached: (id) => {
+            const host = sessionById(id)?.remote?.host
+            return host ? remoteCommands.peek(host) : []
+        }
+    },
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
@@ -868,6 +915,8 @@ const conversationService = new ConversationService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
+    // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
+    threadForkedAt: (id) => sessionRelations.list().find((r) => r.to === id && !r.dismissed && r.kind === 'opened' && r.anchor)?.at ?? null,
     onChange: (sessionId, revision) => {
         broadcast('conversation-changed', { sessionId, revision })
         phoneConversationListeners.emit(sessionId, revision)
@@ -1134,9 +1183,6 @@ let mainWindow: BrowserWindow | null = null
 
 // Grid window reference for split view
 let gridWindow: BrowserWindow | null = null
-
-// Loop Dashboard window reference (singleton)
-let loopWindow: BrowserWindow | null = null
 
 // Validate if a path exists and is accessible
 function isValidPath(dirPath: string): boolean {
@@ -1461,7 +1507,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
     const reloads: number[] = []
     // Its page tabs die with it (a closed window, a dead renderer): they no longer keep the status poller running.
     const clearPageTabReasons = (): void => {
-        if (window === mainWindow && statusPollerReasons.clearTabs()) applySessionStatusReasons()
+        if (window !== mainWindow) return
+        loopPageActive = false
+        if (statusPollerReasons.clearTabs()) applySessionStatusReasons()
     }
     window.on('closed', clearPageTabReasons)
     // «Seen» follows the main window's focus: judge the green dots at once, not on the next tick (#235 review)
@@ -1598,72 +1646,6 @@ function createFullscreenTerminalWindow(sessionIds: string[]): void {
     }
 }
 
-// Create (or focus) the Loop Dashboard window.
-// Mirrors createFullscreenTerminalWindow: same webPreferences, vibrancy,
-// zoom-disabling, isTestHeadless guard, before-input-event handler.
-// Loads with ?mode=loop so the renderer can distinguish the window type.
-function createLoopWindow(): void {
-    // Singleton: if already open, just focus it.
-    if (loopWindow && !loopWindow.isDestroyed()) {
-        loopWindow.focus()
-        return
-    }
-
-    const win = new BrowserWindow({
-        width: 1200,
-        height: 800,
-        show: false,
-        autoHideMenuBar: true,
-        titleBarStyle: 'hiddenInset',
-        vibrancy: 'under-window',
-        visualEffectState: 'active',
-        trafficLightPosition: { x: 15, y: 10 },
-        icon,
-        webPreferences: {
-            preload: join(__dirname, '../preload/index.js'),
-            sandbox: false,
-            contextIsolation: true,
-            nodeIntegration: false,
-            zoomFactor: 1,
-            backgroundThrottling: !isTestHeadless,
-        },
-    })
-
-    loopWindow = win
-
-    win.on('ready-to-show', () => {
-        if (!isTestHeadless) {
-            win.show()
-        }
-    })
-
-    win.on('closed', () => {
-        loopWindow = null
-    })
-
-    // Disable zoom for Loop Dashboard window.
-    win.webContents.setZoomFactor(1)
-    win.webContents.setZoomLevel(0)
-    win.webContents.setVisualZoomLevelLimits(1, 1)
-
-    // Handle terminal zoom for this window (same pattern as grid window).
-    win.webContents.on('before-input-event', (event, input) => {
-        const isModifier = isPrimaryModifier(input)
-        if (isModifier && (input.key === '=' || input.key === '+' || input.key === '-' || input.key === '0')) {
-            event.preventDefault()
-            win.webContents.send('terminal-zoom', input.key)
-        }
-    })
-
-    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-        win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}?mode=loop`)
-    } else {
-        win.loadFile(join(__dirname, '../renderer/index.html'), {
-            query: { mode: 'loop' },
-        })
-    }
-}
-
 // Validate cliSessionIds on startup against Claude's actual session storage.
 // If the JSONL file doesn't exist, the session was never saved — clear the stale ID.
 function validateCliSessionIds(): void {
@@ -1749,7 +1731,7 @@ app.whenReady().then(async () => {
     await fixPath()
     setupDocPreview()
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
-    setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
+    pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
         for (const ws of store.get('workspaces') as Workspace[]) {
             const session = ws.sessions.find((entry) => entry.id === id)
             if (session) return { name: session.name, cwd: session.cwd || ws.path }
@@ -1903,7 +1885,7 @@ app.whenReady().then(async () => {
     })
 
     // ============================================
-    // Autocron IPC Handlers (Loop window › Autocron tab)
+    // Autocron IPC Handlers (Loop tab › Autocron)
     // ============================================
 
     const cronResult = <T>(fn: () => T): IPCResult<T> => {
@@ -1946,15 +1928,10 @@ app.whenReady().then(async () => {
     // Loop Dashboard IPC Handlers
     // ============================================
 
-    // Open (or focus) the Loop Dashboard window.
-    ipcMain.handle(LOOP_CHANNELS.openWindow, (): IPCResult<void> => {
-        try {
-            createLoopWindow()
-            return { success: true }
-        } catch (e: any) {
-            console.error('[loop-open-window] ERROR:', e)
-            return { success: false, error: e.message }
-        }
+    // The main window's Loop tab came to the front or went behind (fb-1204 6a5d4ff2 — the Loop window is gone).
+    ipcMain.on(LOOP_CHANNELS.pageActive, (event, active: unknown) => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
+        loopPageActive = active === true
     })
 
     // Get current LoopState snapshot.
@@ -2811,7 +2788,7 @@ app.whenReady().then(async () => {
 
     ipcMain.handle('get-session-screen-statuses', () => sessionScreenStatus.snapshot())
     // the sessions on the main window's screen, sent when they change — the poller reads it each tick to clear
-    // and to skip "Finished — not viewed yet" marks. Other windows (Grid, Loop) do not count as seeing.
+    // and to skip "Finished — not viewed yet" marks. The Grid window does not count as seeing, nor does a page tab over the sessions (the Loop tab — fb-1204).
     ipcMain.on('on-screen-sessions', (event, ids: unknown) => {
         if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
@@ -3469,7 +3446,7 @@ app.whenReady().then(async () => {
     })
 
     // Show native message box with custom icon (defaults to app logo)
-    ipcMain.handle('show-message-box', async (_, options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string }) => {
+    ipcMain.handle('show-message-box', async (_, options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string; defaultId?: number; cancelId?: number }) => {
         // Use provided icon or default to app logo
         const iconPath = options.icon ? path.resolve(options.icon) : logoIcon
         console.log('[showMessageBox] Icon path:', iconPath)
@@ -3482,6 +3459,9 @@ app.whenReady().then(async () => {
             message: options.message,
             detail: options.detail,
             buttons: options.buttons,
+            // which button Enter and Esc press — the end dialog's default is "this session only" (fb-1204b e2cc5193)
+            ...(typeof options.defaultId === 'number' ? { defaultId: options.defaultId } : {}),
+            ...(typeof options.cancelId === 'number' ? { cancelId: options.cancelId } : {}),
             icon: dialogIcon.isEmpty() ? undefined : dialogIcon
         })
         return result
@@ -4249,6 +4229,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-session-folder', (_e, folderId: string): boolean => sessionFolders.remove(folderId))
     ipcMain.handle('set-session-folders-expanded', (_e, folderIds: unknown, expanded: boolean): boolean =>
         Array.isArray(folderIds) && sessionFolders.setExpanded(folderIds.filter((id): id is string => typeof id === 'string'), expanded === true))
+    ipcMain.handle('reorder-session-folders', (_e, folderIds: unknown): boolean =>
+        Array.isArray(folderIds) && sessionFolders.reorder(folderIds.filter((id): id is string => typeof id === 'string')))
     ipcMain.handle('move-session-to-session-folder', (_e, sessionId: string, folderId: string | null): boolean =>
         sessionFolders.moveSession(sessionId, typeof folderId === 'string' ? folderId : null))
 
@@ -4608,7 +4590,7 @@ app.whenReady().then(async () => {
         typeof sessionId === 'string' && typeof ref === 'string' ? conversationService.getToolOutput(sessionId, ref) : null
     )
     ipcMain.handle('chat-commands', (_e, sessionId: unknown) =>
-        typeof sessionId === 'string' ? conversationService.listCommands(sessionId) : []
+        typeof sessionId === 'string' ? conversationService.commandsFor(sessionId) : []
     )
     ipcMain.handle('chat-background-tasks', (_e, sessionId: unknown) =>
         typeof sessionId === 'string' ? conversationService.listBackgroundTasks(sessionId) : { tasks: [], moreRunning: 0, serverTime: new Date().toISOString() }

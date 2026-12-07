@@ -3,7 +3,7 @@ description: When adding, installing, running or drawing a plugin (Settings › 
 authority: Rationale for running a person's chosen plugins as trusted code in a process beside the app, drawn in an isolated frame, shared from a pinned Git commit
 status: active
 owner: maintainer
-last-reviewed: 2026-12-02
+last-reviewed: 2026-12-06
 ---
 
 # 0016. Plugins run trusted beside the app, drawn in an isolated frame, pinned to a commit
@@ -63,6 +63,34 @@ those do not is three accidents, not a new trust boundary:
   or is not the documented shape is skipped for that keystroke; the menu never waits for it. A `requires.climanager` range the
   app does not meet keeps the plugin off, with the reason shown.
 - **Mac only for now.** The phone (0009) does not show plugin groups or panels; that is a separate decision, kept in the backlog.
+
+## Amended 2026-12-06 — Plugin log API and panel error forwarding
+
+During plugin development an agent could not read a plugin's server log or panel errors without the person copying them out of Settings › Plugins.
+
+- **Panel errors go to the same 200-line log (`[panel] …`).** The panel bridge (`pluginPanel.ts`) listens for `console.error`, uncaught exceptions (`error`) and `unhandledrejection` and posts a `clim-plugin-log` message to the host window (rate-limited to 20 lines/sec, with a single summary line for suppressed bursts), stripping the `climanager-plugin://plugin/<token>/` prefix so the ephemeral frame token never enters the log. The host binds the message to the frame's own `pluginId` (never from message data). Sandbox flags (`allow-scripts allow-forms allow-modals`, no `allow-same-origin`) and CSP stay unchanged; the panel still cannot call another plugin, read logs, or touch `window.api`.
+- **Read-only Control API for logs.** `GET /v1/plugins` lists installed plugins with their state, reason and buffered line count (no raw logs); `GET /v1/plugins/:id/log` (and MCP `list_plugins` · `plugin_log`) returns the unified server + `[panel]` log passed through `maskSecrets` (`maskSecretLines`, `joinLines: false`, masking before any `?lines=` slice). It follows the same Control API bearer-token, Host and Origin gates (0005), works while a plugin is crashed or off, and adds no phone route (0009).
+
+## Amended 2026-12-06 — Panel feedback: the bridge gains `feedback.open`
+
+People making a plugin had no way to point at a spot in its panel and leave a line for the agent fixing it: the app's feedback
+widget cannot reach into the frame (another origin), and its reports go to CLI Manager's own collector, not to the plugin's author.
+
+- **The app owns the whole flow** — the header button, picking, the one-line sheet, storage and the API. An author writes nothing
+  (or `"feedback": true` / `false` in the manifest, or `window.climanager.feedback.open()` on its own button).
+- **The bridge grows by one call, `feedback.open()`, and one message name (`clim-plugin-feedback`).** The frame may ask the window
+  to open feedback and, while the window asks it to pick, report the element under the pointer (rectangle, CSS path, text). It
+  cannot save, list or change feedback; the window binds every message to the frame's own plugin and caps what it reads. Nothing is
+  added to the page while picking (the window draws the boxes), so the selector matches what the author sees.
+- **Kept on this Mac, outside the plugin's folder**: `userData/plugin-feedback/<id>/` (0700 folders, 0600 files). The frame cannot
+  read it; the plugin's server is not told. The person's line is kept as written; the log snapshot is masked when saved and the
+  words are masked again on the way out of the Control API.
+- **On by default only for a folder plugin** (one I make or keep editing). A GitHub pin is off unless its manifest turns it on —
+  feedback on someone else's plugin has nobody to read it.
+- **Agents read and answer over the Control API** (`GET /v1/plugins/:id/feedback`, `POST …/:fid/working`, `POST …/:fid/done`
+  with a note; MCP `plugin_feedback_list` · `plugin_feedback_working` · `plugin_feedback_done`), with the same token, Host and Origin
+  gates (0005) and no phone route (0009 — the phone has no plugins yet). Done stays done until the person reopens it.
+- Sandbox flags and CSP do not change.
 
 ## Consequences
 

@@ -1,0 +1,15 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.25
+     ▀▀▀▀▀▀       user@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /tmp/agy-probe/ws/sub
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /zz
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /zz-ws-agents  probe agents folder
+  /zz-ws-hidden  probe hidden
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel                                                                                                    auto · Gemini 4 Neon · high

@@ -150,7 +150,7 @@ test('T214 turns, loops and usage over the live Control API', async () => {
             { id: 'lp-bare', name: 'Bare loop', cwd: home, running: false, status: null, loopCount: 0, lastLoopAt: null }
         ]
     })
-    // what the Loop window's own list says (the ids an attach cron takes)
+    // what the Loop tab's own list says (the ids an attach cron takes)
     const windowState = await page.evaluate(() => window.api.listLoops())
     expect(windowState.data?.projects.map((p) => p.id)).toEqual(loops.json.projects.map((p: { id: string }) => p.id))
 

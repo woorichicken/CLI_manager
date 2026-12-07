@@ -50,8 +50,21 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   prints only `loggedIn` and `authMethod` from `claude auth status`; the email and org stay there. Over ssh the
   keychain is locked, so a Mac host reads «Not logged in» unless a setup token is in place (Mac mini, 2026-12-03:
   `loggedIn: false`, `authMethod: none`). A failed connection shows ssh's last line, masked.
-- **Editing is the person's.** The Control API and MCP read the list and run Check; adding, editing and deleting are
-  Settings only (0007's rule: an AI does not remove what the person added).
+- **The API edits only what it added (amended 2026-12-05, the person: «there has to be an API for this»).** Until then the
+  Control API and MCP only read the list and ran Check, so an agent that set up a machine could not register it — the
+  person had to click through Settings. Now `POST /v1/hosts` (MCP `add_host`) adds an entry, `POST /v1/hosts/:host`
+  (`update_host`) changes the fields it is given, and `DELETE /v1/hosts/:host` (`remove_host`) takes one off the list.
+  - **Same store, same checks.** The API calls the `RemoteHostStore` Settings uses: `checkRemoteHostInput` refuses a
+    target that starts with `-` or holds shell characters (`isValidRemoteHost`, the `-oProxyCommand` guard), a bad
+    port, folder or account name, a taken name (409) and the 51st entry (409); every window hears `remote-hosts-changed`.
+  - **Marked, like 0007's workspaces.** An entry the API adds is stored with `addedBy: 'api'` — set by the route, never
+    read from the body. The API edits and deletes only those; the person's entries answer `403 added_by_user`
+    (0007's rule: an AI does not remove what the person added). The mark stays when the person edits the entry in
+    Settings; the person edits and deletes every entry. Settings shows «Added by API» on the row.
+  - **What it widens, and why that is acceptable.** `open_session` already reaches any raw ssh destination not in the
+    list (the list is what the app offers, not an allow-list), so adding an entry gives an agent no machine it could not
+    reach. What it adds is the entry's Claude account choice for sessions there — a name, never a token; the token file
+    has to be on the host already.
 - **Claude account (2026-12-03, the person: «automatic switching has to be connected»).** An entry chooses
   `claudeAccount`: none (unset — the host's own login), `{ mode: 'aswap' }` or `{ mode: 'fixed', name }`. Over ssh a
   Mac's keychain is locked, so Claude there logs in only through `CLAUDE_CODE_OAUTH_TOKEN` (Mac mini, measured).
@@ -107,6 +120,13 @@ token, a host restart or a new launch starts without one. The token files on hos
 - `tests/terminal/t277-remote-hosts.spec.ts` — Settings: import, add, edit, Check, turn off, delete; the dialog's
   Where lists enabled entries and prefills the folder; a session from an entry that is turned off and deleted keeps
   running; `/v1/hosts`, `host_disabled`, and an unlisted alias still opening.
+- `tests/terminal/t330-remote-hosts-api-unit.spec.ts` — the API's add, edit and delete through the store: the
+  target guards (an ssh option, shell characters, ports), 400/409 codes, the `addedBy` mark set by the route and kept
+  through a Settings edit, `403 added_by_user` writing nothing, `host_disabled` for an API entry turned off, MCP
+  `add_host` · `update_host` · `remove_host`.
+- `tests/terminal/t331-remote-hosts-api.spec.ts` — in the app with Settings › Remote hosts open: an add over REST
+  appears with «Added by API», an edit and a delete follow without reopening, the person's seeded entry answers 403 and
+  stays, and a `-oProxyCommand` target never reaches config.json.
 - `tests/terminal/t278-remote-claude-account-unit.spec.ts` — the account choice and its checks, `aswap status` read
   for the alias only, the choice decided once; on a fake host the token reaches the pane (a compound command and the
   shell after it) and is in no launcher, argv or log; a missing file or aswap starts without one; Check's token list.

@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar/index'
 import { PhoneBadge } from './components/PhoneBadge'
 import { TerminalView, requestOpenTerminalPath, requestTerminalPage } from './components/TerminalView'
 import { SessionMemo, SessionMemoHandle } from './components/SessionMemo'
+import { focusedThreadMemoSessionId } from './components/memoHosts'
 import { StatusBar } from './components/StatusBar'
 import { Settings } from './components/Settings'
 import { GitPanel } from './components/GitPanel'
@@ -14,6 +15,7 @@ import { ConfirmationModal } from './components/Sidebar/Modals'
 import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
+import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -33,10 +35,12 @@ import { RelatedSessionsButton } from './components/RelatedSessions/RelatedSessi
 import { HeaderChecklists } from './components/Checklists/HeaderChecklists'
 import { ParentSessionButton, SessionHistoryButtons } from './components/SessionNavButtons'
 import { useSessionHistory } from './hooks/useSessionHistory'
+import { noteApiShownSession, returnFocusToSession, setActiveSplitSession, trackSessionInputFocus } from './utils/sessionInputFocus'
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
+import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { Onboarding } from './components/Onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
@@ -44,20 +48,21 @@ import { FeedbackGate } from './components/Feedback/FeedbackGate'
 import { resumeCommandFor } from './utils/resumeCommand'
 import { isMac, TRAFFIC_LIGHTS_CLEAR_X } from './utils/platform'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
-import { mostRecentOtherSession, neighborSession, sessionsInSidebarOrder, sidebarWorkspaceOrder, type SessionLanding } from './utils/sessionNavigation'
+import { mostRecentOtherSession, neighborSession, orderForAllSessions, sessionsInSidebarOrder, sidebarWorkspaceOrder, type SessionLanding } from './utils/sessionNavigation'
 import { describeSessionLinkProblems, MAX_LINKED_SESSIONS, parseSessionLink, resolveSessionLink } from './utils/sessionLink'
 import { useTemplates } from './hooks/useTemplates'
 import { useSessionRelations } from './hooks/useSessionRelations'
 import { useSessionFolders } from './hooks/useSessionFolders'
 import { InboxButton } from './components/Inbox/InboxButton'
-import { parentSessionsOf, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { parentSessionsOf, sessionsBelow, threadSessionIds, unlistedSessionIds, withoutThreadSessions } from './utils/relatedSessions'
+import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
 import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
-import { closeSessionTab, stepSessionTab, tabsToClose } from '../../shared/sessionTabs'
+import { closeSessionTab, stepTabRow, tabRow, tabsToClose } from '../../shared/sessionTabs'
 import { splitAfterDrop, SPLIT_DIVIDER_PX, splitHeadersWide, PANE_HEADER_WIDE_PX, PANE_HEADER_COMPACT_PX } from './utils/splitLayout'
 import { SplitDividers } from './components/SplitDividers'
 import { DocSplitPane } from './components/HtmlDoc/DocSplitPane'
@@ -65,7 +70,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
@@ -73,7 +78,7 @@ import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
-import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll } from './utils/docPanes'
+import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
 import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
@@ -199,6 +204,21 @@ function App() {
     useEffect(() => {
         if (viewedSessionId) void window.api.pushRecentSession(viewedSessionId)
     }, [viewedSessionId])
+    // the keyboard's way back to the session (fb-1205b): the last terminal or Chat box that had it
+    useEffect(() => trackSessionInputFocus(), [])
+    // split view: the keyboard goes back to the active pane, not the one typed in last (review #303)
+    const activeSplitSessionId = splitLayout ? viewedSessionId : null
+    useEffect(() => setActiveSplitSession(activeSplitSessionId), [activeSplitSessionId])
+    // A page tab (Map, Board, Loop, System Monitor, Plugins, a plugin) sent back — Esc, ⌘⇧L again, ⌘W, the header
+    // button — left the keyboard on the page's body: back to the session on screen (86fd5a37). A page giving way to
+    // another page keeps it; a click that sent the page back (a sidebar row) has put it somewhere already.
+    const pageTabWasInFront = useRef(false)
+    useEffect(() => {
+        const inFront = Boolean(pluginTabs.activeId)
+        // the input it came from only: a session that came forward meanwhile (the Control API's focus) gets no keyboard
+        if (pageTabWasInFront.current && !inFront) returnFocusToSession()
+        pageTabWasInFront.current = inFront
+    }, [pluginTabs.activeId])
 
     // Fullscreen terminal mode (for separate window)
     const [isFullscreenMode, setIsFullscreenMode] = useState(false)
@@ -356,7 +376,16 @@ function App() {
     // neighbour lands); the page the person is working in stays in front for those changes (fb-1203 6d9a9b3b). Set by
     // handleRemoveSession once the end is confirmed (a cancel never sets it), and held until the session is gone from
     // the list: a split pane leaves a render before the session does (#260 review 1).
-    const keepPageForEnded = useRef<string | null>(null)
+    const keepPageForEnded = useRef<string[] | null>(null)
+    // The session the panel beside a page (Board, Map) shows, by page id — set by the page while the panel is drawn.
+    // A ref, read by ⌘W only: a panel opening must not render the App again.
+    const pagePeeks = useRef(new Map<string, string>())
+    const setPagePeek = useCallback((pageId: string, sessionId: string | null): void => {
+        if (sessionId) pagePeeks.current.set(pageId, sessionId)
+        else pagePeeks.current.delete(pageId)
+    }, [])
+    /** Sessions whose end is being asked about or carried out (handleRemoveSession) — a second press waits it out. */
+    const endingSessions = useRef(new Set<string>())
     // A plugin's split panes closing because the plugin went off (report 6e3257ff) change what is on screen too, but the
     // person is at the switch — in the Plugins tab or Settings — and that page stays in front. Set by the effect that
     // closes them, read by the next render's screen-key effect, and cleared after every render (declared after it).
@@ -371,7 +400,7 @@ function App() {
     // After the screen-key effect, so a removal that changes both in one render is still held there.
     useEffect(() => {
         const ended = keepPageForEnded.current
-        if (ended && !sessionOwnerById.has(ended)) keepPageForEnded.current = null
+        if (ended && !ended.some(id => sessionOwnerById.has(id))) keepPageForEnded.current = null
     }, [sessionOwnerById])
     // What the person can see, for the sidebar's "Finished — not viewed yet" dot: nothing while a plugin's tab covers
     // the sessions. Sent only when it changes; main listens to the main window alone.
@@ -388,6 +417,20 @@ function App() {
         const open = statusTabsKey.split(',')
         for (const name of APP_PAGE_TABS_WITH_STATUS) window.api.setAppPageTabOpen(name, open.includes(name))
     }, [statusTabsKey, isMainAppWindow])
+    // The Loop tab (fb-1204 6a5d4ff2 — it was the Loop window). Main asks for it on an attach run's «Open session»,
+    // naming the loop terminal to show.
+    const [loopReveal, setLoopReveal] = useState<{ terminalId: string; seq: number } | null>(null)
+    const openLoopTab = pluginTabs.open
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        const off = window.api.onLoopShowPage((terminalId) => {
+            openLoopTab(LOOP_TAB_ID, 'Loop')
+            setLoopReveal((prev) => ({ terminalId, seq: (prev?.seq ?? 0) + 1 }))
+        })
+        // no Loop tab is in front after a load (a reload drops the tab, and main may still think it is)
+        window.api.setLoopPageActive(false)
+        return off
+    }, [isMainAppWindow, openLoopTab])
     // ⌘W inside a plugin's frame reaches main only (another process); main's Window › Close sends it here instead of
     // closing the window: the plugin's tab in front closes, else the focused split pane if it is a plugin's (set below)
     const pluginFrameCloseRef = useRef<() => void>(() => {})
@@ -492,6 +535,7 @@ function App() {
                     })
                     if (event.focus && isMainWindow) {
                         apiFocusSessionIds.current.add(session.id)
+                        noteApiShownSession(session.id)
                         setPendingFocusSessionId(session.id)
                     }
                     return
@@ -513,7 +557,7 @@ function App() {
                     return
                 case 'focus':
                     if (isMainWindow) {
-                        // the Loop window's Chat sent a command only the terminal shows: show it there,
+                        // the Loop tab's Autocron Chat sent a command only the terminal shows: show it there,
                         // with «Back to Chat» — what the main window's own Chat does (SessionChatSlot)
                         if (event.terminal) {
                             setSessionViewMode(event.sessionId, 'terminal')
@@ -521,6 +565,7 @@ function App() {
                             focusTerminalInput(event.sessionId)
                         }
                         apiFocusSessionIds.current.add(event.sessionId)
+                        noteApiShownSession(event.sessionId)
                         setPendingFocusSessionId(event.sessionId)
                     }
                     return
@@ -868,10 +913,32 @@ function App() {
         onMakePreview: sessionTabs.makePreview,
     }
 
+    // ⌘⇧. / ⌘⇧, step over the row as drawn (report e4f2392b): session tabs and page tabs (Board, Map, a plugin's)
+    // together, from the page in front or else the session on screen. With session tabs off the row is its pages.
     const handleStepTab = (direction: 1 | -1): void => {
-        if (!sessionTabsEnabled) return
-        const target = stepSessionTab(sessionTabs.ids, viewedSessionId, direction)
-        if (target && target !== viewedSessionId) handleSelectTab(target)
+        const row = tabRow(
+            sessionTabsEnabled ? sessionTabEntries.map((tab) => tab.id) : [],
+            pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, slot: tab.slot }))
+        )
+        const target = stepTabRow(row, pluginTabs.activeId ?? viewedSessionId, direction)
+        if (!target) return
+        if (target.kind === 'page') {
+            const tab = pluginTabs.tabs.find((entry) => entry.pluginId === target.id)
+            if (tab) pluginTabs.open(tab.pluginId, tab.title)
+            return
+        }
+        if (target.id !== viewedSessionId) {
+            handleSelectTab(target.id)
+            return
+        }
+        // the session already under the page: only the page goes behind — and the keyboard, which the page held, goes
+        // back to what is on screen (the Chat's box or the terminal), as a click on its tab would give it
+        pluginTabs.hide()
+        const sessionId = target.id
+        window.setTimeout(() => {
+            if (getSessionViewMode(sessionId) === 'chat' && sendChatCommand(sessionId, 'focus')) return
+            focusTerminalInput(sessionId)
+        }, 60)
     }
 
     // The tab menu by keyboard (fb-1201 r2), on the tab on screen — the focused pane in split view, as ⌘⇧. steps from —
@@ -1080,6 +1147,23 @@ function App() {
         const paneId = splitLayout?.sessionIds[activeSplitIndex]
         if (paneId && isDocPaneId(paneId) && docPanes.panes.get(paneId)?.plugin) handleRemoveFromSplit(paneId)
     }
+
+    // A session in a split pane closed elsewhere — the Control API's close (a lead or a phone ending it): its pane goes
+    // as the sidebar's Delete takes it out, and the last one leaves split view (58428d34 · found-defects 10-03). One
+    // pass over what is gone, after the list changed: two closes in one tick are not judged from a stale layout.
+    const liveSessionIds = useMemo(() => new Set(workspaces.flatMap(w => (w.sessions ?? []).map(s => s.id))), [workspaces])
+    const liveSessionIdsBefore = useRef<ReadonlySet<string>>(liveSessionIds)
+    useEffect(() => {
+        const before = liveSessionIdsBefore.current
+        liveSessionIdsBefore.current = liveSessionIds
+        if (!splitLayout) return
+        const gone = splitPanesGone(splitLayout.sessionIds, before, liveSessionIds)
+        if (gone.length === 0) return
+        // the person is on a page (Board, Map, Loop, Plugins) and did not close it: the page stays in front, the
+        // keyboard where it is (review #303 — as the plugin panes closing below)
+        if (pluginTabs.activeId) keepPageForPluginPanes.current = true
+        removeFromSplit(gone)
+    }, [liveSessionIds])
 
     const handleRemoveFromSplit = (sessionId: string) => removeFromSplit([sessionId])
     const removeFromSplit = (ids: readonly string[]): void => {
@@ -1671,10 +1755,18 @@ function App() {
         onAddSession: (workspaceId, template) => {
             handleAddSession(workspaceId, 'regular', undefined, template?.command, template?.name, template?.id)
         },
-        // ⌘W on a plugin page closes its tab — never the session hidden underneath
+        // ⌘W on a plugin page closes its tab — never the session hidden underneath. With a session panel open beside
+        // the Board or the Map, ⌘W ends that session instead (fb-1204b 63e93f3f): the panel closes with it and the page
+        // stays in front. Wherever the focus is on the page — the map, the panel. It asks as the sidebar's Delete does
+        // when something is running (lead's call): on a page, ⌘W used to only close the tab, so a working agent would
+        // be ended by a key the person thinks harmless.
         onCloseSession: (workspaceId, sessionId) => {
-            if (pluginTabs.activeId) pluginTabs.close(pluginTabs.activeId)
-            else void handleCloseSession(workspaceId, sessionId)
+            if (pluginTabs.activeId) {
+                const peekId = pagePeeks.current.get(pluginTabs.activeId)
+                const peekOwner = peekId ? sessionOwnerById.get(peekId) : undefined
+                if (peekId && peekOwner) void handleRemoveSession(peekOwner.workspace.id, peekId, false, sessionTabsEnabled ? 'tab' : 'recent', true)
+                else pluginTabs.close(pluginTabs.activeId)
+            } else void handleCloseSession(workspaceId, sessionId)
         },
         // ⌘K on a plugin page would clear the hidden session's scrollback — it does nothing there
         onClearSession: (sessionId: string) => {
@@ -1684,15 +1776,18 @@ function App() {
             // Dispatch custom event to Sidebar
             window.dispatchEvent(new CustomEvent('rename-session-request', { detail: { sessionId } }))
         },
+        // In a thread card (the keyboard inside it), the thread's own memo there (fb-1204 7d23416f)
         onToggleMemo: () => {
-            if (activeSession) {
-                memoRefsMap.current.get(activeSession.id)?.toggle()
+            const target = focusedThreadMemoSessionId() ?? activeSession?.id
+            if (target) {
+                memoRefsMap.current.get(target)?.toggle()
             }
         },
         // Same target as Toggle Memo: the memo ⌘J would open.
         onMemoAction: (action) => {
-            if (activeSession) {
-                memoRefsMap.current.get(activeSession.id)?.run(action)
+            const target = focusedThreadMemoSessionId() ?? activeSession?.id
+            if (target) {
+                memoRefsMap.current.get(target)?.run(action)
             }
         },
         onOpenSessionPath: requestOpenTerminalPath,
@@ -1726,6 +1821,29 @@ function App() {
             if (pluginTabs.activeId) return
             if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, 'find')
         },
+        // Mine · Agents (653d44b2): the chip on the Chat on screen, as a click — nothing in Terminal view, where no chip is
+        onChatChip: (sessionId, chip) => {
+            if (pluginTabs.activeId) return
+            if (getSessionViewMode(sessionId) === 'chat') sendChatCommand(sessionId, chip)
+        },
+        // the header's ‹ › (d91de9f3): the same steps, from wherever the keyboard is
+        onSessionHistory: (direction) => {
+            const target = direction < 0 ? sessionHistory.goBack() : sessionHistory.goForward()
+            if (target) showSessions([target])
+        },
+        // ⌘1–⌘5 (fb-1205 f23569f9): what View ▾'s rows do. A sidebar view opens a closed sidebar (the request waits for
+        // it to mount); Tree with Show Session Tree off is nothing at all. Board and Map open or come to the front, as
+        // View ▾ › Board → / Map → (the Map on all sessions) — the same path, never a toggle.
+        onViewShortcut: (action) => {
+            const target = viewShortcutTarget(action, settings.showSessionTree ?? true)
+            if (!target) return
+            if (target.kind === 'page') {
+                requestAppPageTab(target.page === 'board' ? BOARD_TAB_ID : MAP_TAB_ID, target.page === 'board' ? 'Board' : 'Map')
+                return
+            }
+            setIsSidebarOpen(true)
+            requestSidebarView(target.view)
+        },
     })
 
     const handleAddWorktreeWorkspace = async (parentWorkspaceId: string, branchName: string) => {
@@ -1751,36 +1869,50 @@ function App() {
      */
     /** `keepPage`: ended from a page tab's menu (Board · Map) — that page stays in front while the screen changes under it. */
     const handleRemoveSession = async (workspaceId: string, sessionId: string, skipConfirm?: boolean, landing: SessionLanding = 'neighbor', keepPage = false) => {
-        // Check if there are running processes (skip if already confirmed)
-        if (!skipConfirm) {
-            const hasRunning = await window.api.hasRunningProcess(sessionId)
-
-            if (hasRunning) {
-                // Ask for confirmation only if processes are running
-                const { response } = await window.api.showMessageBox({
-                    type: 'warning',
-                    title: 'Terminate Session',
-                    message: 'Do you want to terminate running processes?',
-                    buttons: ['Cancel', 'Terminate']
-                })
-
-                // Cancel clicked
-                if (response === 0) return
-            }
+        // The dialog awaits: a second ⌘W or Delete on the same session meanwhile would ask again and end it twice.
+        if (endingSessions.current.has(sessionId)) return
+        endingSessions.current.add(sessionId)
+        try {
+            await endSessions(workspaceId, sessionId, skipConfirm, landing, keepPage)
+        } finally {
+            endingSessions.current.delete(sessionId)
         }
+    }
+
+    const endSessions = async (workspaceId: string, sessionId: string, skipConfirm: boolean | undefined, landing: SessionLanding, keepPage: boolean) => {
+        // The sessions under it in the Tree, read before any dialog: ending a session drops its relations (fb-1204b e2cc5193).
+        // The sidebar's own list and order (its folders, hidden worktrees and Playground, threads out): the dialog
+        // counts what the Tree shows under it (PR #291 review 1).
+        const below = sessionsBelow(sessionRelations, sessionId, orderForAllSessions(
+            sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, settings.showPlayground ?? true),
+            []
+        ))
+        // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
+        const running = skipConfirm ? false : await window.api.hasRunningProcess(sessionId)
+        const prompt = endSessionPrompt(sessionOwnerById.get(sessionId)?.session.name ?? 'this session', below.map(entry => entry.session.name), running)
+        let ids = [sessionId]
+        if (prompt) {
+            const { response } = await window.api.showMessageBox(prompt)
+            const choice = endChoice(prompt, response)
+            if (choice === 'cancel') return
+            if (choice === 'all') ids = [sessionId, ...below.map(entry => entry.session.id)]
+        }
+        const ending = new Set(ids)
 
         // Pick the landing tab before the session leaves the list. Sidebar order,
         // because that is where the user looks for "the one above".
         // Reply threads the sidebar hides are not "the one above" either (1b965ad1): landing on one
-        // would pop a hidden row back into the list. The closing session itself stays so its place is known.
+        // would pop a hidden row back into the list. The closing session itself stays so its place is known —
+        // the others ending with it do not: landing on one would show a session that is about to go.
         const owner = withoutThreadSessions(sortedWorkspaces, sidebarThreadIds, [sessionId]).find(w => w.id === workspaceId)
+        const ownerSessions = owner ? owner.sessions.filter(s => s.id === sessionId || !ending.has(s.id)) : []
         // ⌘W with the tab row on: the tab beside it (right, else left), as a browser does.
-        const tabNeighborId = landing === 'tab' ? closeSessionTab(sessionTabs.ids, sessionId).neighbor : null
+        const tabNeighborId = landing === 'tab' ? closeSessionTab(sessionTabs.ids.filter(id => id === sessionId || !ending.has(id)), sessionId).neighbor : null
         const tabTarget = tabNeighborId ? sessionOwnerById.get(tabNeighborId) ?? null : null
-        const neighborInWorkspace = owner ? neighborSession(owner.sessions, sessionId) : null
+        const neighborInWorkspace = owner ? neighborSession(ownerSessions, sessionId) : null
         const recentTarget = landing === 'recent'
             ? mostRecentOtherSession(
-                sortedWorkspaces.flatMap(workspace => workspace.sessions.map(session => ({ workspace, session }))),
+                sortedWorkspaces.flatMap(workspace => workspace.sessions.filter(session => !ending.has(session.id)).map(session => ({ workspace, session }))),
                 await window.api.getRecentSessions().catch(() => [] as string[]),
                 sessionId
             )
@@ -1789,11 +1921,12 @@ function App() {
         const neighbor = tabTarget?.session ?? recentTarget?.session ?? neighborInWorkspace
         const neighborWorkspace = tabTarget?.workspace ?? recentTarget?.workspace ?? owner
 
-        if (keepPage && pluginTabs.activeId) keepPageForEnded.current = sessionId
+        // held until every session ending here is gone from the list, not just the first (fb-1204b)
+        if (keepPage && pluginTabs.activeId) keepPageForEnded.current = ids
 
-        // A split pane showing this session would otherwise stay as an empty slot.
-        if (splitLayout?.sessionIds.includes(sessionId)) {
-            handleRemoveFromSplit(sessionId)
+        // A split pane showing one of them would otherwise stay as an empty slot.
+        if (splitLayout?.sessionIds.some(id => ending.has(id))) {
+            removeFromSplit(ids)
         }
 
         try {
@@ -1807,21 +1940,44 @@ function App() {
             keepPageForEnded.current = null
             throw error
         }
+        // The sessions under it, each from its own workspace (a child can live in another project). One that fails
+        // stays listed; the others still end.
+        const ended = [sessionId]
+        for (const id of ids.slice(1)) {
+            const childOwner = sessionOwnerById.get(id)
+            if (!childOwner) continue
+            try {
+                await window.api.killTerminal(id)
+                await window.api.removeSession(childOwner.workspace.id, id)
+                ended.push(id)
+            } catch (error) {
+                console.error('[endSessions] could not end a session under it:', id, error)
+            }
+        }
+        // a child that would not end stays in the list — say so rather than leave the count wrong in silence (review 4)
+        const failed = ids.length - ended.length
+        if (failed > 0) {
+            void window.api.showMessageBox({
+                type: 'warning',
+                title: 'End Session',
+                message: `Could not end ${failed === 1 ? '1 session' : `${failed} sessions`} under it.`,
+                detail: 'They are still in the sidebar. Try ending them one at a time.',
+                buttons: ['OK']
+            })
+        }
+        const gone = new Set(ended)
+        if (keepPageForEnded.current) keepPageForEnded.current = keepPageForEnded.current.filter(id => gone.has(id))
 
         // Update UI
-        setWorkspaces(prev => prev.map(w => {
-            if (w.id === workspaceId) {
-                return { ...w, sessions: w.sessions.filter(s => s.id !== sessionId) }
-            }
-            return w
-        }))
+        setWorkspaces(prev => prev.map(w => (
+            w.sessions.some(s => gone.has(s.id)) ? { ...w, sessions: w.sessions.filter(s => !gone.has(s.id)) } : w
+        )))
 
-        // Update sessionOrders to remove deleted session
+        // Update sessionOrders to remove deleted sessions
         setSessionOrders(prev => {
             const next = new Map(prev)
-            const currentOrder = next.get(workspaceId)
-            if (currentOrder) {
-                next.set(workspaceId, currentOrder.filter(id => id !== sessionId))
+            for (const [orderWorkspaceId, order] of prev) {
+                if (order.some(id => gone.has(id))) next.set(orderWorkspaceId, order.filter(id => !gone.has(id)))
             }
             return next
         })
@@ -1830,8 +1986,8 @@ function App() {
         // Functional update: the confirmation dialog awaits, and the user may have
         // switched tabs meanwhile — then the current selection stays.
         // Read after the awaits above: the user may have switched tabs while the dialog was up.
-        const wasOnScreen = activeSessionIdRef.current === sessionId
-        setActiveSession(prev => (prev?.id === sessionId ? neighbor : prev))
+        const wasOnScreen = activeSessionIdRef.current !== null && gone.has(activeSessionIdRef.current)
+        setActiveSession(prev => (prev && gone.has(prev.id) ? neighbor : prev))
         if (neighbor && wasOnScreen) {
             // The recent session can live in another workspace; the header and file search follow it.
             if (neighborWorkspace && neighborWorkspace.id !== workspaceId) setActiveWorkspace(neighborWorkspace)
@@ -2137,9 +2293,12 @@ function App() {
                         {!splitLayout && (activeWorkspace ? (
                             <SessionBreadcrumb segments={activeBreadcrumb} fontSize={settings.fontSize} />
                         ) : (
+                            // one line, cut short: wrapped, it ran over the tab row below at 640 (team lead, fb-1205b)
                             <span
-                                className="text-gray-400"
+                                className="text-gray-400 truncate min-w-0"
                                 style={{ fontSize: `${settings.fontSize}px` }}
+                                title="Select a workspace to get started"
+                                data-header-empty-hint
                             >
                                 Select a workspace to get started
                             </span>
@@ -2253,15 +2412,11 @@ function App() {
                                 )}
                                 {showHeaderButton('loop') && (
                                 <button
-                                    onClick={async () => {
-                                        try {
-                                            await window.api.openLoopWindow()
-                                        } catch (err) {
-                                            console.error('Failed to open Loop Dashboard:', err)
-                                        }
-                                    }}
-                                    className="h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag"
-                                    title="Open Loop Dashboard"
+                                    // a tab now (fb-1204 6a5d4ff2 — it opened a window): opens it, or sends it back when it is in front
+                                    onClick={() => pluginTabs.activeId === LOOP_TAB_ID ? pluginTabs.hide() : pluginTabs.open(LOOP_TAB_ID, 'Loop')}
+                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === LOOP_TAB_ID ? 'bg-white/10' : ''}`}
+                                    title="Loop Dashboard"
+                                    data-loop-button
                                 >
                                     <Repeat size={16} className="text-gray-400" />
                                 </button>
@@ -2385,6 +2540,7 @@ function App() {
                                 chatPreferences={settings.chat}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
+                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
                             />
                         ) : tab.pluginId === MAP_TAB_ID ? (
                             <MapPage
@@ -2413,6 +2569,7 @@ function App() {
                                 chatPreferences={settings.chat}
                                 onRenameSession={renameSessionById}
                                 onSessionLink={handleSessionLink}
+                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
                             />
                         ) : tab.pluginId === MONITOR_TAB_ID ? (
                             <SystemMonitorPage
@@ -2427,6 +2584,15 @@ function App() {
                                 active={tab.pluginId === pluginTabs.activeId}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === LOOP_TAB_ID ? (
+                            <LoopPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                terminalFontSize={terminalFontSize}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
+                                reveal={loopReveal}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage

@@ -2,12 +2,12 @@ import { test, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, openLoopWindow, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
+import { closeApp, launchAppWithWorkspaces, openLoopTab, LaunchResult, REPO_ROOT, resizeMainWindow, waitForBufferText } from './helpers'
 
 /**
  * T157 — fb-1121.
  *
- *  - 4e4103ff: the Loop window (⟳) has the feedback widget too, unlocked the same way as the main window
+ *  - 4e4103ff: the Loop Dashboard (⟳) has the feedback widget too — a tab of the main window since fb-1204, so its widget
  *    (needs a build with VITE_DP_FEEDBACK_URL/KEY — skipped otherwise, like T31).
  *  - 16f1402e: a copy button on the person's own message copies it to the system clipboard.
  *  - 96d478ed: «Mine» in the message box's status row leaves only the person's messages; again, all back.
@@ -98,17 +98,19 @@ test('T157 16f1402e · 96d478ed: copy my message; «Mine» shows only my message
     await expect(assistant).not.toHaveCount(0)
 })
 
-test('T157 4e4103ff: the Loop window has the feedback widget', async () => {
+test('T157 4e4103ff: the Loop Dashboard has the feedback widget', async () => {
     test.skip(!buildHasFeedback(), 'build has no VITE_DP_FEEDBACK_URL/KEY')
     const { app, page } = await launch()
     const source = fs.readFileSync(GATE_SOURCE, 'utf-8')
     const hash = /FEEDBACK_PASSWORD_HASH = '([0-9a-f]{64})'/.exec(source)![1]
     const storageKey = /UNLOCK_STORAGE_KEY = '([^']+)'/.exec(source)![1]
     await page.evaluate(([key, value]) => localStorage.setItem(key, value), [storageKey, hash])
-    const loop = await openLoopWindow(app, page)
+    // the gate reads the unlock when it mounts (another window's change comes as a storage event — not this one's)
+    await page.reload()
+    await page.locator('[data-session-item]').first().waitFor({ timeout: 30_000 })
+    // a tab of the main window since fb-1204 6a5d4ff2: the main window's widget covers it, no second window
+    const loop = await openLoopTab(page)
+    expect(app.windows()).toHaveLength(1)
     await expect(loop.locator(FLOATING_BUTTON)).toBeVisible({ timeout: 15_000 })
     await shot(loop, 't157-3-loop-feedback')
-    // locked again in the main window: the open Loop window follows without a reload
-    await page.evaluate((key) => localStorage.removeItem(key), storageKey)
-    await expect(loop.locator(FLOATING_BUTTON)).toHaveCount(0, { timeout: 5000 })
 })

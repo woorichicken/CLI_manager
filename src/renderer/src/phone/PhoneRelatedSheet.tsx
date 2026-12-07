@@ -5,6 +5,7 @@ import { PHONE_API, type PhoneRelatedResponse, type PhoneRelatedRow, type PhoneS
 import { isTalkSession } from '../utils/relatedSessions'
 import { getJson } from './api'
 import './phone-related.css'
+import { useSheetDrag } from './useSheetDrag'
 
 /**
  * The sessions around this one, on the phone (agent visualisation ④, phone gap): the Mac's Map tab «Around <session> ›
@@ -69,7 +70,8 @@ export function PhoneRelatedSheet({
 
     // a keyboard (a tablet's): focus goes into the sheet and stays there, as PhoneEndSheet's does, and comes back to
     // where the sheet was opened from. Focus outside the sheet (the list beside it, a sheet over it) is left alone.
-    const sheet = useRef<HTMLElement>(null)
+    // pulled down by its handle or head it closes as ✕ does (c6d99ee3)
+    const { sheet, scrim, grab } = useSheetDrag(onClose)
     const close = useRef<HTMLButtonElement>(null)
     useEffect(() => {
         const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -140,8 +142,10 @@ export function PhoneRelatedSheet({
     const total = body ? relatedCount(body) : 0
     return createPortal(
         <div className="phone-related-layer">
-            <div className="phone-related-scrim" aria-hidden="true" onClick={onClose} />
+            <div ref={scrim} className="phone-related-scrim" aria-hidden="true" onClick={onClose} />
             <section ref={sheet} className="phone-related-sheet" role="dialog" aria-modal="true" aria-labelledby="phone-related-title" data-testid="phone-related-sheet" data-related-around={sessionId}>
+                <div className="phone-sheet-grab" data-testid="phone-related-grab" {...grab}>
+                <div className="phone-sheet-handle" aria-hidden="true" />
                 <header className="phone-related-head">
                     <Network size={15} aria-hidden="true" />
                     <h2 id="phone-related-title" className="phone-related-title">
@@ -151,6 +155,7 @@ export function PhoneRelatedSheet({
                         <X size={17} />
                     </button>
                 </header>
+                </div>
                 <div className="phone-related-body" data-testid="phone-related-body">
                     {failed ? (
                         <p className="phone-related-note">Couldn't read the related sessions from the Mac.</p>

@@ -68,6 +68,24 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     ipcMain.handle('plugins-open-panel', (_event, pluginId: unknown) => manager.openPanel(id(pluginId)))
     // the window's frame host says which plugin a frame belongs to — it made the frame from openPanel's answer
     ipcMain.handle('plugins-call', (_event, pluginId: unknown, method: unknown, params: unknown) => manager.call(id(pluginId), method, params))
+    const feedbackId = (value: unknown): string => (typeof value === 'string' ? value : '')
+    ipcMain.handle('plugins-feedback-list', (_event, pluginId: unknown) => manager.feedbackList(id(pluginId)))
+    ipcMain.handle('plugins-feedback-save', (_event, pluginId: unknown, input: unknown) => manager.saveFeedback(id(pluginId), input))
+    ipcMain.handle('plugins-feedback-edit', (_event, pluginId: unknown, fid: unknown, text: unknown) => manager.editFeedback(id(pluginId), feedbackId(fid), text))
+    ipcMain.handle('plugins-feedback-reopen', (_event, pluginId: unknown, fid: unknown) => manager.reopenFeedback(id(pluginId), feedbackId(fid)))
+    ipcMain.handle('plugins-feedback-delete', (_event, pluginId: unknown, fid: unknown) => manager.deleteFeedback(id(pluginId), feedbackId(fid)))
+    ipcMain.handle('plugins-feedback-capture', async (event, rect: unknown): Promise<string | null> => {
+        const r = rect && typeof rect === 'object' ? (rect as Record<string, unknown>) : {}
+        const [x, y, width, height] = [r.x, r.y, r.width, r.height].map((value) => (typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : NaN))
+        if ([x, y, width, height].some(Number.isNaN) || width < 1 || height < 1 || width > 4000 || height > 4000) return null
+        try {
+            const image = await event.sender.capturePage({ x: Math.max(0, x), y: Math.max(0, y), width, height })
+            return image.isEmpty() ? null : image.toDataURL()
+        } catch {
+            return null
+        }
+    })
+    ipcMain.handle('plugins-panel-log', (_event, pluginId: unknown, text: unknown) => manager.recordPanelLog(id(pluginId), text))
 
     void manager.start()
     app.on('will-quit', () => manager.stopAll(true))

@@ -1,5 +1,6 @@
 import type { ChatThread } from '../../../shared/conversation'
 import type { SessionScreenState } from '../../../shared/types'
+import { formatAgo } from './board'
 
 /**
  * The pure parts of the session panel beside the Board and the Map (fb-1203 cd60f1da · b943c54c,
@@ -22,9 +23,20 @@ export function shellTailLines(lines: readonly string[], max = SHELL_TAIL_LINES)
 }
 
 /**
- * What a press on a Board card or a Map pill does: a mouse click opens the panel; a keyboard press (Enter or Space —
- * `event.detail` 0) goes to the session as before, so the keyboard keeps its one-press way there.
+ * What a press on a Board card or a Map pill does: a plain mouse click opens the panel beside the page;
+ * a keyboard press (Enter or Space — `event.detail` 0) or a primary-modifier click (⌘-click on macOS,
+ * Ctrl-click elsewhere — fb-1205b 6df972f9) goes straight to the session.
  */
-export function pressAction(detail: number): 'peek' | 'go' {
-    return detail === 0 ? 'go' : 'peek'
+export function pressAction(detail: number, primaryModifier = false): 'peek' | 'go' {
+    return detail === 0 || primaryModifier ? 'go' : 'peek'
+}
+
+/**
+ * When the session last printed anything, for the panel's status line (fb-1205 ddb24d92): «12m ago», «just now» —
+ * the Board card's time (its peek's `lastOutputAt`). Nothing when it has printed nothing since the app started.
+ * A redraw (a resize, a resume) counts as activity, as it does on the Board.
+ */
+export function lastActivityWords(lastOutputAt: number | undefined, now: number): string {
+    const ago = formatAgo(lastOutputAt, now)
+    return ago === '' ? '' : ago === 'now' ? 'just now' : `${ago} ago`
 }

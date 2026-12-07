@@ -1,0 +1,13 @@
+/**
+ * Which features carry the «PREVIEW» mark (decision 0022). One list so adding or retiring a Preview feature is one
+ * edit here plus its row in the decision's table. A mark only labels; nothing here switches a feature off.
+ */
+
+/** View ▾ rows that open an app tab (Board, Map — 12-02). */
+export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map'])
+
+/** The folder + menu's built-in agent rows (Antigravity 11-25, OpenCode 11-27). */
+export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
+
+/** Settings list names (Remote hosts — 0018 · 0021, Plugins — 0016 · 0019). */
+export const PREVIEW_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(['remote-hosts', 'plugins'])

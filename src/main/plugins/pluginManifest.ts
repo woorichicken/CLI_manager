@@ -108,6 +108,12 @@ export function parsePluginManifest(raw: string): ManifestResult {
         }
     }
 
+    let feedback: boolean | null = null
+    if (obj.feedback !== undefined && obj.feedback !== null) {
+        if (typeof obj.feedback !== 'boolean') return { error: '"feedback" must be true or false' }
+        feedback = obj.feedback
+    }
+
     return {
         manifest: {
             id: obj.id,
@@ -118,7 +124,8 @@ export function parsePluginManifest(raw: string): ManifestResult {
             server,
             panel,
             mentions,
-            network
+            network,
+            feedback
         }
     }
 }

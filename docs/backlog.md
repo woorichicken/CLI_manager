@@ -19,6 +19,105 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
+- Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
+- Evidence:
+  1. `src/main/plugins/PluginServer.ts:200-204` — 서버 로그가 `PluginServer.logLines` 와 `PluginManager` 의 `Live.log` 두 곳에 200줄씩 이중 저장된다. `PluginServer.log` getter 는 앱 코드에서 더 이상 읽지 않는다(직접 `PluginServer` 유닛 시험 T218 만 사용 — 플러그인당 최대 ~200KB 중복).
+  2. `src/main/plugins/PluginManager.ts:42` (`PANEL_TOKEN_URL`) · `src/main/plugins/pluginPanel.ts:150-152` (`cleanUrl`) — `climanager-plugin://plugin/[^/\s)]+/` 패턴이 토큰 뒤 `/` 를 요구한다. `climanager-plugin://plugin/<token>` 처럼 `/` 없이 적은 개발자 로그에는 토큰이 남는다(`docs/decisions/0016`·`docs/architecture/plugins.md` 의 "never enters the log" / "never leaks" 표현이 과장).
+  3. `src/renderer/src/components/Plugins/PluginPanelView.tsx:51` — `data.text` 를 길이 자름 없이 `window.api.logPluginPanelError` IPC 로 넘긴다. 브리지(1,000자 상한)를 우회한 raw `postMessage` 가 거대 문자열을 보내면 main `recordPanelLog` 가 `appendLog` 의 500자 절단 전에 정규식 2번을 전체 문자열에 돌린다.
+- Why deferred: 세 건 모두 차단 결함이 아닌 MINOR 라 #318(GO) 머지 뒤 후속 정리로 분리했다.
+- Trigger: 플러그인 개발 ②(패널 피드백) 구현이나 `src/main/plugins/` (`PluginServer`·`PluginManager`·`pluginPanel`·`PluginPanelView`) 를 다시 만질 때 함께 정리한다.
+- Fix direction: (1) `PluginServer` 에 `onLog` 가 주어지면 내부 `logLines` 저장을 생략하거나 로그 버퍼를 한 곳으로 통합(T218 의 `PluginServer` 단독 시험 유지). (2) `PANEL_TOKEN_URL`·`cleanUrl` 의 뒤 `/` 를 선택(`/?`)으로 바꾸고 토큰 없는 꼬리 처리 + 단위 시험 추가. (3) `PluginPanelView.tsx:51` 과 `PluginManager.recordPanelLog` 입구에서 문자열을 먼저 상한(예: 1,000자)으로 자른 뒤 정규식을 적용.
+- Owner: 없음
+
+### TUI 에이전트 화면 오류(줄 사라짐 등) — 여러 에이전트로 재현·원인·수정
+- Discovered: 2026-12-05 사람(대화 d51d99f0): 「일단, 관련 피드백이 안오는건 내가 TUI 를 사용 안하고 GUI를 계속 사용해서 그래 / 관련해서는 다양한 에이전트 사용해서 잡아줘봐」 · 「백로그로 TUI 에이전트 오류 관련하여 잡는건 백로그로 적어줘」.
+- Evidence: 제보 f2a636b9(1.17.0) · 477ecebd · 6bf8af84(1.21.0) — 셋 다 11-05 높이 보정(v1.25.0) **이전** 빌드. 그 뒤 같은 제보 0건은 고쳐진 증거가 아니다 — 사람이 Chat(GUI)만 써서 터미널(TUI)을 안 봤다. 12-05 읽기 전용 조사(OpenCode + DeepSeek, `~/Downloads/_batches/term-loss-1205/report.md`): 손실 모양(줄 중간부터 아래가 지워짐·중복 없음)은 들어온 지우기 시퀀스(EL/ED0)가 위쪽까지 지운 쪽 — 1순위 후보는 C1 폭 변경 reflow · C2 TUI 과다 지우기. 들어간 것: PR #306(T363 폭 reflow 재생 시험) · PR #307(T364 60초 지우기 시퀀스 통계 + resize 버퍼 델타, 제보에 실림). 12-05 갈래 3: 진짜 claude 2.1.337 수동 `/compact` 가 `ESC[H`+줄마다 `ESC[2K` 로 화면 줄을 지움을 녹화로 확정(T368). 갈래 4(PR #312, 838affe — 제보 셋에 코멘트, 보류 유지): 그 지우기 앞에 `ESC[2J` 를 넣어 화면을 스크롤백으로 올림 — 렌더링 불변식 8, T369·T370. **idle 자동 압축이 같은 지우기인지는 아직 미재현**이라 「Compacted while idle」 제보가 고쳐졌다고는 못 한다. #312 에 남은 한계(독립 리뷰 `~/Downloads/_batches/term-loss-1205/reports/review-a11.md`): F1 T369 녹화 재생이 50ms 보류 내보내기를 흉내 내지 않는다(지우기가 50ms 넘게 끊긴 녹화면 앱과 셈이 다르다) · F3 Enter 뒤 1초 안에 끝난 `/compact` 는 키 창에 걸려 안 올라간다(실측 5.7초) · 실제 Codex 오탐 0 은 사용량 한도로 답이 안 흐른 시작·끝 화면뿐인 녹화에서 잰 것 — 답이 흐르는 Codex 녹화로 다시 잴 것.
+- Why deferred: 사람 12-06 「일단, 백로그로 두고 싶어서, 우리 터미널을 데몬으로 전환할거 같아서, 그 이후 작업으로 빼면 어떨까」 — #312 까지만 넣고 나머지(idle 자동 압축 재현 · Codex 재측정 · 제보 셋 닫기)는 아래 「데몬을 앱과 분리」 뒤로 미룬다. 그 전 사람 12-05 「터미널 관련해서는 리뷰가 필요하기는 한데, 일단 보류」 — 지금은 GUI 를 쓴다. 원본 출력 링버퍼(A1, 세션당 0.25~2MB · 비밀값 가림 미정)는 11-14 보류 그대로.
+- Trigger: 터미널 데몬 전환이 끝났을 때(주된 트리거 — 출력 경로가 바뀌므로 그 위에서 다시 잰다) · T364 통계·`screen-saved` 사건이 실린 줄 사라짐 제보가 올 때 · 사람이 TUI 리뷰를 시작할 때.
+- Fix direction: 남은 것은 idle 자동 압축 재현(제보에 `screen-saved` 사건·지우기 통계가 실리면 그것으로 가른다)과 위 #312 한계. 처음 방향: 여러 에이전트(task-grade `--count`, Claude·Codex·DeepSeek 섞어)로 ① 실제 TUI(claude) 재현 — Chat 이 아니라 터미널 보기, `script -q -r` 로 원본 확보 ② T363·T364 결과로 C1/C2 가르기 ③ 고칠 때는 렌더링 불변식 1~7·T86/T87 회귀 유지(ED0·EL 억제는 하지 않는다 — 보고서 A8). 필요하면 A1 링버퍼 보류 해제를 사람에게 묻는다. 옛 항목: 아래 「xterm 리사이즈 — 창이 커질 때 커서가 맨 아래면 …」.
+- Owner: 없음
+
+### 스트리밍 중 창 크기 변경이 출력이 멎을 때까지 터미널에 안 닿는다
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 격리 앱 + 진짜 claude 2.1.337).
+- Evidence: 스트리밍 중 창 동작 18번에 PTY resize 5번. 터미널이 72x30 에 머물다 102.1초에 103x41 로 따라갔다 — `TerminalView` 의 `term.onScroll` 이 스트리밍 줄마다 불려 `isScrollingRef` 가 켜진 채라 ResizeObserver 가 건너뛰고, 200ms 조용해진 뒤에만 적용한다(`TerminalView.tsx` onScroll · ResizeObserver).
+- Why deferred: 줄 사라짐 조사 범위 밖이고, 그 덕에 스트리밍 중 resize 폭풍이 PTY 에 안 간다(불변식 2 취지). 체감 문제(긴 답 동안 창에 안 맞는 폭)가 제보된 적은 없다.
+- Trigger: 「창을 키웠는데 터미널이 안 따라온다」 제보, 또는 resize 경로를 다시 만질 때.
+- Fix direction: 「사람이 스크롤 중」과 「출력이 밀어 올림」을 가른다(viewport 가 맨 아래면 출력 스크롤로 보고 보류하지 않음) — T38·T87 로 회귀 확인.
+- Owner: 없음
+
+### 높이 확대가 Claude 프레임 한가운데 떨어지면 `resizeKeepingBottom` 도 중복 5줄
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T366 녹화 height — `tests/terminal/fixtures/claude-337-markers/height.jsonl.gz`).
+- Evidence: 같은 ms 의 두 청크 사이(커서가 상태줄 = 프레임 중간)에 높이 확대가 오면 중복 5 · 손실 0. 10·50ms 앞당긴 재생은 0. 렌더러는 PTY 보다 먼저 xterm 을 resize 하므로 실제 앱에선 드물 것.
+- Why deferred: 손실이 아니라 중복이고 앵커 판정(불변식 7)을 바꾸는 일이다.
+- Trigger: 높이 변경 뒤 중복 제보가 오거나 `terminalResize.ts` 를 다시 만질 때.
+- Fix direction: 커서가 프레임 안(입력 상자 위)일 때 앵커 기준을 「마지막 내용 줄」로 — T86·T366 height 로 확인.
+- Owner: 없음
+
+### Chat 아래에서 resize 하면 렌더러와 미러가 1행 다르게 처리
+- Discovered: 2026-12-05 term-loss-1205 갈래 3(T367 시나리오 ③ Chat↔Terminal).
+- Evidence: 같은 실행에서 렌더러 중복 10 ↔ 미러 9(손실 0). 재현성 미확인(1회).
+- Why deferred: 손실 아님 · 1회 관찰.
+- Trigger: 복원 히스토리가 사용자 화면과 다르다는 제보, 또는 T367 을 다시 돌릴 때 같은 차이가 다시 나면.
+- Fix direction: Chat 보기 중 숨긴 터미널 resize 경로(불변식 2)와 미러 resize 가 같은 크기 순서를 받는지 사건 기록으로 대조.
+- Owner: 없음
+
+### 라이트 테마
+- Discovered: 2026-12-05 fb-1205b(QA c684259e — Light 를 골라도 아무 일도 안 함).
+- Evidence: `index.css` 의 `.light …` 규칙 57곳이 한 번도 붙지 않았다(`<html>` 에 클래스를 붙이는 코드 없음). 새 컴포넌트의 `text-gray-200`·`bg-white/5` 등은 오버라이드가 없다. 12-05 팀장 결정으로 Light 옵션을 꺼진 채 「not ready yet」 으로 막았다(`found-defects.md`).
+- Why deferred: 규칙이 지금 화면을 감당하는지 검증하지 않았다 — 붙이면 읽을 수 없는 화면이 나올 수 있다.
+- Trigger: 사람이 라이트 테마를 원할 때.
+- Fix direction: 화면마다 라이트 캡처로 대비를 보고 빠진 오버라이드를 채운 뒤, `theme` 에 따라 `<html class="light">`. Settings 의 Light 옵션을 다시 켜고 T338 의 「꺼짐」 단언을 바꾼다.
+- Owner: 없음
+
+### Settings › Phone 에 포트 칸이 없다
+- Discovered: 2026-12-05 fb-1205b 갈래 C(폰 포트 겹침 문구 — 팀장 결정).
+- Evidence: `PhoneSettings.tsx` 에 포트 입력이 없다(grep `port` 0건) — 포트는 `config.json` `phone.port`(기본 47830)뿐. 그래서 EADDRINUSE 문구(`phoneListenError`, T350)는 「Settings › Phone 에서 바꾸라」가 아니라 「quit that program, then turn Phone on again」뿐이다 — 키는 `settings.phone.port` 지만 Settings 저장이 렌더러 사본으로 덮을 수 있어 안내하지 않았다. 배지는 켜졌을 때만 떠서 실패는 Settings 스위치 아래 줄에만 보인다.
+- Why deferred: 이번 회차는 문구만(UI 를 새로 만들지 않음).
+- Trigger: 포트 겹침 제보가 다시 오거나 폰 설정 칸을 고칠 때.
+- Fix direction: Settings › Phone 에 포트 칸(1024–65535, 바꾸면 서버 재시작) + 문구를 「change it in Settings › Phone」로.
+- Owner: 없음
+
+### T307 분할 칸 단언이 main 에서 실패한다
+- Discovered: 2026-12-05 fb-1205b 갈래 C(겹치는 스펙으로 돌림).
+- Evidence: `t307-chat-find-button.spec.ts` 「split 1280px」 — 찾기 버튼과 메모 토글 y 차이 2.34px(origin/main af23a47 빌드) · 2.84px(이 브랜치) > 허용 2px. 분할 칸 머리 높이(h-7) 뒤 메모 자리가 소수점만큼 다르다.
+- Why deferred: 이번 변경 밖(옛 빌드에서 이미 실패).
+- Trigger: 다음에 T307·분할 칸 머리를 만질 때.
+- Fix direction: 메모 토글과 찾기 버튼의 top 기준을 같은 상자로 맞추거나, 시험 허용을 3px 로(원인부터 확인).
+- Owner: 없음
+
+### 검증 지도 2회차 — 지도 없는 P1 넷과 손 증명 셋
+- Discovered: 2026-12-05 verify-system 적용(`docs/verification/README.md` 손 등급표).
+- Evidence: P1 여덟 중 지도는 넷(control-api · chat-send · phone-access · agent-hooks). 터미널 히스토리 · 원격 세션 · 플러그인 · Autocron 은 지도가 없다. 지도 넷 중 하네스로 끝까지 몬 것은 control-api 하나(`verify-climanager` 증명 기록) — chat-send · phone-access · agent-hooks 는 증명 스펙 이름만 있고 이 회차에 돌리지 않았다.
+- Why deferred: 이번 요청 범위가 「P1 3~5개 지도 + 한 기능 끝까지」였다.
+- Trigger: 그 기능을 바꾸는 PR 이 ship-bar `e2e-changed` 를 채우려 할 때 — 지도가 없으면 그때 만든다. 또는 다음 검증 회차.
+- Fix direction: `vsys.mjs map` 은 이 저장소에서 기능 0개라 쓸 수 없다(miss m26120414593) — 손으로 같은 틀(사실·하위 기능·몰아보는 법·증명·빈칸·실제 QA·함정). chat-send 는 하네스에 `scripts/mock-cli/chat-mock.cjs` 세션을 심어 한 번 몬다.
+- Owner: 없음
+
+### P1 증명 스펙 대부분이 CI 에 없다
+- Discovered: 2026-12-05 verify-system 적용.
+- Evidence: `.github/workflows/ci.yml` 은 loop-counter · t1 · t4 · t5 · t6 · t7 · t8 · t9 · t31 만 돈다. P1 지도의 증명 스펙 t15 · t21 · t74 · t75 · t76 · t79 · t11 은 없다 — `ci-green` 이 초록이어도 그 기능은 증명되지 않는다. ship-bar `e2e-changed` 가 로컬 실행으로 메운다.
+- Why deferred: CI 시간(이미 25분 상한 근처)과 macOS 러너 비용을 사람이 정해야 한다. CI 는 T3 경로다.
+- Trigger: P1 회귀가 로컬 `e2e-changed` 를 건너뛰고 머지된 일이 한 번이라도 생기면.
+- Fix direction: 단위(app 안 띄우는) 스펙 t75 · t79 부터 ci.yml 에 더하고 시간을 잰다. 앱을 띄우는 t15 · t74 · t76 은 따로 판단.
+- Owner: 없음
+
+### Control API 의 deprecated `orchestrator` 필드를 뺀다(결정 0020)
+- Discovered: 2026-12-04 release-todos 처리(v1.45.0 설치 뒤 `climanager-session` 스킬에 `clim relate`·`unrelate`·`hosts` 를 넣음).
+- Evidence: `climanager-session` 스킬(clim.mjs·watch-sessions.sh·orch-board 등)은 `orchestrator` 를 읽지 않는다 — `grep -rn orchestrator` 에 걸리는 것은 옛 시범 기록 파일 이름뿐. 연 세션 수는 `openedBy` 와 Related `opened` 짝으로 센다. `docs/architecture/control-api.md` 70줄은 「kept one release for the skill」.
+- Why deferred: 앱 코드 변경이라 문서 PR 과 따로 간다(제품 코드는 그 PR 의 승인으로).
+- Trigger: 다음 앱 PR 이 `ControlApiService.describe`·`ApiSession` 을 만질 때, 또는 v1.46 준비.
+- Fix direction: `ControlApiService.describe`·`ApiSession` 의 `orchestrator` 와 `ORCHESTRATOR_IDLE_MS` 추적을 빼고, `control-api.md` 의 그 줄·T22·T290 의 `orchestrator` 단언을 고친다.
+- Owner: 없음
+
+### 폰 ↔ Mac 격차 — 폰 메모의 `/` 명령 목록이 없다(fb-1204 577a424b 의 폰 짝)
+- Discovered: 2026-12-04 fb-1204 thread 묶음(T298 — Mac 메모 `/` 가 Chat 과 같은 명령 목록을 띄움).
+- Evidence: 폰 메모(`phone/PhoneMemoPanel.tsx`)는 쓰기가 되지만(T256) `/` 목록이 없다. 폰 Chat 입력칸은 `phoneChatTransport.listCommands` 로 같은 목록을 받는다(T91).
+- Why deferred: 이번 제보는 Mac 메모였고, 폰 메모 칸은 키보드·화면 높이가 달라 목록 자리를 따로 정해야 한다.
+- Trigger: 폰에서 메모에 스킬을 적는다는 제보가 오거나, 폰 메모를 다시 고칠 때.
+- Fix direction: `MemoCommandMenu.tsx` 의 `useMemoCommands` 를 `listCommands` 함수를 받게 열고(지금은 `window.api` 직접) 폰은 `phoneChatTransport.listCommands` 를 넘긴다 — 공용으로 묶는 일이라 먼저 컨펌.
+- Owner: 없음
+
 ### ship-bar classify 가 Control API 입력 길 변경을 T2 로 본다
 - Discovered: 2026-12-04 qa-1203 PR #266(`src/main/ControlApiService.ts` 의 입력 줄 세우기).
 - Evidence: 58c1b0f 에서 `ship-bar.mjs check --base origin/main` 첫 줄이 「등급 T2」·판정 GO. `docs/ship-bar.md` 13줄은 「AI 가 셸에 입력하는 길(Control API)」을 T3(사람 승인 뒤 머지)로 적는다.
@@ -111,6 +210,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 ### 원격 세션 2단계 남은 것 — Codex 등 다른 에이전트의 원격 Chat · 호스트 tmux 가 사라진 뒤 resume (결정 0018 ②)
 - Discovered: 2026-12-02 2단계 ②(Claude 원격 Chat — 호스트의 대화 id·기록을 ssh 로 복사해 읽음)를 만들며.
 - Evidence: `RemoteTranscripts` 는 Claude 레지스트리(`~/.claude/sessions/<pid>.json`)와 `projects/*/<id>.jsonl` 만 본다. Codex(rollout)·agy·OpenCode(SQLite)는 원격에서 Chat 이 없다. 호스트가 재부팅돼 tmux 가 사라지면 런처는 처음 명령을 새로 띄운다 — 저장된 `remote.conversation` 으로 `--resume` 하지 않는다. 호스트에 `CLAUDE_CONFIG_DIR` 이 다르면 못 찾는다.
+- 사람 2026-12-06: 다른 에이전트 원격 Chat 은 백로그로 둔다. Chat 화면(GUI) 자체도 넓힐 곳이 많아 보인다 — 범위는 아직 정하지 않았다(따로 목록을 만들 때 이 항목과 함께 본다). 끝난 원격 세션 다시 붙이기(아래 「작은 남은 것들」 「Reconnect」)도 백로그 — 로컬 Claude 는 `--resume` 이 있지만 원격은 tmux 가 살아 있는 동안만 이어진다.
 - Trigger: 원격에서 Codex 를 돌리기 시작할 때 · 호스트 재부팅 뒤 대화가 끊긴 제보.
 - Fix direction: 에이전트별 「호스트에서 찾기」 스크립트를 `remoteSyncScript` 옆에 더한다(Codex 는 rollout 머리 줄). resume 은 tmux 세션이 없을 때만 런처가 `<명령> --resume <id>` 로.
 - Owner: 없음
@@ -139,6 +239,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Evidence: 제보 952d50ec 「메시지 태그」. 지금 Chat 에는 턴별로 저장하는 곳이 없다 — 새 저장(턴 키별 태그)과 새 목록 화면이 필요하다.
 - Why deferred: 새 저장·새 화면이 드는 기능 요청이라 모양을 사람이 정해야 한다.
 - Trigger: 사람이 모양(태그 자유 글 vs 북마크 하나, 어디서 모아 보나)을 정할 때.
+- Owner: 없음
+
+### All sessions — 세션 폴더 여러 개 골라 거르기 · 정렬 바꾸기 (b592c929 남은 것, 기능 요청)
+- Discovered: 2026-12-05 대화 d51d99f0 — b592c929 를 닫으며(PR #170·#228·#205·커밋 827389e 로 해소된 부분) 남긴 것.
+- Evidence: 지금 All sessions 는 세션 폴더로 묶어 보이기만 하고, 폴더 여러 개를 골라 그것만 보는 거르기가 없다. 순서는 최근 본 순(`orderByRecent`)·고정 순(Tree)뿐이라 다른 정렬(이름·만든 순 등)을 고를 수 없다.
+- Why deferred: 거르기 UI(역할/태그 거르기 옆인지)·정렬 종류를 사람이 정해야 한다. 폰 목록도 같은 순서를 따르므로 폰 짝을 같이 정한다.
+- Trigger: 다음 기능 회차에서 사람이 모양을 정할 때.
 - Owner: 없음
 
 ### 세션 삭제 10~20초 되돌리기 (fb-1201 5b9c8949, 기능 요청)
@@ -219,14 +326,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: Board 가 열려 있을 때만 부르는 따로 된 경로(`GET /api/phone/board` 등)로 Mac Board 의 peek 값(마지막 줄·`lastOutputAt`)을 가려서(`maskLine`) 준다 — 목록 응답은 그대로.
 - Owner: 없음
 
-### Loop 등 따로 창 → 메인 탭 줄의 탭으로
-- Discovered: 2026-11-30 talk-paseo-plugins-1124 사람 피드백 「Loop 등 별도 화면은 완전 없애고, 탭으로 들어오게 할 예정 · 위에 루프 등을 전부 설정으로(활성화 & 비활성화)」.
-- Evidence: Loop 는 아직 따로 창(`?mode=loop`, 헤더 버튼 → `openLoopWindow`). 헤더 버튼 켜고 끄기는 이미 있다(Settings › Sidebar › Header buttons — `HEADER_BUTTONS` 의 `loop`·`plugins`, d5efaf86). 플러그인은 이번에 탭으로 들어왔다(`hooks/usePluginTabs.ts` · `SessionTabs/PageTab.tsx` · `Plugins/PluginTabPage.tsx` — 세션 탭 저장값과 따로, 저장 안 함, 세션 영역을 덮고 터미널은 크기 그대로, ⌘W 는 탭만).
-- Why deferred: 사람이 직접 할 계획이라고 했다. Loop 창의 Chat·Autocron·피드백 위젯·창 크기 기억이 함께 옮겨가야 한다.
-- Trigger: Loop 를 탭으로 옮기는 작업을 시작할 때.
-- Fix direction: 플러그인 탭과 같은 자리 — `PageTab` 을 쓰고 `usePluginTabs` 를 「앱 페이지 탭」으로 넓힌다(플러그인·Loop 를 한 목록으로). 저장할지(재시작 뒤 복원)는 그때 정한다.
-- Owner: 사람
-
 ### 플러그인 확장 자리 더 — 지금은 서버 · 칸(탭·분할) · Chat `@` 셋뿐
 - Discovered: 2026-11-29 talk-paseo-plugins-1124 화면 리뷰 P-4 사람 코멘트 「chat 말고도 플러그인으로 사용할수 있는게, 어떤게 있고」.
 - Evidence: 계약(`docs/architecture/plugins.md`)의 부분은 `server`·`panel`·`mentions` 셋. Paseo 에 있고 여기 없는 자리(배치 노트 §2): 세션 수명주기 훅(열림·턴 끝·질문 대기), 테마, 사이드바 칸, 명령 팔레트·`/` 명령, 상태·사용량 칸, 에이전트 열 때 env·MCP 얹기.
@@ -257,6 +356,28 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 12-03 사람 결정 「스킬 가이드에 올리면」 — 코드 대신 작성 가이드(`climanager-plugin` 스킬 5번 「공유·게시」)에 「매니페스트는 저장소 맨 위, 하위 폴더 파일은 `plugin/server.mjs` 처럼 경로로 가리킨다」를 적었다. auth-queue 는 그렇게 공개했다(`woorichicken/auth-queue` — 맨 위 매니페스트 + `plugin/…` 경로, 저장소 전체가 복사돼 `../scripts` import 도 산다). 매니페스트 검사는 앱 `parsePluginManifest` 로 통과.
 - Trigger: 맨 위에 매니페스트를 둘 수 없는 저장소(한 저장소에 플러그인 여럿 · 모노레포)를 올리고 싶다는 요청.
 - Fix direction: 스펙에 경로(`owner/repo@ref:path` 또는 `…/tree/<ref>/<path>` 를 ref·path 로)를 받고, 매니페스트·파일 목록·복사 범위를 그 폴더로. Browse 는 topic 저장소의 루트만 보므로 0019 에 「하위 폴더는 루트에 경로 표시 파일」 같은 규칙을 같이 정한다.
+- Owner: 없음
+
+### 패널 피드백 (#324) 머지 전 독립 검증 MINOR 5건
+
+- **무엇**: ① 피드백 저장 IPC(`plugins-feedback-save`)에 속도 제한이 없다 — 플러그인당 최대 200건 × 그림 4MB 까지 쌓일 수 있다. ② 플러그인을 지워도 `userData/plugin-feedback/<id>/` 가 남아, 같은 id 로 다시 깔면 옛 피드백을 이어받는다(의도 — `docs/architecture/plugins.md` 「Panel feedback」에 적힘. 바꾸려면 그 문서부터). ③ `plugins-feedback-capture` 가 영역을 플러그인 칸으로 제한하지 않는다 — 렌더러를 믿는 0016 모델 안이지만 `capturePage` 노출이 넓어진다. ④ T372 경로 탈출 시험의 미끼 파일이 원래 닿지 않는 자리에 있어, id 정규식을 빼도 시험이 통과한다(시험이 아무것도 증명하지 않음). ⑤ 목록의 수정 칸이 `onBlur` 저장과 Esc 취소를 둘 다 가진다 — 지금은 React 배치로 Esc 가 이기지만 순서에 기대는 구조다.
+- **결함 아님**: 리뷰어 MAJOR 「API 의 `capturePath` 가 절대 경로」 — 기존 API 도 절대 `cwd`·경로를 주고, 로컬·토큰 전용이다.
+- **근거**: 2026-12-06 대화 세션 85cc1510 이 띄운 독립 검증(GO · 막을 결함 0) · PR #324(bcf7fe5) · `pluginsSetup.ts` IPC · `PluginFeedbackStore.ts` · `tests/terminal/t372-plugin-feedback-unit.spec.ts` · `PluginFeedbackList.tsx` `FeedbackRow`.
+- **트리거**: ④ 는 이 저장소 시험을 손볼 때 먼저(미끼를 정규식이 막는 자리로 옮기고, 정규식을 뺀 빌드에서 실패를 본다). ①③ 은 공개(GitHub) 플러그인에 피드백을 켜는 요청이 오면. ⑤ 는 수정 칸이 저장되지 않았다·취소가 안 먹었다는 제보.
+
+### 패널 피드백 (#324) 독립 검토 MINOR 3건
+
+- **무엇**: ① 지목 중 다리가 `mousemove` 마다 `hover` 를 보낸다(로그 메시지의 초당 상한이 없음 — 빠르게 움직이면 창이 그만큼 다시 그림) ② 그림이 4MB 를 넘으면 조용히 빠지고(`capture: false`) 시트에 말이 없다 ③ 깨진 JSON 한 건은 목록에서 빠지지만 `remove()` 로도 못 지운다(`get()` 이 못 읽음 — 폴더에 남음).
+- **근거**: 2026-12-06 harsh-critic 독립 검토(GO, BLOCKER·MAJOR 0) · `pluginPanel.ts` 다리 mousemove · `PluginFeedbackStore.ts` `CAPTURE_MAX_BYTES`·`remove`.
+- **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
+
+### 플러그인 개발 — 에이전트가 Restart 를 부를 길이 없다 (로그·피드백은 닫음)
+- Discovered: 2026-12-06 talk-plugin-dev-feedback-1206 사람 고민 「플러그인을 만들 때 피드백을 어떻게 전달하고, 에이전트와 어떻게 주고받으며 진행해야 하는지 모르겠다」.
+- 닫은 것: ① 로그 API — #318(`8f7154a`, `GET /v1/plugins` · `GET /v1/plugins/:id/log` · 패널 오류 `[panel]`, T371). ② 패널 피드백 — feat/plugin-feedback-1206(탭·분할 칸 머리 버튼 → 지목 → 한 줄 → `userData/plugin-feedback/<id>/` 0600 · `GET /v1/plugins/:id/feedback?open=1` · `POST …/:fid/working` · `POST …/:fid/done` · MCP 셋 · `window.climanager.feedback.open()`, 0016 고침 2026-12-06, T372·T373). 폴더 플러그인은 기본 켬, GitHub 고정은 매니페스트 `"feedback": true` 일 때만(사람 결정 12-06).
+- Evidence(남은 것): 에이전트 혼자 할 수 있는 검증은 `climanager-plugin` 스킬의 `check-plugin.mjs --run` 까지 — 고친 뒤 서버를 다시 띄우는 Restart 와 그려진 패널 보기는 여전히 사람이 탭 머리에서 누른다. 피드백 처리 순서(목록 → 고침 → Restart → done)의 Restart 칸이 사람 손이다.
+- Why deferred: 로그 API(#318)·피드백(위)에서 범위를 나눴다 — Restart 는 「같이 넣을지 따로 정한다」로 남겼다.
+- Trigger: 에이전트가 피드백을 처리하다 Restart 를 사람에게 부탁하는 일이 되풀이될 때.
+- Fix direction: `POST /v1/plugins/:id/restart`(Settings·탭의 Restart 와 같은 `PluginManager.restart`) + MCP `restart_plugin`. 결과는 상태·이유만.
 - Owner: 없음
 
 ### 폰 ↔ Mac 격차 — 플러그인(`@` 묶음·패널)이 폰에 없다
@@ -358,11 +479,19 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 이번 변경은 디스크 코드를 건드리지 않았다(`git diff origin/main -- src/main/systemMonitorInfo.ts` 0줄). 고칠 때는 시험이 `formatStorage` 와 같은 규칙으로 만들고, 사용량은 ±1GB 를 허용한다.
 - Trigger: 디스크 여유가 10GB 아래인 기계에서 t150 을 돌릴 때.
 
-### Antigravity CLI(`agy`) — 남은 것: 되감기 반영 · 질문 카드 · `/` 명령 · 사용량 · fork
+### Antigravity CLI(`agy`) — 남은 것: 되감기 반영 · 질문 카드 · 사용량 · fork
 - Discovered: 2026-11-20 brand 총괄 세션(「climanager 에 백로그로 안티그래비티 파싱도 넣어줘」). 1차는 2026-11-25 `feat/agents-1125` 에서 했다 — 대화 찾기(presence lock)·재시작 resume·Chat 읽기/보내기/Stop·화면 상태·읽기만 모델 칩(T176–T179, CLAUDE.md `AgySessionSync.ts` 줄).
 - Evidence: 본문은 `.db` blob 이 아니라 `brain/<id>/.system_generated/logs/transcript_full.jsonl`(JSONL)에 있다(이 Mac 590개 전부). ovis 는 `.db` 를 되감기 색인(살아 있는 step 번호)으로만 읽는다(server/agy.ts:30–110, bun:sqlite — Electron 39 의 `node:sqlite` `DatabaseSync` 로 열리는 것 확인, ExperimentalWarning 1줄). agy 대화상자는 `↑/↓ Navigate · enter Select · esc Skip`(질문)·`tab Amend`(권한)·`enter Confirm`(신뢰) 힌트로 읽히지만 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐 — ovis 도 agy 카드 없음(server/dialogs/agy.ts 빈 파일). `/` 명령은 ovis server/skills/agy.ts(`~/.gemini/config/skills`). 사용량은 ovis 가 키체인 `gemini/antigravity` OAuth 토큰으로 `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` 를 부른다(server/usage.ts:684) — 새 외부 통신·자격증명 읽기라 사람 결정.
+- `/` 메뉴는 2026-12-06 fb-1206 S1(75c9209c)에서 넣었다 — 아래 「agy `/` 메뉴 — 남은 것」.
 - Why deferred: 1차 범위는 「정상 사용」(사람 11-25). 되감기는 ledger 가 step_index 를 다시 쓸 때만 반영된다 — idle 되감기는 DB 가 먼저 바뀐다(ovis 주석).
 - Trigger: agy 에서 되감은 턴이 Chat 에 남는다는 제보 → `.db` 색인 이식 · agy 질문에 Chat 에서 답하고 싶다는 제보 → 화면 사본(`tests/terminal/fixtures/agy/agy-1.5.16-question.txt`·`-permission.txt`)으로 카드 · 사용량은 사람이 외부 호출을 허락하면.
+- Owner: 없음
+
+### agy `/` 메뉴 — 남은 것: `skills.json` 매니페스트 · 플러그인 스킬 · 별칭 · 실제 스킬 전송
+- Discovered: 2026-12-06 fb-1206 S1(제보 75c9209c, `feat/agy-slash-1206`).
+- Evidence: agy 1.5.25 바이너리 문구에 `.agents/skills.json`(entries·inherits·include_only·exclude)과 `~/.gemini/config/plugins/<이름>/skills` 가 있다 — 이 Mac 에는 둘 다 없어 메뉴로 확인 못 했고 `chatCommands.ts` 는 읽지 않는다(ovis server/skills/agy.ts 는 1.4.0 기준으로 읽는다). 별칭(new·cs·settings·quit·branch·switch·conversation·undo·quota)은 메뉴에 안 넣었다 — 손으로 친 `/switch` 는 터미널로 안 넘어간다. `~/.gemini/config/skills` 와 `~/.agents/skills` 의 우선순위는 agy changelog 문구만 근거(이 Mac 은 두 폴더가 같은 심링크라 실측 불가). 사용자 스킬과 내장 명령의 같은 이름 우선순위도 미실측(내장을 앞에 둠). `/스킬 글` 을 실제로 agy 에 보내 스킬이 펼쳐지는지는 토큰이 들어 안 봤다(내장 `/help ` 는 공백 뒤 Enter 로 실행됨을 확인).
+- Why deferred: 제보 범위는 「`/` 메뉴가 안 뜬다」. 매니페스트·플러그인은 쓰는 사람이 아직 없다.
+- Trigger: `.agents/skills.json` 이나 agy 플러그인을 쓰는 저장소에서 「스킬이 메뉴에 없다」 제보 → 그 폴더로 agy 메뉴를 다시 떠서(T380 opt-in `AGY_MENU_NAMES`) 대조 · agy 판이 바뀌면 내장 목록 표를 다시 뜬다.
 - Owner: 없음
 
 ### 폰 세션 목록 Tree 계산 — 3초 폴링 비용 미측정
@@ -607,6 +736,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 ### Muse Code Chat 지원
 - Discovered: 2026-11-07 사람 결정: 「muse 는 일단 백로그로 두자」.
 - Evidence: `agentOf`(`src/main/ConversationService.ts:871`)가 claude·codex 만 받아 전환 버튼·읽기·보내기·대화 id 추적이 없다. 재료(아직 형식 미확인): `~/.local/share/muse/sessions` · `muse export`(세션 JSON) · `muse serve`(MSP) · ovis 에 Muse 리더가 있었다(`src/main/transcript/metadata.ts:2` 주석).
+- 2026-12-05 fb-1205 실측 덧붙임: Muse 1.4.15 는 `~/.local/share/muse/sessions/<YYYY/MM/DD>/<id>/session.jsonl` 에 MSP 레코드(`record_type`·`payload_type`)를 쓴다 — 프롬프트는 `runtime.user_intent.accepted` 의 `refill_blocks`, pid·cwd 는 `runtime.session.route_facts`, 모델은 `run.model.configured`. 답 본문이 어느 레코드에 있는지는 아직 못 찾았다. 대화 id 는 `--session-id <UUID>` 로 정하고 `muse resume` 로 잇는다.
 - Why deferred: 사람 결정.
 - Trigger: 사람이 Muse 를 Chat 으로 쓰자고 할 때.
 - Fix direction: 읽기·보내기 먼저, 질문 카드는 실제 화면 사본을 모은 뒤.
@@ -641,6 +771,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Why deferred: 구조 변경이 크다 — 지금 진행 중인 폰 화면 작업과 섞으면 둘 다 늦어진다.
 - Trigger: 앱을 끈 뒤에도 세션을 계속 돌려야 하는 요구가 실제로 나올 때. 다른 기계의 세션은 2026-12-02 결정 [`0018`](decisions/0018-remote-sessions-over-ssh-and-tmux.md)(ssh + tmux, 설치 없음)로 먼저 풀었다 — 원격 호스트에 훅·Chat·resume 이 모두 필요해지면 이 항목이 다시 트리거된다.
 - Fix direction: 폰 기능 작업과 분리해 따로 기획한다. 터미널 히스토리 원본(결정 [`0008`](decisions/0008-terminal-history-lives-in-main.md))과 폰 서버(결정 [`0009`](decisions/0009-phone-connection-second-server.md))가 main 에 있다는 전제가 함께 바뀐다.
+- 옮길 때 지킬 것(term-loss-1205, 2026-12-06): 화면 지우기 가드(`src/main/screenWipeGuard.ts`, 렌더링 불변식 8)는 pty 출력을 읽는 **모든 곳보다 앞** 한 곳에 있어야 한다 — 데몬으로 pty 를 옮기면 가드도 데몬의 출력 지점으로 같이 옮긴다(입력·resize 시각도 그쪽에서 받아야 1초 창이 맞다). 회귀는 T368·T369·T370. 옮긴 뒤 위 「TUI 에이전트 화면 오류」 항목의 남은 일을 다시 연다.
 - Owner: 없음
 
 ### 폰 연결 — N시간 안 쓰면 자동으로 끄기
@@ -737,6 +868,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger hit 2 (크기 변경 **없이**): 2026-10-29 fb-1028 — 제보 477ecebd(1.21.0). 「(페이지 검사」 줄 뒤 약 10줄(표 머리·첫 줄)이 빠졌고 미러 줄에도 똑같이 없다.
   그 세션의 사건 기록은 `restored`·`started` 뿐(`resized` 0 · `scrollback-erased` 0 — PR #59 뒤라 크기 변경이 있었으면 남는다). 빠진 줄은 그 답이 화면 맨 위에 있던
   부분이고 바로 뒤에 Claude Code 의 「Compacted while idle」이 찍혀 있다 → 이 경우는 이 항목(리사이즈)이 아니라 **Claude Code 가 쉬는 동안 압축하며 다시 그릴 때**로 본다(재현 못 함 — 압축을 일부러 일으키기 어렵다).
+  (2026-12-05 갈래 4: 수동 `/compact` 의 같은 모양 지우기는 화면 지우기 가드로 막았다 — 불변식 8. idle 압축이 그 모양인지는 미재현.)
   제보는 needs_review 로 「idleCompaction 끄기」(사용자 Claude 설정)를 추천했다. f2a636b9 도 「오랜만에 돌아오면」이라 같은 원인일 수 있다 — 그러면 아래 보정은 둘 중 리사이즈 쪽만 덮는다.
 - 정정 (2026-10-30, 총괄 재조사 — 사람: 「idleCompaction 이 아니라 터미널(CLI Manager) 문제 같다」): 위 「압축 때 다시 그리기」는 **시각이 겹친다는 정황뿐**이고, 남은 기록으로는 원인을 못 가른다.
   - 원 답(Claude 대화 기록 `~/.claude/projects/-Users-jeong-gyeonghun/031f2aec-….jsonl`, 16:15 KST)과 맞대면 빠진 것은 약 8줄 — 158행 꼬리 「 `check`·`verify` 모두 통과)」, 빈 줄, 표 윗선·머리·구분선, 첫 줄 「넘길 몫」(2줄), 구분선.

@@ -22,7 +22,7 @@ const MAX_SESSION_ID_LENGTH = 128
 export interface FeedbackTerminalSources {
     terminals: Pick<TerminalManager, 'hasTerminal'>
     mirror: Pick<TerminalMirror,
-        'has' | 'flush' | 'logicalTail' | 'lineCount' | 'size' | 'lastOutputAt' | 'hasExited' | 'showsBusy' | 'showsAwaitingInput'>
+        'has' | 'flush' | 'logicalTail' | 'lineCount' | 'size' | 'lastOutputAt' | 'hasExited' | 'showsBusy' | 'showsAwaitingInput' | 'eraseStatsSummary'>
     log: Pick<TerminalEventLog, 'events' | 'appEvents'>
     agentStatus: (id: string) => SessionStatus | null
     mask: MaskOptions
@@ -46,6 +46,7 @@ export async function buildFeedbackTerminalContext(
     await mirror.flush(sessionId)
     const { lines, masked } = maskSecretLines(mirror.logicalTail(sessionId, RECENT_LINES), sources.mask)
     const lastOutputAt = mirror.lastOutputAt(sessionId)
+    const eraseStats = mirror.eraseStatsSummary(sessionId)
     return {
         appEvents,
         terminal: {
@@ -58,7 +59,8 @@ export async function buildFeedbackTerminalContext(
             agentStatus: sources.agentStatus(sessionId),
             events,
             recentLines: lines,
-            maskedCount: masked
+            maskedCount: masked,
+            ...(eraseStats !== null ? { eraseStats } : {})
         }
     }
 }

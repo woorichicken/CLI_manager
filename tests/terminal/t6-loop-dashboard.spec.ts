@@ -5,7 +5,7 @@ import {
     LaunchResult,
     closeApp,
     launchAppForLoop,
-    openLoopWindow,
+    openLoopTab,
     getLoopState,
     setLoopConfig,
     pollLoopCount,
@@ -81,7 +81,7 @@ test.describe('T6.1 Loop Dashboard renders with seeded project', () => {
         const { app, page } = ctx
 
         // Open loop window (AC2: second window loads LoopDashboard)
-        const loopPage = await openLoopWindow(app, page)
+        const loopPage = await openLoopTab(page)
 
         // AC2: Loop Dashboard title bar is visible
         await expect(loopPage.getByText('Loop Dashboard')).toBeVisible({ timeout: 15_000 })
@@ -198,7 +198,7 @@ test.describe('T6.3 Loop iteration counting', () => {
 
         // Open the loop window — the LoopDashboard will auto-mount a TerminalView
         // for the seeded project, which calls 'terminal-create' to spawn the PTY.
-        const loopPage = await openLoopWindow(app, page)
+        const loopPage = await openLoopTab(page)
 
         // Wait for the TerminalView to spawn the PTY in the loop window.
         // Poll __termDebug.ids() until SEED_TERMINAL_ID appears.
@@ -285,7 +285,7 @@ test.describe('T6.4 Restart resets loop count', () => {
 
         await setLoopConfig(page, { countMode: 'settle', debounceMs: DEBOUNCE_MS })
 
-        const loopPage = await openLoopWindow(app, page)
+        const loopPage = await openLoopTab(page)
 
         // Wait for PTY to be spawned in the loop window
         const ptyDeadline = Date.now() + 25_000

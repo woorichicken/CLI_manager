@@ -288,7 +288,24 @@ export function artifactLinks(turns: { parts: ConversationPart[] }[]): { url: st
  * of `answerTotal` counts the agent's answers in the whole conversation; left out when not all of it is read
  * (a long file, «Show earlier» not opened) — then the time alone says which. The time carries its UTC offset.
  */
-export function answerForAgent(input: { sessionName?: string; sessionId: string; at: string | null; answerNumber?: number; answerTotal?: number; answer: string }): string {
+export function answerForAgent(input: AnswerMetaInput & { answer: string }): string {
+    return [answerMeta(input), '', input.answer.trim()].join('\n')
+}
+
+/** Which answer: the session, its place among the answers, its time (`answerForAgent`'s head). */
+export interface AnswerMetaInput {
+    sessionName?: string
+    sessionId: string
+    at: string | null
+    answerNumber?: number
+    answerTotal?: number
+}
+
+/**
+ * The answer's metadata alone (fb-1205b 952d50ec, people's decision 12-04: «메타데이터만 복사»): the session's name
+ * and link, «Answer n of m», its time — no body. Another agent reads the answer itself through the link.
+ */
+export function answerMeta(input: AnswerMetaInput): string {
     const name = input.sessionName ? `"${input.sessionName}"` : 'a session'
     const date = input.at ? new Date(input.at) : null
     const pad = (n: number): string => String(n).padStart(2, '0')
@@ -300,7 +317,22 @@ export function answerForAgent(input: { sessionName?: string; sessionId: string;
     }
     const place = input.answerNumber && input.answerTotal ? `Answer ${input.answerNumber} of ${input.answerTotal}` : null
     const about = [place, when ? `answered ${when}` : null].filter(Boolean).join(' · ')
-    return [`From ${name} in CLI Manager · climanager://session/${input.sessionId.slice(0, 8)}`, ...(about ? [about] : []), '', input.answer.trim()].join('\n')
+    return [`From ${name} in CLI Manager · climanager://session/${input.sessionId.slice(0, 8)}`, ...(about ? [about] : [])].join('\n')
+}
+
+/** How much of a pick «Comment in chat» quotes: a long one is cut so the message box is not swamped. */
+export const MAX_COMMENT_QUOTE = 1500
+
+/**
+ * «Comment in chat» (fb-1205b 20c1c93b, experimental): what goes in the message box for words picked in an answer —
+ * the answer's metadata, the words quoted line by line (`> `), and a blank line where the comment is written. The
+ * blank line keeps the comment out of the quote (a line right under `> …` would continue it).
+ */
+export function commentInChat(meta: AnswerMetaInput, picked: string): string {
+    const words = picked.trim()
+    const cut = words.length > MAX_COMMENT_QUOTE ? `${words.slice(0, MAX_COMMENT_QUOTE - 1).trimEnd()}…` : words
+    const quote = cut.split('\n').map((line) => (line.trim() ? `> ${line.trimEnd()}` : '>')).join('\n')
+    return `${answerMeta(meta)}\n\n${quote}\n\n`
 }
 
 /** `12s`, `3m 05s`, `1h 02m` — how long a turn has been working. */
@@ -416,6 +448,27 @@ export function stoppedPromptTurns(turns: ConversationTurn[]): Set<number> {
 }
 
 /**
+ * How many of a thread's turns its panel shows (fb-1205b 609a81ef) — the count on the chip under the parent's reply.
+ * The panel leaves out the prompts Stop ended before an answer (`stoppedPromptTurns`) and, while its words sit back in
+ * the message box, the last one (`returnedPromptTurns`, the Chat's own latch). Main has no latch: it leaves the last
+ * prompt out when the record says it was stopped — «stopped» markers after it and nothing else. A stop without a marker
+ * (newer Claude Code writes none) cannot be told from a prompt still working, so that one still counts. Claude only, as
+ * the panel.
+ */
+export function shownThreadTurnCount(turns: ConversationTurn[], claude: boolean): number {
+    if (!claude) return turns.length
+    const hidden = stoppedPromptTurns(turns)
+    let at = turns.length - 1
+    while (at >= 0 && onlyInterruptMarker(turns[at])) at--
+    const last = turns[at]
+    if (at < turns.length - 1 && last && last.role === 'user' && !last.via) {
+        const words = userTurnWords(last).trim()
+        if (words && !isCommandText(words)) for (let index = at; index < turns.length; index++) hidden.add(index)
+    }
+    return turns.length - hidden.size
+}
+
+/**
  * What the agent said back to a message the Control API typed (efa3932b r2, people's decision 11-29: «흐리게 보이고 +
  * 대답까지»): every turn after such a message up to the next prompt that is not one — answers, notices, task results.
  * A message another session sent and its answer go dim together, or hide together.
@@ -454,8 +507,18 @@ export function returnedPromptTurns(turns: ConversationTurn[], returned: string 
  */
 export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean } | { kind: 'file'; query: string; start: number }
 
-export function activeTrigger(text: string, caret: number, codex: boolean): Trigger | null {
+/**
+ * `startOnly`: the agent completes `/` only opening the message (Antigravity CLI 1.5.25 — its menu stays shut for a
+ * `/` after words or on a later line, 75c9209c), so ours does too.
+ */
+export function activeTrigger(text: string, caret: number, codex: boolean, startOnly = false): Trigger | null {
     const before = text.slice(0, caret)
+    if (startOnly) {
+        const opening = /^\/([\w:.-]*)$/.exec(before)
+        if (opening) return { kind: 'slash', prefix: '/', query: opening[1], start: 0 }
+        const atFile = /(?:^|\s)@([^\s@"]*)$/.exec(before)
+        return atFile ? { kind: 'file', query: atFile[1], start: caret - atFile[1].length - 1 } : null
+    }
     const slash = /(?:^|\n)([/$])([\w:.-]*)$/.exec(before)
     if (slash && (slash[1] === '/' || codex)) {
         return { kind: 'slash', prefix: slash[1] as '/' | '$', query: slash[2], start: caret - slash[2].length - 1 }
@@ -496,7 +559,7 @@ interface PaintRange {
 }
 
 /** Where commandPieces' blue words stand (the rule is there). */
-function commandRanges(text: string, commands: ChatCommand[], codex: boolean): PaintRange[] {
+function commandRanges(text: string, commands: ChatCommand[], codex: boolean, startOnly = false): PaintRange[] {
     const opening = text.search(/\S/)
     const midPrefix = codex ? '$' : '/'
     const ranges: PaintRange[] = []
@@ -504,6 +567,8 @@ function commandRanges(text: string, commands: ChatCommand[], codex: boolean): P
         const start = (match.index ?? 0) + match[1].length
         const prefix = match[2]
         const atOpening = start === opening
+        // agy: offset 0 only, as its menu (` /help` opens nothing on 1.5.25)
+        if (startOnly && start !== 0) continue
         const known = commands.some(
             (command) => command.name === match[3] && (command.trigger ?? '/') === prefix && (atOpening || (prefix === midPrefix && command.source !== 'builtin'))
         )
@@ -555,10 +620,10 @@ function cutPieces(text: string, ranges: PaintRange[]): { text: string; kind: Pa
  */
 export function composerPieces(
     text: string,
-    options: { commands: ChatCommand[] | null; codex: boolean; sessionName?: (ref: string) => string | undefined }
+    options: { commands: ChatCommand[] | null; codex: boolean; startOnly?: boolean; sessionName?: (ref: string) => string | undefined }
 ): { text: string; kind: PaintKind | null }[] {
     const sessions = sessionRanges(text, options.sessionName)
-    const commands = options.commands ? commandRanges(text, options.commands, options.codex) : []
+    const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.startOnly) : []
     const outside = commands.filter((command) => !sessions.some((session) => command.start < session.end && session.start < command.end))
     return cutPieces(text, [...sessions, ...outside].sort((a, b) => a.start - b.start))
 }

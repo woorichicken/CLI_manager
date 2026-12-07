@@ -34,11 +34,16 @@ export interface UseLoopsResult {
 
 const EMPTY_STATE: LoopState = { projects: [], sessions: [] }
 
-export function useLoops(): UseLoopsResult {
+/**
+ * `active`: the Loop tab is in front. Behind, there is no subscription (main sends nothing then either) — coming back
+ * to the front reads the state afresh.
+ */
+export function useLoops(active = true): UseLoopsResult {
     const [state, setState] = useState<LoopState>(EMPTY_STATE)
 
-    // Load initial state on mount and subscribe to updates
+    // Load the state and subscribe to updates while in front
     useEffect(() => {
+        if (!active) return
         let cancelled = false
 
         // Initial load — guard against undefined if preload not yet updated
@@ -68,7 +73,7 @@ export function useLoops(): UseLoopsResult {
             cancelled = true
             unsubscribe?.()
         }
-    }, [])
+    }, [active])
 
     const sessionForProject = useCallback(
         (projectId: string): LoopSession | undefined =>

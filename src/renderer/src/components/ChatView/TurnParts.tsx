@@ -1,10 +1,10 @@
 import { memo, useState } from 'react'
 import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, FileText, Image as ImageIcon, Layers, OctagonX, Terminal as TerminalIcon } from 'lucide-react'
-import type { ConversationPart, TaskResult } from '../../../../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, type ConversationPart, type TaskResult } from '../../../../shared/conversation'
 import { LinkedText, Markdown } from './markdown/Markdown'
-import { ChatImageStrip } from './ChatImages'
+import { AttachmentThumb, ChatImageStrip } from './ChatImages'
 import { chatOpenMode, foldUserMessage, INTERRUPTED_TEXT, splitAppAttachments, type AppAttachmentMention } from './chatLib'
-import { useChatActions } from './chatContext'
+import { useChatActions, type GalleryImage } from './chatContext'
 import { isMac } from '../../utils/platform'
 
 /** What the person's seat holds: their words, a `!` command, a notice, a subagent's result. */
@@ -83,10 +83,13 @@ function UserText({ text }: { text: string }) {
     const fold = foldUserMessage(text)
     const [open, setOpen] = useState(false)
     const shown = fold && !open ? fold.head : text
+    const parts = splitAppAttachments(shown)
+    // the pictures in this message, stepped through together in the lightbox
+    const gallery = parts.flatMap((part) => (typeof part !== 'string' && part.image && DRAWN_TYPES[part.extension] ? [{ ref: `${ATTACHMENT_IMAGE_REF}${part.path}`, media_type: DRAWN_TYPES[part.extension] }] : []))
     return (
         <div className="chat-user-bubble" data-testid="chat-user-text">
-            {splitAppAttachments(shown).map((part, index) =>
-                typeof part === 'string' ? <LinkedText key={index} text={part} /> : <AttachmentChip key={index} attachment={part} />
+            {parts.map((part, index) =>
+                typeof part === 'string' ? <LinkedText key={index} text={part} /> : <Attachment key={index} attachment={part} gallery={gallery} />
             )}
             {fold && (
                 <button type="button" className="chat-user-fold" data-testid="chat-user-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -95,6 +98,21 @@ function UserText({ text }: { text: string }) {
             )}
         </div>
     )
+}
+
+/** Attached pictures the bubble draws (what Chromium shows; main reads the same kinds — chatAttachments.ts) */
+const DRAWN_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }
+
+/**
+ * A picture the person attached shows itself (1c521ddd) where the chat can show files: a view-only phone keeps
+ * the chip, as it opens no files (0010). Any other file, or a picture that cannot be read, is the chip.
+ */
+function Attachment({ attachment, gallery }: { attachment: AppAttachmentMention; gallery: GalleryImage[] }) {
+    const actions = useChatActions()
+    const chip = <AttachmentChip attachment={attachment} />
+    const index = gallery.findIndex((image) => image.ref === `${ATTACHMENT_IMAGE_REF}${attachment.path}`)
+    if (!actions?.canOpenPaths || index < 0) return chip
+    return <AttachmentThumb image={gallery[index]} onOpen={() => actions.openGallery(gallery, index)} fallback={chip} />
 }
 
 /**

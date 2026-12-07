@@ -1,11 +1,11 @@
 import { memo, useRef, useState } from 'react'
-import { Bot, Check, Copy, FileText, GitFork } from 'lucide-react'
+import { Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
 import { WorkBlock } from './WorkBlock'
 import { isLiveWorkTurn, turnSegments, workBlockStartsOpen } from './workBlocks'
-import { answerForAgent, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
+import { answerForAgent, answerMeta, formatElapsed, INTERRUPTED_TEXT } from './chatLib'
 import { ThreadChip } from './ThreadChip'
 
 const AGENT_NAMES: Record<ChatAgent, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }
@@ -68,6 +68,7 @@ export const ChatTurn = memo(function ChatTurn({
         return (
             <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
                 {turn.via && <ApiMark via={turn.via} />}
+                {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
                 <UserParts parts={turn.parts} last={last} />
                 {said.trim() && <CopyMine text={said} />}
             </div>
@@ -106,15 +107,19 @@ export const ChatTurn = memo(function ChatTurn({
                 )
             })}
             {/* Who answered sits on the turn's last line, beside how long it took (e9756d90) — no header line over
-                the answer. A turn without Claude's turn-end record (working, Codex, an older record) still says who. */}
+                the answer. A turn without a turn-end record (working, stopped, an older record) still says who. */}
             <div className="chat-turn-foot" data-testid="chat-turn-foot">
                 <span className="chat-turn-agent" data-testid="chat-turn-agent" title={turnTime(turn.end_ts ?? turn.ts)}>{AGENT_NAMES[agent]}</span>
                 {turn.done && settled && (
                     <>
                         <span aria-hidden="true">·</span>
-                        {/* Claude's own turn-end line: how long the turn took and when it ended (fb-1110 a0ba98c4) */}
-                        <span className="chat-turn-done" data-testid="chat-turn-done" title={new Date(turn.done.at).toLocaleString()}>
-                            Took {formatElapsed(turn.done.ms)} · done {clockTime(turn.done.at)}
+                        {/* The turn-end line: how long the turn took and when it ended (fb-1110 a0ba98c4) — every agent whose
+                            record says so (fb-1205 ddb24d92); Antigravity records no length, only when its last answer started */}
+                        <span className="chat-turn-done" data-testid="chat-turn-done"
+                            title={turn.done.started
+                                ? `${new Date(turn.done.at).toLocaleString()} — when the last answer started (the agent records no end time)`
+                                : new Date(turn.done.at).toLocaleString()}>
+                            {turn.done.ms !== undefined && `Took ${formatElapsed(turn.done.ms)} · `}{turn.done.started ? 'last answer' : 'done'} {clockTime(turn.done.at)}
                         </span>
                     </>
                 )}
@@ -122,6 +127,7 @@ export const ChatTurn = memo(function ChatTurn({
                     <CopyAnswer
                         markdown={answer}
                         forAgent={sessionId ? () => answerForAgent({ sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber, answerTotal, answer }) : undefined}
+                        meta={sessionId ? () => answerMeta({ sessionName, sessionId, at: turn.end_ts ?? turn.ts, answerNumber, answerTotal }) : undefined}
                     />
                 )}
                 {answer && settled && onFork && (
@@ -163,6 +169,18 @@ function ApiMark({ via }: { via: NonNullable<ConversationTurn['via']> }) {
     )
 }
 
+/**
+ * A thread's first message went with the work-session brief in front (fb-1204 a71d6af7): the bubble keeps the
+ * person's words, this line says a note went with them, its tooltip the note itself (main's threadBrief.ts).
+ */
+function ThreadBriefMark({ note }: { note: string }) {
+    return (
+        <div className="chat-api-mark chat-thread-brief-mark" data-testid="chat-thread-brief-mark" title={note}>
+            <Hammer size={11} aria-hidden="true" /> Sent with the work-session note
+        </div>
+    )
+}
+
 /** «2:14 PM» today, «11/9 2:14 PM» another day — the turn-end line's «done» time. */
 function clockTime(ts: string): string {
     const date = new Date(ts)
@@ -196,12 +214,13 @@ function CopyMine({ text }: { text: string }) {
  * Copy an answer as Markdown (what the agent wrote) or as plain text (what the chat shows: the
  * rendered words, without `**` and fences) — ovis "Copy an answer as Markdown or plain text".
  */
-function CopyAnswer({ markdown, forAgent }: { markdown: string; forAgent?: () => string }) {
-    const [copied, setCopied] = useState<'md' | 'text' | 'agent' | null>(null)
+function CopyAnswer({ markdown, forAgent, meta }: { markdown: string; forAgent?: () => string; meta?: () => string }) {
+    const [copied, setCopied] = useState<'md' | 'text' | 'agent' | 'meta' | null>(null)
     const anchor = useRef<HTMLSpanElement>(null)
-    const copy = async (kind: 'md' | 'text' | 'agent'): Promise<void> => {
+    const copy = async (kind: 'md' | 'text' | 'agent' | 'meta'): Promise<void> => {
         let text = markdown
         if (kind === 'agent' && forAgent) text = forAgent()
+        if (kind === 'meta' && meta) text = meta()
         if (kind === 'text') {
             const turn = anchor.current?.closest('[data-role="assistant"]')
             const answers = turn ? Array.from(turn.querySelectorAll<HTMLElement>('[data-testid="chat-answer"]')) : []
@@ -227,6 +246,12 @@ function CopyAnswer({ markdown, forAgent }: { markdown: string; forAgent?: () =>
                 // for another agent: the session's name and link and the turn's place and time over the answer (45127b82)
                 <button type="button" data-testid="chat-copy-for-agent" title="Copy for agent — the answer with its session link, turn and time" aria-label="Copy answer for an agent" onClick={() => void copy('agent')}>
                     {copied === 'agent' ? <Check size={12} /> : <Bot size={12} />}
+                </button>
+            )}
+            {meta && (
+                // which answer, without it (952d50ec): the session link, its place and time — the agent reads it there
+                <button type="button" data-testid="chat-copy-meta" title="Copy link — the session link, turn and time, without the answer" aria-label="Copy a link to this answer" onClick={() => void copy('meta')}>
+                    {copied === 'meta' ? <Check size={12} /> : <Link2 size={12} />}
                 </button>
             )}
         </span>

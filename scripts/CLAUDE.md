@@ -42,6 +42,13 @@ It runs under Electron-as-Node because it needs the repo's `node-pty`:
 ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/mock-cli/record-claude.cjs
 ```
 
+For a resize recording (T366): `--cwd <scratch folder> --trust` (answers Claude's folder trust question
+with Yes — only on a scratch folder), `--args "--model sonnet"`, `--resize-plan "ms:COLSxROWS,…"` (ms
+counted from the first `MARK-0` in the answer), `--after-idle <sec>` or `--focus-away <sec>` (idle
+compaction / recap watch). It strips `CLAUDECODE` and `CLAUDE_CODE_*` from the child, so it can run
+from inside another Claude Code session. Mask the home name before committing
+(`tests/terminal/fixtures/resize-recordings/make-fixtures.cjs`).
+
 ## Releasing
 
 `release.cjs` is the only supported way to cut a release. Run the preflight any

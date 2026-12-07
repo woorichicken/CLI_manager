@@ -8,6 +8,7 @@ import type {
     DraftFromTerminalResult,
     DraftToTerminalResult,
     ChatAgent,
+    CommandAgent,
     ConversationAgent,
     ConversationSnapshot,
     ConversationTurn,
@@ -18,17 +19,21 @@ import type {
     QueuedMessage,
     UnsentMessage
 } from '../shared/conversation'
-import { CHAT_TURN_LIMIT, chatAgentOf, drivesChat, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
+import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
 import { opencodeAwaitsSecondEsc, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
+import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
+import { remoteHostLabel } from '../shared/remoteSession'
 import type { SessionRelationAnchor } from '../shared/types'
 import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
+import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
+import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 
 /**
  * The Chat view's main-process side: one conversation per terminal session,
@@ -53,6 +58,8 @@ const POLL_MS = 700
 const IDLE_KEEP_MS = 30_000
 /** Text sent while the agent works waits for this much quiet after the turn ends. */
 const QUEUE_QUIET_MS = 1500
+/** how long recentMentionedPaths keeps one reading for the thumbnails that ask together */
+const RECENT_PATHS_MS = 3000
 const MAX_TEXT_LENGTH = MAX_CHAT_TEXT_LENGTH
 /** What the agent's terminal takes as "stop this turn" (Claude Code and Codex both print "esc to interrupt"). */
 const INTERRUPT_KEY = '\x1b'
@@ -144,6 +151,11 @@ export interface ForkOpenInput {
     allowed?: () => boolean
     /** an AI asked through the Control API: the new session is marked AI-driven, as one `open_session` made */
     aiClient?: string
+    /**
+     * Called with the new session's id as soon as it exists, before the agent starts (up to a minute) and the first
+     * message is typed: what the thread's Chat sends meanwhile must not carry the brief that message already has.
+     */
+    onOpened?(sessionId: string): void
 }
 
 export interface ForkOpenResult {
@@ -194,9 +206,21 @@ export interface ConversationServiceDeps {
     agentProcess?(id: string): Promise<string | null>
     onChange(sessionId: string, revision: number): void
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
-    listCommands?(agent: ConversationAgent, cwd: string | undefined): ChatCommand[]
+    listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
+    /**
+     * A remote session's host skills and command files (RemoteCommands): read there over ssh, kept 10 minutes;
+     * `unavailable` when the host did not answer. `cached` is what was read last, without asking (null: never).
+     */
+    remoteCommands?: {
+        read(sessionId: string): Promise<{ commands: ChatCommand[]; unavailable?: string }>
+        cached(sessionId: string): ChatCommand[]
+        /** How long the menu waits for the host before it answers with what it has (tests: shorter). */
+        waitMs?: number
+    }
     /** The Mac's home folder, for `~/` paths in the chat. */
     home?: string
+    /** the chat's attachments folder (chatAttachmentRoot); tests give their own */
+    attachmentRoot?: string
     /** The shell's aliases (`cldy` → `claude …`), for the fork's start command. */
     resolveAlias?: AliasResolver
     /** Opens the fork's session (ControlApiService.openFork). Absent: Fork is refused. */
@@ -205,6 +229,11 @@ export interface ConversationServiceDeps {
     idleKeepMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[]): ConversationTurn[]
+    /**
+     * When a session is a reply thread (an anchored fork — its relation's time), else null: its first message gets
+     * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
+     */
+    threadForkedAt?(sessionId: string): number | null
 }
 
 interface Watched {
@@ -298,11 +327,17 @@ export class ConversationService {
      * count only while that tool is in the chat — a `/resume` or a rewind takes it away, and its links with it.
      */
     private readonly wholeOutputPaths = new Map<string, Map<string, Set<string>>>()
+    private readonly recentPaths = new Map<string, { at: number; paths: Promise<{ paths: ReadonlySet<string>; cwd?: string }> }>()
     /**
      * Queued messages that did not go when their turn came (019248e1), per session: kept apart from `watched`
      * so they outlive a closed view, until Retry or ✕ (or the session closes). Never typed again on their own.
      */
     private readonly unsent = new Map<string, UnsentItem[]>()
+    /**
+     * Threads whose first message went with the brief while this app runs (fb-1204 a71d6af7): a second message sent
+     * before the agent records the first must not get it again. After a restart the transcript says it (`needsBrief`).
+     */
+    private readonly briefedThreads = new Set<string>()
     private timer: NodeJS.Timeout | null = null
     private polling = false
 
@@ -314,6 +349,16 @@ export class ConversationService {
         if (entry.idleTimer) clearTimeout(entry.idleTimer)
         entry.idleTimer = undefined
         this.ensureTimer()
+    }
+
+    /**
+     * Something the turns are read with changed outside the record (ApiInputLog noted a message the API typed): the
+     * record may have been read and published before the note — tell whoever watches to read again, or the `via`
+     * mark waits for the next record (an echo that came back at once left the bubble unmarked for good).
+     */
+    marksChanged(sessionId: string): void {
+        const entry = this.watched.get(sessionId)
+        if (entry) this.bump(sessionId, entry)
     }
 
     unsubscribe(sessionId: string): void {
@@ -344,8 +389,10 @@ export class ConversationService {
         if (idleTimer) clearTimeout(idleTimer)
         this.watched.delete(sessionId)
         this.unsent.delete(sessionId)
+        this.briefedThreads.delete(sessionId)
         this.lastAnswer.delete(sessionId)
         this.wholeOutputPaths.delete(sessionId)
+        this.recentPaths.delete(sessionId)
         this.deps.reader.forget(sessionId)
     }
 
@@ -381,7 +428,9 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             if (read === null) return { ...base, agent, unavailable: 'not-found', turns: [], totalTurns: 0, truncated: false }
             // matched over the whole read: an entry whose turn is above the page must not take a later one
-            const all = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
+            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
+            // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
+            const all = stripThreadBrief(marked)
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -459,12 +508,56 @@ export class ConversationService {
             if (!read) return undefined
             // this read took the new records: an open thread panel's poll will see nothing new, so it is told here
             if (read.changed) this.bump(childId, entry)
-            return turnsAfterFork(read.turns, forkedAt).length
+            // what the thread panel shows: not the prompts Stop ended before an answer (609a81ef)
+            // the API's messages marked as the panel's snapshot marks them (they are never a stopped prompt there)
+            const marked = this.deps.markApiTurns ? this.deps.markApiTurns(childId, read.turns) : read.turns
+            return shownThreadTurnCount(turnsAfterFork(marked, forkedAt), agent === 'claude')
         } catch (error) {
             console.warn('[conversation] thread reply count read failed', childId, error)
             return undefined
         } finally {
             this.dropIfIdle(childId, entry)
+        }
+    }
+
+    /**
+     * Whether `text`, typed by the Chat into `sessionId` now, goes with the work-session brief in front (fb-1204
+     * a71d6af7): the session is a reply thread, the text is not a `/` command or `!` line, the brief has not gone
+     * this run, and the thread has no words of its own yet — its transcript since the fork (a Whole fork copies the
+     * parent's records with their old times) holds no words of the person's (holdsOwnWords — a command echo is not). Unreadable: it gets the brief.
+     */
+    private needsBrief(sessionId: string, text: string): boolean {
+        const forkedAt = this.deps.threadForkedAt?.(sessionId)
+        if (forkedAt === null || forkedAt === undefined || this.briefedThreads.has(sessionId) || briefSkips(text)) return false
+        if (text.length + withThreadBrief('').length > MAX_TEXT_LENGTH) return false
+        const info = this.deps.session(sessionId)
+        const agent = drivenAgentOf(info)
+        if (!info || !agent) return false
+        if (!info.cliSessionId) return true
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            return !read || !turnsAfterFork(read.turns, forkedAt).some(holdsOwnWords)
+        } catch (error) {
+            console.warn('[conversation] thread brief read failed', sessionId, error)
+            return true
+        }
+    }
+
+    /**
+     * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front.
+     * A send refused before its keys went (a question came up), or typed but not submitted, leaves the brief for the next one.
+     */
+    private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
+        if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
+        this.briefedThreads.add(sessionId)
+        try {
+            const submitted = await this.deps.type(sessionId, withThreadBrief(text), allowed)
+            // left in the box, not sent: emptied and sent again (Retry, a new message), it is still the first (PR #289 review)
+            if (!submitted) this.briefedThreads.delete(sessionId)
+            return submitted
+        } catch (error) {
+            this.briefedThreads.delete(sessionId)
+            throw error
         }
     }
 
@@ -519,7 +612,11 @@ export class ConversationService {
         } catch {
             return { status: 'rejected', reason: 'no_conversation', message: 'The linked conversation id cannot be forked.' }
         }
-        const prompt = forkFirstMessage({ turns, turnIndex: index, agent, sourceName: info.name?.trim() || 'Session', scope, message, quote: request.quote === true })
+        const words = forkFirstMessage({ turns, turnIndex: index, agent, sourceName: info.name?.trim() || 'Session', scope, message, quote: request.quote === true })
+        // the thread's first message says it does this reply itself (fb-1204 a71d6af7); a bare Whole sends none — its first Chat send will
+        // (left off when it alone would take the message past the limit, as the Chat's send does)
+        const briefed = words !== '' && !briefSkips(words) && withThreadBrief(words).length <= MAX_TEXT_LENGTH
+        const prompt = briefed ? withThreadBrief(words) : words
         if (prompt.length > MAX_TEXT_LENGTH) return { status: 'rejected', reason: 'too_large', message: `The message is limited to ${MAX_TEXT_LENGTH} characters.` }
         if (sender && !sender.allowed()) return REVOKED
         try {
@@ -532,9 +629,13 @@ export class ConversationService {
                 cliCommand: stored,
                 prompt,
                 watchCodex: scope === 'whole' && agent === 'codex',
+                // the first message carries the brief: a Chat send to the thread while it starts must not (PR #289 review)
+                ...(briefed ? { onOpened: (id: string) => this.briefedThreads.add(id) } : {}),
                 ...(sender ? { allowed: sender.allowed } : {}),
                 ...(options.aiClient ? { aiClient: options.aiClient } : {})
             })
+            // not submitted (left in the box, or never typed): the brief is the next Chat message's again
+            if (briefed && !opened.messageSent) this.briefedThreads.delete(opened.sessionId)
             return { status: 'forked', ...opened }
         } catch (error) {
             const code = (error as { code?: string }).code
@@ -621,7 +722,7 @@ export class ConversationService {
         return this.inLane(sessionId, async () => {
             try {
                 if (sender && !sender.allowed()) return REVOKED
-                const submitted = await this.deps.type(sessionId, text, sender?.allowed)
+                const submitted = await this.typeChat(sessionId, text, sender?.allowed)
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
             } catch (error) {
@@ -867,7 +968,7 @@ export class ConversationService {
         try {
             // not put back in the queue when unsubmitted: the text is in the terminal's box, a later send would
             // type it twice — a «Not sent» row keeps it, retried only by the person
-            if (!(await this.deps.type(sessionId, message.text, allowed))) {
+            if (!(await this.typeChat(sessionId, message.text, allowed))) {
                 this.markUnsent(sessionId, message, 'not_submitted')
                 return NOT_SUBMITTED
             }
@@ -950,7 +1051,21 @@ export class ConversationService {
 
     /** A picture the conversation holds (an image part's or a tool's `ref`), as a data: URL. */
     async getImage(sessionId: string, ref: string): Promise<string | null> {
+        if (ref.startsWith(ATTACHMENT_IMAGE_REF)) return this.attachmentImage(sessionId, ref.slice(ATTACHMENT_IMAGE_REF.length))
         return this.withReader(sessionId, () => this.deps.reader.image(sessionId, ref))
+    }
+
+    /**
+     * A picture the person attached (1c521ddd): their bubble draws it instead of only saying «Attached image».
+     * Read only when this conversation names that file (as the phone's files: mentionedPaths) — a ref is
+     * no key to another session's pictures — and only from the attachments folder (readChatAttachmentImage).
+     * A remote session's path is the host's: none.
+     */
+    private async attachmentImage(sessionId: string, path: string): Promise<string | null> {
+        // a reading from a moment ago may predate the message that attached it: then read once more, now
+        const named = (await this.recentMentionedPaths(sessionId)).paths.has(path) || (await this.mentionedPaths(sessionId)).paths.has(path)
+        if (!named) return null
+        return readChatAttachmentImage(this.deps.attachmentRoot ?? chatAttachmentRoot(), path)
     }
 
     /** The whole output of a tool call the chat cut. */
@@ -971,6 +1086,24 @@ export class ConversationService {
      * The files this session's chat shows as links, and its folder: what a phone may ask for (phoneFiles.ts).
      * Read anew for each request: a chat nobody has open has a record too, and the answer follows the conversation.
      */
+    /**
+     * mentionedPaths, shared by the asks of a moment: a bubble's thumbnails mount together (and again as the chat
+     * scrolls), and each would read the record and walk every turn again. A few seconds old is new enough to say
+     * a file was named — the record only grows.
+     */
+    recentMentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }> {
+        // what decides the answer may change under a held reading (a session moved to a host): not held then
+        if (this.deps.session(sessionId)?.remoteHost) return this.mentionedPaths(sessionId)
+        const now = Date.now()
+        const held = this.recentPaths.get(sessionId)
+        if (held && now - held.at < RECENT_PATHS_MS) return held.paths
+        const paths = this.mentionedPaths(sessionId)
+        this.recentPaths.set(sessionId, { at: now, paths })
+        // a failed read is not kept
+        paths.catch(() => this.recentPaths.delete(sessionId))
+        return paths
+    }
+
     async mentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }> {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
@@ -1023,14 +1156,47 @@ export class ConversationService {
         return { ...empty, ...settled }
     }
 
-    /** The `/` commands the session's agent offers in its folder. */
+    /**
+     * The `/` commands the session's agent offers in its folder, from what is known now (no ssh): for a remote
+     * session, the host list read last. The menu asks `commandsFor`, which reads the host when it must.
+     */
     listCommands(sessionId: string): ChatCommand[] {
         const info = this.deps.session(sessionId)
-        const agent = drivenAgentOf(info)
+        const agent = commandAgentOf(info)
         if (!agent || !this.deps.listCommands) return []
-        // this Mac's skills and command files are not the host's: only the agent's own commands
-        if (info?.remoteHost) return this.deps.listCommands(agent, undefined).filter((command) => command.source === 'builtin')
+        // an agy chat on another machine is not read (RemoteTranscripts reads Claude only): no host list to show
+        if (info?.remoteHost && agent === 'agy') return []
+        // this Mac's skills and command files are not the host's: the host's own, and the agent's built-ins
+        if (info?.remoteHost) return withBuiltins(this.deps.remoteCommands?.cached(sessionId) ?? [], this.deps.listCommands(agent, undefined))
         return this.deps.listCommands(agent, info?.cwd)
+    }
+
+    /**
+     * What the `/` menu shows (Mac and phone): `listCommands`, and for a remote session its host's skills and
+     * command files read there (once per host, kept 10 minutes). When the host does not answer, the built-ins
+     * and a notice row (`source: 'notice'`) the menu shows as one line.
+     */
+    async commandsFor(sessionId: string): Promise<ChatCommand[]> {
+        const info = this.deps.session(sessionId)
+        const agent = drivenAgentOf(info)
+        if (!info?.remoteHost || !agent || !this.deps.listCommands || !this.deps.remoteCommands) return this.listCommands(sessionId)
+        const all = this.deps.listCommands(agent, undefined)
+        const reading = this.deps.remoteCommands.read(sessionId).catch(() => ({ commands: [], unavailable: 'Host skills unavailable.' }))
+        // A cold host takes seconds (macmini 5.7 s: the login shell alone 4 s): the menu does not stay blank for
+        // that. Past the wait it shows the built-ins (and any list kept from before) with a line saying the host's
+        // are being read; the read goes on, and the menu asks again while that line shows (Composer).
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const waited = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), this.deps.remoteCommands?.waitMs ?? REMOTE_COMMANDS_MENU_WAIT_MS)
+        })
+        const host = await Promise.race([reading, waited])
+        clearTimeout(timer)
+        if (!host) {
+            const line = `Reading skills on ${remoteHostLabel(info.remoteHost)}…`
+            return [{ name: '', description: line, source: 'notice' }, ...withBuiltins(this.deps.remoteCommands.cached(sessionId), all)]
+        }
+        const list = withBuiltins(host.commands, all)
+        return host.unavailable ? [{ name: '', description: host.unavailable, source: 'notice' }, ...list] : list
     }
 
     /** Runs `find` with the session's transcript read (a view that is not open may have none yet). */
@@ -1264,7 +1430,8 @@ export class ConversationService {
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
         // when the box holds just them, the box empties and the whole message comes back.
-        if (returned?.trim() && holdsReturnedPrompt(box, returned)) {
+        // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
+        if (returned?.trim() && (holdsReturnedPrompt(box, returned) || holdsReturnedPrompt(box, withThreadBrief(returned)))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
             if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS))) return { status: 'left', reason: 'not_cleared' }
             return { status: 'moved', text: returned.replace(/\s+$/, '') }
@@ -1438,7 +1605,7 @@ export class ConversationService {
             entry.sending = true
             try {
                 // left in the terminal's box: not queued again (typing it twice) — a «Not sent» row says where it is
-                if (!(await this.deps.type(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
+                if (!(await this.typeChat(sessionId, message.text, message.allowed))) this.markUnsent(sessionId, message, 'not_submitted')
                 else this.noteTerminalCommand(sessionId, entry, message)
             } catch (error) {
                 // A question appeared between the check and the typing: put it back and wait.
@@ -1537,6 +1704,16 @@ function readsOnly(agent: ChatAgent | null): boolean {
     return agent === 'agy' || agent === 'opencode'
 }
 
+/** The `/` menu's wait for a remote host's list before it shows the built-ins and a «Reading skills…» line (a warm
+ *  host answers in about 1 s — macmini 0.8–1.5 s). */
+export const REMOTE_COMMANDS_MENU_WAIT_MS = 1_500
+
+/** The agent whose `/` commands the menu lists (the driven ones and agy, 75c9209c); null for the rest. */
+function commandAgentOf(info: ConversationSessionInfo | null): CommandAgent | null {
+    const agent = agentOf(info)
+    return listsCommands(agent) ? agent : null
+}
+
 /** The agent when the chat drives it (sends, answers, forks); null for one it only reads (agy). */
 function drivenAgentOf(info: ConversationSessionInfo | null): ConversationAgent | null {
     const agent = agentOf(info)
@@ -1551,4 +1728,10 @@ function rejection(error: unknown): ChatSendResult {
     if (code === 'exited') return { status: 'rejected', reason: 'exited', message }
     if (code === 'not_found') return { status: 'rejected', reason: 'unknown_session', message }
     return { status: 'rejected', reason: 'not_running', message }
+}
+
+/** The host's commands first, then the agent's built-ins whose name the host does not use (a skill replaces a built-in). */
+function withBuiltins(host: ChatCommand[], all: ChatCommand[]): ChatCommand[] {
+    const names = new Set(host.map((command) => command.name))
+    return [...host, ...all.filter((command) => command.source === 'builtin' && !names.has(command.name))]
 }

@@ -5,17 +5,19 @@ import type { TerminalSession } from '../../../../shared/types'
 import { ChatView } from '../ChatView'
 import { electronChatTransport } from '../../utils/electronChatTransport'
 import { isAgentSession } from '../../utils/agentSession'
+import { useLoopPageActive } from './loopPageActive'
 
 /**
- * Loop window › Autocron › Chat: talk to a session a job opened without leaving the Loop window.
+ * Loop tab › Autocron › Chat: talk to a session a job opened without leaving the Loop tab.
  *
- * Only the Chat view comes here, never a terminal: a terminal view is attached to one window at a
- * time (TerminalManager.attachView), so drawing it here would take it from the main window.
- * The Chat view reads the conversation file and types through the same path the main window's
- * Chat uses, so what is sent here shows up there too (conversation-changed goes to every window).
+ * Only the Chat view comes here, never a terminal: a terminal is drawn by one view at a time
+ * (TerminalManager.attachView), and the session's own view in the session area has it.
+ * The Chat view reads the conversation file and types through the same path the session's Chat
+ * uses, so what is sent here shows up there too. While the Loop tab is behind, nothing here is
+ * drawn or polled (useLoopPageActive) — like the Board's session panel.
  */
 
-/** How often the panel re-reads whether its session still exists (it can be closed in the main window). */
+/** How often the panel re-reads whether its session still exists (it can be closed in the sidebar). */
 const SESSION_CHECK_MS = 3000
 
 type SessionLookup =
@@ -34,7 +36,9 @@ async function findSession(sessionId: string): Promise<SessionLookup> {
 
 function useSession(sessionId: string): SessionLookup {
     const [lookup, setLookup] = useState<SessionLookup>({ state: 'loading' })
+    const active = useLoopPageActive()
     useEffect(() => {
+        if (!active) return
         let cancelled = false
         setLookup({ state: 'loading' })
         const check = () => {
@@ -48,7 +52,7 @@ function useSession(sessionId: string): SessionLookup {
             cancelled = true
             window.clearInterval(timer)
         }
-    }, [sessionId])
+    }, [sessionId, active])
     return lookup
 }
 
@@ -71,7 +75,7 @@ function Notice({ text, onOpenInMain }: { text: string; onOpenInMain?: () => voi
             <p className="text-xs text-gray-400 max-w-xs">{text}</p>
             {onOpenInMain && (
                 <button className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white" onClick={onOpenInMain}>
-                    <ExternalLink size={12} /> Open in main window
+                    <ExternalLink size={12} /> Go to session
                 </button>
             )}
         </div>
@@ -81,7 +85,9 @@ function Notice({ text, onOpenInMain }: { text: string; onOpenInMain?: () => voi
 /** The ids of every open session, re-read every SESSION_CHECK_MS; null until the first read. */
 export function useOpenSessionIds(): Set<string> | null {
     const [ids, setIds] = useState<Set<string> | null>(null)
+    const active = useLoopPageActive()
     useEffect(() => {
+        if (!active) return
         let cancelled = false
         const check = () => {
             window.api.getWorkspaces()
@@ -99,11 +105,11 @@ export function useOpenSessionIds(): Set<string> | null {
             cancelled = true
             window.clearInterval(timer)
         }
-    }, [])
+    }, [active])
     return ids
 }
 
-/** Opens a session in the main window; with `terminal`, on its terminal showing that command. */
+/** Shows a session (the Loop tab goes behind it); with `terminal`, on its terminal showing that command. */
 export type OpenInMain = (sessionId: string, terminal?: { command?: string }) => void
 
 export function AutocronChat({ sessionId, onOpenInMain }: { sessionId: string | null; onOpenInMain: OpenInMain }) {
@@ -115,7 +121,10 @@ export function AutocronChat({ sessionId, onOpenInMain }: { sessionId: string | 
 function SessionChat({ sessionId, onOpenInMain }: { sessionId: string; onOpenInMain: OpenInMain }) {
     const lookup = useSession(sessionId)
     const preferences = useChatPreferences()
+    const active = useLoopPageActive()
 
+    // behind the sessions: no Chat view (it reads the conversation and listens for changes) — back in front, a fresh one
+    if (!active) return null
     if (lookup.state === 'loading') return <Notice text="Looking for the session…" />
     if (lookup.state === 'closed') return <Notice text="This session was closed." />
     if (!isAgentSession(lookup.session)) {
@@ -127,20 +136,20 @@ function SessionChat({ sessionId, onOpenInMain }: { sessionId: string; onOpenInM
             <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-white/5 shrink-0">
                 <span className="text-xs text-gray-300 truncate" data-testid="autocron-chat-name">{lookup.session.name}</span>
                 <button className="flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200 shrink-0" onClick={() => onOpenInMain(sessionId)} data-testid="autocron-chat-open-main">
-                    <ExternalLink size={11} /> Open in main window
+                    <ExternalLink size={11} /> Go to session
                 </button>
             </div>
-            {/* .chat-view is absolutely positioned (it sits over a terminal in the main window), so it
+            {/* .chat-view is absolutely positioned (it sits over a terminal in the session area), so it
                 needs a positioned box to fill */}
-            <div className="relative flex-1 min-h-0">
+            <div className="relative flex-1 min-h-0 autocron-chat-box">
                 <ChatView
                     sessionId={sessionId}
                     transport={electronChatTransport}
                     preferences={preferences}
-                    // a command only the terminal can show (/config, a bare /model): the main window shows
-                    // that session's terminal — this window has none (see the note at the top)
+                    // a command only the terminal can show (/config, a bare /model): that session comes in front
+                    // on its terminal — the tab has none of its own (see the note at the top)
                     onOpenTerminal={(command) => onOpenInMain(sessionId, { command })}
-                    // the same from a thread's child conversation: its own terminal, in the main window
+                    // the same from a thread's child conversation: its own terminal
                     onOpenSessionTerminal={(childId, command) => onOpenInMain(childId, { command })}
                 />
             </div>

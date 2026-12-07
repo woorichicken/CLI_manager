@@ -5,7 +5,7 @@ import type { PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
@@ -60,7 +60,7 @@ declare global {
             // Dialog
             selectDirectory: () => Promise<string | null>
             revealInFinder: (filePath: string, baseCwd?: string) => Promise<boolean>
-            showMessageBox: (options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string }) => Promise<{ response: number }>
+            showMessageBox: (options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string; defaultId?: number; cancelId?: number }) => Promise<{ response: number }>
             openExternal: (url: string) => Promise<{ success: boolean; error?: string }>
 
             // Templates
@@ -212,7 +212,10 @@ declare global {
             // Loop Dashboard
             promoteToLoop: (workspaceId: string) => Promise<IPCResult<LoopState>>
             listLoops: () => Promise<IPCResult<LoopState>>
-            openLoopWindow: () => Promise<IPCResult<void>>
+            /** The main window's Loop tab is in front (true) or behind / closed (false): main sends loop and Autocron updates only then. */
+            setLoopPageActive: (active: boolean) => void
+            /** Main asks to show the Loop tab on a loop terminal (an attach run's «Open session»). */
+            onLoopShowPage: (callback: (terminalId: string) => void) => () => void
             openLoopTerminal: (loopProjectId: string) => Promise<IPCResult<LoopSession>>
             restartLoop: (loopSessionId: string) => Promise<IPCResult<LoopSession>>
             removeLoopProject: (loopProjectId: string) => Promise<IPCResult<LoopState>>
@@ -272,6 +275,7 @@ declare global {
             removeSessionFolder: (folderId: string) => Promise<boolean>
             setSessionFoldersExpanded: (folderIds: string[], expanded: boolean) => Promise<boolean>
             moveSessionToSessionFolder: (sessionId: string, folderId: string | null) => Promise<boolean>
+            reorderSessionFolders: (folderIds: string[]) => Promise<boolean>
             getRecentSessions: () => Promise<string[]>
             pushRecentSession: (sessionId: string) => Promise<void>
             /** The tab row at the top of the main area (shared/sessionTabs.ts). */
@@ -359,6 +363,13 @@ declare global {
             openPluginPanel: (id: string) => Promise<PluginPanelOpenResult>
             parsePluginGithub: (spec: string) => Promise<{ repo: string; ref: string | null } | null>
             callPlugin: (id: string, method: string, params: unknown) => Promise<PluginCallResult>
+            logPluginPanelError: (id: string, text: string) => Promise<boolean>
+            listPluginFeedback: (id: string) => Promise<PluginFeedbackList | null>
+            savePluginFeedback: (id: string, input: PluginFeedbackSaveInput) => Promise<PluginFeedbackResult>
+            editPluginFeedback: (id: string, feedbackId: string, text: string) => Promise<PluginFeedbackResult>
+            reopenPluginFeedback: (id: string, feedbackId: string) => Promise<PluginFeedbackResult>
+            deletePluginFeedback: (id: string, feedbackId: string) => Promise<PluginActionResult>
+            capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
         }

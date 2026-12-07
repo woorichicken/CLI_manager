@@ -2,7 +2,10 @@ import React, { memo, useCallback, useEffect, useRef } from 'react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { MAP_CLICK_DELAY_MS, type MapEdge, type MapEdgeKind, type MapLayout, type MapNode } from '../../utils/sessionMap'
 import { BOARD_STATE_COLOURS, BOARD_STATE_LABELS } from '../Board/BoardCard'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
+import { RemoteHostMark } from '../RemoteHostMark'
+import { remoteHostLabel, type RemoteTarget } from '../../../../shared/remoteSession'
 
 /** Lines by kind — the legend's: opened solid · added by hand violet dashes · a sibling dotted · set aside grey dashes. */
 export const EDGE_STYLE: Record<MapEdgeKind, { stroke: string; dash?: string; opacity?: number }> = {
@@ -47,6 +50,8 @@ interface MapCanvasProps {
     /** The session in the middle (Around): drawn bold. */
     centerId?: string
     names: ReadonlyMap<string, string>
+    /** Where a remote session runs: its pill carries the sidebar's host mark (fb-1205 2081d033). */
+    remotes?: ReadonlyMap<string, Pick<RemoteTarget, 'host' | 'cwd'>>
     stateOf: (id: string) => SessionScreenState
     notes?: MapCanvasNotes
     hoverId: string | null
@@ -66,6 +71,12 @@ interface MapCanvasProps {
      * box it takes in the scroll area grows with it, so the page scrolls over a zoomed map.
      */
     zoom?: number
+    /**
+     * Find in the Map (report cc5b1e47): the pills that match, outlined, and the current one, outlined more strongly.
+     * While a query has matches the others are dimmed. Undefined = no query.
+     */
+    found?: ReadonlySet<string>
+    currentFound?: string | null
 }
 
 function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string): string {
@@ -103,7 +114,8 @@ function edgePath(a: MapNode, b: MapNode, nodeHeight: number, centerId?: string)
  * first half of a double-click does not open the session's panel. ⌥ Click and Enter act at once. A waiting click is
  * dropped when the tab goes behind (Esc right after a click) or its session leaves the map.
  */
-export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1 }: MapCanvasProps): React.ReactElement {
+export function MapCanvas({ active, layout, nodeHeight, centerId, names, remotes, stateOf, notes, hoverId, onHover, onGo, onPeek, onBeside, onCenter, card, zoom = 1, found, currentFound = null }: MapCanvasProps): React.ReactElement {
+    const finding = Boolean(found && found.size > 0)
     const byId = new Map(layout.nodes.map(node => [node.id, node]))
     const pendingClick = useRef<{ timer: number; id: string } | null>(null)
     const cancelPending = (): void => {
@@ -128,9 +140,10 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
             if (event.detail < 2) latest.current.onBeside(id)
             return
         }
-        // a keyboard press (detail 0) has no second half to wait for, and goes to the session as before
-        if (pressAction(event.detail) === 'go') {
-            latest.current.onGo(id)
+        // a keyboard press (detail 0) or ⌘-click (fb-1205b 6df972f9) has no second half to wait for, and goes straight to the session
+        if (pressAction(event.detail, hasPrimaryModifier(event)) === 'go') {
+            cancelPending()
+            if (event.detail < 2) latest.current.onGo(id)
             return
         }
         cancelPending()
@@ -143,8 +156,8 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
     }, [])
     const doublePress = useCallback((event: React.MouseEvent, id: string): void => {
         cancelPending()
-        // ⌥ held: a quick ⌥ click twice, not a request to re-centre
-        if (event.altKey) return
+        // ⌥ or ⌘ held: a quick modified click twice, not a request to re-centre
+        if (event.altKey || hasPrimaryModifier(event)) return
         latest.current.onCenter(id)
     }, [])
     const hover = useCallback((id: string | null): void => latest.current.onHover(id), [])
@@ -212,8 +225,11 @@ export function MapCanvas({ active, layout, nodeHeight, centerId, names, stateOf
                     nodeHeight={nodeHeight}
                     state={stateOf(node.id)}
                     name={names.get(node.id) ?? node.id}
+                    remoteHost={remotes?.get(node.id)?.host}
+                    remoteCwd={remotes?.get(node.id)?.cwd}
                     center={node.id === centerId}
                     hovered={node.id === hoverId}
+                    match={!finding ? 'none' : node.id === currentFound ? 'current' : found!.has(node.id) ? 'match' : 'other'}
                     onPress={press}
                     onDoublePress={doublePress}
                     onHover={hover}
@@ -251,15 +267,28 @@ interface MapPillProps {
     nodeHeight: number
     state: SessionScreenState
     name: string
+    /** a remote session's host and folder there: plain values, so the memo still holds */
+    remoteHost?: string
+    remoteCwd?: string
     center: boolean
     hovered: boolean
+    /** Find in the Map: no query (none), a match, the current match, or a pill the query passed over (other, dimmed) */
+    match: 'none' | 'match' | 'current' | 'other'
     onPress: (event: React.MouseEvent, id: string) => void
     onDoublePress: (event: React.MouseEvent, id: string) => void
     onHover: (id: string | null) => void
 }
 
+/** Find in the Map (cc5b1e47): a match outlined, the current one more strongly. */
+const FOUND_RING: Record<MapPillProps['match'], string | undefined> = {
+    none: undefined,
+    other: undefined,
+    match: '0 0 0 2px rgba(250, 204, 21, 0.55)',
+    current: '0 0 0 3px rgba(250, 204, 21, 0.95), 0 0 14px 2px rgba(250, 204, 21, 0.35)'
+}
+
 /** One session's pill. Memoised: a hover or one session's state re-renders that pill, not all eighty (④). */
-const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, hovered, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
+const MapPill = memo(function MapPill({ node, nodeHeight, state, name, remoteHost, remoteCwd, center, hovered, match, onPress, onDoublePress, onHover }: MapPillProps): React.ReactElement {
     const colour = BOARD_STATE_COLOURS[state]
     return (
         <button
@@ -267,7 +296,8 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, h
             data-map-node={node.id}
             data-map-state={state}
             data-map-center={center ? 'true' : undefined}
-            aria-label={`${name} — ${BOARD_STATE_LABELS[state]}`}
+            data-map-found={match === 'none' ? undefined : match}
+            aria-label={`${name}${remoteHost ? ` (on ${remoteHostLabel(remoteHost)})` : ''} — ${BOARD_STATE_LABELS[state]}`}
             onClick={event => onPress(event, node.id)}
             onDoubleClick={event => onDoublePress(event, node.id)}
             onMouseEnter={() => onHover(node.id)}
@@ -282,11 +312,16 @@ const MapPill = memo(function MapPill({ node, nodeHeight, state, name, center, h
                 top: node.y - nodeHeight / 2,
                 width: node.width,
                 height: nodeHeight,
-                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`
+                border: `${center ? 2 : state === 'waiting' || state === 'error' || hovered ? 1.6 : 1}px solid ${state === 'idle' ? '#2e2e36' : colour}`,
+                boxShadow: FOUND_RING[match],
+                opacity: match === 'other' ? 0.35 : undefined,
+                zIndex: match === 'current' ? 1 : undefined
             }}
         >
             <span className="shrink-0 rounded-full" style={{ width: 7, height: 7, background: colour }} aria-hidden />
             <span className="truncate min-w-0 flex-1" data-map-node-name>{name}</span>
+            {/* icon-only as on session tabs (fb-1206 01accd6f): keeps the pill's width for the session name */}
+            {remoteHost && <RemoteHostMark host={remoteHost} sessionId={node.id} cwd={remoteCwd} iconOnly />}
         </button>
     )
 })

@@ -11,7 +11,7 @@ import type { SessionScreenState } from '../shared/types'
  * show as `done`.
  *
  * "Seen" is narrow on purpose: the main window is focused and the session is its active session or one of its
- * visible split panes. The Grid window, the Loop window, a reply thread's side panel and the phone do not count.
+ * visible split panes. The Grid window, the Loop tab, a reply thread's side panel and the phone do not count.
  * Marks live in memory only — a restart forgets them.
  */
 export class UnseenDone {

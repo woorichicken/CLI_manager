@@ -9,12 +9,14 @@ import {
     ShortcutAction,
     MemoShortcutAction,
     TabShortcutAction,
+    ViewShortcutAction,
+    VIEW_SHORTCUT_ACTIONS,
     DEFAULT_SHORTCUTS,
     effectiveShortcuts,
     TerminalTemplate,
 } from '../../../shared/types'
 import { hasPrimaryModifier, hasTerminalOnlyModifier } from '../utils/platform'
-import { holdOrderFor, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
+import { holdOrderFor, openThreadRow, selectedThreadRow, stepInOrder, visibleAllSessionsOrder } from '../utils/allSessionsNav'
 
 interface UseKeyboardShortcutsConfig {
     settings: UserSettings
@@ -63,6 +65,12 @@ interface UseKeyboardShortcutsConfig {
     onToggleDictation: (sessionId: string) => void
     /** Chat view: the find bar over the chat (fb-1201 69b80649). */
     onFindInChat: (sessionId: string) => void
+    /** Chat view: the status row's Mine or Agents chip, as a click on it (653d44b2). */
+    onChatChip: (sessionId: string, chip: 'onlyMine' | 'hideAgents') => void
+    /** The header's ‹ ›: back or forward through the sessions shown (d91de9f3). */
+    onSessionHistory: (direction: -1 | 1) => void
+    /** ⌘1–⌘5: a sidebar view (Folders · List · Tree) or the Board · Map tab (fb-1205 f23569f9). */
+    onViewShortcut: (action: ViewShortcutAction) => void
 }
 
 function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
@@ -73,6 +81,8 @@ function getShortcuts(settings: UserSettings): KeyboardShortcutMap {
 // the key types — '}' for Shift+], 'ㅅ' for T under a Korean input source — so a
 // binding stored as ']' or 't' would never match those presses on its own.
 const MEMO_ACTIONS: MemoShortcutAction[] = ['memoNewPage', 'memoPrevPage', 'memoNextPage', 'memoDeletePage', 'memoCopyPage']
+/** ⌥⌘ keys (fb-1205b) that AltGr would fire off macOS (it reports Ctrl+Alt and types `[` `]` `µ`): left to type, as the memo's. */
+const ALT_GRAPH_LEFT_ALONE = new Set<ShortcutAction>(['sessionHistoryBack', 'sessionHistoryForward', 'chatOnlyMine', 'chatHideAgents'])
 const TAB_ACTIONS: TabShortcutAction[] = ['toggleTabPin', 'closeTab', 'closeOtherTabs', 'closeTabsToRight', 'closeAllTabs']
 
 const PUNCTUATION_BY_CODE: Record<string, string> = {
@@ -137,6 +147,11 @@ const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
 function findInChatBlocked(): boolean {
     const el = document.activeElement as HTMLElement | null
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) && !el.closest('.xterm, .chat-view')) return true
+    return dialogInFront()
+}
+
+/** A dialog covers the app: a file preview or anything aria-modal (New session, a confirm). */
+function dialogInFront(): boolean {
     return document.querySelector('[data-file-preview], [aria-modal="true"]') !== null
 }
 
@@ -184,6 +199,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onChatChip,
+        onSessionHistory,
+        onViewShortcut,
     } = config
 
     // Chord mode state (for Cmd+T → number sequences)
@@ -219,7 +237,11 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         // order (dc11b60f). Off that view (folders, search results) the list is not registered.
         const visibleOrder = visibleAllSessionsOrder()
         if (visibleOrder) {
-            const targetId = stepInOrder(visibleOrder, activeSession?.id ?? null, direction)
+            // the Threads list (fb-1204 2a9e1ae0): a parent on screen with a thread beside it steps from that thread's row
+            const currentId = activeSession && visibleOrder.includes(activeSession.id) ? activeSession.id : selectedThreadRow() ?? activeSession?.id ?? null
+            const targetId = stepInOrder(visibleOrder, currentId, direction)
+            // a thread row opens as its click does — the sessions passed in leave threads out
+            if (targetId && openThreadRow(targetId)) return
             const owner = targetId ? workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === targetId)) : undefined
             const target = owner?.sessions.find(s => s.id === targetId)
             if (owner && target) {
@@ -293,6 +315,12 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         // Close the currently active session and go to previous.
         // Split view has no active session — the active pane is the target.
         const closeActiveSession = () => {
+            // a page tab in front (Board, Map, Loop…): ⌘W closes it — App's handler takes the page first, and it must
+            // run even with no session on screen behind it (fb-1204: the Loop tab opened before any session was shown)
+            if (pageTabInFront) {
+                onCloseSession(activeWorkspace?.id ?? '', activeSession?.id ?? '')
+                return
+            }
             if (splitLayout && splitLayout.sessionIds.length > 0) {
                 const sessionId = splitLayout.sessionIds[activeSplitIndex]
                 const owner = workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === sessionId))
@@ -356,20 +384,23 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 return
             }
 
-            // Allow toggleMemo even when typing in textarea (memo itself)
+            // Allow toggleMemo even when typing in textarea (memo itself) — not behind Settings: the memo would open out of
+            // sight and take the keyboard from it (101a2274)
             if (matchShortcut(e, shortcuts.toggleMemo)) {
-                console.log('[Shortcuts] matched: toggleMemo')
                 e.preventDefault()
                 e.stopPropagation()
+                if (settingsOpen) return
+                console.log('[Shortcuts] matched: toggleMemo')
                 onToggleMemo()
                 return
             }
 
             // Same for the checklist panel: its fields are inputs, and the key should close it from there too
             if (matchShortcut(e, shortcuts.toggleChecklists)) {
-                console.log('[Shortcuts] matched: toggleChecklists')
                 e.preventDefault()
                 e.stopPropagation()
+                if (settingsOpen) return
+                console.log('[Shortcuts] matched: toggleChecklists')
                 onToggleChecklists()
                 return
             }
@@ -385,14 +416,22 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                     ['scrollPaneDown', (sessionId) => onScrollPane(sessionId, 1)],
                     ['toggleDictation', onToggleDictation],
                     ['findInChat', onFindInChat],
+                    ['chatOnlyMine', (sessionId) => onChatChip(sessionId, 'onlyMine')],
+                    ['chatHideAgents', (sessionId) => onChatChip(sessionId, 'hideAgents')],
                 ]
                 for (const [action, run] of chatActions) {
                     if (!matchShortcut(e, shortcuts[action])) continue
-                    if (action === 'findInChat' && findInChatBlocked()) return
+                    if (ALT_GRAPH_LEFT_ALONE.has(action) && e.getModifierState?.('AltGraph')) continue
+                    // as ⌘F: from the chat or the terminal only — in the memo, a checklist or a search box the key is
+                    // that field's (rebound to a plain key it would type there and flip the Chat behind)
+                    if ((action === 'findInChat' || action === 'chatOnlyMine' || action === 'chatHideAgents') && findInChatBlocked()) return
                     const sessionId = activeSessionId()
                     if (!sessionId) return
                     e.preventDefault()
                     e.stopPropagation()
+                    // a held chip key's repeats are not presses: they would flicker the chat between filtered and not;
+                    // behind a dialog (New session, a confirm) the chat would change out of sight (as the view keys, #294)
+                    if ((action === 'chatOnlyMine' || action === 'chatHideAgents') && (e.repeat || dialogInFront())) return
                     console.log(`[Shortcuts] matched: ${action}`)
                     run(sessionId)
                     return
@@ -423,6 +462,10 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 e.stopPropagation()
                 // A modal is in front: the tab behind it is not what the user is looking at.
                 if (settingsOpen || fileSearchOpen) return
+                // A held ⌘W does one press, never its repeats (fb-1204b 63e93f3f · PR #291 review 2): the first ends a
+                // page panel's session or closes the page tab, and the repeats — read with this render's state — would go
+                // on to close the tab and end the session under it, or end session after session in a row.
+                if (e.repeat) return
                 console.log('[Shortcuts] matched: closeSession')
                 closeActiveSession()
                 return
@@ -478,6 +521,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             const actionHandlers: Partial<Record<ShortcutAction, () => void>> = {
                 nextSession: () => navigateSession(1),
                 prevSession: () => navigateSession(-1),
+                // a held key steps once — a repeat would run back through the whole history unseen
+                sessionHistoryBack: () => { if (!e.repeat && !dialogInFront()) onSessionHistory(-1) },
+                sessionHistoryForward: () => { if (!e.repeat && !dialogInFront()) onSessionHistory(1) },
                 nextTab: () => onStepTab(1),
                 prevTab: () => onStepTab(-1),
                 nextWorkspace: () => navigateWorkspace(1),
@@ -532,9 +578,22 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
                 },
             }
 
+            // the views (fb-1205 f23569f9): a held key's repeats are not presses — they would re-open the page each time.
+            // Nothing behind a dialog (New session, a confirm, a file preview): the view would change out of sight.
+            for (const action of VIEW_SHORTCUT_ACTIONS) {
+                if (!matchShortcut(e, shortcuts[action])) continue
+                e.preventDefault()
+                e.stopPropagation()
+                if (e.repeat || dialogInFront()) return
+                console.log(`[Shortcuts] matched: ${action}`)
+                onViewShortcut(action)
+                return
+            }
+
             for (const [action, handler] of Object.entries(actionHandlers)) {
                 const binding = shortcuts[action as ShortcutAction]
                 if (binding && matchShortcut(e, binding)) {
+                    if (ALT_GRAPH_LEFT_ALONE.has(action as ShortcutAction) && e.getModifierState?.('AltGraph')) return
                     console.log(`[Shortcuts] matched: ${action} (key=${e.key}, meta=${e.metaKey}, ctrl=${e.ctrlKey}, shift=${e.shiftKey})`)
                     e.preventDefault()
                     e.stopPropagation()
@@ -588,6 +647,9 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         onScrollPane,
         onToggleDictation,
         onFindInChat,
+        onChatChip,
+        onSessionHistory,
+        onViewShortcut,
         cancelChordMode,
         createSessionWithTemplateIndex,
     ])

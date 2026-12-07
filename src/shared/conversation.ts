@@ -83,8 +83,13 @@ export interface ConversationTurn {
     /** Last recorded assistant activity, never the next user's timestamp. */
     end_ts?: string
     parts: ConversationPart[]
-    /** Claude's turn-end record (`turn_duration`): when the turn finished and how long it took */
-    done?: { at: string; ms: number }
+    /**
+     * When the turn finished and how long it took. Claude: its turn-end record (`turn_duration`). Codex: a turn's
+     * `task_complete` without an error (`duration_ms`). OpenCode: the step that finished with `stop` (`time.completed`).
+     * Antigravity: the last answer's `created_at`, which is when that step started — no `ms`, and `started` so the
+     * chat says «last answer», not «done» (fb-1205 ddb24d92, #295 review 4).
+     */
+    done?: { at: string; ms?: number; started?: true }
     /** Claude's idle recap (`away_summary`) written after this answer */
     recap?: string
     /**
@@ -92,14 +97,19 @@ export interface ConversationTurn {
      * name, `client` the API client. Absent: the person's — or one the app could not match.
      */
     via?: { kind: 'api'; from?: string; client?: string }
+    /**
+     * A thread's first message went with the work-session brief in front (threadBrief.ts, fb-1204 a71d6af7): the
+     * parts hold the person's words only, this is the note, and the bubble says a note went with them.
+     */
+    threadBrief?: string
 }
 
 export type ConversationAgent = 'claude' | 'codex'
 
 /**
  * Every agent whose conversation the chat reads. `ConversationAgent` stays the agents the chat can
- * also drive (send, Stop, fork, question cards, `/` commands): a function typed with it cannot be
- * handed another agent by mistake. Antigravity CLI (`agy`) and OpenCode (`opencode`) are read only so far.
+ * also drive (fork, question cards): a function typed with it cannot be handed another agent by mistake.
+ * Antigravity CLI (`agy`) and OpenCode (`opencode`) are read and sent to; agy's `/` menu is `CommandAgent`.
  */
 export type ChatAgent = ConversationAgent | 'agy' | 'opencode'
 
@@ -122,6 +132,16 @@ export function chatAgentOf(cliToolName: string | null | undefined): ChatAgent |
 /** The agents the chat drives (see ChatAgent). */
 export function drivesChat(agent: ChatAgent | null): agent is ConversationAgent {
     return agent === 'claude' || agent === 'codex'
+}
+
+/**
+ * The agents whose `/` commands the chat's menu lists: the driven ones, and Antigravity CLI (75c9209c — its
+ * skills and built-ins; a picked one is only typed into the box and sent the usual way). OpenCode lists none yet.
+ */
+export type CommandAgent = ConversationAgent | 'agy'
+
+export function listsCommands(agent: ChatAgent | null): agent is CommandAgent {
+    return drivesChat(agent) || agent === 'agy'
 }
 
 /** One option of a question menu read off the screen. */
@@ -446,8 +466,11 @@ export interface ChatCommand {
     /** without the leading `/` (Claude `review`, `plugin:skill`; Codex `prompts:name`) */
     name: string
     description: string
-    /** where it comes from, for the menu's groups */
-    source: 'builtin' | 'skill' | 'command' | 'project' | 'prompt'
+    /**
+     * where it comes from, for the menu's groups. `notice` is no command: a line the menu shows above the
+     * commands (a remote host's skills could not be read), never chosen or typed.
+     */
+    source: 'builtin' | 'skill' | 'command' | 'project' | 'prompt' | 'notice'
     /** typed with this (Codex skills: `$`); `/` when absent */
     trigger?: '$'
     /**
@@ -533,6 +556,12 @@ export function keepQuickReplyColors(colors: Record<string, QuickReplyColor> | u
 /** A file is attached by its path; one the app has to store first (a pasted picture) may be this big. */
 export const MAX_ATTACH_BYTES = 32 * 1024 * 1024
 
+/**
+ * `getImage` ref for a picture the person attached from the chat (1c521ddd): the app's own stored file
+ * (`@<tmp>/climanager-chat/…`), drawn in their bubble. Main reads it only when this conversation names it.
+ */
+export const ATTACHMENT_IMAGE_REF = 'attachment:'
+
 /** The longest message the chat sends (main refuses longer). */
 export const MAX_CHAT_TEXT_LENGTH = 100_000
 
@@ -616,6 +645,13 @@ export interface ChatTransport {
     openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
     /** Opens a web address outside the app. */
     openLink(url: string): void
+    /**
+     * The chat's right-click menu on a picked path (62653864) — the terminal's «Reveal in Finder» and «Open in
+     * Editor». `path` as the person picked it (relative to the session's folder, `~/`, `:12` after it). Absent
+     * (a phone): no such items.
+     */
+    revealPath?(sessionId: string, path: string): Promise<boolean>
+    openPathInEditor?(sessionId: string, path: string): Promise<boolean>
     /** «Fork into a new session» from one reply (ChatForkRequest). Absent: no Fork button. */
     fork?(sessionId: string, request: ChatForkRequest): Promise<ChatForkResult>
     /** Threads anchored to this session's answers. Absent on transports without thread chips. */

@@ -73,6 +73,9 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
     temps.push(folder)
     const statusFile = path.join(box.root, 'tailscale-status.json')
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
+    // the host's own skill (T300): the phone's `/` lists it as the Mac's menu does
+    fs.mkdirSync(path.join(box.home, '.claude', 'skills', 'host-only-t238'), { recursive: true })
+    fs.writeFileSync(path.join(box.home, '.claude', 'skills', 'host-only-t238', 'SKILL.md'), '---\nname: host-only-t238\ndescription: Lives on the host\n---\n')
     const agent = path.join(box.home, 'agent.sh')
     fs.writeFileSync(agent, [
         '#!/bin/sh',
@@ -114,6 +117,12 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
         ((await (await fetch(`/api/phone/chat/${encodeURIComponent(sessionId)}/files?q=notes-t238`)).json()) as { files: string[] }).files, id)
     expect(await fileNames('s-t238-local')).toContain('notes-t238.md')
     expect(await fileNames('s-t238-remote')).toEqual([])
+    // `/` (T300): the host's skills and the built-ins, the same list the Mac's menu gets
+    const phoneCommands = await phone.evaluate(async () =>
+        ((await (await fetch('/api/phone/chat/s-t238-remote/commands')).json()) as { commands: Array<{ name: string; source: string }> }).commands)
+    expect(phoneCommands.map((c) => c.name)).toContain('host-only-t238')
+    expect(phoneCommands.find((c) => c.name === 'clear')?.source).toBe('builtin')
+    expect(phoneCommands.map((c) => c.name)).toEqual((await page.evaluate(() => window.api.listChatCommands('s-t238-remote'))).map((c) => c.name))
     const tag = phone.locator(`${row} [data-testid="phone-host-tag"]`)
     await expect(tag).toHaveText('fakehost')
     await expect(tag).toHaveAttribute('data-remote-state', 'connected')
@@ -122,6 +131,16 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
     const nameBox = await phone.locator(`${row} .phone-row-name`).boundingBox()
     expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(390)
     await shot(phone, 'phone-list')
+    // the phone's Board says it too, as the Mac's Board card does (fb-1205 2081d033)
+    if (!(await phone.getByTestId('phone-board-entry').isVisible())) await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await tap(cdp, phone, '[data-testid="phone-board-entry"]')
+    const boardRow = (id: string) => phone.locator(`[data-testid="phone-board-panel"] [data-testid="phone-board-row"][data-session-id="${id}"]`)
+    await expect(boardRow('s-t238-remote').getByTestId('phone-host-tag')).toHaveText('fakehost')
+    await expect(boardRow('s-t238-remote').getByTestId('phone-host-tag')).toHaveAttribute('data-remote-state', 'connected')
+    await expect(boardRow('s-t238-local').getByTestId('phone-host-tag')).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-board-close"]')
+    await expect(phone.getByTestId('phone-board-panel')).toHaveCount(0)
+    if (!(await phone.locator(row).isVisible())) await tap(cdp, phone, '[data-testid="phone-menu-button"]')
 
     // Opens in Chat: the host's conversation through the Mac's copy; sending goes to the host.
     await tap(cdp, phone, row)

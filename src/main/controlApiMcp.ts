@@ -1,14 +1,5 @@
 import { ApiOutput, ApiWaitResult, ControlApiError, ControlApiService, NAMED_KEYS } from './ControlApiService'
 
-/**
- * Model Context Protocol over Streamable HTTP, stateless, JSON responses only.
- *
- * Hand-rolled on purpose: the server needs four methods (initialize, ping,
- * tools/list, tools/call), and the official SDK would pull an Express stack
- * into the app bundle for them. The spec allows a server that answers every
- * POST with `application/json` and rejects GET with 405, which is all this does.
- */
-
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 
@@ -17,7 +8,6 @@ const JSONRPC_INVALID_REQUEST = -32600
 const JSONRPC_METHOD_NOT_FOUND = -32601
 const JSONRPC_INVALID_PARAMS = -32602
 
-/** MCP clients commonly cap a tool call at a few minutes; stay under that by default. */
 const DEFAULT_WAIT_SECONDS = 120
 const MAX_WAIT_SECONDS = 600
 
@@ -222,13 +212,67 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'list_loops',
-        description: "List the Loop window's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
+        description: "List the Loop tab's projects (id, name, cwd, running). The id is what an attach cron's loop project takes. Read only.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
         name: 'get_usage',
         description: "The app's own Claude (5-hour, 7-day) and Codex (weekly) usage windows with reset times, as the Usage panel shows them. Does not query agent-swap accounts.",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'list_plugins',
+        description: "List installed CLI Manager plugins: whether the global Plugins switch is on, and each plugin's id, name, version, source, enabled flag, state (off, running, ready, crashed, incompatible, broken), reason, panel/mentions capabilities, and buffered log line count. Read only.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'plugin_log',
+        description: "Read a plugin's recent log (up to 200 lines: server stderr, non-JSON stdout, app lifecycle notices, and [panel] console.error / uncaught error / unhandled rejection entries). Secrets are masked. Use list_plugins to find installed plugin ids.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                lines: { type: 'number', description: 'How many lines from the end (1-200). Omit for all kept lines.' }
+            },
+            required: ['plugin_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_list',
+        description: "List the feedback a person left on a plugin's panel (picked spot: selector and text, their words, the plugin's log at that time, its version, and a picture path on this Mac), newest first. Statuses: open, working, done. Process: list → fix the plugin → restart it → plugin_feedback_done with a note.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' },
+                open_only: { type: 'boolean', description: 'Only the ones not done yet (open and working). Default false.' }
+            },
+            required: ['plugin_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_working',
+        description: 'Mark a piece of plugin feedback as being worked on (open or working → working). The person sees "Agent working" with your session name. A done one answers an error: the person reopens it.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id.' },
+                feedback_id: { type: 'string', description: 'Feedback id from plugin_feedback_list.' }
+            },
+            required: ['plugin_id', 'feedback_id']
+        }
+    },
+    {
+        name: 'plugin_feedback_done',
+        description: 'Mark a piece of plugin feedback done with a short note of what you changed (shown to the person under the item, who can reopen it).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id.' },
+                feedback_id: { type: 'string', description: 'Feedback id from plugin_feedback_list.' },
+                note: { type: 'string', description: 'What you changed, one or two lines.' }
+            },
+            required: ['plugin_id', 'feedback_id', 'note']
+        }
     },
     {
         name: 'list_agent_conversations',
@@ -299,8 +343,51 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_hosts',
         description:
-            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions.",
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each: api (you may edit or remove it — update_host, remove_host) or user (theirs).",
         inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'add_host',
+        description:
+            "Add a remote host to CLI Manager's Settings › Remote hosts so sessions can open there (open_session's host). target is an ssh alias, user@host, host:port or user@host:port — it must already connect without a password prompt (check_host tells you). claude_account picks the Claude account new sessions there log in as: none, aswap (the account agent-swap has active on this Mac when a session starts) or a name whose token file ~/.config/climanager-tokens/token-<name> is on the host. The entry is marked as added by the API: you may edit or remove it later; entries the user added are theirs.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'One line, unique in the list.' },
+                target: { type: 'string', description: 'ssh alias, user@host, host:port or user@host:port.' },
+                default_cwd: { type: 'string', description: 'Folder on the host new sessions start in (default: home). It must exist there.' },
+                enabled: { type: 'boolean', description: 'Default true.' },
+                claude_account: { type: 'string', description: '"none", "aswap", or a token name (letters, digits, _ and -).' }
+            },
+            required: ['name', 'target']
+        }
+    },
+    {
+        name: 'update_host',
+        description:
+            'Change a host the API added (its id or name): only the fields you pass change; default_cwd "" clears the folder. Turning it off (enabled false) stops new sessions there; sessions already open keep running. A host the user added is refused (added_by_user).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                host: { type: 'string', description: "The host's id or name." },
+                name: { type: 'string' },
+                target: { type: 'string' },
+                default_cwd: { type: 'string' },
+                enabled: { type: 'boolean' },
+                claude_account: { type: 'string', description: '"none", "aswap", or a token name.' }
+            },
+            required: ['host']
+        }
+    },
+    {
+        name: 'remove_host',
+        description:
+            'Remove a host the API added (its id or name) from Settings › Remote hosts. Sessions already open there keep running. A host the user added is refused (added_by_user).',
+        inputSchema: {
+            type: 'object',
+            properties: { host: { type: 'string', description: "The host's id or name." } },
+            required: ['host']
+        }
     },
     {
         name: 'check_host',
@@ -501,6 +588,19 @@ const TOOLS: ToolDefinition[] = [
 
 class InvalidParams extends Error {}
 
+function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
+    const body: Record<string, unknown> = {}
+    if ('name' in args) body.name = args.name
+    if ('target' in args) body.target = args.target
+    if ('default_cwd' in args) body.defaultCwd = args.default_cwd
+    if ('enabled' in args) body.enabled = args.enabled
+    if ('claude_account' in args) {
+        const account = args.claude_account
+        body.claudeAccount = account === 'none' || account === 'aswap' ? { mode: account } : { mode: 'fixed', name: account }
+    }
+    return body
+}
+
 function str(args: Record<string, unknown>, key: string, required = false): string | undefined {
     const value = args[key]
     if (value === undefined || value === null) {
@@ -538,7 +638,6 @@ function seconds(value: number | undefined, fallback: number): number {
     return Math.min(Math.max(value ?? fallback, 0), MAX_WAIT_SECONDS) * 1000
 }
 
-/** Screens read better as text than as a JSON-escaped string. */
 function formatScreen(output: ApiOutput | ApiWaitResult): string {
     const s = output.session
     const header = [
@@ -610,7 +709,6 @@ async function callTool(
                 caller
             })
             const waitMs = seconds(num(args, 'wait_seconds'), 0)
-            // the text still in the input box after the Enter retries: said, so a caller does not type it twice
             const { submitted, ...shown } = session
             const stuck = submitted === false ? { submitted: false, note: 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.' } : {}
             if (waitMs === 0) return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
@@ -641,6 +739,16 @@ async function callTool(
             return JSON.stringify(service.listLoops(), null, 1)
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
+        case 'list_plugins':
+            return JSON.stringify(await service.listPlugins(), null, 1)
+        case 'plugin_log':
+            return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
+        case 'plugin_feedback_list':
+            return JSON.stringify(await service.listPluginFeedback(str(args, 'plugin_id', true)!, { open: args.open_only === true }), null, 1)
+        case 'plugin_feedback_working':
+            return JSON.stringify(await service.markPluginFeedbackWorking(str(args, 'plugin_id', true)!, str(args, 'feedback_id', true)!, client, caller), null, 1)
+        case 'plugin_feedback_done':
+            return JSON.stringify(await service.markPluginFeedbackDone(str(args, 'plugin_id', true)!, str(args, 'feedback_id', true)!, str(args, 'note', true)!, client, caller), null, 1)
         case 'list_agent_conversations':
             return JSON.stringify(await service.listAgentConversations(str(args, 'session_id', true)!), null, 1)
         case 'connect_agent_conversation':
@@ -714,6 +822,12 @@ async function callTool(
             )
         case 'list_hosts':
             return JSON.stringify(service.listRemoteHosts(), null, 1)
+        case 'add_host':
+            return JSON.stringify(service.addRemoteHost(hostArgs(args)), null, 1)
+        case 'update_host':
+            return JSON.stringify(service.updateRemoteHost(str(args, 'host', true) ?? '', hostArgs(args)), null, 1)
+        case 'remove_host':
+            return JSON.stringify(service.removeRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'check_host':
             return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'inbox_list':
@@ -777,7 +891,7 @@ async function handleOne(
     }
 
     const isNotification = request.id === undefined
-    if (isNotification) return null  // notifications/initialized, cancelled, … need no answer
+    if (isNotification) return null
 
     const { id, method } = request
     const params = request.params ?? {}
@@ -822,17 +936,12 @@ async function handleOne(
     }
 }
 
-/**
- * Handles one POST body. Returns the JSON to send, or null for "202 Accepted,
- * no body" (the body held only notifications or responses).
- */
 export async function handleMcpBody(
     service: ControlApiService,
     rawBody: string,
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    /** X-Caller-Session, already validated. */
     caller?: string
 ): Promise<unknown | null> {
     let parsed: unknown

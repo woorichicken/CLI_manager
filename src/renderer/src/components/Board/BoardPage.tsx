@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionScreenState, Workspace, WorkspaceFolder } from '../../../../shared/types'
 import { chatAgentOf, type ChatPreferences } from '../../../../shared/conversation'
 import { agentOfCommand } from '../../../../shared/gettingStarted'
+import { parseSessionWorkRole } from '../../../../shared/sessionLabels'
 import { useSessionRelations } from '../../hooks/useSessionRelations'
 import { useAllSessionScreenStatuses } from '../../hooks/useSessionScreenStatus'
 import { AGO_REFRESH_MS, useBoardPeeks } from '../../hooks/useBoardPeeks'
@@ -75,6 +76,8 @@ interface BoardPageProps {
     chatPreferences?: ChatPreferences
     onRenameSession?: (id: string, name: string) => Promise<boolean>
     onSessionLink?: (uri: string) => void
+    /** The session the panel beside the Board shows, or null — ⌘W ends that session while the panel is open (fb-1204b 63e93f3f). */
+    onPeekChange?: (sessionId: string | null) => void
 }
 
 /**
@@ -85,7 +88,7 @@ interface BoardPageProps {
  * come from main's status poller (the store), which runs while this tab is open even with the sidebar's dots off;
  * the last line and time from a peek every few seconds, only while the page is in front.
  */
-export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink }: BoardPageProps): React.ReactElement {
+export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink, onPeekChange }: BoardPageProps): React.ReactElement {
     const relations = useSessionRelations()
     // behind the sessions it draws nothing: a status change there must not rebuild every card
     const { statuses, running } = useAllSessionScreenStatuses(active)
@@ -126,7 +129,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 
     const peeks = useBoardPeeks(ids, active)
     const stateOf = useCallback((id: string): SessionScreenState => statuses.get(id)?.state ?? 'idle', [statuses])
-    const fullLead = useMemo(() => leadBoard(treeRows, forest.unlinked.map(entry => entry.session.id), stateOf), [treeRows, forest, stateOf])
+    // a session marked lead (0015) has its own lane even before it opens anything (board-lead-role-1204)
+    const isLead = useCallback((id: string): boolean => parseSessionWorkRole(sessionById.get(id)?.role) === 'lead', [sessionById])
+    const fullLead = useMemo(() => leadBoard(treeRows, forest.unlinked.map(entry => entry.session.id), stateOf, isLead), [treeRows, forest, stateOf, isLead])
     const leads = useMemo(() => leadIndex(fullLead), [fullLead])
 
     const [clock, setClock] = useState(0)
@@ -159,7 +164,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 sub: subProgress(nodes.get(session.id), stateOf),
                 leadName: leadId && leadId !== session.id ? sessionById.get(leadId)?.name ?? null : null,
                 tags: session.tags ?? [],
-                workspaceName: workspace.name
+                workspaceName: workspace.name,
+                remoteHost: session.remote?.host,
+                remoteCwd: session.remote?.cwd
             }
             const before = previousCards.current.get(session.id)
             map.set(session.id, before && sameCard(before, model) ? before : model)
@@ -188,8 +195,12 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     const onShowSessionRef = useRef(onShowSession)
     onShowSessionRef.current = onShowSession
     const showSession = useCallback((id: string, byKeyboard: boolean) => {
-        if (byKeyboard) onShowSessionRef.current(id)
-        else setPeekId(id)
+        if (byKeyboard) {
+            setPeekId(null)
+            onShowSessionRef.current(id)
+        } else {
+            setPeekId(id)
+        }
     }, [])
     const peekSession = peekId ? sessionById.get(peekId) ?? null : null
     // the session ended or left the Board's list: its panel goes with it
@@ -200,6 +211,14 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
     useEffect(() => {
         if (!active) setPeekId(null)
     }, [active])
+    // The App's ⌘W reads the panel drawn now: the one in front, for a session still listed (fb-1204b 63e93f3f).
+    const onPeekChangeRef = useRef(onPeekChange)
+    onPeekChangeRef.current = onPeekChange
+    const shownPeekId = active && peekSession ? peekSession.id : null
+    useEffect(() => {
+        onPeekChangeRef.current?.(shownPeekId)
+    }, [shownPeekId])
+    useEffect(() => () => onPeekChangeRef.current?.(null), [])
     /** Closes the panel and gives the focus back to the card it came from, so Enter and the arrows go on from there. */
     const closePeek = useCallback(() => {
         setPeekId(current => {
@@ -264,7 +283,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             onContextMenu={onContextMenu}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <BoardToolbar
                 total={ids.length}
@@ -287,9 +306,9 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                             Loading…
                         </div>
                     ) : group === 'lead' ? (
-                        <LeadLanes board={lead} cards={cards} display={laneDisplay} onShow={showSession} />
+                        <LeadLanes board={lead} cards={cards} display={laneDisplay} filtered={filtered} onShow={showSession} />
                     ) : (
-                        <StatusColumns columns={columns} cards={cards} display={display} onShow={showSession} />
+                        <StatusColumns columns={columns} cards={cards} display={display} filtered={filtered} onShow={showSession} />
                     )}
                 </div>
                 {/* in front only — a Board behind draws nothing; its panel is cleared when it goes behind */}
@@ -297,6 +316,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                     <SessionPeekPanel
                         session={peekSession}
                         state={stateOf(peekSession.id)}
+                        lastOutputAt={peeks.get(peekSession.id)?.lastOutputAt}
                         fontSize={fontSize}
                         preferences={chatPreferences}
                         onClose={closePeek}
@@ -313,5 +333,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
     return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
         && a.agent === b.agent && a.templateId === b.templateId && a.leadName === b.leadName && a.workspaceName === b.workspaceName
+        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd
         && a.sub?.finished === b.sub?.finished && a.sub?.total === b.sub?.total && a.tags.join('\n') === b.tags.join('\n')
 }

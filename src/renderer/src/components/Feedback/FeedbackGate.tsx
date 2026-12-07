@@ -13,7 +13,7 @@ const FeedbackWidget = lazy(() => import('./FeedbackWidget'))
  * Mounts the feedback widget when this build and machine may show it (see utils/feedbackGate).
  * Settings > Feedback dispatches FEEDBACK_TOGGLE_EVENT; this component owns the password prompt.
  */
-export function FeedbackGate({ reportsMode = true }: { reportsMode?: boolean } = {}) {
+export function FeedbackGate() {
     const devHost = isDevFeedbackHost(window.location.hostname)
     const [unlocked, setUnlocked] = useState(() => readUnlocked())
     const [promptOpen, setPromptOpen] = useState(false)
@@ -35,7 +35,7 @@ export function FeedbackGate({ reportsMode = true }: { reportsMode?: boolean } =
         return () => document.removeEventListener(FEEDBACK_TOGGLE_EVENT, onToggle)
     }, [devHost])
 
-    // another window (main ↔ Loop) turned it on or off: the same storage, so follow it here too
+    // another window (main ↔ the grid window) turned it on or off: the same storage, so follow it here too
     useEffect(() => {
         const onStorage = (event: StorageEvent): void => {
             if (event.storageArea === localStorage) setUnlocked(readUnlocked())
@@ -51,8 +51,8 @@ export function FeedbackGate({ reportsMode = true }: { reportsMode?: boolean } =
     // main passes this on to the phone page (/api/phone/me), which cannot tell a development build by its host
     const shown = isFeedbackConfigured() && (devHost || unlocked)
     useEffect(() => {
-        if (reportsMode) window.api.reportFeedbackMode?.(shown)
-    }, [shown, reportsMode])
+        window.api.reportFeedbackMode?.(shown)
+    }, [shown])
 
     if (!isFeedbackConfigured()) return null
 

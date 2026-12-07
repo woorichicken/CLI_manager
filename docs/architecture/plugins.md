@@ -3,7 +3,7 @@ description: When writing a plugin for CLI Manager, or changing the plugin contr
 authority: The plugin contract — manifest, server protocol, panel bridge, install and update rules
 status: active
 owner: maintainer
-last-reviewed: 2026-11-29
+last-reviewed: 2026-12-06
 ---
 
 # Plugins
@@ -38,7 +38,8 @@ panel. Nothing runs until Settings › Plugins is on (off by default) and the pl
   "server": "dist/server.js",
   "panel": { "title": "Todos", "entry": "panel/index.html" },
   "mentions": { "title": "Todos" },
-  "network": ["api.todoist.com"]
+  "network": ["api.todoist.com"],
+  "feedback": true
 }
 ```
 
@@ -50,12 +51,15 @@ panel. Nothing runs until Settings › Plugins is on (off by default) and the pl
 | `panel.entry` | an `.html` file inside the folder |
 | `mentions` | needs a `server` |
 | `network` | where the plugin's data goes: `host` (= https) or `https://host[:port]`, or `http://localhost` / `http://127.0.0.1[:port]`. Shown before install; the panel's `connect-src` |
+| `feedback` | `true` or `false` (anything else is refused). Absent: on for a plugin installed from a folder, off for one pinned from GitHub — see «Panel feedback» |
 
 ## Server: one JSON object per line
 
 The app writes `{"id":1,"method":"…","params":…}` to stdin; answer on stdout with `{"id":1,"result":…}` or
-`{"id":1,"error":{"message":"…"}}`. Anything else on stdout, and everything on stderr, is the plugin's log (last 200 lines,
-shown in Settings).
+`{"id":1,"error":{"message":"…"}}`. Anything else on stdout, everything on stderr, app lifecycle notices (`[app] …`),
+and errors forwarded from the panel frame (`[panel] …`) share the plugin's log (last 200 lines, 500 chars per line —
+shown in Settings and readable over the Control API via `GET /v1/plugins`, `GET /v1/plugins/:id/log`, MCP
+`list_plugins` and `plugin_log`, with log lines passed through `maskSecrets`).
 
 | Method the app calls | Params | Answer |
 |---|---|---|
@@ -80,9 +84,45 @@ const todos = await window.climanager.call('todos.list', { project: 'inbox' })
 
 The bridge is put in front of the page — in the tab and in the split pane alike (the separate plugin window was removed 11-30,
 decision 0016). It calls **this plugin's** server only — the app binds the frame to its plugin, the
-message cannot name another. `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
+message cannot name another. It also forwards `console.error`, uncaught exceptions (`error`) and `unhandledrejection`
+into **this plugin's** 200-line log prefixed with `[panel] ` (capped at 20 lines/sec with one summary line for suppressed bursts, and stripping the frame's `climanager-plugin://plugin/<token>/`
+prefix so the panel token never leaks; sandbox flags and CSP stay unchanged). `localStorage`/`sessionStorage` live in the page (an opaque origin's would throw). Links do not
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.
+
+## Panel feedback: `window.climanager.feedback.open()`
+
+The app gives every panel a way for the person to say «this spot is wrong» to whoever is fixing the plugin (decision 0016,
+amended 2026-12-06). The author writes nothing, or one line:
+
+- **On by default for a folder plugin** (one you made, or someone else's you keep editing); **off for a GitHub pin** unless its
+  manifest says `"feedback": true` (feedback kept on someone else's plugin has nobody to read it). `"feedback": false` turns it off.
+- **The header button** (a speech bubble left of Reload, in the tab and the split pane): with nothing kept it starts picking at
+  once; otherwise it opens the list. Its badge counts the items not done yet.
+- **From the panel's own button**: `window.climanager.feedback.open()` starts the same pick. It only asks the window — the frame
+  cannot save, list or change feedback; with feedback off it does nothing.
+
+Picking: the bridge finds the element under the pointer (nothing is added to the page, so a selector still matches it) and
+reports its rectangle; the window draws the box. A click is swallowed (the page never sees it), Esc cancels. The window takes a
+picture of the spot before it draws its own box, then shows a one-line sheet under it. Save keeps one item:
+
+| Field | From |
+|---|---|
+| `text` | the person's line (1,000 chars) |
+| `target` | `{ selector, text }` — the picked element's CSS path (an `id` ends the walk up, `:nth-child()` where siblings share a tag) and its first 200 chars |
+| `capture` | the picture, `<id>.png` beside the item (best effort — none when the window cannot take one) |
+| `log` | the plugin's last 20 log lines at that moment, passed through `maskSecrets` |
+| `version` | the manifest's `version` and the source (folder path or pinned commit) |
+| `status` | `open` → `working` (an agent took it) → `done` (with the agent's `note`); the person can Reopen |
+
+Kept on this Mac only: `userData/plugin-feedback/<plugin id>/<id>.json` (folders 0700, files 0600) — never in the plugin's folder,
+and the panel frame cannot read it. Removing a plugin keeps its feedback folder (a folder plugin is often removed and added again).
+The list (right of the panel) shows Open · Agent working · Done newest first; each row has Show spot (the box comes back over the
+element), Edit (open and working rows) or Reopen (done rows), and Delete (press twice).
+
+An agent reads and answers through the Control API: `GET /v1/plugins/:id/feedback?open=1` → fix → Restart → `POST
+/v1/plugins/:id/feedback/:fid/working` and `…/done` with `{ note }` (MCP `plugin_feedback_list`, `plugin_feedback_working`,
+`plugin_feedback_done`). The person's words, the spot's text and the note leave through `maskSecrets`; the list follows without a click.
 
 ## Install and update
 
@@ -102,6 +142,6 @@ the order (stars, recently updated) are the only times the app asks `api.github.
 row says Not reviewed, a row whose repository is installed from GitHub says Installed, and Install… is the GitHub install above (default
 branch, pinned, approval dialog). GitHub's refusal, its rate limit (10 searches a minute signed out) or no connection is one line in the pane.
 
-Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · setup), `src/shared/plugins.ts`, renderer
-`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app); Browse T257 (unit), T258 (app). Example plugin:
+Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · feedback store · setup), `src/shared/plugins.ts`, renderer
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app), T371 (log API & panel error bridge unit + app E2E), T372 (panel feedback unit — store, API, bridge), T373 (panel feedback app E2E); Browse T257 (unit), T258 (app). Example plugin:
 `tests/fixtures/plugins/hello-todos`.

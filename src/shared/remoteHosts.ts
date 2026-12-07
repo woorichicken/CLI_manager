@@ -22,6 +22,12 @@ export interface RemoteHost {
      * whatever login the host has. The token itself is a file on the host; the app keeps only this choice.
      */
     claudeAccount?: RemoteHostClaudeAccount
+    /**
+     * `api`: the Control API added it (decision 0021, 2026-12-05). The API edits and deletes only entries it
+     * added — the person's own entries are theirs (like decision 0007's workspaces). A mark, kept when the
+     * person edits it in Settings; deleting it is always the person's right.
+     */
+    addedBy?: 'api'
 }
 
 /** None, the account agent-swap has active on this Mac when a session starts, or one name. */
@@ -145,7 +151,8 @@ export function readRemoteHosts(value: unknown): RemoteHost[] {
                 return account && account !== 'bad' ? { claudeAccount: account } : {}
             })(),
             createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
-            ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {})
+            ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {}),
+            ...(entry.addedBy === 'api' ? { addedBy: 'api' as const } : {})
         })
         if (hosts.length >= MAX_REMOTE_HOSTS) break
     }

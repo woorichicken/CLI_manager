@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Crown, Flag } from 'lucide-react'
 import type { SessionScreenState } from '../../../../shared/types'
 import {
+    boardEmptyMessage,
     countStates,
     shortSessionId,
     splitMore,
@@ -10,13 +11,16 @@ import {
     type LeadBoard,
     type StatusColumn
 } from '../../utils/board'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
 import { BOARD_STATE_COLOURS, BoardCard, BoardStatusIcon, type BoardCardModel } from './BoardCard'
 
 interface LanesProps {
     cards: ReadonlyMap<string, BoardCardModel>
     display: BoardDisplay
-    /** a press on a card: `byKeyboard` for Enter or Space (event.detail 0) — see BoardPage */
+    /** whether any state/agent/role filter is active (affects empty wording — fb-1205b a9c40760) */
+    filtered: boolean
+    /** a press on a card: `byKeyboard` for Enter/Space (event.detail 0) or ⌘-click (fb-1205b 6df972f9) — see BoardPage */
     onShow: (id: string, byKeyboard: boolean) => void
 }
 
@@ -49,8 +53,8 @@ function Header({ card, members, display, stateOf, onShow }: {
             type="button"
             data-board-lane-head={card.id}
             data-state={card.state}
-            onClick={event => onShow(card.id, pressAction(event.detail) === 'go')}
-            title={`${card.name}\nClick to open it beside the Board · Enter to go to the session · Right-click for its menu`}
+            onClick={event => onShow(card.id, pressAction(event.detail, hasPrimaryModifier(event)) === 'go')}
+            title={`${card.name}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
             className={`block text-left rounded-lg border bg-[#17171d] px-2 py-[7px] hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${tone}`}
         >
             <div className="flex items-center gap-1.5 font-semibold text-[12.5px] text-gray-100 min-w-0">
@@ -68,7 +72,7 @@ function Header({ card, members, display, stateOf, onShow }: {
                     ))}
                 </div>
             )}
-            {display.counts && (
+            {display.counts && total > 0 && (
                 <div className="flex flex-wrap items-center gap-x-1.5 mt-[5px] text-[10.5px] text-gray-500" data-board-lane-counts>
                     <span className="whitespace-nowrap">{finished}/{total} finished</span>
                     {counts.waiting > 0 && <span className="text-amber-300">{counts.waiting} waiting</span>}
@@ -86,8 +90,8 @@ function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: Bo
             type="button"
             data-board-chief={card.id}
             data-state={card.state}
-            onClick={event => onShow(card.id, pressAction(event.detail) === 'go')}
-            title={`${card.name}\nClick to open it beside the Board · Enter to go to the session · Right-click for its menu`}
+            onClick={event => onShow(card.id, pressAction(event.detail, hasPrimaryModifier(event)) === 'go')}
+            title={`${card.name}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
             className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-white/10 bg-[#15151b] text-left min-w-0 hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400"
         >
             {display.statusIcon && <BoardStatusIcon state={card.state} />}
@@ -100,7 +104,7 @@ function ChiefRow({ card, display, onShow }: { card: BoardCardModel; display: Bo
 }
 
 /** Group: Lead — the chiefs on top, a lane per lead, each chief's sessions that opened nothing, then 「Not in a tree」. */
-export function LeadLanes({ board, cards, display, onShow }: LanesProps & { board: LeadBoard }): React.ReactElement {
+export function LeadLanes({ board, cards, display, filtered, onShow }: LanesProps & { board: LeadBoard }): React.ReactElement {
     const stateOf = stateOfCards(cards)
     const card = (id: string) => cards.get(id)
     return (
@@ -118,6 +122,14 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
                         return (
                             <section key={lane.leadId} className={LANE} data-board-lane={lane.leadId}>
                                 <Header card={lead} members={lane.members} display={display} stateOf={stateOf} onShow={onShow} />
+                                {/* a lead (role lead) that opened nothing yet: say so, not an empty box (board-lead-role-1204) */}
+                                {lane.members.length === 0 && (
+                                    <div className="flex items-center px-2 py-1.5 text-[11.5px] text-gray-500 rounded-lg border border-dashed border-white/10">
+                                        <span data-board-lane-empty>No sessions yet</span>
+                                        {/* the counts row (where the id sits) is hidden on an empty lane: the id comes here */}
+                                        {display.sessionId && <span className="ml-auto font-mono text-[10.5px]">#{shortSessionId(lane.leadId)}</span>}
+                                    </div>
+                                )}
                                 {lane.cards.map(entry => {
                                     const model = card(entry.id)
                                     return model ? <BoardCard key={entry.id} card={model} display={display} depth={entry.depth} shortId={shortSessionId(entry.id)} onShow={onShow} /> : null
@@ -159,7 +171,7 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
                         </section>
                     )}
                     {board.lanes.length === 0 && board.direct.length === 0 && board.loose.length === 0 && (
-                        <div className="text-xs text-gray-500 px-1 py-6" data-board-empty>No sessions match.</div>
+                        <div className="text-xs text-gray-500 px-1 py-6" data-board-empty>{boardEmptyMessage(filtered)}</div>
                     )}
                 </div>
             </div>
@@ -168,13 +180,13 @@ export function LeadLanes({ board, cards, display, onShow }: LanesProps & { boar
 }
 
 /** Group: Status — Needs you · Done, not seen · Working · Idle, long columns folded into 「+N more」. */
-export function StatusColumns({ columns, cards, display, onShow }: LanesProps & { columns: StatusColumn[] }): React.ReactElement {
+export function StatusColumns({ columns, cards, display, filtered, onShow }: LanesProps & { columns: StatusColumn[] }): React.ReactElement {
     const [expanded, setExpanded] = useState<Set<string>>(new Set())
     // a filter that leaves nothing says so, as the Lead group does (QA 12-03 45c5863b) — four empty columns read as «still loading»
     if (columns.every(column => column.ids.length === 0)) {
         return (
             <div className="flex-1 min-h-0 overflow-auto px-3.5 py-2.5" data-board-scroll data-board-group-body="status">
-                <div className="text-xs text-gray-500 px-1 py-6" data-board-empty>No sessions match.</div>
+                <div className="text-xs text-gray-500 px-1 py-6" data-board-empty>{boardEmptyMessage(filtered)}</div>
             </div>
         )
     }

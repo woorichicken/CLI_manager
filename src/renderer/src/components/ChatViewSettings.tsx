@@ -21,10 +21,12 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
 
     const update = (patch: Partial<NonNullable<UserSettings['chat']>>): void => setSettings((prev) => ({ ...prev, chat: { ...prev.chat, ...patch } }))
 
-    const toggle = (on: boolean, onClick: () => void, testId: string, disabled = false) => (
+    // `label`: the row's own name, which a screen reader says for the switch (e3e6d682 — the switches had no name)
+    const toggle = (on: boolean, onClick: () => void, testId: string, label: string, disabled = false) => (
         <button
             type="button"
             data-testid={testId}
+            aria-label={label}
             aria-pressed={on}
             disabled={disabled}
             onClick={onClick}
@@ -44,14 +46,14 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         <p className="text-sm text-white">Enter sends</p>
                         <p className="text-xs text-gray-400 mt-0.5">On: Enter sends, Shift+Enter starts a new line. Off: Enter starts a new line and ⌘Enter sends.</p>
                     </div>
-                    {toggle(enterSends, () => update({ enterSends: !enterSends }), 'chat-setting-enter-sends')}
+                    {toggle(enterSends, () => update({ enterSends: !enterSends }), 'chat-setting-enter-sends', 'Enter sends')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm text-white">Collapse work</p>
                         <p className="text-xs text-gray-400 mt-0.5">On: tool calls stay folded under one line, even while the agent works, until you open them. A question still opens its block. Off: the running block opens.</p>
                     </div>
-                    {toggle(foldWork, () => update({ foldWork: !foldWork }), 'chat-setting-fold-work')}
+                    {toggle(foldWork, () => update({ foldWork: !foldWork }), 'chat-setting-fold-work', 'Collapse work')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-other-sessions">
                     <div>
@@ -79,14 +81,14 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                         <p className="text-sm text-white">Keep my last message on top</p>
                         <p className="text-xs text-gray-400 mt-0.5">Once it has scrolled out of view, your last message stays over the chat. Click it to go back there. A phone follows this until you set it on the phone.</p>
                     </div>
-                    {toggle(pinLast, () => update({ pinLastMessage: !pinLast }), 'chat-setting-pin-last')}
+                    {toggle(pinLast, () => update({ pinLastMessage: !pinLast }), 'chat-setting-pin-last', 'Keep my last message on top')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm text-white">Open files in the app</p>
                         <p className="text-xs text-gray-400 mt-0.5">On: a file path in the chat opens in the app&apos;s preview. Off: it opens in the Mac&apos;s default app for that file.</p>
                     </div>
-                    {toggle(openInApp, () => update({ openFilesInApp: !openInApp }), 'chat-setting-open-in-app')}
+                    {toggle(openInApp, () => update({ openFilesInApp: !openInApp }), 'chat-setting-open-in-app', 'Open files in the app')}
                 </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg space-y-3">
                     <div className="flex items-center justify-between gap-3">
@@ -94,7 +96,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                             <p className="text-sm text-white">Quick replies</p>
                             <p className="text-xs text-gray-400 mt-0.5">One-tap replies over the empty message box. Each sends at once; while the agent works, it waits for the turn to end.</p>
                         </div>
-                        {toggle(showQuick, () => update({ showQuickReplies: !showQuick }), 'chat-setting-quick-replies')}
+                        {toggle(showQuick, () => update({ showQuickReplies: !showQuick }), 'chat-setting-quick-replies', 'Quick replies')}
                     </div>
                     {showQuick && (
                         <QuickReplyEditor

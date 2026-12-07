@@ -8,7 +8,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
-import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
+import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
@@ -110,7 +110,12 @@ const api = {
     // Loop Dashboard
     promoteToLoop: (workspaceId: string): Promise<IPCResult<LoopState>> => ipcRenderer.invoke(LOOP_CHANNELS.promote, { workspaceId }),
     listLoops: (): Promise<IPCResult<LoopState>> => ipcRenderer.invoke(LOOP_CHANNELS.list),
-    openLoopWindow: (): Promise<IPCResult<void>> => ipcRenderer.invoke(LOOP_CHANNELS.openWindow),
+    setLoopPageActive: (active: boolean): void => ipcRenderer.send(LOOP_CHANNELS.pageActive, active),
+    onLoopShowPage: (callback: (terminalId: string) => void): (() => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, terminalId: string) => callback(terminalId)
+        ipcRenderer.on(LOOP_CHANNELS.showPage, handler)
+        return () => ipcRenderer.removeListener(LOOP_CHANNELS.showPage, handler)
+    },
     openLoopTerminal: (loopProjectId: string): Promise<IPCResult<LoopSession>> => ipcRenderer.invoke(LOOP_CHANNELS.openTerminal, { loopProjectId }),
     restartLoop: (loopSessionId: string): Promise<IPCResult<LoopSession>> => ipcRenderer.invoke(LOOP_CHANNELS.restart, { loopSessionId }),
     removeLoopProject: (loopProjectId: string): Promise<IPCResult<LoopState>> => ipcRenderer.invoke(LOOP_CHANNELS.remove, { loopProjectId }),
@@ -122,7 +127,7 @@ const api = {
         return () => ipcRenderer.removeListener(LOOP_CHANNELS.update, handler)
     },
 
-    // Autocron (Loop window › Autocron tab)
+    // Autocron (Loop tab › Autocron)
     listCrons: (): Promise<IPCResult<CronState>> => ipcRenderer.invoke(CRON_CHANNELS.list),
     createCron: (input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.create, input),
     updateCron: (id: string, input: CronInput): Promise<IPCResult<CronView>> => ipcRenderer.invoke(CRON_CHANNELS.update, { id, input }),
@@ -171,7 +176,7 @@ const api = {
     // Dialog
     selectDirectory: (): Promise<string | null> => ipcRenderer.invoke('select-directory'),
     revealInFinder: (filePath: string, baseCwd?: string): Promise<boolean> => ipcRenderer.invoke('reveal-in-finder', filePath, baseCwd),
-    showMessageBox: (options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string }): Promise<{ response: number }> => ipcRenderer.invoke('show-message-box', options),
+    showMessageBox: (options: { type: 'info' | 'warning' | 'error' | 'question'; title: string; message: string; detail?: string; buttons: string[]; icon?: string; defaultId?: number; cancelId?: number }): Promise<{ response: number }> => ipcRenderer.invoke('show-message-box', options),
     openExternal: (url: string): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('open-external', url),
 
     // Terminal
@@ -402,6 +407,7 @@ const api = {
     removeSessionFolder: (folderId: string): Promise<boolean> => ipcRenderer.invoke('remove-session-folder', folderId),
     setSessionFoldersExpanded: (folderIds: string[], expanded: boolean): Promise<boolean> => ipcRenderer.invoke('set-session-folders-expanded', folderIds, expanded),
     moveSessionToSessionFolder: (sessionId: string, folderId: string | null): Promise<boolean> => ipcRenderer.invoke('move-session-to-session-folder', sessionId, folderId),
+    reorderSessionFolders: (folderIds: string[]): Promise<boolean> => ipcRenderer.invoke('reorder-session-folders', folderIds),
     getRecentSessions: (): Promise<string[]> => ipcRenderer.invoke('get-recent-sessions'),
     pushRecentSession: (sessionId: string): Promise<void> => ipcRenderer.invoke('push-recent-session', sessionId),
     getSessionTabs: (): Promise<SessionTabsState> => ipcRenderer.invoke('get-session-tabs'),
@@ -522,6 +528,13 @@ const api = {
     openPluginPanel: (id: string): Promise<PluginPanelOpenResult> => ipcRenderer.invoke('plugins-open-panel', id),
     parsePluginGithub: (spec: string): Promise<{ repo: string; ref: string | null } | null> => ipcRenderer.invoke('plugins-parse-github', spec),
     callPlugin: (id: string, method: string, params: unknown): Promise<PluginCallResult> => ipcRenderer.invoke('plugins-call', id, method, params),
+    logPluginPanelError: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('plugins-panel-log', id, text),
+    listPluginFeedback: (id: string): Promise<PluginFeedbackList | null> => ipcRenderer.invoke('plugins-feedback-list', id),
+    savePluginFeedback: (id: string, input: PluginFeedbackSaveInput): Promise<PluginFeedbackResult> => ipcRenderer.invoke('plugins-feedback-save', id, input),
+    editPluginFeedback: (id: string, feedbackId: string, text: string): Promise<PluginFeedbackResult> => ipcRenderer.invoke('plugins-feedback-edit', id, feedbackId, text),
+    reopenPluginFeedback: (id: string, feedbackId: string): Promise<PluginFeedbackResult> => ipcRenderer.invoke('plugins-feedback-reopen', id, feedbackId),
+    deletePluginFeedback: (id: string, feedbackId: string): Promise<PluginActionResult> => ipcRenderer.invoke('plugins-feedback-delete', id, feedbackId),
+    capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }): Promise<string | null> => ipcRenderer.invoke('plugins-feedback-capture', rect),
     onPluginsChanged: (callback: () => void) => {
         const listener = () => callback()
         ipcRenderer.on('plugins-changed', listener)

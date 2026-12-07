@@ -5,7 +5,9 @@ import type { AgentCli } from '../../../../shared/gettingStarted'
 import { AgentLogo } from '../Sidebar/AgentLogo'
 import { useTemplateLogo } from '../../hooks/useTemplateLogos'
 import type { BoardDisplay } from '../../utils/board'
+import { hasPrimaryModifier } from '../../utils/platform'
 import { pressAction } from '../../utils/sessionPeek'
+import { RemoteHostMark } from '../RemoteHostMark'
 
 /** One colour per state — the sidebar's dot colours (blue · amber · red · green · grey). */
 export const BOARD_STATE_COLOURS: Record<SessionScreenState, string> = {
@@ -69,6 +71,9 @@ export interface BoardCardModel {
     leadName: string | null
     tags: string[]
     workspaceName: string
+    /** a remote session's host and folder there: the sidebar's host mark on the name's line (fb-1205 2081d033) */
+    remoteHost?: string
+    remoteCwd?: string
 }
 
 const CARD_TONES: Record<SessionScreenState, string> = {
@@ -108,14 +113,15 @@ export const BoardCard = React.memo(function BoardCard({ card, display, depth = 
             data-board-card={card.id}
             data-state={card.state}
             data-depth={depth}
-            onClick={event => onShow(card.id, pressAction(event.detail) === 'go')}
-            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · Enter to go to the session · Right-click for its menu`}
+            onClick={event => onShow(card.id, pressAction(event.detail, hasPrimaryModifier(event)) === 'go')}
+            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
             style={depth > 0 ? { marginLeft: Math.min(depth, 2) * 12 } : undefined}
             className={`block w-auto min-w-0 text-left rounded-[7px] border px-2 py-1.5 transition-colors hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${CARD_TONES[card.state]}`}
         >
             <div className="flex items-center gap-1.5 text-xs text-gray-100 min-w-0">
                 {display.statusIcon && <BoardStatusIcon state={card.state} />}
                 <span className="truncate min-w-0" data-board-card-name>{card.name}</span>
+                {card.remoteHost && <RemoteHostMark host={card.remoteHost} sessionId={card.id} cwd={card.remoteCwd} compact />}
             </div>
             {showLine && card.line && (
                 <div className={`mt-[3px] truncate ${LINE_TONES[card.lineKind]}`} data-board-card-line={card.lineKind}>{card.line}</div>

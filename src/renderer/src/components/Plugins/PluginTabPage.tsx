@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { Columns2, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
+import { PluginFeedbackButton, PluginFeedbackLayer } from './PluginFeedbackLayer'
+import { usePluginFeedback } from './usePluginFeedback'
 
 interface PluginTabPageProps {
     pluginId: string
@@ -34,6 +36,7 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
             })
             .catch((error: unknown) => setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' }))
     }
+    const feedback = usePluginFeedback(pluginId, active, reloadKey)
     const root = useRef<HTMLDivElement>(null)
     // the terminal under the page keeps no keyboard while the page is in front
     usePageTabFocus(root, active)
@@ -45,7 +48,7 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
             data-plugin-tab-page={pluginId}
             data-active={active ? 'true' : undefined}
             aria-hidden={!active}
-            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden rounded-t bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
+            className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs" title={`${title} — a plugin's page`}>
@@ -62,6 +65,7 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
                 >
                     <Columns2 size={14} />
                 </button>
+                <PluginFeedbackButton feedback={feedback} testId="plugin-tab-feedback" size={14} />
                 <button
                     type="button"
                     data-testid="plugin-tab-reload"
@@ -92,8 +96,9 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
                     <X size={14} />
                 </button>
             </div>
-            <div className="flex-1 min-h-0">
-                <PluginPanelView pluginId={pluginId} reloadKey={reloadKey} />
+            <div ref={feedback.hostRef} className="relative flex-1 min-h-0">
+                <PluginPanelView pluginId={pluginId} reloadKey={reloadKey} frameRef={feedback.frameRef} onFeedback={feedback.onFeedback} />
+                <PluginFeedbackLayer feedback={feedback} pluginId={pluginId} />
             </div>
         </div>
     )

@@ -3,6 +3,9 @@ import path from 'path'
 import type {
     PluginActionResult,
     PluginCallResult,
+    PluginFeedbackItem,
+    PluginFeedbackList,
+    PluginFeedbackResult,
     PluginManifest,
     PluginMentionGroup,
     PluginMentionItem,
@@ -15,12 +18,19 @@ import type {
 } from '../../shared/plugins'
 import {
     PLUGIN_CALL_TIMEOUT_MS,
+    PLUGIN_FEEDBACK_LOG_LINES,
+    PLUGIN_LOG_LINE_MAX,
+    PLUGIN_LOG_LINES,
     PLUGIN_MENTION_TEXT_MAX,
     PLUGIN_MENTION_TIMEOUT_MS,
     PLUGIN_MENTIONS_MAX,
+    PLUGIN_ORIGIN,
     PLUGIN_RESTART_WINDOW_MS,
-    PLUGIN_RESTARTS_PER_WINDOW
+    PLUGIN_RESTARTS_PER_WINDOW,
+    pluginFeedbackEnabled
 } from '../../shared/plugins'
+import { maskSecretLines } from '../maskSecrets'
+import { PluginFeedbackError, PluginFeedbackStore } from './PluginFeedbackStore'
 import { PluginInstaller, readManifestIn } from './pluginInstall'
 import { versionSatisfies } from './pluginManifest'
 import { PluginPanelTokens, pluginPanelUrl } from './pluginPanel'
@@ -36,6 +46,7 @@ import { PluginServer, RestartBudget, type Spawner } from './PluginServer'
 export const PLUGINS_STORE_KEY = 'plugins'
 const RESTART_DELAY_MS = 500
 const METHOD = /^[A-Za-z][A-Za-z0-9._-]{0,79}$/
+const PANEL_TOKEN_URL = new RegExp(`${PLUGIN_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^/\\s)]+/`, 'g')
 
 interface StoredPlugins {
     enabled: boolean
@@ -53,6 +64,7 @@ export interface PluginManagerOptions {
     appVersion: string
     /** `<dataRoot>/<id>`: a plugin's own folder for what it keeps (CLIMANAGER_PLUGIN_DATA) */
     dataRoot: string
+    feedbackRoot?: string
     onChange: () => void
     spawner?: Spawner
     now?: () => number
@@ -64,6 +76,8 @@ interface Live {
     manifest: PluginManifest | null
     problem: { state: PluginState; reason: string } | null
     restartTimer: ReturnType<typeof setTimeout> | null
+    /** unified server + `[panel]` log lines, capped at PLUGIN_LOG_LINES */
+    log: string[]
 }
 
 const oneLine = (value: unknown, max: number): string | null => {
@@ -107,9 +121,11 @@ export class PluginManager {
     private stored: StoredPlugins
     private readonly live = new Map<string, Live>()
     private readonly panels = new PluginPanelTokens()
+    private readonly feedback: PluginFeedbackStore
 
     constructor(private readonly options: PluginManagerOptions) {
         this.stored = readStored(options.store.get(PLUGINS_STORE_KEY))
+        this.feedback = new PluginFeedbackStore(options.feedbackRoot ?? path.join(path.dirname(options.dataRoot), 'plugin-feedback'), options.now)
     }
 
     get panelTokens(): PluginPanelTokens {
@@ -132,6 +148,11 @@ export class PluginManager {
         const plugins: PluginStatus[] = []
         for (const record of this.stored.list) plugins.push(await this.statusOf(record))
         return { enabled: this.stored.enabled, plugins }
+    }
+
+    async statusById(id: string): Promise<PluginStatus | null> {
+        const record = this.record(id)
+        return record ? this.statusOf(record) : null
     }
 
     async setGlobal(enabled: boolean): Promise<void> {
@@ -284,6 +305,78 @@ export class PluginManager {
         }
     }
 
+    /** Records an error forwarded from a plugin's panel frame into the same 200-line log (`[panel] …`). */
+    recordPanelLog(id: string, text: unknown): boolean {
+        if (!this.stored.enabled || typeof text !== 'string') return false
+        const record = this.record(id)
+        const live = record?.enabled ? this.live.get(id) : undefined
+        if (!live || live.problem) return false
+        const cleaned = text.replace(PANEL_TOKEN_URL, '').replace(/\s+/g, ' ').trim()
+        if (!cleaned) return false
+        this.appendLog(live, `[panel] ${cleaned}`)
+        return true
+    }
+
+
+    async feedbackList(id: string): Promise<PluginFeedbackList | null> {
+        const record = this.record(id)
+        if (!record) return null
+        const manifest = await this.manifestOf(record)
+        return { name: manifest?.name ?? id, enabled: pluginFeedbackEnabled(record.source, manifest), items: this.feedback.list(id) }
+    }
+
+    feedbackCapturePath(id: string, feedbackId: string): string | null {
+        return this.feedback.capturePath(id, feedbackId)
+    }
+
+    async saveFeedback(id: string, input: unknown): Promise<PluginFeedbackResult> {
+        const record = this.record(id)
+        if (!record) return { status: 'refused', message: 'No such plugin' }
+        const manifest = await this.manifestOf(record)
+        if (!pluginFeedbackEnabled(record.source, manifest)) return { status: 'refused', message: 'Feedback is off for this plugin' }
+        const data = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+        const log = maskSecretLines(this.live.get(id)?.log ?? [], { joinLines: false }).lines.slice(-PLUGIN_FEEDBACK_LOG_LINES)
+        return this.feedbackResult(() =>
+            this.feedback.add(id, {
+                text: data.text,
+                target: data.target,
+                capture: data.capture,
+                log,
+                version: { version: manifest?.version ?? '', source: record.source }
+            })
+        )
+    }
+
+    editFeedback(id: string, feedbackId: string, text: unknown): Promise<PluginFeedbackResult> {
+        return this.feedbackResult(() => this.feedback.edit(this.knownId(id), feedbackId, text))
+    }
+
+    reopenFeedback(id: string, feedbackId: string): Promise<PluginFeedbackResult> {
+        return this.feedbackResult(() => this.feedback.reopen(this.knownId(id), feedbackId))
+    }
+
+    async deleteFeedback(id: string, feedbackId: string): Promise<PluginActionResult> {
+        try {
+            this.feedback.remove(this.knownId(id), feedbackId)
+        } catch (error) {
+            return { status: 'refused', message: (error as Error).message }
+        }
+        this.options.onChange()
+        return { status: 'ok' }
+    }
+
+    markFeedbackWorking(id: string, feedbackId: string, by: string): PluginFeedbackItem {
+        const item = this.feedback.markWorking(this.knownId(id), feedbackId, by)
+        this.options.onChange()
+        return item
+    }
+
+    markFeedbackDone(id: string, feedbackId: string, by: string, note: unknown): PluginFeedbackItem {
+        const item = this.feedback.markDone(this.knownId(id), feedbackId, by, note)
+        this.options.onChange()
+        return item
+    }
+
     async openPanel(id: string): Promise<PluginPanelOpenResult> {
         const record = this.record(id)
         if (!this.stored.enabled || !record?.enabled) return { status: 'refused', message: 'The plugin is off' }
@@ -307,6 +400,28 @@ export class PluginManager {
         return this.stored.list.find((entry) => entry.id === id)
     }
 
+    private knownId(id: string): string {
+        if (!this.record(id)) throw new PluginFeedbackError('bad_request', 'No such plugin')
+        return id
+    }
+
+    private async manifestOf(record: PluginRecord): Promise<PluginManifest | null> {
+        const kept = this.live.get(record.id)?.manifest
+        if (kept) return kept
+        const read = await readManifestIn(record.dir)
+        return 'manifest' in read ? read.manifest : null
+    }
+
+    private async feedbackResult(change: () => PluginFeedbackItem): Promise<PluginFeedbackResult> {
+        try {
+            const item = change()
+            this.options.onChange()
+            return { status: 'ok', item }
+        } catch (error) {
+            return { status: 'refused', message: (error as Error).message }
+        }
+    }
+
     private update(id: string, fields: Partial<PluginRecord>): void {
         this.stored = { ...this.stored, list: this.stored.list.map((entry) => (entry.id === id ? { ...entry, ...fields } : entry)) }
         this.save()
@@ -324,7 +439,8 @@ export class PluginManager {
                 budget: new RestartBudget(PLUGIN_RESTARTS_PER_WINDOW, PLUGIN_RESTART_WINDOW_MS, this.options.now),
                 manifest: null,
                 problem: null,
-                restartTimer: null
+                restartTimer: null,
+                log: []
             }
             this.live.set(id, live)
         }
@@ -373,9 +489,21 @@ export class PluginManager {
             CLIMANAGER_PLUGIN_DATA: data,
             CLIMANAGER_APP_VERSION: this.options.appVersion
         }
-        const server = new PluginServer(entry, root, env, (why) => this.onServerExit(record.id, server, why), this.options.spawner)
+        const server = new PluginServer(
+            entry,
+            root,
+            env,
+            (why) => this.onServerExit(record.id, server, why),
+            this.options.spawner,
+            (line) => this.appendLog(live, line)
+        )
         live.server = server
         server.start()
+    }
+
+    private appendLog(live: Live, line: string): void {
+        live.log.push(line.slice(0, PLUGIN_LOG_LINE_MAX))
+        if (live.log.length > PLUGIN_LOG_LINES) live.log.splice(0, live.log.length - PLUGIN_LOG_LINES)
     }
 
     private onServerExit(id: string, server: PluginServer, why: string): void {
@@ -431,10 +559,11 @@ export class PluginManager {
             enabled: record.enabled,
             state,
             reason: state === 'off' ? null : reason,
-            log: live?.server?.log ?? [],
+            log: [...(live?.log ?? [])],
             panel: manifest?.panel ? { title: manifest.panel.title } : null,
             mentions: manifest?.mentions ?? null,
-            network: manifest?.network ?? []
+            network: manifest?.network ?? [],
+            feedback: { enabled: pluginFeedbackEnabled(record.source, manifest), open: this.feedback.openCount(record.id) }
         }
     }
 }

@@ -13,6 +13,9 @@ import { launchAppWithWorkspaces, closeApp, writeToTerminal, resizeMainWindow, t
  * - with Settings › Sidebar 「Show Session Tabs」 off, a Board sent behind the sessions still has its tab, alone in the
  *   row: back to it and closed from there.
  *
+ * - board-lead-role-1204: the same leaf lead marked role lead (0015) has its own lane — its head, then 「No sessions
+ *   yet」 — and only the worker stays in 「Under 총괄」 (fails before that change: the lead is a card in the group).
+ *
  * Fails on the code before this change: the leaf leads are empty lanes, there is no `data-board-loading`, and with
  * tabs off there is no tab row at all.
  * `T252_SHOTS=<dir>` leaves captures (`<T252_LABEL>-<name>.png`).
@@ -39,7 +42,7 @@ test.afterEach(async () => {
     ctx = null
 })
 
-async function launch(settings: Record<string, unknown> = {}): Promise<LaunchResult> {
+async function launch(settings: Record<string, unknown> = {}, soloRole?: string): Promise<LaunchResult> {
     return launchAppWithWorkspaces(
         [{
             id: 'w-t252',
@@ -50,7 +53,7 @@ async function launch(settings: Record<string, unknown> = {}): Promise<LaunchRes
                 { id: CHIEF, name: '총괄' },
                 { id: L1, name: 'fb-1201 팀장' },
                 { id: W1, name: 'fb-1201 · worker' },
-                { id: SOLO, name: 'contest 팀장 (no workers yet)' },
+                { id: SOLO, name: 'contest 팀장 (no workers yet)', ...(soloRole ? { role: soloRole } : {}) },
                 { id: DIRECT, name: 'talk-agent-viz', initialCommand: AGENT },
                 { id: LOOSE, name: 'scratch' }
             ]
@@ -132,6 +135,32 @@ test.describe('T252 board nits (③)', () => {
         const empty = await board(page).locator('[data-board-lane]').evaluateAll(els => els.filter(el => el.querySelectorAll('[data-board-card]').length === 0).map(el => el.getAttribute('data-board-lane')))
         expect(empty).toEqual([])
         await shot(page, 'direct-group')
+    })
+
+    test('a role-lead session that opened nothing has its own lane saying 「No sessions yet」 (board-lead-role-1204)', async () => {
+        ctx = await launch({}, 'lead')
+        const { page, app } = ctx
+        await resizeMainWindow(app, 1280, 800)
+        await page.locator(`[data-session-item="${CHIEF}"]`).first().click()
+        await openBoard(page)
+        await expect(board(page)).toHaveAttribute('data-active', 'true')
+        await expect(board(page).locator('[data-board-loading]')).toHaveCount(0, { timeout: 10_000 })
+        if (BEFORE) {
+            await shot(page, 'lead-role')
+            return
+        }
+        const lanes = await board(page).locator('[data-board-lane]').evaluateAll(els => els.map(el => el.getAttribute('data-board-lane')))
+        expect(lanes).toEqual([L1, SOLO, 'direct', 'loose'])
+        const solo = board(page).locator(`[data-board-lane="${SOLO}"]`)
+        await expect(solo.locator(`[data-board-lane-head="${SOLO}"] [data-board-lane-name]`)).toHaveText('contest 팀장 (no workers yet)')
+        await expect(solo.locator('[data-board-lane-empty]')).toHaveText('No sessions yet')
+        await expect(solo.locator('[data-board-lane-counts]')).toHaveCount(0)
+        await expect(solo.locator('[data-board-card]')).toHaveCount(0)
+        // the lead with workers keeps its counts; the group under the chief has only the worker now
+        await expect(board(page).locator(`[data-board-lane="${L1}"] [data-board-lane-empty]`)).toHaveCount(0)
+        await expect(board(page).locator(`[data-board-direct="${CHIEF}"] [data-board-card]`)).toHaveCount(1)
+        await expect(board(page).locator(`[data-board-direct="${CHIEF}"] [data-board-card="${DIRECT}"]`)).toHaveCount(1)
+        await shot(page, 'lead-role')
     })
 
     test('with session tabs off, a Board behind the sessions keeps its tab, alone in the row', async () => {

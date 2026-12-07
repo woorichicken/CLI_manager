@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'child_process'
+import { PLUGIN_LOG_LINE_MAX, PLUGIN_LOG_LINES } from '../../shared/plugins'
 
 /**
  * One plugin's server process (decision 0016): a child of the app, never code loaded into main — the terminals live in
@@ -10,9 +11,7 @@ import { spawn, type ChildProcess } from 'child_process'
  * No Electron here: the unit test runs it with a fake spawner and a fake clock.
  */
 
-const LOG_LINES = 200
 const MAX_LINE = 1024 * 1024
-const MAX_LOG_LINE = 500
 const STOP_GRACE_MS = 2_000
 
 export type Spawner = (entry: string, options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcess
@@ -68,7 +67,8 @@ export class PluginServer {
         private readonly env: NodeJS.ProcessEnv,
         /** an exit the app did not ask for: code or signal, for the log */
         private readonly onExit: (why: string) => void,
-        private readonly spawner: Spawner = spawnWithAppNode
+        private readonly spawner: Spawner = spawnWithAppNode,
+        private readonly onLog?: (line: string) => void
     ) {}
 
     get running(): boolean {
@@ -160,7 +160,7 @@ export class PluginServer {
         for (const line of parts) if (line.trim()) each(line.replace(/\r$/, ''))
         // a line with no end that keeps growing is not a reply: keep the log, drop the rest
         if (rest.length > MAX_LINE) {
-            this.addLog(rest.slice(0, MAX_LOG_LINE))
+            this.addLog(rest.slice(0, PLUGIN_LOG_LINE_MAX))
             return ''
         }
         return rest
@@ -183,7 +183,7 @@ export class PluginServer {
         clearTimeout(pending.timer)
         if (reply.error !== undefined && reply.error !== null) {
             const err = reply.error as { message?: unknown }
-            pending.reject(new Error(typeof err === 'object' && typeof err.message === 'string' ? err.message.slice(0, MAX_LOG_LINE) : String(reply.error).slice(0, MAX_LOG_LINE)))
+            pending.reject(new Error(typeof err === 'object' && typeof err.message === 'string' ? err.message.slice(0, PLUGIN_LOG_LINE_MAX) : String(reply.error).slice(0, PLUGIN_LOG_LINE_MAX)))
         } else {
             pending.resolve(reply.result ?? null)
         }
@@ -198,7 +198,9 @@ export class PluginServer {
     }
 
     private addLog(line: string): void {
-        this.logLines.push(line.slice(0, MAX_LOG_LINE))
-        if (this.logLines.length > LOG_LINES) this.logLines.splice(0, this.logLines.length - LOG_LINES)
+        const clipped = line.slice(0, PLUGIN_LOG_LINE_MAX)
+        this.logLines.push(clipped)
+        if (this.logLines.length > PLUGIN_LOG_LINES) this.logLines.splice(0, this.logLines.length - PLUGIN_LOG_LINES)
+        this.onLog?.(clipped)
     }
 }

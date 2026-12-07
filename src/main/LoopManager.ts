@@ -11,8 +11,8 @@
  *    via the TerminalManager.onOutput hook.
  *  - Feed status transitions and raw output to LoopCounter for iteration
  *    counting.
- *  - Broadcast LoopUpdatePayload to the Loop Dashboard window whenever state
- *    changes.
+ *  - Broadcast LoopUpdatePayload to the main window's Loop tab whenever state
+ *    changes (only while it is in front — main/index.ts sendToLoopPage).
  *
  * Architecture note: LoopManager does NOT spawn PTY processes.  The renderer's
  * TerminalView mounts with the session's terminalId and calls the existing

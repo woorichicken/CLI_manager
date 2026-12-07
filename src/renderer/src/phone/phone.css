@@ -216,15 +216,16 @@ body.phone-body #root {
     background: rgba(59, 130, 246, 0.15);
 }
 .phone-list-view-menu {
-    position: absolute;
-    left: 0;
-    top: 28px;
-    z-index: 6;
+    /* portaled to body over .phone-drawer (60) so the 86vw drawer's scroll box does not clip it (fb-1206 dcaf18b6) */
+    position: fixed;
+    z-index: 65;
     width: 230px;
+    max-width: calc(100vw - 16px);
     padding: 4px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: #1a1a22;
+    color: var(--text-primary);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 .phone-list-view-label {
@@ -1451,11 +1452,16 @@ body.phone-body #root {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
     background: var(--background-color);
     border-top: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 14px 14px 0 0;
     color: var(--text-primary);
+}
+.phone-end-grab {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
 }
 .phone-end-title {
     margin: 0;
@@ -1528,3 +1534,22 @@ body.phone-body #root {
 .phone-host-waiting { border-color: rgba(251, 191, 36, 0.4); background: rgba(245, 158, 11, 0.1); color: rgb(252, 211, 77); }
 .phone-host-failing { border-color: rgba(248, 113, 113, 0.4); background: rgba(239, 68, 68, 0.1); color: rgb(252, 165, 165); }
 .phone-header-title .phone-host-tag { margin-left: 2px; margin-right: 0; }
+
+/*
+ * A sheet pulled down to close (c6d99ee3, useSheetDrag): the handle and the head are the grab area. `touch-action: none`
+ * keeps the pull the page's — without it the browser takes the pan and cancels the pointer mid-pull.
+ */
+.phone-sheet-grab {
+    flex-shrink: 0;
+    touch-action: none;
+}
+.phone-sheet-handle {
+    width: 36px;
+    height: 4px;
+    margin: 0 auto;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+}
+.phone-related-sheet .phone-sheet-handle {
+    margin-top: 6px;
+}

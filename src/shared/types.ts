@@ -66,7 +66,7 @@ export interface TerminalSession {
     /**
      * Opened in the background by Autocron (CronService «new» runs): the sidebar's lists, ⌘[ ] and the
      * phone's list leave it out — as reply threads (1b965ad1) — and search still finds it. A person
-     * brings it into the lists by opening it: the Loop window's «Open session», or by viewing it in the
+     * brings it into the lists by opening it: the Loop tab's «Open session», or by viewing it in the
      * main window any other way (search, an inbox request, a session link). Cleared then, for good.
      */
     hidden?: boolean
@@ -480,8 +480,14 @@ export interface FullscreenTerminalLayout {
 // Keyboard Shortcut Types
 // ============================================
 
+/** The sidebar's views and the Board · Map tabs, one key each (fb-1205 f23569f9) — View ▾ shows them at the right. */
+export type ViewShortcutAction = 'viewFolders' | 'viewList' | 'viewTree' | 'openBoard' | 'openMap'
+
+export const VIEW_SHORTCUT_ACTIONS: ViewShortcutAction[] = ['viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap']
+
 export type ShortcutAction =
     | 'nextSession' | 'prevSession'
+    | 'sessionHistoryBack' | 'sessionHistoryForward'
     | 'nextTab' | 'prevTab'
     | 'toggleTabPin' | 'closeTab' | 'closeOtherTabs' | 'closeTabsToRight' | 'closeAllTabs'
     | 'nextWorkspace' | 'prevWorkspace'
@@ -493,6 +499,8 @@ export type ShortcutAction =
     | 'revealInFinder' | 'openInEditor'
     | 'memoNewPage' | 'memoPrevPage' | 'memoNextPage' | 'memoDeletePage' | 'memoCopyPage'
     | 'toggleChatView' | 'focusChatInput' | 'scrollPaneUp' | 'scrollPaneDown' | 'toggleDictation' | 'findInChat'
+    | 'chatOnlyMine' | 'chatHideAgents'
+    | ViewShortcutAction
 
 /** The tab menu's actions a shortcut runs on the tab on screen (the focused pane in split view) — fb-1201 r2. */
 export type TabShortcutAction = Extract<ShortcutAction, 'toggleTabPin' | 'closeTab' | 'closeOtherTabs' | 'closeTabsToRight' | 'closeAllTabs'>
@@ -511,6 +519,11 @@ export type KeyboardShortcutMap = Record<ShortcutAction, KeyBinding>
 export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     nextSession:     { key: ']', modifiers: ['mod'], code: ']' },
     prevSession:     { key: '[', modifiers: ['mod'], code: '[' },
+    // The header's ‹ › (sessions shown, like a browser's history — d91de9f3). A browser's ⌘[ ⌘] are Previous / Next
+    // Session here, so the same keys with ⌥: free in the app, its menu and macOS, never typed in the chat's box, and ⌥⌘
+    // never reaches the terminal. Matched on the physical key (⌥[ types “).
+    sessionHistoryBack:    { key: '[', modifiers: ['mod', 'alt'], code: '[' },
+    sessionHistoryForward: { key: ']', modifiers: ['mod', 'alt'], code: ']' },
     // ⌘> / ⌘<: Shift+. and Shift+, — matched on the unshifted key (`keyFromCode`), so any layout works.
     nextTab:         { key: '>', modifiers: ['mod', 'shift'], code: '.' },
     prevTab:         { key: '<', modifiers: ['mod', 'shift'], code: ',' },
@@ -541,7 +554,8 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     toggleChecklists: { key: 'J', modifiers: ['mod', 'shift'], code: 'j' },
     revealInFinder:  { key: 'O', modifiers: ['mod', 'shift'], code: 'o' },
     openInEditor:    { key: 'E', modifiers: ['mod', 'shift'], code: 'e' },
-    // Memo pages share ⌥⌘: free in the app, its menu and macOS, and typing in the memo never uses it.
+    // Memo pages share ⌥⌘: free in the app, its menu and macOS, and typing in the memo never uses it. (⌥⌘[ ⌥⌘] and ⌥⌘M ⌥⌘G are
+    // the history's and the chat chips' — above and below.)
     memoNewPage:     { key: 'N', modifiers: ['mod', 'alt'], code: 'n' },
     memoPrevPage:    { key: 'ArrowLeft', modifiers: ['mod', 'alt'], code: 'ArrowLeft' },
     memoNextPage:    { key: 'ArrowRight', modifiers: ['mod', 'alt'], code: 'ArrowRight' },
@@ -557,6 +571,19 @@ export const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
     toggleDictation: { key: 'D', modifiers: ['mod', 'shift'], code: 'd' },
     // F for find, as in every app: the Chat view's find bar (fb-1201 69b80649). Settings keeps its own ⌘F while open.
     findInChat:      { key: 'F', modifiers: ['mod'], code: 'f' },
+    // The chat's status-row chips Mine and Agents (653d44b2): M for mine, G for aGents — A would be ⌥⌘A, whose A is a key
+    // the message box edits with (`editsText`). ⌥⌘ like the memo's keys: never typed in the box, never the terminal's.
+    chatOnlyMine:    { key: 'M', modifiers: ['mod', 'alt'], code: 'm' },
+    chatHideAgents:  { key: 'G', modifiers: ['mod', 'alt'], code: 'g' },
+    // ⌘1–⌘5: the sidebar's views, then the Board and the Map tabs, in View ▾'s order (fb-1205 f23569f9) — Finder's View
+    // menu does the same (⌘1 icons · ⌘2 list · ⌘3 columns). No other default sits on ⌘ + a digit; ⌘0 is main's zoom
+    // reset, ⌘⇧3/4/5 are macOS screenshots, ⌥⌘ is the memo's. ⌘ never reaches the terminal, and a digit is not a key the
+    // chat's message box edits with. Pressed within ⌘T's half second, a digit still picks ⌘T's template first.
+    viewFolders:     { key: '1', modifiers: ['mod'], code: '1' },
+    viewList:        { key: '2', modifiers: ['mod'], code: '2' },
+    viewTree:        { key: '3', modifiers: ['mod'], code: '3' },
+    openBoard:       { key: '4', modifiers: ['mod'], code: '4' },
+    openMap:         { key: '5', modifiers: ['mod'], code: '5' },
 }
 
 /**
@@ -578,7 +605,7 @@ export function effectiveShortcuts(overrides?: Partial<KeyboardShortcutMap>): Ke
     return result
 }
 
-export type ShortcutGroup = 'navigation' | 'tabs' | 'splitView' | 'search' | 'ui' | 'actions' | 'memo' | 'chat'
+export type ShortcutGroup = 'navigation' | 'tabs' | 'splitView' | 'search' | 'ui' | 'actions' | 'memo' | 'chat' | 'views'
 
 export interface ShortcutInfo {
     label: string
@@ -589,6 +616,8 @@ export interface ShortcutInfo {
 export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     nextSession:     { label: 'Next Session',        description: 'Switch to the next session in sidebar order', group: 'navigation' },
     prevSession:     { label: 'Previous Session',    description: 'Switch to the previous session in sidebar order', group: 'navigation' },
+    sessionHistoryBack:    { label: 'Session History Back', description: 'Go back to the session shown before, like a browser (the header\'s ‹)', group: 'navigation' },
+    sessionHistoryForward: { label: 'Session History Forward', description: 'Go forward again through the sessions shown (the header\'s ›)', group: 'navigation' },
     nextTab:         { label: 'Next Tab',            description: 'Switch to the next tab in the tab row',    group: 'tabs' },
     prevTab:         { label: 'Previous Tab',        description: 'Switch to the previous tab in the tab row', group: 'tabs' },
     toggleTabPin:    { label: 'Keep Tab Open / Unpin', description: 'Keep the preview tab on screen, or make a kept one a preview again', group: 'tabs' },
@@ -625,6 +654,13 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, ShortcutInfo> = {
     scrollPaneDown:  { label: 'Scroll Down a Page',  description: 'Scroll the chat (or the terminal) down a page, keeping one line', group: 'chat' },
     toggleDictation: { label: 'Dictate',             description: "Start or stop speech to text in the chat's message box (macOS). It types; you send", group: 'chat' },
     findInChat:      { label: 'Find in Chat',        description: 'Find words in the chat on screen — Enter for the next match, Esc to close', group: 'chat' },
+    chatOnlyMine:    { label: 'Only My Messages',    description: 'Show only what you sent in the chat on screen, or the whole chat again (the Mine chip)', group: 'chat' },
+    chatHideAgents:  { label: 'Hide Agents\' Messages', description: 'Hide or show what other sessions sent, in every chat (the Agents chip)', group: 'chat' },
+    viewFolders:     { label: 'Folders View',        description: 'Show sessions under their workspace folders in the sidebar (opens the sidebar)', group: 'views' },
+    viewList:        { label: 'List View',           description: 'Show every session as a list in the sidebar (opens the sidebar)', group: 'views' },
+    viewTree:        { label: 'Tree View',           description: 'Show each session under the session that opened it (needs Show Session Tree)', group: 'views' },
+    openBoard:       { label: 'Board Tab',           description: 'Open the Board tab, or bring it to the front', group: 'views' },
+    openMap:         { label: 'Map Tab',             description: 'Open the Map tab on all sessions, or bring it to the front', group: 'views' },
 }
 
 export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
@@ -636,6 +672,7 @@ export const SHORTCUT_GROUP_NAMES: Record<ShortcutGroup, string> = {
     actions: 'Actions',
     memo: 'Memo',
     chat: 'Chat View',
+    views: 'Views',
 }
 
 // ============================================
@@ -706,7 +743,8 @@ export const DEFAULT_LOOP_DETECTION: LoopDetectionConfig = {
 export const LOOP_CHANNELS = {
     promote: 'loop-promote',           // invoke: promote a workspace to a LoopProject
     list: 'loop-list',                 // invoke: get current LoopState snapshot
-    openWindow: 'loop-open-window',    // invoke: open (or focus) the Loop Dashboard window
+    pageActive: 'loop-page-active',    // send: renderer -> main, the main window's Loop tab came to the front / went behind (fb-1204 6a5d4ff2)
+    showPage: 'loop-show-page',        // send: main -> renderer, open the Loop tab on a loop terminal (an attach run's «Open session»)
     openTerminal: 'loop-open-terminal',// invoke: create a new loop terminal session
     restart: 'loop-restart',           // invoke: restart a stopped loop session
     remove: 'loop-remove',             // invoke: remove a LoopProject from the dashboard
@@ -715,7 +753,7 @@ export const LOOP_CHANNELS = {
     update: 'loop-update'              // send/on: main -> renderer state broadcast
 } as const
 
-// Snapshot of all loop state delivered to the Loop window.
+// Snapshot of all loop state delivered to the Loop tab.
 export interface LoopState {
     projects: LoopProject[]
     sessions: LoopSession[]
@@ -1047,7 +1085,7 @@ export interface ControlApiSessionChange {
     folder?: WorkspaceFolder
     /** 'opened': also select the new session in the main window. */
     focus?: boolean
-    /** 'focus': also switch the session to its terminal (the Loop window's Chat sent a terminal-only command). */
+    /** 'focus': also switch the session to its terminal (the Loop tab's Autocron Chat sent a terminal-only command). */
     terminal?: { command?: string }
     /**
      * 'updated': the memo was written from outside the Mac's memo pad (the phone, decision 0009 amendment
@@ -1134,13 +1172,21 @@ export type TerminalEventKind =
     /** The user cleared the terminal (Cmd+K). */
     | 'cleared'
     /**
-     * The pty changed size, as `80x30→111x43`. A run of them (a window drag) is one
-     * record from its first size to its last. Rows that grow pull scrollback lines
-     * onto the screen, where a TUI's next repaint erases them.
+     * The pty changed size, as `80x30→111x43`, with mirror buffer length / baseY deltas
+     * (`len 2043→1987 baseY 2000→1944`) and, when non-zero, the pre-resize 60s CSI erase
+     * stats folded onto the end (` · 60s cuu=… cudMax=… EL=… ED=…`). A run of them
+     * (a window drag) collapses into one record from its first size/length/stats to its
+     * last size/length. Rows that grow pull scrollback lines onto the screen, where a
+     * TUI's next repaint erases them.
      */
     | 'resized'
     /** The program sent CSI 3 J, which deletes the scrollback — earlier conversation is gone. */
     | 'scrollback-erased'
+    /**
+     * The program wiped the whole screen row by row (Claude's `/compact` repaint) and the app moved the screen
+     * into the scrollback first, with an ED2 of its own (rendering invariant 8) — that ED2 is in the erase stats.
+     */
+    | 'screen-saved'
     /** The program in the pty exited by itself. */
     | 'exited'
     /** The app closed the pty (session deleted or restarted). */
@@ -1183,6 +1229,8 @@ export interface FeedbackTerminalState {
     recentLines: string[]
     /** How many secrets were masked in `recentLines`. */
     maskedCount: number
+    /** Recent 60s cursor-move and erase CSI counts (numbers only, no terminal text). */
+    eraseStats?: string
 }
 
 /** Main -> renderer: what a feedback report carries about terminals. */

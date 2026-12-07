@@ -190,8 +190,8 @@ test.describe('T277 remote hosts', () => {
         const listed = await api('GET', '/v1/hosts')
         expect(listed.status).toBe(200)
         expect(listed.json.hosts).toEqual([
-            { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' } },
-            { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' } }
+            { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user' },
+            { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user' }
         ])
         const onPort = await api('POST', '/v1/sessions', { path: folder, host: 'Port host', name: 'T277 port' })
         expect(onPort.status, JSON.stringify(onPort.json)).toBe(200)
@@ -218,8 +218,9 @@ test.describe('T277 remote hosts', () => {
         expect(checked.json.check).toMatchObject({ connected: true, tmux: 'tmux 3.8-fake', claudeLogin: 'logged-out' })
         expect(JSON.stringify(checked.json)).not.toContain('example.com')
         expect((await api('POST', '/v1/hosts/nope/check')).status).toBe(404)
-        // the API does not edit the list
-        expect((await api('POST', '/v1/hosts', { name: 'x', target: 'y' })).status).toBeGreaterThanOrEqual(400)
+        // the API edits only what it added (2026-12-05, T330·T331): the person's entries here are theirs
+        expect((await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}`, { enabled: false })).status).toBe(403)
+        expect((await api('DELETE', `/v1/hosts/${encodeURIComponent('Port host')}`)).status).toBe(403)
 
         // Close Settings: Where lists the hosts that are on and fills in the entry's folder.
         await page.locator('.w-\\[800px\\] button', { hasText: 'Cancel' }).last().click()

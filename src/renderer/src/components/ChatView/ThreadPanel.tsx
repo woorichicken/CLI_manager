@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { ExternalLink, MessageSquareText, MessagesSquare, X } from 'lucide-react'
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadDisplayName } from './threadTurns'
+import { clearMemoHost, setMemoHost } from '../memoHosts'
 
 const STATUS_WORDS: Record<ChatThread['status'], string> = { working: 'Working', waiting: 'Waiting for you', idle: 'Idle' }
 
@@ -107,13 +108,20 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
  * A shell around a child ChatView: keeping it as children avoids a recursive view import. The Board's and the Map's
  * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
  */
-export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, children }: {
+export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, titleExtra, statusExtra, children }: {
     thread: Pick<ChatThread, 'childId' | 'name' | 'status'>
     onClose: () => void
     onOpenSession?: () => void
     onRename?: (name: string) => Promise<boolean>
     /** a whole session beside a page tab, not a reply thread */
     session?: boolean
+    /**
+     * Drawn after the name — the session panel's host mark for a remote session (fb-1205 2081d033). A slot, not an
+     * import: this file is in the phone's bundle too.
+     */
+    titleExtra?: ReactNode
+    /** Drawn after the status words — the session panel's last activity (fb-1205 ddb24d92). */
+    statusExtra?: ReactNode
     children: ReactNode
 }) {
     const panel = useRef<HTMLElement>(null)
@@ -124,6 +132,14 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
     useLayoutEffect(() => {
         panel.current?.focus({ preventScroll: true })
     }, [thread.childId])
+    // A thread is a session of its own: its memo comes into the card while the card is open (fb-1204 7d23416f).
+    // The Board's and the Map's session panel leave a session's memo where it is.
+    useLayoutEffect(() => {
+        const element = panel.current
+        if (session || !element) return
+        setMemoHost(thread.childId, 'thread', element)
+        return () => clearMemoHost(thread.childId, element)
+    }, [thread.childId, session])
     const limits = (): { min: number; max: number } => {
         const view = panel.current?.parentElement?.getBoundingClientRect().width ?? 0
         return { min: THREAD_PANEL_MIN_WIDTH, max: widestFor(view) }
@@ -181,6 +197,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
             data-testid="chat-thread-panel"
             data-session-id={thread.childId}
             data-session-peek={session ? thread.childId : undefined}
+            data-memo-host={session ? undefined : thread.childId}
             data-resized={width === null ? undefined : 'true'}
             data-dragging={dragging ? 'true' : undefined}
             style={style}
@@ -212,6 +229,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
                 <div className="chat-thread-panel-title">
                     {session ? <MessageSquareText size={15} aria-hidden="true" /> : <MessagesSquare size={15} aria-hidden="true" />}
                     <ThreadName name={thread.name} onRename={onRename} />
+                    {titleExtra}
                 </div>
                 <div className="chat-thread-panel-actions">
                     {onOpenSession && <button type="button" className="chat-thread-open-session" data-testid="chat-thread-open-session" onClick={onOpenSession} title={session ? 'Go to the session (this tab goes behind)' : 'Open as session'}>
@@ -224,6 +242,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
                 <div className="chat-thread-panel-status">
                     <span className="chat-thread-status-dot" data-testid="chat-thread-status-dot" data-status={thread.status} aria-hidden="true" />
                     <span>{STATUS_WORDS[thread.status]}</span>
+                    {statusExtra}
                 </div>
             </header>
             <div className="chat-thread-body">{children}</div>

@@ -1,3 +1,4 @@
+import { Server } from 'lucide-react'
 import { remoteHostLabel, type RemoteConnectionState } from '../../../shared/remoteSession'
 import { useRemoteSessionState } from '../hooks/useRemoteSessionStates'
 
@@ -8,15 +9,20 @@ interface RemoteHostMarkProps {
     cwd?: string
     /** Smaller for a tab; the sidebar row's default otherwise. */
     compact?: boolean
+    /**
+     * One icon, no host text — for a session tab (fb-1205b ff448922) or Map pill (fb-1206 01accd6f) where the host name
+     * squeezes the session name. Connection colour stays; the host name lives in title and aria-label.
+     */
+    iconOnly?: boolean
 }
 
 /** Colour and words per connection state. Never colour alone: the dot and the title say it too. */
-const STATE_LOOK: Record<RemoteConnectionState, { box: string; dot: string | null; words: string }> = {
-    connected: { box: 'border-teal-400/30 bg-teal-500/10 text-teal-300', dot: null, words: 'connected' },
-    connecting: { box: 'border-teal-400/20 bg-teal-500/5 text-teal-300/70', dot: null, words: 'connecting…' },
+const STATE_LOOK: Record<RemoteConnectionState, { box: string; icon: string; dot: string | null; words: string }> = {
+    connected: { box: 'border-teal-400/30 bg-teal-500/10 text-teal-300', icon: 'text-teal-300', dot: null, words: 'connected' },
+    connecting: { box: 'border-teal-400/20 bg-teal-500/5 text-teal-300/70', icon: 'text-teal-300/70', dot: null, words: 'connecting…' },
     // 대기: the host keeps running, this Mac retries — amber, as a session waiting elsewhere in the app
-    waiting: { box: 'border-amber-400/40 bg-amber-500/10 text-amber-300', dot: 'bg-amber-400 animate-pulse', words: 'waiting — connection dropped, reconnecting (the session keeps running there)' },
-    failing: { box: 'border-red-400/40 bg-red-500/10 text-red-300', dot: 'bg-red-400', words: 'cannot connect — ssh does not get through' }
+    waiting: { box: 'border-amber-400/40 bg-amber-500/10 text-amber-300', icon: 'text-amber-300', dot: 'bg-amber-400 animate-pulse', words: 'waiting — connection dropped, reconnecting (the session keeps running there)' },
+    failing: { box: 'border-red-400/40 bg-red-500/10 text-red-300', icon: 'text-red-300', dot: 'bg-red-400', words: 'cannot connect — ssh does not get through' }
 }
 
 /**
@@ -24,15 +30,32 @@ const STATE_LOOK: Record<RemoteConnectionState, { box: string; dot: string | nul
  * lists. Kept short — the alias without `user@` — and never truncated before the session name.
  * Its colour is the connection: teal connected, amber waiting to reconnect (대기), red never got through.
  */
-export function RemoteHostMark({ host, sessionId, cwd, compact = false }: RemoteHostMarkProps) {
+export function RemoteHostMark({ host, sessionId, cwd, compact = false, iconOnly = false }: RemoteHostMarkProps) {
     const label = remoteHostLabel(host)
     const state = useRemoteSessionState(sessionId)
     const look = STATE_LOOK[state ?? 'connected']
+    const title = `Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`
+    if (iconOnly) {
+        return (
+            <span
+                data-session-host={host}
+                data-remote-state={state ?? 'unknown'}
+                data-icon-only="true"
+                role="img"
+                aria-label={`Remote host ${label}${state ? ` (${look.words})` : ''}`}
+                title={title}
+                className={`relative shrink-0 inline-flex items-center justify-center w-4 h-4 ${look.icon}`}
+            >
+                <Server size={12} aria-hidden />
+                {look.dot && <span aria-hidden className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full ${look.dot}`} />}
+            </span>
+        )
+    }
     return (
         <span
             data-session-host={host}
             data-remote-state={state ?? 'unknown'}
-            title={`Runs on ${host} over ssh${cwd ? ` · ${cwd}` : ''}${state ? ` · ${look.words}` : ''}`}
+            title={title}
             className={`shrink-0 max-w-[96px] truncate rounded border inline-flex items-center gap-1 ${look.box} ${compact ? 'px-1 text-[9px] leading-[14px]' : 'px-1 text-[10px] leading-4'}`}
         >
             {look.dot && <span aria-hidden className={`w-1.5 h-1.5 rounded-full shrink-0 ${look.dot}`} />}

@@ -1,5 +1,7 @@
 import { mkdirSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { lstat, readFile, realpath } from 'fs/promises'
+import os from 'os'
+import { extname, join, sep } from 'path'
 import { randomBytes } from 'crypto'
 import type { AttachResult } from '../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../shared/conversation'
@@ -32,4 +34,31 @@ export function saveChatAttachment(root: string, name: string, bytes: unknown): 
         return { status: 'rejected', reason: 'unreadable', message: `Could not store the file: ${error instanceof Error ? error.message : String(error)}` }
     }
     return { status: 'attached', path: file }
+}
+
+/** Where the chat stores attached files without a path of their own (index.ts and the phone save there). */
+export function chatAttachmentRoot(): string {
+    return join(os.tmpdir(), 'climanager-chat')
+}
+
+/** Pictures the chat draws in a bubble — what Chromium shows (HEIC and TIFF stay a chip). */
+const DRAWN_IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' }
+
+/**
+ * A stored attachment as a data: URL, or null (1c521ddd). Only a regular picture file whose real path is
+ * under the attachments folder — a link out of it, `..`, another folder or a big file reads nothing.
+ * The caller checks that the conversation names it.
+ */
+export async function readChatAttachmentImage(root: string, path: string): Promise<string | null> {
+    const type = DRAWN_IMAGE_TYPES[extname(path).slice(1).toLowerCase()]
+    if (!type || !path.startsWith('/')) return null
+    try {
+        const [base, real] = await Promise.all([realpath(root), realpath(path)])
+        if (!real.startsWith(base + sep)) return null
+        const info = await lstat(real)
+        if (!info.isFile() || info.size === 0 || info.size > MAX_ATTACH_BYTES) return null
+        return `data:${type};base64,${(await readFile(real)).toString('base64')}`
+    } catch {
+        return null
+    }
 }
