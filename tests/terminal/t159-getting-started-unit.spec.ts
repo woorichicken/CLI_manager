@@ -253,13 +253,14 @@ test.describe('main-side check', () => {
         expect(fresh!.alreadyDone).toEqual([])
     })
 
-    test('the skill folder is looked for under Claude Code, the shared agents folder, Codex and Antigravity', () => {
+    test('the skill folder is looked for under Claude Code, the shared agents folder, Codex, Antigravity and OpenCode', () => {
         // Antigravity: where `npx skills add -g -a antigravity` (skills 1.10.1) put it on a fresh HOME, 12-07
         expect(skillInstallPaths('/h')).toEqual([
             '/h/.claude/skills/climanager-session/SKILL.md',
             '/h/.agents/skills/climanager-session/SKILL.md',
             '/h/.codex/skills/climanager-session/SKILL.md',
-            '/h/.gemini/config/skills/climanager-session/SKILL.md'
+            '/h/.gemini/config/skills/climanager-session/SKILL.md',
+            '/h/.config/opencode/skills/climanager-session/SKILL.md'
         ])
         expect(isSkillInstalled('/h', () => false)).toBe(false)
         for (const path of skillInstallPaths('/h')) expect(isSkillInstalled('/h', (p) => p === path)).toBe(true)

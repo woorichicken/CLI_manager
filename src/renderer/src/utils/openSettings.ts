@@ -1,10 +1,16 @@
 /**
  * Opening a Settings tab from a part of the window that App does not pass props into (New session's «Add a
- * remote host…», decision 0021). App listens for this and opens Settings on that tab.
+ * remote host…», decision 0021; the Getting started card and the What's new card). App listens for this and opens Settings on that tab.
  */
 export const OPEN_SETTINGS_EVENT = 'climanager:open-settings'
 
-export type RequestableSettingsTab = 'remote-hosts'
+export type RequestableSettingsTab = 'agents' | 'phone' | 'remote-hosts'
+
+const REQUESTABLE: ReadonlySet<string> = new Set<RequestableSettingsTab>(['agents', 'phone', 'remote-hosts'])
+
+export function isRequestableSettingsTab(value: unknown): value is RequestableSettingsTab {
+    return typeof value === 'string' && REQUESTABLE.has(value)
+}
 
 export function requestSettingsTab(category: RequestableSettingsTab): void {
     window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: category }))

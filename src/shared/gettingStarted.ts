@@ -32,15 +32,16 @@ export const AI_CONTROL_API_DOCS_URL = 'https://climanager.solhun.com/docs/ai-co
  * Where an installed skill shows up (symlinks count): Claude Code, the shared agents folder (Codex, OpenCode),
  * Codex's own, and Antigravity's — `skills add -g -a antigravity` writes to `~/.gemini/config/skills` (skills 1.10.1).
  */
-export function skillInstallPaths(home: string): string[] {
-    return ['.claude/skills', '.agents/skills', '.codex/skills', '.gemini/config/skills'].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
-}
-
 const AGENT_SKILL_DIRS: Record<AgentCli, readonly string[]> = {
     claude: ['.claude/skills'],
     codex: ['.agents/skills', '.codex/skills'],
     agy: ['.gemini/config/skills'],
     opencode: ['.agents/skills', '.config/opencode/skills']
+}
+
+export function skillInstallPaths(home: string): string[] {
+    const dirs = [...new Set(Object.values(AGENT_SKILL_DIRS).flat())]
+    return dirs.map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
 }
 
 export function skillInstallPathsFor(agent: AgentCli, home: string): string[] {

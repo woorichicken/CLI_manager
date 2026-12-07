@@ -83,10 +83,10 @@ import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
-import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND, builtinTemplateOf } from '../../shared/gettingStarted'
+import { builtinTemplateOf } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
-import { OPEN_SETTINGS_EVENT } from './utils/openSettings'
+import { OPEN_SETTINGS_EVENT, isRequestableSettingsTab } from './utils/openSettings'
 
 /** Let the window settle before spending anything on a network check. */
 const UPDATE_CHECK_STARTUP_DELAY_MS = 2000
@@ -1400,17 +1400,15 @@ function App() {
         await refreshWorkspacesFromStore()
     }
 
-    // Getting started › Connect an AI agent. Turning the API on goes through the same IPC and the same
+    // The setup wizard's AI step. Turning the API on goes through the same IPC and the same
     // saved key as Settings › Agents; the App's own copy of the settings is updated too, because
     // this window saves it back whole and would otherwise switch the API off again on its next save.
     const [controlApiError, setControlApiError] = useState<string | null>(null)
-    const [controlApiBusy, setControlApiBusy] = useState(false)
     const controlApiStarting = useRef(false) // a ref: two clicks in one frame both see the same state value
     const handleTurnOnControlApi = async () => {
         // one start at a time: a second click while the first is binding the port would hit EADDRINUSE and stop the server the first one started
         if (controlApiStarting.current) return
         controlApiStarting.current = true
-        setControlApiBusy(true)
         try {
             // Settings › Agents applies a change to main at once but this window's copy only changes on Save,
             // so build the value from what is saved — a port or folder name set there must survive this click
@@ -1424,24 +1422,15 @@ function App() {
             setControlApiError(error instanceof Error ? error.message : 'The API did not start.')
         } finally {
             controlApiStarting.current = false
-            setControlApiBusy(false)
         }
         void gettingStarted.refresh()
     }
-    const handleCopySkillInstall = async (): Promise<boolean> => {
-        try {
-            await navigator.clipboard.writeText(SKILL_INSTALL_COMMAND)
-            return true
-        } catch {
-            return false
-        }
-    }
-    const aiConnectProps = {
-        onTurnOnControlApi: () => void handleTurnOnControlApi(),
-        onCopyInstallCommand: handleCopySkillInstall,
-        onOpenApiDocs: () => void window.api.openExternal(AI_CONTROL_API_DOCS_URL),
-        controlApiError,
-        controlApiBusy
+    // Settings › Agents and › Phone apply their switches at once, also when the dialog is then cancelled;
+    // this window saves its settings back whole, so its copy follows main's or a later save switches them off
+    const syncLiveSettingsFromMain = async () => {
+        const saved = (await window.api.getSettings().catch(() => undefined)) as UserSettings | undefined
+        if (!saved) return
+        setSettings(prev => ({ ...prev, controlApi: saved.controlApi ?? prev.controlApi, phone: saved.phone ?? prev.phone }))
     }
 
     const handleAddWorkspace = async () => {
@@ -2185,11 +2174,11 @@ function App() {
         setSettingsOpen(true)
     }
 
-    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0021)
+    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0021; the Getting started and What's new cards)
     useEffect(() => {
         const onOpen = (event: Event): void => {
             const category = (event as CustomEvent<unknown>).detail
-            if (category === 'remote-hosts') handleOpenSettings(category)
+            if (isRequestableSettingsTab(category)) handleOpenSettings(category)
         }
         window.addEventListener(OPEN_SETTINGS_EVENT, onOpen)
         return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen)
@@ -2319,7 +2308,7 @@ function App() {
                     footerSlot={<>
                         {/* once a session fills the main pane, the checklist moves here, small */}
                         {gettingStartedState && (activeSession || splitLayout) && (
-                            <GettingStartedCard state={gettingStartedState} variant="compact" onDismiss={() => void gettingStarted.dismiss()} {...aiConnectProps} />
+                            <GettingStartedCard state={gettingStartedState} variant="compact" onDismiss={() => void gettingStarted.dismiss()} />
                         )}
                         <PhoneBadge onOpenSettings={() => handleOpenSettings('phone')} />
                     </>}
@@ -2989,7 +2978,6 @@ function App() {
                                             variant="full"
                                             onDismiss={() => void gettingStarted.dismiss()}
                                             onAddFolder={() => void handleAddWorkspace()}
-                                            {...aiConnectProps}
                                         />
                                     </div>
                                 )}
@@ -3049,7 +3037,10 @@ function App() {
             {/* Settings Modal */}
             <Settings
                 isOpen={settingsOpen}
-                onClose={() => setSettingsOpen(false)}
+                onClose={() => {
+                    setSettingsOpen(false)
+                    void syncLiveSettingsFromMain()
+                }}
                 onSave={handleSaveSettings}
                 onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                 initialCategory={settingsCategory}

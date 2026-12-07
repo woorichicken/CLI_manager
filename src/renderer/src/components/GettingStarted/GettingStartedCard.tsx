@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { Check, X, FolderPlus, Power, Copy, BookOpen } from 'lucide-react'
-import { CONTROL_API_WARNING, gettingStartedReplayedDone, stepsOf, type GettingStartedState, type GettingStartedStep } from '../../../../shared/gettingStarted'
-
-const COPIED_NOTICE_MS = 1800
+import { Check, X, ArrowRight } from 'lucide-react'
+import { gettingStartedReplayedDone, stepsOf, type GettingStartedState, type GettingStartedStep } from '../../../../shared/gettingStarted'
+import { requestSettingsTab } from '../../utils/openSettings'
 
 const STEP_TEXT: Record<GettingStartedStep, { title: string; hint: string }> = {
     folder: {
@@ -19,7 +17,7 @@ const STEP_TEXT: Record<GettingStartedStep, { title: string; hint: string }> = {
     },
     ai: {
         title: 'Connect an AI agent',
-        hint: 'Let Claude Code or Codex open and drive sessions here: turn on the API, install the skill.'
+        hint: 'Let Claude Code or Codex open and drive sessions here: turn on the AI Control API and install the skill.'
     }
 }
 
@@ -28,72 +26,35 @@ interface GettingStartedCardProps {
     /** 'full' on the empty main pane; 'compact' at the sidebar's foot once a session is open */
     variant: 'full' | 'compact'
     onDismiss: () => void
-    /** the folder step's button opens the same picker as the sidebar's + */
+    /** the folder step's link opens the same picker as the sidebar's + */
     onAddFolder?: () => void
-    /** the AI step's buttons — each does the thing, it does not just describe it */
-    onTurnOnControlApi?: () => void
-    onCopyInstallCommand?: () => Promise<boolean> | boolean
-    onOpenApiDocs?: () => void
-    /** why the last «Turn on» did not start the server (port taken, …) */
-    controlApiError?: string | null
-    /** a start is in progress: the button waits */
-    controlApiBusy?: boolean
 }
 
-const ACTION_BUTTON = 'inline-flex items-center gap-1.5 px-2 py-1 rounded text-[11px] text-blue-200 bg-blue-500/15 hover:bg-blue-500/25'
+const LINK = 'inline-flex items-center gap-1 text-[11px] text-blue-300 hover:text-blue-200 hover:underline'
 
-/** The «Connect an AI agent» step: what turning the API on opens, three buttons, and the two live conditions. */
-function ConnectAiActions({ state, onTurnOnControlApi, onCopyInstallCommand, onOpenApiDocs, controlApiError, controlApiBusy }: Omit<GettingStartedCardProps, 'variant' | 'onDismiss' | 'onAddFolder'>) {
-    const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
-    const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-    useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+/** The «Connect an AI agent» step: where it stands, and a link to the place that does it (Settings › Agents). */
+function ConnectAiLink({ state }: { state: GettingStartedState }) {
     const apiOn = state.ai?.apiOn === true
     const skillFound = state.ai?.skillFound === true
-    const copy = async (): Promise<void> => {
-        const ok = onCopyInstallCommand ? (await onCopyInstallCommand()) !== false : false
-        setCopied(ok ? 'ok' : 'failed')
-        if (timer.current) clearTimeout(timer.current)
-        timer.current = setTimeout(() => setCopied(null), COPIED_NOTICE_MS)
-    }
     return (
-        <div className="mt-1.5 space-y-1.5" data-getting-started-ai>
-            {!apiOn && (
-                <div className="text-[11px] text-gray-400 leading-snug" data-getting-started-ai-warning>
-                    {CONTROL_API_WARNING}
-                </div>
-            )}
-            <div className="flex flex-wrap gap-1.5">
-                {apiOn ? (
-                    <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-[11px] text-green-300 bg-green-500/10" data-getting-started-ai-on>
-                        <Power size={12} /> AI Control API: On
-                    </span>
-                ) : (
-                    <button type="button" onClick={onTurnOnControlApi} disabled={controlApiBusy} className={`${ACTION_BUTTON} disabled:opacity-50`} data-getting-started-turn-on-api>
-                        <Power size={12} /> Turn on AI Control API
-                    </button>
-                )}
-                <button type="button" onClick={() => void copy()} className={ACTION_BUTTON} data-getting-started-copy-install>
-                    <Copy size={12} /> {copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy install command'}
-                </button>
-                <button type="button" onClick={onOpenApiDocs} className={ACTION_BUTTON} data-getting-started-api-docs>
-                    <BookOpen size={12} /> API docs
-                </button>
-            </div>
+        <div className="mt-1 space-y-0.5" data-getting-started-ai>
             <div className="text-[10px] text-gray-500 leading-snug" data-getting-started-ai-status>
-                Skill: {skillFound ? 'installed' : 'not found yet — paste the command in a terminal'}
+                AI Control API {apiOn ? 'on' : 'off'} · skill {skillFound ? 'installed' : 'not installed'}
             </div>
-            {controlApiError && !apiOn && <div className="text-[10px] text-red-300 leading-snug" data-getting-started-ai-error>{controlApiError}</div>}
+            <button type="button" onClick={() => requestSettingsTab('agents')} className={LINK} data-getting-started-open-agents>
+                Open Settings › Agents <ArrowRight size={11} />
+            </button>
         </div>
     )
 }
 
 /**
  * First-run checklist (fb-1120b). Every tick comes from main, from what actually happened — the
- * card has no buttons that tick a step (the AI step's buttons turn the API on, copy and open docs;
- * its tick still waits for the result). ✕ hides it for good; Settings › General › Onboarding
+ * card has no buttons that tick a step (its links open the folder picker and Settings › Agents; the
+ * tick still waits for the result). ✕ hides it for good; Settings › General › Onboarding
  * brings it back.
  */
-export function GettingStartedCard({ state, variant, onDismiss, onAddFolder, ...aiProps }: GettingStartedCardProps) {
+export function GettingStartedCard({ state, variant, onDismiss, onAddFolder }: GettingStartedCardProps) {
     const steps = stepsOf(state)
     const doneCount = steps.filter((step) => state.done[step]).length
     const next = steps.find((step) => !state.done[step])
@@ -135,7 +96,7 @@ export function GettingStartedCard({ state, variant, onDismiss, onAddFolder, ...
                     <div className="text-[11px] leading-snug" data-getting-started-next={next}>
                         <div className="text-gray-200">{STEP_TEXT[next].title}</div>
                         <div className="text-gray-400">{STEP_TEXT[next].hint}</div>
-                        {next === 'ai' && <ConnectAiActions state={state} {...aiProps} />}
+                        {next === 'ai' && <ConnectAiLink state={state} />}
                     </div>
                 )}
             </div>
@@ -168,13 +129,13 @@ export function GettingStartedCard({ state, variant, onDismiss, onAddFolder, ...
                                     <button
                                         type="button"
                                         onClick={onAddFolder}
-                                        className={`mt-1.5 ${ACTION_BUTTON}`}
+                                        className={`mt-1 ${LINK}`}
                                         data-getting-started-add-folder
                                     >
-                                        <FolderPlus size={12} /> Add folder…
+                                        Add folder… <ArrowRight size={11} />
                                     </button>
                                 )}
-                                {!done && step === 'ai' && <ConnectAiActions state={state} {...aiProps} />}
+                                {!done && step === 'ai' && <ConnectAiLink state={state} />}
                             </div>
                         </li>
                     )

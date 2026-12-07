@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { CONTROL_API_WARNING, type AgentCli } from '../../../../shared/gettingStarted'
-import { AGENT_NAMES, skillInstallCommandFor, type SkillInstallResult } from '../../../../shared/onboarding'
+import { AGENT_NAMES } from '../../../../shared/onboarding'
+import { useSkillInstall } from '../../hooks/useSkillInstall'
 import { AgentLogo } from '../Sidebar/AgentLogo'
 import { GHOST_BUTTON, PRIMARY_BUTTON, ROW, StatusPill, StepFooter, StepTitle } from './wizardUi'
 
 const SMALL_BUTTON = 'rounded-md bg-purple-600 px-3 py-1 text-[12.5px] font-semibold text-white hover:bg-purple-500 disabled:opacity-50'
-const COPIED_MS = 1500
 
 interface AiStepProps {
     agent: AgentCli
@@ -18,21 +18,9 @@ interface AiStepProps {
 }
 
 export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onNext, onBusyChange }: AiStepProps) {
-    const [apiOn, setApiOn] = useState(false)
-    const [skillPath, setSkillPath] = useState<string | null>(null)
+    const { command, apiOn, skillPath, installing, failure, copied, install, copy, refresh } = useSkillInstall(agent)
     const [turningOn, setTurningOn] = useState(false)
-    const [installing, setInstalling] = useState(false)
-    const [failure, setFailure] = useState<Extract<SkillInstallResult, { status: 'failed' }> | null>(null)
-    const [copied, setCopied] = useState(false)
-    const command = skillInstallCommandFor(agent)
 
-    const read = useCallback(async () => {
-        const status = await window.api.onboardingAiStatus(agent)
-        setApiOn(status.apiOn)
-        setSkillPath(status.skillPath)
-    }, [agent])
-
-    useEffect(() => { void read() }, [read])
     useEffect(() => { onBusyChange(installing) }, [installing, onBusyChange])
 
     const turnOn = async (): Promise<void> => {
@@ -41,25 +29,8 @@ export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onN
             await onTurnOnControlApi()
         } finally {
             setTurningOn(false)
-            await read()
+            await refresh()
         }
-    }
-
-    const install = async (): Promise<void> => {
-        setInstalling(true)
-        setFailure(null)
-        const result = await window.api.onboardingInstallSkill(agent)
-        setInstalling(false)
-        if (result.status === 'installed') setSkillPath(result.path)
-        else setFailure(result)
-    }
-
-    const copy = async (): Promise<void> => {
-        try {
-            await navigator.clipboard.writeText(command)
-            setCopied(true)
-            setTimeout(() => setCopied(false), COPIED_MS)
-        } catch { /* the command is on screen to select */ }
     }
 
     const done = apiOn && !!skillPath

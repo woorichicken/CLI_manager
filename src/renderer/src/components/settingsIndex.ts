@@ -71,6 +71,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Also keep audio', keywords: 'dictation audio wav sound' },
     { category: 'templates', title: 'Terminal Templates', keywords: 'template templates command agent logo' },
     { category: 'agents', title: 'AI Control API', keywords: 'api mcp token port control ai' },
+    { category: 'agents', title: 'Agent Skill', keywords: 'skill skills install npx climanager-session claude codex antigravity opencode' },
     { category: 'agents', title: 'Official Agent Hooks', keywords: 'hooks integration claude codex' },
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
