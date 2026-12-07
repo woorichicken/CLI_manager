@@ -121,6 +121,11 @@ export interface TerminalEvents {
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell is gone. Restart the session to continue.]\x1b[0m\r\n'
 
+function hostUnavailableLine(e: unknown): string {
+    const reason = (e instanceof Error ? e.message : String(e)).replace(/[\r\n\x1b]/g, ' ').slice(0, 160)
+    return `\x1b[2m[Keep Sessions Across Restarts: the terminal host is unavailable (${reason}) — this session runs in the app and will not survive an update.]\x1b[0m\r\n`
+}
+
 export type TerminalExit =
     | { by: 'program'; exitCode: number; signal?: number }
     /** The terminal daemon that held this pty is gone (crashed or killed): the program did not end by itself. */
@@ -746,6 +751,12 @@ export class TerminalManager {
                 }
                 // A session must still start: it lives in this process then, as it did before the daemon.
                 console.warn(`[TerminalManager] daemon spawn(${id}) failed; starting it in the app:`, e)
+                if (this.cancelledStarts.has(id)) return false
+                this.createTerminal(id, cwd, cols, rows, shell)
+                // The switch says this session survives an update; it will not — the person is told where they look.
+                if (this.terminals.has(id)) this.deliverOutput(id, hostUnavailableLine(e))
+                this.flushStartInput(id)
+                return false
             }
         }
         if (this.cancelledStarts.has(id)) return false

@@ -22,6 +22,13 @@ export function checkSocketFolder(socket: string): void {
         throw new PtyDaemonEndpointError(`pty daemon socket folder ${folder} cannot be read: ${String(e)}`)
     }
     const uid = typeof process.getuid === 'function' ? process.getuid() : stat.uid
+    // Ours, a real folder, and no one else could write in it (0755): nothing can have been planted — private again.
+    if (stat.isDirectory() && stat.uid === uid && (stat.mode & 0o022) === 0 && (stat.mode & 0o077) !== 0) {
+        try {
+            fs.chmodSync(folder, 0o700)
+            stat = fs.lstatSync(folder)
+        } catch { /* refused below */ }
+    }
     if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
         throw new PtyDaemonEndpointError(`pty daemon socket folder ${folder} is not a private directory (it must be this user's, mode 0700)`)
     }
