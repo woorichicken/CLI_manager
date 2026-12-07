@@ -213,10 +213,10 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT 
 USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Mixkit «Kraft Twerk» (music in the intro film)
+## TybeDour «SongMoon 0061» (music in the intro film)
 
-- Project: Mixkit (mixkit.co) — stock music track «Kraft Twerk»
-- Used for: the soundtrack of the first-run intro film (`src/renderer/src/assets/onboarding-intro.mp4`, 22.6 s,
-  cut to ten bars and mixed with effects)
-- License: Mixkit Stock Music Free License — to be confirmed for redistribution inside an app before a release
-  (onboarding-1207: the license text is not in this repository yet)
+- Project: ccMixter — «SongMoon 0061» by TybeDour, https://ccmixter.org/files/TybeDour/56125
+- Used for: the soundtrack of the first-run intro film (`src/renderer/src/assets/onboarding-intro.mp4`, 22.3 s,
+  cut to the film's bars and mixed with sound effects made for the film)
+- License: Creative Commons CC0 1.0 Universal (public domain dedication) — "The artist has waived all rights."
+  (track page, read 2026-12-07). No attribution is required; it is listed here for provenance.
