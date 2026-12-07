@@ -196,7 +196,10 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   retried every second while it runs — never a second shell (before: two 10 s timeouts, then a shell in the app and the daemon's own left
   behind — T401 3a). The startup list is asked again for as long as the daemon is silent (the 30 s cap is gone — eighth
   follow-up #2): after 1.5 s the session's terminal says «Waiting for the terminal host» with «Start a new shell», which
-  starts that session alone in the app and leaves the host's shell running. New terminals: after a failed start or a spawn that timed out, they start in
+  starts that session alone in the app and gives the host's shell for it up: it is ended once the host answers — in
+  this run, or by the next launch (`abandoned`, 0600 in the daemon folder) — never one started for the session since,
+  as it is ended by its incarnation (QA-09, qa X17: left running, it ran on out of reach, and the next launch went back
+  to it and lost what was done in the new shell; T404 QA-09, T405 2). New terminals: after a failed start or a spawn that timed out, they start in
   the app for 30 s without asking (T399 6a). The same holds for the reattach after a gap or a dropped connection
   (seventh review): a timeout there asks again while our daemon runs; before, one timeout ended the pty as «the program
   ended» (exit -1) while the shell ran on and took keys (T403 2). A daemon that stays alive and never answers leaves
@@ -298,8 +301,10 @@ the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless s
   protocol starts — while `token` still holds what the earlier release wrote — each `v<n>.sock` of an earlier protocol
   is asked in its own hello (hello, list and shutdown kept their shape across 1–3). None running → told to end. Some →
   left running (they cannot be taken over — stage 2), counted, and their token kept beside ours (`token.v<n>`, 0600) so
-  they can be ended later from Settings (T404 QA-01). Orca does not take over a drained legacy daemon either; it
-  retires it.
+  they can be ended later from Settings (T404 QA-01). The protocol-2 daemon reads `token` again on every hello, so once
+  ours rewrote it, the kept one is refused: count, end and the start check try the kept token, then the shared file
+  (qa round 9: no Settings button, nothing could end it; T404 «QA-01 (qa round 9)», with the real old-p2 build). Orca
+  does not take over a drained legacy daemon either; it retires it.
 - **Going back to a release without the daemon** (QA-05): Settings says, while the switch is on, to quit or turn it off
   first. Off, while the host still runs terminals, «End N sessions kept running in the background» ends them and the
   host (each open one offers a new shell in the app), and an update with the switch off ends them as a quit does
@@ -323,7 +328,7 @@ What the feature adds, and what rolling back leaves:
 | | With the switch on | After rolling back |
 | --- | --- | --- |
 | `settings.keepSessionsAcrossRestarts` | `true` | `false` (the key stays) |
-| `<userData>/pty-daemon/` (0700): `v3.sock`, `token`, `token.v<n>`, `daemon.pid`, `daemon.identity`, `daemon.log` | present | the folder and `daemon.log` stay; the socket and token go with the daemon |
+| `<userData>/pty-daemon/` (0700): `v3.sock`, `token`, `token.v<n>`, `abandoned`, `daemon.pid`, `daemon.identity`, `daemon.log` | present | the folder and `daemon.log` stay; the socket and token go with the daemon |
 | `$TMPDIR/climanager-pty-<hash>/` (only when the socket path is over 103 bytes) | present | empty folder may stay |
 | A second launch on the same user data | hands over to the first | runs beside it, as before |
 | Processes | one daemon (`ELECTRON_RUN_AS_NODE`) + its shells | none |
