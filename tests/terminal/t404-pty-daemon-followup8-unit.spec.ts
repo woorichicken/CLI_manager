@@ -644,3 +644,80 @@ test.describe('QA-06: the socket folder removed while the daemon runs (qa G20d Â
         await removeFolderAndTakeOver(tempDir('whole'), (p) => p.dir)
     })
 })
+
+test.describe('QA-01: a daemon of an earlier protocol left by an update (Orca daemon-legacy-adapters.ts:16-54)', () => {
+    /** A daemon of protocol `protocol` on its own socket name, as an earlier release left it: hello, list, shutdown. */
+    function legacyDaemon(paths: PtyDaemonPaths, protocolNumber: number, token: string, live: number): { got: string[]; close: () => void } {
+        const got: string[] = []
+        fs.mkdirSync(path.dirname(paths.socket), { recursive: true, mode: 0o700 })
+        const server = net.createServer((socket) => {
+            let buffer = ''
+            socket.on('data', (chunk) => {
+                buffer += chunk.toString('utf8')
+                let at: number
+                while ((at = buffer.indexOf('\n')) >= 0) {
+                    const m = JSON.parse(buffer.slice(0, at))
+                    buffer = buffer.slice(at + 1)
+                    got.push(m.t)
+                    if (m.t === 'hello') {
+                        const ok = m.protocol === protocolNumber && m.token === token
+                        socket.write(JSON.stringify({ t: 'hello', ok, pid: 4242, protocol: protocolNumber, generation: 'old', ...(ok ? {} : { error: 'token' }) }) + '\n')
+                    } else if (m.t === 'list') {
+                        const terminals = Array.from({ length: live }, (_, i) => ({ id: `old-${i}`, pid: 5000 + i, cols: 80, rows: 24, exited: null }))
+                        socket.write(JSON.stringify({ t: 'reply', rid: m.rid, ok: true, terminals: [...terminals, { id: 'done', pid: 1, cols: 80, rows: 24, exited: { exitCode: 0 } }] }) + '\n')
+                    } else if (m.t === 'shutdown') {
+                        socket.end()
+                        server.close()
+                    }
+                }
+            })
+        })
+        server.listen(path.join(path.dirname(paths.socket), protocol.socketFileName(protocolNumber)))
+        return { got, close: () => server.close() }
+    }
+
+    test('one with no live terminal is asked to shut down before the new daemon starts', async () => {
+        const userData = tempDir('legacy0')
+        const paths = ptyDaemonPaths(userData)
+        fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+        fs.writeFileSync(paths.token, 'OLD-TOKEN\n', { mode: 0o600 })
+        const old = legacyDaemon(paths, 2, 'OLD-TOKEN', 0)
+        const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await client.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(client.daemon!.pid)
+        expect(old.got, 'asked with its own protocol, then told to end').toEqual(['hello', 'list', 'shutdown'])
+        expect(await client.legacyTerminalCount()).toBe(0)
+        client.disconnect()
+        old.close()
+    })
+
+    test('one still running terminals is left running, counted, and can be ended later with the token it was given', async () => {
+        const userData = tempDir('legacy2')
+        const paths = ptyDaemonPaths(userData)
+        fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+        fs.writeFileSync(paths.token, 'OLD-TOKEN\n', { mode: 0o600 })
+        const old = legacyDaemon(paths, 2, 'OLD-TOKEN', 2)
+        const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await client.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(client.daemon!.pid)
+        expect(old.got).toEqual(['hello', 'list'])
+        // The new daemon wrote its own token; the old one is kept beside it, private.
+        expect(fs.readFileSync(paths.token, 'utf8').trim()).not.toBe('OLD-TOKEN')
+        expect(await client.legacyTerminalCount()).toBe(2)
+        await client.endLegacy()
+        expect(old.got).toEqual(['hello', 'list', 'hello', 'list', 'hello', 'shutdown'])
+        expect(await client.legacyTerminalCount()).toBe(0)
+        client.disconnect()
+        old.close()
+    })
+})
