@@ -11,6 +11,8 @@ import { PhoneStep } from './PhoneStep'
 
 export interface WizardResult {
     mainAgent: AgentCli
+    /** the person chose it (clicked a card or went on with it) — a bare «Skip setup» does not set the + menu's order */
+    chosen: boolean
     agentFound: boolean
     skipped: boolean
     workspace: Workspace | null
@@ -75,6 +77,7 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
     const [workspace, setWorkspace] = useState<Workspace | null>(null)
     const [aiNote, setAiNote] = useState<string | null>(null)
     const [finishing, setFinishing] = useState(false)
+    const [busy, setBusy] = useState(false)
 
     useEffect(() => {
         let alive = true
@@ -89,10 +92,10 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
     }, [])
 
     const finish = async (skipped: boolean): Promise<void> => {
-        if (finishing) return
+        if (finishing || busy) return
         setFinishing(true)
         try {
-            await onDone({ mainAgent: agent, agentFound: statuses[agent] !== 'missing', skipped, workspace: skipped ? null : workspace })
+            await onDone({ mainAgent: agent, chosen: picked.current, agentFound: statuses[agent] !== 'missing', skipped, workspace: skipped ? null : workspace })
         } finally {
             setFinishing(false)
         }
@@ -100,7 +103,7 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
 
     useModalKeyboard(layerRef, dialogRef, true, {
         initialFocus: () => dialogRef.current?.querySelector<HTMLElement>('[data-wizard-next], [data-wizard-finish]') ?? null,
-        onEscape: () => { if (step > 0) setStep((step - 1) as Step) }
+        onEscape: () => { if (step > 0 && !busy) setStep((step - 1) as Step) }
     })
 
     const addFolder = async (): Promise<string | null> => {
@@ -123,7 +126,7 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
                 tools={tools}
                 selected={agent}
                 onSelect={(next) => { picked.current = true; setAgent(next) }}
-                onContinue={() => setStep(1)}
+                onContinue={() => { picked.current = true; setStep(1) }}
                 onSkipSetup={() => void finish(true)}
             />
         )
@@ -136,8 +139,9 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
                 onTurnOnControlApi={onTurnOnControlApi}
                 controlApiError={controlApiError}
                 onBack={() => setStep(1)}
+                onBusyChange={setBusy}
                 onNext={() => {
-                    void window.api.onboardingAiStatus().then((status) => setAiNote(status.apiOn && status.skillPath ? 'Skill installed' : null))
+                    void window.api.onboardingAiStatus(agent).then((status) => setAiNote(status.apiOn && status.skillPath ? 'Skill installed' : null))
                     setStep(3)
                 }}
             />
@@ -161,7 +165,7 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
                     <h3 className="mb-[18px] text-[13px] font-semibold tracking-wide text-gray-400">SET UP · {step + 1} OF 4</h3>
                     <StepList step={step} notes={notes} />
                     {step > 0 && (
-                        <button type="button" className="mt-auto self-start rounded px-1 py-0.5 text-xs text-gray-500 hover:text-gray-300" onClick={() => void finish(true)} data-wizard-skip-setup>
+                        <button type="button" disabled={busy} className="mt-auto self-start rounded px-1 py-0.5 text-xs text-gray-500 hover:text-gray-300 disabled:opacity-40" onClick={() => void finish(true)} data-wizard-skip-setup>
                             Skip setup
                         </button>
                     )}

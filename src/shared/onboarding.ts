@@ -38,7 +38,7 @@ export interface OnboardingState {
 }
 
 export interface OnboardingFinish {
-    mainAgent: AgentCli
+    mainAgent?: AgentCli
     skipped: boolean
 }
 
@@ -54,7 +54,7 @@ export function readOnboardingState(value: unknown): OnboardingState {
 }
 
 export function finishOnboarding(previous: OnboardingState, finish: OnboardingFinish, now: number): OnboardingState {
-    const next: OnboardingState = { ...previous, mainAgent: finish.mainAgent }
+    const next: OnboardingState = finish.mainAgent ? { ...previous, mainAgent: finish.mainAgent } : { ...previous }
     if (finish.skipped) next.skippedAt = now
     else {
         next.finishedAt = now

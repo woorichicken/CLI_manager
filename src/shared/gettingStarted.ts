@@ -36,6 +36,17 @@ export function skillInstallPaths(home: string): string[] {
     return ['.claude/skills', '.agents/skills', '.codex/skills', '.gemini/config/skills'].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
 }
 
+const AGENT_SKILL_DIRS: Record<AgentCli, readonly string[]> = {
+    claude: ['.claude/skills'],
+    codex: ['.agents/skills', '.codex/skills'],
+    agy: ['.gemini/config/skills'],
+    opencode: ['.agents/skills', '.config/opencode/skills']
+}
+
+export function skillInstallPathsFor(agent: AgentCli, home: string): string[] {
+    return AGENT_SKILL_DIRS[agent].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
+}
+
 export const CONTROL_API_WARNING = 'Turning it on starts a server on this Mac only (127.0.0.1, token-protected). An agent can then open, read and type into sessions here — including ones you opened.'
 
 /** What the «Connect an AI agent» step looks at right now; not stored — read again on every check. */

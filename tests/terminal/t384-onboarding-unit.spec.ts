@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { BUILTIN_AGENT_TEMPLATES, builtinTemplateOf, builtinTemplatesFor, unknownAgentCliStatuses } from '../../src/shared/gettingStarted'
+import { BUILTIN_AGENT_TEMPLATES, builtinTemplateOf, builtinTemplatesFor, skillInstallPathsFor, unknownAgentCliStatuses } from '../../src/shared/gettingStarted'
 import {
     SKILLS_CLI_AGENT,
     defaultMainAgent,
@@ -56,6 +56,9 @@ test.describe('stored state', () => {
         expect(finished).toEqual({ mainAgent: 'codex', finishedAt: 10, mapIntro: 'pending' })
         expect(finishOnboarding({ mapIntro: 'shown' }, { mainAgent: 'codex', skipped: false }, 20).mapIntro).toBe('shown')
         expect(finishOnboarding({}, { mainAgent: 'claude', skipped: true }, 30)).toEqual({ mainAgent: 'claude', skippedAt: 30 })
+        // a bare «Skip setup» chose nothing: the + menu keeps its order (independent review 12-07)
+        expect(finishOnboarding({ mainAgent: 'agy' }, { skipped: true }, 40)).toEqual({ mainAgent: 'agy', skippedAt: 40 })
+        expect(finishOnboarding({}, { skipped: true }, 40)).toEqual({ skippedAt: 40 })
     })
 
     test('the Map tip waits for a session on screen and nothing else of the first run', () => {
@@ -114,6 +117,27 @@ test.describe('skill installer', () => {
         expect(failed.status === 'failed' && failed.message.endsWith('ERR network unreachable')).toBe(true)
         const slow: InstallShell = async () => ({ code: null, stderr: '', timedOut: true })
         expect(await new SkillInstaller({ shell: 'sh', home: () => home, run: slow }).install('codex')).toMatchObject({ reason: 'timeout' })
+    })
+
+    test('each agent looks only where the skills CLI puts its skill', async () => {
+        expect(skillInstallPathsFor('agy', '/h')).toEqual(['/h/.gemini/config/skills/climanager-session/SKILL.md'])
+        expect(skillInstallPathsFor('claude', '/h')).toEqual(['/h/.claude/skills/climanager-session/SKILL.md'])
+        await writer('.claude/skills')('sh', '', 0)
+        const installer = new SkillInstaller({ shell: 'sh', home: () => home })
+        expect(installer.installedPath('claude')).not.toBeNull()
+        expect(installer.installedPath('codex')).toBeNull()
+        expect(installer.installedPath('agy')).toBeNull()
+    })
+
+    test('npx missing from the login shell is asked again in an interactive one (nvm in .zshrc)', async () => {
+        const calls: boolean[] = []
+        const run: InstallShell = async (shell, script, timeout, interactive) => {
+            calls.push(!!interactive)
+            if (!interactive) return { code: 127, stderr: 'zsh: command not found: npx', timedOut: false }
+            return writer('.agents/skills')(shell, script, timeout)
+        }
+        expect(await new SkillInstaller({ shell: 'sh', home: () => home, run }).install('codex')).toMatchObject({ status: 'installed' })
+        expect(calls).toEqual([false, true])
     })
 
     test('one install at a time', async () => {

@@ -215,6 +215,7 @@ test.describe('T385 first run', () => {
         expect(config.settings.hasCompletedOnboarding).toBe(true)
         expect(typeof config.onboarding.skippedAt).toBe('number')
         expect(config.onboarding.mapIntro).toBeUndefined()
+        expect(config.onboarding.mainAgent).toBeUndefined()
         await shot(page, 'skip-card')
         await page.waitForTimeout(2500)
         await expect(page.locator('[data-map-intro-tip]')).toHaveCount(0)

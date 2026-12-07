@@ -2905,7 +2905,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('onboarding-get', () => onboardingStore.get())
     ipcMain.handle('onboarding-finish', async (_e, request: unknown) => {
         const raw = (request ?? {}) as Partial<OnboardingFinish>
-        if (!isAgentCli(raw.mainAgent)) throw new Error('unknown agent')
+        if (raw.mainAgent !== undefined && !isAgentCli(raw.mainAgent)) throw new Error('unknown agent')
         const finish: OnboardingFinish = { mainAgent: raw.mainAgent, skipped: raw.skipped === true }
         const saved = (store.get('settings') as UserSettings | undefined) ?? ({} as UserSettings)
         store.set('settings', { ...saved, hasCompletedOnboarding: true })
@@ -2915,9 +2915,9 @@ app.whenReady().then(async () => {
         return { onboarding, gettingStarted: gettingStarted.get() }
     })
     ipcMain.handle('onboarding-map-intro-shown', () => onboardingStore.mapIntroShown())
-    ipcMain.handle('onboarding-ai-status', () => ({
+    ipcMain.handle('onboarding-ai-status', (_e, agent: unknown) => ({
         apiOn: controlApiServer.state().running,
-        skillPath: skillInstaller.installedPath()
+        skillPath: isAgentCli(agent) ? skillInstaller.installedPath(agent) : null
     }))
     ipcMain.handle('onboarding-install-skill', (_e, agent: unknown) =>
         isAgentCli(agent) ? skillInstaller.install(agent) : skillInstallFailure('failed', 'Unknown agent.'))
@@ -2933,7 +2933,8 @@ app.whenReady().then(async () => {
             return { success: false, error: 'That folder does not exist', errorType: 'UNKNOWN_ERROR' }
         }
         const workspaces = store.get('workspaces') as Workspace[]
-        const existing = workspaces.find((w) => w.path === dirPath && isProjectFolder(w))
+        const samePath = workspaces.filter((w) => w.path === dirPath && !w.parentWorkspaceId)
+        const existing = samePath.find(isProjectFolder) ?? samePath[0]
         if (existing) return { success: true, data: { workspace: existing, added: false } }
         const workspace: Workspace = { id: uuidv4(), name: dirPath.split('/').pop() || 'Untitled', path: dirPath, sessions: [], createdAt: Date.now() }
         store.set('workspaces', [...workspaces, workspace])

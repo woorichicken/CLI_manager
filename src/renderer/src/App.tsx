@@ -791,7 +791,7 @@ function App() {
     }, [])
 
     const handleFirstRunDone = async (result: WizardResult): Promise<void> => {
-        const { onboarding: next } = await window.api.onboardingFinish({ mainAgent: result.mainAgent, skipped: result.skipped })
+        const { onboarding: next } = await window.api.onboardingFinish({ mainAgent: result.chosen || !result.skipped ? result.mainAgent : undefined, skipped: result.skipped })
         setOnboarding(next)
         setMainAgent(next.mainAgent)
         setShowOnboarding(false)

@@ -14,9 +14,10 @@ interface AiStepProps {
     controlApiError: string | null
     onBack: () => void
     onNext: () => void
+    onBusyChange: (busy: boolean) => void
 }
 
-export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onNext }: AiStepProps) {
+export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onNext, onBusyChange }: AiStepProps) {
     const [apiOn, setApiOn] = useState(false)
     const [skillPath, setSkillPath] = useState<string | null>(null)
     const [turningOn, setTurningOn] = useState(false)
@@ -26,12 +27,13 @@ export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onN
     const command = skillInstallCommandFor(agent)
 
     const read = useCallback(async () => {
-        const status = await window.api.onboardingAiStatus()
+        const status = await window.api.onboardingAiStatus(agent)
         setApiOn(status.apiOn)
         setSkillPath(status.skillPath)
-    }, [])
+    }, [agent])
 
     useEffect(() => { void read() }, [read])
+    useEffect(() => { onBusyChange(installing) }, [installing, onBusyChange])
 
     const turnOn = async (): Promise<void> => {
         setTurningOn(true)
@@ -99,11 +101,11 @@ export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onN
                 </div>
             </div>
             <StepFooter
-                left={<button type="button" className={GHOST_BUTTON} onClick={onBack}>Back</button>}
+                left={<button type="button" className={GHOST_BUTTON} onClick={onBack} disabled={installing}>Back</button>}
                 right={(
                     <>
-                        {!done && <button type="button" className={GHOST_BUTTON} onClick={onNext} data-wizard-later>Do this later</button>}
-                        <button type="button" className={PRIMARY_BUTTON} disabled={!done} onClick={onNext} data-wizard-next>Next</button>
+                        {!done && <button type="button" className={GHOST_BUTTON} onClick={onNext} disabled={installing} data-wizard-later>Do this later</button>}
+                        <button type="button" className={PRIMARY_BUTTON} disabled={!done || installing} onClick={onNext} data-wizard-next>Next</button>
                     </>
                 )}
             />

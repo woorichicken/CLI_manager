@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { homedir } from 'os'
-import { SKILL_NAME, skillInstallPaths, type AgentCli } from '../shared/gettingStarted'
+import { SKILL_NAME, skillInstallPathsFor, type AgentCli } from '../shared/gettingStarted'
 import {
     finishOnboarding,
     readOnboardingState,
@@ -47,15 +47,15 @@ export interface ShellRun {
     timedOut: boolean
 }
 
-export type InstallShell = (shell: string, script: string, timeoutMs: number) => Promise<ShellRun>
+export type InstallShell = (shell: string, script: string, timeoutMs: number, interactive?: boolean) => Promise<ShellRun>
 
 const INSTALL_TIMEOUT_MS = 180_000
 const TAIL_LIMIT = 16 * 1024
 const NOT_FOUND_EXIT = 127
 
 // stdin closed: `npx` asks «Ok to proceed?» on a cold cache only when it has a terminal; detached so a timeout kills npm's children too
-const runLoginShell: InstallShell = (shell, script, timeoutMs) => new Promise((resolve) => {
-    const child = spawn(shell, ['-l', '-c', script], { stdio: ['ignore', 'ignore', 'pipe'], detached: true })
+const runLoginShell: InstallShell = (shell, script, timeoutMs, interactive) => new Promise((resolve) => {
+    const child = spawn(shell, interactive ? ['-i', '-l', '-c', script] : ['-l', '-c', script], { stdio: ['ignore', 'ignore', 'pipe'], detached: true })
     let stderr = ''
     let timedOut = false
     const timer = setTimeout(() => {
@@ -95,16 +95,16 @@ export class SkillInstaller {
             if (run.timedOut) return skillInstallFailure('timeout')
             if (run.code === NOT_FOUND_EXIT) return skillInstallFailure('no-npx')
             if (run.code !== 0) return skillInstallFailure('failed', lastLine(run.stderr))
-            const found = this.installedPath()
+            const found = this.installedPath(agent)
             return found ? { status: 'installed', path: found } : skillInstallFailure('not-found')
         } finally {
             this.running = false
         }
     }
 
-    installedPath(): string | null {
+    installedPath(agent: AgentCli): string | null {
         const exists = this.deps.exists ?? existsSync
-        return skillInstallPaths(this.home()).find((path) => exists(path)) ?? null
+        return skillInstallPathsFor(agent, this.home()).find((path) => exists(path)) ?? null
     }
 
     private home(): string {
@@ -113,7 +113,11 @@ export class SkillInstaller {
 
     private async execute(agent: AgentCli): Promise<ShellRun> {
         if (this.deps.testMode && this.deps.fake !== 'real') return this.fakeRun(agent)
-        return (this.deps.run ?? runLoginShell)(this.deps.shell, skillInstallCommandFor(agent), INSTALL_TIMEOUT_MS)
+        const run = this.deps.run ?? runLoginShell
+        const first = await run(this.deps.shell, skillInstallCommandFor(agent), INSTALL_TIMEOUT_MS)
+        // a login shell skips .zshrc, where nvm and similar put npx; the app's terminals are interactive
+        if (first.code !== NOT_FOUND_EXIT) return first
+        return run(this.deps.shell, skillInstallCommandFor(agent), INSTALL_TIMEOUT_MS, true)
     }
 
     private fakeRun(agent: AgentCli): ShellRun {
