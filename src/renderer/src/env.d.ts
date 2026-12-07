@@ -37,6 +37,8 @@ declare global {
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
             ptyDaemonKeptCount: () => Promise<number | null>
+            onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
+            startFreshTerminal: (id: string) => Promise<void>
             ptyDaemonEndKept: () => Promise<boolean>
             ptyDaemonLegacyCount: () => Promise<number>
             ptyDaemonEndLegacy: () => Promise<boolean>

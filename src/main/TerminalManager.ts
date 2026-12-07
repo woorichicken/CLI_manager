@@ -36,7 +36,9 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
-const ADOPT_WAIT_MS = 30_000
+/** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
+const HOST_WAIT_NOTICE_MS = 1_500
+const FRESH_IN_APP_LINE = '\x1b[2m[Started in the app — the terminal host did not answer. This shell will not survive an update.]\x1b[0m\r\n'
 /** Between tries at a daemon that is there but did not answer. */
 const DAEMON_RETRY_MS = 1_000
 const OUTPUT_FLUSH_BYTES = 256 * 1024
@@ -419,15 +421,67 @@ export class TerminalManager {
      * (Orca knows its owners from its own records; we only have the daemon's answer).
      */
     private async readAdoptable(daemon: PtyDaemonClient): Promise<Map<string, string>> {
-        const until = Date.now() + ADOPT_WAIT_MS
+        // No deadline (followup8 #2): read as «nothing», every session it holds would start a second shell. A session
+        // whose person does not want to wait starts one in the app instead (startFresh).
         for (;;) {
             const answer = await daemon.listForTakeover().catch(() => null)
             if (answer !== 'silent') return new Map((answer ?? []).map((t) => [t.id, t.gen]))
-            if (Date.now() >= until) {
-                console.warn('[TerminalManager] pty daemon is there but did not list its ptys; starting sessions without it')
-                return new Map()
-            }
             await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+        }
+    }
+
+    /** Sessions waiting on a silent host whose person chose a new shell here, and how to wake their wait. */
+    private freshAsked = new Map<string, () => void>()
+
+    private freshAsk(id: string): Promise<'fresh'> {
+        return new Promise((resolve) => {
+            const before = this.freshAsked.get(id)
+            this.freshAsked.set(id, () => {
+                before?.()
+                resolve('fresh')
+            })
+        })
+    }
+
+    /**
+     * «Start a new shell» on a session that waits on a silent terminal host (followup8 #2): only that session starts a
+     * shell, in the app; the host's shell is left alone — if the host answers later, this app does not take it over.
+     */
+    startFresh(id: string): void {
+        const wake = this.freshAsked.get(id)
+        this.freshAsked.delete(id)
+        this.startedFresh.add(id)
+        wake?.()
+    }
+
+    private startedFresh = new Set<string>()
+
+    /** Tell the windows a session waits on the host (true) or no longer does (false). */
+    private sayHostWaiting(id: string, waiting: boolean): void {
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send(`terminal-host-waiting-${id}`, waiting)
+        }
+    }
+
+    /** `work` while the host is silent; after HOST_WAIT_NOTICE_MS the windows show the wait and the way out. */
+    private async waitingOnHost<T>(id: string, work: Promise<T>): Promise<T | 'fresh'> {
+        if (this.startedFresh.has(id)) return 'fresh'
+        let said = false
+        const timer = setTimeout(() => {
+            said = true
+            this.sayHostWaiting(id, true)
+        }, HOST_WAIT_NOTICE_MS)
+        // Said again while it lasts: a window opened (or reloaded) during the wait learns it too.
+        const repeat = setInterval(() => {
+            if (said) this.sayHostWaiting(id, true)
+        }, DAEMON_RETRY_MS)
+        try {
+            return await Promise.race([work, this.freshAsk(id)])
+        } finally {
+            clearTimeout(timer)
+            clearInterval(repeat)
+            this.freshAsked.delete(id)
+            if (said) this.sayHostWaiting(id, false)
         }
     }
 
@@ -572,6 +626,7 @@ export class TerminalManager {
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.endedWithHost.delete(id)
+        this.startedFresh.delete(id)
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
@@ -727,11 +782,28 @@ export class TerminalManager {
 
     /** True when a pty the daemon kept from an earlier run was taken over; false when a new one started. */
     private async openPty(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
-        if (this.daemon && this.adoptable && (await this.adoptable).has(id)) {
-            ;(await this.adoptable).delete(id)
-            if (await this.adoptFromDaemon(id)) return true
+        if (this.daemon && this.adoptable) {
+            const adoptable = this.adoptable
+            const kept = await this.waitingOnHost(id, adoptable)
+            if (kept === 'fresh') {
+                // If the host answers later, its shell for this session is not taken over (and not ended).
+                void adoptable.then((ids) => ids.delete(id))
+                return this.startFreshInApp(id, cwd, cols, rows, shell)
+            }
+            if (kept.has(id)) {
+                kept.delete(id)
+                const taken = await this.waitingOnHost(id, this.adoptFromDaemon(id))
+                if (taken === 'fresh') return this.startFreshInApp(id, cwd, cols, rows, shell)
+                if (taken) return true
+            }
         }
         return this.spawnWithHistory(id, cwd, cols, rows, shell)
+    }
+
+    private async startFreshInApp(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+        const started = await this.spawnWithHistory(id, cwd, cols, rows, shell, { inApp: true })
+        if (this.terminals.has(id)) this.deliverOutput(id, FRESH_IN_APP_LINE)
+        return started
     }
 
     private async adoptFromDaemon(id: string): Promise<boolean> {
@@ -743,7 +815,7 @@ export class TerminalManager {
             } catch (e) {
                 // The daemon process is there and holds this session: wait for it, never start a second shell
                 // (Orca: an attach goes to the owner). It is given up only when the process is gone.
-                if ((e as Error)?.name === 'PtyDaemonSilentError' && !this.cancelledStarts.has(id)) {
+                if ((e as Error)?.name === 'PtyDaemonSilentError' && !this.cancelledStarts.has(id) && !this.startedFresh.has(id)) {
                     console.warn(`[TerminalManager] daemon attach(${id}) waits: ${(e as Error).message}`)
                     await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
                     continue
@@ -754,6 +826,12 @@ export class TerminalManager {
         }
         if (!taken) return false
         const { pty: daemonPty, attach } = taken
+        if (this.startedFresh.has(id)) {
+            // The person started a new shell here while this was asked: the host's one is left as it is.
+            daemonPty.confirmAttached()
+            this.daemon?.forget(id, daemonPty)
+            return false
+        }
         if (attach.exited) {
             // Ended while no app was there (a tombstone): not a running session, so it starts again — with its start
             // or resume command typed, as without the daemon (0008) — and its last screen is the history. Confirming
@@ -789,7 +867,7 @@ export class TerminalManager {
     }
 
     /** Starts a new pty; true only when the daemon already ran one with this id and it was taken over instead (R8). */
-    private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+    private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string, options: { inApp?: boolean } = {}): Promise<boolean> {
         const lastScreen = this.lastScreens.get(id)
         this.lastScreens.delete(id)
         try {
@@ -798,7 +876,7 @@ export class TerminalManager {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)
         }
-        if (this.daemon && this.daemonSpawnsNew) {
+        if (this.daemon && this.daemonSpawnsNew && !options.inApp) {
             try {
                 await this.createDaemonTerminal(id, cwd, cols, rows, shell)
                 return false

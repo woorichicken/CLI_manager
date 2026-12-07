@@ -5140,6 +5140,11 @@ ipcMain.handle('download-update', async () => {
 /** Long enough for every window to paint the "Installing update…" screen before main blocks. */
 const INSTALL_PAINT_DELAY_MS = 150
 
+// A session waiting on a silent terminal host: the person starts a new shell in the app instead (followup8 #2).
+ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
+    if (typeof id === 'string') terminalManager.startFresh(id)
+})
+
 // Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
 ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
 ipcMain.handle('pty-daemon-end-kept', async () => {

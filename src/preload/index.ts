@@ -75,6 +75,13 @@ const api = {
     getSettings: (): Promise<UserSettings> => ipcRenderer.invoke('get-settings'),
     saveSettings: (settings: UserSettings): Promise<boolean> => ipcRenderer.invoke('save-settings', settings),
     ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
+    onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void): (() => void) => {
+        const channel = `terminal-host-waiting-${id}`
+        const listener = (_e: unknown, waiting: boolean): void => callback(waiting)
+        ipcRenderer.on(channel, listener)
+        return () => ipcRenderer.removeListener(channel, listener)
+    },
+    startFreshTerminal: (id: string): Promise<void> => ipcRenderer.invoke('terminal-start-fresh', id),
     ptyDaemonEndKept: (): Promise<boolean> => ipcRenderer.invoke('pty-daemon-end-kept'),
     ptyDaemonLegacyCount: (): Promise<number> => ipcRenderer.invoke('pty-daemon-legacy-count'),
     ptyDaemonEndLegacy: (): Promise<boolean> => ipcRenderer.invoke('pty-daemon-end-legacy'),

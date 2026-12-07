@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
+import { HostWaitingNotice } from './HostWaitingNotice'
 import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon, ITerminalDimensions } from '@xterm/addon-fit'
@@ -1102,6 +1103,7 @@ export function TerminalView({
             onFocus={() => onFocus?.(id)}
         >
             <div className="w-full h-full" ref={terminalRef} />
+            <HostWaitingNotice id={id} />
 
             {/* Context Menu - rendered via Portal to avoid transform issues */}
             {contextMenu.visible && createPortal(
