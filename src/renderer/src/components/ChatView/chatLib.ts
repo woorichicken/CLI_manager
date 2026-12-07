@@ -508,14 +508,17 @@ export function returnedPromptTurns(turns: ConversationTurn[], returned: string 
 export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean } | { kind: 'file'; query: string; start: number }
 
 /**
- * `startOnly`: the agent completes `/` only opening the message (Antigravity CLI 1.5.25 — its menu stays shut for a
- * `/` after words or on a later line, 75c9209c), so ours does too.
+ * `builtinsAtStartOnly` (Antigravity CLI 1.5.25, 75c9209c): agy runs a built-in (`/help`) only opening the message,
+ * at offset 0 — a later one is words — but a skill anywhere after a space or a line break (it reads that skill's
+ * SKILL.md; measured 2026-12-07). So offset 0 completes everything and any other `/` after whitespace skills only.
  */
-export function activeTrigger(text: string, caret: number, codex: boolean, startOnly = false): Trigger | null {
+export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false): Trigger | null {
     const before = text.slice(0, caret)
-    if (startOnly) {
+    if (builtinsAtStartOnly) {
         const opening = /^\/([\w:.-]*)$/.exec(before)
         if (opening) return { kind: 'slash', prefix: '/', query: opening[1], start: 0 }
+        const later = /\s\/([\w:.-]*)$/.exec(before)
+        if (later) return { kind: 'slash', prefix: '/', query: later[1], start: caret - later[1].length - 1, inline: true }
         const atFile = /(?:^|\s)@([^\s@"]*)$/.exec(before)
         return atFile ? { kind: 'file', query: atFile[1], start: caret - atFile[1].length - 1 } : null
     }
@@ -559,16 +562,15 @@ interface PaintRange {
 }
 
 /** Where commandPieces' blue words stand (the rule is there). */
-function commandRanges(text: string, commands: ChatCommand[], codex: boolean, startOnly = false): PaintRange[] {
-    const opening = text.search(/\S/)
+function commandRanges(text: string, commands: ChatCommand[], codex: boolean, builtinsAtStartOnly = false): PaintRange[] {
+    // agy: offset 0, as its menu (` /help` opens nothing on 1.5.25)
+    const opening = builtinsAtStartOnly ? 0 : text.search(/\S/)
     const midPrefix = codex ? '$' : '/'
     const ranges: PaintRange[] = []
     for (const match of text.matchAll(COMMAND_WORD)) {
         const start = (match.index ?? 0) + match[1].length
         const prefix = match[2]
         const atOpening = start === opening
-        // agy: offset 0 only, as its menu (` /help` opens nothing on 1.5.25)
-        if (startOnly && start !== 0) continue
         const known = commands.some(
             (command) => command.name === match[3] && (command.trigger ?? '/') === prefix && (atOpening || (prefix === midPrefix && command.source !== 'builtin'))
         )
@@ -620,10 +622,10 @@ function cutPieces(text: string, ranges: PaintRange[]): { text: string; kind: Pa
  */
 export function composerPieces(
     text: string,
-    options: { commands: ChatCommand[] | null; codex: boolean; startOnly?: boolean; sessionName?: (ref: string) => string | undefined }
+    options: { commands: ChatCommand[] | null; codex: boolean; builtinsAtStartOnly?: boolean; sessionName?: (ref: string) => string | undefined }
 ): { text: string; kind: PaintKind | null }[] {
     const sessions = sessionRanges(text, options.sessionName)
-    const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.startOnly) : []
+    const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.builtinsAtStartOnly) : []
     const outside = commands.filter((command) => !sessions.some((session) => command.start < session.end && session.start < command.end))
     return cutPieces(text, [...sessions, ...outside].sort((a, b) => a.start - b.start))
 }

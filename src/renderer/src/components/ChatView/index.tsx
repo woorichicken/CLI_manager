@@ -998,7 +998,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             transport={transport}
                             agentName={agentName}
                             codex={agent === 'codex'}
-                            slashAtStartOnly={agent === 'agy'}
+                            builtinsAtStartOnly={agent === 'agy'}
                             working={working}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}

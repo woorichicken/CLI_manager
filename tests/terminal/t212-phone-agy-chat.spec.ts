@@ -249,7 +249,7 @@ test('T212 app: phone opens agy and OpenCode sessions in Chat, sends messages, a
     await expect(agyChat.getByTestId('chat-fork')).toHaveCount(0)
 
     const agyComposer = agyChat.getByTestId('chat-composer')
-    // the `/` menu opening the message (75c9209c), shut after words
+    // the `/` menu opening the message (75c9209c); after words a built-in opens nothing (no skill here)
     await agyComposer.fill('/cred')
     await expect(agyChat.getByTestId('chat-complete-row').filter({ hasText: '/credits' })).toHaveCount(1, { timeout: 10_000 })
     await agyComposer.fill('hi /cred')
