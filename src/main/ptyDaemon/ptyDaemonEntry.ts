@@ -967,6 +967,10 @@ async function main(): Promise<void> {
     }
     // A terminal's session must not end because the app's session (or its login window) went away.
     process.on('SIGHUP', () => log('SIGHUP ignored'))
+    // An app that finds this daemon running but its socket name gone asks it to listen again now, not on its next
+    // one-second look (QA-02 race). Until the watcher exists it does nothing — never the default «terminate».
+    let relistenNow: () => void = () => undefined
+    process.on('SIGUSR1', () => relistenNow())
     process.on('SIGTERM', () => {
         log('SIGTERM: ending every terminal')
         for (const h of [...hosted.values()]) dispose(h)
@@ -995,6 +999,11 @@ async function main(): Promise<void> {
      * holds is Orca's «ownership lost» (daemon-endpoint-ownership.ts:212-226): retire once the terminals end.
      */
     let republishFailedAt = 0
+    relistenNow = () => {
+        log('asked to listen again now')
+        republishFailedAt = 0
+        void watchSocket()
+    }
     const watchSocket = async (): Promise<void> => {
         if (retiring || republishing) return
         // Once it failed, try again now and then — not every second into the log.
@@ -1037,7 +1046,7 @@ async function main(): Promise<void> {
     // pid for this daemon (a recycled pid, another protocol's daemon).
     const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
     const writeIdentity = (): void => {
-        writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs }) + '\n')
+        writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs, relisten: 'SIGUSR1' }) + '\n')
         writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
     }
     writeIdentity()

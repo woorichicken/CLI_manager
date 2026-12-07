@@ -792,7 +792,8 @@ test.describe('QA-02 race: the socket deleted and the app launched within a seco
         test.setTimeout(60_000)
         const { client, paths } = await startDaemon()
         const daemon = client.daemon!.pid
-        const p = await client.spawn(shell('stuck', 'sleep 120'))
+        // It ignores the hangup the daemon's end gives it: only ending its process group stops it.
+        const p = await client.spawn(shell('stuck', "trap '' HUP; sleep 120 & wait"))
         pids.push(p.pid)
         client.disconnect()
         // Stopped: it cannot put its socket back (an older build that never watches it behaves the same).
@@ -812,5 +813,30 @@ test.describe('QA-02 race: the socket deleted and the app launched within a seco
         await expect.poll(() => alive(p.pid), { timeout: 10_000 }).toBe(false)
         expect(next.replacedHostAt, 'the client knows it replaced a host').not.toBeNull()
         next.disconnect()
+    })
+
+    test('the session that comes back on the new daemon says the host was restarted', async () => {
+        test.setTimeout(60_000)
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        const p = await client.spawn(shell('said', 'sleep 120'))
+        pids.push(p.pid)
+        client.disconnect()
+        process.kill(daemon, 'SIGSTOP')
+        fs.rmSync(paths.socket)
+        const { tm, mirror } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        try {
+            tm.setPtyDaemon(app, { spawnNew: true })
+            await (tm as any).attachView('said', os.tmpdir(), 80, 24)
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push((tm as any).terminals.get('said').pid, app.daemon!.pid)
+        expect(app.daemon!.pid).not.toBe(daemon)
+        await expect.poll(() => bufferText(mirrorTerm(mirror, 'said')), { timeout: 10_000 }).toContain('The terminal host was not answering and was restarted')
+        expect(alive(p.pid), 'the old shell is not left outside the app').toBe(false)
+        tm.killAll()
     })
 })

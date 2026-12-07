@@ -104,6 +104,10 @@ const RECOVER_ATTEMPTS = 5
 const RECOVER_RETRY_MS = 500
 /** `ps` reports elapsed time in whole seconds. */
 const START_TIME_TOLERANCE_MS = 3_000
+/** How long a running daemon whose socket name is gone has to put it back before it is ended (QA-02 race). */
+const RECLAIM_WAIT_MS = 3_000
+/** How long a daemon told to end (SIGTERM) has before it is killed. */
+const RECLAIM_END_WAIT_MS = 2_000
 
 /**
  * A connect that proves nothing listens there (Orca isDaemonGoneError, endpoint/identity/daemon-endpoint-errors.ts:
@@ -155,6 +159,42 @@ export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
 }
 
 export { PtyDaemonEndpointError, checkSocketFolder } from './socketFolder'
+
+/** Our daemon runs without its socket and would not end: no second daemon may start beside it. */
+export class PtyDaemonHostStuckError extends Error {
+    constructor(pid: number) {
+        super(`terminal host ${pid} runs without its socket and did not end`)
+    }
+}
+
+async function waitForExit(pid: number, ms: number): Promise<void> {
+    const until = Date.now() + ms
+    while (pidAlive(pid) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS))
+}
+
+/** The process groups of a process's direct children — a daemon's are its terminals' sessions. */
+function childProcessGroups(pid: number): number[] {
+    try {
+        const out = execFileSync('/bin/ps', ['-A', '-o', 'ppid=,pgid='], { encoding: 'utf8', timeout: 2_000 })
+        const groups = new Set<number>()
+        for (const line of out.split('\n')) {
+            const [ppid, pgid] = line.trim().split(/\s+/).map(Number)
+            if (ppid === pid && Number.isInteger(pgid) && pgid > 1 && pgid !== pid) groups.add(pgid)
+        }
+        return [...groups]
+    } catch {
+        return []
+    }
+}
+
+function pidAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
 
 function readTrimmed(file: string): string {
     try {
@@ -449,7 +489,7 @@ export class PtyDaemonClient {
      */
     async listForTakeover(): Promise<PtyDaemonTerminalInfo[] | null | 'silent'> {
         try {
-            await this.connectExisting()
+            await this.connectOrReclaim()
         } catch (e) {
             if (daemonGone(e)) return null
             return this.daemonAlive() ? 'silent' : null
@@ -491,7 +531,7 @@ export class PtyDaemonClient {
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
     async list(): Promise<PtyDaemonTerminalInfo[] | null> {
         try {
-            await this.connectExisting()
+            await this.connectOrReclaim()
         } catch {
             return null
         }
@@ -677,14 +717,90 @@ export class PtyDaemonClient {
         }
     }
 
-    private async connectOrLaunch(): Promise<void> {
+    /** When this client ended a running daemon that could not listen again (QA-02 race); null when it never did. */
+    replacedHostAt: number | null = null
+    private reclaiming: Promise<boolean> | null = null
+
+    /**
+     * Connect — and when there is no socket but our daemon of this protocol runs (daemon.pid + daemon.identity), get it
+     * back instead of reading «no daemon» and starting a second one beside it, whose shells no app would reach again
+     * (QA-02 race: the app launched within the old daemon's one-second look at its name).
+     */
+    private async connectOrReclaim(): Promise<void> {
         try {
             await this.connectExisting()
+        } catch (e) {
+            if (!daemonGone(e) || !this.daemonAlive()) throw e
+            if (!this.reclaiming) {
+                this.reclaiming = this.reclaim().finally(() => {
+                    this.reclaiming = null
+                })
+            }
+            if (!(await this.reclaiming)) throw e
+            await this.connectExisting()
+        }
+    }
+
+    /**
+     * Ask the running daemon to listen again now and wait RECLAIM_WAIT_MS for its socket. Not back: end it — its
+     * terminals with it — so the daemon that starts next is the only one (Orca ends a stale daemon it identified by its
+     * pid file: launch/daemon-stale-kill.ts:91-145, daemon-replacement-preflight.ts:229-231). True when it is back.
+     */
+    private async reclaim(): Promise<boolean> {
+        let pid: number
+        let relisten: unknown
+        try {
+            pid = Number(fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')[0])
+            relisten = JSON.parse(fs.readFileSync(path.join(this.paths.dir, 'daemon.identity'), 'utf8'))?.relisten
+        } catch {
+            return false
+        }
+        // A daemon from before it understood the signal would take it as «terminate»: it is only waited for.
+        if (relisten === 'SIGUSR1') {
+            try {
+                process.kill(pid, 'SIGUSR1')
+            } catch { /* gone meanwhile */ }
+        }
+        const until = Date.now() + RECLAIM_WAIT_MS
+        while (Date.now() < until) {
+            if (fs.existsSync(this.paths.socket)) return true
+            if (!pidAlive(pid)) return false
+            await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS))
+        }
+        console.warn(`[pty-daemon] daemon ${pid} runs but did not listen again within ${RECLAIM_WAIT_MS}ms; ending it and its terminals`)
+        // Its terminals' process groups, read now: SIGKILL ends the daemon without ending them, and a shell that
+        // ignores the hangup would stay outside every app.
+        const groups = childProcessGroups(pid)
+        try {
+            process.kill(pid, 'SIGTERM')
+        } catch { /* gone */ }
+        await waitForExit(pid, RECLAIM_END_WAIT_MS)
+        // As Orca (daemon-stale-kill.ts:112-139): identity again before SIGKILL, so a reused pid is never hit.
+        if (pidAlive(pid) && this.daemonAlive()) {
+            try {
+                process.kill(pid, 'SIGKILL')
+            } catch { /* gone */ }
+            await waitForExit(pid, RECLAIM_END_WAIT_MS)
+        }
+        for (const group of groups) {
+            try {
+                process.kill(-group, 'SIGKILL')
+            } catch { /* already ended with the daemon */ }
+        }
+        // A daemon that outlives SIGKILL keeps its name: no second one beside it (Orca: unconfirmed exit preserves ownership).
+        if (pidAlive(pid)) throw new PtyDaemonHostStuckError(pid)
+        this.replacedHostAt = Date.now()
+        return false
+    }
+
+    private async connectOrLaunch(): Promise<void> {
+        try {
+            await this.connectOrReclaim()
             void this.retireLegacy(false).catch(() => undefined)
             return
         } catch (e) {
             // Not a folder to trust: no daemon is started there either (the caller keeps ptys in the app).
-            if (e instanceof PtyDaemonEndpointError) throw e
+            if (e instanceof PtyDaemonEndpointError || e instanceof PtyDaemonHostStuckError) throw e
             // A daemon answered: its token is on the way (just published, or written again after a deletion).
             if (!(e instanceof PtyDaemonTokenRefusedError)) {
                 await this.retireLegacy(true).catch(() => undefined)

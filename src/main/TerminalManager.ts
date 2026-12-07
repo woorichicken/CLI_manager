@@ -38,6 +38,10 @@ const OUTPUT_FLUSH_MS = 4
 /** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
 /** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
 const HOST_WAIT_NOTICE_MS = 1_500
+/** A session started anew right after the app ended a daemon that would not listen again (QA-02 race). */
+const HOST_REPLACED_LINE = '\x1b[2m[The terminal host was not answering and was restarted — the shell that ran here before ended.]\x1b[0m\r\n'
+/** How long after such a replacement a session's first start is told so. */
+const HOST_REPLACED_NOTICE_MS = 60_000
 const FRESH_IN_APP_LINE = '\x1b[2m[Started in the app — the terminal host did not answer. This shell will not survive an update.]\x1b[0m\r\n'
 /** Between tries at a daemon that is there but did not answer. */
 const DAEMON_RETRY_MS = 1_000
@@ -456,6 +460,7 @@ export class TerminalManager {
     }
 
     private startedFresh = new Set<string>()
+    private toldHostReplaced = new Set<string>()
 
     /** Tell the windows a session waits on the host (true) or no longer does (false). */
     private sayHostWaiting(id: string, waiting: boolean): void {
@@ -815,7 +820,13 @@ export class TerminalManager {
                 if (taken) return true
             }
         }
-        return this.spawnWithHistory(id, cwd, cols, rows, shell)
+        const started = await this.spawnWithHistory(id, cwd, cols, rows, shell)
+        const replacedAt = this.daemon?.replacedHostAt ?? null
+        if (replacedAt !== null && Date.now() - replacedAt < HOST_REPLACED_NOTICE_MS && this.terminals.has(id) && !this.toldHostReplaced.has(id)) {
+            this.toldHostReplaced.add(id)
+            this.deliverOutput(id, HOST_REPLACED_LINE)
+        }
+        return started
     }
 
     private async startFreshInApp(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
