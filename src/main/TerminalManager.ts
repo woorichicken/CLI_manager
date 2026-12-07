@@ -1151,7 +1151,8 @@ export class TerminalManager {
                 // A view resized while the connection was down (only a visible view resizes — invariant 2): that size
                 // was dropped, so the pty is asked again now. Otherwise another app may have resized it meanwhile, and
                 // what getSize answers (phone, Control API) is the pty's.
-                const unsent = daemonPty.unsentSize
+                // Not only dropped (unsentSize): one written into a dying connection never got a confirmation either.
+                const unsent = daemonPty.unsentSize ?? daemonPty.requestedSize
                 daemonPty.unsentSize = null
                 if (unsent && (unsent.cols !== attach.cols || unsent.rows !== attach.rows)) {
                     daemonPty.resize(unsent.cols, unsent.rows)

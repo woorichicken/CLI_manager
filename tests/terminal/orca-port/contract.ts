@@ -88,7 +88,11 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
             output: ['data', 'gen', 'id'],
             exit: ['exitCode', 'gen?', 'id', 'signal?'],
             saved: ['gen', 'id', 'rows'],
-            gap: ['dropped', 'gen', 'id']
+            gap: ['dropped', 'gen', 'id'],
+            // Added without a bump (followup8 #6, like #9's optional exitedAt): a client of protocol 3 that does not know
+            // it ignores it, and one that does never needs it from an older daemon. A bump would strand every running
+            // daemon and its shells (QA-01).
+            size: ['cols', 'gen', 'id', 'rows']
         },
         attach: ['cols', 'exited', 'gen', 'pid', 'rows', 'snapshot', 'title?'],
         terminalInfo: ['cols', 'exited', 'gen', 'id', 'pid', 'rows']

@@ -122,6 +122,11 @@ export class DaemonPty {
      * (Orca: resize notifications can be dropped — daemon-pty-session-control.ts:315-318).
      */
     unsentSize: { cols: number; rows: number } | null = null
+    /** The last size asked that the daemon has not confirmed (`size`); a reattach asks it again if the pty differs. */
+    requestedSize: { cols: number; rows: number } | null = null
+    /** @internal A resize went out since the last attach — a reattach does not send the wanted size twice. */
+    resizedSinceAttach = false
+    private resendsLeft = 0
     /** A Cmd+K asked while there was no connection: sent before the pty is attached again, so its copy comes back clear. */
     unsentClear = false
     /** @internal Killed by this app: a recovery does not attach to it again. */
@@ -155,7 +160,23 @@ export class DaemonPty {
     }
 
     resize(cols: number, rows: number): void {
+        this.requestedSize = { cols, rows }
+        this.resendsLeft = 1
+        this.resizedSinceAttach = true
         this.unsentSize = this.client.send({ t: 'resize', id: this.id, cols, rows, ...this.fence() }) ? null : { cols, rows }
+    }
+
+    /** @internal The daemon says what it applied: confirmed, or asked once more when it is not what was asked. */
+    appliedSize(cols: number, rows: number): void {
+        const wanted = this.requestedSize
+        if (!wanted) return
+        if (wanted.cols === cols && wanted.rows === rows) {
+            this.requestedSize = null
+            return
+        }
+        if (this.resendsLeft <= 0) return
+        this.resendsLeft--
+        this.client.send({ t: 'resize', id: this.id, cols: wanted.cols, rows: wanted.rows, ...this.fence() })
     }
 
     kill(): void {
@@ -700,8 +721,15 @@ export class PtyDaemonClient {
                     p.emitExit({ exitCode: -1 })
                     return
                 }
+                p.resizedSinceAttach = false
                 if (p.onReattached) await p.onReattached(reply.attach)
                 else p.confirmAttached()
+                // A size the daemon never confirmed: dropped with the connection, or written into one that was dying.
+                const wanted = p.unsentSize ?? p.requestedSize
+                p.unsentSize = null
+                if (wanted && !p.resizedSinceAttach && (wanted.cols !== reply.attach.cols || wanted.rows !== reply.attach.rows)) {
+                    p.resize(wanted.cols, wanted.rows)
+                }
                 return
             }
         } finally {
@@ -738,6 +766,9 @@ export class PtyDaemonClient {
                 return
             case 'saved':
                 this.ptyFor(m)?.onScreenSaved?.(m.rows)
+                return
+            case 'size':
+                this.ptyFor(m)?.appliedSize(m.cols, m.rows)
                 return
             case 'gap': {
                 const p = this.ptyFor(m)

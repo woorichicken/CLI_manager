@@ -597,17 +597,19 @@ function handle(client: net.Socket, m: ClientMessage): void {
         case 'resize': {
             const h = current(m.id, m.gen)
             if (!h) return gone(client, m.id, m.gen)
-            if (h.exited || !isPtySize(m.cols, m.rows)) return
+            const applied = (): void => send(client, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
+            if (h.exited || !isPtySize(m.cols, m.rows)) return applied()
             // Before the program can answer: its next wipe is the repaint for this size.
             h.guard.resized(m.rows)
             try {
                 h.pty.resize(m.cols, m.rows)
             } catch (e) {
                 if (!/EBADF|ESRCH/.test(String(e))) log(`resize ${m.id} failed: ${String(e)}`)
-                return
+                return applied()
             }
             h.cols = m.cols
             h.rows = m.rows
+            applied()
             // After the output that came before it is parsed: xterm parses writes later (in slices, yielding under load),
             // and a resize applied now laid that old-size output into the new size — under CPU load T388 flap-width lost
             // 0–2 more markers at the scrollback cap, a different number each run. Same function as the app's mirror and

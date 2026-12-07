@@ -123,6 +123,11 @@ export type DaemonMessage =
      * kept a tail (Orca keep-tail `dataGap`): `dropped` bytes are missing before the output that follows.
      */
     | { t: 'gap'; id: string; gen: string; dropped: number }
+    /**
+     * The size the pty has after a resize this client asked for — also when it could not be applied (Orca
+     * getAppliedSize, headless-emulator.ts:239-242). Optional: a client that does not know it ignores it.
+     */
+    | { t: 'size'; id: string; gen: string; cols: number; rows: number }
 
 export interface PtyDaemonAttach {
     pid: number
