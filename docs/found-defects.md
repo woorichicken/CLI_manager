@@ -54,15 +54,15 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 ### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
 - Date: 2026-12-06
 - Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.
-- What: 같은 userData 로 앱이 둘 뜨면 둘 다 같은 셸을 이어 받고 입력도 둘 다 간다(T393 two apps). 한쪽이 창 크기를 바꾸면 다른 쪽 화면은 옛 크기로 접힌다. 크로스 리뷰 R7.
-- Surfaced by: pty-daemon-review-result-1206 R7 · T393.
+- What: 같은 userData 로 앱이 둘 뜨면 둘 다 같은 셸을 이어 받고 입력도 둘 다 간다(T416 two apps). 한쪽이 창 크기를 바꾸면 다른 쪽 화면은 옛 크기로 접힌다. 크로스 리뷰 R7.
+- Surfaced by: pty-daemon-review-result-1206 R7 · T416.
 - Fix direction: 사람이 정할 것 — 앱 단일 인스턴스 잠금 또는 데몬이 크기 변경을 모든 클라이언트에 방송.
 
 ### ❓ Claude 2.1.337 fullscreen 렌더러 — 터미널에 스크롤백이 남지 않는다
 - Date: 2026-12-06
 - Where: Claude Code 2.1.337 이 체험으로 스스로 켜는 `tui: fullscreen`(대체 화면 `ESC[?1049h`, Claude 가 스크롤을 직접 가짐). 이 맥 `~/.claude.json` `fullscreenUpsellSeenCount` 3.
-- What: 데몬이든 앱이든 대체 화면에는 스크롤백이 없어, 앱을 다시 띄우면 마지막 화면만 보인다(T392: 대화 기록 200줄 · 화면 41행). 데몬 결함은 아니고 `tui: default` 면 200줄이 모두 남는다. 앱의 히스토리 복원(0008)·Chat 아닌 터미널 스크롤이 이 모드에서 뜻이 없다.
-- Surfaced by: pty-daemon-develop-1206 3단계(T392 `T392_TAP` 녹화에 1049h).
+- What: 데몬이든 앱이든 대체 화면에는 스크롤백이 없어, 앱을 다시 띄우면 마지막 화면만 보인다(T415: 대화 기록 200줄 · 화면 41행). 데몬 결함은 아니고 `tui: default` 면 200줄이 모두 남는다. 앱의 히스토리 복원(0008)·Chat 아닌 터미널 스크롤이 이 모드에서 뜻이 없다.
+- Surfaced by: pty-daemon-develop-1206 3단계(T415 `T415_TAP` 녹화에 1049h).
 - Fix direction: 사람이 정할 것 — 그대로 둘지, 세션 시작 명령에 `--settings '{"tui":"default"}'` 를 권할지.
 
 ### 🐛 Chat — Stop 이 숨긴 프롬프트만 남은 대화는 여전히 빈 칸

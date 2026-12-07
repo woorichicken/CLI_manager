@@ -633,7 +633,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
             h.rows = m.rows
             applied()
             // After the output that came before it is parsed: xterm parses writes later (in slices, yielding under load),
-            // and a resize applied now laid that old-size output into the new size — under CPU load T388 flap-width lost
+            // and a resize applied now laid that old-size output into the new size — under CPU load T411 flap-width lost
             // 0–2 more markers at the scrollback cap, a different number each run. Same function as the app's mirror and
             // the renderer (rendering invariant 7).
             h.mirror.write('', () => {
@@ -703,7 +703,7 @@ function serve(client: net.Socket): void {
     client.on('data', (chunk: string) => {
         if (client.destroyed) return
         // No line ends in this chunk: only count it. Scanning and measuring the whole buffer on every chunk made a
-        // 66 MB line cost minutes of CPU before the limit was reached (T391 S2).
+        // 66 MB line cost minutes of CPU before the limit was reached (T414 S2).
         // Before hello a line is the hello, a few dozen bytes: a peer without the token is not let grow it (Orca reads
         // the hello within 64 KiB — native orca-terminal-host framing.rs:6).
         const limit = authed ? PTY_DAEMON_MAX_LINE_BYTES : PTY_DAEMON_MAX_HELLO_LINE_BYTES

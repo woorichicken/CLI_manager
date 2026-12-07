@@ -4,7 +4,7 @@
   `native/orca-terminal-host/tests/daemon_integration.rs` (4 tests).
 - **Source B:** herdr docs `session-state.mdx`, `persistence-remote.mdx`, Apache-2.0 — rules turned into cases.
 - **Target:** `src/main/ptyDaemon/{protocol,ptyDaemonEntry,PtyDaemonClient}.ts`, `TerminalManager.ts`, decision 0023.
-- **Date:** 2026-12-06. Ported in T389 (`../t389-orca-port-unit.spec.ts`, group files in this folder — see
+- **Date:** 2026-12-06. Ported in T412 (`../t412-orca-port-unit.spec.ts`, group files in this folder — see
   [`SOURCE.md`](SOURCE.md)); the per-row tables below are as first catalogued, the summary is after the review fixes.
 - **Our code as read:** commit `384feb17` (and `out/main/ptyDaemon.js` built from it). Every `file:line` below and
   every «today» / probe result refers to that commit. While this catalogue was written, uncommitted changes appeared
@@ -30,7 +30,7 @@ the snapshot file's `for` loop is one call site (5 generated cases, listed insid
 
 **Current — the Orca-design pass (2026-12-07, protocol 2; protocol 3 since the fifth review changed only the contract
 row's shapes, no row moved) — `~/briefs/pty-daemon-orca-dev-1206.md`.** The counts further down are earlier states,
-kept as a record; this table and the «T389 runs 81 tests» line below it are the ones that hold.
+kept as a record; this table and the «T412 runs 81 tests» line below it are the ones that hold.
 
 | Source | Original cases | port | fixme | n/a |
 | --- | ---: | ---: | ---: | ---: |
@@ -50,13 +50,13 @@ kept as a record; this table and the «T389 runs 81 tests» line below it are th
 - Fenced kill / incarnations: the design-difference row below changed (we now have `gen` on every message and a
   fenced `kill`), but the `daemon-fenced-termination` rows stay n/a — they test idle-guarded ends, agent owners and
   process inspection, which we still do not have.
-- T389 runs 81 tests: 50 pass, 0 `test.fail`, 31 `test.fixme`. T397 (`../t397-pty-daemon-orca-design-unit.spec.ts`)
+- T412 runs 81 tests: 50 pass, 0 `test.fail`, 31 `test.fixme`. T397 (`../t397-pty-daemon-orca-design-unit.spec.ts`)
   holds the cases this pass found by design rather than by a ported Orca test (incarnation exit, dropped-connection
   spawn adopted, token race, protocol-1 daemon left alone).
 
 ### Earlier counts (record — superseded by the table above)
 
-After the cross-review fixes (working tree on top of `384feb17`: R1, R4, R5, R6, S1, S2), as ported in T389:
+After the cross-review fixes (working tree on top of `384feb17`: R1, R4, R5, R6, S1, S2), as ported in T412:
 
 | Source | Original cases | port | fixme | n/a |
 | --- | ---: | ---: | ---: | ---: |
@@ -85,7 +85,7 @@ As first catalogued (against `384feb17` alone): 23 / 23 / 230, 2 / 1 / 1, 9 / 2 
   and are plain tests.
 - The 65535×65535 half of the Rust torture row stays a fixme: run as-is it would make the daemon allocate ~51 GB.
 
-Then (superseded): T389 ran 77 tests: 40 pass, 5 `test.fail`, 32 `test.fixme` (the snapshot loop row generates 5
+Then (superseded): T412 ran 77 tests: 40 pass, 5 `test.fail`, 32 `test.fixme` (the snapshot loop row generates 5
 fixme tests; each `it.each` row is one test).
 
 **Known gap in both the daemon and main's mirror (not a ported row):** G14 — the attach snapshot is the stock
@@ -231,7 +231,7 @@ analogue worth keeping — file modes of what the daemon *does* write — is lis
 | terminal-history-log · rejects the whole log on a batch sequence gap | n/a | same |
 | terminal-history-log · truncates a torn final frame and keeps the complete prefix | n/a | same |
 | terminal-history-log · treats a record frame before any batch frame as unreadable | n/a | same |
-| terminal-history-permissions · pins 0o700 on the session directory and 0o600 on meta.json | n/a | no session dirs (analogue: `pty-daemon/` 0700 — T386 checks socket and token) |
+| terminal-history-permissions · pins 0o700 on the session directory and 0o600 on meta.json | n/a | no session dirs (analogue: `pty-daemon/` 0700 — T409 checks socket and token) |
 | terminal-history-permissions · pins 0o600 on checkpoint.json, which holds verbatim scrollback | n/a | same |
 | terminal-history-permissions · pins 0o600 on output.log | n/a | same (analogue: `daemon.log` — G10) |
 | terminal-history-permissions · tightens a checkpoint tmp left behind by an older daemon before renaming it | n/a | no tmp files (analogue G10: pre-existing files are not tightened) |
@@ -482,7 +482,7 @@ user types; typed input resumes a *draining* consumer without shedding. Our daem
 
 | Test | Class | Restated against our daemon (inputs · expected · today) |
 | --- | --- | --- |
-| `daemon_protocol_v66_pty_lifecycle_binary_v1_and_occupied_exit_20` | port (parts) | **a.** Start a second daemon on the same socket while the first serves → it exits (Orca: code 20; ours: code 0 with log `another daemon serves this socket`) and the first still answers `list` · today PASS (probe 4: even a SIGSTOPped first daemon made the second exit 0 — see G8). **b.** `daemon.pid` = `<pid>\n<generation>\n`, generation equals `hello.generation` · PASS by reading. **c.** `spawn {id:'s1', file:'/bin/sh', cols:80, rows:24, cwd:<tmp>, history:'SEEDED_LINE\r\n'}` → reply ok with numeric `pid`. **d.** `input` `printf '\033]7;file://localhost/tmp/rust-pty\007\033[32m%s%s 🐳\033[0m\n' ORCA_RUST _OK\n` → `output` contains `ORCA_RUST_OK` and `🐳` within 5 s (Orca's `rawLength == UTF-16 length` and `seq` monotonic: n/a). **e.** A second client `attach {id:'s1'}` → `attach.snapshot` contains `SEEDED_LINE` and `ORCA_RUST_OK` (Orca's `cwd == /tmp/rust-pty` from OSC 7: n/a — no cwd tracking). **f.** `resize {s1,100,30}` → `list` shows `cols 100, rows 30`; `list` has 1 terminal. **g.** n/a: visibleProjection, confirmShellForeground, getForegroundProcess, inspectProcess, cancelProcessInspection, closeStartupQueryAuthority, takePendingOutput, fenced kill (unsupported/attached/replaced/ended/already_exited), agentSessionEnsure. **h.** Orca auto-prunes a naturally exited session from `listSessions`. Ours kept it with `exited` until `kill`; since the fourth review (2026-12-07) ours prunes it too once a client heard the exit (one with no client stays as a bounded tombstone — T398 1b): `spawn {id:'ephemeral', …, 'echo BYE && exit 0'}` → `exit {exitCode:0}` → `list` is `['s1']`. **i.** `shutdown` → daemon process exits 0. Today: c–f, h, i expected PASS (not run as one test; T386 covers parts) |
+| `daemon_protocol_v66_pty_lifecycle_binary_v1_and_occupied_exit_20` | port (parts) | **a.** Start a second daemon on the same socket while the first serves → it exits (Orca: code 20; ours: code 0 with log `another daemon serves this socket`) and the first still answers `list` · today PASS (probe 4: even a SIGSTOPped first daemon made the second exit 0 — see G8). **b.** `daemon.pid` = `<pid>\n<generation>\n`, generation equals `hello.generation` · PASS by reading. **c.** `spawn {id:'s1', file:'/bin/sh', cols:80, rows:24, cwd:<tmp>, history:'SEEDED_LINE\r\n'}` → reply ok with numeric `pid`. **d.** `input` `printf '\033]7;file://localhost/tmp/rust-pty\007\033[32m%s%s 🐳\033[0m\n' ORCA_RUST _OK\n` → `output` contains `ORCA_RUST_OK` and `🐳` within 5 s (Orca's `rawLength == UTF-16 length` and `seq` monotonic: n/a). **e.** A second client `attach {id:'s1'}` → `attach.snapshot` contains `SEEDED_LINE` and `ORCA_RUST_OK` (Orca's `cwd == /tmp/rust-pty` from OSC 7: n/a — no cwd tracking). **f.** `resize {s1,100,30}` → `list` shows `cols 100, rows 30`; `list` has 1 terminal. **g.** n/a: visibleProjection, confirmShellForeground, getForegroundProcess, inspectProcess, cancelProcessInspection, closeStartupQueryAuthority, takePendingOutput, fenced kill (unsupported/attached/replaced/ended/already_exited), agentSessionEnsure. **h.** Orca auto-prunes a naturally exited session from `listSessions`. Ours kept it with `exited` until `kill`; since the fourth review (2026-12-07) ours prunes it too once a client heard the exit (one with no client stays as a bounded tombstone — T398 1b): `spawn {id:'ephemeral', …, 'echo BYE && exit 0'}` → `exit {exitCode:0}` → `list` is `['s1']`. **i.** `shutdown` → daemon process exits 0. Today: c–f, h, i expected PASS (not run as one test; T409 covers parts) |
 | `torture_concurrent_spawn_stalled_client_bg_jobs_and_dos_guards` | port (parts) | **a.** A pre-auth connection writes 80 KiB of `x` with no newline → daemon does not crash · today PASS, but the connection stays open with no deadline (G6). **b.** One client stops reading (control + data on one socket for us) while a healthy client connects → healthy `hello` ok and `list` answered within 8 s · today PASS (22 ms) — but the stalled client's queue grows without bound (G4). **c.** Six concurrent connections, each `hello` then `spawn {id:'race', file:'/bin/sh', cols:80, rows:24}` → exactly **one** `ok:true` with a pid, five `ok:false` `terminal race is already running` (Orca: all ok, one `isNew`, one pid) · today expected PASS (`ptyDaemonEntry.ts:92-93`, single-threaded). **d.** `spawn` with `cols 65535, rows 65535` → `ok:false` · today **FAIL** — no bounds in the daemon; do **not** run as-is (an xterm buffer of that size is ~51 GB). Probe with small bad values: `0×0` and `-1×5` were **accepted** (`ok:true`, listed with those sizes); `1.5×2.5` and `'abc'` → `ok:false Invalid array length` (G2). **e.** background-job detection: n/a. **f.** `kill {race}` then `shutdown` → exit 0 |
 | `live_pty_handover_across_three_daemons_preserves_pids_env_cwd_and_io` | fixme | stage 2 (handover). Values for later: 10 shells `/bin/sh` 80×24 in one dir, each fed `export HANDOVER_TOKEN=SECRET_i; printf '\033]7;file://localhost/tmp/ho-i\007BEFORE_i\n'\n`; wait until each snapshot contains `BEFORE_i`; hand d1 → d2, d1 exits 0; d2 → d3, d2 exits 0; on d3 `list` has 10; each attach: same pid, snapshot contains `BEFORE_i`; `resize 100×30`; `input` `echo AFTER_${HANDOVER_TOKEN}_PID=$$\n` → snapshot contains `AFTER_SECRET_i_PID=<original pid>` within 5 s; `shutdown` kills all, exit 0 |
 | `windows_named_pipe_conpty_and_binary_v1_stream_no_deadlock` | n/a | Windows named pipe / ConPTY |
@@ -493,17 +493,17 @@ user types; typed input resumes a *draining* consumer without shedding. Our daem
 
 | Rule (source) | Class | Restated case for us · today |
 | --- | --- | --- |
-| H1 «Plain update installs the new client and keeps endpoint-generation-1 servers running» (session-state, Live handoff) | port | app SIGKILL + restart with the same `PTY_DAEMON_PROTOCOL` → the same daemon pid (`daemon.pid`) and `hello.generation`; the shell's `echo $$` unchanged · T386 «outlives a killed app» covers it |
+| H1 «Plain update installs the new client and keeps endpoint-generation-1 servers running» (session-state, Live handoff) | port | app SIGKILL + restart with the same `PTY_DAEMON_PROTOCOL` → the same daemon pid (`daemon.pid`) and `hello.generation`; the shell's `echo $$` unchanged · T409 «outlives a killed app» covers it |
 | H2 «A version difference alone does not replace or restart a running remote server» (persistence-remote) | port | an app build with a different version but the same protocol reuses the running daemon (same pid/generation); nothing sends `shutdown` · today PASS by design (socket name carries only the protocol); not tested across builds — 0023 «Not known yet: a real Squirrel.Mac update» |
 | H3 «A stop is required only for the one-time upgrade from a pre-generation-1 server» (session-state) | port | protocol bump: a client with protocol N+1 gets `error:'protocol'` and the v1 daemon keeps its ptys; the new app starts `v<N+1>.sock` beside it · today PASS for the refusal (probe); the new-socket part by reading (`socketFileName`) |
 | H4 «On Linux and macOS, the server ignores SIGHUP … use `server stop` or SIGTERM; shutdown logs record the reason» (persistence-remote) | port | SIGHUP to the daemon → alive, log `SIGHUP ignored`; SIGTERM → every pty ended, log `SIGTERM: ending every terminal`, exit 0 · today PASS (probe 3) — but «every pty ended» is SIGHUP-only (G5) |
 | H5 «Handoff … transfers live panes … in-flight requests, waits, subscription streams, client sockets … may be interrupted; clients should reconnect» | fixme | stage 2 |
 | H6 «Updated Unix servers can send more than 64 panes in one handoff by transferring them in batches» | fixme | stage 2 (fd passing over `SCM_RIGHTS` has per-message fd limits — batch) |
 | H7 «Remote attach asks before stopping a server … The default answer is No; stopping the server ends its pane processes» | port | a newer-protocol app never sends `shutdown`/`kill` to an older daemon (it cannot even greet it) · today PASS by design |
-| H8 «Removing a saved machine only disconnects the client; it does not stop that machine's sessions» | port | `PtyDaemonClient.disconnect()` (the `install-update` path, `killAll({ keepDaemonPtys: true })`) → daemon ptys keep running, no `kill` sent; the next client's `list` shows them `exited: null` · T386 covers the kill path; the clean-disconnect path by reading (`TerminalManager.killAll`) |
+| H8 «Removing a saved machine only disconnects the client; it does not stop that machine's sessions» | port | `PtyDaemonClient.disconnect()` (the `install-update` path, `killAll({ keepDaemonPtys: true })`) → daemon ptys keep running, no `kill` sent; the next client's `list` shows them `exited: null` · T409 covers the kill path; the clean-disconnect path by reading (`TerminalManager.killAll`) |
 | H9 «Only one writable direct attach client owns input and resize for a terminal. Use --takeover» | n/a | one app per userData (single-instance lock) is the only client; phone and Control API go through the app. (Two clients today both write and resize; last resize wins) |
 | H10 «Multiple observers can watch the same terminal without taking input, resize …» | n/a | no observer role |
-| H11 «Detach and reattach … recent screen returns from the live terminal; processes keep running» | port | T386 «second client attaching mid-stream gets history then live output with no gap and no repeat» (400 ticks) |
+| H11 «Detach and reattach … recent screen returns from the live terminal; processes keep running» | port | T409 «second client attaching mid-stream gets history then live output with no gap and no repeat» (400 ticks) |
 | H12 «If a saved directory is unavailable or the shell cannot start, the pane stays … with an error instead of disappearing» | port | `spawn` with `cwd:'/nonexistent/dir'` → daemon keeps serving and the client is told: today the reply is `ok:true` with a pid, then `exit {exitCode:1}` arrives (probe 3) — the app shows an exited session rather than falling back to an in-app pty. Assert: one `exit`, daemon alive |
 | H13 «Endpoint generation» (stable endpoint across versions) | port | `hello.generation` is random per daemon start: same across reconnects to one daemon, different after the daemon is killed and restarted · today PASS by reading (`ptyDaemonEntry.ts:43`); note nothing in the app reads it (G13) |
 
@@ -612,7 +612,7 @@ its terminal host or session is gone») so the UI does not call it a stop. Also 
 `223-224`, `240`, `243-244`). Orca's request router turns a write to a lost session into a host-loss exit. With one
 in-order socket the app rarely sends to a gone id, so this is low.
 
-**G9 — the relocated socket folder is not verified before the token is sent.** (Fixed 2026-12-06 — `checkSocketFolder` in `PtyDaemonClient.ts`; the T389 row passes.)
+**G9 — the relocated socket folder is not verified before the token is sent.** (Fixed 2026-12-06 — `checkSocketFolder` in `PtyDaemonClient.ts`; the T412 row passes.)
 When the path is too long the socket moves to `os.tmpdir()/climanager-pty-<hash>/` (`PtyDaemonClient.ts:43-46`);
 `mkdirSync(…, { mode: 0o700 })` (`354`) leaves an existing folder's owner and mode alone, and `greet` connects and sends
 `hello { token }` to whatever listens there (`272`, `317`). On macOS `os.tmpdir()` is a per-user 0700 folder, so this
@@ -638,5 +638,5 @@ link-then-rename). A `spawn` with a missing `cwd` replies `ok:true` and then `ex
 spawn failed → start it in the app» fallback (`TerminalManager.ts:642-650`) never runs for that case — the same as an
 in-app pty would do, so not a regression.
 
-Already covered by T386 (do not port twice): token/protocol refusal, history-then-live with 400 ticks and no gap or
+Already covered by T409 (do not port twice): token/protocol refusal, history-then-live with 400 ticks and no gap or
 repeat, daemon outliving a SIGKILLed app, idle exit with no terminals, socket/token modes 0600.

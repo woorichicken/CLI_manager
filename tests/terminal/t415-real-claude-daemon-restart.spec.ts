@@ -8,7 +8,7 @@ import { Terminal } from '@xterm/headless'
 import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 
 /**
- * T392 — the real `claude` keeps streaming through an app SIGKILL and the next app shows every line (decision 0023,
+ * T415 — the real `claude` keeps streaming through an app SIGKILL and the next app shows every line (decision 0023,
  * terminal daemon on). Opt-in: REAL_CLAUDE=1 (spends tokens; model REAL_CLAUDE_MODEL, default sonnet).
  *
  * The same 200-marker answer as T367 (`MARK-001 … END-001` …). While it streams (after MARK-040 is on screen) the app
@@ -20,7 +20,7 @@ import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDae
  * Sign-in: REAL_CLAUDE_TOKEN_FILE (a setup-token file, read here and handed to claude as CLAUDE_CODE_OAUTH_TOKEN — never
  * printed or written anywhere) or, without it, the Mac's own claude sign-in. HOME is the real one (the transcript is
  * read from ~/.claude/projects); the app's store and CLIMANAGER_HOME are temporary. The folder is new and its trust
- * question is answered Yes. Results: results/<METRICS_LABEL>/t392.json.
+ * question is answered Yes. Results: results/<METRICS_LABEL>/t415.json.
  *
  * Helpers below (transcript reading, start-up) follow T367's; they are not shared on purpose (test-only, decision
  * pending — see the report of pty-daemon-develop-1206).
@@ -30,12 +30,12 @@ const REAL = process.env.REAL_CLAUDE === '1'
 const MODEL = process.env.REAL_CLAUDE_MODEL ?? 'sonnet'
 const MARKERS = 200
 /** Diagnostic: record claude's bytes and size changes here (fixtures/pty-tap.cjs, T367's recorder). */
-const TAP_OUT = process.env.T392_TAP
+const TAP_OUT = process.env.T415_TAP
 /**
  * Claude's renderer. 2.1.337 may run «fullscreen» (alt screen, its own virtualized scrollback — a trial it turns on by
  * itself; seen on this Mac): the terminal then has no scrollback to keep, so only `default` counts lines in history.
  */
-const TUI = process.env.T392_TUI ?? 'default'
+const TUI = process.env.T415_TUI ?? 'default'
 /** REAL_AGENT=codex runs the signed-in codex instead (low reasoning effort), its rollout as the transcript. */
 const AGENT = process.env.REAL_AGENT === 'codex' ? 'codex' : 'claude'
 const CLAUDE = AGENT === 'codex'
@@ -113,7 +113,7 @@ function transcriptText(cwd: string): string {
 async function mirrorRows(discoveryPath: string, id: string): Promise<string[]> {
     const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf8')) as { url: string; token: string }
     const response = await fetch(`${discovery.url}/v1/sessions/${id}/output?mode=tail&lines=2000`, {
-        headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't392' }
+        headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't415' }
     })
     expect(response.status).toBe(200)
     return ((await response.json()) as { lines: string[] }).lines
@@ -130,16 +130,16 @@ test.afterAll(async () => {
     for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-test('T392 real claude: an answer streamed across an app SIGKILL is whole after the relaunch', async () => {
+test('T415 real claude: an answer streamed across an app SIGKILL is whole after the relaunch', async () => {
     test.setTimeout(20 * 60_000)
-    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't392-claude-')))
-    const manager = fs.mkdtempSync(path.join(os.tmpdir(), 't392-home-'))
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 't415-claude-')))
+    const manager = fs.mkdtempSync(path.join(os.tmpdir(), 't415-home-'))
     temps.push(cwd, manager)
     // Codex's sign-in lives in the person's CODEX_HOME; the test launcher points it at an empty folder otherwise.
     const env = { CLIMANAGER_HOME: manager, ...claudeEnv(), ...(AGENT === 'codex' ? { CODEX_HOME: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') } : {}) }
-    const id = 't392-claude'
+    const id = 't415-claude'
     ctx = await launchAppWithWorkspaces(
-        [{ id: 'w-t392', name: 'T392 real claude', path: cwd, sessions: [{ id, name: 'T392-claude', cwd, initialCommand: TAP_OUT
+        [{ id: 'w-t415', name: 'T415 real claude', path: cwd, sessions: [{ id, name: 'T415-claude', cwd, initialCommand: TAP_OUT
             ? `ELECTRON_RUN_AS_NODE=1 '${require('electron')}' '${path.join(__dirname, 'fixtures', 'pty-tap.cjs')}' '${TAP_OUT}' ${CLAUDE}`
             : CLAUDE }] }],
         { settings: { keepSessionsAcrossRestarts: true, controlApi: { enabled: true, port: 0 } }, env }
@@ -198,7 +198,7 @@ test('T392 real claude: an answer streamed across an app SIGKILL is whole after 
     proc.kill('SIGKILL')
     await exited
     temps.push(userDataDir)
-    ctx.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 't392-unused-'))
+    ctx.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 't415-unused-'))
     temps.push(ctx.userDataDir)
     const daemonPid = Number(fs.readFileSync(path.join(userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8').split('\n')[0])
 
@@ -227,7 +227,7 @@ test('T392 real claude: an answer streamed across an app SIGKILL is whole after 
     await expect.poll(() => termText(next, id), { timeout: 60_000 }).toContain('END-200')
     // After the window exists, and the session on screen (a hidden terminal keeps the pty's size — invariant 2).
     await resizeMainWindow(relaunched, 980, 700)
-    await activateSession(next, 'T392-claude')
+    await activateSession(next, 'T415-claude')
     // Let Claude's repaint for the new size settle.
     let last = ''
     let quietSince = Date.now()
@@ -247,7 +247,7 @@ test('T392 real claude: an answer streamed across an app SIGKILL is whole after 
         daemon: daemonCopy && brief(daemonCopy), daemonRows, renderer: brief(renderer), mirror: brief(mirror), transcript: brief(transcript), mirrorRows: mirrorLines.length
     }
     fs.mkdirSync(RESULTS, { recursive: true })
-    fs.writeFileSync(path.join(RESULTS, `t392-${AGENT}.json`), JSON.stringify({ schema: 1, generatedAt: new Date().toISOString(), row }, null, 2) + '\n')
+    fs.writeFileSync(path.join(RESULTS, `t415-${AGENT}.json`), JSON.stringify({ schema: 1, generatedAt: new Date().toISOString(), row }, null, 2) + '\n')
     test.info().annotations.push({ type: 'markers', description: JSON.stringify(row) })
     expect.soft({ missing: transcript.missing, broken: transcript.broken }, 'transcript').toEqual({ missing: [], broken: [] })
     expect.soft({ missing: renderer.missing, broken: renderer.broken }, 'renderer').toEqual({ missing: [], broken: [] })

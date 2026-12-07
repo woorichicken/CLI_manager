@@ -60,7 +60,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   - Not a real Squirrel/ShipIt run, and old and new were the same version.
 - **E3 — can a pty held by the daemon give a new app the 0008 attach (history first → confirm → live)?** Yes. The
   daemon holds the client's output, serializes its headless xterm inside a write callback, and releases the held
-  output on `attached`. Every attach above: 0 gaps, 0 repeats in the tick sequence; T386 checks 400 ticks exactly.
+  output on `attached`. Every attach above: 0 gaps, 0 repeats in the tick sequence; T409 checks 400 ticks exactly.
 - Prototype numbers (dev Electron 39.8.10): daemon start → socket answers in 73–111 ms (5 + 5 runs); idle daemon RSS
   ≈ 53 MB.
 
@@ -96,7 +96,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **What ends daemon ptys and what does not.**
   - `install-update` with the switch on: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended;
     ptys in the app end as before. The new version takes them over. With the switch off they end as at a quit (QA-05).
-  - The app crashing or being killed: the daemon's ptys keep running (T386).
+  - The app crashing or being killed: the daemon's ptys keep running (T409).
   - «Terminate All & Quit», the tray's Quit, a deleted session, and the test app's quit: end them, then `shutdown`.
   - The daemon exits by itself after 10 s with no pty and no app connected.
 - **Stage 1 compatibility rule — the protocol number decides** (herdr's default «keep compatible servers»). The socket
@@ -123,7 +123,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   daemon, so the term-loss measurements (T364, `screen-saved`) are to be retaken on this path.
 - Code: `src/main/ptyDaemon/{protocol,ptyDaemonEntry,PtyDaemonClient}.ts`, `TerminalManager` (`openPty`,
   `adoptFromDaemon`, `createDaemonTerminal`, `registerPty`, `killAll(options)`), `TerminalMirror.adopt`,
-  `index.ts` (wiring, `install-update`). Test T386.
+  `index.ts` (wiring, `install-update`). Test T409.
 
 ## Not known yet
 
@@ -150,7 +150,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   once and whole since the fifth review: under a private name, then linked into place (two app processes: read empty
   every round and written twice in some before — T398 5; Orca writes it once, endpoint.rs). The daemon trusts the
   socket folder it is given; only the client checks it (G9). Not fixed — the check in the daemon too needs it in a
-  module both use, a person's decision. T391 R5 did not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
+  module both use, a person's decision. T414 R5 did not reproduce the race on the old code either. Two **apps** on one userData both take the same pty; resize and
   Cmd+K are not passed to the other (R7, `docs/found-defects.md`).
 - **Exited ptys** (fourth review, 12-07): one whose exit a client heard is dropped with its mirror; one that ended
   with no client attached stays — with its last screen, for the app that comes back — at most 8, oldest dropped first
@@ -172,8 +172,8 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   reads again, and the client gets a `gap` (dropped bytes; the app's terminal event log `output-gap`) before the tail.
   No client is closed and no session ends for being slow (tests shorten the 60 s with `CLIMANAGER_PTY_DAEMON_STALL_MS`,
   read in test mode only). An 8 MB mirror backlog pauses the pty. Before the cross review a stalled client grew the
-  daemon to 1.3 GB (T391 R6); the 2026-12-06 fix (4 MB per client, stalled client closed) ended every session of a
-  slow app. T393 (10 s `yes` flood beside 41 idle shells, 2026-12-06 build): daemon 115–145 MB, a quiet session echoes
+  daemon to 1.3 GB (T414 R6); the 2026-12-06 fix (4 MB per client, stalled client closed) ended every session of a
+  slow app. T416 (10 s `yes` flood beside 41 idle shells, 2026-12-06 build): daemon 115–145 MB, a quiet session echoes
   in 0.26–0.55 s. 42 idle shells: daemon 71 MB, ~0 % CPU.
 - **Incarnations** (protocol 2; protocol 3 adds the confirmation, below — Orca `incarnationId`): a spawn carries a `gen` the client picks; every output, exit and
   saved names it, as do input, resize, clear and kill from the client. A late message about a pty that ended or was
@@ -228,7 +228,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   snapshot one turn later, so the size it answers is the pty's (T398 3s).
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
   turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
-  real-claude run (T392: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
+  real-claude run (T415: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
 - **The quit dialog** still offers only «Keep Running in Background» / «Terminate All & Quit». Whether to add «Quit,
   keep sessions» is a person's decision.
 

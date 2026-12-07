@@ -12,7 +12,7 @@ import { APP_ROOT } from './helpers'
 
 /**
  * T398 — the fourth cross review of the terminal daemon (DeepSeek · Nemotron, 12-07, on 728e1fa6, read against Orca
- * 04039cd — MIT, Copyright (c) 2026 Lovecast Inc.), each finding checked on the code first. Electron-less, as T396:
+ * 04039cd — MIT, Copyright (c) 2026 Lovecast Inc.), each finding checked on the code first. Electron-less, as T419:
  * the built daemon with the real client, raw protocol clients, TerminalManager with the real TerminalMirror.
  *
  *  1 — an exited pty's mirror stays in the daemon for good (Orca keeps a short tombstone instead —

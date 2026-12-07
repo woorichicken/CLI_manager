@@ -10,7 +10,7 @@ import * as protocol from '../../src/main/ptyDaemon/protocol'
 import { APP_ROOT } from './helpers'
 
 /**
- * T394 — the second cross review of the terminal daemon (Antigravity, 12-06), each finding checked on the code
+ * T417 — the second cross review of the terminal daemon (Antigravity, 12-06), each finding checked on the code
  * before it is fixed. Electron-less: the built daemon (out/main/ptyDaemon.js) with the real client, raw protocol
  * clients where a misbehaving app is the point, and TerminalManager with node-pty and Electron stubbed out.
  *
@@ -95,7 +95,7 @@ async function rawClient(paths: PtyDaemonPaths): Promise<Raw> {
 
 const SH_ENV = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
 
-test.describe('T394 pty daemon second review (unit)', () => {
+test.describe('T417 pty daemon second review (unit)', () => {
     const dirs: string[] = []
     const pids: number[] = []
     const sockets: net.Socket[] = []
@@ -112,7 +112,7 @@ test.describe('T394 pty daemon second review (unit)', () => {
     })
 
     function tempDir(name: string): string {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t394-${name}-`))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t417-${name}-`))
         dirs.push(dir)
         return dir
     }
@@ -351,7 +351,7 @@ moduleWithLoad._load = function (request, parent, isMain) {
 const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
 moduleWithLoad._load = realLoad
 
-test.describe('T394 pty daemon second review (TerminalManager)', () => {
+test.describe('T417 pty daemon second review (TerminalManager)', () => {
     const dirs: string[] = []
     const pids: number[] = []
 
@@ -365,7 +365,7 @@ test.describe('T394 pty daemon second review (TerminalManager)', () => {
     })
 
     async function daemonWith(spawns: Array<{ id: string; script: string }>): Promise<{ paths: PtyDaemonPaths; owner: PtyDaemonClient }> {
-        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t394-tm-'))
+        const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t417-tm-'))
         dirs.push(userData)
         const paths = ptyDaemonPaths(userData)
         const owner = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
@@ -419,7 +419,7 @@ test.describe('T394 pty daemon second review (TerminalManager)', () => {
     })
 
     test('8: input typed while a spawn finds the id already running reaches the pty it takes over', async () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t394-in-'))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t417-in-'))
         dirs.push(dir)
         const got = path.join(dir, 'got.txt')
         const tm = new TerminalManager()
