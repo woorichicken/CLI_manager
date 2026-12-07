@@ -201,6 +201,9 @@ function mirrorTerm(mirror: InstanceType<typeof TerminalMirror>, id: string): Te
 function bufferText(term: Terminal): string {
     const b = term.buffer.active
     const lines: string[] = []
+    for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? '')
+    return lines.join('\n')
+}
 
 test.afterEach(cleanup)
 

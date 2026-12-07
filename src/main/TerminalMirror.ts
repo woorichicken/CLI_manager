@@ -7,6 +7,7 @@ import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 // Same reason as above: bundled by file so the packaged app does not need it in node_modules.
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
+import { serializeTerminal } from '../shared/terminalSnapshot'
 import { TerminalManager } from './TerminalManager'
 import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -323,7 +324,7 @@ export class TerminalMirror {
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve(null)
         const serialize = (): TerminalSnapshot => ({
-            data: mirror.serializer.serialize({
+            data: serializeTerminal(mirror.serializer, mirror.term, {
                 scrollback: MIRROR_SCROLLBACK,
                 excludeModes: options.forDisk,
                 excludeAltBuffer: options.forDisk

@@ -27,6 +27,7 @@ import { randomBytes } from 'crypto'
 // Bundled by file path, as TerminalMirror does: the packaged app ships only an allowlist of node_modules.
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
+import { serializeTerminal } from '../../shared/terminalSnapshot'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from '../screenWipeGuard'
 import { resizeKeepingBottom } from '../../shared/terminalResize'
 import {
@@ -552,7 +553,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
                         // modes, as the app's disk copy (forDisk) and Orca's durable history
                         // (durable-history-replay-emulator.ts:22-23) — a program that ended in the alternate screen
                         // would leave the new shell there, with no scrollback.
-                        snapshot: h.serializer.serialize({
+                        snapshot: serializeTerminal(h.serializer, h.mirror, {
                             scrollback: PTY_DAEMON_SCROLLBACK,
                             ...(h.exited ? { excludeAltBuffer: true, excludeModes: true } : {})
                         }),
