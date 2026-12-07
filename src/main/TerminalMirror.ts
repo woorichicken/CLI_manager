@@ -7,6 +7,7 @@ import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 // Same reason as above: bundled by file so the packaged app does not need it in node_modules.
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
+import { serializeTerminal } from '../shared/terminalSnapshot'
 import { TerminalManager } from './TerminalManager'
 import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -261,13 +262,22 @@ export class TerminalMirror {
      * screen — measured with a real `claude --resume`: restored lines still
      * on screen and the marker were wiped on the first repaint.
      */
-    seed(id: string, size: { cols: number; rows: number }, history: string, marker: string): Promise<void> {
-        this.attach(id, size)
+    seed(
+        id: string,
+        size: { cols: number; rows: number },
+        history: string,
+        marker: string,
+        takenAt?: { cols: number; rows: number }
+    ): Promise<void> {
+        // A history that says the size it was serialized at is replayed at that size, then resized like any other
+        // resize (rendering invariant 6) — replayed at another width its absolute moves land elsewhere.
+        this.attach(id, takenAt ?? size)
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve()
         mirror.seeding = true
         return new Promise((resolve) => {
             mirror.term.write(history, () => {
+                this.resize(mirror, size.cols, size.rows)
                 // The saved cursor may sit inside the old screen (an agent's
                 // input box); writing the marker there would overwrite it.
                 // A full clear (with scrollOnEraseInDisplay) moves everything into scrollback.
@@ -276,6 +286,30 @@ export class TerminalMirror {
                     mirror.eraseStats.reset()
                     resolve()
                 })
+            })
+        })
+    }
+
+    /**
+     * A pty the terminal daemon kept running while the app was away (decision 0023): its history, serialized by the
+     * daemon's copy, becomes this mirror's starting point — no marker and no clear, because the program is still
+     * running and its screen is current. Resolves once parsed; the caller releases the held output after that.
+     */
+    adopt(id: string, size: { cols: number; rows: number }, history: string, title: string | null = null): Promise<void> {
+        const existing = this.mirrors.get(id)
+        if (existing) existing.term.reset()
+        this.attach(id, size)
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return Promise.resolve()
+        this.resize(mirror, size.cols, size.rows)
+        // The serialized history has no title in it: OpencodeSessionSync reads OpenCode's session name there (R4).
+        mirror.title = title
+        mirror.seeding = true
+        return new Promise((resolve) => {
+            mirror.term.write(history, () => {
+                mirror.seeding = false
+                mirror.eraseStats.reset()
+                resolve()
             })
         })
     }
@@ -290,7 +324,7 @@ export class TerminalMirror {
         const mirror = this.mirrors.get(id)
         if (!mirror) return Promise.resolve(null)
         const serialize = (): TerminalSnapshot => ({
-            data: mirror.serializer.serialize({
+            data: serializeTerminal(mirror.serializer, mirror.term, {
                 scrollback: MIRROR_SCROLLBACK,
                 excludeModes: options.forDisk,
                 excludeAltBuffer: options.forDisk

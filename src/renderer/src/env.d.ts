@@ -36,6 +36,12 @@ declare global {
             // Settings
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
+            ptyDaemonKeptCount: () => Promise<number | null>
+            onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
+            startFreshTerminal: (id: string) => Promise<void>
+            ptyDaemonEndKept: () => Promise<boolean>
+            ptyDaemonLegacyCount: () => Promise<number>
+            ptyDaemonEndLegacy: () => Promise<boolean>
             checkGitConfig: () => Promise<{ username: string; email: string } | null>
             checkTools: () => Promise<{ git: boolean; gh: boolean; brew: boolean }>
             getAppVersion: () => Promise<string>
@@ -88,6 +94,7 @@ declare global {
             hasRunningProcess: (id: string) => Promise<boolean>
             writeTerminal: (id: string, data: string) => void
             onTerminalData: (id: string, callback: (data: string) => void) => () => void
+            onTerminalRedraw: (id: string, callback: () => void) => () => void
 
             // Ports
             onPortUpdate: (callback: (ports: PortInfo[]) => void) => () => void

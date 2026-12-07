@@ -1,4 +1,7 @@
 import { ChatViewSettings } from './ChatViewSettings'
+import { KeptSessionsNote } from './KeptSessionsNote'
+import { PreviewMark } from './PreviewMark'
+import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
 import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server } from 'lucide-react'
@@ -1277,6 +1280,47 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         schemes={settings.terminalLinkSchemes}
                                         onChange={next => setSettings(prev => ({ ...prev, terminalLinkSchemes: next }))}
                                     />
+
+                                    {/* Terminal daemon (decision 0023, Preview) */}
+                                    <div className="mt-6 pt-6 border-t border-white/10" data-setting="keep-sessions-across-restarts">
+                                        <div className="flex items-center justify-between">
+                                            <div>
+                                                <h3 className="text-sm font-semibold text-white mb-1">
+                                                    {PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts')
+                                                        ? <PreviewMark>Keep Sessions Across Restarts</PreviewMark>
+                                                        : 'Keep Sessions Across Restarts'}
+                                                </h3>
+                                                <p className="text-xs text-gray-400">
+                                                    New terminals run in a separate background process, so updating the
+                                                    app does not end them — the next start picks them up where they were.
+                                                    Applies to terminals opened after you save; Terminate All &amp; Quit
+                                                    still ends everything
+                                                </p>
+                                                <KeptSessionsNote on={settings.keepSessionsAcrossRestarts ?? false} />
+                                            </div>
+                                            <button
+                                                role="switch"
+                                                aria-checked={settings.keepSessionsAcrossRestarts ?? false}
+                                                aria-label="Keep Sessions Across Restarts"
+                                                data-testid="keep-sessions-switch"
+                                                onClick={() => setSettings(prev => ({
+                                                    ...prev,
+                                                    keepSessionsAcrossRestarts: !(prev.keepSessionsAcrossRestarts ?? false)
+                                                }))}
+                                                className={`relative w-11 h-6 shrink-0 ml-4 rounded-full transition-colors ${
+                                                    (settings.keepSessionsAcrossRestarts ?? false)
+                                                        ? 'bg-emerald-600'
+                                                        : 'bg-white/20'
+                                                }`}
+                                            >
+                                                <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
+                                                    (settings.keepSessionsAcrossRestarts ?? false)
+                                                        ? 'translate-x-6'
+                                                        : 'translate-x-1'
+                                                }`} />
+                                            </button>
+                                        </div>
+                                    </div>
 
                                     <div className="mt-6 pt-6 border-t border-white/10">
                                         <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">

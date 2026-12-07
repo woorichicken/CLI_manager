@@ -23,6 +23,55 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 터미널 데몬 — 「Waiting for the terminal host」 띠가 세션 오른쪽 위 메모 버튼을 덮는다
+- Date: 2026-12-07
+- Where: `src/renderer/src/components/HostWaitingNotice.tsx`(`absolute inset-x-0 top-0 z-10 m-3` — 터미널 칸 위쪽 전체 폭).
+- What: 1280·900·640 모두 띠가 세션 오른쪽 위 메모 버튼 자리를 덮는다. 데몬이 멈췄을 때(살아 있지만 답 없음)만 뜬다 — 스위치 켬 + 멈춘 데몬.
+- Surfaced by: QA screens-1207 `2-host-waiting-after-{1280,900,640}.png`(`~/Downloads/_verify/climanager/pty-daemon-qa/screens-1207/`).
+- Fix direction: 띠 오른쪽을 메모 버튼 폭만큼 비우거나(`right` 여백) 띠를 메모 버튼 아래로 내린다.
+
+### ❓ 터미널 데몬 — 살아 있지만 끝내 답하지 않는 데몬의 세션은 빈 화면으로 기다린다
+- Date: 2026-12-07
+- Where: `src/main/TerminalManager.ts` `adoptFromDaemon`(조용한 데몬이면 1초마다 다시 attach — 프로세스가 사는 동안 끝없이) · `readAdoptable`(시작 목록은 30초까지만)
+- What: 데몬 프로세스가 멈추거나(SIGSTOP) 막혀 영영 답하지 않으면, 그 데몬이 쥔 세션의 터미널은 뷰가 뜨지 않은 채 기다린다. 그 전엔 두 번째 셸을 앱에 띄워 데몬 쪽(에이전트)을 버렸다 — 6차 리뷰가 그것을 결함으로 봤고 Orca 도 주인에게만 attach 한다. 빠져나가는 길은 데몬을 끝내는 것(Terminate All & Quit 은 답을 5초만 기다림)뿐이고 화면에 안내가 없다.
+- Surfaced by: pty-daemon-followup6-1207 #3.
+- Fix direction: 기다리는 동안 그 터미널에 「Waiting for the terminal host…」 한 줄, N초 넘으면 「Start a new shell instead」 버튼 — 무엇을 버릴지는 사람이 고른다(❓ 사람 결정).
+
+### 🐛 터미널 데몬 — 이어받은 프로그램의 스냅샷에 줄 끝 대기 커서·스크롤 영역이 없다
+- Date: 2026-12-07
+- Where: `src/main/ptyDaemon/ptyDaemonEntry.ts` attach(`serializer.serialize`) · `src/main/TerminalMirror.ts` `snapshot` — 둘 다 기본 `@xterm/addon-serialize`. Settings › Terminal «Keep Sessions Across Restarts»(Preview, 기본 끔)일 때 이어받기마다. 데몬 없이도 렌더러 새로 고침·창 다시 열기에서 같은 스냅샷을 쓴다.
+- What: 마지막 칸까지 찬 줄(wrap-pending)의 커서가 한 칸 왼쪽으로, 스크롤 영역(DECSTBM)·origin mode·저장 커서는 빠진다 — 이어받은 프로그램의 다음 상대 이동 출력이 한 칸·한 영역 어긋난다(헤더가 스크롤백으로 밀림). T398 3a · 3b `test.fail`, CATALOG §A 17건 중 4건만 통과.
+- Surfaced by: pty-daemon-followup4-1207(DeepSeek 리뷰 #3).
+- Fix direction: Orca 처럼 스냅샷 뒤에 복원 시퀀스(DECSTBM·DECOM·DECSC·절대 커서, wrap-pending 표시)를 붙이는 함수 하나를 데몬과 `TerminalMirror` 가 같이 쓴다 — 두 곳이 쓰는 모듈이라 **사람 컨펌 먼저**. SGR 22→1 순서·OSC 8 은 애드온 패치가 필요(별건).
+
+### 🐛 터미널 데몬 — gap 뒤 이미 열린 터미널 뷰의 스크롤백에는 빈 구간이 남는다
+- Date: 2026-12-07
+- Where: `src/main/TerminalManager.ts` `onReattached`(main 미러만 데몬 스냅샷으로 다시 맞춤) · 렌더러 `TerminalView` 에 「스냅샷으로 다시 그리기」 IPC 가 없다.
+- What: 앱이 60초 넘게 멈춰 keep-tail `gap` 이 나면 main 미러(Control API·폰·다음 attach 의 원본)는 데몬 사본으로 돌아오지만, 그때 열려 있던 xterm 뷰는 빠진 구간을 그대로 둔다(화면은 다음 출력으로 다시 그려짐). 창을 다시 열면 맞다. 연결이 잠깐 끊겼다 다시 붙을 때 그 사이 출력도 같다.
+- Surfaced by: pty-daemon-followup4-1207 #2.
+- Fix direction: main 이 출력을 보류하고 뷰에 `terminal-resync-<id>`(스냅샷·크기·attachToken)를 보내 뷰가 reset → 스냅샷 → `terminal-attached` (불변식 6 순서 그대로).
+
+### 🐛 터미널 데몬 — keep-tail 이 동기 출력(DEC 2026) 프레임 중간을 자를 수 있다
+- Date: 2026-12-07
+- Where: `src/main/ptyDaemon/ptyDaemonEntry.ts` `trimToTail` — 서로게이트 짝은 맞추지만(T398 8) `ESC[?2026h … ESC[?2026l` 경계는 안 본다.
+- What: 잘린 꼬리가 프레임 끝(`?2026l`)만 가지면 그 뒤 출력이 동기 프레임 안으로 들어간 채 그려질 수 있다. 60초 멈춘 앱에서만.
+- Surfaced by: pty-daemon-followup4-1207 #8(Orca `daemon-stream-data-split.ts`).
+- Fix direction: 자를 자리를 마지막 `?2026l` 뒤(또는 열린 프레임 앞)로 옮긴다.
+
+### ❓ 터미널 데몬 — 앱 둘이 같은 pty 를 잡으면 크기·Cmd+K 가 다른 쪽에 안 간다
+- Date: 2026-12-06
+- Where: 데몬은 클라이언트 여럿을 받지만 `resize`·`clear` 를 다른 클라이언트에 알리지 않는다. 앱에는 단일 인스턴스 잠금(`requestSingleInstanceLock`)이 없다.
+- What: 같은 userData 로 앱이 둘 뜨면 둘 다 같은 셸을 이어 받고 입력도 둘 다 간다(T416 two apps). 한쪽이 창 크기를 바꾸면 다른 쪽 화면은 옛 크기로 접힌다. 크로스 리뷰 R7.
+- Surfaced by: pty-daemon-review-result-1206 R7 · T416.
+- Fix direction: 사람이 정할 것 — 앱 단일 인스턴스 잠금 또는 데몬이 크기 변경을 모든 클라이언트에 방송.
+
+### ❓ Claude 2.1.337 fullscreen 렌더러 — 터미널에 스크롤백이 남지 않는다
+- Date: 2026-12-06
+- Where: Claude Code 2.1.337 이 체험으로 스스로 켜는 `tui: fullscreen`(대체 화면 `ESC[?1049h`, Claude 가 스크롤을 직접 가짐). 이 맥 `~/.claude.json` `fullscreenUpsellSeenCount` 3.
+- What: 데몬이든 앱이든 대체 화면에는 스크롤백이 없어, 앱을 다시 띄우면 마지막 화면만 보인다(T415: 대화 기록 200줄 · 화면 41행). 데몬 결함은 아니고 `tui: default` 면 200줄이 모두 남는다. 앱의 히스토리 복원(0008)·Chat 아닌 터미널 스크롤이 이 모드에서 뜻이 없다.
+- Surfaced by: pty-daemon-develop-1206 3단계(T415 `T415_TAP` 녹화에 1049h).
+- Fix direction: 사람이 정할 것 — 그대로 둘지, 세션 시작 명령에 `--settings '{"tui":"default"}'` 를 권할지.
+
 ### 🐛 Chat — Stop 이 숨긴 프롬프트만 남은 대화는 여전히 빈 칸
 - Date: 2026-12-07
 - Where: `src/renderer/src/components/ChatView/chatLib.ts` `turnsFilteredOut` — 거르기(Mine·Agents·Settings Hide)가 숨긴 턴만 센다.

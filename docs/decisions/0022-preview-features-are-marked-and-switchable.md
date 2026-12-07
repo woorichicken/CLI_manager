@@ -43,6 +43,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
+  | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
 
   The What's new card (`components/WhatsNew/`, onboarding 12-07) marks a page's title when its feature is in this
   list — read from `preview.ts`, not a list of its own.

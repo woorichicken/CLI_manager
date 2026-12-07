@@ -16,6 +16,8 @@ import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager } from './TerminalManager'
+import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
@@ -96,6 +98,7 @@ import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REM
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { checkRemoteHost } from './RemoteHostCheck'
+import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -427,29 +430,86 @@ const scrollbackStore = new ScrollbackStore(
     Number(process.env.CLIMANAGER_SCROLLBACK_SAVE_MS) || undefined
 )
 
-/** Marks where restored history ends and the new run begins. */
-function restoredHistoryMarker(savedAt: number): string {
-    const saved = new Date(savedAt)
-    const pad = (n: number): string => String(n).padStart(2, '0')
-    const stamp = `${saved.getFullYear()}-${pad(saved.getMonth() + 1)}-${pad(saved.getDate())} ${pad(saved.getHours())}:${pad(saved.getMinutes())}`
-    return `\x1b[2m── Restored from previous session · saved ${stamp} ──\x1b[0m\r\n`
-}
-
 terminalManager.setHistoryProvider({
-    prepare: async (id, cols, rows) => {
+    prepare: async (id, cols, rows, lastScreen) => {
         // A mirror that is still here (the pty was restarted in this run) already holds the history.
         if (terminalMirror.has(id)) return
+        if (lastScreen?.data) {
+            await terminalMirror.seed(id, { cols, rows }, lastScreen.data, restoredHistoryMarker(lastScreen.exitedAt ?? Date.now(), 'ended'), {
+                cols: lastScreen.cols,
+                rows: lastScreen.rows
+            })
+            terminalEventLog.record(id, 'restored', 'last screen kept by the terminal daemon')
+            scrollbackStore.markDirty(id)
+            return
+        }
         const saved = scrollbackStore.load(id)
         if (!saved) return
-        await terminalMirror.seed(id, { cols, rows }, saved.data, restoredHistoryMarker(saved.savedAt))
+        await terminalMirror.seed(id, { cols, rows }, saved.data, restoredHistoryMarker(saved.savedAt, 'saved'))
         terminalEventLog.record(id, 'restored', `saved ${new Date(saved.savedAt).toISOString()}`)
     },
     snapshot: (id) => terminalMirror.snapshot(id),
     clear: (id) => {
         terminalMirror.clear(id)
         scrollbackStore.markDirty(id)
+    },
+    adopt: async (id, snapshot) => {
+        await terminalMirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+        terminalEventLog.record(id, 'adopted', `pid ${ptyDaemon.daemon?.pid ?? '?'}`)
+        // Output the daemon kept while no app ran is in no disk copy yet; with the switch off next time the disk copy is
+        // the only history (0008).
+        scrollbackStore.markDirty(id)
     }
 })
+
+// ---------------------------------------------------------------------------
+// Terminal daemon (decision 0023, Preview)
+//
+// Settings › Terminal «Keep Sessions Across Restarts»: new ptys are spawned by a separate process, so updating or
+// quitting the app does not hang up the shells; the next app run takes them over. Off (the default): every pty lives
+// in this process, as before — the daemon is asked once at startup only if an earlier run left one behind.
+// ---------------------------------------------------------------------------
+
+const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
+    execPath: process.execPath,
+    entry: path.join(__dirname, 'ptyDaemon.js')
+})
+const keepSessionsAtStart =
+    Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
+    // Test mode only: run an existing spec with every pty in the daemon, to check the invariants hold there too.
+    (Boolean(process.env.CLIMANGER_TEST_USERDATA) && process.env.CLIMANAGER_TEST_PTY_DAEMON === '1')
+
+/**
+ * Two apps on one daemon would each take over the same sessions and type into the same shells (followup8 #8): while
+ * the switch is on, a second launch on this user data hands over to the first. Off: as before. The lock is per user
+ * data, so test apps on their own never meet.
+ */
+function claimSingleInstance(): boolean {
+    return app.hasSingleInstanceLock() || app.requestSingleInstanceLock()
+}
+if (keepSessionsAtStart && !claimSingleInstance()) {
+    app.exit(0)
+}
+let secondInstances = 0
+app.on('second-instance', () => {
+    secondInstances++
+    if (process.env.CLIMANGER_TEST_USERDATA) (globalThis as { __secondInstances?: number }).__secondInstances = secondInstances
+    if (isBackgroundMode) {
+        showFromBackground()
+        return
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow()
+        return
+    }
+    // A test window stays off the person's screen (see bringMainWindowForward).
+    if (isTestHeadless) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+})
+
+terminalManager.setPtyDaemon(ptyDaemon, { spawnNew: keepSessionsAtStart })
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
 function currentUsername(): string | undefined {
@@ -564,6 +624,11 @@ const remoteSessions = new RemoteSessions({
 })
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
+// A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
+terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | null) => {
+    const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
+    if (session?.remote) remoteSessions.adopt(id, ptyPidOf(id), held)
+})
 
 // Remote Chat (0018 ②): each host's Claude conversation and transcript growth, copied here for the
 // Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
@@ -2021,14 +2086,15 @@ app.whenReady().then(async () => {
      * watch for the rollout it writes and record the id — the restart then
      * resumes that conversation instead of opening a blank one.
      */
-    const startCodexCapture = (terminalId: string, baseCommand: string): void => {
+    /** `startedAt`: when that Codex started, if it was not just now (a pty taken over from the daemon — R3). */
+    const startCodexCapture = (terminalId: string, baseCommand: string, startedAt = Date.now()): void => {
         const workspaces = store.get('workspaces') as Workspace[]
         const owner = workspaces.find((w) => w.sessions.some((s: TerminalSession) => s.id === terminalId))
         const session = owner?.sessions.find((s: TerminalSession) => s.id === terminalId)
         if (!owner || !session || session.remote) return
         stopCodexCapture(terminalId)
         const shellPid = [...terminalManager.listPtyPids()].find(([, id]) => id === terminalId)?.[0]
-        const stop = codexSessionLocator.watch(session.cwd || owner.path, Date.now(), (cliSessionId) => {
+        const stop = codexSessionLocator.watch(session.cwd || owner.path, startedAt, (cliSessionId) => {
             codexCaptureStops.delete(terminalId)
             console.log(`[codex-session] ${terminalId} → ${cliSessionId}`)
             persistDetectedSession({ terminalId, cliSessionId, cliToolName: 'codex', baseCommand })
@@ -2040,6 +2106,18 @@ app.whenReady().then(async () => {
     }
     cliSessionTracker.onCodexStarted = startCodexCapture
     watchCodexStart = startCodexCapture
+    // A pty the terminal daemon kept (decision 0023) comes back without what the previous app held in memory: a Codex
+    // still before its first message had a watch for its rollout. Re-arm it from what is running (cross review R3).
+    terminalManager.events.on('adopted', (id: string) => {
+        void (async () => {
+            const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
+            if (!session || session.remote || (session.cliToolName === 'codex' && session.cliSessionId)) return
+            const front = await terminalManager.foregroundAgent(id).catch(() => null)
+            if (front?.kind !== 'codex' || codexCaptureStops.has(id)) return
+            // Its rollout is stamped with when it started (before the restart), not with now.
+            startCodexCapture(id, session.cliToolName === 'codex' && session.cliCommand ? session.cliCommand : 'codex', front.startedAt ?? Date.now())
+        })()
+    })
     const resumeChecks = new Map<string, symbol>()
     cliSessionTracker.onCodexResumed = (terminalId, cliSessionId, baseCommand) => {
         const token = Symbol()
@@ -2794,6 +2872,8 @@ app.whenReady().then(async () => {
         if (savedPhone) settings = { ...settings, phone: savedPhone }
         store.set('settings', settings)
         applySessionStatusSetting(settings)
+        terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
+        if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
         return true
     })
 
@@ -4875,7 +4955,8 @@ app.on('before-quit', async (event) => {
     // Automated tests must never be blocked by the quit confirmation dialog
     if (process.env.CLIMANGER_TEST_USERDATA) {
         isQuitting = true
-        terminalManager.killAll()
+        event.preventDefault()
+        void terminalManager.killAll().finally(() => app.quit())
         return
     }
 
@@ -4919,11 +5000,8 @@ app.on('before-quit', async (event) => {
         // Session IDs preserved — validateCliSessionIds() cleans up on next startup
         isQuitting = true
         await saveHistoryBeforeQuit()
-        terminalManager.killAll()
-        // Quit after a short delay to ensure cleanup (use quit() not exit() for proper cleanup)
-        setTimeout(() => {
-            app.quit()
-        }, 100)
+        await terminalManager.killAll()
+        app.quit()
     }
     // Cancel (2) - do nothing, stay open
 })
@@ -4960,7 +5038,7 @@ function createTray(): void {
             click: async () => {
                 isQuitting = true
                 await saveHistoryBeforeQuit()
-                terminalManager.killAll()
+                await terminalManager.killAll()
                 app.quit()
             }
         }
@@ -5113,6 +5191,24 @@ ipcMain.handle('download-update', async () => {
 /** Long enough for every window to paint the "Installing update…" screen before main blocks. */
 const INSTALL_PAINT_DELAY_MS = 150
 
+// A session waiting on a silent terminal host: the person starts a new shell in the app instead (followup8 #2).
+ipcMain.handle('terminal-start-fresh', (_e, id: unknown) => {
+    if (typeof id === 'string') terminalManager.startFresh(id)
+})
+
+// Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
+ipcMain.handle('pty-daemon-end-kept', async () => {
+    await terminalManager.endDaemonTerminals()
+    return true
+})
+// Terminals a daemon of an earlier protocol still runs (QA-01): they cannot be shown, only ended.
+ipcMain.handle('pty-daemon-legacy-count', () => ptyDaemon.legacyTerminalCount())
+ipcMain.handle('pty-daemon-end-legacy', async () => {
+    await ptyDaemon.endLegacy()
+    return true
+})
+
 ipcMain.handle('install-update', () => {
     // Set isQuitting flag to skip before-quit dialog
     isQuitting = true
@@ -5121,8 +5217,10 @@ ipcMain.handle('install-update', () => {
     sendUpdateStatus('installing')
     setTimeout(() => {
         void saveHistoryBeforeQuit().then(() => {
-            // Clean up all terminals before installing update
-            terminalManager.killAll()
+            // Clean up all terminals before installing update — except the terminal daemon's (decision 0023):
+            // they keep running through the update and the new version takes them over.
+            // With the switch off they end like at a quit: an update may be the way back to a release without the daemon (QA-05).
+            terminalManager.killAll({ keepDaemonPtys: terminalManager.keepsDaemonPtys })
             // Install and restart with update
             autoUpdater.quitAndInstall()
         })

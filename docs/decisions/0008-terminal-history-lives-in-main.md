@@ -74,6 +74,9 @@ Rejected:
   then Claude's own `--resume` reprint. Accepted (user decision 2026-10-12) — the restored copy is
   the only one that has everything.
 - Cmd+K clears the mirror too, so cleared output does not come back in a new window or a restart.
+- With the terminal daemon (0023) main is still the history every view attaches to. When main's copy of a daemon pty
+  falls behind — output dropped for a stalled app, or a dropped connection — main takes the daemon's snapshot whole
+  and goes on from there; the daemon refills main, it does not replace it (2026-12-07).
 
 ## Reversal
 
