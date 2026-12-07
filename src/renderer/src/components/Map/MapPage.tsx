@@ -19,6 +19,9 @@ import { MapZoomControls } from './MapZoomControls'
 import { MapFind } from './MapFind'
 import { mapFindMatches, scrollToMapNode, stepMapFind } from './mapFindMatch'
 import { useMapHistory } from './useMapHistory'
+import { MapFocusMenu } from './MapFocusMenu'
+import { hiddenSessionIds, withoutHiddenSessions } from './mapHidden'
+import { useMapHidden } from './mapHiddenStore'
 import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
 import { requestPageSessionMenu } from '../PageSessionMenu'
 import { SessionPeekPanel } from '../SessionPeekPanel'
@@ -94,11 +97,18 @@ export function MapPage(props: MapPageProps): React.ReactElement {
 
     // The sidebar's sessions, in its order (pinned first, as its Tree), threads and background sessions left out — the
     // Board's three lines (lead's call, 12-02: copied rather than a shared module).
-    const entries = useMemo(() => {
+    const listedEntries = useMemo(() => {
         const unlisted = unlistedSessionIds(relations, workspaces)
         const listed = withoutThreadSessions(workspaces, unlisted)
         return orderForAllSessions(sessionsInSidebarOrder(listed, folders, showWorktrees, showPlayground), [])
     }, [relations, workspaces, folders, showWorktrees, showPlayground])
+    const { hide } = useMapHidden()
+    const hidden = useMemo(() => hiddenSessionIds(hide, workspaces, listedEntries, relations), [hide, workspaces, listedEntries, relations])
+    const entries = useMemo(
+        () => (hidden.size === 0 ? listedEntries : listedEntries.filter(entry => !hidden.has(entry.session.id))),
+        [listedEntries, hidden]
+    )
+    const hiddenCount = listedEntries.length - entries.length
 
     const index = useMemo(() => {
         const map = new Map<string, { session: Workspace['sessions'][number]; workspace: Workspace }>()
@@ -132,9 +142,10 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         return () => { cancelled = true }
     }, [order, around])
 
+    const shownWorkspaces = useMemo(() => withoutHiddenSessions(workspaces, hidden, around), [workspaces, hidden, around])
     const tree = useMemo(
-        () => (around ? sessionTreeFor(relations, around, workspaces, order, recentIds) : null),
-        [relations, around, workspaces, order, recentIds]
+        () => (around ? sessionTreeFor(relations, around, shownWorkspaces, order, recentIds) : null),
+        [relations, around, shownWorkspaces, order, recentIds]
     )
     const counts = useMemo(() => ({
         all: tree ? tree.ancestors.length + tree.siblings.length + tree.descendants.length + tree.other.length : 0,
@@ -311,7 +322,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const line = state === 'waiting' && status?.question ? { line: status.question, lineKind: 'question' as const }
             : state === 'error' && status?.error ? { line: status.error, lineKind: 'error' as const }
             : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
-        const up = sessionTreeFor(relations, hoverId, workspaces, 'oldest').ancestors
+        const up = sessionTreeFor(relations, hoverId, shownWorkspaces, 'oldest').ancestors
         return {
             id: hoverId,
             name: found.session.name,
@@ -325,7 +336,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             templateId: found.session.templateId
         }
         // agoClock: not read, but its tick is what reads Date.now() again for a quiet session
-    }, [hoverId, index, statuses, hoverPeeks, relations, workspaces, agoClock])
+    }, [hoverId, index, statuses, hoverPeeks, relations, shownWorkspaces, agoClock])
 
     // Esc while the tab is in front: the list's layers first (New session box, help, name filter), then back to the
     // session tab. On the window, not the page: a closed box or a removed row leaves the focus on the body. Only while
@@ -364,6 +375,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             // a menu, dialog or popover over the Map (the pill's session menu, Settings, the inbox) has the keyboard:
             // ⌫ must not move the map behind it, ⌘F must not pull the focus out of it (#278 review 1)
             if (otherLayerOpen(page)) return
+            if (target?.closest?.('[data-map-focus-menu]')) return
             if (event.key === 'Backspace') {
                 // a held ⌫ is one press, not one centre back per repeat (#278 review 2)
                 if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
@@ -413,8 +425,8 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         : undefined
     // the session ended or left the map: its panel goes with it
     useEffect(() => {
-        if (panelId && !panelSession) setPanelId(null)
-    }, [panelId, panelSession])
+        if (panelId && (!panelSession || (hidden.has(panelId) && panelId !== around))) setPanelId(null)
+    }, [panelId, panelSession, hidden, around])
     // Around › List draws no panel: leaving the map for the list closes it; so does the Map going behind (#262 review 5)
     const listShown = Boolean(around && tree && scope.view === 'list')
     useEffect(() => {
@@ -463,7 +475,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         if (!id) return
         event.preventDefault()
         setHoverId(null)
-        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id })
+        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id, inMap: true })
     }
 
     return (
@@ -492,6 +504,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 onClose={props.onClose}
                 backLabel={backLabel}
                 onBack={() => { history.goBack() }}
+                focus={<MapFocusMenu hiddenCount={hiddenCount} />}
                 find={showsCanvas ? (
                     <MapFind ref={findRef} query={findQuery} onQuery={setFind} count={findMatches.length} index={Math.min(findIndex, Math.max(0, findMatches.length - 1))} onStep={stepFind} />
                 ) : undefined}

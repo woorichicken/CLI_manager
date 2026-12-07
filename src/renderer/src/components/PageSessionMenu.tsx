@@ -7,7 +7,9 @@ import { SessionContextMenu } from './Sidebar/ContextMenus'
 import { CopyNotice, useCopyWithNotice } from './Sidebar/CopyNotice'
 import { requestEditSessionLabels } from './Sidebar/SessionLabelsDialog'
 import { sessionTreeFor, unlistedSessionIds, withoutThreadSessions } from '../utils/relatedSessions'
-import { sessionsInSidebarOrder } from '../utils/sessionNavigation'
+import { orderForAllSessions, sessionsInSidebarOrder } from '../utils/sessionNavigation'
+import { hiddenSessionIds, projectOf } from './Map/mapHidden'
+import { hideInMap } from './Map/mapHiddenStore'
 import { relatedForAgent } from '../utils/relatedForAgent'
 
 /**
@@ -25,6 +27,7 @@ export interface PageSessionMenuRequest {
     x: number
     y: number
     sessionId: string
+    inMap?: boolean
 }
 
 /** Opens the session menu at the pointer. Called from the Board and the Map; the App's host draws it. */
@@ -73,9 +76,16 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
     const menuOwner = menu ? find(menu.sessionId) : null
     // A session the Folders view has no row for (a hidden worktree or Playground, a reply thread): no Go to Folder —
     // the sidebar would open and find nothing to show (#260 review 7). Read only while the menu is open.
-    const hasFolderRow = menuOwner !== null && sessionsInSidebarOrder(
+    const listed = menuOwner ? sessionsInSidebarOrder(
         withoutThreadSessions(workspaces, unlistedSessionIds(relations, workspaces)), folders, showWorktrees, showPlayground
-    ).some(entry => entry.session.id === menuOwner.session.id)
+    ) : []
+    const hasFolderRow = menuOwner !== null && listed.some(entry => entry.session.id === menuOwner.session.id)
+    const mapProject = menu?.inMap && menuOwner ? projectOf(workspaces, menuOwner.workspace.id) ?? menuOwner.workspace : null
+    const hideOptions = menu && mapProject && menuOwner ? {
+        projectName: mapProject.name,
+        below: Math.max(0, hiddenSessionIds({ projects: [], branches: [menuOwner.session.id], sessions: [] }, workspaces, orderForAllSessions(listed, []), relations).size - 1),
+        onHide: (unit: 'project' | 'branch' | 'session') => hideInMap(unit, unit === 'project' ? mapProject.id : menuOwner.session.id)
+    } : undefined
     const renameOwner = renaming ? find(renaming.sessionId) : null
 
     return (
@@ -110,6 +120,7 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
                     onEditLabels={() => requestEditSessionLabels(menuOwner.session.id)}
                     onClose={() => setMenu(null)}
                     showShortcuts={false}
+                    hideInMap={hideOptions}
                 />
             )}
             {renaming && renameOwner && (
