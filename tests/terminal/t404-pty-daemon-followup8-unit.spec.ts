@@ -569,24 +569,28 @@ test.describe('6: the daemon reports the size it applied; the app asks again whe
 
 test.describe('10: keys typed while the connection is down are refused and the terminal says so (Orca daemon-pty-session-input.ts:21-63, write-input.ts:57-73)', () => {
     test('the person is told once in that terminal; once it is back, keys go through', async () => {
-        const { paths } = await startDaemon()
+        const { client: first, paths } = await startDaemon()
+        const host = first.daemon!.pid
+        first.disconnect()
         const { tm, mirror } = appWithMirror()
         const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         tm.setPtyDaemon(app, { spawnNew: true })
         await (tm as any).attachView('k', os.tmpdir(), 80, 24)
         const shellPid = (tm as any).terminals.get('k').pid
         pids.push(shellPid)
+        await expect.poll(() => bufferText(mirrorTerm(mirror, 'k')), { timeout: 10_000 }).toMatch(/\S/)
+        const shown: string[] = []
+        tm.events.on('output', (id: string, data: string) => { if (id === 'k') shown.push(data) })
         ;(app as any).socket.destroy()
-        tm.writeInput('k', 'echo LOST-ONE\r')
-        tm.writeInput('k', 'echo LOST-TWO\r')
-        await sleep(300)
-        const text = bufferText(mirrorTerm(mirror, 'k'))
-        expect(text.match(/Not sent — the terminal host is reconnecting/g)?.length, 'told once').toBe(1)
+        expect(tm.writeInput('k', 'echo LOST-ONE\r'), 'refused').toBe(false)
+        expect(tm.writeInput('k', 'echo LOST-TWO\r'), 'refused').toBe(false)
+        expect(shown.join('').match(/Not sent — the terminal host is reconnecting/g)?.length, 'told once').toBe(1)
         await waitFor(() => (app as any).connected, (c) => c === true, 15_000)
         await sleep(1_000)
+        expect(alive(app.daemon!.pid) && app.daemon!.pid === host, 'the same host').toBe(true)
         tm.writeInput('k', 'echo BACK-$((4+4))\r')
         await expect.poll(() => bufferText(mirrorTerm(mirror, 'k')), { timeout: 10_000 }).toMatch(/^BACK-8$/m)
-        expect(bufferText(mirrorTerm(mirror, 'k'))).not.toMatch(/^LOST-ONE$/m)
+        expect(bufferText(mirrorTerm(mirror, 'k'))).not.toMatch(/LOST-ONE|LOST-TWO/)
         tm.killAll()
     })
 })
