@@ -140,6 +140,22 @@ export interface PtyDaemonAttach {
     exited: PtyDaemonExited | null
     /** The window title the program set (OSC 0/2); the serialized history does not carry it. Older daemons omit it. */
     title?: string | null
+    /**
+     * A remote session's launcher: the connection state its last marker reported (OSC 6973, decision 0018) — the app
+     * that takes it over did not see the markers (QA-07; Orca keeps such state in the daemon and returns it with the
+     * attach, daemon-create-or-attach-result.ts). Absent when the pty never printed one, and from older daemons.
+     */
+    remote?: PtyDaemonRemoteState
+}
+
+export interface PtyDaemonRemoteState {
+    state: 'connecting' | 'connected' | 'waiting'
+    /** From `waiting:<s>`: seconds until the launcher tries again, counted from `at`. */
+    retryIn?: number
+    /** A `connected` came at some point. */
+    everConnected: boolean
+    /** When the last marker came (epoch ms). */
+    at: number
 }
 
 /** Splits a byte stream into JSON lines. Returns the unfinished tail to keep. */

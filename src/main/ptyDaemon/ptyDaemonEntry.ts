@@ -28,11 +28,13 @@ import { randomBytes } from 'crypto'
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../../shared/terminalSnapshot'
+import { RemoteStateScanner } from '../../shared/remoteSession'
 import { checkSocketFolder } from './socketFolder'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from '../screenWipeGuard'
 import { resizeKeepingBottom } from '../../shared/terminalResize'
 import {
     type PtyDaemonExited,
+    type PtyDaemonRemoteState,
     ClientMessage,
     DaemonMessage,
     PTY_DAEMON_MAX_LINE_BYTES,
@@ -116,12 +118,24 @@ interface Hosted {
     title: string | null
     /** Output written to the mirror and not parsed yet. */
     mirrorPending: number
+    /** A remote launcher's markers (QA-07): read as they pass, the last kept for the attach answer. */
+    remoteScanner: RemoteStateScanner
+    remote: PtyDaemonRemoteState | null
     /** Why reading the pty is paused: clients behind on output, and/or the mirror. */
     pausedFor: Set<net.Socket | 'mirror'>
     /** A client was sent its exit — once it has ended and no client is left, nothing needs it. */
     exitHeard: boolean
     /** Its mirror is disposed and it is out of `hosted`. */
     gone: boolean
+}
+
+/** Every chunk: a marker can be cut across two reads (the scanner keeps the start). */
+function noteRemoteMarkers(h: Hosted, data: string): void {
+    for (const marker of h.remoteScanner.feedMarkers(data)) {
+        if (marker.state === 'fresh') continue
+        const everConnected = Boolean(h.remote?.everConnected) || marker.state === 'connected'
+        h.remote = { state: marker.state, everConnected, at: Date.now(), ...(marker.retryIn !== undefined ? { retryIn: marker.retryIn } : {}) }
+    }
 }
 
 /** A queued item: output, or the guard's «a wiped screen went to the scrollback» (kept in order with the output). */
@@ -388,6 +402,8 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         // The client that spawns it listens from the first byte.
         clients: new Map([[client, newDelivery(true)]]),
         title: null,
+        remoteScanner: new RemoteStateScanner(),
+        remote: null,
         mirrorPending: 0,
         pausedFor: new Set(),
         exitHeard: false,
@@ -405,6 +421,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         // A killed pty's last words (it may answer the hangup) belong to nobody: a new pty may already carry this id
         // and its clients, and the mirror is disposed (second review #2).
         if (hosted.get(h.id) !== h) return
+        noteRemoteMarkers(h, data)
         if (h.guardTimer) {
             clearTimeout(h.guardTimer)
             h.guardTimer = null
@@ -566,7 +583,8 @@ function handle(client: net.Socket, m: ClientMessage): void {
                         cols: h.mirror.cols,
                         rows: h.mirror.rows,
                         exited: h.exited,
-                        title: h.title
+                        title: h.title,
+                        ...(h.remote ? { remote: h.remote } : {})
                     }
                 })
             }

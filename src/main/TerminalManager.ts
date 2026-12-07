@@ -11,6 +11,7 @@ import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
+import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -104,7 +105,7 @@ export interface TerminalEvents {
     resized: (id: string, cols: number, rows: number) => void
     exited: (id: string, exit: TerminalExit) => void
     /** A pty the terminal daemon kept from an earlier app run was taken over (decision 0023). */
-    adopted: (id: string) => void
+    adopted: (id: string, remote: PtyDaemonRemoteState | null) => void
     /** A view attached; `existed` when the pty was already running (reload, reopened window, remount). */
     attached: (id: string, existed: boolean) => void
     /** A view never confirmed drawing its snapshot, so held output went out without it. */
@@ -758,7 +759,7 @@ export class TerminalManager {
         // Nothing is typed into a pty that kept running (existed: true), so a resume the app was waiting to type is
         // settled now (cross review R2); listeners re-arm what lived in the previous app's memory (R3).
         this.events.emit('restoreInputFinished', id)
-        this.events.emit('adopted', id)
+        this.events.emit('adopted', id, attach.remote ?? null)
         return true
     }
 

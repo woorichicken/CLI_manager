@@ -94,7 +94,8 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
             // daemon and its shells (QA-01).
             size: ['cols', 'gen', 'id', 'rows']
         },
-        attach: ['cols', 'exited', 'gen', 'pid', 'rows', 'snapshot', 'title?'],
+        // `remote?` added without a bump (QA-07): an optional field an older client ignores.
+        attach: ['cols', 'exited', 'gen', 'pid', 'remote?', 'rows', 'snapshot', 'title?'],
         terminalInfo: ['cols', 'exited', 'gen', 'id', 'pid', 'rows']
     }
 }

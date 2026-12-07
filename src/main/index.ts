@@ -17,6 +17,7 @@ import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
 import { createStatusService, registerStatusCommandIpc } from './statusCommand'
@@ -621,6 +622,11 @@ const remoteSessions = new RemoteSessions({
 })
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
+// A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
+terminalManager.events.on('adopted', (id: string, held: PtyDaemonRemoteState | null) => {
+    const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === id)
+    if (session?.remote) remoteSessions.adopt(id, ptyPidOf(id), held)
+})
 
 // Remote Chat (0018 ②): each host's Claude conversation and transcript growth, copied here for the
 // Chat to read. Asks only while some remote session is connected; one multiplexed ssh per host.
