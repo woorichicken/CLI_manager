@@ -413,6 +413,7 @@ export class TerminalManager {
         // Start the daemon while the window loads: the first terminal would otherwise wait for it (~0.5s), and
         // a Control API call in that gap finds no pty yet.
         if (options.spawnNew) void this.adoptable.then(() => daemon.ensure()).catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+        else void this.adoptable.then(() => this.releaseIdleDaemon())
     }
 
     /**
@@ -489,6 +490,22 @@ export class TerminalManager {
     setDaemonSpawnsNew(spawnNew: boolean): void {
         this.daemonSpawnsNew = spawnNew
         if (spawnNew) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+        else this.releaseIdleDaemon()
+    }
+
+    /**
+     * With the switch off, a connection to a daemon that runs nothing for this app is let go, so the daemon ends by
+     * itself (QA-08 — Orca: a daemon with no sessions and no client is idle, daemon-server.ts:256-266). Kept while
+     * sessions it holds wait to be taken over, or while one of its terminals is open here.
+     */
+    private releaseIdleDaemon(): void {
+        const daemon = this.daemon
+        if (!daemon || this.daemonSpawnsNew || !this.adoptable) return
+        void this.adoptable.then((ids) => {
+            if (this.daemon !== daemon || this.daemonSpawnsNew || ids.size > 0 || this.spawning.size > 0) return
+            for (const p of this.terminals.values()) if ((p as { owner?: string }).owner === 'daemon') return
+            daemon.disconnect()
+        })
     }
 
     /** Where a terminal's pty lives — for the event log and the Control API's session details. */
@@ -621,6 +638,7 @@ export class TerminalManager {
         }
         ptyProcess.kill()
         this.terminals.delete(id)
+        if ((ptyProcess as { owner?: string }).owner === 'daemon') this.releaseIdleDaemon()
         this.sizes.delete(id)
         this.hostLost.delete(id)
         this.openedIn.delete(id)
