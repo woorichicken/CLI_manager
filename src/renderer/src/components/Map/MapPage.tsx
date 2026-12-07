@@ -20,7 +20,7 @@ import { MapFind } from './MapFind'
 import { mapFindMatches, scrollToMapNode, stepMapFind } from './mapFindMatch'
 import { useMapHistory } from './useMapHistory'
 import { MapFocusMenu } from './MapFocusMenu'
-import { hiddenSessionIds, withoutHiddenSessions } from './mapHidden'
+import { bridgedRelations, countHidden, hiddenSessionIds, withoutHiddenSessions } from './mapHidden'
 import { useMapHidden } from './mapHiddenStore'
 import { nextMapZoom, rememberedMapZoom, rememberMapZoom, scrollKeepingPoint, setMapZoomTarget, wheelMapZoom } from '../../utils/mapZoom'
 import { requestPageSessionMenu } from '../PageSessionMenu'
@@ -108,7 +108,6 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         () => (hidden.size === 0 ? listedEntries : listedEntries.filter(entry => !hidden.has(entry.session.id))),
         [listedEntries, hidden]
     )
-    const hiddenCount = listedEntries.length - entries.length
 
     const index = useMemo(() => {
         const map = new Map<string, { session: Workspace['sessions'][number]; workspace: Workspace }>()
@@ -142,10 +141,19 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         return () => { cancelled = true }
     }, [order, around])
 
+    const hiddenCount = countHidden(hidden, hide, listedEntries, around)
     const shownWorkspaces = useMemo(() => withoutHiddenSessions(workspaces, hidden, around), [workspaces, hidden, around])
+    const mapRelations = useMemo(() => {
+        if (hidden.size === 0) return relations
+        const present = new Set<string>()
+        for (const workspace of workspaces) for (const session of workspace.sessions ?? []) present.add(session.id)
+        const bridged = new Set(hidden)
+        if (around) bridged.delete(around)
+        return bridgedRelations(relations, bridged, present)
+    }, [relations, workspaces, hidden, around])
     const tree = useMemo(
-        () => (around ? sessionTreeFor(relations, around, shownWorkspaces, order, recentIds) : null),
-        [relations, around, shownWorkspaces, order, recentIds]
+        () => (around ? sessionTreeFor(mapRelations, around, shownWorkspaces, order, recentIds) : null),
+        [mapRelations, around, shownWorkspaces, order, recentIds]
     )
     const counts = useMemo(() => ({
         all: tree ? tree.ancestors.length + tree.siblings.length + tree.descendants.length + tree.other.length : 0,
@@ -157,13 +165,13 @@ export function MapPage(props: MapPageProps): React.ReactElement {
 
     const forest = useMemo(() => {
         if (around) return null
-        const grown = sessionForestFor(relations, entries)
+        const grown = sessionForestFor(mapRelations, entries)
         return forestMapLayout(
             grown.rows.map(row => ({ id: row.session.id, depth: row.depth })),
             grown.unlinked.map(entry => entry.session.id),
-            relations
+            mapRelations
         )
-    }, [around, relations, entries])
+    }, [around, mapRelations, entries])
 
     // Around › Map fits the page's width: measured, not guessed
     const bodyRef = useRef<HTMLDivElement>(null)
@@ -322,7 +330,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const line = state === 'waiting' && status?.question ? { line: status.question, lineKind: 'question' as const }
             : state === 'error' && status?.error ? { line: status.error, lineKind: 'error' as const }
             : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
-        const up = sessionTreeFor(relations, hoverId, shownWorkspaces, 'oldest').ancestors
+        const up = sessionTreeFor(mapRelations, hoverId, shownWorkspaces, 'oldest').ancestors
         return {
             id: hoverId,
             name: found.session.name,
@@ -336,7 +344,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             templateId: found.session.templateId
         }
         // agoClock: not read, but its tick is what reads Date.now() again for a quiet session
-    }, [hoverId, index, statuses, hoverPeeks, relations, shownWorkspaces, agoClock])
+    }, [hoverId, index, statuses, hoverPeeks, mapRelations, shownWorkspaces, agoClock])
 
     // Esc while the tab is in front: the list's layers first (New session box, help, name filter), then back to the
     // session tab. On the window, not the page: a closed box or a removed row leaves the focus on the body. Only while
@@ -375,7 +383,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
             // a menu, dialog or popover over the Map (the pill's session menu, Settings, the inbox) has the keyboard:
             // ⌫ must not move the map behind it, ⌘F must not pull the focus out of it (#278 review 1)
             if (otherLayerOpen(page)) return
-            if (target?.closest?.('[data-map-focus-menu]')) return
+            if (target?.closest?.('[data-map-focus]')) return
             if (event.key === 'Backspace') {
                 // a held ⌫ is one press, not one centre back per repeat (#278 review 2)
                 if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
@@ -475,7 +483,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         if (!id) return
         event.preventDefault()
         setHoverId(null)
-        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id, inMap: true })
+        requestPageSessionMenu({ x: event.clientX, y: event.clientY, sessionId: id, inMap: id !== around })
     }
 
     return (

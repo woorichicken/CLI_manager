@@ -118,7 +118,9 @@ test.describe('T390 Around counts', () => {
         const deepEntries = deep.sessions.map(s => ({ session: s, workspace: deep }))
         const around = (hiddenPart: Partial<hidden.MapHide>) => {
             const set = hidden.hiddenSessionIds(hide(hiddenPart), [deep], deepEntries, rel)
-            const tree = sessionTreeFor(rel, 'centre', hidden.withoutHiddenSessions([deep], set, 'centre'))
+            const bridged = new Set(set)
+            bridged.delete('centre')
+            const tree = sessionTreeFor(hidden.bridgedRelations(rel, bridged, new Set(deep.sessions.map(s => s.id))), 'centre', hidden.withoutHiddenSessions([deep], set, 'centre'))
             return aroundMapLayout(tree, 'centre', 'all', 1000)
         }
         const plain = around({})
@@ -127,8 +129,57 @@ test.describe('T390 Around counts', () => {
         expect(around({ sessions: ['g1'] }).belowNotes.map(n => [n.id, n.count])).toEqual([['kid', 1]])
         expect(around({ branches: ['g1'], sessions: ['g2'] }).belowNotes).toEqual([])
         expect(around({ sessions: ['top'] }).aboveNote).toBeNull()
+        const skipKid = around({ sessions: ['kid'] })
+        expect(skipKid.nodes.map(n => n.id).sort()).toEqual(['centre', 'g1', 'g2', 'mid'])
+        expect(skipKid.belowNotes).toEqual([])
+        const skipMid = around({ sessions: ['mid'] })
+        expect(skipMid.nodes.map(n => n.id).sort()).toEqual(['centre', 'kid', 'top'])
+        expect(skipMid.aboveNote).toBeNull()
         const hiddenCentre = around({ projects: ['deep'] })
         expect(hiddenCentre.nodes.map(n => n.id)).toEqual(['centre'])
+    })
+})
+
+test.describe('T390 one session hidden in a chain: what is under it moves up to the nearest shown session', () => {
+    const present = new Set(entries.map(e => e.session.id))
+    const bridge = (ids: string[]) => hidden.bridgedRelations(relations, new Set(ids), present)
+
+    test('All: lead A hidden alone — its workers sit under the chief, their own child stays under them', () => {
+        const kept = entries.filter(e => e.session.id !== 'lead-a')
+        const forest = sessionForestFor(bridge(['lead-a']), kept)
+        const depth = new Map(forest.rows.map(row => [row.session.id, row.depth]))
+        expect(depth.get('chief')).toBe(0)
+        expect(depth.get('a1')).toBe(1)
+        expect(depth.get('a2')).toBe(1)
+        expect(depth.get('wt1')).toBe(2)
+        expect(forest.unlinked.map(e => e.session.id)).not.toContain('a1')
+    })
+
+    test('All: two in a row hidden (lead A and a1) — wt1 goes up to the chief', () => {
+        const kept = entries.filter(e => !['lead-a', 'a1'].includes(e.session.id))
+        const depth = new Map(sessionForestFor(bridge(['lead-a', 'a1']), kept).rows.map(row => [row.session.id, row.depth]))
+        expect(depth.get('wt1')).toBe(1)
+        expect(depth.get('a2')).toBe(1)
+    })
+
+    test('Around a1 with lead A hidden: the chief above, a2 beside, wt1 below', () => {
+        const set = new Set(['lead-a'])
+        const tree = sessionTreeFor(bridge(['lead-a']), 'a1', hidden.withoutHiddenSessions(workspaces, set, 'a1'))
+        expect(tree.ancestors.map(e => [e.session.id, e.depth])).toEqual([['chief', 1]])
+        expect(tree.siblings.map(e => e.session.id).sort()).toEqual(['a2', 'lead-b'])
+        expect(tree.descendants.map(e => [e.session.id, e.depth])).toEqual([['wt1', 1]])
+    })
+
+    test('nothing hidden: the relations as they were', () => {
+        expect(hidden.bridgedRelations(relations, new Set(), present)).toBe(relations)
+    })
+
+    test('the count: listed hidden sessions and hidden single sessions now alive, the centre left out, dead ids none', () => {
+        const set = hidden.hiddenSessionIds(hide({ branches: ['lead-a'], sessions: ['gone'] }), workspaces, entries, relations)
+        expect(hidden.countHidden(set, hide({ branches: ['lead-a'], sessions: ['gone'] }), entries, null)).toBe(4)
+        expect(hidden.countHidden(set, hide({ branches: ['lead-a'] }), entries, 'lead-a')).toBe(3)
+        const dead = hide({ projects: ['ws-gone'], sessions: ['gone'] })
+        expect(hidden.countHidden(hidden.hiddenSessionIds(dead, workspaces, entries, relations), dead, entries, null)).toBe(0)
     })
 })
 

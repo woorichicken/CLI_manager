@@ -47,6 +47,22 @@ export function HideInMapMenuItems({ sessionId, projectName, below, onHide, onCl
         return () => menu.removeEventListener('mouseover', onOver)
     }, [subOpen])
 
+    const items = (): HTMLButtonElement[] => Array.from(subRef.current?.querySelectorAll<HTMLButtonElement>('[data-hide-in-map]:not(:disabled)') ?? [])
+    const [focusFirst, setFocusFirst] = useState(false)
+    useLayoutEffect(() => {
+        if (!subOpen || !focusFirst || !subPos) return
+        setFocusFirst(false)
+        items()[0]?.focus()
+    }, [subOpen, focusFirst, subPos])
+    const openByKey = (): void => {
+        setSubOpen(true)
+        setFocusFirst(true)
+    }
+    const closeByKey = (): void => {
+        setSubOpen(false)
+        rowRef.current?.focus()
+    }
+
     const choose = (unit: MapHideUnit): void => {
         onHide(unit)
         onClose()
@@ -61,7 +77,12 @@ export function HideInMapMenuItems({ sessionId, projectName, below, onHide, onCl
                 aria-expanded={subOpen}
                 className={`${ROW} ${subOpen ? 'bg-white/10 text-white' : ''}`}
                 onMouseEnter={() => setSubOpen(true)}
-                onClick={() => setSubOpen(true)}
+                onClick={event => (event.detail === 0 ? openByKey() : setSubOpen(true))}
+                onKeyDown={event => {
+                    if (event.key !== 'ArrowRight') return
+                    event.preventDefault()
+                    openByKey()
+                }}
                 title="Leave it out of the Map for now — the sidebar, the Board and notifications still show it"
             >
                 <EyeOff size={12} className="text-gray-400 shrink-0" />
@@ -77,8 +98,21 @@ export function HideInMapMenuItems({ sessionId, projectName, below, onHide, onCl
                     className="fixed bg-[#1e1e20] border border-white/10 rounded shadow-xl py-0.5 w-56"
                     style={{ zIndex: MENU_Z_INDEX + 1, left: subPos?.left ?? -9999, top: subPos?.top ?? -9999 }}
                     onClick={e => e.stopPropagation()}
+                    onKeyDown={event => {
+                        if (event.key === 'ArrowLeft') {
+                            event.preventDefault()
+                            closeByKey()
+                            return
+                        }
+                        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                        event.preventDefault()
+                        const list = items()
+                        const at = list.indexOf(document.activeElement as HTMLButtonElement)
+                        const step = event.key === 'ArrowDown' ? 1 : -1
+                        list[(at + step + list.length) % list.length]?.focus()
+                    }}
                 >
-                    <button role="menuitem" className={ROW} onClick={() => choose('session')} data-hide-in-map="session" title="Only this session; what it opened stays">
+                    <button role="menuitem" className={ROW} onClick={() => choose('session')} data-hide-in-map="session" title="Only this session — what sits under it moves up to the nearest shown session above">
                         <SquareDashed size={12} className="text-gray-400 shrink-0" />
                         <span className="flex-1 truncate">This session</span>
                     </button>

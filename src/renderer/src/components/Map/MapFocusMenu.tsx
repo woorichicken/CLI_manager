@@ -173,7 +173,7 @@ export function MapFocusMenu({ hiddenCount }: MapFocusMenuProps): React.ReactEle
                     </div>
                 )}
             </div>
-            {hiding && (
+            {hiddenCount > 0 && (
                 <span className="flex items-center gap-1.5 text-gray-400 whitespace-nowrap">
                     <span data-map-hidden-count={hiddenCount}>{hiddenCount} hidden</span>
                     <span aria-hidden>·</span>

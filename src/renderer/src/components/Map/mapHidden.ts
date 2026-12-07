@@ -1,5 +1,5 @@
 import type { SessionRelation, TerminalSession, Workspace } from '../../../../shared/types'
-import { sessionForestFor } from '../../utils/relatedSessions'
+import { sessionForestFor, splitTreeRelations } from '../../utils/relatedSessions'
 
 export type MapHideUnit = 'project' | 'branch' | 'session'
 
@@ -156,4 +156,42 @@ export function withoutHiddenSessions(workspaces: Workspace[], hidden: ReadonlyS
         const sessions = (workspace.sessions ?? []).filter(session => !hidden.has(session.id) || session.id === keep)
         return sessions.length === (workspace.sessions ?? []).length ? workspace : { ...workspace, sessions }
     })
+}
+
+export function bridgedRelations(relations: SessionRelation[], hidden: ReadonlySet<string>, present: ReadonlySet<string>): SessionRelation[] {
+    if (hidden.size === 0) return relations
+    const split = splitTreeRelations(relations, id => present.has(id))
+    let edges = split.tree
+    for (const id of hidden) {
+        if (!present.has(id)) continue
+        const up = edges.filter(edge => edge.to === id)
+        const down = edges.filter(edge => edge.from === id)
+        if (up.length === 0 && down.length === 0) continue
+        const kept = edges.filter(edge => edge.from !== id && edge.to !== id)
+        const known = new Set(kept.map(edge => `${edge.from}>${edge.to}`))
+        for (const parent of up) {
+            for (const child of down) {
+                const key = `${parent.from}>${child.to}`
+                if (parent.from === child.to || known.has(key)) continue
+                known.add(key)
+                kept.push({ ...child, from: parent.from })
+            }
+        }
+        edges = kept
+    }
+    const aside = split.aside.filter(edge => !hidden.has(edge.from) && !hidden.has(edge.to))
+    return [...edges, ...aside]
+}
+
+export function countHidden(
+    hidden: ReadonlySet<string>,
+    hide: MapHide,
+    entries: Array<{ session: TerminalSession }>,
+    centerId: string | null
+): number {
+    const counted = new Set<string>()
+    for (const entry of entries) if (hidden.has(entry.session.id)) counted.add(entry.session.id)
+    for (const id of hide.sessions) if (hidden.has(id)) counted.add(id)
+    if (centerId) counted.delete(centerId)
+    return counted.size
 }
