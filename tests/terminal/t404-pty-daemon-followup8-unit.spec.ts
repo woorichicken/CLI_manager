@@ -10,6 +10,7 @@ import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { APP_ROOT } from './helpers'
 import { serializeTerminal } from '../../src/shared/terminalSnapshot'
+import { restoredHistoryMarker } from '../../src/main/restoredHistoryMarker'
 
 /**
  * T404 — the eighth follow-up of the terminal daemon (12-07): the decisions a person left open, made (Orca 04039cd —
@@ -445,7 +446,6 @@ test.describe('9: a tombstone says when its program ended (exitedAt — optional
         expect(kept?.exitedAt).toBe(at)
         tm.killAll()
 
-        const { restoredHistoryMarker } = await import('../../src/main/restoredHistoryMarker')
         const ended = new Date(at)
         const pad = (n: number): string => String(n).padStart(2, '0')
         expect(restoredHistoryMarker(at, 'ended')).toContain(`ended ${ended.getFullYear()}-${pad(ended.getMonth() + 1)}-${pad(ended.getDate())} ${pad(ended.getHours())}:${pad(ended.getMinutes())}`)
