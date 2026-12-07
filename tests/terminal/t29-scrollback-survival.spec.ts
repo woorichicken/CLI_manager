@@ -52,6 +52,9 @@ async function waitForTerminals(page: Page, expected: number): Promise<void> {
     )
 }
 
+/** The suite runs with every pty in the terminal daemon (CLIMANAGER_TEST_PTY_DAEMON=1, test mode only). */
+const ADOPTED = process.env.CLIMANAGER_TEST_PTY_DAEMON === '1'
+
 test.describe('T29 scrollback survival', () => {
     let ctx: LaunchResult | null = null
     let relaunched: ElectronApplication | null = null
@@ -202,6 +205,17 @@ test.describe('T29 scrollback survival', () => {
         const page = await relaunched.firstWindow()
 
         const text = await expectHistory(page)
+        if (ADOPTED) {
+            // With every pty in the terminal daemon (decision 0023) the shells outlived the app: the relaunch takes them
+            // over — history whole and once, no «Restored» marker, and nothing typed into the living programs again.
+            expect(text, 'taken over, not restored').not.toContain(RESTORED_MARKER)
+            expect(text.match(new RegExp(`T29-LINE-${MARKER_LINES}\\b`, 'g'))?.length, 'history drawn once').toBe(1)
+            await page.locator('[data-session-item="s-tpl"]').click()
+            await page.waitForTimeout(2000)
+            expect(countLines(`${dir}/resume-count`), 'the living program is not resumed again').toBe(1)
+            expect(countLines(`${dir}/init-count`)).toBe(0)
+            return
+        }
         expect(text, 'a marker between restored history and the new run').toContain(RESTORED_MARKER)
         expect(text.indexOf(`T29-LINE-${MARKER_LINES}`)).toBeLessThan(text.indexOf(RESTORED_MARKER))
 

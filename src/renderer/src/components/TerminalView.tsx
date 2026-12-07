@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
+import { HostWaitingNotice } from './HostWaitingNotice'
 import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon, ITerminalDimensions } from '@xterm/addon-fit'
@@ -611,6 +612,9 @@ export function TerminalView({
         // otherwise removed sessions leak IPC listeners that keep writing
         // into disposed xterm instances.
         let dataCleanup: (() => void) | null = null
+        let redrawCleanup: (() => void) | null = null
+        // Between main's «draw again» and the new snapshot: what arrives is in that snapshot.
+        let redrawing = false
         // Set by the effect cleanup; createTerminal can resolve after it.
         let disposed = false
 
@@ -646,17 +650,17 @@ export function TerminalView({
             // History kept by the main process: what this terminal printed
             // before this view existed (a reopened window, a reloaded renderer,
             // a previous run). Live output is held back until we confirm below.
-            if (attach.snapshot) {
-                try {
-                    // Replay at the size it was taken at; the usual fit resizes afterwards.
-                    const size = attach.snapshotSize
-                    if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
-                        term.resize(size.cols, size.rows)
-                    }
-                    term.write(attach.snapshot)
-                } catch (e) {
-                    console.error(`[Terminal ${id.slice(0, 8)}] history restore failed:`, e)
+            try {
+                // Replay at the size it was taken at; the usual fit resizes afterwards. An empty history too (a program
+                // that printed nothing, a terminal just cleared): a hidden view taken over from the terminal daemon
+                // stays at its pty's size, not the new window's box (rendering invariant 2, second review ①).
+                const size = attach.snapshotSize
+                if (size && (term.cols !== size.cols || term.rows !== size.rows)) {
+                    term.resize(size.cols, size.rows)
                 }
+                if (attach.snapshot) term.write(attach.snapshot)
+            } catch (e) {
+                console.error(`[Terminal ${id.slice(0, 8)}] history restore failed:`, e)
             }
 
             // Handle scroll shortcuts (⌘↑/⌘↓)
@@ -700,6 +704,7 @@ export function TerminalView({
 
             // Handle output
             dataCleanup = window.api.onTerminalData(id, (data) => {
+                if (redrawing) return
                 debugCountWrite(id, data.length)
                 const shouldRefreshViewport = VIEWPORT_REFRESH_ANSI_REGEX.test(data)
                 try {
@@ -729,6 +734,28 @@ export function TerminalView({
                 } catch (e) {
                     console.error('Failed to detect terminal notification', e)
                 }
+            })
+            // The terminal daemon dropped output this view never got; main's history has it again (decision 0023).
+            redrawCleanup = window.api.onTerminalRedraw(id, () => {
+                if (disposed || redrawing) return
+                redrawing = true
+                window.api.createTerminal(id, cwd, term.cols, term.rows, shell).then((again) => {
+                    if (!disposed) {
+                        try {
+                            term.reset()
+                            const size = again.snapshotSize
+                            if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows)
+                            if (again.snapshot) term.write(again.snapshot)
+                        } catch (e) {
+                            console.error(`[Terminal ${id.slice(0, 8)}] redraw failed:`, e)
+                        }
+                    }
+                    redrawing = false
+                    window.api.terminalAttached(id, again.attachToken)
+                }, (e) => {
+                    redrawing = false
+                    console.error(`[Terminal ${id.slice(0, 8)}] redraw attach failed:`, e)
+                })
             })
             window.api.terminalAttached(id, attach.attachToken)
 
@@ -861,6 +888,8 @@ export function TerminalView({
             disposed = true
             dataCleanup?.()
             dataCleanup = null
+            redrawCleanup?.()
+            redrawCleanup = null
             debugUnregisterTerminal(id)
             term.dispose()
             // A frame queued before the unmount (the show effect's double rAF → scrollToBottom) must not reach the
@@ -1074,6 +1103,7 @@ export function TerminalView({
             onFocus={() => onFocus?.(id)}
         >
             <div className="w-full h-full" ref={terminalRef} />
+            <HostWaitingNotice id={id} />
 
             {/* Context Menu - rendered via Portal to avoid transform issues */}
             {contextMenu.visible && createPortal(
