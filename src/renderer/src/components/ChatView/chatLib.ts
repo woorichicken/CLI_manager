@@ -487,6 +487,51 @@ export function apiReplyTurns(turns: ConversationTurn[]): Set<number> {
     return replies
 }
 
+export interface TurnFilters {
+    onlyMine: boolean
+    hideAgents: boolean
+    hideBySettings: boolean
+    hiddenTurns?: ReadonlySet<number>
+    apiReplies?: ReadonlySet<number>
+}
+
+export type ChatFilter = 'mine' | 'agents' | 'settings'
+
+const CHAT_FILTERS: readonly ChatFilter[] = ['mine', 'agents', 'settings']
+
+export function turnShown(turn: ConversationTurn, index: number, filters: TurnFilters): boolean {
+    if (filters.onlyMine && (turn.role !== 'user' || turn.via)) return false
+    if (filters.hiddenTurns?.has(index)) return false
+    const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
+    return !(fromOtherSession && (filters.hideAgents || filters.hideBySettings))
+}
+
+function withFiltersOff(filters: TurnFilters, off: readonly ChatFilter[]): TurnFilters {
+    return {
+        ...filters,
+        onlyMine: filters.onlyMine && !off.includes('mine'),
+        hideAgents: filters.hideAgents && !off.includes('agents'),
+        hideBySettings: filters.hideBySettings && !off.includes('settings')
+    }
+}
+
+export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): { hidden: number; off: ChatFilter[] } | null {
+    if (turns.length === 0) return null
+    if (turns.some((turn, index) => turnShown(turn, index, filters))) return null
+    const on = CHAT_FILTERS.filter((filter) => (filter === 'mine' ? filters.onlyMine : filter === 'agents' ? filters.hideAgents : filters.hideBySettings))
+    const countShown = (off: readonly ChatFilter[]): number => {
+        const relaxed = withFiltersOff(filters, off)
+        return turns.filter((turn, index) => turnShown(turn, index, relaxed)).length
+    }
+    const hidden = countShown(on)
+    if (hidden === 0) return null
+    const subsets: ChatFilter[][] = []
+    for (let mask = 1; mask < 1 << on.length; mask++) subsets.push(on.filter((_, at) => mask & (1 << at)))
+    subsets.sort((a, b) => a.length - b.length)
+    const off = subsets.find((subset) => countShown(subset) > 0) ?? on
+    return { hidden, off }
+}
+
 export function returnedPromptTurns(turns: ConversationTurn[], returned: string | null, ts?: string | null): { prompt: number; markers: number[] } | null {
     if (!returned?.trim()) return null
     const markers: number[] = []

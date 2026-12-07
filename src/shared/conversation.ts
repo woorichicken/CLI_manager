@@ -651,6 +651,11 @@ export interface ChatTransport {
      * (a phone): no such items.
      */
     revealPath?(sessionId: string, path: string): Promise<boolean>
+    /**
+     * Opens Settings › Chat (the Mac app) — where «Messages from other sessions: Hide» is turned off. Absent (a phone):
+     * the chat names the setting and offers no button.
+     */
+    openChatSettings?(): void
     openPathInEditor?(sessionId: string, path: string): Promise<boolean>
     /** «Fork into a new session» from one reply (ChatForkRequest). Absent: no Fork button. */
     fork?(sessionId: string, request: ChatForkRequest): Promise<ChatForkResult>
