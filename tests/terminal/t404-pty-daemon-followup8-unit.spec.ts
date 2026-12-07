@@ -284,3 +284,34 @@ test.describe('1: one snapshot serializer for the app mirror and the daemon (Orc
         expect(serializeTerminal(addon as any, source as any, { excludeModes: true, excludeAltBuffer: true })).toBe(addon.serialize({ excludeModes: true, excludeAltBuffer: true }))
     })
 })
+
+test.describe('1b: the daemon checks its socket folder too (checkSocketFolder shared — Orca daemon-socket-endpoint-path.test.ts)', () => {
+    for (const shape of ['open to others (0777)', 'a symbolic link'] as const) {
+        test(`a daemon started on a socket folder that is ${shape} does not listen there`, async () => {
+            const dir = tempDir('dir')
+            fs.chmodSync(dir, 0o700)
+            const base = tempDir('sock')
+            let folder = path.join(base, 'f')
+            if (shape === 'a symbolic link') {
+                const real = path.join(base, 'real')
+                fs.mkdirSync(real, { mode: 0o700 })
+                fs.symlinkSync(real, folder)
+            } else {
+                fs.mkdirSync(folder)
+                fs.chmodSync(folder, 0o777)
+            }
+            const socket = path.join(folder, 'v3.sock')
+            const child = (await import('child_process')).spawn(electronBinary, [entry], {
+                stdio: 'ignore',
+                env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CLIMANGER_TEST_USERDATA: dir, CLIMANAGER_PTY_DAEMON_DIR: dir, CLIMANAGER_PTY_DAEMON_SOCKET: socket }
+            })
+            pids.push(child.pid!)
+            const code = await Promise.race([new Promise<number | null>((resolve) => child.once('exit', (c) => resolve(c))), sleep(8_000).then(() => 'running' as const)])
+            expect(code, 'the daemon exits instead of listening').not.toBe('running')
+            expect(code).not.toBe(0)
+            expect(fs.readdirSync(shape === 'a symbolic link' ? path.join(base, 'real') : folder)).toEqual([])
+            expect(fs.existsSync(path.join(dir, 'daemon.pid'))).toBe(false)
+            expect(fs.readFileSync(path.join(dir, 'daemon.log'), 'utf8')).toContain('not a private directory')
+        })
+    }
+})
