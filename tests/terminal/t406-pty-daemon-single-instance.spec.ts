@@ -15,10 +15,10 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult, APP_ROOT } from './hel
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const electronBinary = require('electron') as unknown as string
 
-function secondLaunch(userDataDir: string): ChildProcess {
+function secondLaunch(userDataDir: string, keep = true): ChildProcess {
     return spawn(electronBinary, [path.join(APP_ROOT, 'out/main/index.js')], {
         stdio: 'ignore',
-        env: { ...process.env, CLIMANGER_TEST_USERDATA: userDataDir, CLIMANGER_TEST_HEADLESS: '1' }
+        env: { ...process.env, CLIMANGER_TEST_USERDATA: userDataDir, CLIMANGER_TEST_HEADLESS: '1', ...(keep ? {} : { CLIMANAGER_TEST_PTY_DAEMON: '0' }) }
     })
 }
 
@@ -67,7 +67,8 @@ test.describe('T406 one app per user data with the terminal daemon on', () => {
         temps.push(dir)
         const ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T406WS', path: dir, sessions: [{ id: 's1', name: 'one' }] }], {
             settings: { keepSessionsAcrossRestarts: keep },
-            env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
+            // Off means off even when the suite runs with every pty in the daemon (CLIMANAGER_TEST_PTY_DAEMON=1).
+            env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex'), ...(keep ? {} : { CLIMANAGER_TEST_PTY_DAEMON: '0' }) }
         })
         apps.push(ctx)
         return ctx
@@ -85,7 +86,7 @@ test.describe('T406 one app per user data with the terminal daemon on', () => {
     test('8: with the switch off, a second launch is not stopped (as before)', async () => {
         test.setTimeout(90_000)
         const ctx = await launch(false)
-        const second = secondLaunch(ctx.userDataDir)
+        const second = secondLaunch(ctx.userDataDir, false)
         children.push(second)
         expect(await exitWithin(second, 10_000)).toBe('running')
     })
