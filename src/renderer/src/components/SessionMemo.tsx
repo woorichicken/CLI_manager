@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, FilePlus, StickyNote, Trash2, X
 import type { MemoShortcutAction } from '../../../shared/types'
 import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
-import { useMemoHost } from './memoHosts'
+import { memoDrawnAt, useMemoHost } from './memoHosts'
 import { MemoCommandMenu, useMemoCommands } from './MemoCommandMenu'
 
 interface SessionMemoProps {
@@ -161,7 +161,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // only while the parent is on screen) and the thread's memo in the card ('thread', unless the thread is on
         // screen itself — then its own area keeps it). Still this one pad: only where it is drawn changes.
         const host = useMemoHost(sessionId)
-        const hostElement = host && (host.kind === 'main' ? visible : !visible) ? host.element : null
+        const hostElement = host && memoDrawnAt(host.kind, visible) ? host.element : null
         const shown = visible || hostElement !== null
         const hostElementRef = useRef(hostElement)
         hostElementRef.current = hostElement
