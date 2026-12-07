@@ -44,6 +44,7 @@ know X".
 | [0020](0020-reaching-a-session-is-not-a-relation.md) | Reaching a session is not a relation — relations come from creating and editing; no crown | active |
 | [0021](0021-remote-hosts-are-a-list-in-the-app.md) | Remote hosts are a list the app keeps; turning one off stops only new sessions | active |
 | [0022](0022-preview-features-are-marked-and-switchable.md) | Little-used features carry a small Preview mark above their names — no switch, no separate group | active |
+| [0024](0024-host-keeps-serving-what-runs-on-it.md) | A host keeps serving what runs on it — its own app adopts the tmux sessions another Mac left there | proposed |
 
 ## Template
 
