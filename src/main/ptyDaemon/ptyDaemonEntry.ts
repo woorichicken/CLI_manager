@@ -855,6 +855,42 @@ function writePrivate(file: string, content: string): void {
     fs.renameSync(temp, file)
 }
 
+function listenPrivately(privatePath: string): Promise<net.Server> {
+    try {
+        fs.unlinkSync(privatePath)
+    } catch { /* not there */ }
+    const server = net.createServer(serve)
+    server.on('error', (e) => {
+        log(`listen failed: ${String(e)}`)
+        process.exit(1)
+    })
+    const umask = process.umask(0o177)
+    return new Promise<net.Server>((resolve) =>
+        server.listen(privatePath, () => {
+            process.umask(umask)
+            try {
+                fs.chmodSync(privatePath, 0o600)
+            } catch { /* listen made it 0600 already */ }
+            resolve(server)
+        })
+    )
+}
+
+/** Link the private listener to the shared name; the private name goes either way. */
+async function publishFrom(privatePath: string): Promise<'published' | 'taken'> {
+    let outcome: 'published' | 'taken'
+    try {
+        outcome = await publish(privatePath)
+    } catch (e) {
+        log(`publish failed: ${String(e)}`)
+        outcome = 'taken'
+    }
+    try {
+        fs.unlinkSync(privatePath)
+    } catch { /* gone */ }
+    return outcome
+}
+
 async function main(): Promise<void> {
     if (!dir || !socketPath) {
         log('CLIMANAGER_PTY_DAEMON_DIR / _SOCKET not set')
@@ -886,31 +922,48 @@ async function main(): Promise<void> {
     try {
         fs.unlinkSync(privatePath)
     } catch { /* not there */ }
-    const server = net.createServer(serve)
-    server.on('error', (e) => {
-        log(`listen failed: ${String(e)}`)
-        process.exit(1)
-    })
-    const umask = process.umask(0o177)
-    await new Promise<void>((resolve) => server.listen(privatePath, () => resolve()))
-    process.umask(umask)
-    try {
-        fs.chmodSync(privatePath, 0o600)
-    } catch { /* listen made it 0600 already */ }
-    let outcome: 'published' | 'taken'
-    try {
-        outcome = await publish(privatePath)
-    } catch (e) {
-        log(`publish failed: ${String(e)}`)
-        outcome = 'taken'
-    }
-    try {
-        fs.unlinkSync(privatePath)
-    } catch { /* gone */ }
+    let server = await listenPrivately(privatePath)
+    const outcome = await publishFrom(privatePath)
     if (outcome === 'taken') {
         log('another daemon took this socket first; exiting')
         server.close()
         process.exit(0)
+    }
+    let ownedInode = inode(socketPath)
+    let retiring = false
+    let republishing = false
+    /**
+     * The name went away (a cleaner, a person tidying the folder, macOS emptying $TMPDIR): nothing else puts it back,
+     * and the shells here would be out of every app's reach — so listen again under it. A name another daemon now
+     * holds is Orca's «ownership lost» (daemon-endpoint-ownership.ts:212-226): retire once the terminals end.
+     */
+    const watchSocket = async (): Promise<void> => {
+        if (retiring || republishing) return
+        const now = inode(socketPath)
+        if (now !== null && now === ownedInode) return
+        if (now !== null) {
+            retiring = true
+            log('another daemon holds the socket now; ending once the terminals here end')
+            return
+        }
+        republishing = true
+        try {
+            const next = await listenPrivately(privatePath)
+            if ((await publishFrom(privatePath)) === 'published') {
+                server.close()
+                server = next
+                ownedInode = inode(socketPath)
+                log('socket was gone; listening under it again')
+            } else {
+                next.close()
+                retiring = true
+                log('socket was gone and another daemon took it; ending once the terminals here end')
+            }
+        } catch (e) {
+            log(`could not listen again: ${String(e)}`)
+        } finally {
+            republishing = false
+        }
     }
     // The identity first: a client that reads daemon.pid (Orca's pid and generation) checks it before taking a live
     // pid for this daemon (a recycled pid, another protocol's daemon).
@@ -946,6 +999,11 @@ async function main(): Promise<void> {
             } catch (e) {
                 log(`token could not be written again: ${String(e)}`)
             }
+        }
+        void watchSocket()
+        if (retiring && ![...hosted.values()].some((h) => !h.exited)) {
+            log('retired: the socket is another daemon\'s and no terminal runs here; exiting')
+            process.exit(0)
         }
         if (clients.size > 0 || [...hosted.values()].some((h) => !h.exited)) {
             idleSince = Date.now()
