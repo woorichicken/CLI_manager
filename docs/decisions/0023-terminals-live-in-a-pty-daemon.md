@@ -71,7 +71,8 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   a second electron-vite main entry) run as **the app's own executable** with `ELECTRON_RUN_AS_NODE=1`, detached
   into its own session. No new binary, no new signing step.
 - **The app talks to it over a Unix socket**: `<userData>/pty-daemon/` (0700) holds `v<protocol>.sock` (0600),
-  `token` (0600, 32 random bytes, written by the app before the first launch), `daemon.pid`, `daemon.log`. The first
+  `token` (0600, 32 random bytes, written by the daemon once its socket is published — eighth follow-up), `daemon.pid`
+  (pid and generation), `daemon.identity`, `daemon.log`. The first
   line from a client is `hello { token, protocol }`; a wrong token or another protocol is answered and closed. A path
   longer than macOS allows (104 bytes) moves to `$TMPDIR/climanager-pty-<hash>/`. JSON lines; protocol in
   `src/main/ptyDaemon/protocol.ts`.
@@ -93,8 +94,8 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   resume command is **not typed again** (invariant 6). Ptys the daemon kept are taken over even with the switch off;
   the switch only decides where *new* ptys go.
 - **What ends daemon ptys and what does not.**
-  - `install-update`: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended; ptys in the app
-    end as before. The new version takes them over.
+  - `install-update` with the switch on: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended;
+    ptys in the app end as before. The new version takes them over. With the switch off they end as at a quit (QA-05).
   - The app crashing or being killed: the daemon's ptys keep running (T386).
   - «Terminate All & Quit», the tray's Quit, a deleted session, and the test app's quit: end them, then `shutdown`.
   - The daemon exits by itself after 10 s with no pty and no app connected.
@@ -193,9 +194,9 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   daemon-pid-identity.ts:71-100, daemon-endpoint-errors.ts:13-21). Before, a recycled pid or a daemon of an older
   protocol (whose socket is another name) held every start for 30 s (T403 1). An attach to a session it holds is
   retried every second while it runs — never a second shell (before: two 10 s timeouts, then a shell in the app and the daemon's own left
-  behind — T401 3a). The startup list is asked again for up to 30 s, then sessions start without it (before: read as
-  «nothing to take over», every held session doubled — T401 3b); we have no owner records, so that is the one place a
-  long silence still starts sessions anew. New terminals: after a failed start or a spawn that timed out, they start in
+  behind — T401 3a). The startup list is asked again for as long as the daemon is silent (the 30 s cap is gone — eighth
+  follow-up #2): after 1.5 s the session's terminal says «Waiting for the terminal host» with «Start a new shell», which
+  starts that session alone in the app and leaves the host's shell running. New terminals: after a failed start or a spawn that timed out, they start in
   the app for 30 s without asking (T399 6a). The same holds for the reattach after a gap or a dropped connection
   (seventh review): a timeout there asks again while our daemon runs; before, one timeout ended the pty as «the program
   ended» (exit -1) while the shell ran on and took keys (T403 2). A daemon that stays alive and never answers leaves
@@ -206,7 +207,8 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   too (seventh review): the kill — fenced by its incarnation — goes on the next connection, which is made for it when
   no other pty would reconnect, and a recovery does not attach to a killed pty; the clear goes before the next attach so
   the copy that comes back is clear. Before, the deleted session's shell lived on in the daemon for good and a cleared
-  history came back (T403 3 · 3c; Orca fenced termination). Keys typed while the connection is down are still dropped.
+  history came back (T403 3 · 3c; Orca fenced termination). Keys typed while the connection is down are refused and the
+  terminal says so once (eighth follow-up #10).
   An empty token file is replaced in one rename (T401 4). A
   takeover marks the history for the next disk save (T400).
 - **Reattach — how this keeps 0008** (fourth review): main's mirror stays the one history views, the Control API and
@@ -214,13 +216,11 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   the daemon ran on — the app attaches to the same pty again and main's mirror takes the daemon's snapshot whole
   (`TerminalMirror.adopt`), then the daemon sends what followed. Up to 5 tries reach the same daemon (same
   `generation`); nothing listening (ENOENT / ECONNREFUSED) or another generation is host loss — only then the
-  «Terminal host stopped» line (Orca: daemon-endpoint-errors.ts, daemon-pty-daemon-recovery.ts). Not done: a view
-  already open keeps its own scrollback with the hole until it attaches again; a dead daemon is not restarted. T398
+  «Terminal host stopped» line (Orca: daemon-endpoint-errors.ts, daemon-pty-daemon-recovery.ts). Since the eighth
+  follow-up an open view is drawn again from the refilled mirror (#5) and a dead daemon is started again (#7). T398
   2 · 4 · 4g.
-- **Snapshot fidelity** (fourth review #3, open): the attach snapshot is the stock `@xterm/addon-serialize` one, as
-  `TerminalMirror.snapshot` is. A wrap-pending cursor and a scroll region (DECSTBM) are not in it, so a taken-over
-  program's next relative output lands a column or a region off (T398 3a · 3b `test.fail`; CATALOG §A 4 of 17). Orca
-  patched the serializer. The fix is one serializer for the daemon and main's mirror — waiting on a person.
+- **Snapshot fidelity** (fourth review #3 — closed in the eighth follow-up): one serializer for the daemon and main's
+  mirror, `src/shared/terminalSnapshot.ts` (below). T398 3a · 3b pass.
 - **Attach size** (fourth review #3 aside): an attach that is answered while a resize waits for the mirror takes its
   snapshot one turn later, so the size it answers is the pty's (T398 3s).
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
@@ -228,6 +228,102 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   real-claude run (T392: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
 - **The quit dialog** still offers only «Keep Running in Background» / «Terminate All & Quit». Whether to add «Quit,
   keep sessions» is a person's decision.
+
+## Eighth follow-up — the open decisions made (2026-12-07)
+
+The person: «코드적인 부분은 너가 결정하고, 나머지는 … 이번에 작업이 되어야 함». Each below: a failing test first, then
+the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless said otherwise.
+
+- **One snapshot serializer** (`src/shared/terminalSnapshot.ts`, shared by `TerminalMirror` and the daemon): the
+  addon's output plus what it leaves out — the scroll region, origin mode, the saved cursor (DECSC) and an absolute
+  cursor, a wrap-pending cursor by printing the edge cell again (Orca terminal-serialize-absolute-cursor.ts; our addon
+  0.14 does not carry DECSTBM, so the margins are always restored). A disk copy or an ended pty's screen (`excludeModes`)
+  gets nothing added: it becomes history above a new program. T398 3a · 3b pass; T404 1 (Orca's seven round trips on
+  the shared function, main's mirror and the daemon).
+- **The socket folder check is the daemon's too** (`src/main/ptyDaemon/socketFolder.ts`): a daemon started on a folder
+  that is not this user's private one exits (3) without listening (T404 1b). A folder this user owns that only lost
+  its privacy (no write for others — 0755) is made 0700 again; one others could write in (0775, 0777) is refused (QA-04).
+- **daemon.pid is Orca's two lines** (pid, generation); `daemon.identity` (JSON: pid, protocol, start time, 0600,
+  written whole) is what a client checks before reading a live pid as our daemon (T404 3; Orca daemon-pid-identity.ts).
+- **The daemon makes its token** (Orca daemon-server.ts:108, daemon-endpoint-lifecycle.ts:77,93,
+  daemon-client-token.ts): new per daemon, written 0600 once its socket is published, written again if deleted, removed
+  when it ends if still its own. The app only reads it and probes with '' when there is none — no socket is no daemon;
+  a refused token is a daemon whose token is on the way, retried, not a second launch (T404 4).
+- **A view after a gap**: when main's mirror is refilled from the daemon (a gap, a dropped connection), main tells the
+  open views to attach again (`terminal-redraw-<id>`): the view drops what arrives meanwhile, asks `terminal-create`
+  (existed: true), resets, lays the snapshot down and confirms — snapshot → attached → live, invariant 6. Main's mirror
+  stays the one history (0008); the daemon only refills it (T405 5). The phone's terminal view is not redrawn yet
+  (backlog).
+- **Tombstone time**: an ended pty records `exitedAt` (optional — no protocol bump, daemons before it omit it); the
+  restored history is marked «ended <time>» instead of the time it was taken over (T404 9;
+  `src/main/restoredHistoryMarker.ts`).
+- **A socket name deleted while the daemon runs** (QA-02): the daemon watches its name every second; a missing name is
+  listened under again, a name another daemon holds is Orca's «ownership lost» — it ends once its terminals end. Orca
+  retires on a missing name too (daemon-endpoint-ownership.ts:212-226); we put it back, as nothing else would and the
+  shells would be out of every app's reach (T404 QA-02).
+- **A dead daemon is started again** (#7 · QA-03; Orca daemon-respawn-throttle.ts, PR #40095): host loss ends each of
+  its sessions with «Terminal host stopped — this shell ended. Press Enter to start a new shell here.», the daemon is
+  started again at once (with the switch on), and Enter in such a session starts a shell there under its history.
+  Launches are held to five a minute; the sixth says so in `daemon.log` and the session starts in the app (T404 7 ·
+  T405 7).
+- **The applied size** (#6; Orca getAppliedSize, headless-emulator.ts:239-242): the daemon answers each resize with the
+  size it applied (`size`, added to protocol 3 without a bump — an older client ignores it, an older daemon never
+  sends it, and a bump would strand every running daemon, QA-01). A different size is asked once more; one written
+  into a dying connection is asked again after the reattach (T404 6). Invariants 2 and 7 unchanged: only a visible
+  view resizes, and the daemon's mirror resizes with `resizeKeepingBottom`.
+- **One app per user data while the switch is on** (#8): `app.requestSingleInstanceLock()` — the second launch hands
+  over to the first, which comes forward. Off: as before. The lock is per user data, so test apps on their own run side
+  by side (T406).
+- **Keys while the connection is down** (#10; Orca PtyWriteUnavailableError, daemon-pty-session-input.ts:21-63): refused,
+  not queued — typed against a screen that moved on they could land in another program — and the terminal says so once
+  per disconnection; the redraw once it is back clears the line (T404 10).
+- **The socket folder removed** (QA-06; Orca daemon-server-lifecycle.ts:47-52, daemon-terminal-admission.ts:83-85): the
+  daemon makes it again (private, only when its parent is there) and listens again under its name with the same
+  link → EEXIST → probe → rename rule as at start, so it never takes a later daemon's name. A failure there never ends
+  the daemon: its terminals go on, new ones are refused, and it tries again every 10 s. Before, the listen error exited
+  the daemon and hung up every shell (T404 QA-06).
+- **A remote session taken over** (QA-07; Orca daemon-create-or-attach-result.ts): the daemon reads the remote
+  launcher's connection markers as they pass and returns the last one with the attach (`remote`, optional — no bump);
+  `RemoteSessions` starts from it, or — from a daemon without it — from whether ssh runs under the launcher, and reads
+  later markers live. Before, the app took the session for «still connecting»: the Control API refused input with 409
+  and drops were not shown (T407).
+- **A daemon of an earlier protocol** (QA-01; Orca daemon-legacy-adapters.ts:16-54): before the first daemon of this
+  protocol starts — while `token` still holds what the earlier release wrote — each `v<n>.sock` of an earlier protocol
+  is asked in its own hello (hello, list and shutdown kept their shape across 1–3). None running → told to end. Some →
+  left running (they cannot be taken over — stage 2), counted, and their token kept beside ours (`token.v<n>`, 0600) so
+  they can be ended later from Settings (T404 QA-01). Orca does not take over a drained legacy daemon either; it
+  retires it.
+- **Going back to a release without the daemon** (QA-05): Settings says, while the switch is on, to quit or turn it off
+  first. Off, while the host still runs terminals, «End N sessions kept running in the background» ends them and the
+  host (each open one offers a new shell in the app), and an update with the switch off ends them as a quit does
+  (T408).
+
+- **An empty daemon is let go** (QA-08; Orca daemon-server.ts:256-266 — no sessions and no client is idle): with the
+  switch off, the app does not keep a connection to a daemon that runs nothing for it (empty at start, or its last
+  terminal here ended), so the daemon ends by itself (T404 QA-08).
+
+### Rolling back (eighth follow-up #11)
+
+1. Settings › Terminal: turn «Keep Sessions Across Restarts» off and Save — new terminals start in the app at once.
+2. If the host still runs terminals: «End N sessions kept running in the background» (or quit: «Terminate All & Quit»
+   and the tray's Quit end them; with the switch off an update does too). Each open session shows its history and starts
+   a new shell on Enter, in the app.
+3. Now any earlier release — with or without the daemon — finds nothing left running. Tried in T408 (switch off → end
+   → no daemon, no shell, no background job, a new shell in the app).
+
+What the feature adds, and what rolling back leaves:
+
+| | With the switch on | After rolling back |
+| --- | --- | --- |
+| `settings.keepSessionsAcrossRestarts` | `true` | `false` (the key stays) |
+| `<userData>/pty-daemon/` (0700): `v3.sock`, `token`, `token.v<n>`, `daemon.pid`, `daemon.identity`, `daemon.log` | present | the folder and `daemon.log` stay; the socket and token go with the daemon |
+| `$TMPDIR/climanager-pty-<hash>/` (only when the socket path is over 103 bytes) | present | empty folder may stay |
+| A second launch on the same user data | hands over to the first | runs beside it, as before |
+| Processes | one daemon (`ELECTRON_RUN_AS_NODE`) + its shells | none |
+| Env (daemon only): `CLIMANAGER_PTY_DAEMON_DIR` · `_SOCKET` | set by the app for the daemon | — |
+| Env (test mode only): `CLIMANAGER_TEST_PTY_DAEMON` · `CLIMANAGER_PTY_DAEMON_STALL_MS` · `_IDLE_MS` · `_HELLO_MS` | read only with `CLIMANGER_TEST_USERDATA` | — |
+
+Independent verification and a person's approval of this follow-up are the MacBook session's (ship-bar record).
 
 ## Reversal
 

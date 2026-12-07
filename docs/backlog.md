@@ -19,6 +19,16 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
+- Discovered: 2026-12-07 pty-daemon-followup8-1207(브리프 #5 · QA-01).
+- Evidence:
+  1. gap·끊김 뒤 main 미러를 데몬 사본으로 채우고 열린 **Mac** 뷰는 `terminal-redraw-<id>` 로 다시 그린다(T405 5). 폰 터미널 뷰(`phone/PhoneTerminal`·`phoneSockets.ts`)는 그 신호를 받지 않아, 그 사이 빠진 출력 구멍을 다시 연결할 때까지 그대로 보인다.
+  2. 옛 프로토콜 데몬(QA-01)은 세션이 0 이면 끝내고, 있으면 남겨 Settings 에서 끝내게만 한다(`PtyDaemonClient.retireLegacy`·`endLegacy`). Orca 처럼 그 세션을 **이어받지는** 못한다 — 0023 「Stage 2」(데몬 사이 핸드오버) 몫.
+- Why deferred: 브리프 범위는 Mac 뷰와 「옛 데몬이 안 보이게 남지 않음」까지. 폰 짝은 phone-parity 체크리스트상 백로그로 적는다.
+- Trigger: 폰 터미널을 만질 때 · 데몬 프로토콜을 다음에 올릴 때(그 전에 Stage 2 를 할지 정한다).
+- Fix direction: (1) `phoneSockets.ts` 가 `terminal-redraw` 와 같은 때(TerminalManager `onReattached`)에 연결된 폰 터미널 소켓으로 스냅샷을 다시 보낸다(스냅샷 → 이어 붙이기 순서 그대로). (2) Stage 2 — 마스터 fd 를 `SCM_RIGHTS` 로 넘기는 핸드오버(0023 Decision).
+- Owner: 없음
+
 ### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
 - Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
 - Evidence:
