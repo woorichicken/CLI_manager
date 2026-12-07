@@ -4,6 +4,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
+import { type HostSessionLabel, hostSessionLabelLines } from '../shared/hostSessions'
 import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
 /** One tmux session running on a host, offered to attach to (New session › Where › a host, ④). */
@@ -96,14 +97,15 @@ export class RemoteSessions {
      * Writes the session's launcher (0700 folder, 0700 file) and returns the line to type into its
      * fresh shell. `exec` replaces that shell, so when the launcher ends the terminal ends with it.
      */
-    launchCommand(sessionId: string, target: RemoteTarget): string {
+    launchCommand(sessionId: string, target: RemoteTarget, label?: Omit<HostSessionLabel, 'v' | 'sessionId' | 'at'>): string {
         // The target was checked when it was stored, but config.json can be edited by hand.
         if (!isValidRemoteHost(target.host)) throw new Error('Not a valid ssh host')
         if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
         mkdirSync(this.dir, { recursive: true, mode: 0o700 })
         chmodSync(this.dir, 0o700)
         const path = this.scriptPath(sessionId)
-        const script = remoteLauncherScript(target, sessionId, this.ssh)
+        const prelude = label && !target.tmux ? hostSessionLabelLines(sessionId, label, Date.now()) : []
+        const script = remoteLauncherScript(target, sessionId, this.ssh, prelude)
         writeFileSync(path, script, { mode: 0o700 })
         chmodSync(path, 0o700)
         this.setState(sessionId, { state: 'connecting', everConnected: false, scanner: new RemoteStateScanner(), since: Date.now() })
