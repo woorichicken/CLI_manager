@@ -111,6 +111,9 @@ function submit(text) {
     workTimer = setTimeout(() => finish(text), WORK_MS)
 }
 
+const PASTE_START = '\x1b[200~'
+const PASTE_END = '\x1b[201~'
+let pasting = false
 process.stdout.write(`\x1b[?2004hARGS: ${args.join(' ')}\r\n`)
 if (resumed) takeLock()
 setTimeout(draw, 100)
@@ -147,12 +150,27 @@ process.stdin.on('data', (data) => {
         }
         return
     }
-    const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(text)
-    if (pasted) {
-        box += pasted[1].replace(/\r\n?/g, '\n')
-        draw()
-        return
+    // a paste's markers may share a read with the Enter after it, or a paste may come in two reads
+    let rest = text
+    while (rest) {
+        if (pasting) {
+            const end = rest.indexOf(PASTE_END)
+            box += (end < 0 ? rest : rest.slice(0, end)).replace(/\r\n?/g, '\n')
+            if (end < 0) break
+            pasting = false
+            rest = rest.slice(end + PASTE_END.length)
+            continue
+        }
+        const start = rest.indexOf(PASTE_START)
+        typed(start < 0 ? rest : rest.slice(0, start))
+        if (start < 0) break
+        pasting = true
+        rest = rest.slice(start + PASTE_START.length)
     }
+    draw()
+})
+
+function typed(text) {
     for (const char of text) {
         if (char === '\r') {
             const sent = box
@@ -170,4 +188,4 @@ process.stdin.on('data', (data) => {
             draw()
         }
     }
-})
+}

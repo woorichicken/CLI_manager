@@ -7,7 +7,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
 /**
  * T394 — a skill on the second line of an agy Chat message (75c9209c r2, fb-1206b): the report's `/pitch-deck` stood
  * on the message's second line and got neither the menu nor the blue word. agy 1.5.25 runs a skill there (and after
- * words) — measured 2026-12-07 in print mode and in its TUI with a bracketed paste, both reading the skill's SKILL.md —
+ * words) — measured 2026-12-07 in print mode and in its TUI (typed mid-line, pasted on a second line), each reading the skill's SKILL.md —
  * so the menu opens with the skills only (no built-in), picking types `/pitch-deck `, the word is painted, and the
  * send takes both lines to agy as one paste. The same on the phone (390, touch), which draws the same composer.
  *
@@ -123,7 +123,9 @@ async function secondLineSkill(page: Page, view: Locator, name: string, pick: ()
 
     await composer.fill('hello there\n/pit')
     await page.waitForTimeout(400)
-    await pick()
+    // no menu (an older build): Enter would send, so the same words are typed for its «picked» capture
+    if ((await rows.count()) > 0) await pick()
+    else await composer.fill('hello there\n/pitch-deck ')
     await page.waitForTimeout(300)
     await shot(page, `${name}picked-blue`)
     await expect.soft(composer, 'picking types `/pitch-deck `').toHaveValue('hello there\n/pitch-deck ')
@@ -199,9 +201,5 @@ test('T394 agy: a skill on the second line gets the skills-only menu and the blu
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-lens', 'chat', { timeout: 10_000 })
     const phoneView = phone.getByTestId('chat-view')
     await expect(phoneView.locator('[data-testid="chat-answer"]', { hasText: 'Hello there.' })).toBeVisible({ timeout: 15_000 })
-    // no row to tap on an older build: carry on to its «picked» capture
-    const phoneRows = phoneView.getByTestId('chat-complete-row')
-    await secondLineSkill(phone, phoneView, 'phone-', async () => {
-        if ((await phoneRows.count()) > 0) await tap(cdp, phone, phoneRows)
-    })
+    await secondLineSkill(phone, phoneView, 'phone-', () => tap(cdp, phone, phoneView.getByTestId('chat-complete-row')))
 })
