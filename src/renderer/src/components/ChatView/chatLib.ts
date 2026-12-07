@@ -487,6 +487,65 @@ export function apiReplyTurns(turns: ConversationTurn[]): Set<number> {
     return replies
 }
 
+export interface TurnFilters {
+    onlyMine: boolean
+    hideAgents: boolean
+    hideBySettings: boolean
+    hiddenTurns?: ReadonlySet<number>
+    apiReplies?: ReadonlySet<number>
+}
+
+export type ChatFilter = 'mine' | 'agents' | 'settings'
+
+const CHAT_FILTERS: readonly ChatFilter[] = ['mine', 'agents', 'settings']
+
+export function turnShown(turn: ConversationTurn, index: number, filters: TurnFilters): boolean {
+    if (filters.onlyMine && (turn.role !== 'user' || turn.via)) return false
+    if (filters.hiddenTurns?.has(index)) return false
+    const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
+    return !(fromOtherSession && (filters.hideAgents || filters.hideBySettings))
+}
+
+function withFiltersOff(filters: TurnFilters, off: readonly ChatFilter[]): TurnFilters {
+    return {
+        ...filters,
+        onlyMine: filters.onlyMine && !off.includes('mine'),
+        hideAgents: filters.hideAgents && !off.includes('agents'),
+        hideBySettings: filters.hideBySettings && !off.includes('settings')
+    }
+}
+
+export interface FilteredOut {
+    /** turns the filters hide, of those read now — Stop's prompts left out */
+    hidden: number
+    /** of them, the ones «Mine» hides */
+    hiddenByMine: number
+    /** the filters that are on and hide one of them */
+    on: ChatFilter[]
+    /** turning off every chip that is on (Mine, Agents) brings a turn back — false when the Settings choice still hides them */
+    chipsReveal: boolean
+}
+
+export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): FilteredOut | null {
+    if (turns.length === 0) return null
+    if (turns.some((turn, index) => turnShown(turn, index, filters))) return null
+    const shownWith = (relaxed: TurnFilters): number[] => turns.flatMap((turn, index) => (turnShown(turn, index, relaxed) ? [index] : []))
+    const unfiltered = shownWith(withFiltersOff(filters, CHAT_FILTERS))
+    if (unfiltered.length === 0) return null
+    const hidesAlone = (filter: ChatFilter): number => {
+        const only = withFiltersOff(filters, CHAT_FILTERS.filter((other) => other !== filter))
+        const shown = new Set(shownWith(only))
+        return unfiltered.filter((index) => !shown.has(index)).length
+    }
+    const on = CHAT_FILTERS.filter((filter) => (filter === 'mine' ? filters.onlyMine : filter === 'agents' ? filters.hideAgents : filters.hideBySettings) && hidesAlone(filter) > 0)
+    return {
+        hidden: unfiltered.length,
+        hiddenByMine: on.includes('mine') ? hidesAlone('mine') : 0,
+        on,
+        chipsReveal: shownWith(withFiltersOff(filters, ['mine', 'agents'])).length > 0
+    }
+}
+
 export function returnedPromptTurns(turns: ConversationTurn[], returned: string | null, ts?: string | null): { prompt: number; markers: number[] } | null {
     if (!returned?.trim()) return null
     const markers: number[] = []

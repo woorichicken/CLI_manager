@@ -2147,7 +2147,7 @@ function App() {
         }
     }
 
-    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone' | 'remote-hosts') => {
+    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone' | 'remote-hosts' | 'chat') => {
         setSettingsCategory(category)
         setSettingsOpen(true)
     }

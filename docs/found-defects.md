@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 Chat — Stop 이 숨긴 프롬프트만 남은 대화는 여전히 빈 칸
+- Date: 2026-12-07
+- Where: `src/renderer/src/components/ChatView/chatLib.ts` `turnsFilteredOut` — 거르기(Mine·Agents·Settings Hide)가 숨긴 턴만 센다.
+- What: 읽힌 턴이 Stop 으로 답 전에 멈춘 프롬프트(`stoppedPromptTurns`·`returnedPromptTurns`)뿐이면 안내도 「No conversation yet」도 없이 빈 칸이다. 끌 거르기가 없어 이번 안내 대상이 아니다.
+- Surfaced by: fb-1206 7eb79e75(T388 「only Stop hides it」 — null 을 고정).
+- Fix direction: 그 경우 `NoTurnsYet` 을 그린다(멈춘 프롬프트는 입력칸에 돌아가 있으니 「아직 대화 없음」이 맞다).
+
 ### 🐛 What's new 카드 — Show me 가 연 페이지가 늦게 키보드를 가져가면 ←/→ 가 카드에 안 간다
 - Date: 2026-12-07
 - Where: `src/renderer/src/components/WhatsNew/WhatsNewCard.tsx` `REFOCUS_DELAY_MS`(60) + 두 프레임 뒤 Got it 에 포커스.

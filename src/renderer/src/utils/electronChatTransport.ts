@@ -1,5 +1,6 @@
 import type { AttachResult, ChatOpenMode, ChatTransport, ConversationSnapshot } from '../../../shared/conversation'
 import { MAX_ATTACH_BYTES } from '../../../shared/conversation'
+import { requestSettingsTab } from './openSettings'
 import { getSessionCatalog, sessionMentionsFor } from './sessionMentions'
 
 /**
@@ -122,6 +123,7 @@ export const electronChatTransport: ChatTransport = {
     async revealPath(sessionId, path) {
         return window.api.revealInFinder(path.replace(/:\d+(:\d+)?$/, ''), cwdBySession.get(sessionId))
     },
+    openChatSettings: () => requestSettingsTab('chat'),
     async openPathInEditor(sessionId, path) {
         const match = /^(.+?)(?::(\d+))?(?::(\d+))?$/.exec(path)
         if (!match) return false
