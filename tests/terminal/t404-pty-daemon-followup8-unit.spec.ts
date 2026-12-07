@@ -131,6 +131,8 @@ async function raw(paths: PtyDaemonPaths): Promise<Raw> {
 }
 
 // ── TerminalManager with the real TerminalMirror (1) ──
+/** node-pty for shells started in the app: none, except where a test gives it a spawn (QA-09). */
+const inAppPty: { spawn?: (file: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv }) => unknown } = {}
 type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
 type IpcHandler = (event: unknown, ...args: any[]) => unknown
 /** The last TerminalManager's handlers (each one registers its own). */
@@ -138,7 +140,7 @@ const ipcHandlers = new Map<string, IpcHandler>()
 const moduleWithLoad = Module as unknown as { _load: Loader }
 const realLoad = moduleWithLoad._load
 moduleWithLoad._load = function (request, parent, isMain) {
-    if (request === 'node-pty') return {}
+    if (request === 'node-pty') return inAppPty
     if (request === 'electron') return { ipcMain: { handle: (name: string, fn: IpcHandler) => { ipcHandlers.set(name, fn) }, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
     return realLoad.call(this, request, parent, isMain)
 }
@@ -952,6 +954,83 @@ test.describe('QA-02 race: the socket deleted and the app launched within a seco
         expect(app.daemon!.pid).not.toBe(daemon)
         await expect.poll(() => bufferText(mirrorTerm(mirror, 'said')), { timeout: 10_000 }).toContain('The terminal host was not answering and was restarted')
         expect(alive(p.pid), 'the old shell is not left outside the app').toBe(false)
+        tm.killAll()
+    })
+})
+
+test.describe('QA-09: «Start a new shell» on a silent host gives up the host\'s shell for that session (qa X17)', () => {
+    async function heldByStoppedHost(id: string): Promise<{ paths: PtyDaemonPaths; daemon: number; held: number }> {
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        const p = await client.spawn(shell(id, 'sleep 300 & wait'))
+        pids.push(p.pid)
+        client.disconnect()
+        process.kill(daemon, 'SIGSTOP')
+        return { paths, daemon, held: p.pid }
+    }
+
+    // A shell started in the app: a plain child process shaped like node-pty's (no terminal is needed here).
+    test.beforeEach(() => {
+        inAppPty.spawn = (_file, _args, opts) => {
+            const child = spawn('/bin/sh', ['-c', 'sleep 300'], { cwd: opts.cwd, stdio: 'ignore' })
+            return {
+                pid: child.pid,
+                cols: 80,
+                rows: 24,
+                onData: () => ({ dispose: () => undefined }),
+                onExit: (listener: (e: { exitCode: number; signal?: number }) => void) => {
+                    child.once('exit', (code) => listener({ exitCode: code ?? 0 }))
+                    return { dispose: () => undefined }
+                },
+                write: () => undefined,
+                resize: () => undefined,
+                kill: () => child.kill('SIGHUP')
+            }
+        }
+    })
+    test.afterEach(() => {
+        delete inAppPty.spawn
+    })
+
+    async function startFreshWhileSilent(paths: PtyDaemonPaths, id: string): Promise<{ tm: InstanceType<typeof TerminalManager>; app: PtyDaemonClient; fresh: number }> {
+        const { tm } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        const opening = (tm as any).attachView(id, os.tmpdir(), 80, 24)
+        await sleep(2_500)
+        tm.startFresh(id)
+        await opening
+        const fresh = (tm as any).terminals.get(id)
+        pids.push(fresh.pid)
+        expect(fresh.owner, 'the new shell runs in the app').not.toBe('daemon')
+        return { tm, app, fresh: fresh.pid }
+    }
+
+    test('when the host answers in this run, its shell for that session ends; the new shell stays', async () => {
+        test.setTimeout(60_000)
+        const { paths, daemon, held } = await heldByStoppedHost('x17')
+        const { tm, fresh } = await startFreshWhileSilent(paths, 'x17')
+        process.kill(daemon, 'SIGCONT')
+        await expect.poll(() => alive(held), { timeout: 15_000, message: 'qa X17: the host\'s shell ran on, out of reach' }).toBe(false)
+        expect(alive(fresh)).toBe(true)
+        expect(alive(daemon), 'the host itself stays').toBe(true)
+        tm.killAll()
+    })
+
+    test('when the app is gone before the host answers, the next launch does not go back to the host\'s shell', async () => {
+        test.setTimeout(60_000)
+        const { paths, daemon, held } = await heldByStoppedHost('x17b')
+        const first = await startFreshWhileSilent(paths, 'x17b')
+        await first.tm.killAll({ keepDaemonPtys: true })
+        process.kill(daemon, 'SIGCONT')
+        const { tm } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        await (tm as any).attachView('x17b', os.tmpdir(), 80, 24)
+        const now = (tm as any).terminals.get('x17b').pid
+        pids.push(now)
+        expect(now, 'qa X17: the next launch took the host\'s shell back').not.toBe(held)
+        await expect.poll(() => alive(held), { timeout: 15_000 }).toBe(false)
         tm.killAll()
     })
 })
