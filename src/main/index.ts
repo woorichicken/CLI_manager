@@ -5146,6 +5146,12 @@ ipcMain.handle('pty-daemon-end-kept', async () => {
     await terminalManager.endDaemonTerminals()
     return true
 })
+// Terminals a daemon of an earlier protocol still runs (QA-01): they cannot be shown, only ended.
+ipcMain.handle('pty-daemon-legacy-count', () => ptyDaemon.legacyTerminalCount())
+ipcMain.handle('pty-daemon-end-legacy', async () => {
+    await ptyDaemon.endLegacy()
+    return true
+})
 
 ipcMain.handle('install-update', () => {
     // Set isQuitting flag to skip before-quit dialog

@@ -57,6 +57,8 @@ declare global {
             saveSettings: (settings: UserSettings) => Promise<boolean>
             ptyDaemonKeptCount: () => Promise<number | null>
             ptyDaemonEndKept: () => Promise<boolean>
+            ptyDaemonLegacyCount: () => Promise<number>
+            ptyDaemonEndLegacy: () => Promise<boolean>
             checkGitConfig: () => Promise<{ username: string; email: string } | null>
 
             // Dialog

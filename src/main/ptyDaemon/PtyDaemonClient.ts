@@ -39,6 +39,61 @@ const REQUEST_TIMEOUT_MS = 10_000
 const RETRY_AFTER_FAILURE_MS = 30_000
 /** How long quitting waits for the daemon to confirm it ended every pty. */
 const SHUTDOWN_WAIT_MS = 5_000
+/** How long a daemon of an earlier protocol has to answer its own hello and list before it is left alone. */
+const LEGACY_ASK_MS = 2_000
+
+/**
+ * A daemon of an earlier protocol (left by an update that changed it — QA-01). Its hello, list and shutdown have kept
+ * their shape across protocols 1–3 (orca-port/contract.ts), so it is asked in its own words, like Orca's legacy adapters
+ * (providers/routing/daemon-legacy-adapters.ts:16-54) — it is not taken over: only ended once nothing runs in it.
+ * Returns its live terminal count, or null when it does not answer (or refuses the token).
+ */
+function askLegacyDaemon(socketPath: string, protocol: number, token: string, then: 'list' | 'shutdown-if-idle' | 'shutdown'): Promise<number | null> {
+    return new Promise((resolve) => {
+        const socket = net.connect(socketPath)
+        let buffer = ''
+        let settled = false
+        const done = (value: number | null): void => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            socket.end()
+            resolve(value)
+        }
+        const timer = setTimeout(() => {
+            socket.destroy()
+            done(null)
+        }, LEGACY_ASK_MS)
+        const write = (m: object): void => {
+            socket.write(JSON.stringify(m) + '\n')
+        }
+        socket.on('error', () => done(null))
+        socket.on('close', () => done(null))
+        socket.on('connect', () => write({ t: 'hello', protocol, token }))
+        socket.on('data', (chunk) => {
+            buffer = takeLines(buffer + chunk.toString('utf8'), (line) => {
+                let m: { t?: string; ok?: boolean; rid?: number; terminals?: Array<{ exited?: unknown }> }
+                try {
+                    m = JSON.parse(line)
+                } catch {
+                    return done(null)
+                }
+                if (m.t === 'hello') {
+                    if (!m.ok) return done(null)
+                    if (then === 'shutdown') {
+                        write({ t: 'shutdown' })
+                        return done(0)
+                    }
+                    write({ t: 'list', rid: 1 })
+                } else if (m.t === 'reply' && m.rid === 1) {
+                    const live = (m.terminals ?? []).filter((t) => !t.exited).length
+                    if (live === 0 && then === 'shutdown-if-idle') write({ t: 'shutdown' })
+                    done(live)
+                }
+            })
+        })
+    })
+}
 /** A daemon answers hello at once; an endpoint that does not (a hung process, or not a daemon) is given up on. */
 const HELLO_TIMEOUT_MS = 2_000
 /** A dropped connection: tries to reach the same daemon again before its ptys count as lost (Orca: 5 within 60 s). */
@@ -97,6 +152,14 @@ export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
 }
 
 export { PtyDaemonEndpointError, checkSocketFolder } from './socketFolder'
+
+function readTrimmed(file: string): string {
+    try {
+        return fs.readFileSync(file, 'utf8').trim()
+    } catch {
+        return ''
+    }
+}
 
 /** A pty the daemon owns, shaped like the node-pty object TerminalManager already uses. */
 export class DaemonPty {
@@ -551,15 +614,79 @@ export class PtyDaemonClient {
         })
     }
 
+    private legacyChecked = false
+
+    /** The protocols before this one whose daemon may still run beside the new one (QA-01). */
+    private legacySockets(): Array<{ protocol: number; socket: string; tokenFile: string }> {
+        const folder = path.dirname(this.paths.socket)
+        return Array.from({ length: PTY_DAEMON_PROTOCOL - 1 }, (_, i) => i + 1).map((protocol) => ({
+            protocol,
+            socket: path.join(folder, socketFileName(protocol)),
+            tokenFile: path.join(this.paths.dir, `token.v${protocol}`)
+        }))
+    }
+
+    /**
+     * Before the first daemon of this protocol starts — while `token` still holds what the earlier release wrote — ask
+     * every earlier daemon still listening: none running → it is told to end; some → left running, its token kept
+     * beside ours (0600) so it can be counted and ended later (Settings — and the next launches ask again).
+     */
+    private async retireLegacy(tokenFileIsTheirs: boolean): Promise<void> {
+        if (this.legacyChecked) return
+        this.legacyChecked = true
+        for (const legacy of this.legacySockets()) {
+            if (!fs.existsSync(legacy.socket)) {
+                fs.rmSync(legacy.tokenFile, { force: true })
+                continue
+            }
+            const token = readTrimmed(legacy.tokenFile) || (tokenFileIsTheirs ? readTrimmed(this.paths.token) : '')
+            if (!token) continue
+            const live = await askLegacyDaemon(legacy.socket, legacy.protocol, token, 'shutdown-if-idle')
+            if (live === null) continue
+            if (live === 0) {
+                fs.rmSync(legacy.tokenFile, { force: true })
+                continue
+            }
+            const temp = `${legacy.tokenFile}.${process.pid}.tmp`
+            fs.writeFileSync(temp, token + '\n', { mode: 0o600 })
+            fs.renameSync(temp, legacy.tokenFile)
+            console.warn(`[pty-daemon] a protocol ${legacy.protocol} terminal host still runs ${live} terminal(s) this version cannot show`)
+        }
+    }
+
+    /** Terminals an earlier protocol's daemon still runs (QA-01) — they cannot be shown here. */
+    async legacyTerminalCount(): Promise<number> {
+        let total = 0
+        for (const legacy of this.legacySockets()) {
+            const token = readTrimmed(legacy.tokenFile)
+            if (!token || !fs.existsSync(legacy.socket)) continue
+            total += (await askLegacyDaemon(legacy.socket, legacy.protocol, token, 'list')) ?? 0
+        }
+        return total
+    }
+
+    /** End the earlier protocols' daemons and what runs in them (Settings — the person asked). */
+    async endLegacy(): Promise<void> {
+        for (const legacy of this.legacySockets()) {
+            const token = readTrimmed(legacy.tokenFile)
+            if (!token || !fs.existsSync(legacy.socket)) continue
+            if ((await askLegacyDaemon(legacy.socket, legacy.protocol, token, 'shutdown')) !== null) fs.rmSync(legacy.tokenFile, { force: true })
+        }
+    }
+
     private async connectOrLaunch(): Promise<void> {
         try {
             await this.connectExisting()
+            void this.retireLegacy(false).catch(() => undefined)
             return
         } catch (e) {
             // Not a folder to trust: no daemon is started there either (the caller keeps ptys in the app).
             if (e instanceof PtyDaemonEndpointError) throw e
             // A daemon answered: its token is on the way (just published, or written again after a deletion).
-            if (!(e instanceof PtyDaemonTokenRefusedError)) this.startDaemon()
+            if (!(e instanceof PtyDaemonTokenRefusedError)) {
+                await this.retireLegacy(true).catch(() => undefined)
+                this.startDaemon()
+            }
         }
         const deadline = Date.now() + LAUNCH_TIMEOUT_MS
         let lastError: unknown = null
