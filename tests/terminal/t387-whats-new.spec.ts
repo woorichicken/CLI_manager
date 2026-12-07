@@ -9,7 +9,8 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult 
  *  - someone who finished the wizard and saw Map · Board · Phone gets a Tip for the one row they have not seen,
  *    and its card is a single page (no ‹ ›); Show me opens Settings › Remote hosts,
  *  - an existing user (never through the wizard) gets nothing, even with every row unseen,
- *  - ←/→ belong to the card only while it has the keyboard: in a terminal they stay the terminal's.
+ *  - ←/→ belong to the card only while it has the keyboard: in a terminal they stay the terminal's;
+ *    with the keyboard on the Map page, Esc is the page's (back to the session), not held by the card.
  */
 
 interface Sandbox { root: string; project: string; climanagerHome: string }
@@ -98,13 +99,24 @@ test('←/→ page the card only while it has the keyboard; in the terminal they
     await expect(card.locator('[data-whats-new-done]')).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(card).toHaveAttribute('data-whats-new-card', 'board')
+    // the keyboard on the Map page: Esc leaves the page, the card stays
+    await page.locator('[data-map-page]').click({ position: { x: 20, y: 400 } })
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-map-page]')).toBeHidden()
+    await expect(card).toHaveAttribute('data-whats-new-card', 'board')
     // back to the session (the card stays), the keyboard in its terminal: arrows no longer page
     await page.locator('[data-session-item="s1"]').first().click()
     await expect(page.locator('[data-map-page]')).toBeHidden()
     await page.locator('[data-session-id="s1"] .xterm').click()
     await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('.xterm'))).toBe(true)
+    await page.evaluate(() => {
+        const seen: string[] = []
+        ;(window as unknown as { __t387Keys: string[] }).__t387Keys = seen
+        document.addEventListener('keydown', (event) => { if ((event.target as Element | null)?.closest?.('.xterm')) seen.push(event.key) }, true)
+    })
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowLeft')
     await expect(card).toHaveAttribute('data-whats-new-card', 'board')
     await expect(card).toBeVisible()
+    expect(await page.evaluate(() => (window as unknown as { __t387Keys: string[] }).__t387Keys)).toEqual(['ArrowRight', 'ArrowLeft'])
 })

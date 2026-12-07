@@ -18,10 +18,6 @@ export interface SkillInstall {
     refresh: () => Promise<void>
 }
 
-/**
- * The CLI Manager skill for one agent: is it there, install it (main runs `npx skills add …` in a login shell),
- * and the same command to copy instead. The setup wizard's AI step and Settings › Agents both use this.
- */
 export function useSkillInstall(agent: AgentCli): SkillInstall {
     const [apiOn, setApiOn] = useState(false)
     const [skillPath, setSkillPath] = useState<string | null>(null)
@@ -47,6 +43,12 @@ export function useSkillInstall(agent: AgentCli): SkillInstall {
         void refresh().catch(() => {})
     }, [refresh])
 
+    useEffect(() => {
+        const onFocus = (): void => { void refresh().catch(() => {}) }
+        window.addEventListener('focus', onFocus)
+        return () => window.removeEventListener('focus', onFocus)
+    }, [refresh])
+
     useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current) }, [])
 
     const install = useCallback(async () => {
@@ -55,13 +57,16 @@ export function useSkillInstall(agent: AgentCli): SkillInstall {
         setFailure(null)
         try {
             const result = await window.api.onboardingInstallSkill(asked)
-            if (currentAgent.current !== asked) return
+            if (currentAgent.current !== asked) {
+                void refresh().catch(() => {})
+                return
+            }
             if (result.status === 'installed') setSkillPath(result.path)
             else setFailure(result)
         } finally {
             setInstalling(false)
         }
-    }, [agent])
+    }, [agent, refresh])
 
     const copy = useCallback(async () => {
         try {
@@ -69,7 +74,9 @@ export function useSkillInstall(agent: AgentCli): SkillInstall {
             setCopied(true)
             if (copiedTimer.current) clearTimeout(copiedTimer.current)
             copiedTimer.current = setTimeout(() => setCopied(false), COPIED_MS)
-        } catch { /* the command stays on screen to select */ }
+        } catch {
+            setCopied(false)
+        }
     }, [command])
 
     return { command, apiOn, skillPath, installing, failure, copied, install, copy, refresh }

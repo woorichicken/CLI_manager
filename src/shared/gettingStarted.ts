@@ -21,12 +21,7 @@ export const GETTING_STARTED_STEPS: readonly GettingStartedStep[] = ['folder', '
 /** The steps a card created before the «Connect an AI agent» step existed has. */
 const LEGACY_STEPS: readonly GettingStartedStep[] = ['folder', 'agent', 'chat']
 
-/** Public install command of the skill that lets an AI agent drive CLI Manager sessions. */
-export const SKILL_INSTALL_COMMAND = 'npx skills add woorichicken/climanager-session@climanager-session -g'
-
 export const SKILL_NAME = 'climanager-session'
-
-export const AI_CONTROL_API_DOCS_URL = 'https://climanager.solhun.com/docs/ai-control-api'
 
 /**
  * Where an installed skill shows up (symlinks count): Claude Code, the shared agents folder (Codex, OpenCode),

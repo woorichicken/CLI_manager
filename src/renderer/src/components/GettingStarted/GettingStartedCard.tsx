@@ -32,7 +32,6 @@ interface GettingStartedCardProps {
 
 const LINK = 'inline-flex items-center gap-1 text-[11px] text-blue-300 hover:text-blue-200 hover:underline'
 
-/** The «Connect an AI agent» step: where it stands, and a link to the place that does it (Settings › Agents). */
 function ConnectAiLink({ state }: { state: GettingStartedState }) {
     const apiOn = state.ai?.apiOn === true
     const skillFound = state.ai?.skillFound === true

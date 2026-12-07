@@ -59,7 +59,10 @@ export function AgentSkillSettings({ apiEnabled }: { apiEnabled: boolean }) {
                 ) : (
                     <button
                         type="button"
-                        onClick={() => void install()}
+                        onClick={() => {
+                            setPicked(agent)
+                            void install()
+                        }}
                         className="px-3 py-1 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-500 rounded shrink-0"
                         data-agent-skill-install
                     >

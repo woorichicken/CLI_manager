@@ -12,17 +12,11 @@ interface WhatsNewLayerProps {
     onboarding: OnboardingState
     onOnboarding: (state: OnboardingState) => void
     screen: { sessionShown: boolean; firstRunOpen: boolean; checklistShown: boolean }
-    /** the app tab in front (Map, Board, …), if any */
     activePageId: string | null
-    /** Settings covers the window: the card waits behind it */
     settingsOpen: boolean
     keysFor: (item: WhatsNewItem) => string | null
 }
 
-/**
- * The What's new Tip and card. The batch is the items this person has not seen; it is stored as seen
- * when the Tip appears, so it comes once even if the Tip is closed unread.
- */
 export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, settingsOpen, keysFor }: WhatsNewLayerProps) {
     const [batch, setBatch] = useState<WhatsNewItem[] | null>(null)
     const [tipOpen, setTipOpen] = useState(false)
@@ -67,7 +61,7 @@ export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, 
                     }}
                 />
             )}
-            {cardOpen && !settingsOpen && (
+            {cardOpen && (
                 <WhatsNewCard
                     items={batch}
                     index={index}
@@ -77,6 +71,7 @@ export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, 
                     isShown={isShown}
                     keysFor={keysFor}
                     focusRequest={focusRequest}
+                    hidden={settingsOpen}
                 />
             )}
         </>

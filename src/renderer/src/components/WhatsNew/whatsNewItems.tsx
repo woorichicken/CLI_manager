@@ -13,19 +13,15 @@ export interface WhatsNewItem {
     /** kept in the store once shown — never rename one that has shipped */
     id: string
     title: string
-    /** the Tip's line when this item opens a batch */
     tip: string
     body: string
     Sample: ComponentType
-    /** what «Show me» opens */
     place: WhatsNewPlace
     shortcut?: ShortcutAction
-    /** the way there without the shortcut */
     path: string
     preview: boolean
 }
 
-/** One row per feature. A row added in a later release reaches only people who have not seen it. */
 export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
     {
         id: 'map',

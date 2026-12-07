@@ -205,16 +205,21 @@ test.describe('T385 first run', () => {
         await expect(card.locator('[data-whats-new-show]')).toHaveCount(0)
         await shot(page, '6b-board', app)
 
-        // › — Phone; Show me opens Settings › Phone and the card waits behind it
-        await card.locator('[data-whats-new-next]').click()
+        // the Board took the keyboard when it came to front; the card takes it back, so → still pages
+        await expect(card.locator('[data-whats-new-done]')).toBeFocused()
+        await page.keyboard.press('ArrowRight')
+        // Phone; Show me opens Settings › Phone and the card waits behind it
         await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
         await expect(card.locator('[data-whats-new-title] [data-preview-mark]')).toHaveCount(0)
+        await expect(card.locator('[data-whats-new-next]')).toBeEnabled()
         await shot(page, '6c-phone', app)
         await card.locator('[data-whats-new-show]').click()
         await expect(page.getByTestId('phone-settings')).toBeVisible()
-        await expect(page.locator('[data-whats-new-card]')).toHaveCount(0)
+        await expect(card).toBeHidden()
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await expect(card).toBeVisible()
         await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
+        await expect(card.locator('[data-whats-new-done]')).not.toBeFocused() // back from Settings, the card does not grab the keyboard
 
         // → Remote hosts, the last: › is off; ← goes back
         await card.locator('[data-whats-new-done]').focus()

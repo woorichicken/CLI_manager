@@ -7,23 +7,19 @@ interface WhatsNewCardProps {
     items: readonly WhatsNewItem[]
     index: number
     onIndex: (index: number) => void
-    /** opens the item's place (a tab, a Settings tab) */
     onShow: (item: WhatsNewItem) => void
     onClose: () => void
-    /** the item's place is on screen already: no «Show me» */
     isShown: (item: WhatsNewItem) => boolean
     keysFor: (item: WhatsNewItem) => string | null
-    /** goes up when «Show me» brought a page to front — the page takes the keyboard, the card takes it back */
     focusRequest: number
+    hidden: boolean
 }
 
-/** A page coming to front focuses itself in its effect; the card waits past that commit. */
 const REFOCUS_DELAY_MS = 60
 
 const NAV_BUTTON = 'rounded p-0.5 text-gray-400 hover:bg-white/10 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent'
 
-/** The What's new card: one feature per page, ‹ › and ←/→ while it has the keyboard, Esc or Got it to close. */
-export function WhatsNewCard({ items, index, onIndex, onShow, onClose, isShown, keysFor, focusRequest }: WhatsNewCardProps) {
+export function WhatsNewCard({ items, index, onIndex, onShow, onClose, isShown, keysFor, focusRequest, hidden }: WhatsNewCardProps) {
     const rootRef = useRef<HTMLDivElement>(null)
     const doneRef = useRef<HTMLButtonElement>(null)
     const latest = useRef({ index, count: items.length, onIndex, onClose })
@@ -33,8 +29,14 @@ export function WhatsNewCard({ items, index, onIndex, onShow, onClose, isShown, 
     useEffect(() => { doneRef.current?.focus() }, [])
     useEffect(() => {
         if (focusRequest === 0) return
-        const timer = window.setTimeout(() => doneRef.current?.focus(), REFOCUS_DELAY_MS)
-        return () => window.clearTimeout(timer)
+        let frame = 0
+        const timer = window.setTimeout(() => {
+            frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => doneRef.current?.focus()) })
+        }, REFOCUS_DELAY_MS)
+        return () => {
+            window.clearTimeout(timer)
+            cancelAnimationFrame(frame)
+        }
     }, [focusRequest])
 
     useEffect(() => {
@@ -65,8 +67,9 @@ export function WhatsNewCard({ items, index, onIndex, onShow, onClose, isShown, 
     return (
         <div
             ref={rootRef}
+            hidden={hidden}
             className="fixed bottom-16 right-8 z-[62] w-[330px] rounded-xl border border-purple-400/50 bg-[#1a1a22] p-4 text-[13px] leading-relaxed shadow-2xl"
-            role="dialog"
+            role="region"
             aria-label={`What's new: ${item.title}`}
             data-whats-new-card={item.id}
         >
