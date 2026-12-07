@@ -348,3 +348,74 @@ test.describe('3: daemon.pid is Orca\'s two lines; what tells our daemon apart i
         client.disconnect()
     })
 })
+
+test.describe('4: the daemon makes its token (Orca daemon-endpoint-lifecycle.ts:77, daemon-client-token.ts)', () => {
+    async function waitExit(pid: number): Promise<void> {
+        await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
+    }
+
+    test('each daemon writes a token of its own, 0600, and takes it away when it ends', async () => {
+        const { client, paths } = await startDaemon()
+        const first = fs.readFileSync(paths.token, 'utf8').trim()
+        expect(first).toMatch(/^[0-9a-f]{64}$/)
+        expect(fs.statSync(paths.token).mode & 0o777).toBe(0o600)
+        const pid = client.daemon!.pid
+        await client.shutdown()
+        client.disconnect()
+        await waitExit(pid)
+        expect(fs.existsSync(paths.token), 'the ended daemon took its token away').toBe(false)
+        const again = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        try {
+            await again.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(again.daemon!.pid)
+        const second = fs.readFileSync(paths.token, 'utf8').trim()
+        expect(second).toMatch(/^[0-9a-f]{64}$/)
+        expect(second, 'a new daemon, a new token').not.toBe(first)
+        again.disconnect()
+    })
+
+    test('the app writes no token on the first start: the daemon it launches does', async () => {
+        const userData = tempDir('ro')
+        const paths = ptyDaemonPaths(userData)
+        fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+        const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        const realWrite = fs.writeFileSync
+        const written: string[] = []
+        ;(fs as any).writeFileSync = (file: any, ...rest: any[]) => {
+            if (String(file).startsWith(paths.token)) written.push(String(file))
+            return (realWrite as any).call(fs, file, ...rest)
+        }
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await client.ensure()
+        } finally {
+            ;(fs as any).writeFileSync = realWrite
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(client.daemon!.pid)
+        expect(written, 'the app wrote no token').toEqual([])
+        expect(fs.readFileSync(paths.token, 'utf8').trim()).toMatch(/^[0-9a-f]{64}$/)
+        client.disconnect()
+    })
+
+    test('a token file deleted while the daemon runs comes back, and a new app gets in', async () => {
+        const { client, paths } = await startDaemon()
+        const token = fs.readFileSync(paths.token, 'utf8').trim()
+        fs.rmSync(paths.token)
+        const other = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        try {
+            await other.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        expect(other.daemon!.pid, 'the same daemon').toBe(client.daemon!.pid)
+        expect(fs.readFileSync(paths.token, 'utf8').trim()).toBe(token)
+        other.disconnect()
+        client.disconnect()
+    })
+})
