@@ -477,3 +477,34 @@ test.describe('QA-02: a socket file deleted while the daemon runs (qa/pty-daemon
         next.disconnect()
     })
 })
+
+test.describe('QA-04: a daemon folder this user owns but left 0755 (qa X11)', () => {
+    test('is made private again (no one else could write in it) and the daemon starts there', async () => {
+        const userData = tempDir('perm')
+        const paths = ptyDaemonPaths(userData)
+        fs.mkdirSync(path.dirname(paths.socket), { recursive: true })
+        fs.chmodSync(path.dirname(paths.socket), 0o755)
+        const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await client.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(client.daemon!.pid)
+        expect(fs.statSync(path.dirname(paths.socket)).mode & 0o777).toBe(0o700)
+        client.disconnect()
+    })
+
+    test('one others could write in (0775, 0777) is still refused — something may have been planted there', async () => {
+        for (const mode of [0o775, 0o777]) {
+            const userData = tempDir('perm')
+            const paths = ptyDaemonPaths(userData)
+            fs.mkdirSync(path.dirname(paths.socket), { recursive: true })
+            fs.chmodSync(path.dirname(paths.socket), mode)
+            const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+            await expect(client.ensure()).rejects.toThrow(/not a private directory/)
+            expect(fs.statSync(path.dirname(paths.socket)).mode & 0o777).toBe(mode)
+        }
+    })
+})

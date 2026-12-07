@@ -95,4 +95,35 @@ test.describe('T405 pty daemon eighth follow-up (app)', () => {
         expect(holes, `no hole in the view (first ${seen[0]}, last ${seen[seen.length - 1]}, ${seen.length} lines)`).toBe(0)
         expect(seen[seen.length - 1]).toBe(30000)
     })
+
+    test('QA-04: with the switch on, a session the terminal host cannot take says so in its terminal', async () => {
+        test.setTimeout(120_000)
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t405-'))
+        temps.push(dir)
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T405WS', path: dir, sessions: [{ id: 's-one', name: 'one' }] }], {
+            settings: { keepSessionsAcrossRestarts: true },
+            env: { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
+        })
+        const page = ctx.page
+        await waitForTerminals(page, 1)
+        await expect.poll(() => daemonPid(ctx!.userDataDir), { timeout: 15_000 }).not.toBeNull()
+        const daemon = daemonPid(ctx.userDataDir)!
+        leftovers.push(daemon)
+        // The host goes away and its folder is left open to everyone: nothing may be started there now.
+        process.kill(daemon, 'SIGKILL')
+        await expect.poll(() => { try { process.kill(daemon, 0); return true } catch { return false } }, { timeout: 5_000 }).toBe(false)
+        fs.chmodSync(path.join(ctx.userDataDir, 'pty-daemon'), 0o777)
+        await sleep(6_000)
+        const text = await page.evaluate(async (cwd: string) => {
+            const api = (window as unknown as { api: any }).api
+            let got = ''
+            const off = api.onTerminalData('s-new', (d: string) => { got += d })
+            const attach = await api.createTerminal('s-new', cwd, 80, 24)
+            api.terminalAttached('s-new', attach.attachToken)
+            await new Promise((r) => setTimeout(r, 1500))
+            off()
+            return (attach.snapshot ?? '') + got
+        }, dir)
+        expect(text).toMatch(/will not survive an update/)
+    })
 })
