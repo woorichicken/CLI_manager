@@ -29,6 +29,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Fix direction: (1) `phoneSockets.ts` 가 `terminal-redraw` 와 같은 때(TerminalManager `onReattached`)에 연결된 폰 터미널 소켓으로 스냅샷을 다시 보낸다(스냅샷 → 이어 붙이기 순서 그대로). (2) Stage 2 — 마스터 fd 를 `SCM_RIGHTS` 로 넘기는 핸드오버(0023 Decision).
 - Owner: 없음
 
+### 스위치를 켜는 순간 이미 떠 있던 앱 셸을 데몬으로 넘기기(앱 → 데몬 핸드오버)
+- Discovered: 2026-12-07 pty-daemon 머지 준비.
+- Evidence: Settings › Terminal «Keep Sessions Across Restarts» 를 켜면 **새** pty 만 데몬에서 뜬다(T409 — 이미 열린 셸은 앱에 남음). 그 셸들은 켠 뒤 첫 재시작에 앱과 함께 끝난다.
+- Why deferred: 사람 결정 12-07 — 지금은 백로그. 0023 「Stage 2」(데몬 사이 핸드오버)와 같은 fd 넘기기가 필요하다.
+- Trigger: 켠 뒤 첫 재시작에 셸이 끊긴다는 제보.
+- Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다(Stage 2 와 한 번에).
+
 ### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
 - Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
 - Evidence:

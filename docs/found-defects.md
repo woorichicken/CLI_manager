@@ -23,6 +23,13 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 터미널 데몬 — 「Waiting for the terminal host」 띠가 세션 오른쪽 위 메모 버튼을 덮는다
+- Date: 2026-12-07
+- Where: `src/renderer/src/components/HostWaitingNotice.tsx`(`absolute inset-x-0 top-0 z-10 m-3` — 터미널 칸 위쪽 전체 폭).
+- What: 1280·900·640 모두 띠가 세션 오른쪽 위 메모 버튼 자리를 덮는다. 데몬이 멈췄을 때(살아 있지만 답 없음)만 뜬다 — 스위치 켬 + 멈춘 데몬.
+- Surfaced by: QA screens-1207 `2-host-waiting-after-{1280,900,640}.png`(`~/Downloads/_verify/climanager/pty-daemon-qa/screens-1207/`).
+- Fix direction: 띠 오른쪽을 메모 버튼 폭만큼 비우거나(`right` 여백) 띠를 메모 버튼 아래로 내린다.
+
 ### ❓ 터미널 데몬 — 살아 있지만 끝내 답하지 않는 데몬의 세션은 빈 화면으로 기다린다
 - Date: 2026-12-07
 - Where: `src/main/TerminalManager.ts` `adoptFromDaemon`(조용한 데몬이면 1초마다 다시 attach — 프로세스가 사는 동안 끝없이) · `readAdoptable`(시작 목록은 30초까지만)
