@@ -146,15 +146,15 @@ test.describe('T380 agy `/` list', () => {
     })
 })
 
-test.describe('T380 agy composer: `/` only opening the message', () => {
-    test('the menu opens for a `/` at offset 0 and nowhere else', () => {
+test.describe('T380 agy composer: built-ins only opening the message', () => {
+    test('offset 0 completes everything, a later `/` after whitespace skills only (T393 has the rest)', () => {
         const at = (text: string) => activeTrigger(text, text.length, false, true)
         expect(at('/')).toEqual({ kind: 'slash', prefix: '/', query: '', start: 0 })
         expect(at('/pitch')).toEqual({ kind: 'slash', prefix: '/', query: 'pitch', start: 0 })
         expect(at('/pitch-deck ')).toBeNull()
-        expect(at('hello /pitch')).toBeNull()
-        expect(at('hello\n/pitch')).toBeNull()
-        expect(at(' /pitch')).toBeNull()
+        expect(at('hello /pitch')).toEqual({ kind: 'slash', prefix: '/', query: 'pitch', start: 6, inline: true })
+        expect(at('hello\n/pitch')).toEqual({ kind: 'slash', prefix: '/', query: 'pitch', start: 6, inline: true })
+        expect(at(' /pitch')).toEqual({ kind: 'slash', prefix: '/', query: 'pitch', start: 1, inline: true })
         expect(at('$eli5')).toBeNull()
         // `@` still completes files and sessions anywhere
         expect(at('see @rep')).toEqual({ kind: 'file', query: 'rep', start: 4 })
@@ -163,19 +163,18 @@ test.describe('T380 agy composer: `/` only opening the message', () => {
         expect(activeTrigger('hello /pitch', 12, false)).toMatchObject({ kind: 'slash', query: 'pitch', inline: true })
     })
 
-    test('only the opening word is painted as a command', () => {
+    test('a built-in is painted at offset 0 only, a skill after any whitespace', () => {
         const commands: ChatCommand[] = [
             { name: 'pitch-deck', description: '', source: 'skill' },
             { name: 'help', description: '', source: 'builtin' }
         ]
-        const painted = (text: string, startOnly: boolean) =>
-            composerPieces(text, { commands, codex: false, startOnly }).filter((piece) => piece.kind === 'command').map((piece) => piece.text)
+        const painted = (text: string, agy: boolean) =>
+            composerPieces(text, { commands, codex: false, builtinsAtStartOnly: agy }).filter((piece) => piece.kind === 'command').map((piece) => piece.text)
         expect(painted('/pitch-deck make one', true)).toEqual(['/pitch-deck'])
-        expect(painted('hello\n/pitch-deck', true)).toEqual([])
-        expect(painted('hello /pitch-deck', true)).toEqual([])
+        expect(painted('hello\n/pitch-deck', true)).toEqual(['/pitch-deck'])
+        expect(painted('hello /pitch-deck', true)).toEqual(['/pitch-deck'])
         // the same opening as the menu: offset 0 (agy opens no menu for ` /zz` either, 2026-12-07)
         expect(painted(' /help', true)).toEqual([])
-        expect(activeTrigger(' /help', 6, false, true)).toBeNull()
         expect(painted(' /help', false)).toEqual(['/help'])
         // Claude paints a mid-message skill, as before
         expect(painted('hello /pitch-deck', false)).toEqual(['/pitch-deck'])

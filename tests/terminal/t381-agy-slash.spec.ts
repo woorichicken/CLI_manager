@@ -8,8 +8,8 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, termText, w
  * T381 — the Chat's `/` menu in an Antigravity CLI (agy) session (75c9209c, fb-1206): typing `/` lists agy's
  * built-ins and the skills agy reads (here a temporary HOME's ~/.gemini/config/skills and ~/.agents/skills and
  * the project's .agents/skills), picking one only types `/name ` into the box, and the box's send takes it to agy.
- * The menu opens only for a `/` opening the message — agy's own (1.5.25) does not open after words or on a later
- * line — which is where the report's `/pitch-deck` stood (the message's second line).
+ * Built-ins only opening the message (agy 1.5.25 reads a later `/help` as words); after words or on a later line —
+ * where the report's `/pitch-deck` stood — the skills only (agy runs a skill there, 2026-12-07; T393·T394).
  *
  * The agy is scripts/mock-cli/agy-mock.cjs on a PATH with no real one (T178's sandbox). T381_SHOTS=<folder>
  * (and T381_LABEL) keeps a capture of the menu, taken before the menu is checked, so an older build leaves its
@@ -72,7 +72,7 @@ function sandbox() {
     return { home, bin, project, agyHome }
 }
 
-test('T381 agy: the Chat `/` menu lists agy\'s commands and skills, opening the message only', async () => {
+test('T381 agy: the Chat `/` menu lists agy\'s commands and skills, built-ins opening the message only', async () => {
     test.setTimeout(150_000)
     const box = sandbox()
     result = await launchAppWithWorkspaces(
@@ -134,12 +134,14 @@ test('T381 agy: the Chat `/` menu lists agy\'s commands and skills, opening the 
     await composer.press('Enter')
     await waitForBufferText(page, 't381-agy', 'ANSWER[2]: /pitch-deck from my notes', 15_000)
 
-    // --- after words or on a later line: no menu (agy's own opens neither) ----------------------
+    // --- after words or on a later line: skills only, no built-in (T394 has the pick and the paint) -
     await composer.fill('hello /pit')
-    await page.waitForTimeout(400)
-    await expect(menu).toHaveCount(0)
+    await expect(rows.filter({ hasText: '/pitch-deck' })).toHaveCount(1, { timeout: 10_000 })
     await composer.fill('hello\n/pit')
     await page.waitForTimeout(400)
     await shot(page, 'second-line')
+    await expect(rows.filter({ hasText: '/pitch-deck' })).toHaveCount(1)
+    await composer.fill('hello /cred')
+    await page.waitForTimeout(400)
     await expect(menu).toHaveCount(0)
 })

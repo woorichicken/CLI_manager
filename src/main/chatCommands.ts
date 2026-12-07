@@ -473,7 +473,8 @@ export function createChatCommandLister(dirs: ChatCommandDirs): (agent: CommandA
                 }
             }
         }
-        // the first of a name wins: a skill replaces a built-in of the same name
+        // the first of a name wins: Claude's skills come before its built-ins (a skill hides a built-in of its name),
+        // agy's built-ins before its skills (a built-in hides the skill)
         const seen = new Set<string>()
         const commands = all.filter((command) => {
             const key = `${command.trigger ?? '/'}${command.name}`
