@@ -119,6 +119,7 @@ export interface TerminalEvents {
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
+const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 
 function hostUnavailableLine(e: unknown): string {
@@ -198,6 +199,8 @@ export class TerminalManager {
      * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
      */
     private cancelledStarts = new Set<string>()
+    /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
+    private keysRefusedTold = new Set<string>()
     /** Sessions whose shell went with the terminal host: Enter there starts a new one (QA-03). */
     private hostLost = new Set<string>()
     /** Where each session opened — a new shell after host loss starts there again. */
@@ -519,6 +522,14 @@ export class TerminalManager {
         }
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return this.queueDaemonStartInput(id, data, true)
+        if ((ptyProcess as { owner?: string }).owner === 'daemon' && !(ptyProcess as DaemonPty).writable) {
+            if (!this.keysRefusedTold.has(id)) {
+                this.keysRefusedTold.add(id)
+                this.deliverOutput(id, KEYS_REFUSED_LINE)
+            }
+            // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
+            return false
+        }
         this.wipeGuards.get(id)?.guard.input(data)
 
         if (this.cliTracker) {
@@ -556,6 +567,7 @@ export class TerminalManager {
         this.sizes.delete(id)
         this.hostLost.delete(id)
         this.openedIn.delete(id)
+        this.keysRefusedTold.delete(id)
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
@@ -1141,6 +1153,7 @@ export class TerminalManager {
             // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
             // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).
             ;(ptyProcess as DaemonPty).onReattached = async (attach) => {
+                this.keysRefusedTold.delete(id)
                 try {
                     await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
                 } catch (e) {

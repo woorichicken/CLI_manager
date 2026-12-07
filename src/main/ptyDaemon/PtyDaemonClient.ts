@@ -159,6 +159,15 @@ export class DaemonPty {
         this.client.send({ t: 'input', id: this.id, data, ...this.fence() })
     }
 
+    /**
+     * Whether keys can reach the daemon now. Keys are not queued while the connection is down: typed against a screen
+     * that may have moved on, they could land in another program (Orca PtyWriteUnavailableError,
+     * daemon-pty-session-input.ts:21-63 — refused and said, not replayed).
+     */
+    get writable(): boolean {
+        return this.client.connected
+    }
+
     resize(cols: number, rows: number): void {
         this.requestedSize = { cols, rows }
         this.resendsLeft = 1
