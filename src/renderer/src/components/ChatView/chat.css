@@ -53,7 +53,8 @@
 .chat-thread-panel[data-resized] { flex: 0 0 clamp(300px, var(--chat-thread-panel-width), calc(100% - 360px - 18px)); max-width: none; min-width: 300px; }
 /* A thread is a session of its own (fb-1204 7d23416f): with the card open, the parent's memo is drawn in the chat
    left of the card (.chat-main, its top right) and the card holds the thread's memo, in its title row left of the
-   close button (SessionMemo: top 8px, right 56px of the card — the title keeps 84px clear). components/memoHosts.ts */
+   close button (SessionMemo: top 8px, right 56px of the card — the title keeps 84px clear). The Board's and the Map's
+   session panel holds its session's memo in the same spot (fb-1206 d8a0006b). components/memoHosts.ts */
 .chat-thread-panel-resize {
     /* in the gap left of the card (its 8px inside the 10px gap), above the embedded child chat (z-45 inside the panel) */
     position: absolute; top: 0; bottom: 0; left: -9px; width: 8px; z-index: 50; cursor: col-resize; touch-action: none; outline: none;

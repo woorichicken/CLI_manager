@@ -132,12 +132,12 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
     useLayoutEffect(() => {
         panel.current?.focus({ preventScroll: true })
     }, [thread.childId])
-    // A thread is a session of its own: its memo comes into the card while the card is open (fb-1204 7d23416f).
-    // The Board's and the Map's session panel leave a session's memo where it is.
+    // A thread is a session of its own: its memo comes into the card while the card is open (fb-1204 7d23416f), and a
+    // session beside the Board or the Map brings its memo into the panel (fb-1206 d8a0006b · 770ed2c3).
     useLayoutEffect(() => {
         const element = panel.current
-        if (session || !element) return
-        setMemoHost(thread.childId, 'thread', element)
+        if (!element) return
+        setMemoHost(thread.childId, session ? 'peek' : 'thread', element)
         return () => clearMemoHost(thread.childId, element)
     }, [thread.childId, session])
     const limits = (): { min: number; max: number } => {
@@ -197,7 +197,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
             data-testid="chat-thread-panel"
             data-session-id={thread.childId}
             data-session-peek={session ? thread.childId : undefined}
-            data-memo-host={session ? undefined : thread.childId}
+            data-memo-host={thread.childId}
             data-resized={width === null ? undefined : 'true'}
             data-dragging={dragging ? 'true' : undefined}
             style={style}
