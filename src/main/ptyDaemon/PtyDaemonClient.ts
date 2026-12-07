@@ -53,6 +53,8 @@ function askLegacyDaemon(socketPath: string, protocol: number, token: string, th
         const socket = net.connect(socketPath)
         let buffer = ''
         let settled = false
+        /** After `shutdown`: the answer is the daemon closing the connection (it ends its ptys first). */
+        let endsWith: number | null = null
         const done = (value: number | null): void => {
             if (settled) return
             settled = true
@@ -62,13 +64,17 @@ function askLegacyDaemon(socketPath: string, protocol: number, token: string, th
         }
         const timer = setTimeout(() => {
             socket.destroy()
-            done(null)
+            done(endsWith)
         }, LEGACY_ASK_MS)
         const write = (m: object): void => {
             socket.write(JSON.stringify(m) + '\n')
         }
-        socket.on('error', () => done(null))
-        socket.on('close', () => done(null))
+        const shutDown = (live: number): void => {
+            endsWith = live
+            write({ t: 'shutdown' })
+        }
+        socket.on('error', () => done(endsWith))
+        socket.on('close', () => done(endsWith))
         socket.on('connect', () => write({ t: 'hello', protocol, token }))
         socket.on('data', (chunk) => {
             buffer = takeLines(buffer + chunk.toString('utf8'), (line) => {
@@ -80,14 +86,11 @@ function askLegacyDaemon(socketPath: string, protocol: number, token: string, th
                 }
                 if (m.t === 'hello') {
                     if (!m.ok) return done(null)
-                    if (then === 'shutdown') {
-                        write({ t: 'shutdown' })
-                        return done(0)
-                    }
+                    if (then === 'shutdown') return shutDown(0)
                     write({ t: 'list', rid: 1 })
                 } else if (m.t === 'reply' && m.rid === 1) {
                     const live = (m.terminals ?? []).filter((t) => !t.exited).length
-                    if (live === 0 && then === 'shutdown-if-idle') write({ t: 'shutdown' })
+                    if (live === 0 && then === 'shutdown-if-idle') return shutDown(0)
                     done(live)
                 }
             })
