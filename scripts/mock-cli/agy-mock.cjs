@@ -13,7 +13,8 @@
  *   AGY_MOCK_ID        the id a new conversation gets (default: random); its lock is taken with the first prompt
  *   AGY_MOCK_WORK_MS   how long a turn works with the spinner (default 1500)
  *
- * Prompts: anything → `ANSWER[n]: <prompt>` · ASK → agy's question dialog (↑/↓, Enter prints `CHOSE: <label>`).
+ * Prompts: anything → `ANSWER[n]: <prompt>` (a pasted line break shows as ⏎) · ASK → agy's question dialog (↑/↓, Enter prints
+ * `CHOSE: <label>`). It asks for bracketed paste, as agy 1.5.25 does, and a paste's line breaks stay in the box.
  * Esc while a turn works cancels it (`Cancelled.`). The first line printed is `ARGS: <arguments>`.
  */
 const fs = require('fs')
@@ -80,7 +81,7 @@ function draw() {
     } else {
         if (working) out.push('⡿  Generating...')
         // agy's empty box shows a grey hint (SGR 90, not dim — recorded 2026-11-25)
-        out.push(rule(), box ? `> ${box}` : '> \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[m', rule())
+        out.push(rule(), box ? `> ${box.replace(/\n/g, '⏎')}` : '> \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[m', rule())
     }
     out.push(...footer())
     process.stdout.write(out.join('\r\n'))
@@ -90,7 +91,7 @@ function finish(text) {
     working = false
     workTimer = null
     answers++
-    const answer = `ANSWER[${answers}]: ${text}`
+    const answer = `ANSWER[${answers}]: ${text.replace(/\n/g, '⏎')}`
     record('PLANNER_RESPONSE', answer, { model: 'gemini-3.8-flash-low', input_tokens: 10, output_tokens: 3 })
     lines.push('', `  ${answer}`, '')
     draw()
@@ -99,7 +100,7 @@ function finish(text) {
 function submit(text) {
     takeLock()
     record('USER_INPUT', `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nmock\n</ADDITIONAL_METADATA>`)
-    lines.push(`> ${text}`)
+    lines.push(`> ${text.replace(/\n/g, '⏎')}`)
     if (text.trim() === 'ASK') {
         question = { text: 'Which color do you like?', options: ['(Recommended) red', 'green', 'blue', 'Write-in...'], at: 0 }
         draw()
@@ -110,7 +111,10 @@ function submit(text) {
     workTimer = setTimeout(() => finish(text), WORK_MS)
 }
 
-process.stdout.write(`ARGS: ${args.join(' ')}\r\n`)
+const PASTE_START = '\x1b[200~'
+const PASTE_END = '\x1b[201~'
+let pasting = false
+process.stdout.write(`\x1b[?2004hARGS: ${args.join(' ')}\r\n`)
 if (resumed) takeLock()
 setTimeout(draw, 100)
 process.stdout.on('resize', draw)
@@ -146,6 +150,27 @@ process.stdin.on('data', (data) => {
         }
         return
     }
+    // a paste's markers may share a read with the Enter after it, or a paste may come in two reads
+    let rest = text
+    while (rest) {
+        if (pasting) {
+            const end = rest.indexOf(PASTE_END)
+            box += (end < 0 ? rest : rest.slice(0, end)).replace(/\r\n?/g, '\n')
+            if (end < 0) break
+            pasting = false
+            rest = rest.slice(end + PASTE_END.length)
+            continue
+        }
+        const start = rest.indexOf(PASTE_START)
+        typed(start < 0 ? rest : rest.slice(0, start))
+        if (start < 0) break
+        pasting = true
+        rest = rest.slice(start + PASTE_START.length)
+    }
+    draw()
+})
+
+function typed(text) {
     for (const char of text) {
         if (char === '\r') {
             const sent = box
@@ -163,4 +188,4 @@ process.stdin.on('data', (data) => {
             draw()
         }
     }
-})
+}

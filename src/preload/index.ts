@@ -10,7 +10,8 @@ import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPush
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
-import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
+import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
+import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 // Custom APIs for renderer
@@ -102,6 +103,13 @@ const api = {
     gettingStartedBegin: (): Promise<GettingStartedState | null> => ipcRenderer.invoke('getting-started-begin'),
     gettingStartedDismiss: (): Promise<GettingStartedState | null> => ipcRenderer.invoke('getting-started-dismiss'),
     gettingStartedCheck: (): Promise<GettingStartedState | null> => ipcRenderer.invoke('getting-started-check'),
+    onboardingGet: (): Promise<OnboardingState> => ipcRenderer.invoke('onboarding-get'),
+    onboardingFinish: (finish: OnboardingFinish): Promise<{ onboarding: OnboardingState; gettingStarted: GettingStartedState | null }> => ipcRenderer.invoke('onboarding-finish', finish),
+    onboardingWhatsNewSeen: (ids: string[]): Promise<OnboardingState> => ipcRenderer.invoke('onboarding-whats-new-seen', ids),
+    onboardingAiStatus: (agent: AgentCli): Promise<{ apiOn: boolean; skillPath: string | null }> => ipcRenderer.invoke('onboarding-ai-status', agent),
+    onboardingInstallSkill: (agent: AgentCli): Promise<SkillInstallResult> => ipcRenderer.invoke('onboarding-install-skill', agent),
+    onboardingPickFolder: (): Promise<string | null> => ipcRenderer.invoke('onboarding-pick-folder'),
+    onboardingAddFolder: (path: string): Promise<IPCResult<{ workspace: Workspace; added: boolean }>> => ipcRenderer.invoke('onboarding-add-folder', path),
     agentCliStatus: (): Promise<AgentCliStatuses> => ipcRenderer.invoke('agent-cli-status'),
 
     // Split Terminal View
@@ -455,7 +463,7 @@ const api = {
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
     // Chat view (ConversationService) — wrapped as a ChatTransport by renderer/src/utils/electronChatTransport.ts
     // Phone connection (Settings › Phone)
-    getPhoneState: (): Promise<PhoneState> => ipcRenderer.invoke('phone-get-state'),
+    getPhoneState: (options?: { tailscale?: boolean }): Promise<PhoneState> => ipcRenderer.invoke('phone-get-state', options),
     setPhoneEnabled: (enabled: boolean): Promise<PhoneState> => ipcRenderer.invoke('phone-set-enabled', enabled),
     startPhonePairing: (role: 'drive' | 'watch'): Promise<PhoneState> => ipcRenderer.invoke('phone-start-pairing', role),
     cancelPhonePairing: (): Promise<PhoneState> => ipcRenderer.invoke('phone-cancel-pairing'),

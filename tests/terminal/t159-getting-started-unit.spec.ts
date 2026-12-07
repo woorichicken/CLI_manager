@@ -1,8 +1,6 @@
 import { test, expect } from '@playwright/test'
 import {
-    AI_CONTROL_API_DOCS_URL,
     BUILTIN_AGENT_TEMPLATES,
-    SKILL_INSTALL_COMMAND,
     agentOfCommand,
     beginGettingStarted,
     builtinTemplatesFor,
@@ -253,20 +251,18 @@ test.describe('main-side check', () => {
         expect(fresh!.alreadyDone).toEqual([])
     })
 
-    test('the skill folder is looked for under Claude Code, the shared agents folder and Codex', () => {
+    test('the skill folder is looked for under Claude Code, the shared agents folder, Codex, Antigravity and OpenCode', () => {
+        // Antigravity: where `npx skills add -g -a antigravity` (skills 1.10.1) put it on a fresh HOME, 12-07
         expect(skillInstallPaths('/h')).toEqual([
             '/h/.claude/skills/climanager-session/SKILL.md',
             '/h/.agents/skills/climanager-session/SKILL.md',
-            '/h/.codex/skills/climanager-session/SKILL.md'
+            '/h/.codex/skills/climanager-session/SKILL.md',
+            '/h/.gemini/config/skills/climanager-session/SKILL.md',
+            '/h/.config/opencode/skills/climanager-session/SKILL.md'
         ])
         expect(isSkillInstalled('/h', () => false)).toBe(false)
         for (const path of skillInstallPaths('/h')) expect(isSkillInstalled('/h', (p) => p === path)).toBe(true)
         expect(isSkillInstalled('/h', (p) => p === '/h/.claude/skills/other/SKILL.md')).toBe(false)
-    })
-
-    test('the install command and docs address are the published ones', () => {
-        expect(SKILL_INSTALL_COMMAND).toBe('npx skills add woorichicken/climanager-session@climanager-session -g')
-        expect(AI_CONTROL_API_DOCS_URL).toBe('https://climanager.solhun.com/docs/ai-control-api')
     })
 
     test('only Home: the folder step stays open; a session without a conversation id is not read', async () => {

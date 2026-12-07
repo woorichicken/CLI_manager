@@ -2,17 +2,17 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, REPO_ROOT, termText, writeToTerminal, type LaunchResult } from './helpers'
+import { closeApp, launchAppWithWorkspaces, REPO_ROOT, skipFirstRunSetup, termText, writeToTerminal, type LaunchResult } from './helpers'
 
 /**
  * T159 Getting started (fb-1120b tutorial decision 3) — the first-run checklist and the folder
  * "+" menu's built-in Claude Code / Codex / Antigravity rows, in the real app:
- *  - the card appears only after the welcome screen's Continue (existing users never see it),
+ *  - the card appears only after the first run's «Skip setup» (existing users never see it),
  *  - each tick comes from what happened: a folder added through the picker, `claude` running in
  *    the foreground of a session opened from the built-in row, a first message in its transcript,
  *  - the card moves from the empty main pane to the sidebar foot once a session is open, and
- *    disappears when all four are done (the fourth, «Connect an AI agent», has buttons that act:
- *    turn the Control API on, copy the skill install command, open the API docs),
+ *    disappears when all four are done (the fourth, «Connect an AI agent», links to Settings › Agents,
+ *    where the Control API switch and the skill's Install button do it),
  *  - a card stored before the fourth step existed never comes back for someone who finished or
  *    closed it; «Show Again» gives them all four,
  *  - a program not found draws its row dim with «Not installed» (main's check is replaced by
@@ -67,6 +67,7 @@ function makeSandbox(): Sandbox {
 async function shot(page: LaunchResult['page'], name: string): Promise<void> {
     if (!SHOTS) return
     fs.mkdirSync(SHOTS, { recursive: true })
+    await page.waitForTimeout(400)
     await page.screenshot({ path: path.join(SHOTS, `t159-${LABEL}-${name}.png`) })
 }
 
@@ -110,11 +111,11 @@ test.describe('T159 Getting started', () => {
         const compact = page.locator('[data-getting-started="compact"]')
 
         // Welcome screen first; no card behind it
-        const accept = page.getByRole('button', { name: /Accept and Continue/ })
-        await expect(accept).toBeVisible({ timeout: 30_000 })
+        // The intro film first (onboarding-1206), then the wizard; «Skip setup» is what brings the card
+        await expect(page.locator('[data-intro-film]')).toBeVisible({ timeout: 30_000 })
         await expect(card).toHaveCount(0)
         await shot(page, '0-welcome')
-        await accept.click()
+        await skipFirstRunSetup(page)
 
         await expect(card).toBeVisible()
         await expect(card.locator('[data-getting-started-count]')).toHaveText('0/4')
@@ -195,22 +196,29 @@ test.describe('T159 Getting started', () => {
         await writeToTerminal(page, sessionId, 'hello from t159')
         await page.waitForTimeout(300)
         await writeToTerminal(page, sessionId, '\r')
-        // three of four: the card stays, asking for the AI step, with its buttons right in the small card
+        // three of four: the card stays, asking for the AI step — a link to Settings › Agents, not a row of buttons
         await expect(compact.locator('[data-getting-started-count]')).toHaveText('3/4', { timeout: 30_000 })
         await expect(compact.locator('[data-getting-started-next]')).toHaveAttribute('data-getting-started-next', 'ai')
-        await expect(compact.locator('[data-getting-started-turn-on-api]')).toBeVisible()
-        await expect(compact.locator('[data-getting-started-copy-install]')).toBeVisible()
-        await expect(compact.locator('[data-getting-started-api-docs]')).toBeVisible()
+        await expect(compact.locator('[data-getting-started-open-agents]')).toHaveText(/Open Settings › Agents/)
+        await expect(compact.locator('button')).toHaveCount(2) // ✕ and the link
+        await expect(compact.locator('[data-getting-started-ai-status]')).toHaveText('AI Control API off · skill not installed')
         await shot(page, '4-compact-ai')
 
-        // Step 4 — API on (the button) and the skill folder (a file in the temporary HOME) together tick it
-        await compact.locator('[data-getting-started-turn-on-api]').click()
-        await expect(compact.locator('[data-getting-started-ai-on]')).toBeVisible({ timeout: 15_000 })
+        // Step 4 — the link opens Settings on Agents; its switch turns the API on at once, also when Settings is then cancelled
+        await compact.locator('[data-getting-started-open-agents]').click()
+        await expect(page.locator('[data-settings-agent-skill]')).toBeVisible({ timeout: 10_000 })
+        await page.getByText('Enable AI Control API').locator('xpath=ancestor::div[contains(@class,"justify-between")][1]').locator('button').click()
+        await expect(page.locator('[data-agent-skill-api-off]')).toHaveCount(0, { timeout: 15_000 })
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-settings-agent-skill]')).toHaveCount(0)
+        await expect(compact.locator('[data-getting-started-ai-status]')).toHaveText('AI Control API on · skill not installed', { timeout: 15_000 })
         await expect(compact.locator('[data-getting-started-count]')).toHaveText('3/4') // the skill is still missing
-        await expect(compact.locator('[data-getting-started-ai-status]')).toContainText('not found')
-        const skillDir = path.join(sandbox.home, '.agents', 'skills', 'climanager-session')
-        fs.mkdirSync(skillDir, { recursive: true })
-        fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: climanager-session\n---\n')
+        // the skill, as a symlink (installs often link into ~/.claude/skills), completes it
+        const target = path.join(sandbox.root, 'skill-source')
+        fs.mkdirSync(target, { recursive: true })
+        fs.writeFileSync(path.join(target, 'SKILL.md'), '---\nname: climanager-session\n---\n')
+        fs.mkdirSync(path.join(sandbox.home, '.claude', 'skills'), { recursive: true })
+        fs.symlinkSync(target, path.join(sandbox.home, '.claude', 'skills', 'climanager-session'))
         await expect(compact).toHaveCount(0, { timeout: 15_000 })
         await expect(card).toHaveCount(0)
         await expect.poll(() => readConfig(userDataDir).gettingStarted).toMatchObject({ dismissed: false, withAiStep: true, done: { folder: true, agent: true, chat: true, ai: true } })
@@ -243,7 +251,7 @@ test.describe('T159 Getting started', () => {
         // Settings › General › Onboarding → Continue → the card, with the folder already ticked
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('1/4', { timeout: 10_000 })
@@ -273,14 +281,14 @@ test.describe('T159 Getting started', () => {
 
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('3/4')
         await expect(card.locator('[data-getting-started-already]')).toHaveCount(3)
         await expect(card.locator('[data-getting-started-all-done]')).toHaveCount(0)
         await expect(card.locator('[data-getting-started-step="ai"]')).toHaveAttribute('data-done', 'false')
-        await expect(card.locator('[data-getting-started-ai-warning]')).toContainText('127.0.0.1')
+        await expect(card.locator('[data-getting-started-open-agents]')).toBeVisible()
         await shot(page, '6-replay-legacy')
 
         await card.locator('[data-getting-started-dismiss]').click()
@@ -305,7 +313,7 @@ test.describe('T159 Getting started', () => {
 
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('4/4')
@@ -342,7 +350,7 @@ test.describe('T159 Getting started', () => {
         await expect(page.locator('[data-getting-started]')).toHaveCount(0)
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('4/4')
@@ -353,14 +361,19 @@ test.describe('T159 Getting started', () => {
         expect(ctx.pageErrors).toEqual([])
     })
 
-    test('the AI step\'s buttons act: API on (real /v1/health), install command copied, docs opened; a finished step needs both', async () => {
+    test('the AI step links to Settings › Agents: its switch (real /v1/health) and Install (the skill file) finish the step together', async () => {
         test.setTimeout(120_000)
         sandbox = makeSandbox()
         ctx = await launchAppWithWorkspaces(
             [{ id: 'p', name: 'proj', path: sandbox.project, sessions: [] }],
             {
                 settings: { controlApi: { enabled: false, port: 0, aiFolderName: 'AI Work' } },
-                env: { HOME: sandbox.home, CLIMANAGER_HOME: sandbox.climanagerHome, CLIMANAGER_AGENT_CLI_FAKE: 'claude=installed,codex=installed' },
+                env: {
+                    HOME: sandbox.home,
+                    CLIMANAGER_HOME: sandbox.climanagerHome,
+                    CLIMANAGER_AGENT_CLI_FAKE: 'claude=missing,codex=installed',
+                    CLIMANAGER_SKILL_INSTALL_FAKE: 'ok'
+                },
                 // the first three steps done in a four-step card: only the AI step is left
                 config: { gettingStarted: { startedAt: 1, dismissed: false, done: { folder: true, agent: true, chat: true }, alreadyDone: [], withAiStep: true } }
             }
@@ -370,46 +383,48 @@ test.describe('T159 Getting started', () => {
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('3/4')
         const discoveryPath = path.join(sandbox.climanagerHome, 'control-api.json')
-        // off until the person presses the button: no server, no discovery file, the warning says what it opens
-        await expect(card.locator('[data-getting-started-ai-warning]')).toContainText('this Mac only')
+        // off until the person turns it on: no server, no discovery file
+        await expect(card.locator('[data-getting-started-ai-status]')).toHaveText('AI Control API off · skill not installed')
         expect(fs.existsSync(discoveryPath)).toBe(false)
         await shot(page, '8-ai-step-full')
 
-        // docs → the default browser (main's shell.openExternal, stubbed)
-        await app.evaluate(({ shell }) => {
-            const urls: string[] = []
-            ;(globalThis as unknown as { __opened: string[] }).__opened = urls
-            shell.openExternal = async (url: string) => { urls.push(url) }
-        })
-        await card.locator('[data-getting-started-api-docs]').click()
-        await expect.poll(() => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened))
-            .toEqual(['https://climanager.solhun.com/docs/ai-control-api'])
+        const openAgents = async (): Promise<void> => {
+            await card.locator('[data-getting-started-open-agents]').click()
+            await expect(page.locator('[data-settings-agent-skill]')).toBeVisible({ timeout: 10_000 })
+        }
+        await openAgents()
+        const skill = page.locator('[data-settings-agent-skill]')
+        // no main agent saved: the first agent found (Codex) is picked, the command names it the skills CLI's way
+        await expect(skill.locator('[data-agent-skill-agent="codex"]')).toHaveAttribute('aria-checked', 'true')
+        await expect(skill.locator('[data-agent-skill-command]')).toHaveText('npx skills add woorichicken/climanager-session@climanager-session -g -a codex -y')
+        await expect(skill.locator('[data-agent-skill-api-off]')).toBeVisible()
+        await shot(page, '9-settings-agents')
 
-        // copy → the system clipboard (the machine's: put back what was there)
+        // Copy instead → the system clipboard (the machine's: put back what was there)
         const savedClipboard = await app.evaluate(({ clipboard }) => clipboard.readText())
         try {
-            await card.locator('[data-getting-started-copy-install]').click()
-            await expect(card.locator('[data-getting-started-copy-install]')).toContainText('Copied')
+            await skill.locator('[data-agent-skill-agent="agy"]').click()
+            await skill.locator('[data-agent-skill-copy]').click()
+            await expect(skill.locator('[data-agent-skill-copy]')).toHaveText('Copied')
             expect(await app.evaluate(({ clipboard }) => clipboard.readText()))
-                .toBe('npx skills add woorichicken/climanager-session@climanager-session -g')
+                .toBe('npx skills add woorichicken/climanager-session@climanager-session -g -a antigravity -y')
         } finally {
             await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), savedClipboard)
         }
 
-        // Turn on → the same saved key as Settings › Agents, and a server that really answers
-        await card.locator('[data-getting-started-turn-on-api]').click()
-        await expect(card.locator('[data-getting-started-ai-on]')).toBeVisible({ timeout: 15_000 })
+        // the switch → the same saved key, and a server that really answers
+        const agentsToggle = page.getByText('Enable AI Control API').locator('xpath=ancestor::div[contains(@class,"justify-between")][1]').locator('button')
+        await agentsToggle.click()
         await expect.poll(() => fs.existsSync(discoveryPath), { timeout: 15_000 }).toBe(true)
+        await expect(skill.locator('[data-agent-skill-api-off]')).toHaveCount(0)
         const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as { url: string; token: string }
         const health = await fetch(discovery.url + '/v1/health', { headers: { Authorization: `Bearer ${discovery.token}` } })
         expect(health.status).toBe(200)
         expect((readConfig(userDataDir).settings as { controlApi: { enabled: boolean; port: number } }).controlApi).toMatchObject({ enabled: true, port: 0 })
-        // Settings › Agents agrees with the card's switch, and saving something unrelated there keeps the API on
-        // (this window and the Settings window each save a whole copy of the settings)
+        // cancel Settings, then save an unrelated setting: the API stays on (each window saves a whole copy of the settings)
+        await page.keyboard.press('Escape')
+        await expect(skill).toHaveCount(0)
         await page.locator('button[title^="Settings"]').first().click()
-        await page.getByTestId('settings-category-agents').click()
-        const agentsToggle = page.getByText('Enable AI Control API').locator('xpath=ancestor::div[contains(@class,"justify-between")][1]').locator('button')
-        await expect(agentsToggle).toHaveClass(/bg-emerald-600/)
         await page.getByTestId('settings-category-sidebar').click()
         await page.getByTestId('settings-show-playground').click()
         await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -419,14 +434,17 @@ test.describe('T159 Getting started', () => {
         // the API alone does not tick the step: the skill folder is still missing
         await page.waitForTimeout(3500)
         await expect(card.locator('[data-getting-started-count]')).toHaveText('3/4')
+        await expect(card.locator('[data-getting-started-ai-status]')).toHaveText('AI Control API on · skill not installed')
         expect((readConfig(userDataDir).gettingStarted as { done: Record<string, boolean> }).done.ai).toBeUndefined()
 
-        // the skill, as a symlink (installs often link into ~/.claude/skills), completes it
-        const target = path.join(sandbox.root, 'skill-source')
-        fs.mkdirSync(target, { recursive: true })
-        fs.writeFileSync(path.join(target, 'SKILL.md'), '---\nname: climanager-session\n---\n')
-        fs.mkdirSync(path.join(sandbox.home, '.claude', 'skills'), { recursive: true })
-        fs.symlinkSync(target, path.join(sandbox.home, '.claude', 'skills', 'climanager-session'))
+        // Install (the test stand-in writes where `skills` would for OpenCode) → Installed, and the card finishes
+        await openAgents()
+        await skill.locator('[data-agent-skill-agent="opencode"]').click()
+        await skill.locator('[data-agent-skill-install]').click()
+        await expect(skill.locator('[data-agent-skill-installed]')).toBeVisible({ timeout: 15_000 })
+        await expect(skill.locator('[data-agent-skill-path]')).toContainText('climanager-session/SKILL.md')
+        await shot(page, '10-settings-installed')
+        await page.keyboard.press('Escape')
         await expect(page.locator('[data-getting-started]')).toHaveCount(0, { timeout: 15_000 })
         await expect.poll(() => readConfig(userDataDir).gettingStarted).toMatchObject({ done: { ai: true } })
         expect(ctx.pageErrors).toEqual([])

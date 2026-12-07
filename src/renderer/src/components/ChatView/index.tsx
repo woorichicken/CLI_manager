@@ -24,7 +24,7 @@ import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, userTurnWords, type ReturnedDraft } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -707,6 +707,15 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     // the toggle is offered only where it changes something: another session wrote here, and Settings shows it
     const hasOtherSessions = useMemo(() => turns.some((turn) => turn.via), [turns])
     agentsChipShown.current = hasOtherSessions && !hideOtherSessions
+    const turnFilters = useMemo<TurnFilters>(
+        () => ({ onlyMine, hideAgents, hideBySettings: hideOtherSessions, hiddenTurns, apiReplies }),
+        [onlyMine, hideAgents, hideOtherSessions, hiddenTurns, apiReplies]
+    )
+    const filteredOut = useMemo(() => turnsFilteredOut(turns, turnFilters), [turns, turnFilters])
+    const showFilteredTurns = (chips: readonly ChatFilter[]): void => {
+        if (chips.includes('mine')) setOnlyMine(false)
+        if (chips.includes('agents')) setHidesAgents(false)
+    }
     const rail = useMemo(
         () =>
             turns.flatMap((turn, index) => {
@@ -927,7 +936,8 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                         ) : snapshot.unavailable ? (
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
-                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} onlyMine={onlyMine} hiddenTurns={hiddenTurns} apiReplies={apiReplies} hideOtherSessions={hideOtherSessions || hideAgents} />
+                            <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
+                                notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
                             <div className="chat-sent" data-testid="chat-sent-waiting">
@@ -998,7 +1008,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             transport={transport}
                             agentName={agentName}
                             codex={agent === 'codex'}
-                            slashAtStartOnly={agent === 'agy'}
+                            builtinsAtStartOnly={agent === 'agy'}
                             working={working}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
@@ -1173,7 +1183,7 @@ function PinnedLastMessage({ words, onGo }: { words: string; onGo: () => void })
     )
 }
 
-function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, onlyMine = false, hiddenTurns, apiReplies, hideOtherSessions = false }: { snapshot: ConversationSnapshot; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; onlyMine?: boolean; hiddenTurns?: ReadonlySet<number>; apiReplies?: ReadonlySet<number>; hideOtherSessions?: boolean }) {
+function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier, threads, onOpenThread, threadView, hasEarlierThreadReplies, filters, notice }: { snapshot: ConversationSnapshot; answerNumbers?: Map<ConversationTurn, number> | null; foldWork: boolean; onFork?: (index: number, options: boolean) => void; onShowEarlier: () => void; threads: ChatThread[]; onOpenThread?: (childId: string) => void; threadView?: boolean; hasEarlierThreadReplies?: boolean; filters: TurnFilters; notice?: ReactNode }) {
     const agent = snapshot.agent ?? 'claude'
     const hidden = snapshot.totalTurns - snapshot.turns.length
     const previousGroups = useRef<ThreadGroups>(new Map())
@@ -1200,10 +1210,8 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
             )}
             {snapshot.turns.length === 0 && <NoTurnsYet />}
             {snapshot.turns.map((turn, index) => {
-                if (onlyMine && (turn.role !== 'user' || turn.via)) return null
-                if (hiddenTurns?.has(index)) return null
-                const fromOtherSession = Boolean(turn.via) || Boolean(apiReplies?.has(index))
-                if (fromOtherSession && hideOtherSessions) return null
+                if (!turnShown(turn, index, filters)) return null
+                const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
                 return (
                 <ChatTurn
                     key={`${snapshot.totalTurns - snapshot.turns.length + index}-${turn.ts ?? ''}`}
@@ -1225,7 +1233,51 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
                 />
                 )
             })}
+            {notice}
         </>
+    )
+}
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
+
+/** Every turn read is hidden by a filter: says which, and turns it off — the chips here, Settings › Chat on the Mac. */
+function FilteredOutNotice({ result, onShow, onOpenSettings }: { result: FilteredOut; onShow: (chips: readonly ChatFilter[]) => void; onOpenSettings?: () => void }) {
+    const { hidden, hiddenByMine, on, chipsReveal } = result
+    const mine = on.includes('mine')
+    const others = on.includes('agents') || on.includes('settings')
+    const settings = on.includes('settings')
+    const chips = on.filter((filter) => filter !== 'settings')
+    const showChips = chipsReveal && chips.length > 0
+    const openSettings = settings && onOpenSettings
+    const summary = mine
+        ? others
+            ? `Only your messages are shown, and what other sessions sent is hidden — nothing is left of these ${plural(hidden, 'turn')}.`
+            : `Only your messages are shown — none of these ${plural(hiddenByMine, 'turn')} is yours.`
+        : `${plural(hidden, 'turn')} hidden — what other sessions sent, and the answers to it.`
+    return (
+        <div className="chat-empty" data-testid="chat-filtered-out" data-on={on.join(' ')}>
+            <p>{summary}</p>
+            {settings && (
+                <p className="chat-empty-note" data-testid="chat-filtered-out-settings">
+                    Settings › Chat › Messages from other sessions is set to Hide{onOpenSettings ? '.' : ' on the Mac.'}
+                </p>
+            )}
+            {(showChips || openSettings) && (
+                <p className="chat-empty-note">
+                    {showChips && (
+                        <button type="button" className="chat-link-button" data-testid="chat-filtered-out-show" onClick={() => onShow(chips)}>
+                            {mine ? 'Show all' : 'Show'}
+                        </button>
+                    )}
+                    {showChips && openSettings && ' · '}
+                    {openSettings && (
+                        <button type="button" className="chat-link-button" data-testid="chat-filtered-out-settings-open" onClick={onOpenSettings}>
+                            Open Settings
+                        </button>
+                    )}
+                </p>
+            )}
+        </div>
     )
 }
 

@@ -487,6 +487,65 @@ export function apiReplyTurns(turns: ConversationTurn[]): Set<number> {
     return replies
 }
 
+export interface TurnFilters {
+    onlyMine: boolean
+    hideAgents: boolean
+    hideBySettings: boolean
+    hiddenTurns?: ReadonlySet<number>
+    apiReplies?: ReadonlySet<number>
+}
+
+export type ChatFilter = 'mine' | 'agents' | 'settings'
+
+const CHAT_FILTERS: readonly ChatFilter[] = ['mine', 'agents', 'settings']
+
+export function turnShown(turn: ConversationTurn, index: number, filters: TurnFilters): boolean {
+    if (filters.onlyMine && (turn.role !== 'user' || turn.via)) return false
+    if (filters.hiddenTurns?.has(index)) return false
+    const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))
+    return !(fromOtherSession && (filters.hideAgents || filters.hideBySettings))
+}
+
+function withFiltersOff(filters: TurnFilters, off: readonly ChatFilter[]): TurnFilters {
+    return {
+        ...filters,
+        onlyMine: filters.onlyMine && !off.includes('mine'),
+        hideAgents: filters.hideAgents && !off.includes('agents'),
+        hideBySettings: filters.hideBySettings && !off.includes('settings')
+    }
+}
+
+export interface FilteredOut {
+    /** turns the filters hide, of those read now — Stop's prompts left out */
+    hidden: number
+    /** of them, the ones «Mine» hides */
+    hiddenByMine: number
+    /** the filters that are on and hide one of them */
+    on: ChatFilter[]
+    /** turning off every chip that is on (Mine, Agents) brings a turn back — false when the Settings choice still hides them */
+    chipsReveal: boolean
+}
+
+export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): FilteredOut | null {
+    if (turns.length === 0) return null
+    if (turns.some((turn, index) => turnShown(turn, index, filters))) return null
+    const shownWith = (relaxed: TurnFilters): number[] => turns.flatMap((turn, index) => (turnShown(turn, index, relaxed) ? [index] : []))
+    const unfiltered = shownWith(withFiltersOff(filters, CHAT_FILTERS))
+    if (unfiltered.length === 0) return null
+    const hidesAlone = (filter: ChatFilter): number => {
+        const only = withFiltersOff(filters, CHAT_FILTERS.filter((other) => other !== filter))
+        const shown = new Set(shownWith(only))
+        return unfiltered.filter((index) => !shown.has(index)).length
+    }
+    const on = CHAT_FILTERS.filter((filter) => (filter === 'mine' ? filters.onlyMine : filter === 'agents' ? filters.hideAgents : filters.hideBySettings) && hidesAlone(filter) > 0)
+    return {
+        hidden: unfiltered.length,
+        hiddenByMine: on.includes('mine') ? hidesAlone('mine') : 0,
+        on,
+        chipsReveal: shownWith(withFiltersOff(filters, ['mine', 'agents'])).length > 0
+    }
+}
+
 export function returnedPromptTurns(turns: ConversationTurn[], returned: string | null, ts?: string | null): { prompt: number; markers: number[] } | null {
     if (!returned?.trim()) return null
     const markers: number[] = []
@@ -508,14 +567,18 @@ export function returnedPromptTurns(turns: ConversationTurn[], returned: string 
 export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: number; inline?: boolean } | { kind: 'file'; query: string; start: number }
 
 /**
- * `startOnly`: the agent completes `/` only opening the message (Antigravity CLI 1.5.25 — its menu stays shut for a
- * `/` after words or on a later line, 75c9209c), so ours does too.
+ * `builtinsAtStartOnly` (Antigravity CLI 1.5.25, 75c9209c): agy runs a built-in (`/help`) only opening the message,
+ * at offset 0 — a later one is words — but a skill anywhere after a space or a line break (it reads that skill's
+ * SKILL.md; measured 2026-12-07). So offset 0 completes everything and any other `/` after whitespace skills only —
+ * unlike Claude, whose `/` opening a later line lists the built-ins too.
  */
-export function activeTrigger(text: string, caret: number, codex: boolean, startOnly = false): Trigger | null {
+export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false): Trigger | null {
     const before = text.slice(0, caret)
-    if (startOnly) {
+    if (builtinsAtStartOnly) {
         const opening = /^\/([\w:.-]*)$/.exec(before)
         if (opening) return { kind: 'slash', prefix: '/', query: opening[1], start: 0 }
+        const later = /\s\/([\w:.-]*)$/.exec(before)
+        if (later) return { kind: 'slash', prefix: '/', query: later[1], start: caret - later[1].length - 1, inline: true }
         const atFile = /(?:^|\s)@([^\s@"]*)$/.exec(before)
         return atFile ? { kind: 'file', query: atFile[1], start: caret - atFile[1].length - 1 } : null
     }
@@ -559,16 +622,15 @@ interface PaintRange {
 }
 
 /** Where commandPieces' blue words stand (the rule is there). */
-function commandRanges(text: string, commands: ChatCommand[], codex: boolean, startOnly = false): PaintRange[] {
-    const opening = text.search(/\S/)
+function commandRanges(text: string, commands: ChatCommand[], codex: boolean, builtinsAtStartOnly = false): PaintRange[] {
+    // agy: offset 0, as its menu (` /help` opens nothing on 1.5.25)
+    const opening = builtinsAtStartOnly ? 0 : text.search(/\S/)
     const midPrefix = codex ? '$' : '/'
     const ranges: PaintRange[] = []
     for (const match of text.matchAll(COMMAND_WORD)) {
         const start = (match.index ?? 0) + match[1].length
         const prefix = match[2]
         const atOpening = start === opening
-        // agy: offset 0 only, as its menu (` /help` opens nothing on 1.5.25)
-        if (startOnly && start !== 0) continue
         const known = commands.some(
             (command) => command.name === match[3] && (command.trigger ?? '/') === prefix && (atOpening || (prefix === midPrefix && command.source !== 'builtin'))
         )
@@ -620,10 +682,10 @@ function cutPieces(text: string, ranges: PaintRange[]): { text: string; kind: Pa
  */
 export function composerPieces(
     text: string,
-    options: { commands: ChatCommand[] | null; codex: boolean; startOnly?: boolean; sessionName?: (ref: string) => string | undefined }
+    options: { commands: ChatCommand[] | null; codex: boolean; builtinsAtStartOnly?: boolean; sessionName?: (ref: string) => string | undefined }
 ): { text: string; kind: PaintKind | null }[] {
     const sessions = sessionRanges(text, options.sessionName)
-    const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.startOnly) : []
+    const commands = options.commands ? commandRanges(text, options.commands, options.codex, options.builtinsAtStartOnly) : []
     const outside = commands.filter((command) => !sessions.some((session) => command.start < session.end && session.start < command.end))
     return cutPieces(text, [...sessions, ...outside].sort((a, b) => a.start - b.start))
 }

@@ -79,7 +79,9 @@ import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
 import { openInDock } from './dockOpen'
 import { AgentCliChecker, GettingStarted, checkAgentClis, isSkillInstalled, parseAgentCliFake } from './GettingStarted'
-import { BUILTIN_AGENT_TEMPLATES } from '../shared/gettingStarted'
+import { BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
+import { OnboardingStore, SkillInstaller } from './Onboarding'
+import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
@@ -999,6 +1001,15 @@ const gettingStarted = new GettingStarted({
     hasConversation: (id) => conversationService.hasConversation(id),
     controlApiRunning: () => controlApiServer.state().running,
     skillInstalled: () => isSkillInstalled()
+})
+const onboardingStore = new OnboardingStore({
+    load: () => store.get('onboarding'),
+    save: (state) => store.set('onboarding', state)
+})
+const skillInstaller = new SkillInstaller({
+    shell: process.env.SHELL || '/bin/zsh',
+    testMode: !!process.env.CLIMANGER_TEST_USERDATA,
+    fake: process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_SKILL_INSTALL_FAKE : undefined
 })
 // Tests never ask the person's shell: CLIMANAGER_AGENT_CLI_FAKE answers instead, and without it the answer is unknown
 const agentCliChecker = new AgentCliChecker(process.env.CLIMANGER_TEST_USERDATA
@@ -2970,6 +2981,46 @@ app.whenReady().then(async () => {
     ipcMain.handle('getting-started-check', () => gettingStarted.check())
     // Whether the "+" menu's Claude Code / Codex rows can start — a hint that dims a row, never a gate
     ipcMain.handle('agent-cli-status', () => agentCliChecker.get())
+
+    ipcMain.handle('onboarding-get', () => onboardingStore.get())
+    ipcMain.handle('onboarding-finish', async (_e, request: unknown) => {
+        const raw = (request ?? {}) as Partial<OnboardingFinish>
+        if (raw.mainAgent !== undefined && !isAgentCli(raw.mainAgent)) throw new Error('unknown agent')
+        const finish: OnboardingFinish = { mainAgent: raw.mainAgent, skipped: raw.skipped === true }
+        const saved = (store.get('settings') as UserSettings | undefined) ?? ({} as UserSettings)
+        store.set('settings', { ...saved, hasCompletedOnboarding: true })
+        const onboarding = onboardingStore.finish(finish)
+        if (finish.skipped) await gettingStarted.begin()
+        else if (gettingStartedVisible(gettingStarted.get())) gettingStarted.dismiss()
+        return { onboarding, gettingStarted: gettingStarted.get() }
+    })
+    ipcMain.handle('onboarding-whats-new-seen', (_e, ids: unknown) =>
+        onboardingStore.whatsNewSeen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []))
+    ipcMain.handle('onboarding-ai-status', (_e, agent: unknown) => ({
+        apiOn: controlApiServer.state().running,
+        skillPath: isAgentCli(agent) ? skillInstaller.installedPath(agent) : null
+    }))
+    ipcMain.handle('onboarding-install-skill', (_e, agent: unknown) =>
+        isAgentCli(agent) ? skillInstaller.install(agent) : skillInstallFailure('failed', 'Unknown agent.'))
+    ipcMain.handle('onboarding-pick-folder', async (): Promise<string | null> => {
+        const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+        return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
+    })
+    ipcMain.handle('onboarding-add-folder', (_e, dirPath: unknown): IPCResult<{ workspace: Workspace; added: boolean }> => {
+        if (typeof dirPath !== 'string' || !dirPath.startsWith('/')) return { success: false, error: 'Not a folder path', errorType: 'UNKNOWN_ERROR' }
+        try {
+            if (!statSync(dirPath).isDirectory()) return { success: false, error: 'Not a folder', errorType: 'UNKNOWN_ERROR' }
+        } catch {
+            return { success: false, error: 'That folder does not exist', errorType: 'UNKNOWN_ERROR' }
+        }
+        const workspaces = store.get('workspaces') as Workspace[]
+        const samePath = workspaces.filter((w) => w.path === dirPath && !w.parentWorkspaceId)
+        const existing = samePath.find(isProjectFolder) ?? samePath[0]
+        if (existing) return { success: true, data: { workspace: existing, added: false } }
+        const workspace: Workspace = { id: uuidv4(), name: dirPath.split('/').pop() || 'Untitled', path: dirPath, sessions: [], createdAt: Date.now() }
+        store.set('workspaces', [...workspaces, workspace])
+        return { success: true, data: { workspace, added: true } }
+    })
 
     ipcMain.handle('check-git-config', async () => {
         try {

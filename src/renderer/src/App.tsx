@@ -12,7 +12,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
+import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
@@ -41,7 +41,10 @@ import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
-import { Onboarding } from './components/Onboarding'
+import { FirstRun, type WizardResult } from './components/Onboarding'
+import { WhatsNewLayer } from './components/WhatsNew/WhatsNewLayer'
+import { setMainAgent } from './hooks/useMainAgent'
+import type { OnboardingState } from '../../shared/onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
 import { FeedbackGate } from './components/Feedback/FeedbackGate'
@@ -58,7 +61,7 @@ import { parentSessionsOf, sessionsBelow, threadSessionIds, unlistedSessionIds, 
 import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
-import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
+import { setActiveShortcuts, useShortcutHint, useShortcutKeys } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
@@ -80,10 +83,10 @@ import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
-import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
+import { builtinTemplateOf } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
-import { OPEN_SETTINGS_EVENT } from './utils/openSettings'
+import { OPEN_SETTINGS_EVENT, isRequestableSettingsTab } from './utils/openSettings'
 
 /** Let the window settle before spending anything on a network check. */
 const UPDATE_CHECK_STARTUP_DELAY_MS = 2000
@@ -345,6 +348,7 @@ function App() {
 
     // Onboarding state
     const [showOnboarding, setShowOnboarding] = useState(false)
+    const [onboarding, setOnboarding] = useState<OnboardingState>({})
 
     // Update notification state
     const [showUpdateNotification, setShowUpdateNotification] = useState(false)
@@ -459,6 +463,19 @@ function App() {
     // First-run checklist (fb-1120b) — the main window only; `workspaces` changing asks main again at once
     const gettingStarted = useGettingStarted(isMainAppWindow && sessionsRestored, workspaces)
     const gettingStartedState = showOnboarding ? null : gettingStarted.state
+    const shortcutKeys = useShortcutKeys()
+
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        let alive = true
+        window.api.onboardingGet().then((state) => {
+            if (!alive) return
+            setOnboarding(state)
+            setMainAgent(state.mainAgent)
+        }).catch(() => {})
+        return () => { alive = false }
+    }, [isMainAppWindow])
+
 
     // Authoritative status from official CLI hooks. Arrives independently of
     // the screen heuristic and always wins, including for the session that is
@@ -751,11 +768,26 @@ function App() {
         return cleanup
     }, [])
 
-    const handleOnboardingComplete = () => {
+    const handleFirstRunDone = async (result: WizardResult): Promise<void> => {
+        const { onboarding: next } = await window.api.onboardingFinish({ mainAgent: result.chosen || !result.skipped ? result.mainAgent : undefined, skipped: result.skipped })
+        setOnboarding(next)
+        setMainAgent(next.mainAgent)
         setShowOnboarding(false)
         setSettings(prev => ({ ...prev, hasCompletedOnboarding: true }))
-        // the welcome screen's Continue is what shows the Getting started card (first run or a replay)
-        void gettingStarted.begin()
+        void gettingStarted.refresh()
+        if (result.skipped || !result.workspace) return
+        if (result.agentFound) {
+            const template = builtinTemplateOf(result.mainAgent)
+            await handleAddSession(result.workspace.id, 'regular', undefined, template.command, template.name, template.id)
+        } else {
+            await handleAddSession(result.workspace.id, 'regular', undefined, '', 'Terminal')
+        }
+    }
+
+    const handleFirstRunFolder = (workspace: Workspace, added: boolean): void => {
+        if (!added) return
+        setWorkspaces(prev => prev.some(w => w.id === workspace.id) ? prev : [...prev, workspace])
+        setWorkspaceOrder(prev => prev.includes(workspace.id) ? prev : [...prev, workspace.id])
     }
 
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
@@ -1346,17 +1378,15 @@ function App() {
         await refreshWorkspacesFromStore()
     }
 
-    // Getting started › Connect an AI agent. Turning the API on goes through the same IPC and the same
+    // The setup wizard's AI step. Turning the API on goes through the same IPC and the same
     // saved key as Settings › Agents; the App's own copy of the settings is updated too, because
     // this window saves it back whole and would otherwise switch the API off again on its next save.
     const [controlApiError, setControlApiError] = useState<string | null>(null)
-    const [controlApiBusy, setControlApiBusy] = useState(false)
     const controlApiStarting = useRef(false) // a ref: two clicks in one frame both see the same state value
     const handleTurnOnControlApi = async () => {
         // one start at a time: a second click while the first is binding the port would hit EADDRINUSE and stop the server the first one started
         if (controlApiStarting.current) return
         controlApiStarting.current = true
-        setControlApiBusy(true)
         try {
             // Settings › Agents applies a change to main at once but this window's copy only changes on Save,
             // so build the value from what is saved — a port or folder name set there must survive this click
@@ -1370,24 +1400,15 @@ function App() {
             setControlApiError(error instanceof Error ? error.message : 'The API did not start.')
         } finally {
             controlApiStarting.current = false
-            setControlApiBusy(false)
         }
         void gettingStarted.refresh()
     }
-    const handleCopySkillInstall = async (): Promise<boolean> => {
-        try {
-            await navigator.clipboard.writeText(SKILL_INSTALL_COMMAND)
-            return true
-        } catch {
-            return false
-        }
-    }
-    const aiConnectProps = {
-        onTurnOnControlApi: () => void handleTurnOnControlApi(),
-        onCopyInstallCommand: handleCopySkillInstall,
-        onOpenApiDocs: () => void window.api.openExternal(AI_CONTROL_API_DOCS_URL),
-        controlApiError,
-        controlApiBusy
+    // Settings › Agents and › Phone apply their switches at once, also when the dialog is then cancelled;
+    // this window saves its settings back whole, so its copy follows main's or a later save switches them off
+    const syncLiveSettingsFromMain = async () => {
+        const saved = (await window.api.getSettings().catch(() => undefined)) as UserSettings | undefined
+        if (!saved) return
+        setSettings(prev => ({ ...prev, controlApi: saved.controlApi ?? prev.controlApi, phone: saved.phone ?? prev.phone }))
     }
 
     const handleAddWorkspace = async () => {
@@ -2126,16 +2147,16 @@ function App() {
         }
     }
 
-    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone' | 'remote-hosts') => {
+    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone' | 'remote-hosts' | 'chat') => {
         setSettingsCategory(category)
         setSettingsOpen(true)
     }
 
-    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0021)
+    // A part of the window far from App asks for a Settings tab (New session's «Add a remote host…», 0021; the Getting started and What's new cards)
     useEffect(() => {
         const onOpen = (event: Event): void => {
             const category = (event as CustomEvent<unknown>).detail
-            if (category === 'remote-hosts') handleOpenSettings(category)
+            if (isRequestableSettingsTab(category)) handleOpenSettings(category)
         }
         window.addEventListener(OPEN_SETTINGS_EVENT, onOpen)
         return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen)
@@ -2159,7 +2180,27 @@ function App() {
 
     return (
         <div className="flex h-screen w-screen bg-transparent">
-            {showOnboarding && <Onboarding onComplete={handleOnboardingComplete} />}
+            {showOnboarding && (
+                <FirstRun
+                    workspaces={workspaces}
+                    previousAgent={onboarding.mainAgent}
+                    onFolderAdded={handleFirstRunFolder}
+                    onTurnOnControlApi={handleTurnOnControlApi}
+                    controlApiError={controlApiError}
+                    onPhoneEnabled={(enabled) => setSettings(prev => ({ ...prev, phone: { ...DEFAULT_PHONE, ...(prev.phone ?? {}), enabled } }))}
+                    onDone={handleFirstRunDone}
+                />
+            )}
+            {isMainAppWindow && (
+                <WhatsNewLayer
+                    onboarding={onboarding}
+                    onOnboarding={setOnboarding}
+                    screen={{ sessionShown: !!activeSession && !pluginTabs.activeId, firstRunOpen: showOnboarding, checklistShown: !!gettingStartedState }}
+                    activePageId={pluginTabs.activeId}
+                    settingsOpen={settingsOpen}
+                    keysFor={(item) => (item.shortcut ? shortcutKeys(item.shortcut) || null : null)}
+                />
+            )}
 
             {installingUpdate ? (
                 <BusyOverlay
@@ -2241,7 +2282,7 @@ function App() {
                     footerSlot={<>
                         {/* once a session fills the main pane, the checklist moves here, small */}
                         {gettingStartedState && (activeSession || splitLayout) && (
-                            <GettingStartedCard state={gettingStartedState} variant="compact" onDismiss={() => void gettingStarted.dismiss()} {...aiConnectProps} />
+                            <GettingStartedCard state={gettingStartedState} variant="compact" onDismiss={() => void gettingStarted.dismiss()} />
                         )}
                         <PhoneBadge onOpenSettings={() => handleOpenSettings('phone')} />
                     </>}
@@ -2911,7 +2952,6 @@ function App() {
                                             variant="full"
                                             onDismiss={() => void gettingStarted.dismiss()}
                                             onAddFolder={() => void handleAddWorkspace()}
-                                            {...aiConnectProps}
                                         />
                                     </div>
                                 )}
@@ -2971,7 +3011,10 @@ function App() {
             {/* Settings Modal */}
             <Settings
                 isOpen={settingsOpen}
-                onClose={() => setSettingsOpen(false)}
+                onClose={() => {
+                    setSettingsOpen(false)
+                    void syncLiveSettingsFromMain()
+                }}
                 onSave={handleSaveSettings}
                 onOpenPluginsTab={() => pluginTabs.open(PLUGINS_TAB_ID, 'Plugins')}
                 initialCategory={settingsCategory}

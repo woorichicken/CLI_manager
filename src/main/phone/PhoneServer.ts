@@ -242,9 +242,9 @@ export class PhoneServer {
         }
     }
 
-    /** Re-read Tailscale (Settings opening), then the state. */
-    async refresh(): Promise<PhoneState> {
-        if (this.server) {
+    /** Re-read Tailscale (Settings opening; the first-run wizard asks before the server is on), then the state. */
+    async refresh(readTailscale = false): Promise<PhoneState> {
+        if (this.server || readTailscale) {
             const before = this.deps.tailscale.peek()?.stopped
             const info = await this.deps.tailscale.read(true)
             // the sidebar badge hears it too, not only the Settings page that asked

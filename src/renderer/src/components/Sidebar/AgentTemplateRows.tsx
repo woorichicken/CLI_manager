@@ -2,6 +2,7 @@ import React from 'react'
 import type { TerminalTemplate } from '../../../../shared/types'
 import { builtinTemplatesFor, type AgentCli } from '../../../../shared/gettingStarted'
 import { useAgentCliStatus } from '../../hooks/useAgentCliStatus'
+import { useMainAgent } from '../../hooks/useMainAgent'
 import { AgentLogo } from './AgentLogo'
 import { PREVIEW_AGENTS } from '../../../../shared/preview'
 import { PreviewMark } from '../PreviewMark'
@@ -32,10 +33,12 @@ interface AgentTemplateRowsProps {
  */
 export function AgentTemplateRows({ customTemplates, onPick, rowClassName, iconSize }: AgentTemplateRowsProps) {
     const statuses = useAgentCliStatus()
+    const mainAgent = useMainAgent()
     return (
         <>
-            {builtinTemplatesFor(customTemplates).map(({ agent, ...template }) => {
+            {builtinTemplatesFor(customTemplates, mainAgent).map(({ agent, ...template }) => {
                 const missing = statuses[agent] === 'missing'
+                const main = agent === mainAgent
                 return (
                     <button
                         key={template.id}
@@ -46,11 +49,13 @@ export function AgentTemplateRows({ customTemplates, onPick, rowClassName, iconS
                         type="button"
                         data-builtin-template={agent}
                         data-cli-status={statuses[agent]}
+                        data-main-agent={main ? 'true' : undefined}
                     >
                         <AgentLogo agent={agent} size={iconSize} className={`shrink-0${MONO_MARK.has(agent) ? ' text-gray-100' : ''}`} />
                         {PREVIEW_AGENTS.has(agent)
                             ? <PreviewMark><span className="block truncate">{template.name}</span></PreviewMark>
                             : <span className="truncate">{template.name}</span>}
+                        {main && <span className="shrink-0 text-[10px] font-semibold text-purple-300" title="Your main agent (set up on first run)">main</span>}
                         {missing
                             ? <span className="ml-auto shrink-0 text-[10px] text-gray-500">Not installed</span>
                             : <span className="ml-auto shrink-0 text-[10px] text-gray-500 font-mono">{template.command}</span>}

@@ -65,6 +65,27 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: pty-daemon-develop-1206 3단계(T392 `T392_TAP` 녹화에 1049h).
 - Fix direction: 사람이 정할 것 — 그대로 둘지, 세션 시작 명령에 `--settings '{"tui":"default"}'` 를 권할지.
 
+### 🐛 Chat — Stop 이 숨긴 프롬프트만 남은 대화는 여전히 빈 칸
+- Date: 2026-12-07
+- Where: `src/renderer/src/components/ChatView/chatLib.ts` `turnsFilteredOut` — 거르기(Mine·Agents·Settings Hide)가 숨긴 턴만 센다.
+- What: 읽힌 턴이 Stop 으로 답 전에 멈춘 프롬프트(`stoppedPromptTurns`·`returnedPromptTurns`)뿐이면 안내도 「No conversation yet」도 없이 빈 칸이다. 끌 거르기가 없어 이번 안내 대상이 아니다.
+- Surfaced by: fb-1206 7eb79e75(T388 「only Stop hides it」 — null 을 고정).
+- Fix direction: 그 경우 `NoTurnsYet` 을 그린다(멈춘 프롬프트는 입력칸에 돌아가 있으니 「아직 대화 없음」이 맞다).
+
+### 🐛 What's new 카드 — Show me 가 연 페이지가 늦게 키보드를 가져가면 ←/→ 가 카드에 안 간다
+- Date: 2026-12-07
+- Where: `src/renderer/src/components/WhatsNew/WhatsNewCard.tsx` `REFOCUS_DELAY_MS`(60) + 두 프레임 뒤 Got it 에 포커스.
+- What: 페이지가 앞에 올 때 `usePageTabFocus` 가 페이지에 포커스를 준다. 카드는 그 뒤 시간을 두고 되찾는데, 그보다 늦게(찾기 칸·Loop 탭처럼) 포커스를 잡는 페이지면 카드가 키보드를 잃는다 — ←/→·Esc 는 카드를 한 번 눌러야 다시 먹는다. ‹ › 버튼·Got it 은 그대로.
+- Surfaced by: onboarding-1206 r2 독립 리뷰(지금 표의 Board·Map 은 T385 로 통과).
+- Fix direction: 페이지 쪽 `usePageTabFocus` 가 「위에 떠 있는 카드가 키보드를 원함」을 알면 페이지 포커스를 건너뛰게 하거나, 카드의 넘김을 포커스와 떼어 페이지 Esc 와 겹치지 않는 키로.
+
+### 🐛 Settings › Agents Agent Skill — 설치 중 Settings 를 닫았다 열면 Install 이 보이고, 누르면 「already running」
+- Date: 2026-12-07
+- Where: `src/renderer/src/hooks/useSkillInstall.ts` (설치 중인지는 훅 상태뿐 — main `SkillInstaller` 는 한 번에 하나).
+- What: 설치(최대 180초) 중 Settings 를 닫으면 훅이 언마운트되어 다시 열 때 진행 표시가 없다. Install 을 누르면 main 이 `busy` 로 거절하고 「An install is already running.」 — 끝나면 창 포커스·다시 열기에 Installed 로 바뀐다.
+- Surfaced by: onboarding-1206 r2 독립 리뷰.
+- Fix direction: `onboarding-ai-status` 가 main 의 진행 중 설치(에이전트)를 함께 돌려주고 훅이 그걸로 「Installing…」을 그린다.
+
 ### 🐛 Chat — 세션을 연 직후 0.15초 안에 끌어 고른 글이 지워진다
 - Date: 2026-12-04
 - Where: `src/renderer/src/components/ChatView/Composer.tsx` `FOCUS_DELAY_MS`(150) 뒤 입력칸 자동 포커스.
