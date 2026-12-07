@@ -1,4 +1,5 @@
 import { ChatViewSettings } from './ChatViewSettings'
+import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
@@ -1294,6 +1295,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     Applies to terminals opened after you save; Terminate All &amp; Quit
                                                     still ends everything
                                                 </p>
+                                                <KeptSessionsNote on={settings.keepSessionsAcrossRestarts ?? false} />
                                             </div>
                                             <button
                                                 role="switch"

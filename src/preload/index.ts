@@ -74,6 +74,8 @@ const api = {
     // Settings
     getSettings: (): Promise<UserSettings> => ipcRenderer.invoke('get-settings'),
     saveSettings: (settings: UserSettings): Promise<boolean> => ipcRenderer.invoke('save-settings', settings),
+    ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
+    ptyDaemonEndKept: (): Promise<boolean> => ipcRenderer.invoke('pty-daemon-end-kept'),
     checkGitConfig: (): Promise<{ username: string; email: string } | null> => ipcRenderer.invoke('check-git-config'),
     checkTools: (): Promise<{ git: boolean; gh: boolean; brew: boolean }> => ipcRenderer.invoke('check-tools'),
     getAppVersion: (): Promise<string> => ipcRenderer.invoke('get-app-version'),

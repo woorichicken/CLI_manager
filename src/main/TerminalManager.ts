@@ -202,6 +202,8 @@ export class TerminalManager {
     private cancelledStarts = new Set<string>()
     /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
     private keysRefusedTold = new Set<string>()
+    /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
+    private endedWithHost = new Set<string>()
     /** Sessions whose shell went with the terminal host: Enter there starts a new one (QA-03). */
     private hostLost = new Set<string>()
     /** Where each session opened — a new shell after host loss starts there again. */
@@ -569,6 +571,7 @@ export class TerminalManager {
         this.hostLost.delete(id)
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
+        this.endedWithHost.delete(id)
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
@@ -684,6 +687,28 @@ export class TerminalManager {
             snapshotSize: snapshot ? { cols: snapshot.cols, rows: snapshot.rows } : null,
             attachToken
         }
+    }
+
+    /** Whether the daemon keeps a pty alive through an update (the switch); off, an update ends them like a quit (QA-05). */
+    get keepsDaemonPtys(): boolean {
+        return this.daemonSpawnsNew
+    }
+
+    /** Terminals the terminal host runs now — this app's and any it keeps that no view took over; null when unreachable. */
+    async daemonTerminalCount(): Promise<number | null> {
+        if (!this.daemon) return 0
+        const listed = await this.daemon.list()
+        return listed === null ? null : listed.filter((t) => !t.exited).length
+    }
+
+    /**
+     * End every terminal the host runs and the host with them (Settings, with the switch off — QA-05: otherwise going
+     * back to a release without the daemon leaves them running where no app reaches them; Orca stops every generation on
+     * uninstall, local-terminal-daemon-stop.ts:34-52). Each open one says so; Enter there starts a shell in the app.
+     */
+    async endDaemonTerminals(): Promise<void> {
+        for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon') this.endedWithHost.add(id)
+        await this.daemon?.shutdown()
     }
 
     /** A new shell in a session the terminal host took down, under its history (the mirror is still here). */
@@ -1186,7 +1211,7 @@ export class TerminalManager {
             ptyProcess.onExit(({ exitCode, signal, hostLost }: DaemonPtyExit) => {
                 this.exitedPtys.add(ptyProcess)
                 if (this.terminals.get(id) !== ptyProcess) return
-                if (hostLost) {
+                if (hostLost || this.endedWithHost.delete(id)) {
                     // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
                     this.deliverOutput(id, HOST_LOST_LINE)
                     this.hostLost.add(id)

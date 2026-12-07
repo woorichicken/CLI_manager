@@ -5140,6 +5140,13 @@ ipcMain.handle('download-update', async () => {
 /** Long enough for every window to paint the "Installing update…" screen before main blocks. */
 const INSTALL_PAINT_DELAY_MS = 150
 
+// Settings › Terminal, with Keep Sessions Across Restarts off (QA-05).
+ipcMain.handle('pty-daemon-kept-count', () => terminalManager.daemonTerminalCount())
+ipcMain.handle('pty-daemon-end-kept', async () => {
+    await terminalManager.endDaemonTerminals()
+    return true
+})
+
 ipcMain.handle('install-update', () => {
     // Set isQuitting flag to skip before-quit dialog
     isQuitting = true
@@ -5150,7 +5157,8 @@ ipcMain.handle('install-update', () => {
         void saveHistoryBeforeQuit().then(() => {
             // Clean up all terminals before installing update — except the terminal daemon's (decision 0023):
             // they keep running through the update and the new version takes them over.
-            terminalManager.killAll({ keepDaemonPtys: true })
+            // With the switch off they end like at a quit: an update may be the way back to a release without the daemon (QA-05).
+            terminalManager.killAll({ keepDaemonPtys: terminalManager.keepsDaemonPtys })
             // Install and restart with update
             autoUpdater.quitAndInstall()
         })

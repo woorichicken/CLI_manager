@@ -36,6 +36,8 @@ declare global {
             // Settings
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
+            ptyDaemonKeptCount: () => Promise<number | null>
+            ptyDaemonEndKept: () => Promise<boolean>
             checkGitConfig: () => Promise<{ username: string; email: string } | null>
             checkTools: () => Promise<{ git: boolean; gh: boolean; brew: boolean }>
             getAppVersion: () => Promise<string>
