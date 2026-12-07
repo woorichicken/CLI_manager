@@ -714,9 +714,8 @@ function serve(client: net.Socket): void {
                 return
             }
             if (!authed) {
-                const token = readToken()
                 const hello = m.t === 'hello' ? m : null
-                const ok = hello !== null && token !== null && hello.token === token && hello.protocol === PTY_DAEMON_PROTOCOL
+                const ok = hello !== null && hello.token === ownToken && hello.protocol === PTY_DAEMON_PROTOCOL
                 send(client, {
                     t: 'hello',
                     ok,
@@ -754,12 +753,32 @@ function serve(client: net.Socket): void {
     client.on('error', () => client.destroy())
 }
 
-function readToken(): string | null {
+/**
+ * This daemon's token (Orca daemon-server.ts:108 — a new one per daemon, written once the socket is ours:
+ * daemon-endpoint-lifecycle.ts:77). Clients only read it.
+ */
+const ownToken = randomBytes(32).toString('hex')
+let tokenPublished = false
+
+function publishToken(): void {
+    writePrivate(`${dir}/token`, ownToken + '\n')
+    tokenPublished = true
+}
+
+function tokenFileHolds(): string | null {
     try {
-        return fs.readFileSync(`${dir}/token`, 'utf8').trim() || null
+        return fs.readFileSync(`${dir}/token`, 'utf8').trim()
     } catch {
         return null
     }
+}
+
+/** Ours only (Orca unlinkOwnedDaemonTokenFile): a daemon that took the socket since keeps its own. */
+function unpublishOwned(): void {
+    if (!tokenPublished) return
+    try {
+        if (tokenFileHolds() === ownToken) fs.unlinkSync(`${dir}/token`)
+    } catch { /* gone */ }
 }
 
 type Endpoint = 'live' | 'dead' | 'unknown'
@@ -897,6 +916,8 @@ async function main(): Promise<void> {
     const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
     writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs }) + '\n')
     writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
+    publishToken()
+    process.on('exit', unpublishOwned)
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
     setInterval(() => {
         // A pty a client has kept paused for STALL_MS, taking nothing from its queue for PROGRESS_MS, goes keep-tail:
@@ -917,6 +938,14 @@ async function main(): Promise<void> {
         }
         // An exited pty does not keep the daemon up (G11): with no app to tell, its exit has no one to reach, and the
         // next app starts that session anew as it would without the daemon.
+        // Deleted by hand while this daemon serves: put back, or no app could reach its terminals again.
+        if (tokenFileHolds() === null) {
+            try {
+                publishToken()
+            } catch (e) {
+                log(`token could not be written again: ${String(e)}`)
+            }
+        }
         if (clients.size > 0 || [...hosted.values()].some((h) => !h.exited)) {
             idleSince = Date.now()
             return

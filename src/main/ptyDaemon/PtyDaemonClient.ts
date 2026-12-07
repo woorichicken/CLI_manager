@@ -53,9 +53,10 @@ const START_TIME_TOLERANCE_MS = 3_000
  */
 function daemonGone(e: unknown): boolean {
     const code = (e as NodeJS.ErrnoException)?.code
-    return code === 'ENOENT' || code === 'ECONNREFUSED' || (e instanceof Error && e.message === NO_TOKEN)
+    return code === 'ENOENT' || code === 'ECONNREFUSED'
 }
-const NO_TOKEN = 'no token'
+/** The daemon answered and refused the token: it is there (its token is about to be written, or written again). */
+class PtyDaemonTokenRefusedError extends Error {}
 
 /** `[[dd-]hh:]mm:ss` */
 function elapsedSeconds(etime: string): number | null {
@@ -485,9 +486,9 @@ export class PtyDaemonClient {
         } catch (e) {
             // Not a folder to trust: no daemon is started there either (the caller keeps ptys in the app).
             if (e instanceof PtyDaemonEndpointError) throw e
-            /* nothing answers: start one */
+            // A daemon answered: its token is on the way (just published, or written again after a deletion).
+            if (!(e instanceof PtyDaemonTokenRefusedError)) this.startDaemon()
         }
-        this.startDaemon()
         const deadline = Date.now() + LAUNCH_TIMEOUT_MS
         let lastError: unknown = null
         while (Date.now() < deadline) {
@@ -518,19 +519,15 @@ export class PtyDaemonClient {
 
     private greet(): Promise<void> {
         return new Promise((resolve, reject) => {
-            // The folder first (second review #3): on a first start there is no token yet, and «no token» led straight
-            // to starting a daemon there.
+            // The folder first (second review #3): the hello carries the token.
             try {
                 checkSocketFolder(this.paths.socket)
             } catch (e) {
                 reject(e)
                 return
             }
+            // No token yet still probes the endpoint (Orca daemon-client-token.ts): no socket means no daemon.
             const token = this.readToken()
-            if (!token) {
-                reject(new Error(NO_TOKEN))
-                return
-            }
             const socket = net.connect(this.paths.socket)
             socket.setEncoding('utf8')
             let buffer = ''
@@ -564,7 +561,8 @@ export class PtyDaemonClient {
                         clearTimeout(timer)
                         if (m.t !== 'hello' || !m.ok) {
                             socket.destroy()
-                            reject(new Error(`pty daemon refused: ${m.t === 'hello' ? m.error ?? 'refused' : 'no hello'}`))
+                            const why = `pty daemon refused: ${m.t === 'hello' ? m.error ?? 'refused' : 'no hello'}`
+                            reject(m.t === 'hello' && m.error === 'token' ? new PtyDaemonTokenRefusedError(why) : new Error(why))
                             return
                         }
                         greeted = true
@@ -709,31 +707,12 @@ export class PtyDaemonClient {
         }
     }
 
-    private readToken(): string | null {
+    /** The daemon writes it; '' when it is not there (yet). */
+    private readToken(): string {
         try {
-            return fs.readFileSync(this.paths.token, 'utf8').trim() || null
+            return fs.readFileSync(this.paths.token, 'utf8').trim()
         } catch {
-            return null
-        }
-    }
-
-    /**
-     * Whole, and once: written under a private name, then linked into place — a link never replaces a token another app
-     * put there first, and a reader never sees a half-written file (Orca writes the token once, atomically —
-     * native orca-terminal-host endpoint.rs:24-56, 04039cd, MIT).
-     */
-    private writeTokenOnce(): void {
-        const scratch = `${this.paths.token}.${process.pid}.${randomBytes(4).toString('hex')}`
-        fs.writeFileSync(scratch, randomBytes(32).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })
-        try {
-            fs.linkSync(scratch, this.paths.token)
-        } catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-            // One that is there but empty (cut short by an older app, or emptied by hand) would refuse every start for
-            // good: replaced, whole, in one rename.
-            if (!this.readToken()) fs.renameSync(scratch, this.paths.token)
-        } finally {
-            fs.rmSync(scratch, { force: true })
+            return ''
         }
     }
 
@@ -743,8 +722,6 @@ export class PtyDaemonClient {
         fs.mkdirSync(path.dirname(this.paths.socket), { recursive: true, mode: 0o700 })
         // mkdir leaves a folder that was there already as it was: look again before a daemon listens in it (G9).
         checkSocketFolder(this.paths.socket)
-        // A token only this user can read: another account on the Mac cannot drive these shells even if it reaches the socket.
-        if (!this.readToken()) this.writeTokenOnce()
         const out = fs.openSync(this.paths.log, 'a', 0o600)
         try {
             const child = spawn(this.launch.execPath, [this.launch.entry], {
