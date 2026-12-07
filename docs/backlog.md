@@ -21,11 +21,28 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ### 메인서버 다음 조각 — 호스트 쪽 Chat · 폰 fallback 띠 · 이름 바꾸기 따라가기 · 다른 맥 세션을 내 사이드바에 (결정 0024)
 - Discovered: 2026-12-08 메인서버 기획(스탠드업 메모 「기획 - 메인서버」, 대화 세션 28410cdf) — 첫 조각(`feat/main-server-1208`: 호스트의 앱이 다른 맥이 연 tmux 세션을 받아들임, T420·T421)을 만들며.
-- Evidence: 받아들인 세션은 셸 → `tmux attach` 라 에이전트가 tmux 서버 밑에 있다 — `ClaudeSessionSync` 는 셸에서 아래로만 걸어 Chat 이 없다. 이름표는 맥북이 (재)접속할 때만 다시 써서 맥북에서 이름을 바꿔도 호스트엔 다음 접속까지 옛 이름. 폰 페이지는 자기 주소 하나에서만 받는다(`connect-src 'self'`, `sw.js` 캐시 없음) — 맥미니가 꺼지면 맥북으로 넘어갈 길이 없다. 맥 앱이 다른 맥의 서버(세션 목록)를 읽는 길도 없다.
+- Evidence: 받아들인 세션은 셸 → `tmux attach` 라 에이전트가 tmux 서버 밑에 있다 — `ClaudeSessionSync` 는 셸에서 아래로만 걸어 Chat 이 없다. 이름표는 런처를 쓸 때(그 세션 터미널이 새로 뜰 때) 박혀서 맥북에서 이름을 바꿔도 호스트엔 다음 터미널 시작까지 옛 이름. 맥북이 붙어 있는 동안 호스트 쪽 화면은 잘려 보인다(80×24 ignore-size 손님이 120×40 창의 아래쪽·왼쪽 80칸만 — 12-08 맥미니 실측), 맥북이 잘 때마다 그 창이 호스트 크기로 바뀌었다 돌아온다(다시 그리기 두 번). 폰 페이지는 자기 주소 하나에서만 받는다(`connect-src 'self'`, `sw.js` 캐시 없음) — 맥미니가 꺼지면 맥북으로 넘어갈 길이 없다. 맥 앱이 다른 맥의 서버(세션 목록)를 읽는 길도 없다.
 - Why deferred: 첫 조각은 「맥북이 꺼져도 맥미니·폰에서 맥미니 세션이 보인다」까지 — 사람 리뷰(12-08)로 방향을 확인한 뒤 나머지.
 - Trigger: 0024 가 사람 리뷰를 통과할 때 · 맥북이 꺼진 동안 폰으로 맥미니 세션의 Chat 을 쓰려 할 때 · 맥미니가 꺼져 폰이 막힌 제보.
-- Fix direction: ① 호스트 쪽 Chat — `#{pane_pid}` 로 tmux 칸의 프로세스 나무를 따라 에이전트를 찾는다(`RemoteTranscripts` 가 ssh 로 하는 일을 로컬에서). ② 폰 fallback — 열린 페이지에 「이 Mac 응답 없음 → <다른 Mac> 으로 열기」 띠(링크 이동은 CSP 에 안 걸림), 새로 여는 경우까지면 `sw.js` 오프라인 페이지(0009 고침). 꺼진 tailnet 노드는 거절이 아니라 무응답이라 자체 시간 제한이 필요. ③ 이름 바꾸기 — `rename` 때 그 원격 세션의 이름표만 ssh 로 다시 쓴다. ④ 다른 맥 세션을 내 사이드바에 — 다른 맥 폰 서버의 `/api/phone/sessions` 를 Tailscale 주인 확인(0009)으로 읽는 길 후보.
+- Fix direction: ① 호스트 쪽 Chat — `#{pane_pid}` 로 tmux 칸의 프로세스 나무를 따라 에이전트를 찾는다(`RemoteTranscripts` 가 ssh 로 하는 일을 로컬에서). ② 폰 fallback — 열린 페이지에 「이 Mac 응답 없음 → <다른 Mac> 으로 열기」 띠(링크 이동은 CSP 에 안 걸림), 새로 여는 경우까지면 `sw.js` 오프라인 페이지(0009 고침). 꺼진 tailnet 노드는 거절이 아니라 무응답이라 자체 시간 제한이 필요. ③ 이름 바꾸기 — `rename` 때 그 원격 세션의 이름표만 ssh 로 다시 쓴다. ⑤ 잘린 화면 — 맥북이 붙어 있으면 호스트 쪽 세션에 「Shown on <맥북>」 표시를 하고 읽기는 `tmux capture-pane` 으로(크기 상관없이 전체). ④ 다른 맥 세션을 내 사이드바에 — 다른 맥 폰 서버의 `/api/phone/sessions` 를 Tailscale 주인 확인(0009)으로 읽는 길 후보.
 - Owner: 없음
+
+### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
+- Discovered: 2026-12-07 pty-daemon-followup8-1207(브리프 #5 · QA-01).
+- Evidence:
+  1. gap·끊김 뒤 main 미러를 데몬 사본으로 채우고 열린 **Mac** 뷰는 `terminal-redraw-<id>` 로 다시 그린다(T405 5). 폰 터미널 뷰(`phone/PhoneTerminal`·`phoneSockets.ts`)는 그 신호를 받지 않아, 그 사이 빠진 출력 구멍을 다시 연결할 때까지 그대로 보인다.
+  2. 옛 프로토콜 데몬(QA-01)은 세션이 0 이면 끝내고, 있으면 남겨 Settings 에서 끝내게만 한다(`PtyDaemonClient.retireLegacy`·`endLegacy`). Orca 처럼 그 세션을 **이어받지는** 못한다 — 0023 「Stage 2」(데몬 사이 핸드오버) 몫.
+- Why deferred: 브리프 범위는 Mac 뷰와 「옛 데몬이 안 보이게 남지 않음」까지. 폰 짝은 phone-parity 체크리스트상 백로그로 적는다.
+- Trigger: 폰 터미널을 만질 때 · 데몬 프로토콜을 다음에 올릴 때(그 전에 Stage 2 를 할지 정한다).
+- Fix direction: (1) `phoneSockets.ts` 가 `terminal-redraw` 와 같은 때(TerminalManager `onReattached`)에 연결된 폰 터미널 소켓으로 스냅샷을 다시 보낸다(스냅샷 → 이어 붙이기 순서 그대로). (2) Stage 2 — 마스터 fd 를 `SCM_RIGHTS` 로 넘기는 핸드오버(0023 Decision).
+- Owner: 없음
+
+### 스위치를 켜는 순간 이미 떠 있던 앱 셸을 데몬으로 넘기기(앱 → 데몬 핸드오버)
+- Discovered: 2026-12-07 pty-daemon 머지 준비.
+- Evidence: Settings › Terminal «Keep Sessions Across Restarts» 를 켜면 **새** pty 만 데몬에서 뜬다(T409 — 이미 열린 셸은 앱에 남음). 그 셸들은 켠 뒤 첫 재시작에 앱과 함께 끝난다.
+- Why deferred: 사람 결정 12-07 — 지금은 백로그. 0023 「Stage 2」(데몬 사이 핸드오버)와 같은 fd 넘기기가 필요하다.
+- Trigger: 켠 뒤 첫 재시작에 셸이 끊긴다는 제보.
+- Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다(Stage 2 와 한 번에).
 
 ### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
 - Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
@@ -787,6 +804,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger: 앱을 끈 뒤에도 세션을 계속 돌려야 하는 요구가 실제로 나올 때. 다른 기계의 세션은 2026-12-02 결정 [`0018`](decisions/0018-remote-sessions-over-ssh-and-tmux.md)(ssh + tmux, 설치 없음)로 먼저 풀었다 — 원격 호스트에 훅·Chat·resume 이 모두 필요해지면 이 항목이 다시 트리거된다.
 - Fix direction: 폰 기능 작업과 분리해 따로 기획한다. 터미널 히스토리 원본(결정 [`0008`](decisions/0008-terminal-history-lives-in-main.md))과 폰 서버(결정 [`0009`](decisions/0009-phone-connection-second-server.md))가 main 에 있다는 전제가 함께 바뀐다.
 - 옮길 때 지킬 것(term-loss-1205, 2026-12-06): 화면 지우기 가드(`src/main/screenWipeGuard.ts`, 렌더링 불변식 8)는 pty 출력을 읽는 **모든 곳보다 앞** 한 곳에 있어야 한다 — 데몬으로 pty 를 옮기면 가드도 데몬의 출력 지점으로 같이 옮긴다(입력·resize 시각도 그쪽에서 받아야 1초 창이 맞다). 회귀는 T368·T369·T370. 옮긴 뒤 위 「TUI 에이전트 화면 오류」 항목의 남은 일을 다시 연다.
+- 2026-12-06 1단계 시제품(브랜치 `feat/pty-daemon-1206`, 결정 [`0023`](decisions/0023-terminals-live-in-a-pty-daemon.md), Settings › Terminal «Keep Sessions Across Restarts» PREVIEW · 기본 끔, T409): Node 데몬이 pty·미러·가드를 쥐고, 같은 프로토콜이면 업데이트 뒤 새 앱이 이어 받는다. 가드는 데몬으로 옮겼다(위 조건 충족). 남은 것 — ① 2단계: 프로토콜이 바뀌는 업데이트에서 살아 있는 pty 를 새 데몬으로 넘기기(SCM_RIGHTS) ② 실제 Squirrel 업데이트(서로 다른 서명 판) 확인 ③ TCC 책임 프로세스 ④ 고아 pty 정리(루프 터미널은 사이드바에 없어 단순 비교로는 지우면 안 됨) ⑤ 느린 클라이언트 backpressure ⑥ 종료 창 「세션 남기고 끄기」는 사람 결정 ⑦ 엔드포인트 경쟁(Orca link→rename) ⑧ 「TUI 에이전트 화면 오류」 측정을 데몬 경로에서 다시.
 - Owner: 없음
 
 ### 폰 연결 — N시간 안 쓰면 자동으로 끄기

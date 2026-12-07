@@ -75,3 +75,54 @@ export function RemoteHostsSample() {
         </div>
     )
 }
+
+export function KeepSessionsSample() {
+    return (
+        <div className={FRAME} aria-hidden="true" data-whats-new-sample="keep-sessions">
+            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 300 92" preserveAspectRatio="none">
+                <path d="M112 46 L 176 46" stroke="#a78bfa" strokeWidth="1.2" fill="none" />
+            </svg>
+            <span className="absolute left-[120px] top-[30px] text-[9.5px] text-gray-500">reattach</span>
+            <div className="absolute left-3 top-[18px] w-[100px] rounded-md border border-dashed border-white/15 bg-[#1f1f27] p-1.5 text-[10px] text-gray-400">
+                <div className="mb-1 text-[9.5px] text-gray-500">CLI Manager</div>
+                <div>Updating…</div>
+            </div>
+            <div className="absolute left-[180px] top-[18px] w-[108px] rounded-md border border-violet-400/40 bg-[#1f1f27] p-1.5 text-[10px] text-gray-300">
+                <div className="mb-1 text-[9.5px] text-violet-300/80">terminal host</div>
+                <div className="flex items-center gap-1.5"><i className={`${DOT} bg-blue-400`} />claude · working</div>
+            </div>
+        </div>
+    )
+}
+
+export function MapHideSample() {
+    return (
+        <div className={FRAME} aria-hidden="true" data-whats-new-sample="map-hide">
+            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 300 92" preserveAspectRatio="none">
+                <path d="M92 46 C 120 46, 120 22, 150 22" stroke="#a78bfa" strokeWidth="1.2" fill="none" />
+            </svg>
+            <span className={`${PILL} left-3 top-[34px]`}><i className={`${DOT} bg-gray-400`} />lead</span>
+            <span className={`${PILL} left-[150px] top-[10px]`}><i className={`${DOT} bg-blue-400`} />api · working</span>
+            <span className={`${PILL} left-[150px] top-[58px] border-dashed opacity-40 line-through`}><i className={`${DOT} bg-gray-500`} />work · hidden</span>
+            <span className="absolute right-2 top-2 rounded-full bg-white/10 px-2 py-0.5 text-[9.5px] text-gray-300">1 hidden · Show all</span>
+        </div>
+    )
+}
+
+export function PluginFeedbackSample() {
+    return (
+        <div className={`${FRAME} p-2`} aria-hidden="true" data-whats-new-sample="plugin-feedback">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[9.5px] text-gray-500">
+                <span className="flex-1">Todos</span>
+                <span className="rounded border border-blue-400/40 bg-blue-500/20 px-1.5 text-blue-200">Feedback · 1</span>
+            </div>
+            <div className="space-y-1 text-[10px] text-gray-300">
+                <div className="rounded border-2 border-amber-400/70 bg-[#1f1f27] px-1.5 py-0.5">Buy milk</div>
+                <div className="rounded border border-white/10 bg-[#1f1f27] px-1.5 py-0.5">Call home</div>
+            </div>
+            <div className="absolute right-2 bottom-2 max-w-[150px] rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[9.5px] leading-snug text-amber-100">
+                «The checkbox is too small»
+            </div>
+        </div>
+    )
+}

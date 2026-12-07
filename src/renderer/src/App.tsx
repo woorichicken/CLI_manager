@@ -86,7 +86,7 @@ import { GettingStartedCard } from './components/GettingStarted/GettingStartedCa
 import { builtinTemplateOf } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
-import { OPEN_SETTINGS_EVENT, isRequestableSettingsTab } from './utils/openSettings'
+import { OPEN_SETTINGS_EVENT, isRequestableSettingsTab, type RequestableSettingsTab } from './utils/openSettings'
 
 /** Let the window settle before spending anything on a network check. */
 const UPDATE_CHECK_STARTUP_DELAY_MS = 2000
@@ -2147,7 +2147,7 @@ function App() {
         }
     }
 
-    const handleOpenSettings = (category: 'general' | 'port-monitoring' | 'agents' | 'phone' | 'remote-hosts' | 'chat') => {
+    const handleOpenSettings = (category: 'general' | 'port-monitoring' | RequestableSettingsTab) => {
         setSettingsCategory(category)
         setSettingsOpen(true)
     }

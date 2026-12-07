@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, type LaunchResult } from './helpers'
+import { WHATS_NEW_IDS } from '../../src/renderer/src/components/WhatsNew/whatsNewItems'
 
 /**
  * T387 What's new (onboarding-1206 r2), in the real app:
@@ -58,13 +59,14 @@ async function showSession(page: LaunchResult['page']): Promise<void> {
 test('a row added later reaches someone who saw the rest: one page, no ‹ ›, Show me opens Settings › Remote hosts', async () => {
     test.setTimeout(120_000)
     sandbox = makeSandbox()
-    ctx = await launch(sandbox, { finishedAt: 1, mainAgent: 'claude', whatsNewSeen: ['map', 'board', 'phone'] })
+    const seenBefore = WHATS_NEW_IDS.filter((id) => id !== 'remote-hosts')
+    ctx = await launch(sandbox, { finishedAt: 1, mainAgent: 'claude', whatsNewSeen: seenBefore })
     const { page, userDataDir } = ctx
     await showSession(page)
     const tip = page.locator('[data-whats-new-tip]')
     await expect(tip).toHaveAttribute('data-whats-new-tip', 'remote-hosts', { timeout: 10_000 })
     await expect(tip).not.toContainText('more to see')
-    await expect.poll(() => readConfig(userDataDir).onboarding.whatsNewSeen).toEqual(['map', 'board', 'phone', 'remote-hosts'])
+    await expect.poll(() => readConfig(userDataDir).onboarding.whatsNewSeen).toEqual([...seenBefore, 'remote-hosts'])
     await tip.locator('[data-whats-new-tip-show]').click()
     await expect(page.getByTestId('settings-category-remote-hosts')).toHaveClass(/bg-blue-600/)
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()

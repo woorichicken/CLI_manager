@@ -42,13 +42,17 @@ Talked through with the person (rounds in the talk session, explainer
 
 - **The mini already runs CLI Manager** (1.6.0, `/Applications/CLI Manager.app`, running) and has three `clim-*`
   sessions on the `climanager` socket that the MacBook opened (tmux 3.8). The talk had said «no app on the mini» — wrong;
-  an earlier ssh timeout was a wrong alias (`macmini` instead of `macmini-company`).
+  an earlier ssh timeout was a wrong ssh alias.
 - **Two clients on one tmux session fight over its size.** A second client (80×24) attached to a session held at 120×40
   shrinks the window to 80×23; the last client to type wins it back (tmux 3.8 `window-size latest`). With
-  `attach-session -f ignore-size` the second client never changes the size, and **once it is the only client left the
-  window takes its size** (80×23, then 100×29 after a resize). So a host-side view attached with `ignore-size` leaves
-  the MacBook's pane alone while the MacBook is there, and fits itself once it is gone — rendering invariant 2 holds on
-  the MacBook.
+  `attach-session -f ignore-size` (tmux 3.2 and later) the second client never changes the size, and **once it is the only
+  client left the window takes its size** (80×23, then 100×29 after a resize).
+- **What the `ignore-size` client shows meanwhile is cropped.** A pane printing lines `L01`–`L39` of 110 characters at
+  120×40, viewed by an 80×24 `ignore-size` client: it showed `L17`–`L39` (the bottom, where the cursor is) and nothing
+  past column 80. So while the MacBook is attached, the host's mirror — its phone terminal, status dots, the Control
+  API's read — sees part of the screen.
+- **The mini is not set up for the phone yet:** Tailscale is installed but `tailscale serve` has no config, and its app
+  (1.6.0) has the phone connection off. Step 4 of the use case needs both, and an app with this change.
 
 ## Decision
 
@@ -60,8 +64,12 @@ Talked through with the person (rounds in the talk session, explainer
   phone server, Control API, mirror and status dots reach it with no new path.
 - **Names come from a label file the remote launcher writes on the host.** On every (re)connect the host's script (0018)
   writes `${CLIMANAGER_HOME:-~/.climanager}/host-sessions/<tmux name>.json` (folder 0700, file 0600):
-  `{ v, sessionId, name, cwd?, command?, from, at }` (`at` = when the launcher was written) — the session's name and the
-  Mac's name, no token, no transcript. A label that cannot be written never stops the session from starting.
+  `{ v, sessionId, name, from, at }` (`at` = when the launcher was written) — the session's name and the Mac's name, no
+  token, no transcript. A label that cannot be written never stops the session from starting. **This amends 0018's «nothing
+  of ours on the host»:** the label is written on every host, by every remote session, whether or not that host runs CLI
+  Manager or has the switch on — the switch is on the host and the MacBook cannot see it. A session that ends without the
+  end kill (the MacBook wiped, the host's ssh refused at that moment) leaves its label behind; a label with no tmux session
+  is never read.
   The end kill removes it. A session with no label file is adopted under its tmux name.
 - **The adopter only ever removes what it adopted.** An adopted session is marked (`TerminalSession.hostTmux`); when its
   tmux session is gone, it is closed. When a person ends one by hand while the tmux session still runs, its name is
@@ -76,8 +84,8 @@ Talked through with the person (rounds in the talk session, explainer
 
 | Which machine is off | On the phone (mini's address) | On the Mac that stays on |
 |---|---|---|
-| None | The mini's own sessions + the MacBook's sessions on the mini (adopted). Typing reaches tmux. | The MacBook sees its remote sessions as today; its pane keeps its size. |
-| MacBook | Same list; the adopted sessions keep working and now fit the phone/mini view. | Mini app: same. |
+| None | The mini's own sessions + the MacBook's sessions on the mini (adopted). Typing reaches tmux; the adopted view is cropped to the MacBook's size (bottom-left part). | The MacBook sees its remote sessions as today; its pane keeps its size. |
+| MacBook | Same list; the adopted sessions keep working and resize to the mini app's view (one repaint). | Mini app: same. |
 | Mac mini | Nothing (its address does not answer). Fallback banner: next slice. | MacBook: remote sessions wait to reconnect (0018). |
 
 ## Consequences
@@ -88,10 +96,16 @@ Talked through with the person (rounds in the talk session, explainer
   server, so `ClaudeSessionSync` (which walks down from the shell) finds nothing. The terminal view, the phone's terminal,
   status dots and the Control API's read/input work. Next: find the agent through the pane (`#{pane_pid}`), as
   `RemoteTranscripts` does on the host over ssh.
-- A rename on the MacBook reaches the host's label on the next (re)connect only.
+- **A new resize on the MacBook's agents.** Before, a MacBook going to sleep resized nothing. With the switch on, the
+  host's client becomes the only one when the MacBook leaves, so tmux resizes the window to the host app's terminal box —
+  and back when the MacBook returns. Each adopted agent repaints twice per sleep/wake, at the host's box size even when
+  nobody looks there. That is the repaint rendering invariant 2 avoids for hidden terminals; not measured with an agent
+  that is redrawing.
+- **The host's view is cropped while the MacBook is attached** (measured above). Reading such a session from the host
+  (phone, API) is reliable only once the MacBook has left.
+- A rename on the MacBook reaches the host's label at that session's next terminal start (the label is baked into the
+  launcher when it is written), not at a reconnect.
 - Two apps now look at one tmux session. Keys from both go to the same agent — as two people at one tmux.
-- 0018 «nothing of ours on the host» stays true for the host that does not run CLI Manager: the label file is two small
-  writes in our folder, read only by our app.
 
 ## Not known yet
 

@@ -18,6 +18,16 @@ export default defineConfig({
     define: {
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
       'process.env.WS_NO_UTF_8_VALIDATE': JSON.stringify('1')
+    },
+    // The terminal daemon (decision 0023) is a second entry: the app starts out/main/ptyDaemon.js as its own
+    // executable with ELECTRON_RUN_AS_NODE=1. It shares screenWipeGuard / terminalResize with main.
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          ptyDaemon: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonEntry.ts')
+        }
+      }
     }
   },
   preload: {},

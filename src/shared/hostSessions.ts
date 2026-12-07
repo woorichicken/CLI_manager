@@ -19,7 +19,6 @@ export const HOST_SESSIONS_FOLDER_NAME = 'From other Macs'
 export const HOST_SESSIONS_POLL_MS = 10_000
 
 const MAX_LABEL_NAME = 120
-const MAX_LABEL_TEXT = 500
 
 /** What the launcher writes about one remote session — names only, never a token or a transcript. */
 export interface HostSessionLabel {
@@ -28,9 +27,7 @@ export interface HostSessionLabel {
     name: string
     /** the Mac that started it, as that Mac calls itself */
     from: string
-    cwd?: string
-    command?: string
-    /** epoch ms of the (re)connect that wrote it */
+    /** epoch ms when the launcher that writes it was made (each terminal start) */
     at: number
 }
 
@@ -75,8 +72,6 @@ export function hostSessionLabelLines(sessionId: string, label: Omit<HostSession
         sessionId,
         name: oneLine(label.name, MAX_LABEL_NAME) || 'Session',
         from: oneLine(label.from, 64) || 'Mac',
-        ...(label.cwd ? { cwd: oneLine(label.cwd, MAX_LABEL_TEXT) } : {}),
-        ...(label.command ? { command: oneLine(label.command, MAX_LABEL_TEXT) } : {}),
         at
     }
     const file = hostSessionLabelPath(sessionId)
@@ -103,8 +98,6 @@ export function parseHostSessionLabel(text: string): HostSessionLabel | null {
         sessionId: value.sessionId,
         name: oneLine(value.name, MAX_LABEL_NAME) || 'Session',
         from: oneLine(value.from, 64) || 'Mac',
-        ...(typeof value.cwd === 'string' && value.cwd ? { cwd: oneLine(value.cwd, MAX_LABEL_TEXT) } : {}),
-        ...(typeof value.command === 'string' && value.command ? { command: oneLine(value.command, MAX_LABEL_TEXT) } : {}),
         at: typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : 0
     }
 }

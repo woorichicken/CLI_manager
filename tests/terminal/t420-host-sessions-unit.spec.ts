@@ -41,12 +41,12 @@ test.describe('T420 host sessions — the label on the host', () => {
             const name = `리뷰 "it's" $(touch pwned) \`id\`\nsecond`
             const at = 1_765_000_000_000
             mkdirSync(join(box.home, 'work'))
-            const status = runLauncher(box, { host: 'macmini', cwd: '~/work', command: 'exit 0' }, hostSessionLabelLines(SESSION_ID, { name, from: 'MacBook', cwd: '~/work', command: 'claude' }, at))
+            const status = runLauncher(box, { host: 'macmini', cwd: '~/work', command: 'exit 0' }, hostSessionLabelLines(SESSION_ID, { name, from: 'MacBook' }, at))
             expect(status).toBe(0)
             const file = labelFile(box)
             expect(existsSync(file)).toBe(true)
             const label = parseHostSessionLabel(readFileSync(file, 'utf8'))
-            const expected: HostSessionLabel = { v: HOST_SESSION_LABEL_VERSION, sessionId: SESSION_ID, name: name.replace(/\n/g, ' '), from: 'MacBook', cwd: '~/work', command: 'claude', at }
+            const expected: HostSessionLabel = { v: HOST_SESSION_LABEL_VERSION, sessionId: SESSION_ID, name: name.replace(/\n/g, ' '), from: 'MacBook', at }
             expect(label).toEqual(expected)
             expect(statSync(file).mode & 0o777).toBe(0o600)
             expect(statSync(join(box.home, '.climanager', 'host-sessions')).mode & 0o777).toBe(0o700)

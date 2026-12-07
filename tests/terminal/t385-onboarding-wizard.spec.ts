@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, skipFirstRunSetup, termText, type LaunchResult } from './helpers'
+import { WHATS_NEW_IDS } from '../../src/renderer/src/components/WhatsNew/whatsNewItems'
 
 /**
  * T385 First run (onboarding-1206), in the real app with a fake HOME:
@@ -179,14 +180,14 @@ test.describe('T385 first run', () => {
         // What's new, once: the Tip, stored as seen when it shows
         const tip = page.locator('[data-whats-new-tip="map"]')
         await expect(tip).toBeVisible({ timeout: 10_000 })
-        await expect(tip).toContainText('And 3 more to see.')
-        await expect.poll(() => readConfig(userDataDir).onboarding.whatsNewSeen).toEqual(['map', 'board', 'phone', 'remote-hosts'])
+        await expect(tip).toContainText(`And ${WHATS_NEW_IDS.length - 1} more to see.`)
+        await expect.poll(() => readConfig(userDataDir).onboarding.whatsNewSeen).toEqual([...WHATS_NEW_IDS])
         await shot(page, '5-entered', app)
         await tip.locator('[data-whats-new-tip-show]').click()
         await expect(page.locator('[data-map-page]')).toBeVisible()
         const card = page.locator('[data-whats-new-card]')
         await expect(card).toHaveAttribute('data-whats-new-card', 'map')
-        await expect(card.locator('[data-whats-new-count]')).toHaveText('1 / 4')
+        await expect(card.locator('[data-whats-new-count]')).toHaveText(`1 / ${WHATS_NEW_IDS.length}`)
         await expect(card.locator('[data-whats-new-sample="map"]')).toBeVisible()
         await expect(card.locator('[data-whats-new-title] [data-preview-mark]')).toHaveText('Map')
         await expect(card.locator('[data-whats-new-path] kbd')).toHaveText('⌘5')
@@ -198,7 +199,7 @@ test.describe('T385 first run', () => {
         // → (the card has the keyboard) — Board; its Show me opens the Board tab and the card stays
         await page.keyboard.press('ArrowRight')
         await expect(card).toHaveAttribute('data-whats-new-card', 'board')
-        await expect(card.locator('[data-whats-new-count]')).toHaveText('2 / 4')
+        await expect(card.locator('[data-whats-new-count]')).toHaveText(`2 / ${WHATS_NEW_IDS.length}`)
         await expect(card.locator('[data-whats-new-path] kbd')).toHaveText('⌘4')
         await card.locator('[data-whats-new-show]').click()
         await expect(page.locator('[data-board-page]')).toBeVisible()
@@ -222,18 +223,27 @@ test.describe('T385 first run', () => {
         await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
         await expect(card.locator('[data-whats-new-done]')).not.toBeFocused() // back from Settings, the card does not grab the keyboard
 
-        // → Remote hosts, the last: › is off; ← goes back
+        // → Remote hosts, then on to the last card: › is off there; ← goes back one
         await card.locator('[data-whats-new-done]').focus()
         await page.keyboard.press('ArrowRight')
         await expect(card).toHaveAttribute('data-whats-new-card', 'remote-hosts')
-        await expect(card.locator('[data-whats-new-count]')).toHaveText('4 / 4')
-        await expect(card.locator('[data-whats-new-next]')).toBeDisabled()
+        await expect(card.locator('[data-whats-new-count]')).toHaveText(`4 / ${WHATS_NEW_IDS.length}`)
         await expect(card.locator('[data-whats-new-sample="remote-hosts"]')).toBeVisible()
         await shot(page, '6d-remote-hosts', app)
+        for (let page_ = 5; page_ <= WHATS_NEW_IDS.length; page_++) {
+            await page.keyboard.press('ArrowRight')
+            const id = WHATS_NEW_IDS[page_ - 1]
+            await expect(card).toHaveAttribute('data-whats-new-card', id)
+            await expect(card.locator('[data-whats-new-count]')).toHaveText(`${page_} / ${WHATS_NEW_IDS.length}`)
+            await expect(card.locator(`[data-whats-new-sample="${id}"]`)).toBeVisible()
+            await shot(page, `6e-${id}`, app)
+        }
+        const last = WHATS_NEW_IDS[WHATS_NEW_IDS.length - 1]
+        await expect(card.locator('[data-whats-new-next]')).toBeDisabled()
         await page.keyboard.press('ArrowRight')
-        await expect(card).toHaveAttribute('data-whats-new-card', 'remote-hosts')
+        await expect(card).toHaveAttribute('data-whats-new-card', last)
         await page.keyboard.press('ArrowLeft')
-        await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
+        await expect(card).toHaveAttribute('data-whats-new-card', WHATS_NEW_IDS[WHATS_NEW_IDS.length - 2])
 
         // Esc closes the card only; the Board stays in front
         await page.keyboard.press('Escape')

@@ -4,6 +4,7 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { RemoteConnectionInfo, RemoteConnectionState, RemoteTarget, RemoteTmuxRef } from '../shared/remoteSession'
 import { remoteSyncCommand } from './RemoteTranscripts'
+import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { type HostSessionLabel, hostSessionLabelLines } from '../shared/hostSessions'
 import { REMOTE_KEEPALIVE_COUNT, REMOTE_KEEPALIVE_SECONDS, REMOTE_TMUX_SOCKET, RemoteStateScanner, isValidRemoteHost, isValidRemoteSessionId, isValidTmuxName, nextRemoteState, remoteKillCommand, remoteLauncherScript, shQuote, sshConfigHosts } from '../shared/remoteSession'
 
@@ -145,6 +146,49 @@ export class RemoteSessions {
             entry = { ...entry, state, everConnected, retryAt, sleeping, markerAt: Date.now(), since: state === entry.state ? entry.since : Date.now() }
             this.setState(sessionId, entry)
         }
+    }
+
+    /**
+     * A remote terminal the terminal daemon kept across an app restart (decision 0023): its launcher is not run again, so
+     * the markers it printed went to the app before. The daemon keeps the last one (`held`); from a daemon that does not,
+     * the state is read from what runs: ssh — by the pid the launcher
+     * wrote for it (`$0.ssh`, removed before each try) — still under the launcher means connected (or, for a moment,
+     * connecting: its next marker corrects it); none means the launcher waits between tries. From then on its live
+     * output reports changes as for a terminal started in this run (QA-07).
+     */
+    adopt(sessionId: string, launcherPid: number | undefined, held?: PtyDaemonRemoteState | null, processes?: () => string): void {
+        if (this.live.has(sessionId) || !isValidRemoteSessionId(sessionId)) return
+        if (held) {
+            // The daemon kept the launcher's last marker (QA-07, Orca daemon-create-or-attach-result.ts).
+            const state = nextRemoteState(undefined, held.state, held.everConnected)
+            const retryAt = held.state === 'waiting' && held.retryIn !== undefined ? held.at + held.retryIn * 1000 : undefined
+            this.setState(sessionId, {
+                state,
+                everConnected: held.everConnected,
+                scanner: new RemoteStateScanner(),
+                since: held.at,
+                markerAt: held.at,
+                ...(retryAt !== undefined ? { retryAt } : {}),
+                ...(held.state === 'waiting' ? { sleeping: (held.retryIn ?? 0) > 0 } : {})
+            })
+            return
+        }
+        // An older daemon does not keep it: read what runs.
+        let connected = false
+        try {
+            const sshPid = Number(readFileSync(this.sshPidFile(sessionId), 'utf8').trim())
+            connected = launcherPid !== undefined && sshTreeOf(launcherPid, sshPid, processes ? processes() : listProcesses()).length > 0
+        } catch {
+            connected = false
+        }
+        const now = Date.now()
+        this.setState(sessionId, {
+            state: connected ? 'connected' : 'waiting',
+            everConnected: connected,
+            scanner: new RemoteStateScanner(),
+            since: now,
+            ...(connected ? {} : { sleeping: true })
+        })
     }
 
     /** The terminal is gone (its launcher ended, or it was closed): nothing to report any more. */

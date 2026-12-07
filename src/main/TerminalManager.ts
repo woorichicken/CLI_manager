@@ -10,6 +10,8 @@ import { readFile } from 'fs/promises'
 import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
+import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
+import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -33,6 +35,17 @@ const ANSI_REGEX = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[PX^_].*?\x1b\
 // per-chunk IPC sends flood the renderer event loop. 4ms is imperceptible
 // for interactive echo but merges a whole TUI frame into one message.
 const OUTPUT_FLUSH_MS = 4
+/** How long a daemon that is there but silent is waited for at startup before the sessions start without it. */
+/** A host this slow to answer is said to the person waiting on its session, with a way out (followup8 #2). */
+const HOST_WAIT_NOTICE_MS = 1_500
+/** A session started anew right after the app ended a daemon that would not listen again (QA-02 race). */
+const HOST_REPLACED_LINE = '\x1b[2m[The terminal host was not answering and was restarted — the shell that ran here before ended.]\x1b[0m\r\n'
+/** How long after such a replacement a session's first start is told so. */
+const HOST_REPLACED_NOTICE_MS = 60_000
+const FRESH_IN_APP_LINE =
+    '\x1b[2m[Started in the app — the terminal host did not answer; the shell it held here ends when it does. This shell will not survive an update.]\x1b[0m\r\n'
+/** Between tries at a daemon that is there but did not answer. */
+const DAEMON_RETRY_MS = 1_000
 const OUTPUT_FLUSH_BYTES = 256 * 1024
 
 /**
@@ -71,12 +84,20 @@ export function clampPtySize(cols: unknown, rows: unknown): { cols: number; rows
  * a reopened window, a reloaded renderer, the grid window — can redraw it.
  */
 export interface TerminalHistoryProvider {
-    /** Before a new pty spawns: lay down history kept from a previous run. */
-    prepare(id: string, cols: number, rows: number): Promise<void>
+    /**
+     * Before a new pty spawns: lay down history kept from a previous run. `lastScreen` is what the terminal daemon kept
+     * of a pty that ended while no app was there — newer than the disk copy, so it takes its place.
+     */
+    prepare(id: string, cols: number, rows: number, lastScreen?: { data: string; cols: number; rows: number; exitedAt?: number }): Promise<void>
     /** Everything printed so far, as escape sequences that redraw it, with the size to replay them at. */
     snapshot(id: string): Promise<{ data: string; cols: number; rows: number } | null>
     /** The user cleared the terminal (Cmd+K). */
     clear(id: string): void
+    /**
+     * A pty the terminal daemon kept from the previous app run (decision 0023) is taken over: lay its history,
+     * serialized by the daemon, into a fresh mirror before its held output is released.
+     */
+    adopt?(id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null }): Promise<void>
 }
 
 /**
@@ -90,6 +111,8 @@ export interface TerminalEvents {
     output: (id: string, data: string) => void
     resized: (id: string, cols: number, rows: number) => void
     exited: (id: string, exit: TerminalExit) => void
+    /** A pty the terminal daemon kept from an earlier app run was taken over (decision 0023). */
+    adopted: (id: string, remote: PtyDaemonRemoteState | null) => void
     /** A view attached; `existed` when the pty was already running (reload, reopened window, remount). */
     attached: (id: string, existed: boolean) => void
     /** A view never confirmed drawing its snapshot, so held output went out without it. */
@@ -98,11 +121,24 @@ export interface TerminalEvents {
     cleared: (id: string) => void
     /** The program wiped the whole screen row by row; the screen went into the scrollback first (invariant 8). */
     screenSaved: (id: string, rows: number) => void
+    /** The daemon dropped this many bytes of a pty's output the app did not take in time (keep-tail). */
+    outputGap: (id: string, dropped: number) => void
 }
 
 /** Why a pty is gone: the program ended by itself, or the app closed it. */
+/** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
+const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
+const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
+
+function hostUnavailableLine(e: unknown): string {
+    const reason = (e instanceof Error ? e.message : String(e)).replace(/[\r\n\x1b]/g, ' ').slice(0, 160)
+    return `\x1b[2m[Keep Sessions Across Restarts: the terminal host is unavailable (${reason}) — this session runs in the app and will not survive an update.]\x1b[0m\r\n`
+}
+
 export type TerminalExit =
     | { by: 'program'; exitCode: number; signal?: number }
+    /** The terminal daemon that held this pty is gone (crashed or killed): the program did not end by itself. */
+    | { by: 'host'; exitCode: number }
     | { by: 'app' }
 
 export declare interface TerminalEventBus {
@@ -148,6 +184,37 @@ export class TerminalManager {
     private wipeGuards: Map<string, { guard: ScreenWipeGuard; timer: NodeJS.Timeout | null }> = new Map()
 
     readonly events = new TerminalEventBus()
+
+    /**
+     * The terminal daemon (decision 0023). Null: every pty lives in this process, as before. `spawnNew` says where a
+     * new pty goes; ptys the daemon kept from an earlier run are taken over whatever it says (they are running).
+     */
+    private daemon: PtyDaemonClient | null = null
+    private daemonSpawnsNew = false
+    /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
+    /** Ptys the daemon kept from an earlier run: id → incarnation (a kill names it — the id may be reused since). */
+    private adoptable: Promise<Map<string, string>> | null = null
+    /** The last screen of a daemon pty found ended at takeover, for the history of the shell that starts in its place. */
+    private lastScreens: Map<string, { data: string; cols: number; rows: number; exitedAt?: number }> = new Map()
+    /**
+     * Input for a pty the daemon is still starting (the first one also waits for the daemon process, ~0.5s), sent
+     * once it runs. A view or the Control API may type as soon as the view exists; a pty in this process starts
+     * within the same tick, so it never needed this.
+     */
+    private daemonStartInput: Map<string, Array<{ data: string; typed: boolean }>> = new Map()
+    /**
+     * Sessions closed while their pty was still starting (cross review R9): the start, when it lands, ends that pty
+     * instead of registering it. A daemon pty would otherwise outlive the app with no session to show it.
+     */
+    private cancelledStarts = new Set<string>()
+    /** Sessions told that their keys were refused during this disconnection — told once, until it is back. */
+    private keysRefusedTold = new Set<string>()
+    /** The host's terminals were ended on purpose (Settings, switch off — QA-05): each exit reads as a host loss. */
+    private endedWithHost = new Set<string>()
+    /** Sessions whose shell went with the terminal host: Enter there starts a new one (QA-03). */
+    private hostLost = new Set<string>()
+    /** Where each session opened — a new shell after host loss starts there again. */
+    private openedIn = new Map<string, { cwd: string; shell?: string }>()
 
     /**
      * Optional hook called for every raw PTY output chunk, after buffering and
@@ -343,6 +410,147 @@ export class TerminalManager {
         this.history = history
     }
 
+    /** Wire the terminal daemon in (decision 0023). Asks it once, now, which ptys it kept from an earlier run. */
+    setPtyDaemon(daemon: PtyDaemonClient, options: { spawnNew: boolean }): void {
+        this.daemon = daemon
+        this.daemonSpawnsNew = options.spawnNew
+        this.adoptable = this.readAdoptable(daemon)
+        // Start the daemon while the window loads: the first terminal would otherwise wait for it (~0.5s), and
+        // a Control API call in that gap finds no pty yet.
+        if (options.spawnNew) void this.adoptable.then(() => daemon.ensure()).catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+        else void this.adoptable.then(() => this.releaseIdleDaemon())
+    }
+
+    /**
+     * What the daemon kept from an earlier run. A daemon that is there but silent is asked again — read as «nothing»,
+     * every session it holds would start a second shell — for up to ADOPT_WAIT_MS; after that the sessions start
+     * (Orca knows its owners from its own records; we only have the daemon's answer).
+     */
+    private async readAdoptable(daemon: PtyDaemonClient): Promise<Map<string, string>> {
+        // No deadline (followup8 #2): read as «nothing», every session it holds would start a second shell. A session
+        // whose person does not want to wait starts one in the app instead (startFresh).
+        for (;;) {
+            const answer = await daemon.listForTakeover().catch(() => null)
+            if (answer !== 'silent') {
+                const kept = new Map((answer ?? []).map((t) => [t.id, t.gen]))
+                // Given up for a new shell in an app (QA-09) — in this run or one gone before the host answered.
+                for (const id of daemon.abandonedIds()) {
+                    const gen = kept.get(id)
+                    if (gen !== undefined && kept.delete(id)) daemon.killDetached(id, gen)
+                    daemon.clearAbandoned(id)
+                }
+                return kept
+            }
+            await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+        }
+    }
+
+    /** Sessions waiting on a silent host whose person chose a new shell here, and how to wake their wait. */
+    private freshAsked = new Map<string, () => void>()
+
+    private freshAsk(id: string): Promise<'fresh'> {
+        return new Promise((resolve) => {
+            const before = this.freshAsked.get(id)
+            this.freshAsked.set(id, () => {
+                before?.()
+                resolve('fresh')
+            })
+        })
+    }
+
+    /**
+     * «Start a new shell» on a session that waits on a silent terminal host (followup8 #2): only that session starts a
+     * shell, in the app. The host's shell for it is given up (QA-09): ended once the host answers — otherwise it would
+     * run on out of reach, and the next launch would go back to it and lose what was done in the new one.
+     */
+    startFresh(id: string): void {
+        const wake = this.freshAsked.get(id)
+        this.freshAsked.delete(id)
+        this.startedFresh.add(id)
+        this.daemon?.markAbandoned(id)
+        wake?.()
+    }
+
+    /** End the host's shell a session gave up once the host answers — never one this app started for it since. */
+    private async endAbandoned(id: string): Promise<void> {
+        const daemon = this.daemon
+        if (!daemon) return
+        for (;;) {
+            if (!daemon.abandonedIds().has(id)) return
+            const answer = await daemon.listForTakeover().catch(() => null)
+            if (answer === 'silent') {
+                await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+                continue
+            }
+            const mine = this.terminals.get(id) as Partial<DaemonPty> | undefined
+            const held = answer?.find((t) => t.id === id && !(mine?.owner === 'daemon' && mine.gen === t.gen))
+            if (held) daemon.killDetached(id, held.gen)
+            daemon.clearAbandoned(id)
+            return
+        }
+    }
+
+    private startedFresh = new Set<string>()
+    private toldHostReplaced = new Set<string>()
+
+    /** Tell the windows a session waits on the host (true) or no longer does (false). */
+    private sayHostWaiting(id: string, waiting: boolean): void {
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send(`terminal-host-waiting-${id}`, waiting)
+        }
+    }
+
+    /** `work` while the host is silent; after HOST_WAIT_NOTICE_MS the windows show the wait and the way out. */
+    private async waitingOnHost<T>(id: string, work: Promise<T>): Promise<T | 'fresh'> {
+        if (this.startedFresh.has(id)) return 'fresh'
+        let said = false
+        const timer = setTimeout(() => {
+            said = true
+            this.sayHostWaiting(id, true)
+        }, HOST_WAIT_NOTICE_MS)
+        // Said again while it lasts: a window opened (or reloaded) during the wait learns it too.
+        const repeat = setInterval(() => {
+            if (said) this.sayHostWaiting(id, true)
+        }, DAEMON_RETRY_MS)
+        try {
+            return await Promise.race([work, this.freshAsk(id)])
+        } finally {
+            clearTimeout(timer)
+            clearInterval(repeat)
+            this.freshAsked.delete(id)
+            if (said) this.sayHostWaiting(id, false)
+        }
+    }
+
+    /** Settings › Terminal changed: only ptys opened from now on follow it — a running pty stays where it is. */
+    setDaemonSpawnsNew(spawnNew: boolean): void {
+        this.daemonSpawnsNew = spawnNew
+        if (spawnNew) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+        else this.releaseIdleDaemon()
+    }
+
+    /**
+     * With the switch off, a connection to a daemon that runs nothing for this app is let go, so the daemon ends by
+     * itself (QA-08 — Orca: a daemon with no sessions and no client is idle, daemon-server.ts:256-266). Kept while
+     * sessions it holds wait to be taken over, or while one of its terminals is open here.
+     */
+    private releaseIdleDaemon(): void {
+        const daemon = this.daemon
+        if (!daemon || this.daemonSpawnsNew || !this.adoptable) return
+        void this.adoptable.then((ids) => {
+            if (this.daemon !== daemon || this.daemonSpawnsNew || ids.size > 0 || this.spawning.size > 0) return
+            for (const p of this.terminals.values()) if ((p as { owner?: string }).owner === 'daemon') return
+            daemon.disconnect()
+        })
+    }
+
+    /** Where a terminal's pty lives — for the event log and the Control API's session details. */
+    ptyOwner(id: string): 'app' | 'daemon' | null {
+        const p = this.terminals.get(id)
+        if (!p) return null
+        return (p as Partial<DaemonPty>).owner === 'daemon' ? 'daemon' : 'app'
+    }
+
     private setupIpc() {
         ipcMain.handle('terminal-create', (_, id: string, cwd: string, cols: number, rows: number, shell?: string) => {
             const size = clampPtySize(cols, rows)
@@ -401,6 +609,7 @@ export class TerminalManager {
         // Clear terminal buffer (Cmd+K) - broadcasts clear event to all windows
         ipcMain.on('terminal-clear', (_, id: string) => {
             this.history?.clear(id)
+            ;(this.terminals.get(id) as Partial<DaemonPty> | undefined)?.clearHistory?.()
             this.events.emit('cleared', id)
             // Broadcast clear event to all windows (renderer will call xterm.clear())
             const channel = `terminal-clear-${id}`
@@ -417,8 +626,20 @@ export class TerminalManager {
      * Returns false when the terminal does not exist (yet).
      */
     writeInput(id: string, data: string): boolean {
+        if (this.hostLost.has(id)) {
+            if (/[\r\n]/.test(data)) void this.restartAfterHostLoss(id)
+            return true
+        }
         const ptyProcess = this.terminals.get(id)
-        if (!ptyProcess) return false
+        if (!ptyProcess) return this.queueDaemonStartInput(id, data, true)
+        if ((ptyProcess as { owner?: string }).owner === 'daemon' && !(ptyProcess as DaemonPty).writable) {
+            if (!this.keysRefusedTold.has(id)) {
+                this.keysRefusedTold.add(id)
+                this.deliverOutput(id, KEYS_REFUSED_LINE)
+            }
+            // The client is already reconnecting; the redraw from the daemon's copy once it is back clears this line.
+            return false
+        }
         this.wipeGuards.get(id)?.guard.input(data)
 
         if (this.cliTracker) {
@@ -436,10 +657,30 @@ export class TerminalManager {
 
     killTerminal(id: string): void {
         const ptyProcess = this.terminals.get(id)
-        if (!ptyProcess) return
+        if (!ptyProcess) {
+            if (this.spawning.has(id)) {
+                this.cancelledStarts.add(id)
+                this.daemonStartInput.delete(id)
+            } else if (this.daemon && this.adoptable) {
+                // Kept from the previous run and not taken over yet (no view asked for it): nothing else would ever
+                // end it, and the next app would take over the deleted session again (second review #6).
+                const daemon = this.daemon
+                void this.adoptable.then((ids) => {
+                    const gen = ids.get(id)
+                    if (gen !== undefined && ids.delete(id)) daemon.killDetached(id, gen)
+                })
+            }
+            return
+        }
         ptyProcess.kill()
         this.terminals.delete(id)
+        if ((ptyProcess as { owner?: string }).owner === 'daemon') this.releaseIdleDaemon()
         this.sizes.delete(id)
+        this.hostLost.delete(id)
+        this.openedIn.delete(id)
+        this.keysRefusedTold.delete(id)
+        this.endedWithHost.delete(id)
+        this.startedFresh.delete(id)
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
@@ -519,12 +760,18 @@ export class TerminalManager {
      * whatever runs there (a live agent takes it as a prompt).
      */
     private async attachView(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<TerminalAttachResult> {
+        if (!this.openedIn.has(id)) this.openedIn.set(id, { cwd, ...(shell ? { shell } : {}) })
         let existed = true
         let spawn = this.spawning.get(id)
         if (!spawn && !this.terminals.has(id)) {
-            existed = false
-            spawn = this.spawnWithHistory(id, cwd, cols, rows, shell).finally(() => this.spawning.delete(id))
+            const opening = this.openPty(id, cwd, cols, rows, shell)
+            spawn = opening.then(() => undefined).finally(() => {
+                this.spawning.delete(id)
+                this.cancelledStarts.delete(id)
+            })
             this.spawning.set(id, spawn)
+            // A pty the daemon kept running counts as existing: its start or resume command must not be typed again.
+            existed = await opening
         }
         if (spawn) await spawn
 
@@ -551,14 +798,214 @@ export class TerminalManager {
         }
     }
 
-    private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<void> {
+    /** Whether the daemon keeps a pty alive through an update (the switch); off, an update ends them like a quit (QA-05). */
+    get keepsDaemonPtys(): boolean {
+        return this.daemonSpawnsNew
+    }
+
+    /** Terminals the terminal host runs now — this app's and any it keeps that no view took over; null when unreachable. */
+    async daemonTerminalCount(): Promise<number | null> {
+        if (!this.daemon) return 0
+        const listed = await this.daemon.list()
+        return listed === null ? null : listed.filter((t) => !t.exited).length
+    }
+
+    /**
+     * End every terminal the host runs and the host with them (Settings, with the switch off — QA-05: otherwise going
+     * back to a release without the daemon leaves them running where no app reaches them; Orca stops every generation on
+     * uninstall, local-terminal-daemon-stop.ts:34-52). Each open one says so; Enter there starts a shell in the app.
+     */
+    async endDaemonTerminals(): Promise<void> {
+        for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon') this.endedWithHost.add(id)
+        await this.daemon?.shutdown()
+    }
+
+    /** A new shell in a session the terminal host took down, under its history (the mirror is still here). */
+    private async restartAfterHostLoss(id: string): Promise<void> {
+        if (!this.hostLost.delete(id) || this.spawning.has(id)) return
+        const size = this.sizes.get(id) ?? { cols: 80, rows: 24 }
+        const opened = this.openedIn.get(id) ?? { cwd: os.homedir() }
+        this.terminals.delete(id)
+        const start = this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell)
+            .then(() => undefined)
+            .catch((e) => console.warn(`[TerminalManager] new shell after host loss (${id}) failed:`, e))
+            .finally(() => this.spawning.delete(id))
+        this.spawning.set(id, start)
+        await start
+    }
+
+    /** True when a pty the daemon kept from an earlier run was taken over; false when a new one started. */
+    private async openPty(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+        if (this.daemon && this.adoptable) {
+            const adoptable = this.adoptable
+            const kept = await this.waitingOnHost(id, adoptable)
+            if (kept === 'fresh') {
+                void adoptable.then((ids) => ids.delete(id))
+                void this.endAbandoned(id)
+                return this.startFreshInApp(id, cwd, cols, rows, shell)
+            }
+            if (kept.has(id)) {
+                kept.delete(id)
+                const taken = await this.waitingOnHost(id, this.adoptFromDaemon(id))
+                if (taken === 'fresh') {
+                    void this.endAbandoned(id)
+                    return this.startFreshInApp(id, cwd, cols, rows, shell)
+                }
+                if (taken) return true
+            }
+        }
+        const started = await this.spawnWithHistory(id, cwd, cols, rows, shell)
+        const replacedAt = this.daemon?.replacedHostAt ?? null
+        if (replacedAt !== null && Date.now() - replacedAt < HOST_REPLACED_NOTICE_MS && this.terminals.has(id) && !this.toldHostReplaced.has(id)) {
+            this.toldHostReplaced.add(id)
+            this.deliverOutput(id, HOST_REPLACED_LINE)
+        }
+        return started
+    }
+
+    private async startFreshInApp(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+        const started = await this.spawnWithHistory(id, cwd, cols, rows, shell, { inApp: true })
+        if (this.terminals.has(id)) this.deliverOutput(id, FRESH_IN_APP_LINE)
+        return started
+    }
+
+    private async adoptFromDaemon(id: string): Promise<boolean> {
+        let taken: Awaited<ReturnType<PtyDaemonClient['attach']>> = null
+        for (;;) {
+            try {
+                taken = await this.daemon!.attach(id)
+                break
+            } catch (e) {
+                // The daemon process is there and holds this session: wait for it, never start a second shell
+                // (Orca: an attach goes to the owner). It is given up only when the process is gone.
+                if ((e as Error)?.name === 'PtyDaemonSilentError' && !this.cancelledStarts.has(id) && !this.startedFresh.has(id)) {
+                    console.warn(`[TerminalManager] daemon attach(${id}) waits: ${(e as Error).message}`)
+                    await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+                    continue
+                }
+                console.warn(`[TerminalManager] daemon attach(${id}) failed:`, e)
+                break
+            }
+        }
+        if (!taken) return false
+        const { pty: daemonPty, attach } = taken
+        if (this.startedFresh.has(id)) {
+            // The person started a new shell here while this was asked: the host's one is given up (QA-09).
+            daemonPty.confirmAttached()
+            daemonPty.kill()
+            this.daemon?.forget(id, daemonPty)
+            this.daemon?.clearAbandoned(id)
+            return false
+        }
+        if (attach.exited) {
+            // Ended while no app was there (a tombstone): not a running session, so it starts again — with its start
+            // or resume command typed, as without the daemon (0008) — and its last screen is the history. Confirming
+            // lets the daemon send the exit, and drop it once heard.
+            this.lastScreens.set(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, ...(attach.exited.exitedAt ? { exitedAt: attach.exited.exitedAt } : {}) })
+            daemonPty.confirmAttached()
+            return false
+        }
+        if (this.cancelledStarts.has(id)) {
+            daemonPty.kill()
+            return true
+        }
         try {
-            await this.history?.prepare(id, cols, rows)
+            await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+        } catch (e) {
+            console.warn(`[TerminalManager] history adopt(${id}) failed:`, e)
+        }
+        // Deleted while its history was laid down (second review #6).
+        if (this.cancelledStarts.has(id)) {
+            daemonPty.kill()
+            return true
+        }
+        this.registerPty(id, daemonPty, attach.cols, attach.rows, false)
+        // Main's mirror holds the snapshot now; what the daemon held for us follows it, in order (invariant 6).
+        daemonPty.confirmAttached()
+        // One that ended before the attach was answered: the daemon queues its exit after the output it held for us and
+        // sends both once `attached` arrives (protocol 2), so nothing else is needed here.
+        // Nothing is typed into a pty that kept running (existed: true), so a resume the app was waiting to type is
+        // settled now (cross review R2); listeners re-arm what lived in the previous app's memory (R3).
+        this.events.emit('restoreInputFinished', id)
+        this.events.emit('adopted', id, attach.remote ?? null)
+        return true
+    }
+
+    /** Starts a new pty; true only when the daemon already ran one with this id and it was taken over instead (R8). */
+    private async spawnWithHistory(id: string, cwd: string, cols: number, rows: number, shell?: string, options: { inApp?: boolean } = {}): Promise<boolean> {
+        const lastScreen = this.lastScreens.get(id)
+        this.lastScreens.delete(id)
+        try {
+            await this.history?.prepare(id, cols, rows, lastScreen)
         } catch (e) {
             // History is a convenience; a session must start without it.
             console.warn(`[TerminalManager] history prepare(${id}) failed:`, e)
         }
+        if (this.daemon && this.daemonSpawnsNew && !options.inApp) {
+            try {
+                await this.createDaemonTerminal(id, cwd, cols, rows, shell)
+                return false
+            } catch (e) {
+                // Another app started this session in the daemon a moment ago — or the connection dropped after the
+                // spawn went out, so the daemon may have started it for us (review2 #4A): ask for that id and take over
+                // what is there, not a second shell (Orca retries createOrAttach, which reuses a live session).
+                const refused = e as { running?: boolean; reason?: string }
+                if ((refused.running === true || refused.reason === 'disconnected') && (await this.adoptFromDaemon(id))) {
+                    // What was typed while the spawn was asked goes to the pty taken over (second review #8).
+                    this.flushStartInput(id)
+                    return true
+                }
+                // A session must still start: it lives in this process then, as it did before the daemon.
+                console.warn(`[TerminalManager] daemon spawn(${id}) failed; starting it in the app:`, e)
+                if (this.cancelledStarts.has(id)) return false
+                this.createTerminal(id, cwd, cols, rows, shell)
+                // The switch says this session survives an update; it will not — the person is told where they look.
+                if (this.terminals.has(id)) this.deliverOutput(id, hostUnavailableLine(e))
+                this.flushStartInput(id)
+                return false
+            }
+        }
+        if (this.cancelledStarts.has(id)) return false
         this.createTerminal(id, cwd, cols, rows, shell)
+        this.flushStartInput(id)
+        return false
+    }
+
+    /** Input queued while a daemon spawn was asked goes to the pty the session got (here or in the daemon). */
+    private flushStartInput(id: string): void {
+        const leftover = this.daemonStartInput.get(id)
+        this.daemonStartInput.delete(id)
+        if (!this.terminals.has(id)) return
+        for (const { data, typed } of leftover ?? []) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
+    }
+
+    private async createDaemonTerminal(id: string, cwd: string, cols: number, rows: number, requestedShell?: string): Promise<void> {
+        const { file, args, env } = this.spawnSpec(id, requestedShell)
+        this.daemonStartInput.set(id, [])
+        try {
+            // The daemon's copy of the history starts where main's does (a previous run's saved scrollback).
+            const history = (await this.history?.snapshot(id).catch(() => null))?.data
+            const daemonPty = await this.daemon!.spawn({ id, file, args, cwd, cols, rows, env, ...(history ? { history } : {}) })
+            if (this.terminals.has(id) || this.cancelledStarts.has(id)) {
+                daemonPty.kill()
+                return
+            }
+            this.registerPty(id, daemonPty, cols, rows, false)
+        } finally {
+            const queued = this.daemonStartInput.get(id) ?? []
+            this.daemonStartInput.delete(id)
+            // A failed daemon spawn falls back to a pty here (spawnWithHistory), which then gets the input instead.
+            if (this.terminals.has(id)) for (const { data, typed } of queued) typed ? this.writeInput(id, data) : this.writeToTerminal(id, data)
+            else if (queued.length > 0) this.daemonStartInput.set(id, queued)
+        }
+    }
+
+    /** True when the input waits for a daemon pty that is starting (see `daemonStartInput`). */
+    private queueDaemonStartInput(id: string, data: string, typed: boolean): boolean {
+        const queued = this.daemonStartInput.get(id)
+        if (!queued) return false
+        queued.push({ data, typed })
+        return true
     }
 
     private holdOutput(id: string): number {
@@ -766,6 +1213,7 @@ export class TerminalManager {
     public writeToTerminal(id: string, data: string): void {
         try {
             const ptyProcess = this.terminals.get(id)
+            if (!ptyProcess) this.queueDaemonStartInput(id, data, false)
             if (ptyProcess) {
                 this.wipeGuards.get(id)?.guard.input(data)
                 ptyProcess.write(data)
@@ -778,8 +1226,11 @@ export class TerminalManager {
     /**
      * Kill all terminal processes
      */
-    killAll(): void {
+    /** Resolves once the daemon confirmed it ended its ptys too (bounded) — quit after it, not before. */
+    killAll(options: { keepDaemonPtys?: boolean } = {}): Promise<void> {
         for (const [id, ptyProcess] of this.terminals) {
+            // Updating the app: the daemon's ptys are the point of it (decision 0023) — let go of them, do not end them.
+            if (options.keepDaemonPtys && (ptyProcess as Partial<DaemonPty>).owner === 'daemon') continue
             try {
                 ptyProcess.kill()
                 console.log(`Killed terminal: ${id}`)
@@ -787,6 +1238,9 @@ export class TerminalManager {
                 console.error(`Failed to kill terminal ${id}:`, e)
             }
         }
+        let daemonEnded: Promise<void> = Promise.resolve()
+        if (options.keepDaemonPtys) this.daemon?.disconnect()
+        else if (this.daemon) daemonEnded = this.daemon.shutdown()
         for (const id of [...this.holds.keys()]) {
             this.clearHolds(id)
         }
@@ -798,6 +1252,7 @@ export class TerminalManager {
         }
         this.terminals.clear()
         this.outputBuffers.clear()
+        return daemonEnded
     }
 
     private createTerminal(id: string, cwd: string, cols: number = PTY_DEFAULT_COLS, rows: number = PTY_DEFAULT_ROWS, requestedShell?: string) {
@@ -807,6 +1262,20 @@ export class TerminalManager {
             return
         }
 
+        const { file, args, env } = this.spawnSpec(id, requestedShell)
+        const ptyProcess = pty.spawn(file, args, {
+            name: 'xterm-256color',
+            cols,
+            rows,
+            cwd,
+            encoding: 'utf8',  // Enable UTF-8 for Korean/CJK input
+            env
+        })
+        this.registerPty(id, ptyProcess, cols, rows, true)
+    }
+
+    /** The shell, its arguments and its environment — the same wherever the pty is spawned (here or in the daemon). */
+    private spawnSpec(id: string, requestedShell?: string): { file: string; args: string[]; env: Record<string, string> } {
         // Resolve shell with validation and fallback
         const shell = this.resolveShell(requestedShell)
         console.log(`Creating terminal with shell: ${shell}`)
@@ -817,12 +1286,9 @@ export class TerminalManager {
         // Windows shells (PowerShell, cmd) don't use --login flag
         const shellArgs = os.platform() === 'win32' ? [] : ['--login']
 
-        const ptyProcess = pty.spawn(shell, shellArgs, {
-            name: 'xterm-256color',
-            cols,
-            rows,
-            cwd,
-            encoding: 'utf8',  // Enable UTF-8 for Korean/CJK input
+        return {
+            file: shell,
+            args: shellArgs,
             env: {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',
@@ -835,12 +1301,75 @@ export class TerminalManager {
                 // Ensure UTF-8 locale for proper Korean input
                 LANG: process.env.LANG || 'en_US.UTF-8',
                 LC_ALL: process.env.LC_ALL || 'en_US.UTF-8'
-            } as any
-        })
+            } as Record<string, string>
+        }
+    }
+
+    /**
+     * Track a started pty and route its output. `guarded`: run the screen-wipe guard here. A daemon pty is guarded
+     * in the daemon — its output reaches the daemon first, also while no app is attached — so not twice.
+     */
+    private registerPty(id: string, ptyProcess: any, cols: number, rows: number, guarded: boolean): void {
+        this.clearWipeGuard(id)
+        if (!guarded) {
+            // Registered and announced first: a daemon pty may already have printed (its output waits in the
+            // DaemonPty), and subscribing hands that over at once — the mirror attaches on 'created' and must see it.
+            this.terminals.set(id, ptyProcess)
+            this.sizes.set(id, { cols, rows })
+            this.events.emit('created', id, cols, rows)
+            ;(ptyProcess as DaemonPty).onScreenSaved = (savedRows) => this.events.emit('screenSaved', id, savedRows)
+            ;(ptyProcess as DaemonPty).onGap = (dropped) => this.events.emit('outputGap', id, dropped)
+            // After a gap or a dropped connection the daemon's copy is the whole history again: main's mirror takes it
+            // (decision 0008 — main stays the one history views and readers attach to; the daemon only refills it).
+            ;(ptyProcess as DaemonPty).onReattached = async (attach) => {
+                this.keysRefusedTold.delete(id)
+                try {
+                    await this.history?.adopt?.(id, { data: attach.snapshot, cols: attach.cols, rows: attach.rows, title: attach.title ?? null })
+                } catch (e) {
+                    console.warn(`[TerminalManager] history adopt(${id}) after reattach failed:`, e)
+                }
+                const daemonPty = ptyProcess as DaemonPty
+                daemonPty.confirmAttached()
+                // A view resized while the connection was down (only a visible view resizes — invariant 2): that size
+                // was dropped, so the pty is asked again now. Otherwise another app may have resized it meanwhile, and
+                // what getSize answers (phone, Control API) is the pty's.
+                // Not only dropped (unsentSize): one written into a dying connection never got a confirmation either.
+                const unsent = daemonPty.unsentSize ?? daemonPty.requestedSize
+                daemonPty.unsentSize = null
+                if (unsent && (unsent.cols !== attach.cols || unsent.rows !== attach.rows)) {
+                    daemonPty.resize(unsent.cols, unsent.rows)
+                    this.sizes.set(id, unsent)
+                    this.events.emit('resized', id, unsent.cols, unsent.rows)
+                } else this.sizes.set(id, { cols: attach.cols, rows: attach.rows })
+                // An open view still shows what it had: draw it again from the refilled mirror, as a view attaching now
+                // would (snapshot → attached → live, invariant 6). Output queued before this goes first.
+                this.flushOutput(id)
+                for (const win of BrowserWindow.getAllWindows()) {
+                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
+                }
+            }
+            ptyProcess.onData((data: string) => {
+                if (this.terminals.get(id) === ptyProcess) this.deliverOutput(id, data)
+            })
+            ptyProcess.onExit(({ exitCode, signal, hostLost }: DaemonPtyExit) => {
+                this.exitedPtys.add(ptyProcess)
+                if (this.terminals.get(id) !== ptyProcess) return
+                if (hostLost || this.endedWithHost.delete(id)) {
+                    // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
+                    this.deliverOutput(id, HOST_LOST_LINE)
+                    this.hostLost.add(id)
+                    this.events.emit('exited', id, { by: 'host', exitCode })
+                    // Started again now (five a minute — Orca daemon-respawn-throttle.ts), so the next shell is ready.
+                    if (this.daemonSpawnsNew) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] terminal host did not start again:', e))
+                    return
+                }
+                this.events.emit('exited', id, { by: 'program', exitCode, signal: signal || undefined })
+            })
+            return
+        }
 
         // One place decides for the renderer, the mirror and every other reader: they all get what the guard passes.
         const wipe = { guard: new ScreenWipeGuard(rows), timer: null as NodeJS.Timeout | null }
-        this.clearWipeGuard(id)
         this.wipeGuards.set(id, wipe)
         const releaseHeld = () => {
             wipe.timer = null

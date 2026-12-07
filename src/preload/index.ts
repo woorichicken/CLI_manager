@@ -77,6 +77,17 @@ const api = {
     // Settings
     getSettings: (): Promise<UserSettings> => ipcRenderer.invoke('get-settings'),
     saveSettings: (settings: UserSettings): Promise<boolean> => ipcRenderer.invoke('save-settings', settings),
+    ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
+    onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void): (() => void) => {
+        const channel = `terminal-host-waiting-${id}`
+        const listener = (_e: unknown, waiting: boolean): void => callback(waiting)
+        ipcRenderer.on(channel, listener)
+        return () => ipcRenderer.removeListener(channel, listener)
+    },
+    startFreshTerminal: (id: string): Promise<void> => ipcRenderer.invoke('terminal-start-fresh', id),
+    ptyDaemonEndKept: (): Promise<boolean> => ipcRenderer.invoke('pty-daemon-end-kept'),
+    ptyDaemonLegacyCount: (): Promise<number> => ipcRenderer.invoke('pty-daemon-legacy-count'),
+    ptyDaemonEndLegacy: (): Promise<boolean> => ipcRenderer.invoke('pty-daemon-end-legacy'),
     checkGitConfig: (): Promise<{ username: string; email: string } | null> => ipcRenderer.invoke('check-git-config'),
     checkTools: (): Promise<{ git: boolean; gh: boolean; brew: boolean }> => ipcRenderer.invoke('check-tools'),
     getAppVersion: (): Promise<string> => ipcRenderer.invoke('get-app-version'),
@@ -203,6 +214,13 @@ const api = {
     onTerminalData: (id: string, callback: (data: string) => void): () => void => {
         const channel = `terminal-output-${id}`
         const listener = (_: any, data: string) => callback(data)
+        ipcRenderer.on(channel, listener)
+        return () => ipcRenderer.removeListener(channel, listener)
+    },
+    /** Main refilled this terminal's history (after the terminal daemon dropped output): attach again to draw it. */
+    onTerminalRedraw: (id: string, callback: () => void): () => void => {
+        const channel = `terminal-redraw-${id}`
+        const listener = () => callback()
         ipcRenderer.on(channel, listener)
         return () => ipcRenderer.removeListener(channel, listener)
     },
