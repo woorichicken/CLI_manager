@@ -751,3 +751,66 @@ test.describe('QA-08: with the switch off, an app holds no connection to a daemo
         await expect.poll(() => alive(host), { timeout: 10_000 }).toBe(false)
     })
 })
+
+test.describe('QA-02 race: the socket deleted and the app launched within a second (qa X07 rounds 5–8)', () => {
+    async function takeOverRightAfterDeletion(delayMs: number): Promise<{ sameDaemon: boolean; sameShell: boolean; oldShellAlive: boolean }> {
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        const p = await client.spawn(shell('race', 'sleep 120'))
+        pids.push(p.pid)
+        client.disconnect()
+        fs.rmSync(paths.socket)
+        await sleep(delayMs)
+        const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        let listed: Awaited<ReturnType<PtyDaemonClient['listForTakeover']>>
+        try {
+            // What TerminalManager asks first at startup, then the first spawn's ensure.
+            listed = await next.listForTakeover()
+            await next.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        if (next.daemon!.pid !== daemon) pids.push(next.daemon!.pid)
+        const taken = Array.isArray(listed) && listed.some((t) => t.id === 'race') ? await next.attach('race') : null
+        taken?.pty.confirmAttached()
+        const result = { sameDaemon: next.daemon!.pid === daemon, sameShell: taken?.attach.pid === p.pid, oldShellAlive: alive(p.pid) }
+        next.disconnect()
+        return result
+    }
+
+    for (const delayMs of [100, 500]) {
+        test(`launched ${delayMs} ms after the deletion, three times: the same daemon and the same shell every time`, async () => {
+            test.setTimeout(90_000)
+            const runs = []
+            for (let i = 0; i < 3; i++) runs.push(await takeOverRightAfterDeletion(delayMs))
+            expect(runs).toEqual(Array(3).fill({ sameDaemon: true, sameShell: true, oldShellAlive: true }))
+        })
+    }
+
+    test('a daemon that does not listen again within 3 s is ended — its shell with it — before the new one starts; none is left outside the app', async () => {
+        test.setTimeout(60_000)
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        const p = await client.spawn(shell('stuck', 'sleep 120'))
+        pids.push(p.pid)
+        client.disconnect()
+        // Stopped: it cannot put its socket back (an older build that never watches it behaves the same).
+        process.kill(daemon, 'SIGSTOP')
+        fs.rmSync(paths.socket)
+        const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        try {
+            await next.listForTakeover()
+            await next.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        pids.push(next.daemon!.pid)
+        expect(next.daemon!.pid, 'a new daemon').not.toBe(daemon)
+        await expect.poll(() => alive(daemon), { timeout: 10_000 }).toBe(false)
+        await expect.poll(() => alive(p.pid), { timeout: 10_000 }).toBe(false)
+        expect(next.replacedHostAt, 'the client knows it replaced a host').not.toBeNull()
+        next.disconnect()
+    })
+})
