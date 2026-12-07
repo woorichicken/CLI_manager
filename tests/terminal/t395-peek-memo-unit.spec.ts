@@ -7,7 +7,8 @@ import { clearMemoHost, memoDrawnAt, memoHostOf, setMemoHost } from '../../src/r
  *  - a panel place ('peek') is drawn whether or not the session is on screen — the page covers the session area,
  *    the session under it included; 'main' and 'thread' keep their rules (T296);
  *  - places stack: a panel opened over a thread card and closed again gives the memo back to the card, not to the
- *    session's own area; an older place leaving keeps the newer one (T299).
+ *    session's own area; an older place leaving keeps the newer one (T299); a panel wins over a chat or a card that
+ *    registers after it (#332 review).
  *
  * Fails on the code before this change: there is no 'peek' place and one place replaces the other.
  */
@@ -52,6 +53,24 @@ test.describe('T395 session panel memo place', () => {
         clearMemoHost('t395-c', card)
         expect(memoHostOf('t395-c')).toEqual({ kind: 'peek', element: panel })
         clearMemoHost('t395-c', panel)
+    })
+
+    test('a chat or a card registered after the panel does not take the memo from it (#332 review)', () => {
+        const panel = element('panel')
+        const chat = element('chat')
+        const card = element('card')
+        setMemoHost('t395-f', 'peek', panel)
+        setMemoHost('t395-f', 'main', chat)
+        expect(memoHostOf('t395-f')).toEqual({ kind: 'peek', element: panel })
+        setMemoHost('t395-f', 'thread', card)
+        expect(memoHostOf('t395-f')).toEqual({ kind: 'peek', element: panel })
+        // the panel leaving: the newest of the rest
+        clearMemoHost('t395-f', panel)
+        expect(memoHostOf('t395-f')).toEqual({ kind: 'thread', element: card })
+        clearMemoHost('t395-f', card)
+        expect(memoHostOf('t395-f')).toEqual({ kind: 'main', element: chat })
+        clearMemoHost('t395-f', chat)
+        expect(memoHostOf('t395-f')).toBeUndefined()
     })
 
     test('a panel moving to another session leaves the first with no place', () => {

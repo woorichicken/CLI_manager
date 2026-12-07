@@ -11,8 +11,8 @@ import { useSyncExternalStore } from 'react'
  * The Board's and the Map's session panel draws the session's memo in the panel (`peek`, fb-1206 d8a0006b · 770ed2c3):
  * the page covers the session area, so the panel holds it even when that session is the one under the page.
  *
- * Places stack per session: the newest is drawn, and when it leaves the one before it is drawn again (a thread card
- * still open under a page keeps its memo once the page's panel closes).
+ * Places stack per session: the newest is drawn — a panel's before any other — and when it leaves the one before it is
+ * drawn again (a thread card still open under a page keeps its memo once the page's panel closes).
  *
  * ChatView and ThreadPanel register the places; SessionMemo reads its own session's place. Nothing here touches window.api.
  */
@@ -58,7 +58,10 @@ function subscribe(listener: () => void): () => void {
 /** The place `sessionId`'s memo is drawn in instead of its own session area, or undefined. */
 export function memoHostOf(sessionId: string): MemoHost | undefined {
     const places = hosts.get(sessionId)
-    return places?.[places.length - 1]
+    if (!places?.length) return undefined
+    // a page's panel covers the rest: a chat or a card under the page that registers later must not take the memo
+    // out of sight (#332 review)
+    return places.findLast((place) => place.kind === 'peek') ?? places[places.length - 1]
 }
 
 /**

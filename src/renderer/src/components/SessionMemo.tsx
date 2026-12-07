@@ -4,6 +4,7 @@ import type { MemoShortcutAction } from '../../../shared/types'
 import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
 import { memoDrawnAt, useMemoHost } from './memoHosts'
+import { pageTabInFront } from '../hooks/usePageTabFocus'
 import { MemoCommandMenu, useMemoCommands } from './MemoCommandMenu'
 
 interface SessionMemoProps {
@@ -289,7 +290,7 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                 if (active instanceof HTMLElement && (active.matches('textarea, input, [contenteditable="true"]'))) return
                 const place = hostElementRef.current
                 if (place?.isConnected) focusChatBox(place)
-                else focusTerminal(sessionId)
+                else if (!pageTabInFront()) focusTerminal(sessionId)
             }, 50)
         }, [sessionId])
 
