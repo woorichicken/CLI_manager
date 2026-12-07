@@ -13,9 +13,12 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *    config.json `memo`. A few seconds of page refresh do not take the keyboard or the caret out of the pad.
  *  - Escape in the pad closes the pad, not the panel; ⌘J with the keyboard in the panel opens and closes that memo.
  *  - At the panel's narrowest the title row does not overflow and the pad stays inside the panel.
- *  - Closing the panel puts the memo back where it was: the session's own area.
+ *  - Closing the panel puts the memo back where it was: the session's own area. Moving the panel to another session
+ *    with the pad open and a save pending keeps the save; the panel then holds only the new session's memo.
  *  - Board card → panel, for the session that is itself under the page: the memo is drawn in the panel too, and goes
- *    back to the session area (8px from its top) when the panel closes.
+ *    back to the session area (8px from its top) when the panel closes — typing when it closes, the save lands and
+ *    the keyboard stays on the Board. An open pad coming into a panel takes no keyboard from it (an empty memo stays
+ *    its text box, the case that took it).
  *
  * Checks are soft so a run on the build before this change goes to the end and leaves its captures:
  * `T396_SHOTS=<dir>` (+ `T396_LABEL`) saves `r3-<label>-{map-peek,map-memo-open,board-peek}.png` at 1280×800.
@@ -199,6 +202,25 @@ test('T396 d8a0006b · 770ed2c3: the Map and Board session panel holds that sess
     await expect.soft(page.locator(`[data-session-peek] [data-session-memo-toggle]`)).toHaveCount(0)
     await expect.soft(toggle(page, AGENT)).toHaveCount(0)
 
+    // the panel moved to another session with the pad open and a save pending: the save lands, and the panel holds
+    // only the new session's memo
+    await pill.click()
+    await expect(panel).toBeVisible()
+    if (await agentToggle.count()) {
+        await agentToggle.click()
+        const box = agentPad.locator('textarea')
+        await expect.soft(box).toBeFocused()
+        await box.press('End')
+        await page.keyboard.type('Y')
+        await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
+        await expect(peek(page, LEAD)).toBeVisible()
+        await expect.poll(() => storedMemo(userDataDir, AGENT), { timeout: 5000 }).toBe('T396X map noteY')
+        await expect.soft(peek(page, LEAD).locator(`[data-session-memo-toggle="${LEAD}"]`)).toBeVisible()
+        await expect.soft(page.locator(`[data-session-peek] [data-session-memo-toggle="${AGENT}"]`)).toHaveCount(0)
+        await peek(page, LEAD).getByTestId('chat-thread-panel-close').click()
+        await expect(peek(page)).toHaveCount(0)
+    }
+
     // ── the Board: the session under the page, in its panel
     await openView(page, 'board')
     const card = page.locator(`[data-board-card="${HOME}"]`)
@@ -217,23 +239,60 @@ test('T396 d8a0006b · 770ed2c3: the Map and Board session panel holds that sess
         await pad(page, HOME).locator('textarea').fill('T396 board note')
         await expect.poll(() => storedMemo(userDataDir, HOME), { timeout: 5000 }).toBe('T396 board note')
         await pad(page, HOME).locator('textarea').press('Escape')
+        await expect.soft(pad(page, HOME)).toHaveCount(0)
+        // typing when the panel closes (its ✕ is under the open pad, as a thread card's): the save lands, the memo
+        // goes back to the session area under the page, and the keyboard stays on the Board — not under it
+        await homeToggle.click()
+        await page.keyboard.press('End')
+        await page.keyboard.type('Z')
+        await homePanel.getByTestId('chat-thread-panel-close').evaluate((el: HTMLElement) => el.click())
+        await expect(peek(page)).toHaveCount(0)
+        await expect.poll(() => storedMemo(userDataDir, HOME), { timeout: 5000 }).toBe('T396 board noteZ')
+        await expect.poll(() => focusIn(page, '[data-board-page]')).toBe(true)
+        await expect.soft(toggle(page, HOME)).toHaveAttribute('data-memo-place', 'session')
+        expect.soft(await toggle(page, HOME).evaluate((el) => el.parentElement?.getAttribute('data-session-id'))).toBe(HOME)
+        // its pad still open, the session's panel again: the pad comes into the panel without taking the keyboard
+        await card.click()
+        await expect(homePanel).toBeVisible()
+        await expect.soft(homePanel.locator(`[data-session-memo-panel="${HOME}"]`)).toBeVisible()
+        await page.waitForTimeout(300)
+        expect.soft(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('TEXTAREA')
+        await expect.poll(() => focusIn(page, '[data-session-peek]')).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(peek(page)).toHaveCount(0)
+    } else {
+        await homePanel.getByTestId('chat-thread-panel-close').click()
+        await expect(peek(page)).toHaveCount(0)
     }
-    await homePanel.getByTestId('chat-thread-panel-close').click()
-    await expect(peek(page)).toHaveCount(0)
     // back in the session area under the page
     await expect.soft(toggle(page, HOME)).toHaveAttribute('data-memo-place', 'session')
-    expect.soft(await toggle(page, HOME).evaluate((el) => el.parentElement?.getAttribute('data-session-id'))).toBe(HOME)
 
     // to the session: the memo at its top, with what was typed in the panel
     await page.locator(`[data-session-item="${HOME}"]`).first().click()
     await expect(page.locator('[data-board-page][data-active="true"]')).toHaveCount(0)
     await expect.poll(async () => Math.round((await toggle(page, HOME).boundingBox())!.y - homeArea.y), { timeout: 5000 }).toBe(8)
-    await toggle(page, HOME).click()
-    await expect.soft(pad(page, HOME).locator('textarea')).toHaveValue('T396 board note')
-    await pad(page, HOME).locator('textarea').press('Escape')
+    // still open from the Board (shown as text while not edited)
+    if (!(await pad(page, HOME).isVisible())) await toggle(page, HOME).click()
+    await expect.soft(pad(page, HOME)).toContainText('T396 board noteZ')
+    await pad(page, HOME).getByRole('button', { name: 'Close memo' }).click()
+    await expect.soft(pad(page, HOME)).toHaveCount(0)
 
     await page.locator(`[data-session-item="${AGENT}"]`).first().click()
     await expect(toggle(page, AGENT)).toHaveAttribute('data-memo-place', 'session', { timeout: 10_000 })
-    await toggle(page, AGENT).click()
-    await expect.soft(pad(page, AGENT).locator('textarea')).toHaveValue('T396X map note')
+    if (!(await pad(page, AGENT).isVisible())) await toggle(page, AGENT).click()
+    await expect.soft(pad(page, AGENT)).toContainText('T396X map noteY')
+
+    // an empty memo stays its text box when open: opened on the session, then the session's panel on the Map — the
+    // pad comes along without taking the keyboard from the panel
+    await page.locator(`[data-session-item="${LEAD}"]`).first().click()
+    await expect(toggle(page, LEAD)).toHaveAttribute('data-memo-place', 'session', { timeout: 10_000 })
+    await toggle(page, LEAD).click()
+    await expect(pad(page, LEAD).locator('textarea')).toBeFocused()
+    await page.locator('[data-page-tab="app:map"]').click()
+    await page.locator(`[data-map-page] [data-map-node="${LEAD}"]`).click()
+    await expect(peek(page, LEAD)).toBeVisible()
+    await expect.soft(peek(page, LEAD).locator(`[data-session-memo-panel="${LEAD}"] textarea`)).toBeVisible()
+    await page.waitForTimeout(400)
+    expect.soft(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('TEXTAREA')
+    expect.soft(await focusIn(page, '[data-session-peek]')).toBe(true)
 })
