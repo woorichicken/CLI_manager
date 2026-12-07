@@ -674,7 +674,7 @@ export class PtyDaemonClient {
      * every earlier daemon still listening: none running → it is told to end; some → left running, its token kept
      * beside ours (0600) so it can be counted and ended later (Settings — and the next launches ask again).
      */
-    private async retireLegacy(tokenFileIsTheirs: boolean): Promise<void> {
+    private async retireLegacy(): Promise<void> {
         if (this.legacyChecked) return
         this.legacyChecked = true
         for (const legacy of this.legacySockets()) {
@@ -682,10 +682,9 @@ export class PtyDaemonClient {
                 fs.rmSync(legacy.tokenFile, { force: true })
                 continue
             }
-            const token = readTrimmed(legacy.tokenFile) || (tokenFileIsTheirs ? readTrimmed(this.paths.token) : '')
-            if (!token) continue
-            const live = await askLegacyDaemon(legacy.socket, legacy.protocol, token, 'shutdown-if-idle')
-            if (live === null) continue
+            const asked = await this.askLegacy(legacy, 'shutdown-if-idle')
+            if (!asked) continue
+            const { token, live } = asked
             if (live === 0) {
                 fs.rmSync(legacy.tokenFile, { force: true })
                 continue
@@ -697,13 +696,29 @@ export class PtyDaemonClient {
         }
     }
 
+    /**
+     * Ask an earlier daemon with each token it may accept: the one kept for it, then the shared `token` file — the
+     * protocol-2 daemon reads that file again on every hello (QA-01 round 9), so once ours rewrote it, that is what it
+     * accepts. Null when it accepts none or does not answer.
+     */
+    private async askLegacy(
+        legacy: { protocol: number; socket: string; tokenFile: string },
+        then: 'list' | 'shutdown-if-idle' | 'shutdown'
+    ): Promise<{ token: string; live: number } | null> {
+        // Both stay in our 0700 daemon folder (checkSocketFolder): the earlier daemon learns nothing it could not read.
+        for (const token of [...new Set([readTrimmed(legacy.tokenFile), readTrimmed(this.paths.token)])].filter(Boolean)) {
+            const live = await askLegacyDaemon(legacy.socket, legacy.protocol, token, then)
+            if (live !== null) return { token, live }
+        }
+        return null
+    }
+
     /** Terminals an earlier protocol's daemon still runs (QA-01) — they cannot be shown here. */
     async legacyTerminalCount(): Promise<number> {
         let total = 0
         for (const legacy of this.legacySockets()) {
-            const token = readTrimmed(legacy.tokenFile)
-            if (!token || !fs.existsSync(legacy.socket)) continue
-            total += (await askLegacyDaemon(legacy.socket, legacy.protocol, token, 'list')) ?? 0
+            if (!fs.existsSync(legacy.socket)) continue
+            total += (await this.askLegacy(legacy, 'list'))?.live ?? 0
         }
         return total
     }
@@ -711,9 +726,8 @@ export class PtyDaemonClient {
     /** End the earlier protocols' daemons and what runs in them (Settings — the person asked). */
     async endLegacy(): Promise<void> {
         for (const legacy of this.legacySockets()) {
-            const token = readTrimmed(legacy.tokenFile)
-            if (!token || !fs.existsSync(legacy.socket)) continue
-            if ((await askLegacyDaemon(legacy.socket, legacy.protocol, token, 'shutdown')) !== null) fs.rmSync(legacy.tokenFile, { force: true })
+            if (!fs.existsSync(legacy.socket)) continue
+            if ((await this.askLegacy(legacy, 'shutdown')) !== null) fs.rmSync(legacy.tokenFile, { force: true })
         }
     }
 
@@ -796,14 +810,14 @@ export class PtyDaemonClient {
     private async connectOrLaunch(): Promise<void> {
         try {
             await this.connectOrReclaim()
-            void this.retireLegacy(false).catch(() => undefined)
+            void this.retireLegacy().catch(() => undefined)
             return
         } catch (e) {
             // Not a folder to trust: no daemon is started there either (the caller keeps ptys in the app).
             if (e instanceof PtyDaemonEndpointError || e instanceof PtyDaemonHostStuckError) throw e
             // A daemon answered: its token is on the way (just published, or written again after a deletion).
             if (!(e instanceof PtyDaemonTokenRefusedError)) {
-                await this.retireLegacy(true).catch(() => undefined)
+                await this.retireLegacy().catch(() => undefined)
                 this.startDaemon()
             }
         }
