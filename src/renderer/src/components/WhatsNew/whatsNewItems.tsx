@@ -1,9 +1,9 @@
 import type { ComponentType } from 'react'
 import type { ShortcutAction } from '../../../../shared/types'
 import { PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
-import { BOARD_TAB_ID, MAP_TAB_ID } from '../../hooks/usePluginTabs'
+import { BOARD_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import type { RequestableSettingsTab } from '../../utils/openSettings'
-import { BoardSample, MapSample, PhoneSample, RemoteHostsSample } from './samples'
+import { BoardSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
 
 export type WhatsNewPlace =
     | { kind: 'page'; tabId: string; tabName: string }
@@ -64,6 +64,27 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         place: { kind: 'settings', tab: 'remote-hosts' },
         path: 'Settings › Remote hosts',
         preview: PREVIEW_SETTINGS_CATEGORIES.has('remote-hosts')
+    },
+    {
+        id: 'map-hide',
+        title: 'Hide in Map',
+        tip: 'Hide a project, a branch or one session from the Map — and save what you hide as a Focus.',
+        body: 'Right-click a pill in the Map and choose Hide in Map to drop a session, its branch or its whole project from the Map only — the sidebar, the Board and notifications stay as they are. Save what you hid under Focus ▾ and switch back with one click.',
+        Sample: MapHideSample,
+        place: { kind: 'page', tabId: MAP_TAB_ID, tabName: 'Map' },
+        shortcut: 'openMap',
+        path: 'Map › right-click a pill › Hide in Map',
+        preview: PREVIEW_TAB_PAGES.has('map')
+    },
+    {
+        id: 'plugin-feedback',
+        title: 'Plugin feedback',
+        tip: 'Point at a spot in a plugin panel and leave a note an agent can pick up and fix.',
+        body: 'In the tab of a plugin you are building (one added from a folder), press the speech-bubble button, point at the part of the panel you mean and write one line. The note stays on this Mac, and an agent reads it through the AI Control API, fixes the plugin and marks it done.',
+        Sample: PluginFeedbackSample,
+        place: { kind: 'page', tabId: PLUGINS_TAB_ID, tabName: 'Plugins' },
+        path: 'Plugin tab › speech-bubble button',
+        preview: PREVIEW_SETTINGS_CATEGORIES.has('plugins')
     }
 ]
 
