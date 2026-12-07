@@ -828,6 +828,13 @@ async function publish(privatePath: string): Promise<'published' | 'taken'> {
     return 'taken'
 }
 
+/** Replaced whole (rename), 0600 — a reader never sees half a file. */
+function writePrivate(file: string, content: string): void {
+    const temp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(temp, content, { mode: 0o600 })
+    fs.renameSync(temp, file)
+}
+
 async function main(): Promise<void> {
     if (!dir || !socketPath) {
         log('CLIMANAGER_PTY_DAEMON_DIR / _SOCKET not set')
@@ -885,9 +892,11 @@ async function main(): Promise<void> {
         server.close()
         process.exit(0)
     }
-    // pid, generation, protocol, start time: what a client checks before it reads a live pid as this daemon.
+    // The identity first: a client that reads daemon.pid (Orca's pid and generation) checks it before taking a live
+    // pid for this daemon (a recycled pid, another protocol's daemon).
     const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
-    fs.writeFileSync(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n${PTY_DAEMON_PROTOCOL}\n${startedAtMs}\n`, { mode: 0o600 })
+    writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs }) + '\n')
+    writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
     setInterval(() => {
         // A pty a client has kept paused for STALL_MS, taking nothing from its queue for PROGRESS_MS, goes keep-tail:

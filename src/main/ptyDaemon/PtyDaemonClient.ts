@@ -3,7 +3,7 @@
  * Unix socket, and hands TerminalManager pty objects that look like node-pty's (pid · write · resize · kill · onData
  * · onExit) so the rest of the app does not care where a pty lives.
  *
- * Endpoint: `<userData>/pty-daemon/` (0700) holds `token` (0600), `daemon.log`, `daemon.pid` and the socket
+ * Endpoint: `<userData>/pty-daemon/` (0700) holds `token` (0600), `daemon.log`, `daemon.pid` (Orca: pid, generation), `daemon.identity` (pid, protocol, start time) and the socket
  * `v<protocol>.sock` (0600). A socket path longer than macOS allows (104 bytes) moves to a short folder under the
  * temp directory named by a hash of the long one.
  */
@@ -322,30 +322,31 @@ export class PtyDaemonClient {
 
     /**
      * True while our daemon — the one that wrote daemon.pid — runs (a stopped one counts: it may answer later). A live
-     * pid is not enough (Orca daemon-pid-identity.ts:71-100): the file must name this protocol (another protocol listens
-     * on another socket), and the process must have started when it says, running our entry. When `ps` cannot tell, it
+     * pid is not enough (Orca daemon-pid-identity.ts:71-100): daemon.identity must name that pid and this protocol
+     * (another protocol listens on another socket), and the process must have started when it says, running our entry. When `ps` cannot tell, it
      * counts as ours — the sessions it may hold are kept rather than started twice.
      */
     daemonAlive(): boolean {
-        let fields: string[]
+        let pid: number
+        let identity: { pid?: unknown; protocol?: unknown; startedAtMs?: unknown }
         try {
-            fields = fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')
+            pid = Number(fs.readFileSync(path.join(this.paths.dir, 'daemon.pid'), 'utf8').split('\n')[0])
+            identity = JSON.parse(fs.readFileSync(path.join(this.paths.dir, 'daemon.identity'), 'utf8'))
         } catch {
             return false
         }
-        const pid = Number(fields[0])
-        const startedAtMs = Number(fields[3])
-        if (!Number.isInteger(pid) || pid <= 0) return false
-        if (Number(fields[2]) !== PTY_DAEMON_PROTOCOL || !Number.isFinite(startedAtMs)) return false
+        const startedAtMs = Number(identity?.startedAtMs)
+        if (!Number.isInteger(pid) || pid <= 0 || identity.pid !== pid) return false
+        if (identity.protocol !== PTY_DAEMON_PROTOCOL || !Number.isFinite(startedAtMs)) return false
         try {
             process.kill(pid, 0)
         } catch {
             // ESRCH: gone. EPERM: another user's process, not a daemon this user started.
             return false
         }
-        const identity = processIdentity(pid)
-        if (!identity) return true
-        return identity.command.includes(this.launch.entry) && Math.abs(identity.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
+        const running = processIdentity(pid)
+        if (!running) return true
+        return running.command.includes(this.launch.entry) && Math.abs(running.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
     }
 
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
