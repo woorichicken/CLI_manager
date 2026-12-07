@@ -215,6 +215,8 @@ test.describe('T403 pty daemon seventh review (unit)', () => {
         // What a daemon of an older protocol (or a recycled pid) leaves: a token, a pid that runs, no socket of ours.
         fs.writeFileSync(paths.token, 'x'.repeat(64), { mode: 0o600 })
         fs.writeFileSync(path.join(paths.dir, 'daemon.pid'), `${process.pid}\nold-generation\n`, { mode: 0o600 })
+        // A recycled pid: the identity our daemon left names that pid and this protocol, but another start time.
+        fs.writeFileSync(path.join(paths.dir, 'daemon.identity'), JSON.stringify({ pid: process.pid, protocol: protocol.PTY_DAEMON_PROTOCOL, startedAtMs: Date.now() - 86_400_000 }), { mode: 0o600 })
         const { tm } = appWithMirror()
         const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
         expect(app.daemonAlive(), 'the runner is not our daemon').toBe(false)
