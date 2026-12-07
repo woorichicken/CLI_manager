@@ -297,7 +297,6 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
     }
 
     test('3a: a program taken over inside a scroll region keeps writing below its header (CATALOG §A «continues burst output below the header»)', async () => {
-        test.fail(true, 'review4 #3: the snapshot is stock @xterm/addon-serialize — no DECSTBM, no wrap-pending cursor (needs a shared serializer, a person decides)')
         const term = await adoptedScreen('HEADER1\\r\\nHEADER2\\r\\nHEADER3\\033[4;8r\\033[8;1H0123456789', 10, 8)
         // The program goes on as it would have: a new line, then text.
         await new Promise<void>((resolve) => term.write('\r\nburst1\r\nburst2', () => resolve()))
@@ -305,7 +304,6 @@ test.describe('T398 pty daemon fourth review (unit)', () => {
     })
 
     test('3b: the cursor of a taken-over program is where it was (CATALOG §A «restores the exact cursor»)', async () => {
-        test.fail(true, 'review4 #3: the snapshot is stock @xterm/addon-serialize — the wrap-pending row moves the cursor (needs a shared serializer, a person decides)')
         const term = await adoptedScreen('0123456789\\033[3;5H', 10, 5)
         expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual([4, 2])
     })

@@ -1,0 +1,283 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import net from 'net'
+import Module from 'module'
+import { PtyDaemonClient, ptyDaemonPaths, PtyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import * as protocol from '../../src/main/ptyDaemon/protocol'
+import { Terminal } from '@xterm/headless'
+import { SerializeAddon } from '@xterm/addon-serialize'
+import { APP_ROOT } from './helpers'
+import { serializeTerminal } from '../../src/shared/terminalSnapshot'
+
+/**
+ * T404 — the eighth follow-up of the terminal daemon (12-07): the decisions a person left open, made (Orca 04039cd —
+ * MIT, Copyright (c) 2026 Lovecast Inc.). Electron-less, as T401.
+ *
+ *  1 — one snapshot serializer for the app's mirror and the daemon's: a wrap-pending cursor, the scroll region and the
+ *      saved cursor survive (Orca terminal-serialize-absolute-cursor.ts, terminal-snapshot-serialize-roundtrip.test.ts).
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const electronBinary = require('electron') as unknown as string
+const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+interface Raw {
+    socket: net.Socket
+    lines: any[]
+    closed: () => boolean
+    send: (message: unknown) => void
+}
+
+async function rawClient(paths: PtyDaemonPaths): Promise<Raw> {
+    const token = fs.readFileSync(paths.token, 'utf8').trim()
+    const socket = net.connect(paths.socket)
+    const lines: any[] = []
+    let buffer = ''
+    let isClosed = false
+    socket.setEncoding('utf8')
+    socket.on('data', (chunk: string) => {
+        buffer += chunk
+        let i: number
+        while ((i = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, i)
+            buffer = buffer.slice(i + 1)
+            if (line) lines.push(JSON.parse(line))
+        }
+    })
+    socket.on('close', () => { isClosed = true })
+    socket.on('error', () => undefined)
+    await new Promise<void>((resolve, reject) => {
+        socket.once('connect', () => resolve())
+        socket.once('error', reject)
+    })
+    socket.write(JSON.stringify({ t: 'hello', token, protocol: protocol.PTY_DAEMON_PROTOCOL }) + '\n')
+    await expect.poll(() => lines.length, { timeout: 5_000 }).toBeGreaterThan(0)
+    expect(lines[0]).toMatchObject({ t: 'hello', ok: true })
+    return { socket, lines, closed: () => isClosed, send: (message) => socket.write(JSON.stringify(message) + '\n') }
+}
+
+const SH_ENV = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
+
+function shell(id: string, script: string): Omit<Extract<protocol.ClientMessage, { t: 'spawn' }>, 't' | 'rid'> {
+    return { id, file: '/bin/sh', args: ['-c', script], cwd: os.tmpdir(), cols: 80, rows: 24, env: SH_ENV }
+}
+
+const dirs: string[] = []
+const pids: number[] = []
+const sockets: net.Socket[] = []
+
+function cleanup(): void {
+    for (const socket of sockets.splice(0)) socket.destroy()
+    for (const pid of pids.splice(0)) {
+        try {
+            process.kill(pid, 'SIGCONT')
+            process.kill(pid, 'SIGKILL')
+        } catch { /* gone */ }
+    }
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+}
+
+function tempDir(name: string): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t404-${name}-`))
+    dirs.push(dir)
+    return dir
+}
+
+/**
+ * A daemon of its own and a client on it. `env` is the daemon's environment over this process's: undefined removes
+ * a variable. Test mode (CLIMANGER_TEST_USERDATA) is on unless the caller removes it.
+ */
+async function startDaemon(env: Record<string, string | undefined> = {}): Promise<{ client: PtyDaemonClient; paths: PtyDaemonPaths }> {
+    const userData = tempDir('ud')
+    const paths = ptyDaemonPaths(userData)
+    const wanted: Record<string, string | undefined> = { CLIMANGER_TEST_USERDATA: userData, ...env }
+    const saved = { ...process.env }
+    for (const [key, value] of Object.entries(wanted)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    }
+    const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+    try {
+        await client.ensure()
+    } finally {
+        for (const key of Object.keys(wanted)) {
+            if (saved[key] === undefined) delete process.env[key]
+            else process.env[key] = saved[key]
+        }
+    }
+    pids.push(client.daemon!.pid)
+    return { client, paths }
+}
+
+async function raw(paths: PtyDaemonPaths): Promise<Raw> {
+    const r = await rawClient(paths)
+    sockets.push(r.socket)
+    return r
+}
+
+// ── TerminalManager with the real TerminalMirror (1) ──
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+type IpcHandler = (event: unknown, ...args: any[]) => unknown
+/** The last TerminalManager's handlers (each one registers its own). */
+const ipcHandlers = new Map<string, IpcHandler>()
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+moduleWithLoad._load = function (request, parent, isMain) {
+    if (request === 'node-pty') return {}
+    if (request === 'electron') return { ipcMain: { handle: (name: string, fn: IpcHandler) => { ipcHandlers.set(name, fn) }, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
+    return realLoad.call(this, request, parent, isMain)
+}
+// Loaded afresh: another spec in this worker may have loaded it with an electron stub that drops IPC handlers.
+for (const key of Object.keys(require.cache)) if (/src[\\/]main[\\/](TerminalManager|TerminalMirror)\.ts$/.test(key)) delete require.cache[key]
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
+moduleWithLoad._load = realLoad
+
+async function waitFor<T>(read: () => T | Promise<T>, ok: (v: T) => boolean, ms: number): Promise<T> {
+    const until = Date.now() + ms
+    let v = await read()
+    while (!ok(v) && Date.now() < until) {
+        await sleep(100)
+        v = await read()
+    }
+    return v
+}
+
+function appWithMirror(): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; exits: Array<{ id: string; exit: any }> } {
+    const tm = new TerminalManager()
+    const mirror = new TerminalMirror(tm)
+    const exits: Array<{ id: string; exit: any }> = []
+    tm.events.on('exited', (id: string, exit: any) => exits.push({ id, exit }))
+    tm.setHistoryProvider({
+        prepare: async () => undefined,
+        snapshot: async () => null,
+        clear: () => undefined,
+        adopt: (id, snapshot) => mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+    })
+    return { tm, mirror, exits }
+}
+
+
+
+
+function appWith(seedLastScreen = true): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; prepared: Array<{ id: string; cols: number; rows: number; kept: any }> } {
+    const tm = new TerminalManager()
+    const mirror = new TerminalMirror(tm)
+    const prepared: Array<{ id: string; cols: number; rows: number; kept: any }> = []
+    const provider = {
+        // As index.ts: the last screen kept by the daemon is the restored history, under the marker.
+        prepare: async (id: string, cols: number, rows: number, kept?: { data: string; cols: number; rows: number }) => {
+            prepared.push({ id, cols, rows, kept })
+            if (seedLastScreen && kept?.data) await mirror.seed(id, { cols, rows }, kept.data, 'T404-RESTORED\r\n', { cols: kept.cols, rows: kept.rows })
+        },
+        snapshot: (id: string) => mirror.snapshot(id),
+        clear: () => undefined,
+        adopt: (id: string, snapshot: { data: string; cols: number; rows: number; title?: string | null }) =>
+            mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+    }
+    tm.setHistoryProvider(provider as Parameters<typeof tm.setHistoryProvider>[0])
+    return { tm, mirror, prepared }
+}
+
+function mirrorTerm(mirror: InstanceType<typeof TerminalMirror>, id: string): Terminal {
+    return (mirror as unknown as { mirrors: Map<string, { term: Terminal }> }).mirrors.get(id)!.term
+}
+
+function bufferText(term: Terminal): string {
+    const b = term.buffer.active
+    const lines: string[] = []
+
+test.afterEach(cleanup)
+
+const HEADER = 'HEADER1\r\nHEADER2\r\nHEADER3'
+
+function write(term: Terminal, data: string): Promise<void> {
+    return new Promise((resolve) => term.write(data, () => resolve()))
+}
+
+function visibleRows(term: Terminal): string[] {
+    const b = term.buffer.active
+    return Array.from({ length: term.rows }, (_, row) => (b.getLine(b.baseY + row)?.translateToString(true) ?? '').trimEnd())
+}
+
+/** Orca terminal-snapshot-serialize-roundtrip.test.ts — source, what the program writes next, the rows and cursor after. */
+const ROUND_TRIPS: Array<{ name: string; source: string; suffix: string; rows: string[]; cursor: [number, number] }> = [
+    { name: 'burst below the header inside a scroll region', source: `${HEADER}\x1b[4;8r\x1b[8;1H0123456789`, suffix: '\r\nburst1\r\nburst2', rows: ['HEADER1', 'HEADER2', 'HEADER3', '', '', '0123456789', 'burst1', 'burst2'], cursor: [6, 7] },
+    { name: 'with origin mode', source: `${HEADER}\x1b[4;8r\x1b[?6h\x1b[5;1H0123456789`, suffix: 'X\r\nburst1', rows: ['HEADER1', 'HEADER2', 'HEADER3', '', '', '0123456789', 'X', 'burst1'], cursor: [6, 7] },
+    { name: 'with a saved cursor', source: `${HEADER}\x1b[6;3H\x1b7\x1b[8;1H0123456789`, suffix: '\x1b8burst1', rows: ['HEADER1', 'HEADER2', 'HEADER3', '', '', '  burst1', '', '0123456789'], cursor: [8, 5] },
+    { name: 'on a row above the last written row', source: '\x1b[3;1Hzzz\x1b[1;1Habcdefghij', suffix: 'X', rows: ['abcdefghij', 'X', 'zzz', '', '', '', '', ''], cursor: [1, 1] },
+    { name: 'after a styled wide edge cell', source: `${HEADER}\x1b[4;8r\x1b[8;1H01234567\x1b[1;31m界\x1b[0;32m`, suffix: 'X', rows: ['HEADER1', 'HEADER2', 'HEADER3', '', '', '', '01234567界', 'X'], cursor: [1, 7] },
+    { name: 'after the edge was erased, keeping the saved cursor', source: `${HEADER}\x1b[6;3H\x1b7\x1b[4;8r\x1b[8;1H0123456789\x1b[44m\x1b[2K`, suffix: 'X\x1b8Y', rows: ['HEADER1', 'HEADER2', 'HEADER3', '', '', '  Y', '', 'X'], cursor: [3, 5] },
+    { name: 'a cursor placed after a full row (no wrap pending)', source: '0123456789\x1b[3;5H', suffix: '', rows: ['0123456789', '', '', '', '', '', '', ''], cursor: [4, 2] }
+]
+
+async function replayed(snapshot: string): Promise<Terminal> {
+    const term = new Terminal({ cols: 10, rows: 8, scrollback: 100, allowProposedApi: true })
+    await write(term, snapshot)
+    return term
+}
+
+test.describe('1: one snapshot serializer for the app mirror and the daemon (Orca terminal-serialize-absolute-cursor.ts)', () => {
+    for (const c of ROUND_TRIPS) {
+        test(`the shared serializer: ${c.name}`, async () => {
+            const source = new Terminal({ cols: 10, rows: 8, scrollback: 100, allowProposedApi: true })
+            const addon = new SerializeAddon()
+            source.loadAddon(addon as any)
+            await write(source, c.source)
+            const term = await replayed(serializeTerminal(addon as any, source as any, { scrollback: 100 }))
+            await write(term, c.suffix)
+            expect(visibleRows(term)).toEqual(c.rows)
+            expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual(c.cursor)
+        })
+
+        test(`the app mirror's snapshot: ${c.name}`, async () => {
+            const { mirror } = appWithMirror()
+            await mirror.adopt('m', { cols: 10, rows: 8 }, c.source)
+            const snap = await mirror.snapshot('m')
+            const term = await replayed(snap!.data)
+            await write(term, c.suffix)
+            expect(visibleRows(term)).toEqual(c.rows)
+            expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual(c.cursor)
+            mirror.detach('m')
+        })
+
+        test(`the daemon's attach snapshot: ${c.name}`, async () => {
+            const { client: owner, paths } = await startDaemon()
+            const printf = c.source.replace(/\\/g, '\\\\').replace(/\x1b/g, '\\033').replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/'/g, "'\\''").replace(/%/g, '%%')
+            const p = await owner.spawn({ id: 'tui', file: '/bin/sh', args: ['-c', `printf '${printf}'; sleep 120`], cwd: os.tmpdir(), cols: 10, rows: 8, env: SH_ENV })
+            pids.push(p.pid)
+            await sleep(800)
+            const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+            const taken = await app.attach('tui')
+            const term = await replayed(taken!.attach.snapshot)
+            app.disconnect()
+            owner.disconnect()
+            await write(term, c.suffix)
+            expect(visibleRows(term)).toEqual(c.rows)
+            expect([term.buffer.active.cursorX, term.buffer.active.cursorY]).toEqual(c.cursor)
+        })
+    }
+
+    test('a disk copy (excludeModes) carries no cursor restore — it becomes history above a new program', async () => {
+        const source = new Terminal({ cols: 10, rows: 8, scrollback: 100, allowProposedApi: true })
+        const addon = new SerializeAddon()
+        source.loadAddon(addon as any)
+        await write(source, `${HEADER}\x1b[4;8r\x1b[6;3H\x1b7\x1b[2;2H`)
+        expect(serializeTerminal(addon as any, source as any, { excludeModes: true, excludeAltBuffer: true })).toBe(addon.serialize({ excludeModes: true, excludeAltBuffer: true }))
+    })
+})
