@@ -3,8 +3,10 @@ import { socketFileName } from '../../src/main/ptyDaemon/protocol'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, activateSession, type LaunchResult, APP_ROOT, type SeedSession } from './helpers'
+
+const electronBinary = require('electron') as unknown as string
 
 /**
  * T393 — the terminal daemon (decision 0023) when things go wrong, and what it costs. Results go to
@@ -12,7 +14,8 @@ import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, activateS
  *
  *  crash      the daemon is SIGKILLed under a running app: what the terminal shows, whether its socket file is left,
  *             and whether a new session starts (a new daemon takes the dead endpoint over).
- *  two apps   a second app on the same userData while the first runs: both take the pty, both type into it.
+ *  two apps   a second app on the same userData while the first runs: since the eighth follow-up (#8) it hands over
+ *             to the first and quits; the shell is untouched.
  *  flood      a session prints `yes` for 10 s: daemon and app memory, and how long a quiet session takes to echo.
  *  idle 40    40 idle shells: daemon CPU % and RSS over 20 s.
  *
@@ -120,26 +123,29 @@ test.describe('T393 pty daemon failure paths', () => {
     })
 
     test('two apps: a second app on the same userData while the first runs', async () => {
+        // Since the eighth follow-up (#8, T406) a second launch on the same user data hands over to the first and quits.
         const { dir } = await launch('two', [{ id: 's-two', name: 'two' }])
         const page = ctx!.page
         const pidFile = path.join(dir, 'pid')
         await writeToTerminal(page, 's-two', `echo $$ > '${pidFile}'\r`)
         await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
         const shellPid = Number(fs.readFileSync(pidFile, 'utf8').trim())
-        second = await electron.launch({
-            args: [path.join(APP_ROOT, 'out/main/index.js')],
-            env: { ...process.env, CLIMANGER_TEST_USERDATA: ctx!.userDataDir, CLIMANGER_TERM_DEBUG: '1', CLIMANGER_TEST_HEADLESS: '1', CLIMANAGER_HOME: path.join(dir, 'manager2'), CODEX_HOME: path.join(dir, 'codex') } as Record<string, string>
+        const child = spawn(electronBinary, [path.join(APP_ROOT, 'out/main/index.js')], {
+            env: { ...process.env, CLIMANGER_TEST_USERDATA: ctx!.userDataDir, CLIMANGER_TEST_HEADLESS: '1', CLIMANAGER_HOME: path.join(dir, 'manager2'), CODEX_HOME: path.join(dir, 'codex') },
+            stdio: 'ignore'
         })
-        const page2: Page = await second.firstWindow()
-        await page2.waitForFunction(() => Boolean((window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().length), undefined, { timeout: 30_000 })
-        await page2.waitForTimeout(2000)
-        await writeToTerminal(page2, 's-two', 'echo T393-FROM-SECOND-$$\r')
-        await page2.waitForTimeout(1500)
-        const inFirst = (await termText(page, 's-two')).includes(`T393-FROM-SECOND-${shellPid}`)
-        const inSecond = (await termText(page2, 's-two')).includes(`T393-FROM-SECOND-${shellPid}`)
-        const shells = execFileSync('pgrep', ['-f', '-l', '--', '-zsh|zsh -l|zsh --login']).toString().split('\n').length
-        results.twoApps = { secondAppTookTheSamePty: inSecond, firstAppSawIt: inFirst, shellPid, shellsRoughCount: shells }
+        leftovers.push(child.pid!)
+        const exitCode = await Promise.race([
+            new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code))),
+            new Promise<'running'>((resolve) => setTimeout(() => resolve('running'), 20_000))
+        ])
+        const handedOver = await ctx!.app.evaluate(() => (globalThis as { __secondInstances?: number }).__secondInstances ?? 0)
+        await writeToTerminal(page, 's-two', 'echo T393-STILL-$$\r')
+        await expect.poll(() => termText(page, 's-two'), { timeout: 10_000 }).toContain(`T393-STILL-${shellPid}`)
+        results.twoApps = { secondLaunchExit: exitCode, handedOverToFirst: handedOver, shellPid }
         test.info().annotations.push({ type: 'two', description: JSON.stringify(results.twoApps) })
+        expect(exitCode, 'the second launch quits').toBe(0)
+        expect(handedOver, 'the first app was told').toBe(1)
     })
 
     test('flood and idle: daemon memory and CPU, quiet-session echo latency', async () => {
