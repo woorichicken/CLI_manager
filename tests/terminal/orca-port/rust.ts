@@ -8,7 +8,6 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import { spawn } from 'child_process'
-import { PTY_DAEMON_PROTOCOL } from '../../../src/main/ptyDaemon/protocol'
 import { useHarness, SHELL_ENV, alive, sleep, notBuilt, spawnLine, electronBinary, daemonEntry, RawClient } from './harness'
 
 test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () => {
@@ -34,13 +33,8 @@ test.describe('orca native/orca-terminal-host/tests/daemon_integration.rs', () =
             expect(alive(d.child.pid!)).toBe(true)
         })
 
-        // Ours adds the protocol and the start time (seventh review #1 — what a client checks before reading a live pid
-        // as this daemon); the first two lines are Orca's.
-        await test.step('b. daemon.pid is `<pid>\\n<generation>\\n<protocol>\\n<startedAtMs>\\n` and the generation is the hello\'s', async () => {
-            const lines = fs.readFileSync(`${d.paths.dir}/daemon.pid`, 'utf8').split('\n')
-            expect(lines.slice(0, 3)).toEqual([String(d.child.pid), generation, String(PTY_DAEMON_PROTOCOL)])
-            expect(Math.abs(Number(lines[3]) - Date.now()), 'started just now').toBeLessThan(60_000)
-            expect(lines.slice(4)).toEqual([''])
+        await test.step('b. daemon.pid is `<pid>\\n<generation>\\n` and the generation is the hello\'s', async () => {
+            expect(fs.readFileSync(`${d.paths.dir}/daemon.pid`, 'utf8')).toBe(`${d.child.pid}\n${generation}\n`)
         })
 
         const s1 = await test.step('c. spawn with a history seed answers ok with a numeric pid', async () => {

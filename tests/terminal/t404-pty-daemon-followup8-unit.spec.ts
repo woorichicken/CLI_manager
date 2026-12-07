@@ -317,3 +317,34 @@ test.describe('1b: the daemon checks its socket folder too (checkSocketFolder sh
         })
     }
 })
+
+test.describe('3: daemon.pid is Orca\'s two lines; what tells our daemon apart is in daemon.identity', () => {
+    test('daemon.pid holds the pid and the generation only; daemon.identity names the pid, the protocol and the start time', async () => {
+        const { client, paths } = await startDaemon()
+        const d = client.daemon!
+        expect(fs.readFileSync(path.join(paths.dir, 'daemon.pid'), 'utf8')).toBe(`${d.pid}\n${d.generation}\n`)
+        const identityFile = path.join(paths.dir, 'daemon.identity')
+        expect(fs.statSync(identityFile).mode & 0o777).toBe(0o600)
+        const identity = JSON.parse(fs.readFileSync(identityFile, 'utf8'))
+        expect(identity.pid).toBe(d.pid)
+        expect(identity.protocol).toBe(protocol.PTY_DAEMON_PROTOCOL)
+        expect(Math.abs(identity.startedAtMs - Date.now())).toBeLessThan(60_000)
+        expect(client.daemonAlive()).toBe(true)
+        client.disconnect()
+    })
+
+    test('an identity that names another pid, or another protocol, is not our daemon', async () => {
+        const { client, paths } = await startDaemon()
+        const identityFile = path.join(paths.dir, 'daemon.identity')
+        const identity = JSON.parse(fs.readFileSync(identityFile, 'utf8'))
+        fs.writeFileSync(identityFile, JSON.stringify({ ...identity, pid: identity.pid + 1 }))
+        expect(client.daemonAlive()).toBe(false)
+        fs.writeFileSync(identityFile, JSON.stringify({ ...identity, protocol: protocol.PTY_DAEMON_PROTOCOL + 1 }))
+        expect(client.daemonAlive()).toBe(false)
+        fs.rmSync(identityFile)
+        expect(client.daemonAlive()).toBe(false)
+        fs.writeFileSync(identityFile, JSON.stringify(identity))
+        expect(client.daemonAlive()).toBe(true)
+        client.disconnect()
+    })
+})
