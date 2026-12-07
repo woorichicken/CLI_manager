@@ -229,6 +229,8 @@ pnpm build && pnpm test:term
 4. **Shared** (`src/shared/`)
    - `types.ts`: Main/Renderer 공통 TypeScript 타입 정의
    - `terminalResize.ts`: `resizeKeepingBottom` — 높이만 바뀌는 resize 를 「화면 아래 기준」으로(줄 때 위 줄이 스크롤백으로, 늘 때 스크롤백에서 되돌림). 렌더러 xterm(`TerminalView`)과 main 미러(`TerminalMirror`)가 **같이** import 한다 — 두 사본이 다르게 줄이면 복원 히스토리가 사용자가 본 것과 달라진다(아래 렌더링 불변식 7)
+   - `terminalSnapshot.ts`: 터미널 히스토리·화면을 다시 그리는 이스케이프로(`serializeTerminal`) — 앱 미러(`TerminalMirror.snapshot`)와 데몬 미러(`ptyDaemonEntry` attach)가 **같이** import 한다. @xterm/addon-serialize 0.14 가 빼먹는 스크롤 영역(DECSTBM)·저장 커서(DECSC)·줄 끝 대기 커서를 덧붙인다(Orca 04039cd MIT `terminal-serialize-absolute-cursor.ts` 이식, T404 1·T398 3a·3b). `excludeModes`(디스크 사본·끝난 pty 화면)는 덧붙이지 않는다 — 새 프로그램 위 히스토리가 된다
+   - `src/main/ptyDaemon/socketFolder.ts`: `checkSocketFolder` — 소켓 폴더가 링크 아닌 내 0700 폴더인지. 앱 클라이언트(연결·데몬 시작 전)와 데몬(listen 전, 아니면 exit 3)이 같이 쓴다(T394 3·T404 1b)
    - `sessionLabels.ts`: 세션 역할(`role` — lead·work·talk·watch 고정 목록)·태그(`tags` — 자유 글) 읽기·정규화·거르기 순수 함수([`docs/decisions/0015`](docs/decisions/0015-session-role-and-tags.md)). main IPC `set-session-labels`·Control API(`POST /v1/sessions/:id/labels`·`GET /v1/sessions?role=&tag=`·MCP `set_session_labels`)·렌더러(사이드바 줄 아이콘 자리 `SessionRoleIcon` · 우클릭 `Role ▸`·`Edit Tags…` `SessionLabelMenuItems` · 탭 메뉴 `Role & Tags…` · 편집 창 `SessionLabelsDialog`(App 에 한 번) · All sessions 거르기 버튼 `SessionLabelFilter`, 역할·태그가 하나라도 있을 때만)가 같이 쓴다. 이름은 작업 요약 그대로
 
 ### 상세 레퍼런스

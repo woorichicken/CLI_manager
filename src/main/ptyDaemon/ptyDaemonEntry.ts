@@ -28,6 +28,7 @@ import { randomBytes } from 'crypto'
 import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../../shared/terminalSnapshot'
+import { checkSocketFolder } from './socketFolder'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from '../screenWipeGuard'
 import { resizeKeepingBottom } from '../../shared/terminalResize'
 import {
@@ -831,6 +832,14 @@ async function main(): Promise<void> {
     if (!dir || !socketPath) {
         log('CLIMANAGER_PTY_DAEMON_DIR / _SOCKET not set')
         process.exit(2)
+    }
+    try {
+        checkSocketFolder(socketPath)
+        fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 })
+        checkSocketFolder(socketPath)
+    } catch (e) {
+        log(String(e))
+        process.exit(3)
     }
     if ((await probe()) !== 'dead' && inode(socketPath) !== null) {
         log('another daemon serves this socket (or it cannot be told); exiting')
