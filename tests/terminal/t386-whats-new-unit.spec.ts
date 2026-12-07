@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { markWhatsNewSeen, unseenWhatsNew, whatsNewDue, type OnboardingState } from '../../src/shared/onboarding'
 import { skillInstallPaths, skillInstallPathsFor, AGENT_CLIS } from '../../src/shared/gettingStarted'
 import { DEFAULT_SHORTCUTS } from '../../src/shared/types'
-import { PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../src/shared/preview'
+import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../src/shared/preview'
 import { OnboardingStore } from '../../src/main/Onboarding'
 import { isRequestableSettingsTab } from '../../src/renderer/src/utils/openSettings'
 import { WHATS_NEW_IDS, WHATS_NEW_ITEMS, whatsNewItemsById } from '../../src/renderer/src/components/WhatsNew/whatsNewItems'
@@ -12,7 +12,7 @@ import { WHATS_NEW_IDS, WHATS_NEW_ITEMS, whatsNewItemsById } from '../../src/ren
  * as seen, and the Getting started card's skill check covering every folder the installer looks in.
  */
 
-const ITEMS = ['map', 'board', 'phone', 'remote-hosts']
+const ITEMS = ['map', 'board', 'phone', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback']
 const clear = { sessionShown: true, firstRunOpen: false, checklistShown: false }
 
 test.describe('table', () => {
@@ -30,11 +30,12 @@ test.describe('table', () => {
 
     test('the Preview mark follows decision 0022\'s list', () => {
         const preview = WHATS_NEW_ITEMS.filter((item) => item.preview).map((item) => item.id)
+        const pageFeature = (tabId: string): string => tabId.replace(/^app:/, '')
         const expected = WHATS_NEW_ITEMS.filter((item) => item.place.kind === 'page'
-            ? PREVIEW_TAB_PAGES.has(item.id)
-            : PREVIEW_SETTINGS_CATEGORIES.has(item.place.tab)).map((item) => item.id)
+            ? PREVIEW_TAB_PAGES.has(pageFeature(item.place.tabId)) || PREVIEW_SETTINGS_CATEGORIES.has(pageFeature(item.place.tabId))
+            : PREVIEW_SETTINGS_CATEGORIES.has(item.place.tab) || (item.id === 'keep-sessions' && PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts'))).map((item) => item.id)
         expect(preview).toEqual(expected)
-        expect(preview).toEqual(['map', 'board', 'remote-hosts'])
+        expect(preview).toEqual(['map', 'board', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback'])
     })
 
     test('items by id keep the order asked and skip unknown ids', () => {
@@ -47,7 +48,7 @@ test.describe('who sees what', () => {
         expect(unseenWhatsNew({}, ITEMS)).toEqual([])
         expect(unseenWhatsNew({ skippedAt: 1 }, ITEMS)).toEqual([])
         expect(unseenWhatsNew({ finishedAt: 1 }, ITEMS)).toEqual(ITEMS)
-        expect(unseenWhatsNew({ finishedAt: 1, whatsNewSeen: ['board', 'map'] }, ITEMS)).toEqual(['phone', 'remote-hosts'])
+        expect(unseenWhatsNew({ finishedAt: 1, whatsNewSeen: ['board', 'map'] }, ITEMS)).toEqual(ITEMS.filter((id) => id !== 'board' && id !== 'map'))
     })
 
     test('a row added later reaches only someone who has seen the rest', () => {
