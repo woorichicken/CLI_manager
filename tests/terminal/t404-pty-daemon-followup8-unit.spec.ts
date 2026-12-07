@@ -419,3 +419,36 @@ test.describe('4: the daemon makes its token (Orca daemon-endpoint-lifecycle.ts:
         client.disconnect()
     })
 })
+
+test.describe('9: a tombstone says when its program ended (exitedAt — optional, no protocol bump)', () => {
+    test('list and attach carry exitedAt; the app hands it to the history it lays down, and the marker says «ended»', async () => {
+        const { client: keeper, paths } = await startDaemon()
+        await keeper.spawn(shell('keep', 'sleep 120'))
+        keeper.disconnect()
+        const spawner = await raw(paths)
+        spawner.send({ t: 'spawn', rid: 1, ...shell('t9', 'echo T9-LAST; sleep 1; exit 3') })
+        await expect.poll(() => spawner.lines.some((m) => m.t === 'reply' && m.rid === 1), { timeout: 5_000 }).toBe(true)
+        spawner.socket.destroy()
+        const endedNear = Date.now() + 1_000
+        await sleep(3_000)
+        const probe = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        const listed = (await probe.list())?.find((t) => t.id === 't9')
+        probe.disconnect()
+        expect(listed?.exited?.exitCode).toBe(3)
+        const at = (listed?.exited as { exitedAt?: number } | null)?.exitedAt ?? 0
+        expect(Math.abs(at - endedNear), 'exitedAt is when the program ended, not when it was asked').toBeLessThan(1_000)
+
+        const { tm, prepared } = appWith()
+        tm.setPtyDaemon(new PtyDaemonClient(paths, { execPath: electronBinary, entry }), { spawnNew: true })
+        await (tm as any).attachView('t9', os.tmpdir(), 80, 24)
+        const kept = prepared.find((p) => p.id === 't9')?.kept as { exitedAt?: number } | undefined
+        expect(kept?.exitedAt).toBe(at)
+        tm.killAll()
+
+        const { restoredHistoryMarker } = await import('../../src/main/restoredHistoryMarker')
+        const ended = new Date(at)
+        const pad = (n: number): string => String(n).padStart(2, '0')
+        expect(restoredHistoryMarker(at, 'ended')).toContain(`ended ${ended.getFullYear()}-${pad(ended.getMonth() + 1)}-${pad(ended.getDate())} ${pad(ended.getHours())}:${pad(ended.getMinutes())}`)
+        expect(restoredHistoryMarker(at, 'saved')).toContain('saved ')
+    })
+})
