@@ -510,7 +510,8 @@ export type Trigger = { kind: 'slash'; prefix: '/' | '$'; query: string; start: 
 /**
  * `builtinsAtStartOnly` (Antigravity CLI 1.5.25, 75c9209c): agy runs a built-in (`/help`) only opening the message,
  * at offset 0 — a later one is words — but a skill anywhere after a space or a line break (it reads that skill's
- * SKILL.md; measured 2026-12-07). So offset 0 completes everything and any other `/` after whitespace skills only.
+ * SKILL.md; measured 2026-12-07). So offset 0 completes everything and any other `/` after whitespace skills only —
+ * unlike Claude, whose `/` opening a later line lists the built-ins too.
  */
 export function activeTrigger(text: string, caret: number, codex: boolean, builtinsAtStartOnly = false): Trigger | null {
     const before = text.slice(0, caret)
