@@ -376,7 +376,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         return { ...DEFAULT_PHONE, ...(saved?.phone ?? {}) }
     }
 
-    ipcMain.handle('phone-get-state', (): Promise<PhoneState> => server.refresh())
+    ipcMain.handle('phone-get-state', (_e, options: unknown): Promise<PhoneState> => server.refresh((options as { tailscale?: unknown } | undefined)?.tailscale === true))
     ipcMain.handle('phone-set-enabled', async (_e, enabled: unknown): Promise<PhoneState> => {
         const saved = (deps.store.get('settings') as UserSettings | undefined) ?? ({} as UserSettings)
         const next: PhoneSettings = { ...settings(), enabled: enabled === true }

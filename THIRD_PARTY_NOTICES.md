@@ -212,3 +212,11 @@ CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INC
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO
 USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## TybeDour «SongMoon 0061» (music in the intro film)
+
+- Project: ccMixter — «SongMoon 0061» by TybeDour, https://ccmixter.org/files/TybeDour/56125
+- Used for: the soundtrack of the first-run intro film (`src/renderer/src/assets/onboarding-intro.mp4`, 22.3 s,
+  cut to the film's bars and mixed with sound effects made for the film)
+- License: Creative Commons CC0 1.0 Universal (public domain dedication) — "The artist has waived all rights."
+  (track page, read 2026-12-07). No attribution is required; it is listed here for provenance.

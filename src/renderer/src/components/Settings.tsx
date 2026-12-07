@@ -7,6 +7,7 @@ import { Reorder } from 'framer-motion'
 import { v4 as uuidv4 } from 'uuid'
 import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
+import { AgentSkillSettings } from './AgentSkillSettings'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
@@ -588,9 +589,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         <h3 className="text-sm font-semibold text-white mb-3">Onboarding</h3>
                                         <div className="flex items-center justify-between">
                                             <div>
-                                                <p className="text-sm text-gray-300">Show Welcome Screen</p>
+                                                <p className="text-sm text-gray-300">Show Intro and Setup</p>
                                                 <p className="text-xs text-gray-500 mt-1">
-                                                    Display the setup guide on next launch
+                                                    Play the intro film, then the setup wizard
                                                 </p>
                                             </div>
                                             <button
@@ -1311,6 +1312,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                     config={settings.controlApi}
                                     onChange={(controlApi) => setSettings(prev => ({ ...prev, controlApi }))}
                                 />
+                            )}
+                            {activeCategory === 'agents' && (
+                                <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
                             {activeCategory === 'agents' && (
                                 <AgentIntegrationSettings
