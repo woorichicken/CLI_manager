@@ -60,7 +60,8 @@ Talked through with the person (rounds in the talk session, explainer
   phone server, Control API, mirror and status dots reach it with no new path.
 - **Names come from a label file the remote launcher writes on the host.** On every (re)connect the host's script (0018)
   writes `${CLIMANAGER_HOME:-~/.climanager}/host-sessions/<tmux name>.json` (folder 0700, file 0600):
-  `{ v, sessionId, name, cwd?, command?, from, at }` — the session's name and the Mac's name, no token, no transcript.
+  `{ v, sessionId, name, cwd?, command?, from, at }` (`at` = when the launcher was written) — the session's name and the
+  Mac's name, no token, no transcript. A label that cannot be written never stops the session from starting.
   The end kill removes it. A session with no label file is adopted under its tmux name.
 - **The adopter only ever removes what it adopted.** An adopted session is marked (`TerminalSession.hostTmux`); when its
   tmux session is gone, it is closed. When a person ends one by hand while the tmux session still runs, its name is
@@ -113,5 +114,7 @@ Talked through with the person (rounds in the talk session, explainer
   Korean, mode 0600), the end kill removes the file, parsing `tmux ls`, and the adopt/drop plan (own sessions, dismissed,
   gone, no label).
 - `tests/terminal/t421-host-sessions.spec.ts` — the app with a real tmux on a private socket folder: the switch adopts a
-  labelled `clim-*` session into «From other Macs», typing reaches the tmux pane, ending the tmux session removes it,
-  and ending the adopted session by hand leaves tmux running and does not adopt it again.
+  labelled and an unlabelled `clim-*` session into «From other Macs» (no AI mark), the Control API lists both, typing
+  reaches the tmux pane, a tmux session that ends takes its adopted session with it, and one ended by hand leaves tmux
+  running, is not adopted again, and is forgotten once its tmux session ends. Skipped without tmux (CI).
+- Not run: the phone page itself (its list is the same store the Control API read), and a real MacBook → mini pair.
