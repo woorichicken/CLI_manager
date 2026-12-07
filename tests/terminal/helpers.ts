@@ -698,3 +698,12 @@ export async function pollLoopCount(
         await page.waitForTimeout(1000)
     }
 }
+
+/** First run (onboarding-1206): the intro film's Skip, then the wizard's «Skip setup» — the Getting started card follows. */
+export async function skipFirstRunSetup(page: Page): Promise<void> {
+    const skipIntro = page.locator('[data-intro-skip]')
+    await skipIntro.waitFor({ state: 'visible', timeout: 30_000 })
+    await skipIntro.click()
+    await page.locator('[data-wizard-skip-setup]').first().click()
+    await page.locator('[data-setup-wizard]').waitFor({ state: 'detached' })
+}

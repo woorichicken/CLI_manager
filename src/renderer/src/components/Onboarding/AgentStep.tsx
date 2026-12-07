@@ -9,7 +9,7 @@ const MONO_MARK: ReadonlySet<AgentCli> = new Set<AgentCli>(['codex', 'agy', 'ope
 function statusText(status: AgentCliStatuses[AgentCli], checked: boolean, command: string): string {
     if (!checked) return 'Checking…'
     if (status === 'installed') return 'Installed'
-    if (status === 'missing') return `\`${command}\` not found in your shell`
+    if (status === 'missing') return `${command} not found in your shell`
     return 'Could not check'
 }
 

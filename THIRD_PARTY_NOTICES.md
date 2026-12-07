@@ -212,3 +212,11 @@ CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INC
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO
 USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Mixkit «Kraft Twerk» (music in the intro film)
+
+- Project: Mixkit (mixkit.co) — stock music track «Kraft Twerk»
+- Used for: the soundtrack of the first-run intro film (`src/renderer/src/assets/onboarding-intro.mp4`, 22.6 s,
+  cut to ten bars and mixed with effects)
+- License: Mixkit Stock Music Free License — to be confirmed for redistribution inside an app before a release
+  (onboarding-1207: the license text is not in this repository yet)

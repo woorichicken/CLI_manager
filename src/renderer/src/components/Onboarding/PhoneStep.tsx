@@ -66,7 +66,7 @@ export function PhoneStep({ onPhoneEnabled, onBack, onFinish, finishing }: Phone
                             className={`relative h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:opacity-40 ${on ? 'bg-emerald-500' : 'bg-white/20'}`}
                             data-wizard-phone-toggle
                         >
-                            <span className={`absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-[2px]'}`} />
+                            <span className={`absolute left-0 top-[2px] h-[14px] w-[14px] rounded-full bg-white transition-transform ${on ? 'translate-x-4' : 'translate-x-[2px]'}`} />
                         </button>
                     </div>
                 )}

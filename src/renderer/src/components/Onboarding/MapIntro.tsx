@@ -56,7 +56,7 @@ export function MapIntroCoach({ onClose, mapKey }: { onClose: () => void; mapKey
         return () => window.removeEventListener('keydown', onKey, true)
     }, [])
     return (
-        <div className="fixed right-8 top-28 z-[62] w-[330px] rounded-xl border border-purple-400/50 bg-[#1a1a22] p-4 text-[13px] leading-relaxed shadow-2xl" role="dialog" aria-label="This is your Map" data-map-intro-coach>
+        <div className="fixed bottom-16 right-8 z-[62] w-[330px] rounded-xl border border-purple-400/50 bg-[#1a1a22] p-4 text-[13px] leading-relaxed shadow-2xl" role="dialog" aria-label="This is your Map" data-map-intro-coach>
             <h4 className="mb-1.5 text-[15px] font-semibold text-gray-100">This is your Map</h4>
             <SampleMap />
             <p className="mb-2.5 text-gray-300">

@@ -2,12 +2,12 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { closeApp, launchAppWithWorkspaces, REPO_ROOT, termText, writeToTerminal, type LaunchResult } from './helpers'
+import { closeApp, launchAppWithWorkspaces, REPO_ROOT, skipFirstRunSetup, termText, writeToTerminal, type LaunchResult } from './helpers'
 
 /**
  * T159 Getting started (fb-1120b tutorial decision 3) — the first-run checklist and the folder
  * "+" menu's built-in Claude Code / Codex / Antigravity rows, in the real app:
- *  - the card appears only after the welcome screen's Continue (existing users never see it),
+ *  - the card appears only after the first run's «Skip setup» (existing users never see it),
  *  - each tick comes from what happened: a folder added through the picker, `claude` running in
  *    the foreground of a session opened from the built-in row, a first message in its transcript,
  *  - the card moves from the empty main pane to the sidebar foot once a session is open, and
@@ -110,11 +110,11 @@ test.describe('T159 Getting started', () => {
         const compact = page.locator('[data-getting-started="compact"]')
 
         // Welcome screen first; no card behind it
-        const accept = page.getByRole('button', { name: /Accept and Continue/ })
-        await expect(accept).toBeVisible({ timeout: 30_000 })
+        // The intro film first (onboarding-1206), then the wizard; «Skip setup» is what brings the card
+        await expect(page.locator('[data-intro-film]')).toBeVisible({ timeout: 30_000 })
         await expect(card).toHaveCount(0)
         await shot(page, '0-welcome')
-        await accept.click()
+        await skipFirstRunSetup(page)
 
         await expect(card).toBeVisible()
         await expect(card.locator('[data-getting-started-count]')).toHaveText('0/4')
@@ -243,7 +243,7 @@ test.describe('T159 Getting started', () => {
         // Settings › General › Onboarding → Continue → the card, with the folder already ticked
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('1/4', { timeout: 10_000 })
@@ -273,7 +273,7 @@ test.describe('T159 Getting started', () => {
 
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('3/4')
@@ -305,7 +305,7 @@ test.describe('T159 Getting started', () => {
 
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('4/4')
@@ -342,7 +342,7 @@ test.describe('T159 Getting started', () => {
         await expect(page.locator('[data-getting-started]')).toHaveCount(0)
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByRole('button', { name: 'Show Again' }).click()
-        await page.getByRole('button', { name: /Accept and Continue/ }).click()
+        await skipFirstRunSetup(page)
         const card = page.locator('[data-getting-started="full"]')
         await expect(card).toBeVisible({ timeout: 15_000 })
         await expect(card.locator('[data-getting-started-count]')).toHaveText('4/4')
