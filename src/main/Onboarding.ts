@@ -76,7 +76,7 @@ export interface SkillInstallerDeps {
     home?: () => string
     run?: InstallShell
     exists?: (path: string) => boolean
-    /** test mode: `ok` writes the skill where the CLI would, `fail:<text>`, `no-npx`, `timeout`; unset refuses */
+    /** test mode: `ok` writes the skill where the CLI would, `fail:<text>`, `no-npx`, `timeout`, `real` runs it (a fake HOME only); unset refuses */
     fake?: string
     testMode?: boolean
 }
@@ -112,7 +112,7 @@ export class SkillInstaller {
     }
 
     private async execute(agent: AgentCli): Promise<ShellRun> {
-        if (this.deps.testMode) return this.fakeRun(agent)
+        if (this.deps.testMode && this.deps.fake !== 'real') return this.fakeRun(agent)
         return (this.deps.run ?? runLoginShell)(this.deps.shell, skillInstallCommandFor(agent), INSTALL_TIMEOUT_MS)
     }
 

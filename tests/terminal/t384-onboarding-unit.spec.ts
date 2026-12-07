@@ -135,5 +135,7 @@ test.describe('skill installer', () => {
         expect(await fake.install('claude')).toEqual({ status: 'installed', path: path.join(home, '.claude/skills/climanager-session/SKILL.md') })
         expect(await new SkillInstaller({ shell: 'sh', home: () => home, run, testMode: true, fake: 'no-npx' }).install('codex')).toMatchObject({ reason: 'no-npx' })
         expect(ran).toBe(0)
+        const real = new SkillInstaller({ shell: 'sh', home: () => home, run: writer('.agents/skills'), testMode: true, fake: 'real' })
+        expect(await real.install('codex')).toMatchObject({ status: 'installed' })
     })
 })
