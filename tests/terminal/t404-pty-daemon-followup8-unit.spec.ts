@@ -452,3 +452,28 @@ test.describe('9: a tombstone says when its program ended (exitedAt — optional
         expect(restoredHistoryMarker(at, 'saved')).toContain('saved ')
     })
 })
+
+test.describe('QA-02: a socket file deleted while the daemon runs (qa/pty-daemon-usecases-1207 X07)', () => {
+    test('the daemon puts its socket back, and the next app takes over the same shell instead of starting a second daemon', async () => {
+        const { client, paths } = await startDaemon()
+        const daemon = client.daemon!.pid
+        const p = await client.spawn(shell('q2', 'sleep 120'))
+        pids.push(p.pid)
+        client.disconnect()
+        fs.rmSync(paths.socket)
+        await sleep(2_500)
+        const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = path.dirname(paths.dir)
+        try {
+            await next.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        if (next.daemon!.pid !== daemon) pids.push(next.daemon!.pid)
+        expect(next.daemon!.pid, 'the same daemon answers').toBe(daemon)
+        const taken = await next.attach('q2')
+        expect(taken?.attach.pid, 'the same shell').toBe(p.pid)
+        taken?.pty.confirmAttached()
+        next.disconnect()
+    })
+})
