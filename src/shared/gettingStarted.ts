@@ -28,10 +28,15 @@ export const SKILL_NAME = 'climanager-session'
 
 export const AI_CONTROL_API_DOCS_URL = 'https://climanager.solhun.com/docs/ai-control-api'
 
-/** Where an installed skill shows up for Claude Code, the shared agents folder and Codex (symlinks count). */
+/**
+ * Where an installed skill shows up (symlinks count): Claude Code, the shared agents folder (Codex, OpenCode),
+ * Codex's own, and Antigravity's — `skills add -g -a antigravity` writes to `~/.gemini/config/skills` (skills 1.10.1).
+ */
 export function skillInstallPaths(home: string): string[] {
-    return ['.claude', '.agents', '.codex'].map((dir) => `${home}/${dir}/skills/${SKILL_NAME}/SKILL.md`)
+    return ['.claude/skills', '.agents/skills', '.codex/skills', '.gemini/config/skills'].map((dir) => `${home}/${dir}/${SKILL_NAME}/SKILL.md`)
 }
+
+export const CONTROL_API_WARNING = 'Turning it on starts a server on this Mac only (127.0.0.1, token-protected). An agent can then open, read and type into sessions here — including ones you opened.'
 
 /** What the «Connect an AI agent» step looks at right now; not stored — read again on every check. */
 export interface AiConnectStatus {
@@ -129,9 +134,15 @@ export function unknownAgentCliStatuses(): AgentCliStatuses {
  * starts the same program (`claude --model …`), so the menu does not list Claude twice.
  * An alias template (`cldy`) is not recognised here and leaves both rows in.
  */
-export function builtinTemplatesFor(custom: readonly TerminalTemplate[]): (TerminalTemplate & { agent: AgentCli })[] {
+export function builtinTemplatesFor(custom: readonly TerminalTemplate[], mainAgent?: AgentCli): (TerminalTemplate & { agent: AgentCli })[] {
     const covered = new Set(custom.map((template) => agentOfCommand(template.command)).filter(Boolean))
-    return BUILTIN_AGENT_TEMPLATES.filter((template) => !covered.has(template.agent))
+    const rows = BUILTIN_AGENT_TEMPLATES.filter((template) => !covered.has(template.agent))
+    if (!mainAgent) return rows
+    return [...rows.filter((row) => row.agent === mainAgent), ...rows.filter((row) => row.agent !== mainAgent)]
+}
+
+export function builtinTemplateOf(agent: AgentCli): TerminalTemplate & { agent: AgentCli } {
+    return BUILTIN_AGENT_TEMPLATES.find((template) => template.agent === agent) ?? BUILTIN_AGENT_TEMPLATES[0]
 }
 
 /** A folder the person added themselves: not Home, Playground, a worktree child or one the Control API registered. */

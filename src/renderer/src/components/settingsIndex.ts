@@ -39,7 +39,7 @@ export interface SettingsEntry {
 const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'general', title: 'Appearance', keywords: 'theme light dark colour color' },
     { category: 'general', title: 'Feedback Mode', keywords: 'feedback report widget bug' },
-    { category: 'general', title: 'Show Welcome Screen', keywords: 'onboarding welcome tutorial getting started' },
+    { category: 'general', title: 'Show Intro and Setup', keywords: 'onboarding welcome intro film video setup wizard tutorial getting started' },
     { category: 'general', title: 'Status Command', keywords: 'status queues queue command monitor' },
     { category: 'keyboard', title: 'Keyboard Shortcuts', keywords: 'shortcut shortcuts key keys binding bindings hotkey' },
     { category: 'sidebar', title: 'Sidebar Font Size', keywords: 'font size text' },

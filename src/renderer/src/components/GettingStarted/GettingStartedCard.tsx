@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, X, FolderPlus, Power, Copy, BookOpen } from 'lucide-react'
-import { gettingStartedReplayedDone, stepsOf, type GettingStartedState, type GettingStartedStep } from '../../../../shared/gettingStarted'
+import { CONTROL_API_WARNING, gettingStartedReplayedDone, stepsOf, type GettingStartedState, type GettingStartedStep } from '../../../../shared/gettingStarted'
 
 const COPIED_NOTICE_MS = 1800
 
@@ -59,7 +59,7 @@ function ConnectAiActions({ state, onTurnOnControlApi, onCopyInstallCommand, onO
         <div className="mt-1.5 space-y-1.5" data-getting-started-ai>
             {!apiOn && (
                 <div className="text-[11px] text-gray-400 leading-snug" data-getting-started-ai-warning>
-                    Turning it on starts a server on this Mac only (127.0.0.1, token-protected). An agent can then open, read and type into sessions here — including ones you opened.
+                    {CONTROL_API_WARNING}
                 </div>
             )}
             <div className="flex flex-wrap gap-1.5">

@@ -12,7 +12,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
+import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
@@ -41,7 +41,10 @@ import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
-import { Onboarding } from './components/Onboarding'
+import { FirstRun, type WizardResult } from './components/Onboarding'
+import { MapIntroCoach, MapIntroTip } from './components/Onboarding/MapIntro'
+import { setMainAgent } from './hooks/useMainAgent'
+import { mapIntroDue, type OnboardingState } from '../../shared/onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
 import { FeedbackGate } from './components/Feedback/FeedbackGate'
@@ -58,7 +61,7 @@ import { parentSessionsOf, sessionsBelow, threadSessionIds, unlistedSessionIds, 
 import { endChoice, endSessionPrompt } from './utils/endSessionPrompt'
 import { setSessionCatalog } from './utils/sessionMentions'
 import { setScreenStatusOptions } from './hooks/useSessionScreenStatus'
-import { setActiveShortcuts, useShortcutHint } from './utils/shortcutHints'
+import { setActiveShortcuts, useShortcutHint, useShortcutKeys } from './utils/shortcutHints'
 import { useSessionTabs } from './hooks/useSessionTabs'
 import { SessionTabBar, type SessionTabEntry } from './components/SessionTabs/SessionTabBar'
 import type { SessionTabMenuActions } from './components/SessionTabs/SessionTabMenu'
@@ -80,7 +83,7 @@ import { zoomFocusedMap } from './utils/mapZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
-import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND } from '../../shared/gettingStarted'
+import { AI_CONTROL_API_DOCS_URL, SKILL_INSTALL_COMMAND, builtinTemplateOf } from '../../shared/gettingStarted'
 import { pluginsKeptAfterFailedRestart, pluginsWithPanel } from '../../shared/plugins'
 import { useGettingStarted } from './hooks/useGettingStarted'
 import { OPEN_SETTINGS_EVENT } from './utils/openSettings'
@@ -100,6 +103,7 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_LINK_NOTICE_MS = 4000
+const MAP_TIP_DELAY_MS = 1500
 /** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
 const NO_SESSION_TABS: SessionTabEntry[] = []
 /** How long to keep trying to focus a terminal that is still being shown. */
@@ -345,6 +349,9 @@ function App() {
 
     // Onboarding state
     const [showOnboarding, setShowOnboarding] = useState(false)
+    const [onboarding, setOnboarding] = useState<OnboardingState>({})
+    const [mapTipOpen, setMapTipOpen] = useState(false)
+    const [mapCoachOpen, setMapCoachOpen] = useState(false)
 
     // Update notification state
     const [showUpdateNotification, setShowUpdateNotification] = useState(false)
@@ -459,6 +466,38 @@ function App() {
     // First-run checklist (fb-1120b) — the main window only; `workspaces` changing asks main again at once
     const gettingStarted = useGettingStarted(isMainAppWindow && sessionsRestored, workspaces)
     const gettingStartedState = showOnboarding ? null : gettingStarted.state
+    const shortcutKeys = useShortcutKeys()
+
+    useEffect(() => {
+        if (!isMainAppWindow) return
+        let alive = true
+        window.api.onboardingGet().then((state) => {
+            if (!alive) return
+            setOnboarding(state)
+            setMainAgent(state.mainAgent)
+        }).catch(() => {})
+        return () => { alive = false }
+    }, [isMainAppWindow])
+
+    const mapTipDue = isMainAppWindow && mapIntroDue(onboarding, {
+        sessionShown: !!activeSession && !pluginTabs.activeId,
+        firstRunOpen: showOnboarding,
+        checklistShown: !!gettingStartedState
+    })
+    useEffect(() => {
+        if (!mapTipDue) return
+        const timer = window.setTimeout(() => {
+            setMapTipOpen(true)
+            void window.api.onboardingMapIntroShown().then(setOnboarding).catch(() => {})
+        }, MAP_TIP_DELAY_MS)
+        return () => window.clearTimeout(timer)
+    }, [mapTipDue])
+    const mapWasFront = useRef(false)
+    useEffect(() => {
+        const front = pluginTabs.activeId === MAP_TAB_ID
+        if (mapWasFront.current && !front) setMapCoachOpen(false)
+        mapWasFront.current = front
+    }, [pluginTabs.activeId])
 
     // Authoritative status from official CLI hooks. Arrives independently of
     // the screen heuristic and always wins, including for the session that is
@@ -751,11 +790,26 @@ function App() {
         return cleanup
     }, [])
 
-    const handleOnboardingComplete = () => {
+    const handleFirstRunDone = async (result: WizardResult): Promise<void> => {
+        const { onboarding: next } = await window.api.onboardingFinish({ mainAgent: result.mainAgent, skipped: result.skipped })
+        setOnboarding(next)
+        setMainAgent(next.mainAgent)
         setShowOnboarding(false)
         setSettings(prev => ({ ...prev, hasCompletedOnboarding: true }))
-        // the welcome screen's Continue is what shows the Getting started card (first run or a replay)
-        void gettingStarted.begin()
+        void gettingStarted.refresh()
+        if (result.skipped || !result.workspace) return
+        if (result.agentFound) {
+            const template = builtinTemplateOf(result.mainAgent)
+            await handleAddSession(result.workspace.id, 'regular', undefined, template.command, template.name, template.id)
+        } else {
+            await handleAddSession(result.workspace.id, 'regular', undefined, '', 'Terminal')
+        }
+    }
+
+    const handleFirstRunFolder = (workspace: Workspace, added: boolean): void => {
+        if (!added) return
+        setWorkspaces(prev => prev.some(w => w.id === workspace.id) ? prev : [...prev, workspace])
+        setWorkspaceOrder(prev => prev.includes(workspace.id) ? prev : [...prev, workspace.id])
     }
 
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
@@ -2159,7 +2213,31 @@ function App() {
 
     return (
         <div className="flex h-screen w-screen bg-transparent">
-            {showOnboarding && <Onboarding onComplete={handleOnboardingComplete} />}
+            {showOnboarding && (
+                <FirstRun
+                    workspaces={workspaces}
+                    previousAgent={onboarding.mainAgent}
+                    onFolderAdded={handleFirstRunFolder}
+                    onTurnOnControlApi={handleTurnOnControlApi}
+                    controlApiError={controlApiError}
+                    onPhoneEnabled={(enabled) => setSettings(prev => ({ ...prev, phone: { ...DEFAULT_PHONE, ...(prev.phone ?? {}), enabled } }))}
+                    onDone={handleFirstRunDone}
+                />
+            )}
+            {mapTipOpen && (
+                <MapIntroTip
+                    mapKey={shortcutKeys('openMap') || null}
+                    onClose={() => setMapTipOpen(false)}
+                    onShow={() => {
+                        setMapTipOpen(false)
+                        setMapCoachOpen(true)
+                        requestAppPageTab(MAP_TAB_ID, 'Map')
+                    }}
+                />
+            )}
+            {mapCoachOpen && pluginTabs.activeId === MAP_TAB_ID && (
+                <MapIntroCoach mapKey={shortcutKeys('openMap') || null} onClose={() => setMapCoachOpen(false)} />
+            )}
 
             {installingUpdate ? (
                 <BusyOverlay

@@ -29,7 +29,7 @@ function Toggle({ on, onClick, disabled }: { on: boolean; onClick: () => void; d
     )
 }
 
-function CommandLine({ text, testId }: { text: string; testId: string }) {
+export function CommandLine({ text, testId }: { text: string; testId: string }) {
     const [copied, setCopied] = useState(false)
     return (
         <div className="flex items-start gap-2">
@@ -49,7 +49,7 @@ function CommandLine({ text, testId }: { text: string; testId: string }) {
     )
 }
 
-function Qr({ text }: { text: string }) {
+export function Qr({ text }: { text: string }) {
     const src = useMemo(() => {
         const qr = qrcode(0, 'M')
         qr.addData(text)

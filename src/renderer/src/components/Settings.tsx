@@ -588,9 +588,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                         <h3 className="text-sm font-semibold text-white mb-3">Onboarding</h3>
                                         <div className="flex items-center justify-between">
                                             <div>
-                                                <p className="text-sm text-gray-300">Show Welcome Screen</p>
+                                                <p className="text-sm text-gray-300">Show Intro and Setup</p>
                                                 <p className="text-xs text-gray-500 mt-1">
-                                                    Display the setup guide on next launch
+                                                    Play the intro film, then the setup wizard
                                                 </p>
                                             </div>
                                             <button

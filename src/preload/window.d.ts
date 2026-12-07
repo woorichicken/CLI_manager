@@ -6,7 +6,8 @@ import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
-import type { AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
+import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
+import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 declare global {
@@ -72,6 +73,13 @@ declare global {
             gettingStartedBegin: () => Promise<GettingStartedState | null>
             gettingStartedDismiss: () => Promise<GettingStartedState | null>
             gettingStartedCheck: () => Promise<GettingStartedState | null>
+            onboardingGet: () => Promise<OnboardingState>
+            onboardingFinish: (finish: OnboardingFinish) => Promise<{ onboarding: OnboardingState; gettingStarted: GettingStartedState | null }>
+            onboardingMapIntroShown: () => Promise<OnboardingState>
+            onboardingAiStatus: () => Promise<{ apiOn: boolean; skillPath: string | null }>
+            onboardingInstallSkill: (agent: AgentCli) => Promise<SkillInstallResult>
+            onboardingPickFolder: () => Promise<string | null>
+            onboardingAddFolder: (path: string) => Promise<IPCResult<{ workspace: Workspace; added: boolean }>>
             agentCliStatus: () => Promise<AgentCliStatuses>
 
             // Split Terminal View
@@ -298,7 +306,7 @@ declare global {
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
-            getPhoneState: () => Promise<PhoneState>
+            getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>
             setPhoneEnabled: (enabled: boolean) => Promise<PhoneState>
             startPhonePairing: (role: 'drive' | 'watch') => Promise<PhoneState>
             cancelPhonePairing: () => Promise<PhoneState>
