@@ -12,8 +12,8 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *  - Agents on → «2 turns hidden» + Show → the turns, the chip off, the last turn in view;
  *  - Mine on → «Only your messages are shown — none of these 2 turns is yours.» + Show all;
  *  - Mine and Agents on (neither alone brings a turn back) → Show all turns both off;
- *  - Settings › Chat «Messages from other sessions: Hide», with Agents left on from before → both named, Show turns Agents
- *    off, Open Settings opens Settings on Chat;
+ *  - Settings › Chat «Messages from other sessions: Hide», with Agents left on from before → named, no Show (Agents off
+ *    would show nothing), Open Settings opens Settings on Chat; Dim there → Agents' notice and Show;
  *  - the phone (390, touch): the same notice and Show; with the Settings choice, words only («on the Mac»), no button.
  * On origin/main the pane is blank (no `chat-filtered-out`): the soft checks fail and the run goes on, the chips taking
  * the notice's place, so `T389_LABEL=before` keeps the before shots. T389_SHOTS=<folder> keeps `r2-<label>-<case>.png`.
@@ -116,7 +116,7 @@ test('T389 7eb79e75: a chat whose filters hide every turn says so, and turns the
     await expect(agents).toHaveAttribute('aria-pressed', 'true')
     await expect(leadBubble(chat)).toHaveCount(0)
     await shot(page, 'agents')
-    await expect.soft(chat.getByTestId('chat-filtered-out')).toHaveAttribute('data-off', 'agents')
+    await expect.soft(chat.getByTestId('chat-filtered-out')).toHaveAttribute('data-on', 'agents')
     await pressNotice(chat, /^2 turns hidden — what other sessions sent/, 'Show', () => agents.click())
     await expect(agents).toHaveAttribute('aria-pressed', 'false')
     await expect(leadBubble(chat)).toHaveCount(1)
@@ -134,7 +134,7 @@ test('T389 7eb79e75: a chat whose filters hide every turn says so, and turns the
     // Mine and Agents: neither alone brings a turn back — Show all turns both off
     await mine.click()
     await agents.click()
-    await expect.soft(chat.getByTestId('chat-filtered-out')).toHaveAttribute('data-off', 'mine agents')
+    await expect.soft(chat.getByTestId('chat-filtered-out')).toHaveAttribute('data-on', 'mine agents')
     await shot(page, 'mine-agents')
     await pressNotice(chat, /Only your messages are shown, and what other sessions sent is hidden/, 'Show all', async () => { await mine.click(); await agents.click() })
     await expect(mine).toHaveAttribute('aria-pressed', 'false')
@@ -152,26 +152,28 @@ test('T389 7eb79e75: a chat whose filters hide every turn says so, and turns the
     await expect(chat.getByTestId('chat-composer')).toBeVisible()
     await expect(agents).toHaveCount(0)
     const notice = chat.getByTestId('chat-filtered-out')
-    await expect.soft(notice).toHaveAttribute('data-off', 'agents settings', { timeout: 5000 })
+    await expect.soft(notice).toHaveAttribute('data-on', 'agents settings', { timeout: 5000 })
     await expect.soft(notice.getByTestId('chat-filtered-out-settings')).toHaveText('Settings › Chat › Messages from other sessions is set to Hide.')
+    // Agents off would show nothing while the Settings choice hides the same turns: no Show, only Open Settings
+    await expect(notice.getByTestId('chat-filtered-out-show')).toHaveCount(0)
     await shot(page, 'settings-agents')
     if ((await notice.count()) > 0) {
-        await notice.getByTestId('chat-filtered-out-show').click()
-        expect(await page.evaluate(() => localStorage.getItem('chat-hide-agents-all'))).toBe('false')
-        await expect(notice).toHaveAttribute('data-off', 'settings')
-        await expect(notice.getByTestId('chat-filtered-out-show')).toHaveCount(0)
-        await shot(page, 'settings')
         await notice.getByTestId('chat-filtered-out-settings-open').click()
     } else {
         await page.keyboard.press('Meta+Comma')
         await page.getByTestId('settings-category-chat').click()
     }
-    // Open Settings: Settings, on Chat — Dim there brings the turns back
+    // Open Settings: Settings, on Chat — Dim there; Agents, still on from before, is what hides them now
     const dim = page.getByTestId('chat-setting-other-sessions-dim')
     await expect(dim).toBeVisible({ timeout: 5000 })
     await expect(page.getByTestId('chat-setting-other-sessions-hide')).toHaveAttribute('aria-checked', 'true')
     await dim.click()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(agents).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 })
+    await expect.soft(notice).toHaveAttribute('data-on', 'agents', { timeout: 5000 })
+    await shot(page, 'settings-then-agents')
+    await pressNotice(chat, /^2 turns hidden/, 'Show', () => agents.click())
+    await expect(agents).toHaveAttribute('aria-pressed', 'false')
     await expect(leadBubble(chat)).toHaveCount(1, { timeout: 5000 })
     await expect(chat.getByTestId('chat-filtered-out')).toHaveCount(0)
 })
@@ -228,7 +230,7 @@ test('T389 7eb79e75 on the phone (390): the notice and Show; the Settings choice
     await phone.reload()
     await expect(chat.getByTestId('chat-composer')).toBeVisible({ timeout: 20_000 })
     await expect(leadBubble(chat)).toHaveCount(0, { timeout: 10_000 })
-    await expect.soft(notice).toHaveAttribute('data-off', 'settings', { timeout: 10_000 })
+    await expect.soft(notice).toHaveAttribute('data-on', 'settings', { timeout: 10_000 })
     await expect.soft(notice.getByTestId('chat-filtered-out-settings')).toHaveText('Settings › Chat › Messages from other sessions is set to Hide on the Mac.')
     await expect(notice.getByTestId('chat-filtered-out-settings-open')).toHaveCount(0)
     await expect(notice.getByTestId('chat-filtered-out-show')).toHaveCount(0)

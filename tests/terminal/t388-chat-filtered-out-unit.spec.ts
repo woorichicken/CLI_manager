@@ -6,15 +6,16 @@ import type { ConversationTurn } from '../../src/shared/conversation'
  * T388 — fb-1206 7eb79e75 «화면이 렌더링 안 되는 듯» (Agents hidden left a chat blank), unit (no Electron).
  *
  * `turnsFilteredOut(turns, filters)`: null while a turn is drawn or there are none (the old «No conversation yet» stays);
- * when every turn is hidden, how many the filters hide and the fewest filters to turn off — one that brings a turn back
- * on its own first (mine · agents · settings), both when neither does. Stop's prompts are not counted and never offered.
+ * when every turn is hidden: how many the filters hide (and of them, «Mine»), the filters on that hide any, and whether
+ * turning off every chip (Mine, Agents) brings a turn back — not while the Settings choice still hides the same turns.
+ * Stop's prompts are not counted and never offered.
  * `turnShown` is the rule the chat draws with. On origin/main neither function exists.
  */
 
 const api = chatLib as unknown as Record<string, unknown>
 
 type Filters = { onlyMine: boolean; hideAgents: boolean; hideBySettings: boolean; hiddenTurns?: ReadonlySet<number>; apiReplies?: ReadonlySet<number> }
-type Result = { hidden: number; off: string[] } | null
+type Result = { hidden: number; hiddenByMine: number; on: string[]; chipsReveal: boolean } | null
 
 const user = (text: string, via?: string): ConversationTurn => ({ role: 'user', ts: null, parts: [{ kind: 'text', text }], ...(via ? { via: { kind: 'api', from: via } } : {}) }) as ConversationTurn
 const answer = (text: string): ConversationTurn => ({ role: 'assistant', ts: null, parts: [{ kind: 'text', text }] }) as ConversationTurn
@@ -53,41 +54,45 @@ test.describe('T388 a chat whose filters hide every turn', () => {
     })
 
     test('«Agents hidden»: every turn came from another session → those turns, and Show turns Agents off', () => {
-        expect(judge(onlyFromLead, { hideAgents: true })).toEqual({ hidden: 4, off: ['agents'] })
+        expect(judge(onlyFromLead, { hideAgents: true })).toEqual({ hidden: 4, hiddenByMine: 0, on: ['agents'], chipsReveal: true })
         expect(shownCount(onlyFromLead, { hideAgents: true })).toBe(0)
     })
 
-    test('Settings «Messages from other sessions: Hide» → the same turns, and the Settings choice', () => {
-        expect(judge(onlyFromLead, { hideBySettings: true })).toEqual({ hidden: 4, off: ['settings'] })
+    test('Settings «Messages from other sessions: Hide» → the same turns; no chip to press', () => {
+        expect(judge(onlyFromLead, { hideBySettings: true })).toEqual({ hidden: 4, hiddenByMine: 0, on: ['settings'], chipsReveal: false })
     })
 
-    test('«Mine» with nothing of the person\'s → Show all turns Mine off', () => {
-        expect(judge(answersOnly, { onlyMine: true })).toEqual({ hidden: 2, off: ['mine'] })
-        expect(judge([answer('Hi.')], { onlyMine: true })).toEqual({ hidden: 1, off: ['mine'] })
+    test('«Mine» with nothing of the person\'s → the turns Mine hides, Show all', () => {
+        expect(judge(answersOnly, { onlyMine: true })).toEqual({ hidden: 2, hiddenByMine: 2, on: ['mine'], chipsReveal: true })
+        expect(judge([answer('Hi.')], { onlyMine: true })).toEqual({ hidden: 1, hiddenByMine: 1, on: ['mine'], chipsReveal: true })
     })
 
-    test('two on, one of them enough: that one alone', () => {
-        // Mine and Agents on, a plain answer there: Mine off shows it, Agents off would not
+    test('Mine and Agents both hide: Show all turns both off, so nothing stays hidden by either (review 1)', () => {
+        // a plain answer and the lead's turns: Mine alone would bring back one answer and leave the lead's four out
         const withAnswer = [answer('Resumed.'), ...onlyFromLead]
-        expect(judge(withAnswer, { onlyMine: true, hideAgents: true })).toEqual({ hidden: 5, off: ['mine'] })
+        expect(judge(withAnswer, { onlyMine: true, hideAgents: true })).toEqual({ hidden: 5, hiddenByMine: 5, on: ['mine', 'agents'], chipsReveal: true })
         expect(shownCount(withAnswer, { hideAgents: true })).toBe(1)
-        expect(shownCount(withAnswer, { onlyMine: true })).toBe(0)
+        expect(shownCount(withAnswer, {})).toBe(5)
+        expect(judge(onlyFromLead, { onlyMine: true, hideAgents: true })).toEqual({ hidden: 4, hiddenByMine: 4, on: ['mine', 'agents'], chipsReveal: true })
     })
 
-    test('two on, neither enough alone: both', () => {
-        // only the lead's words: Mine hides the lead's message (not the person's), Agents hides the rest
-        expect(judge(onlyFromLead, { onlyMine: true, hideAgents: true })).toEqual({ hidden: 4, off: ['mine', 'agents'] })
-        // the Settings choice hides them, and the store still has Agents hidden from before: both
-        expect(judge(onlyFromLead, { hideAgents: true, hideBySettings: true })).toEqual({ hidden: 4, off: ['agents', 'settings'] })
-        expect(judge(onlyFromLead, { onlyMine: true, hideBySettings: true })).toEqual({ hidden: 4, off: ['mine', 'settings'] })
-        expect(judge(onlyFromLead, { onlyMine: true, hideAgents: true, hideBySettings: true })).toEqual({ hidden: 4, off: ['mine', 'agents', 'settings'] })
+    test('a filter on that hides none of them is not named', () => {
+        // Agents on, but nothing here came from another session: Mine alone hides the answers
+        expect(judge(answersOnly, { onlyMine: true, hideAgents: true })).toEqual({ hidden: 2, hiddenByMine: 2, on: ['mine'], chipsReveal: true })
+    })
+
+    test('the Settings choice blocks: Agents off would show nothing, so no Show (review 2)', () => {
+        expect(judge(onlyFromLead, { hideAgents: true, hideBySettings: true })).toEqual({ hidden: 4, hiddenByMine: 0, on: ['agents', 'settings'], chipsReveal: false })
+        expect(judge(onlyFromLead, { onlyMine: true, hideBySettings: true })).toEqual({ hidden: 4, hiddenByMine: 4, on: ['mine', 'settings'], chipsReveal: false })
+        expect(judge(onlyFromLead, { onlyMine: true, hideAgents: true, hideBySettings: true })).toEqual({ hidden: 4, hiddenByMine: 4, on: ['mine', 'agents', 'settings'], chipsReveal: false })
+        // ...but where the chips alone bring a turn back (a plain answer), Show all stays
+        const withAnswer = [answer('Resumed.'), ...onlyFromLead]
+        expect(judge(withAnswer, { onlyMine: true, hideBySettings: true })).toEqual({ hidden: 5, hiddenByMine: 5, on: ['mine', 'settings'], chipsReveal: true })
     })
 
     test('the count is of the turns read now, and leaves Stop\'s prompts out', () => {
-        // a stopped prompt of the person's (hidden by Stop, not by a filter) and the lead's two turns
         const turns = [user('wait'), ...onlyFromLead.slice(0, 2)]
-        expect(judge(turns, { hideAgents: true, hiddenTurns: new Set([0]) })).toEqual({ hidden: 2, off: ['agents'] })
-        // only Stop hides it: nothing a filter can bring back — no notice
+        expect(judge(turns, { hideAgents: true, hiddenTurns: new Set([0]) })).toEqual({ hidden: 2, hiddenByMine: 0, on: ['agents'], chipsReveal: true })
         expect(judge([user('wait')], { hiddenTurns: new Set([0]) })).toBeNull()
         expect(judge([user('wait')], { hideAgents: true, hiddenTurns: new Set([0]) })).toBeNull()
     })

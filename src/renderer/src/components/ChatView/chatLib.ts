@@ -515,21 +515,35 @@ function withFiltersOff(filters: TurnFilters, off: readonly ChatFilter[]): TurnF
     }
 }
 
-export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): { hidden: number; off: ChatFilter[] } | null {
+export interface FilteredOut {
+    /** turns the filters hide, of those read now — Stop's prompts left out */
+    hidden: number
+    /** of them, the ones «Mine» hides */
+    hiddenByMine: number
+    /** the filters that are on and hide one of them */
+    on: ChatFilter[]
+    /** turning off every chip that is on (Mine, Agents) brings a turn back — false when the Settings choice still hides them */
+    chipsReveal: boolean
+}
+
+export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): FilteredOut | null {
     if (turns.length === 0) return null
     if (turns.some((turn, index) => turnShown(turn, index, filters))) return null
-    const on = CHAT_FILTERS.filter((filter) => (filter === 'mine' ? filters.onlyMine : filter === 'agents' ? filters.hideAgents : filters.hideBySettings))
-    const countShown = (off: readonly ChatFilter[]): number => {
-        const relaxed = withFiltersOff(filters, off)
-        return turns.filter((turn, index) => turnShown(turn, index, relaxed)).length
+    const shownWith = (relaxed: TurnFilters): number[] => turns.flatMap((turn, index) => (turnShown(turn, index, relaxed) ? [index] : []))
+    const unfiltered = shownWith(withFiltersOff(filters, CHAT_FILTERS))
+    if (unfiltered.length === 0) return null
+    const hidesAlone = (filter: ChatFilter): number => {
+        const only = withFiltersOff(filters, CHAT_FILTERS.filter((other) => other !== filter))
+        const shown = new Set(shownWith(only))
+        return unfiltered.filter((index) => !shown.has(index)).length
     }
-    const hidden = countShown(on)
-    if (hidden === 0) return null
-    const subsets: ChatFilter[][] = []
-    for (let mask = 1; mask < 1 << on.length; mask++) subsets.push(on.filter((_, at) => mask & (1 << at)))
-    subsets.sort((a, b) => a.length - b.length)
-    const off = subsets.find((subset) => countShown(subset) > 0) ?? on
-    return { hidden, off }
+    const on = CHAT_FILTERS.filter((filter) => (filter === 'mine' ? filters.onlyMine : filter === 'agents' ? filters.hideAgents : filters.hideBySettings) && hidesAlone(filter) > 0)
+    return {
+        hidden: unfiltered.length,
+        hiddenByMine: on.includes('mine') ? hidesAlone('mine') : 0,
+        on,
+        chipsReveal: shownWith(withFiltersOff(filters, ['mine', 'agents'])).length > 0
+    }
 }
 
 export function returnedPromptTurns(turns: ConversationTurn[], returned: string | null, ts?: string | null): { prompt: number; markers: number[] } | null {

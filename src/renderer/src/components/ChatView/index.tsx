@@ -24,7 +24,7 @@ import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -712,9 +712,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
         [onlyMine, hideAgents, hideOtherSessions, hiddenTurns, apiReplies]
     )
     const filteredOut = useMemo(() => turnsFilteredOut(turns, turnFilters), [turns, turnFilters])
-    const showFilteredTurns = (off: readonly ChatFilter[]): void => {
-        if (off.includes('mine')) setOnlyMine(false)
-        if (off.includes('agents')) setHidesAgents(false)
+    const showFilteredTurns = (chips: readonly ChatFilter[]): void => {
+        if (chips.includes('mine')) setOnlyMine(false)
+        if (chips.includes('agents')) setHidesAgents(false)
     }
     const rail = useMemo(
         () =>
@@ -937,7 +937,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             <Unavailable snapshot={snapshot} onOpenTerminal={() => onOpenTerminal()} />
                         ) : (
                             <Turns snapshot={snapshot} answerNumbers={answerNumbers} foldWork={preferences.foldWork !== false} onFork={openFork} onShowEarlier={showEarlier} threads={threads} onOpenThread={isThread ? undefined : sidePanel ? openThread : threadsAsSessions && !embedded ? openThreadAsSession : undefined} threadView={embedded} hasEarlierThreadReplies={earlierThreadReplies} filters={turnFilters}
-                                notice={filteredOut && <FilteredOutNotice hidden={filteredOut.hidden} off={filteredOut.off} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
+                                notice={filteredOut && <FilteredOutNotice result={filteredOut} onShow={showFilteredTurns} onOpenSettings={transport.openChatSettings} />} />
                         )}
                         {sent.length > 0 && (
                             <div className="chat-sent" data-testid="chat-sent-waiting">
@@ -1240,41 +1240,42 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
 
-/**
- * Every turn read is hidden by a filter: says which, and turns it off — the chips here, Settings › Chat on the Mac.
- * `off` comes from turnsFilteredOut: the fewest filters that bring a turn back.
- */
-function FilteredOutNotice({ hidden, off, onShow, onOpenSettings }: { hidden: number; off: ChatFilter[]; onShow: (off: readonly ChatFilter[]) => void; onOpenSettings?: () => void }) {
-    const chips = off.filter((filter) => filter !== 'settings')
-    const mine = off.includes('mine')
-    const others = off.includes('agents') || off.includes('settings')
+/** Every turn read is hidden by a filter: says which, and turns it off — the chips here, Settings › Chat on the Mac. */
+function FilteredOutNotice({ result, onShow, onOpenSettings }: { result: FilteredOut; onShow: (chips: readonly ChatFilter[]) => void; onOpenSettings?: () => void }) {
+    const { hidden, hiddenByMine, on, chipsReveal } = result
+    const mine = on.includes('mine')
+    const others = on.includes('agents') || on.includes('settings')
+    const settings = on.includes('settings')
+    const chips = on.filter((filter) => filter !== 'settings')
+    const showChips = chipsReveal && chips.length > 0
+    const openSettings = settings && onOpenSettings
     const summary = mine
         ? others
             ? `Only your messages are shown, and what other sessions sent is hidden — nothing is left of these ${plural(hidden, 'turn')}.`
-            : `Only your messages are shown — none of these ${plural(hidden, 'turn')} is yours.`
+            : `Only your messages are shown — none of these ${plural(hiddenByMine, 'turn')} is yours.`
         : `${plural(hidden, 'turn')} hidden — what other sessions sent, and the answers to it.`
     return (
-        <div className="chat-empty" data-testid="chat-filtered-out" data-off={off.join(' ')}>
+        <div className="chat-empty" data-testid="chat-filtered-out" data-on={on.join(' ')}>
             <p>{summary}</p>
-            {off.includes('settings') && (
+            {settings && (
                 <p className="chat-empty-note" data-testid="chat-filtered-out-settings">
                     Settings › Chat › Messages from other sessions is set to Hide{onOpenSettings ? '.' : ' on the Mac.'}
                 </p>
             )}
-            {(chips.length > 0 || (off.includes('settings') && onOpenSettings)) && (
-            <p className="chat-empty-note">
-                {chips.length > 0 && (
-                    <button type="button" className="chat-link-button" data-testid="chat-filtered-out-show" onClick={() => onShow(chips)}>
-                        {mine ? 'Show all' : 'Show'}
-                    </button>
-                )}
-                {chips.length > 0 && off.includes('settings') && onOpenSettings && ' · '}
-                {off.includes('settings') && onOpenSettings && (
-                    <button type="button" className="chat-link-button" data-testid="chat-filtered-out-settings-open" onClick={onOpenSettings}>
-                        Open Settings
-                    </button>
-                )}
-            </p>
+            {(showChips || openSettings) && (
+                <p className="chat-empty-note">
+                    {showChips && (
+                        <button type="button" className="chat-link-button" data-testid="chat-filtered-out-show" onClick={() => onShow(chips)}>
+                            {mine ? 'Show all' : 'Show'}
+                        </button>
+                    )}
+                    {showChips && openSettings && ' · '}
+                    {openSettings && (
+                        <button type="button" className="chat-link-button" data-testid="chat-filtered-out-settings-open" onClick={onOpenSettings}>
+                            Open Settings
+                        </button>
+                    )}
+                </p>
             )}
         </div>
     )
