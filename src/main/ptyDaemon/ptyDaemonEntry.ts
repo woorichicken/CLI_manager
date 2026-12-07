@@ -495,6 +495,10 @@ function dispose(h: Hosted): void {
 function handle(client: net.Socket, m: ClientMessage): void {
     switch (m.t) {
         case 'spawn': {
+            if (refusingNew) {
+                send(client, { t: 'reply', rid: m.rid, ok: false, error: refusingNew })
+                return
+            }
             if (!isPtySize(m.cols, m.rows)) {
                 send(client, { t: 'reply', rid: m.rid, ok: false, error: `bad size ${String(m.cols)}x${String(m.rows)}` })
                 return
@@ -826,6 +830,15 @@ function inode(file: string): number | null {
  * before: then one rename, so the name is never missing on the way (Orca src/main/daemon/AGENTS.md — «rename, never
  * unlink-then-link»; 04039cd, MIT, Copyright (c) 2026 Lovecast Inc., behaviour only).
  */
+/** How often a daemon whose socket could not be made again tries once more. */
+const REPUBLISH_RETRY_MS = 10_000
+
+/**
+ * Why this daemon takes no new terminal (Orca daemon-terminal-admission.ts:83-85): its socket name is another daemon's
+ * now, or it went away and could not be made again. The terminals it has go on either way.
+ */
+let refusingNew: string | null = null
+
 async function publish(privatePath: string): Promise<'published' | 'taken'> {
     const ours = inode(privatePath)
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -857,17 +870,24 @@ function writePrivate(file: string, content: string): void {
     fs.renameSync(temp, file)
 }
 
-function listenPrivately(privatePath: string): Promise<net.Server> {
+/**
+ * Listen under a private name. At start a failure ends the daemon (it holds nothing yet); listening again under a name
+ * that went away rejects instead — the shells here must not end because a folder was emptied (QA-06).
+ */
+function listenPrivately(privatePath: string, onFailure: 'exit' | 'reject'): Promise<net.Server> {
     try {
         fs.unlinkSync(privatePath)
     } catch { /* not there */ }
     const server = net.createServer(serve)
-    server.on('error', (e) => {
-        log(`listen failed: ${String(e)}`)
-        process.exit(1)
-    })
     const umask = process.umask(0o177)
-    return new Promise<net.Server>((resolve) =>
+    return new Promise<net.Server>((resolve, reject) => {
+        server.once('error', (e) => {
+            process.umask(umask)
+            log(`listen failed: ${String(e)}`)
+            if (onFailure === 'exit') process.exit(1)
+            server.close()
+            reject(e)
+        })
         server.listen(privatePath, () => {
             process.umask(umask)
             try {
@@ -875,7 +895,24 @@ function listenPrivately(privatePath: string): Promise<net.Server> {
             } catch { /* listen made it 0600 already */ }
             resolve(server)
         })
-    )
+    })
+}
+
+/**
+ * The folders this daemon's files live in went away (macOS empties $TMPDIR; a person tidies user data): made again,
+ * private — their parents only, never a path above them that is gone too. checkSocketFolder refuses one that is not ours.
+ */
+function restoreFolders(): void {
+    for (const folder of new Set([dir!, path.dirname(socketPath!)])) {
+        if (fs.existsSync(folder) || !fs.existsSync(path.dirname(folder))) continue
+        try {
+            fs.mkdirSync(folder, { mode: 0o700 })
+            log(`folder ${folder} was gone; made again`)
+        } catch (e) {
+            log(`folder ${folder} could not be made again: ${String(e)}`)
+        }
+    }
+    checkSocketFolder(socketPath!)
 }
 
 /** Link the private listener to the shared name; the private name goes either way. */
@@ -924,7 +961,7 @@ async function main(): Promise<void> {
     try {
         fs.unlinkSync(privatePath)
     } catch { /* not there */ }
-    let server = await listenPrivately(privatePath)
+    let server = await listenPrivately(privatePath, 'exit')
     const outcome = await publishFrom(privatePath)
     if (outcome === 'taken') {
         log('another daemon took this socket first; exiting')
@@ -939,30 +976,41 @@ async function main(): Promise<void> {
      * and the shells here would be out of every app's reach — so listen again under it. A name another daemon now
      * holds is Orca's «ownership lost» (daemon-endpoint-ownership.ts:212-226): retire once the terminals end.
      */
+    let republishFailedAt = 0
     const watchSocket = async (): Promise<void> => {
         if (retiring || republishing) return
+        // Once it failed, try again now and then — not every second into the log.
+        if (republishFailedAt !== 0 && Date.now() - republishFailedAt < REPUBLISH_RETRY_MS) return
         const now = inode(socketPath)
         if (now !== null && now === ownedInode) return
         if (now !== null) {
             retiring = true
+            refusingNew = 'another terminal host serves this socket now'
             log('another daemon holds the socket now; ending once the terminals here end')
             return
         }
         republishing = true
         try {
-            const next = await listenPrivately(privatePath)
+            restoreFolders()
+            const next = await listenPrivately(privatePath, 'reject')
             if ((await publishFrom(privatePath)) === 'published') {
                 server.close()
                 server = next
                 ownedInode = inode(socketPath)
+                republishFailedAt = 0
+                refusingNew = null
                 log('socket was gone; listening under it again')
             } else {
                 next.close()
                 retiring = true
+                refusingNew = 'another terminal host serves this socket now'
                 log('socket was gone and another daemon took it; ending once the terminals here end')
             }
         } catch (e) {
-            log(`could not listen again: ${String(e)}`)
+            // Never an exit (Orca daemon-server-lifecycle.ts:47-52): the terminals here go on; only new ones are refused.
+            republishFailedAt = Date.now()
+            refusingNew = 'the terminal host lost its socket'
+            log(`could not listen again (the terminals here go on): ${String(e)}`)
         } finally {
             republishing = false
         }
@@ -970,8 +1018,11 @@ async function main(): Promise<void> {
     // The identity first: a client that reads daemon.pid (Orca's pid and generation) checks it before taking a live
     // pid for this daemon (a recycled pid, another protocol's daemon).
     const startedAtMs = Math.round(Date.now() - process.uptime() * 1000)
-    writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs }) + '\n')
-    writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
+    const writeIdentity = (): void => {
+        writePrivate(`${dir}/daemon.identity`, JSON.stringify({ pid: process.pid, protocol: PTY_DAEMON_PROTOCOL, startedAtMs }) + '\n')
+        writePrivate(`${dir}/daemon.pid`, `${process.pid}\n${generation}\n`)
+    }
+    writeIdentity()
     publishToken()
     process.on('exit', unpublishOwned)
     log(`listening ${socketPath} pid ${process.pid} protocol ${PTY_DAEMON_PROTOCOL} generation ${generation}`)
@@ -995,6 +1046,14 @@ async function main(): Promise<void> {
         // An exited pty does not keep the daemon up (G11): with no app to tell, its exit has no one to reach, and the
         // next app starts that session anew as it would without the daemon.
         // Deleted by hand while this daemon serves: put back, or no app could reach its terminals again.
+        if (!fs.existsSync(`${dir}/daemon.pid`) && !retiring) {
+            try {
+                restoreFolders()
+                writeIdentity()
+            } catch (e) {
+                log(`daemon.pid could not be written again: ${String(e)}`)
+            }
+        }
         if (tokenFileHolds() === null) {
             try {
                 publishToken()
