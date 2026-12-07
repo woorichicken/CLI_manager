@@ -15,6 +15,15 @@ import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, activateS
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
 async function waitForTerminals(page: Page, expected: number): Promise<void> {
     await page.waitForFunction(
         (n: number) => {
@@ -164,7 +173,7 @@ test.describe('T405 pty daemon eighth follow-up (app)', () => {
         expect(text.indexOf('T405-BEFORE'), 'the history is still above').toBeLessThan(text.search(/^T405-AFTER-5$/m))
     })
 
-    test('2: sessions a silent terminal host holds wait with a notice; «Start a new shell» starts that one in the app and leaves the host\'s shell alone', async () => {
+    test('2 · QA-09: sessions a silent terminal host holds wait with a notice; «Start a new shell» starts that one in the app, and the host\'s shell ends once the host answers; the next launch keeps the new shell\'s session', async () => {
         test.setTimeout(180_000)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t405-'))
         temps.push(dir)
@@ -213,8 +222,32 @@ test.describe('T405 pty daemon eighth follow-up (app)', () => {
         expect(fresh).not.toBe(heldShell)
         const parent = Number((await import('child_process')).execFileSync('ps', ['-o', 'ppid=', '-p', String(fresh)]).toString().trim())
         expect(parent, 'the new shell runs in the app').toBe(again.process().pid)
+        await writeToTerminal(next, 's-held', 'echo T405-WORK-IN-APP\r')
+        await expect.poll(() => termText(next, 's-held'), { timeout: 10_000 }).toMatch(/^T405-WORK-IN-APP$/m)
         process.kill(daemon, 'SIGCONT')
-        await sleep(2_000)
-        expect(() => process.kill(heldShell, 0), 'the host\'s shell is left alone').not.toThrow()
+        // qa X17: it ran on out of reach, and the next launch went back to it.
+        await expect.poll(() => alive(heldShell), { timeout: 15_000, message: 'the host\'s shell ends once the host answers' }).toBe(false)
+        expect(alive(fresh), 'the new shell stays').toBe(true)
+        expect(alive(daemon), 'the host itself stays').toBe(true)
+
+        // The next launch: the in-app shell went with the app, the host's is gone — a new shell under this session's history.
+        const exited = new Promise((resolve) => again.process().once('exit', resolve))
+        again.process().kill('SIGKILL')
+        await exited
+        const third = await electron.launch({
+            args: [path.join(APP_ROOT, 'out/main/index.js')],
+            env: { ...process.env, CLIMANGER_TEST_USERDATA: ctx.userDataDir, CLIMANGER_TERM_DEBUG: '1', CLIMANGER_TEST_HEADLESS: '1', ...env } as Record<string, string>
+        })
+        ctx = { ...ctx, app: third, page: await third.firstWindow() }
+        const last = ctx.page
+        await waitForTerminals(last, 1)
+        await activateSession(last, 'held')
+        fs.rmSync(pidFile, { force: true })
+        await writeToTerminal(last, 's-held', `echo $$ > '${pidFile}'\r`)
+        await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
+        const now = Number(fs.readFileSync(pidFile, 'utf8').trim())
+        leftovers.push(now)
+        expect(now, 'not the host\'s old shell').not.toBe(heldShell)
+        expect(now).not.toBe(fresh)
     })
 })

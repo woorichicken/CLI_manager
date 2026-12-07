@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 /**
  * Over a terminal whose session the terminal host holds but does not answer for (followup8 #2): the app waits — never a
  * second shell on its own — and says so, with a way to start a new shell for this session in the app instead. The
- * host's shell is left alone.
+ * host's shell for it is then given up: ended once the host answers (QA-09).
  */
 export function HostWaitingNotice({ id }: { id: string }): ReactElement | null {
     const [waiting, setWaiting] = useState(false)
@@ -35,7 +35,7 @@ export function HostWaitingNotice({ id }: { id: string }): ReactElement | null {
                     void window.api.startFreshTerminal(id)
                 }}
                 className="shrink-0 px-2.5 py-1 rounded bg-white/10 hover:bg-white/15 disabled:opacity-50"
-                title="Starts a new shell for this session here; the one the host holds is left running"
+                title="Starts a new shell for this session here; the one the host holds ends when the host answers"
             >
                 Start a new shell
             </button>

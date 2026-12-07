@@ -42,7 +42,8 @@ const HOST_WAIT_NOTICE_MS = 1_500
 const HOST_REPLACED_LINE = '\x1b[2m[The terminal host was not answering and was restarted — the shell that ran here before ended.]\x1b[0m\r\n'
 /** How long after such a replacement a session's first start is told so. */
 const HOST_REPLACED_NOTICE_MS = 60_000
-const FRESH_IN_APP_LINE = '\x1b[2m[Started in the app — the terminal host did not answer. This shell will not survive an update.]\x1b[0m\r\n'
+const FRESH_IN_APP_LINE =
+    '\x1b[2m[Started in the app — the terminal host did not answer; the shell it held here ends when it does. This shell will not survive an update.]\x1b[0m\r\n'
 /** Between tries at a daemon that is there but did not answer. */
 const DAEMON_RETRY_MS = 1_000
 const OUTPUT_FLUSH_BYTES = 256 * 1024
@@ -430,7 +431,16 @@ export class TerminalManager {
         // whose person does not want to wait starts one in the app instead (startFresh).
         for (;;) {
             const answer = await daemon.listForTakeover().catch(() => null)
-            if (answer !== 'silent') return new Map((answer ?? []).map((t) => [t.id, t.gen]))
+            if (answer !== 'silent') {
+                const kept = new Map((answer ?? []).map((t) => [t.id, t.gen]))
+                // Given up for a new shell in an app (QA-09) — in this run or one gone before the host answered.
+                for (const id of daemon.abandonedIds()) {
+                    const gen = kept.get(id)
+                    if (gen !== undefined && kept.delete(id)) daemon.killDetached(id, gen)
+                    daemon.clearAbandoned(id)
+                }
+                return kept
+            }
             await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
         }
     }
@@ -450,13 +460,34 @@ export class TerminalManager {
 
     /**
      * «Start a new shell» on a session that waits on a silent terminal host (followup8 #2): only that session starts a
-     * shell, in the app; the host's shell is left alone — if the host answers later, this app does not take it over.
+     * shell, in the app. The host's shell for it is given up (QA-09): ended once the host answers — otherwise it would
+     * run on out of reach, and the next launch would go back to it and lose what was done in the new one.
      */
     startFresh(id: string): void {
         const wake = this.freshAsked.get(id)
         this.freshAsked.delete(id)
         this.startedFresh.add(id)
+        this.daemon?.markAbandoned(id)
         wake?.()
+    }
+
+    /** End the host's shell a session gave up once the host answers — never one this app started for it since. */
+    private async endAbandoned(id: string): Promise<void> {
+        const daemon = this.daemon
+        if (!daemon) return
+        for (;;) {
+            if (!daemon.abandonedIds().has(id)) return
+            const answer = await daemon.listForTakeover().catch(() => null)
+            if (answer === 'silent') {
+                await new Promise((resolve) => setTimeout(resolve, DAEMON_RETRY_MS))
+                continue
+            }
+            const mine = this.terminals.get(id) as Partial<DaemonPty> | undefined
+            const held = answer?.find((t) => t.id === id && !(mine?.owner === 'daemon' && mine.gen === t.gen))
+            if (held) daemon.killDetached(id, held.gen)
+            daemon.clearAbandoned(id)
+            return
+        }
     }
 
     private startedFresh = new Set<string>()
@@ -809,14 +840,17 @@ export class TerminalManager {
             const adoptable = this.adoptable
             const kept = await this.waitingOnHost(id, adoptable)
             if (kept === 'fresh') {
-                // If the host answers later, its shell for this session is not taken over (and not ended).
                 void adoptable.then((ids) => ids.delete(id))
+                void this.endAbandoned(id)
                 return this.startFreshInApp(id, cwd, cols, rows, shell)
             }
             if (kept.has(id)) {
                 kept.delete(id)
                 const taken = await this.waitingOnHost(id, this.adoptFromDaemon(id))
-                if (taken === 'fresh') return this.startFreshInApp(id, cwd, cols, rows, shell)
+                if (taken === 'fresh') {
+                    void this.endAbandoned(id)
+                    return this.startFreshInApp(id, cwd, cols, rows, shell)
+                }
                 if (taken) return true
             }
         }
@@ -856,9 +890,11 @@ export class TerminalManager {
         if (!taken) return false
         const { pty: daemonPty, attach } = taken
         if (this.startedFresh.has(id)) {
-            // The person started a new shell here while this was asked: the host's one is left as it is.
+            // The person started a new shell here while this was asked: the host's one is given up (QA-09).
             daemonPty.confirmAttached()
+            daemonPty.kill()
             this.daemon?.forget(id, daemonPty)
+            this.daemon?.clearAbandoned(id)
             return false
         }
         if (attach.exited) {

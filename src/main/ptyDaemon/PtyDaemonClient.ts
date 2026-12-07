@@ -608,6 +608,43 @@ export class PtyDaemonClient {
         return true
     }
 
+    private get abandonedFile(): string {
+        return path.join(this.paths.dir, 'abandoned')
+    }
+
+    /**
+     * Sessions whose person started a new shell in the app while the host did not answer (QA-09): the host's shell for
+     * each is given up — ended once the host answers, in this run or the next. Kept on disk (0600) so an app gone before
+     * that does not take the old shell back on its next start.
+     */
+    abandonedIds(): Set<string> {
+        return new Set(readTrimmed(this.abandonedFile).split('\n').filter(Boolean))
+    }
+
+    markAbandoned(id: string): void {
+        this.writeAbandoned(new Set([...this.abandonedIds(), id]))
+    }
+
+    clearAbandoned(id: string): void {
+        const ids = this.abandonedIds()
+        if (ids.delete(id)) this.writeAbandoned(ids)
+    }
+
+    private writeAbandoned(ids: Set<string>): void {
+        try {
+            if (ids.size === 0) {
+                fs.rmSync(this.abandonedFile, { force: true })
+                return
+            }
+            fs.mkdirSync(this.paths.dir, { recursive: true, mode: 0o700 })
+            const temp = `${this.abandonedFile}.${process.pid}.tmp`
+            fs.writeFileSync(temp, [...ids].join('\n') + '\n', { mode: 0o600 })
+            fs.renameSync(temp, this.abandonedFile)
+        } catch (e) {
+            console.warn('[pty-daemon] could not keep the given-up sessions:', e)
+        }
+    }
+
     /** Kills sent while there was no connection, by id: the incarnation each names. */
     private unsentKills = new Map<string, string>()
     private deliveringKills: Promise<void> | null = null
