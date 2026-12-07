@@ -721,3 +721,33 @@ test.describe('QA-01: a daemon of an earlier protocol left by an update (Orca da
         old.close()
     })
 })
+
+test.describe('QA-08: with the switch off, an app holds no connection to a daemon that runs nothing for it (qa G06)', () => {
+    test('an empty daemon found at start is let go, and it ends by itself', async () => {
+        const { client, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1500' })
+        const host = client.daemon!.pid
+        client.disconnect()
+        const { tm } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: false })
+        await (tm as any).adoptable
+        await expect.poll(() => (app as any).connected, { timeout: 5_000 }).toBe(false)
+        await expect.poll(() => alive(host), { timeout: 10_000 }).toBe(false)
+    })
+
+    test('turned off: once the last of its terminals ends, the app lets the daemon go', async () => {
+        const { client, paths } = await startDaemon({ CLIMANAGER_PTY_DAEMON_IDLE_MS: '1500' })
+        const host = client.daemon!.pid
+        client.disconnect()
+        const { tm } = appWithMirror()
+        const app = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        tm.setPtyDaemon(app, { spawnNew: true })
+        await (tm as any).attachView('q8', os.tmpdir(), 80, 24)
+        pids.push((tm as any).terminals.get('q8').pid)
+        tm.setDaemonSpawnsNew(false)
+        expect((app as any).connected, 'still holds its terminal').toBe(true)
+        tm.killTerminal('q8')
+        await expect.poll(() => (app as any).connected, { timeout: 5_000 }).toBe(false)
+        await expect.poll(() => alive(host), { timeout: 10_000 }).toBe(false)
+    })
+})
