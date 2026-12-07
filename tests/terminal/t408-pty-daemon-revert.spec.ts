@@ -88,7 +88,9 @@ test.describe('T408 going back to a release without the terminal daemon', () => 
         await modal.getByTestId('settings-category-terminal').click()
         const end = row.getByTestId('end-kept-sessions')
         await expect(end, 'off, with a terminal the host keeps: a way to end it').toBeVisible({ timeout: 10_000 })
-        await expect(end).toContainText('1')
+        // Every shell the host runs (the Home workspace's session is one too).
+        const held = execFileSync('pgrep', ['-P', String(daemon)]).toString().trim().split('\n').filter(Boolean).length
+        await expect(end).toContainText(`End ${held} session`)
         await end.click()
         await expect.poll(() => alive(daemon), { timeout: 15_000 }).toBe(false)
         await expect.poll(() => alive(shell), { timeout: 5_000 }).toBe(false)
