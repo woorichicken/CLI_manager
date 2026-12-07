@@ -7,16 +7,14 @@ import {
     SKILLS_CLI_AGENT,
     defaultMainAgent,
     finishOnboarding,
-    mapIntroDue,
     readOnboardingState,
-    skillInstallCommandFor,
-    type OnboardingState
+    skillInstallCommandFor
 } from '../../src/shared/onboarding'
-import { OnboardingStore, SkillInstaller, type InstallShell } from '../../src/main/Onboarding'
+import { SkillInstaller, type InstallShell } from '../../src/main/Onboarding'
 
 /**
  * T384 First run (onboarding-1206) without Electron: the main agent's place in the + menu, the skill install
- * command per agent, the stored state, when the Map tip is owed, and the installer judged by the file it leaves.
+ * command per agent, the stored state, and the installer judged by the file it leaves. What's new is T386.
  */
 
 test.describe('main agent', () => {
@@ -46,40 +44,18 @@ test.describe('main agent', () => {
 test.describe('stored state', () => {
     test('a stored value is read field by field', () => {
         expect(readOnboardingState(null)).toEqual({})
-        expect(readOnboardingState({ mainAgent: 'gpt', finishedAt: 'x', mapIntro: 'later' })).toEqual({})
-        expect(readOnboardingState({ mainAgent: 'agy', finishedAt: 5, skippedAt: 3, mapIntro: 'shown' }))
-            .toEqual({ mainAgent: 'agy', finishedAt: 5, skippedAt: 3, mapIntro: 'shown' })
+        expect(readOnboardingState({ mainAgent: 'gpt', finishedAt: 'x', whatsNewSeen: 'map' })).toEqual({})
+        expect(readOnboardingState({ mainAgent: 'agy', finishedAt: 5, skippedAt: 3, whatsNewSeen: ['map', 7, '', 'map', 'board'] }))
+            .toEqual({ mainAgent: 'agy', finishedAt: 5, skippedAt: 3, whatsNewSeen: ['map', 'board'] })
     })
 
-    test('finishing owes the Map tip once; skipping does not', () => {
-        const finished = finishOnboarding({}, { mainAgent: 'codex', skipped: false }, 10)
-        expect(finished).toEqual({ mainAgent: 'codex', finishedAt: 10, mapIntro: 'pending' })
-        expect(finishOnboarding({ mapIntro: 'shown' }, { mainAgent: 'codex', skipped: false }, 20).mapIntro).toBe('shown')
+    test('finishing records when; skipping records when and keeps any earlier answer', () => {
+        expect(finishOnboarding({}, { mainAgent: 'codex', skipped: false }, 10)).toEqual({ mainAgent: 'codex', finishedAt: 10 })
+        expect(finishOnboarding({ whatsNewSeen: ['map'] }, { mainAgent: 'codex', skipped: false }, 20)).toEqual({ mainAgent: 'codex', finishedAt: 20, whatsNewSeen: ['map'] })
         expect(finishOnboarding({}, { mainAgent: 'claude', skipped: true }, 30)).toEqual({ mainAgent: 'claude', skippedAt: 30 })
         // a bare «Skip setup» chose nothing: the + menu keeps its order (independent review 12-07)
         expect(finishOnboarding({ mainAgent: 'agy' }, { skipped: true }, 40)).toEqual({ mainAgent: 'agy', skippedAt: 40 })
         expect(finishOnboarding({}, { skipped: true }, 40)).toEqual({ skippedAt: 40 })
-    })
-
-    test('the Map tip waits for a session on screen and nothing else of the first run', () => {
-        const owed: OnboardingState = { mapIntro: 'pending' }
-        const clear = { sessionShown: true, firstRunOpen: false, checklistShown: false }
-        expect(mapIntroDue(owed, clear)).toBe(true)
-        expect(mapIntroDue({ mapIntro: 'shown' }, clear)).toBe(false)
-        expect(mapIntroDue({}, clear)).toBe(false)
-        expect(mapIntroDue(owed, { ...clear, sessionShown: false })).toBe(false)
-        expect(mapIntroDue(owed, { ...clear, firstRunOpen: true })).toBe(false)
-        expect(mapIntroDue(owed, { ...clear, checklistShown: true })).toBe(false)
-    })
-
-    test('the store latches «shown» and writes nothing when the tip is not owed', () => {
-        let saved: unknown = { mapIntro: 'pending', mainAgent: 'codex' }
-        let writes = 0
-        const store = new OnboardingStore({ load: () => saved, save: (state) => { saved = state; writes += 1 }, now: () => 7 })
-        expect(store.mapIntroShown()).toEqual({ mapIntro: 'shown', mainAgent: 'codex' })
-        expect(store.mapIntroShown().mapIntro).toBe('shown')
-        expect(writes).toBe(1)
-        expect(store.finish({ mainAgent: 'agy', skipped: false })).toEqual({ mapIntro: 'shown', mainAgent: 'agy', finishedAt: 7 })
     })
 })
 

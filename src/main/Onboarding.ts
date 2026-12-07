@@ -5,6 +5,7 @@ import { homedir } from 'os'
 import { SKILL_NAME, skillInstallPathsFor, type AgentCli } from '../shared/gettingStarted'
 import {
     finishOnboarding,
+    markWhatsNewSeen,
     readOnboardingState,
     skillInstallCommandFor,
     skillInstallFailure,
@@ -32,10 +33,10 @@ export class OnboardingStore {
         return next
     }
 
-    mapIntroShown(): OnboardingState {
+    whatsNewSeen(ids: readonly string[]): OnboardingState {
         const state = this.get()
-        if (state.mapIntro !== 'pending') return state
-        const next: OnboardingState = { ...state, mapIntro: 'shown' }
+        const next = markWhatsNewSeen(state, ids)
+        if (state.whatsNewSeen && next.whatsNewSeen?.length === state.whatsNewSeen.length) return state
         this.deps.save(next)
         return next
     }

@@ -11,7 +11,8 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, skipFirstRunSetup,
  *    the folder is registered, the Control API starts, «Install» leaves a SKILL.md in the fake HOME
  *    (CLIMANAGER_SKILL_INSTALL_FAKE — the real npx never runs in tests), the phone server starts,
  *  - after it a session of the main agent is open in that folder, the + menu puts that agent first,
- *    no checklist card shows, the API and phone stay on in config.json, and the Map tip shows once,
+ *    no checklist card shows, the API and phone stay on in config.json, and the What's new Tip shows once:
+ *    its card pages through Map · Board · Phone · Remote hosts (‹ › and ←/→), and Show me opens each one's place,
  *  - «Skip setup» brings the Getting started card instead; an existing user sees none of it.
  */
 
@@ -174,20 +175,64 @@ test.describe('T385 first run', () => {
         const sessionId = (readConfig(userDataDir).workspaces as any[]).find((w) => w.path === sandbox!.project).sessions[0].id
         await expect.poll(() => termText(page, sessionId), { timeout: 20_000 }).toContain('codex stand-in ready')
 
-        // the Map tip, once
-        const tip = page.locator('[data-map-intro-tip]')
+        // What's new, once: the Tip, stored as seen when it shows
+        const tip = page.locator('[data-whats-new-tip="map"]')
         await expect(tip).toBeVisible({ timeout: 10_000 })
-        await expect.poll(() => readConfig(userDataDir).onboarding.mapIntro).toBe('shown')
+        await expect(tip).toContainText('And 3 more to see.')
+        await expect.poll(() => readConfig(userDataDir).onboarding.whatsNewSeen).toEqual(['map', 'board', 'phone', 'remote-hosts'])
         await shot(page, '5-entered', app)
-        await tip.locator('[data-map-intro-show]').click()
+        await tip.locator('[data-whats-new-tip-show]').click()
         await expect(page.locator('[data-map-page]')).toBeVisible()
-        const coach = page.locator('[data-map-intro-coach]')
-        await expect(coach).toBeVisible()
-        await expect(coach.locator('[data-map-intro-sample]')).toBeVisible()
+        const card = page.locator('[data-whats-new-card]')
+        await expect(card).toHaveAttribute('data-whats-new-card', 'map')
+        await expect(card.locator('[data-whats-new-count]')).toHaveText('1 / 4')
+        await expect(card.locator('[data-whats-new-sample="map"]')).toBeVisible()
+        await expect(card.locator('[data-whats-new-title] [data-preview-mark]')).toHaveText('Map')
+        await expect(card.locator('[data-whats-new-path] kbd')).toHaveText('⌘5')
+        await expect(card.locator('[data-whats-new-show]')).toHaveCount(0) // the Map is already in front
+        await expect(card.locator('[data-whats-new-prev]')).toBeDisabled()
+        await expect(card.locator('[data-whats-new-done]')).toBeFocused()
         await shot(page, '6-map', app)
+
+        // → (the card has the keyboard) — Board; its Show me opens the Board tab and the card stays
+        await page.keyboard.press('ArrowRight')
+        await expect(card).toHaveAttribute('data-whats-new-card', 'board')
+        await expect(card.locator('[data-whats-new-count]')).toHaveText('2 / 4')
+        await expect(card.locator('[data-whats-new-path] kbd')).toHaveText('⌘4')
+        await card.locator('[data-whats-new-show]').click()
+        await expect(page.locator('[data-board-page]')).toBeVisible()
+        await expect(card).toHaveAttribute('data-whats-new-card', 'board')
+        await expect(card.locator('[data-whats-new-show]')).toHaveCount(0)
+        await shot(page, '6b-board', app)
+
+        // › — Phone; Show me opens Settings › Phone and the card waits behind it
+        await card.locator('[data-whats-new-next]').click()
+        await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
+        await expect(card.locator('[data-whats-new-title] [data-preview-mark]')).toHaveCount(0)
+        await shot(page, '6c-phone', app)
+        await card.locator('[data-whats-new-show]').click()
+        await expect(page.getByTestId('phone-settings')).toBeVisible()
+        await expect(page.locator('[data-whats-new-card]')).toHaveCount(0)
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
+
+        // → Remote hosts, the last: › is off; ← goes back
+        await card.locator('[data-whats-new-done]').focus()
+        await page.keyboard.press('ArrowRight')
+        await expect(card).toHaveAttribute('data-whats-new-card', 'remote-hosts')
+        await expect(card.locator('[data-whats-new-count]')).toHaveText('4 / 4')
+        await expect(card.locator('[data-whats-new-next]')).toBeDisabled()
+        await expect(card.locator('[data-whats-new-sample="remote-hosts"]')).toBeVisible()
+        await shot(page, '6d-remote-hosts', app)
+        await page.keyboard.press('ArrowRight')
+        await expect(card).toHaveAttribute('data-whats-new-card', 'remote-hosts')
+        await page.keyboard.press('ArrowLeft')
+        await expect(card).toHaveAttribute('data-whats-new-card', 'phone')
+
+        // Esc closes the card only; the Board stays in front
         await page.keyboard.press('Escape')
-        await expect(coach).toHaveCount(0)
-        await expect(page.locator('[data-map-page]')).toBeVisible()
+        await expect(card).toHaveCount(0)
+        await expect(page.locator('[data-board-page]')).toBeVisible()
 
         // + menu: Codex first, marked main
         await page.locator('[data-session-id]').first().click().catch(() => {})
@@ -199,7 +244,7 @@ test.describe('T385 first run', () => {
         await shot(page, '7-plus')
     })
 
-    test('«Skip setup» brings the checklist card; Enter skips the film; no Map tip', async () => {
+    test('«Skip setup» brings the checklist card; Enter skips the film; no What\'s new', async () => {
         test.setTimeout(120_000)
         sandbox = makeSandbox()
         ctx = await launch(sandbox, { hasCompletedOnboarding: false })
@@ -214,11 +259,11 @@ test.describe('T385 first run', () => {
         const config = readConfig(userDataDir)
         expect(config.settings.hasCompletedOnboarding).toBe(true)
         expect(typeof config.onboarding.skippedAt).toBe('number')
-        expect(config.onboarding.mapIntro).toBeUndefined()
+        expect(config.onboarding.whatsNewSeen).toBeUndefined()
         expect(config.onboarding.mainAgent).toBeUndefined()
         await shot(page, 'skip-card')
         await page.waitForTimeout(2500)
-        await expect(page.locator('[data-map-intro-tip]')).toHaveCount(0)
+        await expect(page.locator('[data-whats-new-tip]')).toHaveCount(0)
     })
 
     test('a failed install says why and offers the command to copy', async () => {

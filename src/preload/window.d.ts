@@ -75,7 +75,7 @@ declare global {
             gettingStartedCheck: () => Promise<GettingStartedState | null>
             onboardingGet: () => Promise<OnboardingState>
             onboardingFinish: (finish: OnboardingFinish) => Promise<{ onboarding: OnboardingState; gettingStarted: GettingStartedState | null }>
-            onboardingMapIntroShown: () => Promise<OnboardingState>
+            onboardingWhatsNewSeen: (ids: string[]) => Promise<OnboardingState>
             onboardingAiStatus: (agent: AgentCli) => Promise<{ apiOn: boolean; skillPath: string | null }>
             onboardingInstallSkill: (agent: AgentCli) => Promise<SkillInstallResult>
             onboardingPickFolder: () => Promise<string | null>

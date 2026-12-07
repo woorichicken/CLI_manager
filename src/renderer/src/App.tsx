@@ -42,9 +42,9 @@ import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { FirstRun, type WizardResult } from './components/Onboarding'
-import { MapIntroCoach, MapIntroTip } from './components/Onboarding/MapIntro'
+import { WhatsNewLayer } from './components/WhatsNew/WhatsNewLayer'
 import { setMainAgent } from './hooks/useMainAgent'
-import { mapIntroDue, type OnboardingState } from '../../shared/onboarding'
+import type { OnboardingState } from '../../shared/onboarding'
 import { UpdateNotification, UpdateStatus } from './components/UpdateNotification'
 import { BusyOverlay } from './components/BusyOverlay'
 import { FeedbackGate } from './components/Feedback/FeedbackGate'
@@ -103,7 +103,6 @@ const UPDATE_CHECK_FOCUS_THROTTLE_MS = 30 * 60 * 1000
 
 /** How long a session link problem (closed or ambiguous session) stays on screen. */
 const SESSION_LINK_NOTICE_MS = 4000
-const MAP_TIP_DELAY_MS = 1500
 /** The tab row with session tabs off: only page tabs. One array, so the row's memo sees no change. */
 const NO_SESSION_TABS: SessionTabEntry[] = []
 /** How long to keep trying to focus a terminal that is still being shown. */
@@ -350,8 +349,6 @@ function App() {
     // Onboarding state
     const [showOnboarding, setShowOnboarding] = useState(false)
     const [onboarding, setOnboarding] = useState<OnboardingState>({})
-    const [mapTipOpen, setMapTipOpen] = useState(false)
-    const [mapCoachOpen, setMapCoachOpen] = useState(false)
 
     // Update notification state
     const [showUpdateNotification, setShowUpdateNotification] = useState(false)
@@ -479,25 +476,6 @@ function App() {
         return () => { alive = false }
     }, [isMainAppWindow])
 
-    const mapTipDue = isMainAppWindow && mapIntroDue(onboarding, {
-        sessionShown: !!activeSession && !pluginTabs.activeId,
-        firstRunOpen: showOnboarding,
-        checklistShown: !!gettingStartedState
-    })
-    useEffect(() => {
-        if (!mapTipDue) return
-        const timer = window.setTimeout(() => {
-            setMapTipOpen(true)
-            void window.api.onboardingMapIntroShown().then(setOnboarding).catch(() => {})
-        }, MAP_TIP_DELAY_MS)
-        return () => window.clearTimeout(timer)
-    }, [mapTipDue])
-    const mapWasFront = useRef(false)
-    useEffect(() => {
-        const front = pluginTabs.activeId === MAP_TAB_ID
-        if (mapWasFront.current && !front) setMapCoachOpen(false)
-        mapWasFront.current = front
-    }, [pluginTabs.activeId])
 
     // Authoritative status from official CLI hooks. Arrives independently of
     // the screen heuristic and always wins, including for the session that is
@@ -2213,19 +2191,15 @@ function App() {
                     onDone={handleFirstRunDone}
                 />
             )}
-            {mapTipOpen && (
-                <MapIntroTip
-                    mapKey={shortcutKeys('openMap') || null}
-                    onClose={() => setMapTipOpen(false)}
-                    onShow={() => {
-                        setMapTipOpen(false)
-                        setMapCoachOpen(true)
-                        requestAppPageTab(MAP_TAB_ID, 'Map')
-                    }}
+            {isMainAppWindow && (
+                <WhatsNewLayer
+                    onboarding={onboarding}
+                    onOnboarding={setOnboarding}
+                    screen={{ sessionShown: !!activeSession && !pluginTabs.activeId, firstRunOpen: showOnboarding, checklistShown: !!gettingStartedState }}
+                    activePageId={pluginTabs.activeId}
+                    settingsOpen={settingsOpen}
+                    keysFor={(item) => (item.shortcut ? shortcutKeys(item.shortcut) || null : null)}
                 />
-            )}
-            {mapCoachOpen && pluginTabs.activeId === MAP_TAB_ID && (
-                <MapIntroCoach mapKey={shortcutKeys('openMap') || null} onClose={() => setMapCoachOpen(false)} />
             )}
 
             {installingUpdate ? (

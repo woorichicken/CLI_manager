@@ -28,18 +28,26 @@ export function defaultMainAgent(statuses: AgentCliStatuses, previous?: AgentCli
     return AGENT_CLIS.find((agent) => statuses[agent] === 'installed') ?? 'claude'
 }
 
-export type MapIntroState = 'pending' | 'shown'
+/** Most item ids kept as seen — far above the What's new table's length, so a hand-edited store cannot grow it without end. */
+const WHATS_NEW_SEEN_LIMIT = 200
 
 export interface OnboardingState {
     mainAgent?: AgentCli
     finishedAt?: number
     skippedAt?: number
-    mapIntro?: MapIntroState
+    /** What's new items already shown (their ids) — a later release shows only the ones not in here */
+    whatsNewSeen?: string[]
 }
 
 export interface OnboardingFinish {
     mainAgent?: AgentCli
     skipped: boolean
+}
+
+function readSeen(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined
+    const seen = value.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    return [...new Set(seen)].slice(-WHATS_NEW_SEEN_LIMIT)
 }
 
 export function readOnboardingState(value: unknown): OnboardingState {
@@ -49,22 +57,32 @@ export function readOnboardingState(value: unknown): OnboardingState {
     if (isAgentCli(raw.mainAgent)) state.mainAgent = raw.mainAgent
     if (typeof raw.finishedAt === 'number' && Number.isFinite(raw.finishedAt)) state.finishedAt = raw.finishedAt
     if (typeof raw.skippedAt === 'number' && Number.isFinite(raw.skippedAt)) state.skippedAt = raw.skippedAt
-    if (raw.mapIntro === 'pending' || raw.mapIntro === 'shown') state.mapIntro = raw.mapIntro
+    const seen = readSeen(raw.whatsNewSeen)
+    if (seen) state.whatsNewSeen = seen
     return state
 }
 
 export function finishOnboarding(previous: OnboardingState, finish: OnboardingFinish, now: number): OnboardingState {
     const next: OnboardingState = finish.mainAgent ? { ...previous, mainAgent: finish.mainAgent } : { ...previous }
     if (finish.skipped) next.skippedAt = now
-    else {
-        next.finishedAt = now
-        if (previous.mapIntro !== 'shown') next.mapIntro = 'pending'
-    }
+    else next.finishedAt = now
     return next
 }
 
-export function mapIntroDue(state: OnboardingState, screen: { sessionShown: boolean; firstRunOpen: boolean; checklistShown: boolean }): boolean {
-    return state.mapIntro === 'pending' && screen.sessionShown && !screen.firstRunOpen && !screen.checklistShown
+export function markWhatsNewSeen(previous: OnboardingState, ids: readonly string[]): OnboardingState {
+    const seen = [...new Set([...(previous.whatsNewSeen ?? []), ...ids.filter((id) => typeof id === 'string' && id.length > 0)])]
+    return { ...previous, whatsNewSeen: seen.slice(-WHATS_NEW_SEEN_LIMIT) }
+}
+
+/** The What's new items not shown yet, in the table's order. Only people who finished the setup wizard get them. */
+export function unseenWhatsNew(state: OnboardingState, itemIds: readonly string[]): string[] {
+    if (state.finishedAt === undefined) return []
+    const seen = new Set(state.whatsNewSeen ?? [])
+    return itemIds.filter((id) => !seen.has(id))
+}
+
+export function whatsNewDue(state: OnboardingState, itemIds: readonly string[], screen: { sessionShown: boolean; firstRunOpen: boolean; checklistShown: boolean }): boolean {
+    return unseenWhatsNew(state, itemIds).length > 0 && screen.sessionShown && !screen.firstRunOpen && !screen.checklistShown
 }
 
 export type SkillInstallFailure = 'no-npx' | 'timeout' | 'failed' | 'not-found' | 'busy' | 'refused'

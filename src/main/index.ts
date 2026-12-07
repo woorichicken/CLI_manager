@@ -2914,7 +2914,8 @@ app.whenReady().then(async () => {
         else if (gettingStartedVisible(gettingStarted.get())) gettingStarted.dismiss()
         return { onboarding, gettingStarted: gettingStarted.get() }
     })
-    ipcMain.handle('onboarding-map-intro-shown', () => onboardingStore.mapIntroShown())
+    ipcMain.handle('onboarding-whats-new-seen', (_e, ids: unknown) =>
+        onboardingStore.whatsNewSeen(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []))
     ipcMain.handle('onboarding-ai-status', (_e, agent: unknown) => ({
         apiOn: controlApiServer.state().running,
         skillPath: isAgentCli(agent) ? skillInstaller.installedPath(agent) : null
