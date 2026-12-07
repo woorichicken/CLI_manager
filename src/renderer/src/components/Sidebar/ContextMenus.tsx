@@ -8,6 +8,7 @@ import { MENU_Z_INDEX } from '../../constants/styles'
 import { requestAppPageTab, LOOP_TAB_ID } from '../../hooks/usePluginTabs'
 import type { SessionWorkRole } from '../../../../shared/sessionLabels'
 import { SessionLabelMenuItems, SUBMENU_ATTRIBUTE } from './SessionLabelMenuItems'
+import { HideInMapMenuItems, type HideInMapOptions } from './HideInMapMenuItems'
 import { useShortcutKeys } from '../../utils/shortcutHints'
 
 /**
@@ -702,6 +703,7 @@ interface SessionContextMenuProps {
      * Map) ⌘W closes the tab and ⌘K clears nothing (#260 review 6).
      */
     showShortcuts?: boolean
+    hideInMap?: HideInMapOptions
 }
 
 /**
@@ -728,7 +730,8 @@ export function SessionContextMenu({
     onSetRole,
     onEditLabels,
     onClose,
-    showShortcuts = true
+    showShortcuts = true,
+    hideInMap
 }: SessionContextMenuProps) {
     const menuRef = useCloseOnOutside(onClose)
     const keys = useShortcutKeys()
@@ -881,6 +884,12 @@ export function SessionContextMenu({
                 <span className="truncate">Delete</span>
                 {shortcut('closeSession')}
             </button>
+            {hideInMap && (
+                <>
+                    <div className="border-t border-white/10 my-0.5"></div>
+                    <HideInMapMenuItems sessionId={sessionId} {...hideInMap} onClose={onClose} />
+                </>
+            )}
         </div>,
         document.body
     )

@@ -31,6 +31,7 @@ interface MapToolbarProps {
     onBack: () => void
     /** Find in the Map, while the map is drawn (not Around › List, which has its own name filter). */
     find?: React.ReactNode
+    focus?: React.ReactNode
 }
 
 /**
@@ -67,7 +68,7 @@ const segmentItem = (on: boolean): string =>
  * relation filter the two share · the legend.
  */
 export function MapToolbar(props: MapToolbarProps): React.ReactElement {
-    const { aroundId, aroundName, total, view, onView, filter, counts, onFilter, onAll, onAround, fallbackAroundId, sessions, onClose, backLabel, onBack, find } = props
+    const { aroundId, aroundName, total, view, onView, filter, counts, onFilter, onAll, onAround, fallbackAroundId, sessions, onClose, backLabel, onBack, find, focus } = props
     const [picking, setPicking] = useState(false)
     const [query, setQuery] = useState('')
     const pickerRef = useRef<HTMLDivElement>(null)
@@ -184,6 +185,7 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
             ) : (
                 <span className="text-[12px] text-gray-500" data-map-total>{total} sessions · who opened whom</span>
             )}
+            {focus}
             {find}
             {/* the legend and the close button wrap together: a narrow row moves both down and breaks the legend between
                 its two groups, rather than leaving the close button alone on a row of its own (fb-1204b) */}
