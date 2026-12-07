@@ -471,12 +471,42 @@ const ptyDaemon = new PtyDaemonClient(ptyDaemonPaths(app.getPath('userData')), {
     execPath: process.execPath,
     entry: path.join(__dirname, 'ptyDaemon.js')
 })
-terminalManager.setPtyDaemon(ptyDaemon, {
-    spawnNew:
-        Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
-        // Test mode only: run an existing spec with every pty in the daemon, to check the invariants hold there too.
-        (Boolean(process.env.CLIMANGER_TEST_USERDATA) && process.env.CLIMANAGER_TEST_PTY_DAEMON === '1')
+const keepSessionsAtStart =
+    Boolean((store.get('settings') as UserSettings | undefined)?.keepSessionsAcrossRestarts) ||
+    // Test mode only: run an existing spec with every pty in the daemon, to check the invariants hold there too.
+    (Boolean(process.env.CLIMANGER_TEST_USERDATA) && process.env.CLIMANAGER_TEST_PTY_DAEMON === '1')
+
+/**
+ * Two apps on one daemon would each take over the same sessions and type into the same shells (followup8 #8): while
+ * the switch is on, a second launch on this user data hands over to the first. Off: as before. The lock is per user
+ * data, so test apps on their own never meet.
+ */
+function claimSingleInstance(): boolean {
+    return app.hasSingleInstanceLock() || app.requestSingleInstanceLock()
+}
+if (keepSessionsAtStart && !claimSingleInstance()) {
+    app.exit(0)
+}
+let secondInstances = 0
+app.on('second-instance', () => {
+    secondInstances++
+    if (process.env.CLIMANGER_TEST_USERDATA) (globalThis as { __secondInstances?: number }).__secondInstances = secondInstances
+    if (isBackgroundMode) {
+        showFromBackground()
+        return
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow()
+        return
+    }
+    // A test window stays off the person's screen (see bringMainWindowForward).
+    if (isTestHeadless) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
 })
+
+terminalManager.setPtyDaemon(ptyDaemon, { spawnNew: keepSessionsAtStart })
 
 /** os.userInfo() throws when the account has no passwd entry; a report must still go out. */
 function currentUsername(): string | undefined {
@@ -2826,6 +2856,7 @@ app.whenReady().then(async () => {
         store.set('settings', settings)
         applySessionStatusSetting(settings)
         terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
+        if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
         return true
     })
 
