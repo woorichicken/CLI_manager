@@ -590,3 +590,53 @@ test.describe('10: keys typed while the connection is down are refused and the t
         tm.killAll()
     })
 })
+
+test.describe('QA-06: the socket folder removed while the daemon runs (qa G20d · G20e — macOS emptying $TMPDIR)', () => {
+    async function removeFolderAndTakeOver(userData: string, folder: (paths: PtyDaemonPaths) => string): Promise<void> {
+        const paths = ptyDaemonPaths(userData)
+        const first = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await first.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        const daemon = first.daemon!.pid
+        pids.push(daemon)
+        const p = await first.spawn(shell('q6', 'sleep 120'))
+        pids.push(p.pid)
+        first.disconnect()
+        fs.rmSync(folder(paths), { recursive: true, force: true })
+        await sleep(4_000)
+        expect(alive(daemon), 'the daemon is still up').toBe(true)
+        expect(alive(p.pid), 'its shell is still up').toBe(true)
+        expect(fs.existsSync(paths.socket), 'the socket is back').toBe(true)
+        expect(fs.statSync(path.dirname(paths.socket)).mode & 0o777, 'in a private folder').toBe(0o700)
+        const next = new PtyDaemonClient(paths, { execPath: electronBinary, entry })
+        process.env.CLIMANGER_TEST_USERDATA = userData
+        try {
+            await next.ensure()
+        } finally {
+            delete process.env.CLIMANGER_TEST_USERDATA
+        }
+        if (next.daemon!.pid !== daemon) pids.push(next.daemon!.pid)
+        expect(next.daemon!.pid, 'the same daemon answers').toBe(daemon)
+        const taken = await next.attach('q6')
+        expect(taken?.attach.pid, 'the same shell').toBe(p.pid)
+        taken?.pty.confirmAttached()
+        next.disconnect()
+    }
+
+    test('a socket relocated to $TMPDIR (long user data path) whose folder is removed: put back, same shell', async () => {
+        const userData = path.join(tempDir('long'), 'x'.repeat(60), 'y'.repeat(40))
+        fs.mkdirSync(userData, { recursive: true })
+        const paths = ptyDaemonPaths(userData)
+        expect(paths.socket.startsWith(os.tmpdir()), 'relocated').toBe(true)
+        dirs.push(path.dirname(paths.socket))
+        await removeFolderAndTakeOver(userData, (p) => path.dirname(p.socket))
+    })
+
+    test('the whole daemon folder removed (socket, token, daemon.pid): put back, same shell', async () => {
+        await removeFolderAndTakeOver(tempDir('whole'), (p) => p.dir)
+    })
+})
