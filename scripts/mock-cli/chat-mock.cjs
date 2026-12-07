@@ -29,6 +29,8 @@
  *   --lose-enters N       (Claude) the next N Enters pressed while the box holds a paste placeholder do nothing — the
  *                         message stays in the box unsent (019248e1: a long Chat message neither sent nor kept). Counted
  *                         over the whole run, so a later send goes through once N are spent
+ *   --drop-enters N       (any agent) the next N Enters pressed on a typed message do nothing — the message stays in the
+ *                         box unsent — a lost Enter, which a send must press again (T305: Codex's `›` was not rechecked)
  *   --continue            new records follow the transcript's last entry (a resumed session), so its history stays on the branch
  *   --show-args           print the start's own arguments (`ARGS: --resume <id> --fork-session`) — what the app typed after
  *                         the saved command (T117 Fork)
@@ -95,7 +97,7 @@ const arg = (name, fallback) => {
     return index > 0 ? process.argv[index + 1] : fallback
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
-const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters'])
+const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters'])
 const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
@@ -139,6 +141,8 @@ const PASTE_PLACEHOLDER = process.argv.includes('--paste-placeholder') && AGENT 
 const WRAP_BOX = process.argv.includes('--wrap-box') && AGENT !== 'codex'
 /** Enters still to drop while the box holds a paste placeholder (--lose-enters) */
 let enterLosses = Number(arg('--lose-enters', '0'))
+/** Enters still to drop on any typed message (--drop-enters) */
+let enterDrops = Number(arg('--drop-enters', '0'))
 /** placeholder → the pasted words it stands for */
 const pastes = new Map()
 const PASTE_FOLD_CHARS = 800
@@ -863,6 +867,10 @@ function handleKey(key) {
     }
     if (key === '\r') {
         if (input.length === 0) return draw()
+        if (enterDrops > 0) {
+            enterDrops--
+            return draw()
+        }
         // an Enter lost while the box holds a paste (--lose-enters): the message stays in the box
         if (enterLosses > 0 && PASTE_TOKEN.test(input)) {
             PASTE_TOKEN.lastIndex = 0

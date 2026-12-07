@@ -988,7 +988,7 @@ export class ControlApiService {
         const running = (): boolean => this.deps.terminals.hasTerminal(terminalId) && !this.deps.mirror.hasExited(terminalId)
         if (!running()) return 'gone'
         await this.deps.mirror.flush(terminalId)
-        const box = agent === 'codex' ? this.deps.mirror.codexInput(terminalId) : this.promptBox(terminalId, agent)
+        const box = this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
@@ -1100,7 +1100,9 @@ export class ControlApiService {
     }
 
     private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName): ReturnType<TerminalMirror['inputBox']> {
-        return agent === 'opencode' ? this.deps.mirror.opencodeInput(sessionId) : this.deps.mirror.inputBox(sessionId)
+        if (agent === 'opencode') return this.deps.mirror.opencodeInput(sessionId)
+        if (agent === 'codex') return this.deps.mirror.codexInput(sessionId)
+        return this.deps.mirror.inputBox(sessionId)
     }
 
     private async pastePlaceholders(sessionId: string): Promise<number> {
