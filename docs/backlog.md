@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### 메인서버 다음 조각 — 호스트 쪽 Chat · 폰 fallback 띠 · 이름 바꾸기 따라가기 · 다른 맥 세션을 내 사이드바에 (결정 0024)
+- Discovered: 2026-12-08 메인서버 기획(스탠드업 메모 「기획 - 메인서버」, 대화 세션 28410cdf) — 첫 조각(`feat/main-server-1208`: 호스트의 앱이 다른 맥이 연 tmux 세션을 받아들임, T420·T421)을 만들며.
+- Evidence: 받아들인 세션은 셸 → `tmux attach` 라 에이전트가 tmux 서버 밑에 있다 — `ClaudeSessionSync` 는 셸에서 아래로만 걸어 Chat 이 없다. 이름표는 맥북이 (재)접속할 때만 다시 써서 맥북에서 이름을 바꿔도 호스트엔 다음 접속까지 옛 이름. 폰 페이지는 자기 주소 하나에서만 받는다(`connect-src 'self'`, `sw.js` 캐시 없음) — 맥미니가 꺼지면 맥북으로 넘어갈 길이 없다. 맥 앱이 다른 맥의 서버(세션 목록)를 읽는 길도 없다.
+- Why deferred: 첫 조각은 「맥북이 꺼져도 맥미니·폰에서 맥미니 세션이 보인다」까지 — 사람 리뷰(12-08)로 방향을 확인한 뒤 나머지.
+- Trigger: 0024 가 사람 리뷰를 통과할 때 · 맥북이 꺼진 동안 폰으로 맥미니 세션의 Chat 을 쓰려 할 때 · 맥미니가 꺼져 폰이 막힌 제보.
+- Fix direction: ① 호스트 쪽 Chat — `#{pane_pid}` 로 tmux 칸의 프로세스 나무를 따라 에이전트를 찾는다(`RemoteTranscripts` 가 ssh 로 하는 일을 로컬에서). ② 폰 fallback — 열린 페이지에 「이 Mac 응답 없음 → <다른 Mac> 으로 열기」 띠(링크 이동은 CSP 에 안 걸림), 새로 여는 경우까지면 `sw.js` 오프라인 페이지(0009 고침). 꺼진 tailnet 노드는 거절이 아니라 무응답이라 자체 시간 제한이 필요. ③ 이름 바꾸기 — `rename` 때 그 원격 세션의 이름표만 ssh 로 다시 쓴다. ④ 다른 맥 세션을 내 사이드바에 — 다른 맥 폰 서버의 `/api/phone/sessions` 를 Tailscale 주인 확인(0009)으로 읽는 길 후보.
+- Owner: 없음
+
 ### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
 - Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
 - Evidence:
