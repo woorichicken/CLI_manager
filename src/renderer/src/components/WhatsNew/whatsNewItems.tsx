@@ -69,7 +69,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         id: 'keep-sessions',
         title: 'Keep Sessions Across Restarts',
         tip: 'Turn it on and your shells and agents keep running while CLI Manager installs an update.',
-        body: 'Under Settings › Terminal, turn on Keep Sessions Across Restarts. New sessions then run in a small host beside the app, so installing an update no longer ends them — the app reattaches to the same shells when it comes back. Quitting CLI Manager still ends everything, and sessions already open before you turn it on are not moved over.',
+        body: 'Under Settings › Terminal, turn on Keep Sessions Across Restarts. New sessions then run in a small host beside the app, so installing an update no longer ends them — the app reattaches to the same shells when it comes back. When you quit, CLI Manager asks whether to keep them running (Quit, Keep Sessions Running) or end them (Terminate All & Quit). Sessions already open before you turn it on are not moved over.',
         Sample: KeepSessionsSample,
         place: { kind: 'settings', tab: 'terminal' },
         path: 'Settings › Terminal › Keep Sessions Across Restarts',

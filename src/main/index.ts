@@ -99,6 +99,7 @@ import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { checkRemoteHost } from './RemoteHostCheck'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
+import { quitDialogFor } from './quitDialog'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -4953,8 +4954,8 @@ app.on('before-quit', async (event) => {
         return
     }
 
-    // Automated tests must never be blocked by the quit confirmation dialog
-    if (process.env.CLIMANGER_TEST_USERDATA) {
+    // Automated tests must never be blocked by the quit confirmation dialog — unless a test asks for it (T420).
+    if (process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_QUIT_DIALOG !== '1') {
         isQuitting = true
         event.preventDefault()
         void terminalManager.killAll().finally(() => app.quit())
@@ -4969,42 +4970,45 @@ app.on('before-quit', async (event) => {
         return
     }
 
-    // Get count of terminals with running processes
-    const runningCount = terminalManager.getRunningProcessCount()
-
     // Prevent quit to show dialog
     event.preventDefault()
 
+    const owners = terminalManager.terminalCountsByOwner()
+    const quitDialog = quitDialogFor({
+        terminals: terminalCount,
+        running: terminalManager.getRunningProcessCount(),
+        daemonOwned: owners.daemon,
+        appOwned: owners.app,
+        keepsDaemonPtys: terminalManager.keepsDaemonPtys
+    })
     const dialogIcon = nativeImage.createFromPath(logoIcon)
-    let message: string
-    if (runningCount > 0) {
-        message = `${runningCount} of ${terminalCount} terminal(s) have running processes.`
-    } else {
-        message = `There are ${terminalCount} active terminal(s).`
-    }
-
     const { response } = await dialog.showMessageBox({
         type: 'question',
         title: 'Quit CLI Manager',
-        message: message,
-        detail: 'What would you like to do?',
-        buttons: ['Keep Running in Background', 'Terminate All & Quit', 'Cancel'],
-        defaultId: 0,
-        cancelId: 2,
+        message: quitDialog.message,
+        detail: quitDialog.detail,
+        buttons: quitDialog.buttons,
+        defaultId: quitDialog.defaultId,
+        cancelId: quitDialog.cancelId,
         icon: dialogIcon.isEmpty() ? undefined : dialogIcon
     })
 
-    if (response === 0) {
-        // Keep running in background
+    const choice = quitDialog.choices[response] ?? 'cancel'
+    if (choice === 'background') {
         enterBackgroundMode()
-    } else if (response === 1) {
+    } else if (choice === 'keep-sessions') {
+        // As install-update: the terminal host's ptys are let go, not ended; the next start takes them over.
+        isQuitting = true
+        await saveHistoryBeforeQuit()
+        await terminalManager.killAll({ keepDaemonPtys: true })
+        app.quit()
+    } else if (choice === 'terminate') {
         // Session IDs preserved — validateCliSessionIds() cleans up on next startup
         isQuitting = true
         await saveHistoryBeforeQuit()
         await terminalManager.killAll()
         app.quit()
     }
-    // Cancel (2) - do nothing, stay open
 })
 
 /**

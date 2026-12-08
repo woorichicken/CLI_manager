@@ -1201,6 +1201,13 @@ export class TerminalManager {
         return this.terminals.size
     }
 
+    /** Open terminals by where their pty lives: the terminal host's survive «Quit, Keep N Sessions Running». */
+    terminalCountsByOwner(): { daemon: number; app: number } {
+        let daemon = 0
+        for (const p of this.terminals.values()) if ((p as { owner?: string }).owner === 'daemon') daemon++
+        return { daemon, app: this.terminals.size - daemon }
+    }
+
     /**
      * Write data directly to a terminal's PTY process.
      * Used by LoopManager to send restart commands (e.g. 'claude\r') without

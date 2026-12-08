@@ -1292,9 +1292,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </h3>
                                                 <p className="text-xs text-gray-400">
                                                     New terminals run in a separate background process, so updating the
-                                                    app does not end them — the next start picks them up where they were.
-                                                    Applies to terminals opened after you save; Terminate All &amp; Quit
-                                                    still ends everything
+                                                    app, or quitting with Quit, Keep Sessions Running, does not end them —
+                                                    the next start picks them up where they were. Applies to terminals
+                                                    opened after you save; Terminate All &amp; Quit still ends everything
                                                 </p>
                                                 <KeptSessionsNote on={settings.keepSessionsAcrossRestarts ?? false} />
                                             </div>
