@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, ElectronApplication } from '@playwright/test'
+import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -37,6 +37,21 @@ function alive(pid: number): boolean {
     } catch {
         return false
     }
+}
+
+/** The app also opens its Home workspace's session — count what is open rather than assume one. */
+async function openTerminals(page: Page): Promise<number> {
+    return page.evaluate(() => (window as unknown as { __termDebug: { ids: () => string[] } }).__termDebug.ids().length)
+}
+
+function keepLabel(n: number): string {
+    return `Quit, Keep ${n === 1 ? '1 Session' : `${n} Sessions`} Running`
+}
+
+function appLine(n: number): string {
+    return n === 1
+        ? '1 other session runs inside the app itself and ends when it quits.'
+        : `${n} other sessions run inside the app itself and end when it quits.`
 }
 
 function parentOf(pid: number): number {
@@ -121,7 +136,7 @@ test.describe('T420 quit, keep sessions', () => {
         return Number(fs.readFileSync(file, 'utf8').trim())
     }
 
-    test('«Quit, Keep 1 Session Running»: a normal quit leaves the shell running, the next app takes it over', async () => {
+    test('«Quit, Keep N Sessions Running»: a normal quit leaves the shell running, the next app takes it over', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t420-'))
         temps.push(dir)
         const env = { CLIMANAGER_HOME: path.join(dir, 'manager'), CODEX_HOME: path.join(dir, 'codex') }
@@ -133,8 +148,10 @@ test.describe('T420 quit, keep sessions', () => {
         expect(daemonPid, 'the shell is the daemon\'s child').not.toBe(ctx.app.process().pid)
 
         // Cancel first: nothing changes.
+        const open = await openTerminals(ctx.page)
         const cancelled = await quitWith(ctx.app, 'Cancel', false)
-        expect(cancelled!.buttons).toEqual(['Quit, Keep 1 Session Running', ...OLD_BUTTONS])
+        expect(cancelled!.buttons, 'every open terminal is the host\'s').toEqual([keepLabel(open), ...OLD_BUTTONS])
+        expect(cancelled!.detail).not.toContain('inside the app itself')
         expect(cancelled!.defaultId).toBe(0)
         expect(cancelled!.cancelId).toBe(3)
         expect(cancelled!.detail).toContain(KEEP_LINE)
@@ -165,6 +182,11 @@ test.describe('T420 quit, keep sessions', () => {
             } as Record<string, string>
         })
         const next = await relaunched.firstWindow()
+        await next.waitForFunction(
+            () => Boolean((window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug?.ids().includes('s-1')),
+            undefined,
+            { timeout: 30_000 }
+        )
         await expect.poll(() => termText(next, 's-1'), { timeout: 30_000 }).toContain('T420-AFTER-CANCEL-2')
         await writeToTerminal(next, 's-1', 'echo T420-PID-$$\r')
         await expect.poll(() => termText(next, 's-1'), { timeout: 10_000 }).toContain(`T420-PID-${shellPid}`)
@@ -259,9 +281,11 @@ test.describe('T420 quit, keep sessions', () => {
         leftovers.push(daemonShell, daemonPid)
         expect(daemonPid).not.toBe(appPid)
 
+        await expect.poll(() => openTerminals(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+        const open = await openTerminals(page)
         const mixed = await quitWith(ctx.app, 'Cancel', false)
-        expect(mixed!.buttons).toEqual(['Quit, Keep 1 Session Running', ...OLD_BUTTONS])
-        expect(mixed!.detail).toContain('1 other session runs inside the app itself and ends when it quits.')
+        expect(mixed!.buttons, 'N counts the host\'s one only').toEqual([keepLabel(1), ...OLD_BUTTONS])
+        expect(mixed!.detail).toContain(appLine(open - 1))
 
         await quitWith(ctx.app, 'Quit, Keep', true)
         ctx.userDataDir = (() => {
