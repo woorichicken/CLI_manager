@@ -3,6 +3,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { LoopProject, LoopState, LoopDetectionConfig } from '../../src/shared/types'
+import { WHATS_NEW_IDS } from '../../src/renderer/src/components/WhatsNew/whatsNewItems'
+
+export const SEEN_ALL_WHATS_NEW = { whatsNewSeen: [...WHATS_NEW_IDS] }
 
 /**
  * Shared helpers for Electron terminal pipeline tests.
@@ -169,6 +172,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
         })),
         playgroundPath: userDataDir,
         customTemplates: options.customTemplates ?? [],
+        onboarding: SEEN_ALL_WHATS_NEW,
         ...(options.folders ? { folders: options.folders } : {}),
         ...(options.config ?? {}),
         settings: {
@@ -565,6 +569,7 @@ export async function launchAppForLoop(opts: LoopLaunchOptions): Promise<LaunchR
         ],
         playgroundPath: userDataDir,
         customTemplates: [],
+        onboarding: SEEN_ALL_WHATS_NEW,
         loopProjects: seededLoopProjects,
         loopSessions: seededLoopSessions,
         settings: {

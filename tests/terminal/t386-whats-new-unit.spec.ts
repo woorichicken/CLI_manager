@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { markWhatsNewSeen, unseenWhatsNew, whatsNewDue, type OnboardingState } from '../../src/shared/onboarding'
+import { markExistingUser, markWhatsNewSeen, unseenWhatsNew, whatsNewDue, type OnboardingState } from '../../src/shared/onboarding'
 import { skillInstallPaths, skillInstallPathsFor, AGENT_CLIS } from '../../src/shared/gettingStarted'
 import { DEFAULT_SHORTCUTS } from '../../src/shared/types'
 import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../src/shared/preview'
@@ -44,11 +44,27 @@ test.describe('table', () => {
 })
 
 test.describe('who sees what', () => {
-    test('only someone who finished the wizard; everything unseen, in the table\'s order', () => {
+    test('only someone who finished the wizard (or came before it); everything unseen, in the table\'s order', () => {
         expect(unseenWhatsNew({}, ITEMS)).toEqual([])
         expect(unseenWhatsNew({ skippedAt: 1 }, ITEMS)).toEqual([])
         expect(unseenWhatsNew({ finishedAt: 1 }, ITEMS)).toEqual(ITEMS)
         expect(unseenWhatsNew({ finishedAt: 1, whatsNewSeen: ['board', 'map'] }, ITEMS)).toEqual(ITEMS.filter((id) => id !== 'board' && id !== 'map'))
+    })
+
+    test('someone from before the wizard counts as finished; a skip or a wizard record keeps them out', () => {
+        expect(markExistingUser({}, true, 5)).toEqual({ existingUserAt: 5 })
+        expect(markExistingUser({}, false, 5)).toEqual({})
+        expect(markExistingUser({ skippedAt: 1 }, true, 5)).toEqual({ skippedAt: 1 })
+        expect(markExistingUser({ finishedAt: 1 }, true, 5)).toEqual({ finishedAt: 1 })
+        expect(markExistingUser({ existingUserAt: 2 }, true, 5)).toEqual({ existingUserAt: 2 })
+        expect(unseenWhatsNew({ existingUserAt: 2 }, ITEMS)).toEqual(ITEMS)
+        expect(unseenWhatsNew({ existingUserAt: 2, whatsNewSeen: ITEMS }, ITEMS)).toEqual([])
+        let saved: unknown = {}
+        let writes = 0
+        const store = new OnboardingStore({ load: () => saved, save: (state) => { saved = state; writes += 1 }, now: () => 9 })
+        expect(store.noteExistingUser(true)).toEqual({ existingUserAt: 9 })
+        store.noteExistingUser(true)
+        expect(writes).toBe(1)
     })
 
     test('a row added later reaches only someone who has seen the rest', () => {

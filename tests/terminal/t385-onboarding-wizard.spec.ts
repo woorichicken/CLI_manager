@@ -64,6 +64,7 @@ async function launch(sandbox: Sandbox, settings: Record<string, unknown>, extra
         {
             settings: { controlApi: { enabled: false, port: 0, aiFolderName: 'AI Work' }, phone: { enabled: false, port: 0 }, ...settings },
             noTerminals: true,
+            config: { onboarding: {} },
             env: {
                 HOME: sandbox.home,
                 SHELL: '/bin/zsh',

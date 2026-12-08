@@ -35,6 +35,8 @@ export interface OnboardingState {
     mainAgent?: AgentCli
     finishedAt?: number
     skippedAt?: number
+    /** Set once at start-up for someone who used the app before the setup wizard existed — they get What's new too */
+    existingUserAt?: number
     /** What's new items already shown (their ids) — a later release shows only the ones not in here */
     whatsNewSeen?: string[]
 }
@@ -57,6 +59,7 @@ export function readOnboardingState(value: unknown): OnboardingState {
     if (isAgentCli(raw.mainAgent)) state.mainAgent = raw.mainAgent
     if (typeof raw.finishedAt === 'number' && Number.isFinite(raw.finishedAt)) state.finishedAt = raw.finishedAt
     if (typeof raw.skippedAt === 'number' && Number.isFinite(raw.skippedAt)) state.skippedAt = raw.skippedAt
+    if (typeof raw.existingUserAt === 'number' && Number.isFinite(raw.existingUserAt)) state.existingUserAt = raw.existingUserAt
     const seen = readSeen(raw.whatsNewSeen)
     if (seen) state.whatsNewSeen = seen
     return state
@@ -69,14 +72,21 @@ export function finishOnboarding(previous: OnboardingState, finish: OnboardingFi
     return next
 }
 
+/** Someone who had finished the old welcome before the wizard existed: no wizard record, and not someone who skipped it. */
+export function markExistingUser(previous: OnboardingState, completedBefore: boolean, now: number): OnboardingState {
+    if (!completedBefore) return previous
+    if (previous.finishedAt !== undefined || previous.skippedAt !== undefined || previous.existingUserAt !== undefined) return previous
+    return { ...previous, existingUserAt: now }
+}
+
 export function markWhatsNewSeen(previous: OnboardingState, ids: readonly string[]): OnboardingState {
     const seen = [...new Set([...(previous.whatsNewSeen ?? []), ...ids.filter((id) => typeof id === 'string' && id.length > 0)])]
     return { ...previous, whatsNewSeen: seen.slice(-WHATS_NEW_SEEN_LIMIT) }
 }
 
-/** The What's new items not shown yet, in the table's order. Only people who finished the setup wizard get them. */
+/** The What's new items not shown yet, in the table's order. People who finished the setup wizard, or used the app before it, get them; someone who skipped it does not. */
 export function unseenWhatsNew(state: OnboardingState, itemIds: readonly string[]): string[] {
-    if (state.finishedAt === undefined) return []
+    if (state.finishedAt === undefined && state.existingUserAt === undefined) return []
     const seen = new Set(state.whatsNewSeen ?? [])
     return itemIds.filter((id) => !seen.has(id))
 }

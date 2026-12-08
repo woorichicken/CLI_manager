@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { REPO_ROOT } from './helpers'
+import { REPO_ROOT, SEEN_ALL_WHATS_NEW } from './helpers'
 
 /**
  * T11 — The integration driven the way a user drives it.
@@ -59,6 +59,7 @@ test('enabling and disabling the integration through the UI leaves config as fou
             createdAt: 1700000000000
         }],
         playgroundPath: userData, customTemplates: [],
+        onboarding: SEEN_ALL_WHATS_NEW,
         settings: { theme: 'dark', fontSize: 14, defaultShell: 'zsh', defaultEditor: 'vscode',
             hasCompletedOnboarding: true, portFilter: { enabled: false, minPort: 3000, maxPort: 9000 },
             hooks: { enabled: true, claudeCode: { enabled: true, detectRunning: true, detectReady: true,
