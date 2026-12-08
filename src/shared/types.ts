@@ -201,7 +201,7 @@ export interface UserSettings {
     terminalLinkSchemes?: string[]
     /**
      * Settings › Terminal «Keep Sessions Across Restarts» (Preview, decision 0023, default off): new ptys are spawned
-     * by the terminal daemon instead of the app, so updating or quitting the app does not end them.
+     * by the terminal daemon instead of the app, so updating the app or «Quit, Keep N Sessions Running» does not end them.
      */
     keepSessionsAcrossRestarts?: boolean
     /**

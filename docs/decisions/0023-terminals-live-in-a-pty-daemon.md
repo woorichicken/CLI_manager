@@ -97,6 +97,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
   - `install-update` with the switch on: `killAll({ keepDaemonPtys: true })` — the daemon's ptys are let go, not ended;
     ptys in the app end as before. The new version takes them over. With the switch off they end as at a quit (QA-05).
   - The app crashing or being killed: the daemon's ptys keep running (T409).
+  - ⌘Q's «Quit, Keep N Sessions Running» (2026-12-08, below): as `install-update` — let go, not ended (T420).
   - «Terminate All & Quit», the tray's Quit, a deleted session, and the test app's quit: end them, then `shutdown`.
   - The daemon exits by itself after 10 s with no pty and no app connected.
 - **Stage 1 compatibility rule — the protocol number decides** (herdr's default «keep compatible servers»). The socket
@@ -229,8 +230,7 @@ a **copy of the installed, signed `CLI Manager.app`** (Electron 39.2.3) with `EL
 - **Claude's fullscreen renderer.** Claude Code 2.1.337 may run on the alternate screen (`tui: fullscreen`, a trial it
   turns on by itself): there is no terminal scrollback to keep, with or without the daemon. With `tui: default` the
   real-claude run (T415: 200 lines, app SIGKILLed mid-answer, relaunch at another size) lost and broke nothing.
-- **The quit dialog** still offers only «Keep Running in Background» / «Terminate All & Quit». Whether to add «Quit,
-  keep sessions» is a person's decision.
+- **The quit dialog** — decided 2026-12-08 («점진적으로 데몬만 남긴다»), see «Quitting and keeping sessions» below.
 
 ## Eighth follow-up — the open decisions made (2026-12-07)
 
@@ -305,7 +305,7 @@ the fix; T404 (unit) · T405 (app). Orca 04039cd (MIT) is the reference unless s
   ours rewrote it, the kept one is refused: count, end and the start check try the kept token, then the shared file
   (qa round 9: no Settings button, nothing could end it; T404 «QA-01 (qa round 9)», with the real old-p2 build). Orca
   does not take over a drained legacy daemon either; it retires it.
-- **Going back to a release without the daemon** (QA-05): Settings says, while the switch is on, to quit or turn it off
+- **Going back to a release without the daemon** (QA-05): Settings says, while the switch is on, to quit with «Terminate All & Quit» or turn it off
   first. Off, while the host still runs terminals, «End N sessions kept running in the background» ends them and the
   host (each open one offers a new shell in the app), and an update with the switch off ends them as a quit does
   (T408).
@@ -336,6 +336,92 @@ What the feature adds, and what rolling back leaves:
 | Env (test mode only): `CLIMANAGER_TEST_PTY_DAEMON` · `CLIMANAGER_PTY_DAEMON_STALL_MS` · `_IDLE_MS` · `_HELLO_MS` | read only with `CLIMANGER_TEST_USERDATA` | — |
 
 Independent verification and a person's approval of this follow-up are the MacBook session's (ship-bar record).
+
+## Quitting and keeping sessions (2026-12-08)
+
+The person turned the switch on in 1.48.0 and saw new shells start under the host; the next step is «점진적으로 데몬만
+남긴다». ⌘Q (before-quit) with the switch on **and** at least one pty in the host asks:
+
+| Button | What it does |
+| --- | --- |
+| **Keep Running in Background** (default) | As before: the window hides, the tray icon stays. Everything runs on — the app's own shells, phone access, Autocron, the AI Control API. |
+| Quit, Keep N Sessions Running | As `install-update`: `saveHistoryBeforeQuit()` → `killAll({ keepDaemonPtys: true })` → quit. The host's ptys run on; the next start takes them over (same `$$`, start command not typed again). The app itself is gone until then, so phone access, Autocron and the AI Control API stop with it. |
+| Terminate All & Quit | As before: every pty and the host end. |
+| Cancel | Nothing changes. |
+
+- **N is the host's ptys only** (`TerminalManager.terminalCountsByOwner`), not `getTerminalCount()`: ptys opened before
+  the switch went on, «Start a new shell» on a silent host and a host that could not be reached all live in the app and
+  end at any quit — the detail says how many («M other sessions run inside the app itself and end when it quits»).
+- **Switch off, or nothing in the host:** the dialog before, word for word (three buttons). A host that still runs
+  sessions with the switch off is ended from Settings (QA-05) — the quit dialog does not offer to keep them.
+- **The detail** names the way out: «They keep running in the background until you open CLI Manager again», what stops
+  meanwhile («Phone access, Autocron and the AI Control API stop until then — Keep Running in Background keeps them
+  running») and, to end them later, open CLI Manager and choose Terminate All & Quit, or turn the switch off in Settings ›
+  Terminal.
+- **The tray's Quit is unchanged** — it still ends everything with no dialog, so the rolling-back steps below stay true.
+  Whether it should ask too is a person's decision (PR).
+- **Test mode** quits without a dialog as before; `CLIMANAGER_TEST_QUIT_DIALOG=1` (only with `CLIMANGER_TEST_USERDATA`)
+  brings it back, and T420 answers it by replacing main's `dialog.showMessageBox`. The native dialog is not drawn by a
+  test.
+- **The default is «Keep Running in Background»** (the person, 2026-12-08). «Quit, Keep…» as the default would have
+  made ⌘Q then Enter leave agents running with no window and no tray icon, and stop phone access, Autocron and the AI
+  Control API without saying so; both buttons stay, the one that keeps everything running is the default.
+
+## Staged plan — only the daemon (2026-12-08, draft)
+
+Three steps. Each lists what has to be true before it starts; nothing here is measured yet unless it says so.
+
+**The order is the brief's, and it is not the safest one:** A (new installs on by default) comes before B, which is
+where an update with a signed build is shown to keep sessions alive. So A ships a default that the release path has not
+proven yet — on the strength of T409/T420 (kill and quit, not Squirrel) and one person's 1.48.0 use. Swapping A and B
+is the alternative; it is left to the person, not done here.
+
+### A — new installs start with the switch on
+
+- **Telling a new install from an existing one.** `onboarding.existingUserAt` alone does not do it: it is set only for
+  someone who finished the *old* welcome before the setup wizard existed (`markExistingUser`). Proposed rule: a start
+  with no `settings` at all and no onboarding record (`finishedAt`/`skippedAt`/`existingUserAt`) is a new install; it
+  gets `keepSessionsAcrossRestarts: true` written once. Anyone with either keeps the value they have (off unless they
+  turned it on). Needs a test for both sides and for a store with workspaces but no onboarding record.
+- **Gate:** T409–T420 and orca-port green with the daemon on and off; the quit dialog seen once by a person in a
+  packaged build (not done yet — «안 봄»); the six «터미널 데몬» rows in `docs/found-defects.md` judged one by one —
+  closed (several read as fixed by the eighth follow-up: the shared serializer, the redraw after a gap, the single-app
+  lock, yet are still listed), cosmetic (the Waiting band over the memo button), or losing a session (blocks A).
+- **Preview mark (0022):** stays through A — 0022 lets a feature leave Preview «by a person's decision» once it has no
+  known gap; the gap list above is the input for that decision.
+- **To measure (재야 함):** idle host CPU/RSS with the person's real session count; first-terminal latency on a cold
+  start with the host off (T416 measured 41 shells on this Mac mini only).
+
+### B — every install on, after an update with a signed build keeps sessions alive
+
+- **Gate:** a signed, notarized build updated through Squirrel (not `quitAndInstall` in a test) with sessions in the
+  host: same `$$` after the update, start commands not typed again, the old protocol's host retired or ended (QA-01).
+  Not done yet. Also: a protocol bump across that update (old host left, counted, ended from Settings).
+- **Existing users** get the switch turned on once, with a What's new row saying so and how to turn it off; the PREVIEW
+  mark comes off here at the latest.
+- **To measure (재야 함):** how many sessions survive the update in the field (no telemetry exists — a person's report
+  or the feedback widget's terminal events are the only source).
+
+### C — the in-app pty path goes
+
+Every place a pty starts in the app today (`src/main/TerminalManager.ts`, 2026-12-08), and what C needs instead:
+
+| Where it falls to the app | Why | Needed before C |
+| --- | --- | --- |
+| `spawnWithHistory` with the switch off (`!daemonSpawnsNew`) | the default — off | B done: the switch itself goes |
+| `spawnWithHistory` catch → `createTerminal` + `hostUnavailableLine` | the host could not be reached or started (`LAUNCH_TIMEOUT_MS` 8 s; after a failure new terminals stay in the app for `RETRY_AFTER_FAILURE_MS` 30 s) | a session that waits for the host (as a silent host's do now) or a visible «could not start» state, not a shell elsewhere |
+| same catch, `DaemonCrashLoopError` (respawn throttle, five launches a minute) | a host that keeps dying | the same — and a reason on screen; today the session silently runs in the app |
+| `startFreshInApp` (both branches in `openPty`) | «Start a new shell» on a silent host (followup8 #2, QA-09) | a new shell in a **new** host, or the session waits — needs a second host or killing the silent one (QA-02 race path) |
+| `restartAfterHostLoss` with the switch off | «Press Enter to start a new shell here» after QA-05's «End N sessions…» | follows the switch — goes with it |
+| ptys opened before the switch went on | no handover (backlog «앱 → 데몬 핸드오버») | the same fd handover as Stage 2, or none left because A/B start everyone on |
+| every OS: `setPtyDaemon` runs at start on Windows and Linux too | the switch there would start a host never tried there | see below |
+
+- **Not macOS.** The host relies on `ps` (identity: pid + start time), process-group SIGKILL, `SIGUSR1` re-listen and a
+  Unix socket path; `electron-builder.yml` also builds Windows (nsis) and Linux. None of this is tried there. C on
+  macOS only, with the in-app path kept for Windows/Linux, is the honest answer until someone runs it there; Linux is
+  likely close (same signals, `ps`), Windows needs a named pipe and another way to end a process tree.
+- **To measure (재야 함):** how often each fallback above fires in real use — today only `daemon.log` and the line
+  written into the terminal record it.
 
 ## Reversal
 
