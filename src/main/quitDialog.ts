@@ -18,6 +18,8 @@ export interface QuitDialog {
 }
 
 const KEEP_LINE = 'They keep running in the background until you open CLI Manager again.'
+const PAUSED_LINE =
+    'Phone access, Autocron and the AI Control API stop until then — Keep Running in Background keeps them running.'
 const END_LATER_LINE =
     'To end them later, open CLI Manager and choose Terminate All & Quit, or turn off Keep Sessions Across Restarts in Settings › Terminal and end them there.'
 
@@ -46,14 +48,14 @@ export function quitDialogFor(input: QuitDialogInput): QuitDialog {
         }
     }
     const keep = `Quit, Keep ${sessions(input.daemonOwned)} Running`
-    const detail = [`${keep}: ${KEEP_LINE}`]
+    const detail = [`${keep}: ${KEEP_LINE} ${PAUSED_LINE}`]
     if (input.appOwned > 0) detail.push(appShellsLine(input.appOwned))
     detail.push(END_LATER_LINE)
     return {
         message,
         detail: detail.join('\n\n'),
-        buttons: [keep, 'Keep Running in Background', 'Terminate All & Quit', 'Cancel'],
-        choices: ['keep-sessions', 'background', 'terminate', 'cancel'],
+        buttons: ['Keep Running in Background', keep, 'Terminate All & Quit', 'Cancel'],
+        choices: ['background', 'keep-sessions', 'terminate', 'cancel'],
         defaultId: 0,
         cancelId: 3
     }

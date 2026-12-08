@@ -344,8 +344,8 @@ The person turned the switch on in 1.48.0 and saw new shells start under the hos
 
 | Button | What it does |
 | --- | --- |
-| **Quit, Keep N Sessions Running** (default) | As `install-update`: `saveHistoryBeforeQuit()` → `killAll({ keepDaemonPtys: true })` → quit. The host's ptys run on; the next start takes them over (same `$$`, start command not typed again). |
-| Keep Running in Background | As before: the window hides, the tray icon stays. |
+| **Keep Running in Background** (default) | As before: the window hides, the tray icon stays. Everything runs on — the app's own shells, phone access, Autocron, the AI Control API. |
+| Quit, Keep N Sessions Running | As `install-update`: `saveHistoryBeforeQuit()` → `killAll({ keepDaemonPtys: true })` → quit. The host's ptys run on; the next start takes them over (same `$$`, start command not typed again). The app itself is gone until then, so phone access, Autocron and the AI Control API stop with it. |
 | Terminate All & Quit | As before: every pty and the host end. |
 | Cancel | Nothing changes. |
 
@@ -354,15 +354,18 @@ The person turned the switch on in 1.48.0 and saw new shells start under the hos
   end at any quit — the detail says how many («M other sessions run inside the app itself and end when it quits»).
 - **Switch off, or nothing in the host:** the dialog before, word for word (three buttons). A host that still runs
   sessions with the switch off is ended from Settings (QA-05) — the quit dialog does not offer to keep them.
-- **The detail** names the way out: «They keep running in the background until you open CLI Manager again» and, to end
-  them later, open CLI Manager and choose Terminate All & Quit, or turn the switch off in Settings › Terminal.
+- **The detail** names the way out: «They keep running in the background until you open CLI Manager again», what stops
+  meanwhile («Phone access, Autocron and the AI Control API stop until then — Keep Running in Background keeps them
+  running») and, to end them later, open CLI Manager and choose Terminate All & Quit, or turn the switch off in Settings ›
+  Terminal.
 - **The tray's Quit is unchanged** — it still ends everything with no dialog, so the rolling-back steps below stay true.
   Whether it should ask too is a person's decision (PR).
 - **Test mode** quits without a dialog as before; `CLIMANAGER_TEST_QUIT_DIALOG=1` (only with `CLIMANGER_TEST_USERDATA`)
   brings it back, and T420 answers it by replacing main's `dialog.showMessageBox`. The native dialog is not drawn by a
   test.
-- **The risk the default carries:** ⌘Q then Enter leaves agents running with no window and no tray icon. Whether the
-  default stays on «Quit, Keep…» is a person's decision (PR).
+- **The default is «Keep Running in Background»** (the person, 2026-12-08). «Quit, Keep…» as the default would have
+  made ⌘Q then Enter leave agents running with no window and no tray icon, and stop phone access, Autocron and the AI
+  Control API without saying so; both buttons stay, the one that keeps everything running is the default.
 
 ## Staged plan — only the daemon (2026-12-08, draft)
 
