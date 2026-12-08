@@ -45,7 +45,9 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | The client sends the token | `hello { token }` | the bridge reads the host's token and says hello itself; the token never leaves the host |
 | `spawn` carries the client's `env` | `ptyDaemonEntry` `pty.spawn(…, env: m.env)` | a MacBook's PATH/HOME are wrong on the host: the host's login environment, as 0018's launcher gets it |
 | No names in the daemon | `PtyDaemonTerminalInfo` = id · pid · size · gen | `meta { name, from }` on spawn and list (protocol 4) — replaces 0018/0024's label file |
-| Any client resizes | `resize` from any client applies; last wins | the opener's size wins while it is attached; the host's adopted view and phones do not resize (0009); once the opener leaves, the host's view sizes it |
+| Any client resizes | `ptyDaemonEntry` `case 'resize'` applies whoever sends it; last wins | the opener's size wins while it is attached; the host's adopted view and phones do not resize (0009); once the opener leaves, the host's view sizes it |
+| Quitting ends every pty | `shutdown` = «Kill every pty and exit» (Terminate All & Quit, tray Quit; an update with the switch off) | the host's app ends only its own sessions; a session another Mac opened stays until that Mac or a person ends it |
+| Two clients on one pty are rare and known to drift | `docs/found-defects.md` (12-06, narrowed 12-08): one app's resize folds the other's screen, Cmd+K does not reach the other | the size rule above, and a `clear` the daemon tells every attached client about |
 | Same protocol on both ends | socket name `v<protocol>.sock` | both Macs on one release; a mismatch says so in the session instead of falling back |
 | Off by default | Settings › Terminal «Keep Sessions Across Restarts» | the host's daemon runs for remote sessions whatever that switch says (it governs this Mac's own terminals) |
 
@@ -84,7 +86,9 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 - The daemon gains callers from other machines, always through ssh: the socket stays local (0700/0600) and the token stays
   on the host. Anyone who can ssh in as that user could already run the shell.
 - Both Macs must be on the same protocol; an update on one side shows «host runs an older CLI Manager» until the other updates.
-- The first slice's tmux adopter, label file and `ignore-size` attach are replaced; its measured tmux facts stay true for 0018 hosts.
+- The first slice's tmux adopter, label file and `ignore-size` attach are replaced; its measured tmux facts (two clients fight over size, `attach -f ignore-size` does not, the ignore-size view is cropped) are in commit 258782a and stay true for 0018 hosts.
+- Rests on 0023, still proposed and off by default (Preview): this plan makes the host's daemon required for remote sessions, whatever that switch says for the host's own terminals.
+- The spike ran on one Mac through `nc -U`, not over a real ssh to the mini, and drove the protocol by hand — it shows the transport, not two apps sharing a pty.
 
 ## Not known yet
 
@@ -96,5 +100,5 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 ## Reversal
 
 - Wrong if the person drops «CLI Manager on both Macs» — then 0018's tmux stays the only way, and the first slice's tmux adopter
-  is the fallback path.
+  (commits cd5c09a–97b4926, kept in history) is the way back.
 - Wrong if two views on one pty misbehave in a way tmux did not (input interleaving, size fights) and cannot be fenced in the daemon.
