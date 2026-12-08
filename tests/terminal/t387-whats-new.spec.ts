@@ -9,7 +9,7 @@ import { WHATS_NEW_IDS } from '../../src/renderer/src/components/WhatsNew/whatsN
  * T387 What's new (onboarding-1206 r2), in the real app:
  *  - someone who finished the wizard and saw Map · Board · Phone gets a Tip for the one row they have not seen,
  *    and its card is a single page (no ‹ ›); Show me opens Settings › Remote hosts,
- *  - an existing user (never through the wizard) gets nothing, even with every row unseen,
+ *  - an existing user (from before the wizard) gets every unseen row; someone who skipped the wizard gets none,
  *  - ←/→ belong to the card only while it has the keyboard: in a terminal they stay the terminal's;
  *    with the keyboard on the Map page, Esc is the page's (back to the session), not held by the card.
  */
@@ -78,15 +78,26 @@ test('a row added later reaches someone who saw the rest: one page, no ‹ ›, 
     expect(ctx.pageErrors).toEqual([])
 })
 
-test('an existing user gets no What\'s new, though every row is unseen', async () => {
-    test.setTimeout(120_000)
+test('an existing user (before the wizard) gets every row; someone who skipped the wizard gets none', async () => {
+    test.setTimeout(150_000)
     sandbox = makeSandbox()
     ctx = await launch(sandbox, {})
     const { page, userDataDir } = ctx
     await showSession(page)
-    await page.waitForTimeout(3000)
-    await expect(page.locator('[data-whats-new-tip]')).toHaveCount(0)
-    expect(readConfig(userDataDir).onboarding?.whatsNewSeen).toBeUndefined()
+    const tip = page.locator('[data-whats-new-tip]')
+    await expect(tip).toHaveAttribute('data-whats-new-tip', WHATS_NEW_IDS[0], { timeout: 10_000 })
+    await expect(tip).toContainText(`And ${WHATS_NEW_IDS.length - 1} more to see.`)
+    await expect.poll(() => readConfig(userDataDir).onboarding?.whatsNewSeen).toEqual([...WHATS_NEW_IDS])
+    expect(typeof readConfig(userDataDir).onboarding?.existingUserAt).toBe('number')
+    expect(readConfig(userDataDir).onboarding?.finishedAt).toBeUndefined()
+    await closeApp(ctx)
+
+    ctx = await launch(sandbox, { skippedAt: 1 })
+    await showSession(ctx.page)
+    await ctx.page.waitForTimeout(3000)
+    await expect(ctx.page.locator('[data-whats-new-tip]')).toHaveCount(0)
+    expect(readConfig(ctx.userDataDir).onboarding?.whatsNewSeen).toBeUndefined()
+    expect(readConfig(ctx.userDataDir).onboarding?.existingUserAt).toBeUndefined()
 })
 
 test('←/→ page the card only while it has the keyboard; in the terminal they are the terminal\'s', async () => {

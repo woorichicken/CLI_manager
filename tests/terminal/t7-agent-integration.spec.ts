@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { REPO_ROOT, waitForBufferText } from './helpers'
+import { REPO_ROOT, SEEN_ALL_WHATS_NEW, waitForBufferText } from './helpers'
 import type { AgentStatusUpdate, UsageSnapshot, IPCResult, DiffSummary, FileDiff, SessionStatus, AgentStatusSource } from '../../src/shared/types'
 
 /**
@@ -142,6 +142,7 @@ async function launch(options: { workspacePath: string; sessionCwd: string }): P
         ],
         playgroundPath: userDataDir,
         customTemplates: [],
+        onboarding: SEEN_ALL_WHATS_NEW,
         settings: {
             theme: 'dark',
             fontSize: 14,
