@@ -3,7 +3,8 @@ import { quitDialogFor } from '../../src/main/quitDialog'
 
 /**
  * T420 (unit) — what ⌘Q asks (decision 0023). With «Keep Sessions Across Restarts» on and at least one pty in the
- * terminal host, the first button keeps those sessions running past the quit; otherwise the dialog is the one before.
+ * terminal host, «Quit, Keep N Sessions Running» joins the dialog after the default «Keep Running in Background» (the
+ * person, 12-08: quitting also stops phone access, Autocron and the AI Control API); otherwise the dialog is the one before.
  * The count is the host's ptys only — shells inside the app end either way and are named on their own line.
  */
 
@@ -27,14 +28,18 @@ test.describe('T420 quit dialog', () => {
         expect(on.message).toBe('There are 2 active terminal(s).')
     })
 
-    test('switch on with sessions in the host: «Quit, Keep N Sessions Running» first and default', () => {
+    test('switch on with sessions in the host: «Keep Running in Background» stays first and default, «Quit, Keep N Sessions Running» second', () => {
         const d = quitDialogFor({ terminals: 2, running: 1, daemonOwned: 2, appOwned: 0, keepsDaemonPtys: true })
-        expect(d.buttons).toEqual(['Quit, Keep 2 Sessions Running', ...OLD_BUTTONS])
-        expect(d.choices).toEqual(['keep-sessions', 'background', 'terminate', 'cancel'])
+        expect(d.buttons).toEqual(['Keep Running in Background', 'Quit, Keep 2 Sessions Running', 'Terminate All & Quit', 'Cancel'])
+        expect(d.choices).toEqual(['background', 'keep-sessions', 'terminate', 'cancel'])
+        expect(d.buttons[d.defaultId]).toBe('Keep Running in Background')
         expect(d.defaultId).toBe(0)
         expect(d.cancelId).toBe(3)
+        expect(d.buttons[d.cancelId]).toBe('Cancel')
         expect(d.message).toBe('1 of 2 terminal(s) have running processes.')
         expect(d.detail).toContain('They keep running in the background until you open CLI Manager again.')
+        expect(d.detail, 'what quitting stops besides the window').toContain('Phone access, Autocron and the AI Control API stop until then')
+        expect(d.detail).toContain('Keep Running in Background keeps them running')
         expect(d.detail).toContain('Terminate All & Quit')
         expect(d.detail).toContain('Settings › Terminal')
         expect(d.detail).not.toMatch(/inside the app/)
@@ -42,12 +47,13 @@ test.describe('T420 quit dialog', () => {
 
     test('one session reads singular', () => {
         const d = quitDialogFor({ terminals: 1, running: 0, daemonOwned: 1, appOwned: 0, keepsDaemonPtys: true })
-        expect(d.buttons[0]).toBe('Quit, Keep 1 Session Running')
+        expect(d.buttons[1]).toBe('Quit, Keep 1 Session Running')
     })
 
     test('mixed owners: N counts the host only, the app\'s shells get their own line', () => {
         const one = quitDialogFor({ terminals: 3, running: 0, daemonOwned: 1, appOwned: 2, keepsDaemonPtys: true })
-        expect(one.buttons[0]).toBe('Quit, Keep 1 Session Running')
+        expect(one.buttons[1]).toBe('Quit, Keep 1 Session Running')
+        expect(one.detail).toContain('Phone access, Autocron and the AI Control API stop until then')
         expect(one.detail).toContain('2 other sessions run inside the app itself and end when it quits.')
         const single = quitDialogFor({ terminals: 2, running: 0, daemonOwned: 1, appOwned: 1, keepsDaemonPtys: true })
         expect(single.detail).toContain('1 other session runs inside the app itself and ends when it quits.')

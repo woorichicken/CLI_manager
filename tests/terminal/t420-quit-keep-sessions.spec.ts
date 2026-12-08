@@ -150,11 +150,13 @@ test.describe('T420 quit, keep sessions', () => {
         // Cancel first: nothing changes.
         const open = await openTerminals(ctx.page)
         const cancelled = await quitWith(ctx.app, 'Cancel', false)
-        expect(cancelled!.buttons, 'every open terminal is the host\'s').toEqual([keepLabel(open), ...OLD_BUTTONS])
+        expect(cancelled!.buttons, 'every open terminal is the host\'s').toEqual(['Keep Running in Background', keepLabel(open), 'Terminate All & Quit', 'Cancel'])
         expect(cancelled!.detail).not.toContain('inside the app itself')
         expect(cancelled!.defaultId).toBe(0)
+        expect(cancelled!.buttons[cancelled!.defaultId!], 'Enter keeps the app running in the background').toBe('Keep Running in Background')
         expect(cancelled!.cancelId).toBe(3)
         expect(cancelled!.detail).toContain(KEEP_LINE)
+        expect(cancelled!.detail).toContain('Phone access, Autocron and the AI Control API stop until then')
         await new Promise((resolve) => setTimeout(resolve, 1000))
         expect(ctx.app.process().exitCode, 'Cancel keeps the app').toBeNull()
         expect(alive(shellPid)).toBe(true)
@@ -284,7 +286,7 @@ test.describe('T420 quit, keep sessions', () => {
         await expect.poll(() => openTerminals(page), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
         const open = await openTerminals(page)
         const mixed = await quitWith(ctx.app, 'Cancel', false)
-        expect(mixed!.buttons, 'N counts the host\'s one only').toEqual([keepLabel(1), ...OLD_BUTTONS])
+        expect(mixed!.buttons, 'N counts the host\'s one only').toEqual(['Keep Running in Background', keepLabel(1), 'Terminate All & Quit', 'Cancel'])
         expect(mixed!.detail).toContain(appLine(open - 1))
 
         await quitWith(ctx.app, 'Quit, Keep', true)
