@@ -5,6 +5,7 @@ import { homedir } from 'os'
 import { SKILL_NAME, skillInstallPathsFor, type AgentCli } from '../shared/gettingStarted'
 import {
     finishOnboarding,
+    markExistingUser,
     markWhatsNewSeen,
     readOnboardingState,
     skillInstallCommandFor,
@@ -30,6 +31,13 @@ export class OnboardingStore {
     finish(finish: OnboardingFinish): OnboardingState {
         const next = finishOnboarding(this.get(), finish, this.deps.now?.() ?? Date.now())
         this.deps.save(next)
+        return next
+    }
+
+    noteExistingUser(completedBefore: boolean): OnboardingState {
+        const state = this.get()
+        const next = markExistingUser(state, completedBefore, this.deps.now?.() ?? Date.now())
+        if (next !== state) this.deps.save(next)
         return next
     }
 

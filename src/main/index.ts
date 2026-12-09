@@ -1006,6 +1006,7 @@ const onboardingStore = new OnboardingStore({
     load: () => store.get('onboarding'),
     save: (state) => store.set('onboarding', state)
 })
+onboardingStore.noteExistingUser((store.get('settings') as UserSettings | undefined)?.hasCompletedOnboarding === true)
 const skillInstaller = new SkillInstaller({
     shell: process.env.SHELL || '/bin/zsh',
     testMode: !!process.env.CLIMANGER_TEST_USERDATA,
