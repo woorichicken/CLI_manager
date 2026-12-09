@@ -1,5 +1,4 @@
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
-import type { HostTmuxRef } from '../shared/hostSessions'
 import {
     findRemoteHost,
     REMOTE_HOST_ERROR_TEXT,
@@ -340,10 +339,6 @@ export interface OpenSessionInput {
     remoteCwd?: string
     client: string
     caller?: string
-    /** false: no AI mark (a session the app opened for itself — 0024's adopted host sessions) */
-    aiMark?: boolean
-    /** the tmux session another Mac left here that this session shows (0024) — main only, not from the API */
-    hostTmux?: HostTmuxRef
 }
 
 export interface OpenSessionResult {
@@ -818,8 +813,7 @@ export class ControlApiService {
             ...(remote ? { remote } : command ? { initialCommand: command } : {}),
             ...(template ? { templateId: template.id } : {}),
             ...(!remote && template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
-            ...(input.aiMark === false ? {} : { aiControl: { client: input.client, since: Date.now() } }),
-            ...(input.hostTmux ? { hostTmux: input.hostTmux } : {}),
+            aiControl: { client: input.client, since: Date.now() },
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
             ...(input.hidden ? { hidden: true } : {})
         }

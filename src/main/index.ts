@@ -99,8 +99,6 @@ import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { checkRemoteHost } from './RemoteHostCheck'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
-import { macLabelName } from '../shared/hostSessions'
-import { HostSessions, hostSessionsLabelsDir } from './HostSessions'
 
 /**
  * ⌘W with the keys inside a plugin's frame (decision 0016): the renderer never sees it (the frame is another process).
@@ -750,7 +748,6 @@ const controlApiService = new ControlApiService({
     },
     onSessionForgotten: (sessionId) => {
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
-        hostSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
         if (remote) {
             remoteSessions.end(sessionId, remote)
@@ -767,18 +764,6 @@ const controlApiService = new ControlApiService({
         forgetClaudeSession(sessionId)
         phone?.forgetSession(sessionId)
     }
-})
-// Sessions other Macs started on this one (decision 0024): adopted as local sessions while the switch is on.
-const hostSessions = new HostSessions({
-    store,
-    labelsDir: hostSessionsLabelsDir(process.env.CLIMANAGER_HOME || join(os.homedir(), '.climanager')),
-    homePath: os.homedir(),
-    tmuxBinary: process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_TMUX : undefined,
-    pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_HOST_SESSIONS_MS) : undefined,
-    open: async (input) => {
-        await controlApiService.openSession({ ...input, focus: false, aiMark: false, client: 'host-sessions' })
-    },
-    close: (sessionId) => { controlApiService.closeSession(sessionId) }
 })
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
@@ -2160,21 +2145,15 @@ app.whenReady().then(async () => {
 
     // A remote session's launcher, rewritten from the stored target each time its terminal starts (0018).
     ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
-        const session = sessionById(sessionId)
-        const remote = session?.remote
+        const remote = sessionById(sessionId)?.remote
         if (!remote) return undefined
         try {
-            // the label lets the host's own CLI Manager show this session by name when this Mac is off (0024)
-            return remoteSessions.launchCommand(sessionId, remote, { name: session.name, from: macLabelName(os.hostname()) })
+            return remoteSessions.launchCommand(sessionId, remote)
         } catch (error) {
             console.error('[remote] could not write the launcher:', error)
             return undefined
         }
     })
-
-    // Settings › Remote hosts «Sessions other Macs started here» (decision 0024) — saved at once, like the host list.
-    ipcMain.handle('host-sessions-get', () => hostSessions.settings())
-    ipcMain.handle('host-sessions-set', (_e, enabled: unknown) => hostSessions.setEnabled(enabled === true))
 
     // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
     ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))
@@ -4830,7 +4809,6 @@ app.whenReady().then(async () => {
     void controlApiServer.apply(getControlApiSettings()).then((state) => {
         if (state.error) console.error('[control-api]', state.error)
     })
-    hostSessions.apply()
 
     phone = setupPhone({
         store,
@@ -4959,8 +4937,6 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
-    // here, not in before-quit: a quit the person cancels there must leave the look-around running (0024)
-    hostSessions.stop()
     cronService.stop()
     void controlApiServer.stop()
     void phone?.server.stop()

@@ -15,8 +15,6 @@ declare global {
             getRemoteLaunchCommand: (sessionId: string) => Promise<string | undefined>
             listSshHosts: () => Promise<string[]>
             listRemoteHosts: () => Promise<import('../../shared/remoteHosts').RemoteHost[]>
-            getHostSessions: () => Promise<import('../../shared/hostSessions').HostSessionsSettings>
-            setHostSessionsEnabled: (enabled: boolean) => Promise<import('../../shared/hostSessions').HostSessionsSettings>
             addRemoteHost: (input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>

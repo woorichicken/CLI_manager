@@ -3,7 +3,6 @@ import { Plus } from 'lucide-react'
 import type { RemoteHost } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
 import { RemoteHostRow } from './RemoteHostRow'
-import { HostSessionsSetting } from './HostSessionsSetting'
 
 /** The list as main has it, kept current by `remote-hosts-changed` (any window, the Control API's checks do not change it). */
 export function useRemoteHosts(): RemoteHost[] | null {
@@ -78,8 +77,6 @@ export function RemoteHostsSettings() {
                     {(hosts ?? []).map((host) => <RemoteHostRow key={host.id} host={host} />)}
                 </ul>
             </div>
-
-            <HostSessionsSetting />
 
             <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="remote-hosts-account-help">
                 <h3 className="text-sm font-semibold text-white">Claude account</h3>

@@ -1,7 +1,6 @@
 import type { ChatPreferences } from './conversation'
 import type { SessionWorkRole } from './sessionLabels'
 import type { RemoteTarget } from './remoteSession'
-import type { HostTmuxRef } from './hostSessions'
 export type NotificationStatus = 'none' | 'info' | 'error' | 'success' | 'warning'
 
 // Session status for Claude Code monitoring (claude-squad 방식)
@@ -90,12 +89,6 @@ export interface TerminalSession {
      * from this each time the terminal starts (`src/shared/remoteSession.ts`); `initialCommand` is unset.
      */
     remote?: RemoteTarget
-    /**
-     * Set on the host when this app adopted a tmux session another Mac started here (decision 0024): the shell
-     * attaches to it with `ignore-size`. Main's `HostSessions` closes the session when that tmux session is gone,
-     * and ending it never kills the tmux session — it belongs to the Mac that started it.
-     */
-    hostTmux?: HostTmuxRef
     /**
      * Set while an external AI works in this session through the Control API:
      * when the API opens it, or the first time the API reads, types into, waits

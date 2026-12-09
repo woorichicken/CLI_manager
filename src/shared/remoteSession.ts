@@ -212,11 +212,6 @@ export function remoteTmuxSessionName(sessionId: string): string {
     return `clim-${sessionId.replace(/[^0-9a-zA-Z]/g, '').slice(0, 8)}`
 }
 
-/** Where the launcher leaves a session's label on the host (decision 0024), as a shell word for the host's shell. */
-export function hostSessionLabelPath(sessionId: string): string {
-    return `"\${CLIMANAGER_HOME:-$HOME/.climanager}"/host-sessions/${remoteTmuxSessionName(sessionId)}.json`
-}
-
 /**
  * ssh's URI destination with a port (`ssh://[user@]host:port`) — how a remote host entry's `host:port`
  * reaches ssh (decision 0021): every ssh the app runs passes the destination as is, so the port needs no
@@ -354,7 +349,7 @@ export function remoteCdArgument(cwd: string | undefined): string {
  *  - a pane left in copy-mode is let go of on every (re)attach, so a session stuck before this fix frees itself.
  * The three are this session's options (no `-g`): set after `new-session`, they touch no other session on our socket.
  */
-export function remoteInnerScript(target: RemoteTarget, sessionId: string, prelude: string[] = []): string {
+export function remoteInnerScript(target: RemoteTarget, sessionId: string): string {
     if (target.tmux) return remoteAttachScript(target.tmux)
     const name = remoteTmuxSessionName(sessionId)
     const account = remoteClaudeAccountLines(target.claudeAccount)
@@ -376,8 +371,6 @@ export function remoteInnerScript(target: RemoteTarget, sessionId: string, prelu
         `if command -v tmux >/dev/null 2>&1; then tmux -L ${REMOTE_TMUX_SOCKET} has-session -t ${shQuote(`=${name}`)} 2>/dev/null || ${stateMarkerPrintf('fresh')}; else ${stateMarkerPrintf('fresh')}; fi`,
         // the host's script runs: the connection stands (main's RemoteSessions reads this from the output)
         stateMarkerPrintf('connected'),
-        // the session's label for the host's own app (0024) — written on every (re)connect, never stops the start
-        ...prelude,
         `cd ${remoteCdArgument(target.cwd)} || exit 1`,
         `if command -v tmux >/dev/null 2>&1; then exec ${tmuxArgs}; fi`,
         `printf '%s\\r\\n' ${shQuote('[CLI Manager] tmux is not installed here, so this session ends if the connection drops.')}`,
@@ -411,8 +404,8 @@ export function isValidRemoteSessionId(sessionId: string): boolean {
     return /^[A-Za-z0-9-]{1,64}$/.test(sessionId)
 }
 
-export function remoteSshCommand(target: RemoteTarget, sessionId: string, prelude: string[] = []): string {
-    return `exec "$SHELL" -lc ${shQuote(remoteInnerScript(target, sessionId, prelude))}`
+export function remoteSshCommand(target: RemoteTarget, sessionId: string): string {
+    return `exec "$SHELL" -lc ${shQuote(remoteInnerScript(target, sessionId))}`
 }
 
 /**
@@ -421,14 +414,14 @@ export function remoteSshCommand(target: RemoteTarget, sessionId: string, prelud
  * so the launcher ends too, and with it the terminal: it never falls back to a shell on this Mac
  * that would still carry the host's mark.
  */
-export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh', prelude: string[] = []): string {
+export function remoteLauncherScript(target: RemoteTarget, sessionId: string, sshBinary = 'ssh'): string {
     // config.json can be edited by hand: an id with a newline would be a command line in this script (review)
     if (!isValidRemoteSessionId(sessionId)) throw new Error('Not a valid session id')
     const notice = `[CLI Manager] Connection to ${target.host} lost. Reconnecting in %ss (Ctrl-C stops).`
     const ssh = [
         sshBinary === 'ssh' ? 'ssh' : shQuote(sshBinary), '-t',
         '-o', `ServerAliveInterval=${REMOTE_KEEPALIVE_SECONDS}`, '-o', `ServerAliveCountMax=${REMOTE_KEEPALIVE_COUNT}`,
-        shQuote(target.host), shQuote(remoteSshCommand(target, sessionId, prelude))
+        shQuote(target.host), shQuote(remoteSshCommand(target, sessionId))
     ].join(' ')
     const last = RECONNECT_DELAYS_SECONDS.length
     return [
@@ -474,8 +467,7 @@ export function remoteLauncherScript(target: RemoteTarget, sessionId: string, ss
 export function remoteKillCommand(sessionId: string, target?: RemoteTarget): string | null {
     const ref = target ? remoteTmuxSessionFor(target, sessionId) : { socket: REMOTE_TMUX_SOCKET, name: remoteTmuxSessionName(sessionId) }
     if (ref.socket !== REMOTE_TMUX_SOCKET || !isValidTmuxName(ref.name)) return null
-    const label = target?.tmux ? '' : ` rm -f ${hostSessionLabelPath(sessionId)} 2>/dev/null;`
-    const kill = `tmux -L ${REMOTE_TMUX_SOCKET} kill-session -t ${shQuote(`=${ref.name}`)} 2>/dev/null;${label} exit 0`
+    const kill = `tmux -L ${REMOTE_TMUX_SOCKET} kill-session -t ${shQuote(`=${ref.name}`)} 2>/dev/null; exit 0`
     return `exec "$SHELL" -lc ${shQuote(kill)}`
 }
 
