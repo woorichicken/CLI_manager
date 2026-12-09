@@ -25,7 +25,9 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
-          ptyDaemon: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonEntry.ts')
+          ptyDaemon: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonEntry.ts'),
+          // Another Mac runs it here over ssh to reach this Mac's daemon (decision 0024).
+          ptyDaemonBridge: resolve(__dirname, 'src/main/ptyDaemon/ptyDaemonBridge.ts')
         }
       }
     }

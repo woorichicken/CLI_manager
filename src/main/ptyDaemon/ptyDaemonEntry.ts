@@ -34,13 +34,16 @@ import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from '../screenWipeGuard'
 import { resizeKeepingBottom } from '../../shared/terminalResize'
 import {
     type PtyDaemonExited,
+    type PtyDaemonSessionMeta,
     type PtyDaemonRemoteState,
     ClientMessage,
     DaemonMessage,
     PTY_DAEMON_MAX_LINE_BYTES,
     PTY_DAEMON_MAX_HELLO_LINE_BYTES,
+    PTY_DAEMON_FEATURES,
     PTY_DAEMON_PROTOCOL,
     PTY_DAEMON_SCROLLBACK,
+    cleanSessionMeta,
     PtyDaemonTerminalInfo,
     isPtySize,
     privateSocketName,
@@ -127,6 +130,8 @@ interface Hosted {
     exitHeard: boolean
     /** Its mirror is disposed and it is out of `hosted`. */
     gone: boolean
+    /** Where it came from (feature `meta`); `from` marks another Mac's pty. */
+    meta: PtyDaemonSessionMeta | undefined
 }
 
 /** Every chunk: a marker can be cut across two reads (the scanner keeps the start). */
@@ -367,7 +372,7 @@ function deliver(h: Hosted, data: string): void {
 }
 
 function info(h: Hosted): PtyDaemonTerminalInfo {
-    return { id: h.id, gen: h.gen, pid: h.pty.pid, cols: h.cols, rows: h.rows, exited: h.exited }
+    return { id: h.id, gen: h.gen, pid: h.pty.pid, cols: h.cols, rows: h.rows, exited: h.exited, ...(h.meta ? { meta: h.meta } : {}) }
 }
 
 function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>): number {
@@ -407,7 +412,8 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         mirrorPending: 0,
         pausedFor: new Set(),
         exitHeard: false,
-        gone: false
+        gone: false,
+        meta: cleanSessionMeta(m.meta)
     }
     mirror.onTitleChange((title) => {
         h.title = title
@@ -471,8 +477,9 @@ async function allEnded(ms: number): Promise<boolean> {
  * Every pty ended: SIGHUP (dispose), then SIGKILL to the process group of any that outlives the grace — as Orca's
  * disposal and shutdown deadline (terminal-host-disposal.ts:72-98, daemon-shutdown-deadline.ts:19-24; 04039cd, MIT).
  */
-async function endAll(): Promise<boolean> {
-    for (const h of [...hosted.values()]) dispose(h)
+/** Ends every pty — or, with `keep`, every pty but those it names (another Mac's, for `keepForeign`). */
+async function endAll(keep?: (h: Hosted) => boolean): Promise<boolean> {
+    for (const h of [...hosted.values()]) if (!keep?.(h)) dispose(h)
     if (await allEnded(SHUTDOWN_GRACE_MS)) return true
     for (const h of ending) {
         log(`shutdown: ${h.id} pid ${h.pty.pid} outlived SIGHUP; SIGKILL to its group`)
@@ -659,7 +666,15 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'shutdown': {
-            log('shutdown requested')
+            log(m.keepForeign ? 'shutdown requested, keeping other Macs\' ptys' : 'shutdown requested')
+            const foreign = (h: Hosted): boolean => Boolean(h.meta?.from) && !h.exited
+            if (m.keepForeign && [...hosted.values()].some(foreign)) {
+                // Another Mac still works in this daemon: end only the host app's own ptys and stay up for the rest.
+                void endAll(foreign).then((ended) => {
+                    send(client, ended ? { t: 'reply', rid: m.rid, ok: true } : { t: 'reply', rid: m.rid, ok: false, error: `still running: ${ending.size}` })
+                })
+                return
+            }
             // Answered once every pty has exited (or the kill deadline passed — `ok: false` then), so an app that quits
             // right after knows its shells are gone. The exit waits for the answer to be written, or a second at most.
             void endAll().then((ended) => {
@@ -747,7 +762,7 @@ function serve(client: net.Socket): void {
                     protocol: PTY_DAEMON_PROTOCOL,
                     pid: process.pid,
                     generation,
-                    ...(ok ? {} : { error: hello !== null && hello.protocol !== PTY_DAEMON_PROTOCOL ? 'protocol' : 'token' })
+                    ...(ok ? { features: [...PTY_DAEMON_FEATURES] } : { error: hello !== null && hello.protocol !== PTY_DAEMON_PROTOCOL ? 'protocol' : 'token' })
                 })
                 if (!ok) {
                     client.end()

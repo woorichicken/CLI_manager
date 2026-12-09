@@ -72,7 +72,9 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
     3: {
         client: {
             hello: ['protocol', 'token'],
-            spawn: ['args', 'cols', 'cwd', 'env', 'file', 'gen?', 'history?', 'id', 'rid', 'rows'],
+            // `meta?` and shutdown's `keepForeign?` added without a bump (decision 0024): announced in the hello's
+            // `features`, so a client asks for them only from a daemon that has them; an older daemon ignores them.
+            spawn: ['args', 'cols', 'cwd', 'env', 'file', 'gen?', 'history?', 'id', 'meta?', 'rid', 'rows'],
             attach: ['id', 'rid'],
             attached: ['gen?', 'id'],
             input: ['data', 'gen?', 'id'],
@@ -80,10 +82,11 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
             clear: ['gen?', 'id'],
             kill: ['gen?', 'id'],
             list: ['rid'],
-            shutdown: ['rid']
+            shutdown: ['keepForeign?', 'rid']
         },
         daemon: {
-            hello: ['error?', 'generation', 'ok', 'pid', 'protocol'],
+            // `features?` (decision 0024): what this daemon can do beyond protocol 3; only on an accepted hello.
+            hello: ['error?', 'features?', 'generation', 'ok', 'pid', 'protocol'],
             reply: ['attach?', 'error?', 'ok', 'pid?', 'rid', 'terminals?'],
             output: ['data', 'gen', 'id'],
             exit: ['exitCode', 'gen?', 'id', 'signal?'],
@@ -96,7 +99,8 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
         },
         // `remote?` added without a bump (QA-07): an optional field an older client ignores.
         attach: ['cols', 'exited', 'gen', 'pid', 'remote?', 'rows', 'snapshot', 'title?'],
-        terminalInfo: ['cols', 'exited', 'gen', 'id', 'pid', 'rows']
+        // `meta?` (decision 0024): where a pty came from; absent for the host's own ptys and from older daemons.
+        terminalInfo: ['cols', 'exited', 'gen', 'id', 'meta?', 'pid', 'rows']
     }
 }
 
