@@ -19,12 +19,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
-### 메인서버 — 원격 세션을 호스트 데몬으로 (결정 0024 계획)
+### 메인서버 — 원격 세션을 호스트 데몬으로 (결정 0024, 조각 1·2·3a 됨)
 
-- Why: 12-08 사람 결정 「맥미니에도 CLI manager 를 설치하고 … 둘다 데몬에서 관리」 · 「평소엔 맥북이고 맥미니인데, 이 순서는 설정에서」. tmux 받아들이기 첫 조각(cd5c09a–97b4926)은 이 방향으로 대체된다.
-- Evidence: 데몬 프로토콜이 바이트 관(`nc -U`)으로 그대로 돈다 — 두 번째 클라이언트가 띄운 셸을 호스트 클라이언트가 보고 치고, 첫 클라이언트가 떠나도 산다(`~/Downloads/_batches/mainserver-1207/spike-daemon-pipe.cjs`, 12-08). 맥미니는 1.6.0(데몬 없음).
-- 조각: ① `PtyDaemonClient` 스트림 공장 + 호스트 다리 입구 + `meta`(프로토콜 4) ② New session Where → 데몬 세션·재연결·크기 규칙 ③ 호스트 앱이 데몬 목록에서 받아들임·Chat ④ Settings › Phone 순서 + 폰 띠 → sw 오프라인 쪽(0009 고침) ⑤ 맥북↔맥미니 실기.
-- Trigger: 0024 계획이 사람 리뷰를 통과할 때.
+- Why: 12-08 사람 결정 「맥미니에도 CLI manager 를 설치하고 … 둘다 데몬에서 관리」 · 「평소엔 맥북이고 맥미니인데, 이 순서는 설정에서」 · 12-09 「맥끼리 서로 다리 · 관계는 출처로 읽기만 · 조각 1~3 Preview 로 릴리즈」.
+- 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기.
+- 남음: ③b 맥미니가 맥북 자기 세션 읽기(맥북 sshd + 데몬 스위치) · 관계 읽기만 그리기(`openedBy` 는 실림) · 원격 데몬 세션의 Claude 계정 고르기 · 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게 · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · ④ Settings › Phone 순서 + 폰 「다음 맥으로」 띠 → sw 오프라인 쪽(0009 고침) · ⑤ 맥북↔맥미니 실기(릴리즈 뒤).
+- Trigger: 릴리즈 뒤 맥미니를 올렸을 때 실기 ⑤, 그 결과로 ③b·④ 순서.
 
 ### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
 - Discovered: 2026-12-07 pty-daemon-followup8-1207(브리프 #5 · QA-01).

@@ -8,7 +8,7 @@ last-reviewed: 2026-12-08
 
 # 0024. A remote session lives in the host's terminal daemon; the phone tries Macs in order
 
-**Status: proposed — plan only.** Planned with the person in a talk session on 2026-12-07/08 (standup note «기획 - 메인서버»).
+**Status: proposed — slices 1–3a built on `feat/main-server-1208` (2026-12-09), not released, not tried on a real pair.** Planned with the person in a talk session on 2026-12-07/08 (standup note «기획 - 메인서버»).
 A first slice built on 0018's tmux (the host's app adopting `clim-*` tmux sessions) is on `feat/main-server-1208`
 (commits cd5c09a–97b4926); the person replaced its direction on 12-08 — «맥미니에도 CLI manager 를 설치하고 연결 가능하게, 해서
 둘다 데몬에서 관리하는게 베스트» · «평소엔 맥북이고 맥미니인데, 이 순서는 설정에서». That slice is superseded by this plan.
@@ -85,19 +85,20 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 
 | Today (tmux launcher) | Daemon path |
 |---|---|
-| 0021 Claude account: the token file exported inside the tmux command | not needed when the host's app started the daemon (keychain login); a fixed account still sets `CLAUDE_CODE_OAUTH_TOKEN` in the spawn env the bridge builds on the host |
-| Connection markers (OSC 6973) · `remote_disconnected` 409 · retry ladder | the bridge connection's state: connected / reconnecting; input while reconnecting is refused the same way |
-| `RemoteTranscripts` finds Claude under the tmux pane | under the pty's pid (the real shell on the host) — over ssh from the opener, locally on the host |
-| `RemoteCommands` (host skills) · phone host mark · Control API `host` | unchanged; `host` opens a daemon session when the host is checked to run CLI Manager |
-| Attaching to a person's own tmux (0018 ④) | stays tmux |
+| 0021 Claude account: the token file exported inside the tmux command | **not carried yet**: a daemon session uses the host's own login (its app started the daemon in the GUI session, so the keychain works). A host entry's account choice is ignored for these sessions |
+| Connection markers (OSC 6973) · `remote_disconnected` 409 · retry ladder | built: the client's pipe reports connected / waiting (`RemoteSessions.noteDaemonConnection`), the same 409 refuses input while it is down, the client retries 1·2·4…30 s; Retry now does nothing for these (no launcher) |
+| `RemoteTranscripts` finds Claude under the tmux pane | built: under the pty's pid on the host (the shell the daemon started), over the same ssh. Not tried with a real Claude |
+| `RemoteCommands` (host skills) · phone host mark · Control API `host` | unchanged; `host` opens a daemon session when its entry says «Open new sessions in CLI Manager». The API's `remote.runsIn` says which (`cli-manager` · `tmux`) |
+| Attaching to a person's own tmux (0018 ④) | stays tmux (the New session dialog still offers it for such a host) |
 
 ## Slices
 
 | # | Slice | Proves |
 |---|---|---|
-| 1 | Stream factory in `PtyDaemonClient` + bridge entry + `meta` (protocol 4); test with a fake ssh (`sh -c`) like T236 | a second client spawns, both see it, the opener leaving ends nothing |
-| 2 | New session › Where: a host with CLI Manager → daemon session; reconnect; size rule | the MacBook flow, with the T237 fake host |
-| 3 | Each app lists its own and its peers' daemons (origin, read-only relations); Chat on the host; quitting keeps foreign ptys | the mini app shows and drives it; the MacBook's own sessions show on the mini |
+| 1 ✓ | Stream factory in `PtyDaemonClient` + bridge entry + `meta` (protocol 3, announced in the hello's `features`); fake ssh (`sh -c`) | T420: a second client spawns, both see it, the opener leaving ends nothing |
+| 2 ✓ | Remote hosts entry «Open new sessions in CLI Manager» → `remote.via = 'daemon'`; open, take over after a restart, reconnect, end, refuse with a line | T421: two real apps, the bridge through `sh -c` |
+| 3a ✓ | «Sessions from other Macs» on the host: daemon kept up, other Macs' ptys shown (same id, «From other Macs»), closing detaches, quitting keeps them, the opener's size wins while it watches | T420 (daemon rules) · T421 (the Mini app reads and types into the MacBook's session, each side quits) |
+| 3b | The other way: the Mini lists the MacBook's own sessions (MacBook needs sshd and its daemon switch) · relations shown read-only (`openedBy` is carried, not drawn) | not built — the person chose it (12-09); next |
 | 4 | Settings › Phone order + phone banner; then the offline page (0009 amendment) | the phone reaches the mini when the MacBook is off |
 | 5 | Real pair: MacBook ↔ macmini-company on the new release | the whole note |
 
@@ -114,7 +115,11 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 
 ## Not known yet
 
-- How the size handover feels with a real Claude when the MacBook sleeps (no longer tmux — the daemon resizes one pty).
+- How the size handover feels with a real Claude when the MacBook sleeps. While the MacBook watches, the Mini's view keeps
+  the MacBook's size (its own resize waits) — its xterm can differ from the pty until the MacBook leaves.
+- A real ssh to the mini (the tests run the bridge through `sh -c` on one Mac), and the keychain premise for Claude there.
+- The packaged path: `bridgeRemoteCommand` was checked against the installed 1.48.0 layout (`Contents/MacOS/CLI Manager`,
+  `app.asar/out/main/`), but no released build carries the bridge yet.
 - Whether the phone list should come from each Mac's Settings or be shared through Remote hosts.
 
 ## Reversal
