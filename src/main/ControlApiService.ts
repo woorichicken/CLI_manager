@@ -168,7 +168,8 @@ export interface ApiSession {
     orchestrator: { since: string; lastSeen: string; client: string; openedCount: number } | null
     openedBy: string | null
     sessionFolder: { id: string; name: string } | null
-    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null } | null
+    /** `runsIn`: `cli-manager` — in that host's CLI Manager (its terminal daemon, decision 0024); `tmux` otherwise (0018). */
+    remote: { host: string; cwd: string | null; hostId: string | null; claudeAccount: ApiRemoteClaudeAccount | null; runsIn: 'tmux' | 'cli-manager' } | null
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
@@ -339,6 +340,12 @@ export interface OpenSessionInput {
     remoteCwd?: string
     client: string
     caller?: string
+    /** Internal (never from the API): the session takes this id — another Mac's pty in this Mac's daemon (decision 0024). */
+    fixedId?: string
+    /** Internal: false leaves off the AI mark (the app itself opened it, not an AI). */
+    aiMark?: boolean
+    /** Internal: another Mac opened it (decision 0024). */
+    fromOtherMac?: TerminalSession['fromOtherMac']
 }
 
 export interface OpenSessionResult {
@@ -748,6 +755,7 @@ export class ControlApiService {
             let hostId: string | undefined
             let cwd: unknown = input.remoteCwd
             let accountChoice: RemoteHostClaudeAccount | undefined
+            let via: 'daemon' | undefined
             if (typeof input.host === 'string') {
                 const resolved = resolveNewSessionHost(this.deps.remoteHosts?.() ?? [], { host: input.host })
                 if (!resolved.ok) {
@@ -757,11 +765,12 @@ export class ControlApiService {
                 host = resolved.host
                 hostId = resolved.hostId
                 accountChoice = resolved.claudeAccount
+                via = resolved.via
                 if (cwd === undefined && resolved.defaultCwd) cwd = resolved.defaultCwd
             }
-            const target = normalizeRemoteTarget({ host, hostId, cwd, command })
+            const target = normalizeRemoteTarget({ host, hostId, cwd, command, via })
             if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
-            if (accountChoice && this.deps.remoteClaudeAccount) {
+            if (accountChoice && target.via !== 'daemon' && this.deps.remoteClaudeAccount) {
                 const account = await this.deps.remoteClaudeAccount(accountChoice)
                 if (account) target.claudeAccount = account
             }
@@ -805,15 +814,19 @@ export class ControlApiService {
         }
 
         const template = input.template ? this.findTemplate(input.template) : undefined
+        if (input.fixedId !== undefined && (!/^[A-Za-z0-9-]{1,64}$/.test(input.fixedId) || this.hasSession(input.fixedId))) {
+            throw new ControlApiError(409, 'session_exists', 'A session with that id is already here.')
+        }
         const session: TerminalSession = {
-            id: uuidv4(),
+            id: input.fixedId ?? uuidv4(),
             name: (input.name?.trim() || template?.name || 'AI Terminal').slice(0, MAX_NAME_LENGTH),
             cwd: workspace.path,
             type: 'regular',
             ...(remote ? { remote } : command ? { initialCommand: command } : {}),
             ...(template ? { templateId: template.id } : {}),
             ...(!remote && template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
-            aiControl: { client: input.client, since: Date.now() },
+            ...(input.aiMark === false ? {} : { aiControl: { client: input.client, since: Date.now() } }),
+            ...(input.fromOtherMac ? { fromOtherMac: input.fromOtherMac } : {}),
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
             ...(input.hidden ? { hidden: true } : {})
         }
@@ -2002,7 +2015,7 @@ export class ControlApiService {
             openedBy: this.openedBy.get(session.id) ?? null,
             sessionFolder: this.sessionFolderOf(session),
             remote: session.remote
-                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount) }
+                ? { host: session.remote.host, cwd: session.remote.cwd ?? null, hostId: session.remote.hostId ?? null, claudeAccount: toApiClaudeAccount(session.remote.claudeAccount), runsIn: session.remote.via === 'daemon' ? 'cli-manager' : 'tmux' }
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,

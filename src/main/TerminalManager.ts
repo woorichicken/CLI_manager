@@ -11,7 +11,7 @@ import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
-import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
+import type { PtyDaemonRemoteState, PtyDaemonSessionMeta } from './ptyDaemon/protocol'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -129,6 +129,40 @@ export interface TerminalEvents {
 /** Written into a daemon pty's screen when the daemon is lost, so the stop has a reason on screen. */
 const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
+const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
+
+/** Where a remote session in another Mac's terminal daemon runs (decision 0024). */
+export interface RemoteDaemonRoute {
+    /** The ssh destination (`remote.host`). */
+    target: string
+    /** Folder on the host; unset = its home folder. */
+    cwd?: string
+    /** What the host's app shows it as. */
+    meta: PtyDaemonSessionMeta
+}
+
+/** Why a remote daemon session did not start — the bridge's refusals, in the words the person can act on. */
+export function remoteDaemonRefusalLine(error: unknown, target: string): string {
+    const text = String((error as Error)?.message ?? error)
+    const why = /no-app/.test(text)
+        ? `CLI Manager is not installed on ${target}`
+        : /no-daemon/.test(text)
+          ? `CLI Manager on ${target} is not running, or «Sessions from other Macs» is off there`
+          : /daemon-too-old|protocol/.test(text)
+            ? `CLI Manager on ${target} is an older version — update it there`
+            : `could not reach ${target}`
+    return `\r\n\x1b[2m[Not started — ${why}. Press Enter to try again.]\x1b[0m\r\n`
+}
+
+/** The terminal variables a remote spawn carries — the bridge keeps only these and the session id. */
+function remoteSpawnEnv(id: string): Record<string, string> {
+    return {
+        TERM: 'xterm-256color',
+        COLORTERM: 'truecolor',
+        LANG: process.env.LANG || 'en_US.UTF-8',
+        [SESSION_ID_ENV]: id
+    }
+}
 
 function hostUnavailableLine(e: unknown): string {
     const reason = (e instanceof Error ? e.message : String(e)).replace(/[\r\n\x1b]/g, ' ').slice(0, 160)
@@ -191,6 +225,24 @@ export class TerminalManager {
      */
     private daemon: PtyDaemonClient | null = null
     private daemonSpawnsNew = false
+    /**
+     * Settings › Remote hosts «Sessions from other Macs» (decision 0024): another Mac opens sessions in this Mac's
+     * daemon through ssh, so the daemon runs while this app does and keeps its connection — whatever the switch says.
+     */
+    private daemonHostsOthers = false
+    /** Sessions in another Mac's daemon (decision 0024): which host, and its client (one per host). */
+    private remoteRoute: ((id: string) => RemoteDaemonRoute | null) | null = null
+    private remoteClientFactory: ((target: string) => PtyDaemonClient) | null = null
+    private readonly remoteDaemons = new Map<string, PtyDaemonClient>()
+    private readonly remotePtys = new Map<string, string>()
+    /** Remote sessions that did not start (a refusal): Enter tries again; nothing runs on this Mac for them. */
+    private readonly remoteFailed = new Set<string>()
+    /** Another Mac's sessions this app shows from its own daemon — never ended by this app's quit. */
+    private readonly foreignPtys = new Set<string>()
+    /** Sessions another Mac opened in this Mac's daemon (decision 0024): shown here from the daemon, never started here. */
+    private foreignRoute: ((id: string) => boolean) | null = null
+    /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). */
+    onRemoteConnection?: (id: string, connected: boolean) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
     /** Ptys the daemon kept from an earlier run: id → incarnation (a kill names it — the id may be reused since). */
     private adoptable: Promise<Map<string, string>> | null = null
@@ -417,8 +469,148 @@ export class TerminalManager {
         this.adoptable = this.readAdoptable(daemon)
         // Start the daemon while the window loads: the first terminal would otherwise wait for it (~0.5s), and
         // a Control API call in that gap finds no pty yet.
-        if (options.spawnNew) void this.adoptable.then(() => daemon.ensure()).catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+        if (options.spawnNew || this.daemonHostsOthers) void this.adoptable.then(() => daemon.ensure()).catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
         else void this.adoptable.then(() => this.releaseIdleDaemon())
+    }
+
+    /** Remote sessions that run in another Mac's daemon: `route` says which, `client` makes one per host. */
+    setRemoteDaemons(options: { route: (id: string) => RemoteDaemonRoute | null; client: (target: string) => PtyDaemonClient }): void {
+        this.remoteRoute = options.route
+        this.remoteClientFactory = options.client
+    }
+
+    /** Sessions shown from this Mac's daemon that another Mac opened there (decision 0024). */
+    setForeignSessions(isForeign: (id: string) => boolean): void {
+        this.foreignRoute = isForeign
+    }
+
+    /**
+     * Another Mac's session in this Mac's daemon: take it over from the daemon, or say it is gone — never a shell here.
+     * Closing it here lets go (detach); its size is the other Mac's while that Mac watches (the daemon holds this one's).
+     */
+    private async openForeignPty(id: string): Promise<boolean> {
+        const daemon = this.daemon
+        let taken: Awaited<ReturnType<PtyDaemonClient['attach']>> = null
+        try {
+            taken = daemon ? await daemon.attach(id) : null
+        } catch (e) {
+            console.warn(`[TerminalManager] another Mac's session ${id} could not be taken over:`, e)
+        }
+        if (!taken || taken.attach.exited) {
+            taken?.pty.confirmAttached()
+            if (taken) daemon?.detach(taken.pty)
+            this.deliverOutput(id, FOREIGN_GONE_LINE)
+            return false
+        }
+        await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
+        if (this.cancelledStarts.has(id)) {
+            daemon!.detach(taken.pty)
+            return true
+        }
+        this.foreignPtys.add(id)
+        this.registerPty(id, taken.pty, taken.attach.cols, taken.attach.rows, false)
+        taken.pty.confirmAttached()
+        this.events.emit('restoreInputFinished', id)
+        return true
+    }
+
+    /** The remote daemon session has its pty (it started or was taken over). */
+    remoteDaemonStarted(id: string): boolean {
+        return this.remotePtys.has(id) && this.terminals.has(id)
+    }
+
+    /** A session whose pty is in another Mac's daemon, or one that should be and did not start. */
+    isRemoteDaemonSession(id: string): boolean {
+        return this.remotePtys.has(id) || this.remoteFailed.has(id)
+    }
+
+    private remoteClient(target: string): PtyDaemonClient {
+        let client = this.remoteDaemons.get(target)
+        if (!client) {
+            client = this.remoteClientFactory!(target)
+            const made = client
+            made.onConnection = (connected) => {
+                for (const [id, host] of this.remotePtys) if (host === target) this.onRemoteConnection?.(id, connected)
+            }
+            this.remoteDaemons.set(target, made)
+        }
+        return client
+    }
+
+    /**
+     * A remote session in the host's daemon (decision 0024): take over the pty if the host runs it (a restart, another
+     * view), else start one there. Never a pty on this Mac — a refusal is a line in the terminal and Enter tries again.
+     */
+    private async openRemotePty(id: string, route: RemoteDaemonRoute, cols: number, rows: number): Promise<boolean> {
+        this.remoteFailed.delete(id)
+        const client = this.remoteClient(route.target)
+        try {
+            const taken = await client.attach(id)
+            if (taken && !taken.attach.exited) {
+                await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
+                if (this.cancelledStarts.has(id)) {
+                    taken.pty.kill()
+                    return true
+                }
+                this.remotePtys.set(id, route.target)
+                this.registerPty(id, taken.pty, taken.attach.cols, taken.attach.rows, false)
+                taken.pty.confirmAttached()
+                this.onRemoteConnection?.(id, true)
+                this.events.emit('restoreInputFinished', id)
+                return true
+            }
+            if (taken?.attach.exited) {
+                this.lastScreens.set(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows })
+                taken.pty.confirmAttached()
+            }
+            const lastScreen = this.lastScreens.get(id)
+            this.lastScreens.delete(id)
+            await this.history?.prepare(id, cols, rows, lastScreen).catch(() => undefined)
+            const remotePty = await client.spawn({ id, file: '', args: [], cwd: route.cwd ?? '~', cols, rows, env: remoteSpawnEnv(id), meta: route.meta })
+            if (this.cancelledStarts.has(id) || this.terminals.has(id)) {
+                remotePty.kill()
+                return false
+            }
+            this.remotePtys.set(id, route.target)
+            this.registerPty(id, remotePty, cols, rows, false)
+            this.onRemoteConnection?.(id, true)
+            return false
+        } catch (e) {
+            console.warn(`[TerminalManager] remote daemon session ${id} on ${route.target} did not start:`, e)
+            this.remoteFailed.add(id)
+            this.deliverOutput(id, remoteDaemonRefusalLine(e, route.target))
+            this.onRemoteConnection?.(id, false)
+            return false
+        }
+    }
+
+    /**
+     * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
+     * it over yet (it ran on from an earlier run). Never waits on the network for the caller.
+     */
+    endRemoteSession(id: string): void {
+        if (this.terminals.has(id) || this.spawning.has(id)) {
+            this.killTerminal(id)
+            return
+        }
+        this.remoteFailed.delete(id)
+        const route = this.remoteRoute?.(id)
+        if (!route) return
+        const client = this.remoteClient(route.target)
+        void client
+            .list()
+            .then((listed) => {
+                const held = listed?.find((t) => t.id === id)
+                if (held) client.killDetached(id, held.gen)
+            })
+            .catch((e) => console.warn(`[TerminalManager] could not end remote session ${id} on ${route.target}:`, e))
+    }
+
+    /** Settings › Remote hosts «Sessions from other Macs»: on, the daemon is started now and kept connected. */
+    setDaemonHostsOthers(on: boolean): void {
+        this.daemonHostsOthers = on
+        if (on) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] pty daemon did not start:', e))
+        else this.releaseIdleDaemon()
     }
 
     /**
@@ -432,7 +624,8 @@ export class TerminalManager {
         for (;;) {
             const answer = await daemon.listForTakeover().catch(() => null)
             if (answer !== 'silent') {
-                const kept = new Map((answer ?? []).map((t) => [t.id, t.gen]))
+                // Another Mac's ptys (decision 0024) are not this app's sessions: they are not taken over by a view.
+                const kept = new Map((answer ?? []).filter((t) => !t.meta?.from).map((t) => [t.id, t.gen]))
                 // Given up for a new shell in an app (QA-09) — in this run or one gone before the host answered.
                 for (const id of daemon.abandonedIds()) {
                     const gen = kept.get(id)
@@ -536,9 +729,9 @@ export class TerminalManager {
      */
     private releaseIdleDaemon(): void {
         const daemon = this.daemon
-        if (!daemon || this.daemonSpawnsNew || !this.adoptable) return
+        if (!daemon || this.daemonSpawnsNew || this.daemonHostsOthers || !this.adoptable) return
         void this.adoptable.then((ids) => {
-            if (this.daemon !== daemon || this.daemonSpawnsNew || ids.size > 0 || this.spawning.size > 0) return
+            if (this.daemon !== daemon || this.daemonSpawnsNew || this.daemonHostsOthers || ids.size > 0 || this.spawning.size > 0) return
             for (const p of this.terminals.values()) if ((p as { owner?: string }).owner === 'daemon') return
             daemon.disconnect()
         })
@@ -626,6 +819,13 @@ export class TerminalManager {
      * Returns false when the terminal does not exist (yet).
      */
     writeInput(id: string, data: string): boolean {
+        if (this.remoteFailed.has(id) && !this.terminals.has(id)) {
+            if (/[\r\n]/.test(data) && !this.spawning.has(id)) {
+                this.hostLost.add(id)
+                void this.restartAfterHostLoss(id)
+            }
+            return true
+        }
         if (this.hostLost.has(id)) {
             if (/[\r\n]/.test(data)) void this.restartAfterHostLoss(id)
             return true
@@ -658,6 +858,7 @@ export class TerminalManager {
     killTerminal(id: string): void {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) {
+            this.remoteFailed.delete(id)
             if (this.spawning.has(id)) {
                 this.cancelledStarts.add(id)
                 this.daemonStartInput.delete(id)
@@ -672,11 +873,16 @@ export class TerminalManager {
             }
             return
         }
-        ptyProcess.kill()
+        // Another Mac's session: let go of it here, the other Mac's session runs on (decision 0024).
+        if (this.foreignPtys.has(id) && this.daemon) this.daemon.detach(ptyProcess as DaemonPty)
+        else ptyProcess.kill()
         this.terminals.delete(id)
         if ((ptyProcess as { owner?: string }).owner === 'daemon') this.releaseIdleDaemon()
         this.sizes.delete(id)
         this.hostLost.delete(id)
+        this.remotePtys.delete(id)
+        this.remoteFailed.delete(id)
+        this.foreignPtys.delete(id)
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.endedWithHost.delete(id)
@@ -746,8 +952,14 @@ export class TerminalManager {
     /** Pid of each terminal's shell → terminal id. */
     listPtyPids(): Map<number, string> {
         const pids = new Map<number, string>()
-        for (const [id, ptyProcess] of this.terminals) pids.set(ptyProcess.pid, id)
+        // A pty in another Mac's daemon has that Mac's pid: no process here may be taken for it (decision 0024).
+        for (const [id, ptyProcess] of this.terminals) if (!this.remotePtys.has(id)) pids.set(ptyProcess.pid, id)
         return pids
+    }
+
+    /** The shell's pid on the host, for a session in another Mac's daemon (remote Chat reads under it there). */
+    remotePtyPid(id: string): number | undefined {
+        return this.remotePtys.has(id) ? this.terminals.get(id)?.pid : undefined
     }
 
     /**
@@ -807,7 +1019,7 @@ export class TerminalManager {
     async daemonTerminalCount(): Promise<number | null> {
         if (!this.daemon) return 0
         const listed = await this.daemon.list()
-        return listed === null ? null : listed.filter((t) => !t.exited).length
+        return listed === null ? null : listed.filter((t) => !t.exited && !t.meta?.from).length
     }
 
     /**
@@ -816,8 +1028,9 @@ export class TerminalManager {
      * uninstall, local-terminal-daemon-stop.ts:34-52). Each open one says so; Enter there starts a shell in the app.
      */
     async endDaemonTerminals(): Promise<void> {
-        for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon') this.endedWithHost.add(id)
-        await this.daemon?.shutdown()
+        for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon' && !this.foreignPtys.has(id)) this.endedWithHost.add(id)
+        // Another Mac's sessions are not this app's to end (decision 0024): the daemon keeps them and keeps running.
+        await this.daemon?.shutdown({ keepForeign: true })
     }
 
     /** A new shell in a session the terminal host took down, under its history (the mirror is still here). */
@@ -826,7 +1039,10 @@ export class TerminalManager {
         const size = this.sizes.get(id) ?? { cols: 80, rows: 24 }
         const opened = this.openedIn.get(id) ?? { cwd: os.homedir() }
         this.terminals.delete(id)
-        const start = this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell)
+        // A remote session starts again on its host, never on this Mac.
+        const route = this.remotePtys.has(id) || this.remoteFailed.has(id) ? this.remoteRoute?.(id) : null
+        this.remotePtys.delete(id)
+        const start = (route ? this.openRemotePty(id, route, size.cols, size.rows) : this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell))
             .then(() => undefined)
             .catch((e) => console.warn(`[TerminalManager] new shell after host loss (${id}) failed:`, e))
             .finally(() => this.spawning.delete(id))
@@ -836,6 +1052,9 @@ export class TerminalManager {
 
     /** True when a pty the daemon kept from an earlier run was taken over; false when a new one started. */
     private async openPty(id: string, cwd: string, cols: number, rows: number, shell?: string): Promise<boolean> {
+        const route = this.remoteRoute?.(id)
+        if (route) return this.openRemotePty(id, route, cols, rows)
+        if (this.foreignRoute?.(id)) return this.openForeignPty(id)
         if (this.daemon && this.adoptable) {
             const adoptable = this.adoptable
             const kept = await this.waitingOnHost(id, adoptable)
@@ -1063,6 +1282,8 @@ export class TerminalManager {
     hasChildProcess(id: string): Promise<boolean> {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return Promise.resolve(false)
+        // On another Mac: counted as running, as a tmux remote session's ssh is (its screen tells the rest).
+        if (this.remotePtys.has(id)) return Promise.resolve(true)
         return new Promise((resolve) => {
             execFile('pgrep', ['-P', String(ptyProcess.pid)], (error, stdout) => {
                 resolve(!error && stdout.trim().length > 0)
@@ -1081,6 +1302,7 @@ export class TerminalManager {
     foregroundProgram(id: string): Promise<string | null> {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return Promise.resolve(null)
+        if (this.remotePtys.has(id)) return Promise.resolve('unknown')
         const pid = ptyProcess.pid
         return new Promise((resolve) => {
             execFile('ps', ['-o', 'tpgid=,comm=', '-p', String(pid)], (error, stdout) => {
@@ -1107,6 +1329,7 @@ export class TerminalManager {
         if (!processes) return null
         const kinds = new Map<string, 'claude' | 'codex'>()
         for (const [id, ptyProcess] of this.terminals) {
+            if (this.remotePtys.has(id)) continue
             const current = selectForegroundAgentProcess(processes, ptyProcess.pid)
             const kind = current ? classifyAgentProcess(current) : null
             if (kind) kinds.set(id, kind)
@@ -1119,6 +1342,7 @@ export class TerminalManager {
         const ptyProcess = this.terminals.get(id)
         const unknown: AgentConversationFront = { kind: 'unknown', runningId: null, startedAt: null }
         if (!ptyProcess) return { ...unknown, kind: 'none' }
+        if (this.remotePtys.has(id)) return unknown
         const processes = await readAgentProcesses()
         if (!processes) return unknown
         const shell = processes.find((entry) => entry.pid === ptyProcess.pid)
@@ -1156,6 +1380,7 @@ export class TerminalManager {
     private hasRunningProcess(id: string): boolean {
         const ptyProcess = this.terminals.get(id)
         if (!ptyProcess) return false
+        if (this.remotePtys.has(id)) return true
 
         try {
             const pid = ptyProcess.pid
@@ -1231,6 +1456,8 @@ export class TerminalManager {
         for (const [id, ptyProcess] of this.terminals) {
             // Updating the app: the daemon's ptys are the point of it (decision 0023) — let go of them, do not end them.
             if (options.keepDaemonPtys && (ptyProcess as Partial<DaemonPty>).owner === 'daemon') continue
+            // Another Mac's session shown here (decision 0024) runs on after this app quits; a remote one is let go.
+            if (this.foreignPtys.has(id) || this.remotePtys.has(id)) continue
             try {
                 ptyProcess.kill()
                 console.log(`Killed terminal: ${id}`)
@@ -1240,7 +1467,8 @@ export class TerminalManager {
         }
         let daemonEnded: Promise<void> = Promise.resolve()
         if (options.keepDaemonPtys) this.daemon?.disconnect()
-        else if (this.daemon) daemonEnded = this.daemon.shutdown()
+        else if (this.daemon) daemonEnded = this.daemon.shutdown({ keepForeign: true })
+        for (const client of this.remoteDaemons.values()) client.disconnect()
         for (const id of [...this.holds.keys()]) {
             this.clearHolds(id)
         }
@@ -1360,7 +1588,7 @@ export class TerminalManager {
                     this.hostLost.add(id)
                     this.events.emit('exited', id, { by: 'host', exitCode })
                     // Started again now (five a minute — Orca daemon-respawn-throttle.ts), so the next shell is ready.
-                    if (this.daemonSpawnsNew) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] terminal host did not start again:', e))
+                    if (this.daemonSpawnsNew && !this.remotePtys.has(id)) void this.daemon?.ensure().catch((e) => console.warn('[TerminalManager] terminal host did not start again:', e))
                     return
                 }
                 this.events.emit('exited', id, { by: 'program', exitCode, signal: signal || undefined })

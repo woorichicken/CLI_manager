@@ -195,7 +195,7 @@ test.describe('T277 remote hosts', () => {
         ])
         const onPort = await api('POST', '/v1/sessions', { path: folder, host: 'Port host', name: 'T277 port' })
         expect(onPort.status, JSON.stringify(onPort.json)).toBe(200)
-        expect(onPort.json.session.remote).toEqual({ host: 'ssh://bob@fakehost:2200', cwd: null, hostId: portId, claudeAccount: null })
+        expect(onPort.json.session.remote).toEqual({ host: 'ssh://bob@fakehost:2200', cwd: null, hostId: portId, claudeAccount: null, runsIn: 'tmux' })
         const portSession = onPort.json.session.id as string
         await expect.poll(() => fs.readFileSync(box!.log, 'utf8'), { timeout: 15_000 }).toContain('ssh-t ssh://bob@fakehost:2200')
         await expect(page.locator(`[data-session-item="${portSession}"] [data-session-host="ssh://bob@fakehost:2200"]`)).toContainText('fakehost')
@@ -212,7 +212,7 @@ test.describe('T277 remote hosts', () => {
         // an alias in no entry still opens (v1.43.0 callers); a listed host gives its folder
         const unlisted = await api('POST', '/v1/sessions', { path: folder, host: 'other-host', name: 'T277 unlisted' })
         expect(unlisted.status, JSON.stringify(unlisted.json)).toBe(200)
-        expect(unlisted.json.session.remote).toEqual({ host: 'other-host', cwd: null, hostId: null, claudeAccount: null })
+        expect(unlisted.json.session.remote).toEqual({ host: 'other-host', cwd: null, hostId: null, claudeAccount: null, runsIn: 'tmux' })
         const checked = await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}/check`)
         expect(checked.status).toBe(200)
         expect(checked.json.check).toMatchObject({ connected: true, tmux: 'tmux 3.8-fake', claudeLogin: 'logged-out' })

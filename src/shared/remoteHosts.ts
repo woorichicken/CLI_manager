@@ -28,6 +28,11 @@ export interface RemoteHost {
      * person edits it in Settings; deleting it is always the person's right.
      */
     addedBy?: 'api'
+    /**
+     * New sessions run in CLI Manager on that host (its terminal daemon, decision 0024 — Preview) instead of tmux.
+     * The host needs CLI Manager with «Sessions from other Macs» on. Sessions already open keep where they run.
+     */
+    runsCliManager?: boolean
 }
 
 /** None, the account agent-swap has active on this Mac when a session starts, or one name. */
@@ -85,6 +90,7 @@ export interface RemoteHostInput {
     enabled?: unknown
     /** `{ mode: 'none' | 'aswap' }` or `{ mode: 'fixed', name }` */
     claudeAccount?: unknown
+    runsCliManager?: unknown
 }
 
 /** A person-facing line for each error (Settings shows it under the form). */
@@ -105,7 +111,7 @@ export function checkRemoteHostInput(
     input: RemoteHostInput,
     existing: RemoteHost[],
     current?: RemoteHost
-): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount } } | { ok: false; error: RemoteHostInputError } {
+): { ok: true; fields: Pick<RemoteHost, 'name' | 'target' | 'enabled'> & { defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount; runsCliManager?: boolean } } | { ok: false; error: RemoteHostInputError } {
     if (!current && existing.length >= MAX_REMOTE_HOSTS) return { ok: false, error: 'too_many' }
     const rawName = input.name === undefined && current ? current.name : input.name
     const name = typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ').trim() : ''
@@ -126,7 +132,8 @@ export function checkRemoteHostInput(
     const enabled = typeof input.enabled === 'boolean' ? input.enabled : current ? current.enabled : true
     const claudeAccount = input.claudeAccount === undefined && current ? current.claudeAccount : readRemoteHostClaudeAccount(input.claudeAccount)
     if (claudeAccount === 'bad') return { ok: false, error: 'bad_account' }
-    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}) } }
+    const runsCliManager = typeof input.runsCliManager === 'boolean' ? input.runsCliManager : Boolean(current?.runsCliManager)
+    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(runsCliManager ? { runsCliManager } : {}) } }
 }
 
 /** Reads the stored list defensively: entries that are not whole are dropped (config.json can be edited by hand). */
@@ -152,7 +159,8 @@ export function readRemoteHosts(value: unknown): RemoteHost[] {
             })(),
             createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
             ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {}),
-            ...(entry.addedBy === 'api' ? { addedBy: 'api' as const } : {})
+            ...(entry.addedBy === 'api' ? { addedBy: 'api' as const } : {}),
+            ...(entry.runsCliManager === true ? { runsCliManager: true } : {})
         })
         if (hosts.length >= MAX_REMOTE_HOSTS) break
     }
@@ -209,7 +217,7 @@ export interface RemoteHostCheckResult {
 export function resolveNewSessionHost(
     hosts: RemoteHost[],
     request: { hostId?: unknown; host?: unknown }
-): { ok: true; host: string; hostId?: string; defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount } | { ok: false; error: 'unknown_host' | 'host_disabled' } {
+): { ok: true; host: string; hostId?: string; defaultCwd?: string; claudeAccount?: RemoteHostClaudeAccount; via?: 'daemon' } | { ok: false; error: 'unknown_host' | 'host_disabled' } {
     let entry: RemoteHost | undefined
     if (typeof request.hostId === 'string' && request.hostId) {
         entry = hosts.find((host) => host.id === request.hostId)
@@ -228,7 +236,8 @@ export function resolveNewSessionHost(
         host: destination,
         hostId: entry.id,
         ...(entry.defaultCwd ? { defaultCwd: entry.defaultCwd } : {}),
-        ...(entry.claudeAccount ? { claudeAccount: entry.claudeAccount } : {})
+        ...(entry.claudeAccount ? { claudeAccount: entry.claudeAccount } : {}),
+        ...(entry.runsCliManager ? { via: 'daemon' as const } : {})
     }
 }
 

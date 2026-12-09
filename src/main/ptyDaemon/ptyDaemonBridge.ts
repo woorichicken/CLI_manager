@@ -132,7 +132,7 @@ function main(): void {
                     daemon.destroy()
                     return
                 }
-                daemon.write(JSON.stringify({ t: 'hello', token, protocol: m.protocol } satisfies ClientMessage) + '\n')
+                daemon.write(JSON.stringify({ t: 'hello', token, protocol: m.protocol, peer: 'remote' } satisfies ClientMessage) + '\n')
                 return
             }
             if (m && m.t === 'spawn') m = hostSpawn(m, process.env)

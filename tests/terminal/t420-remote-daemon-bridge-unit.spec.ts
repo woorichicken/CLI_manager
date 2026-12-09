@@ -221,6 +221,93 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
         expect(command).toContain('--app-name \'CLI Manager\'')
     })
 
+    test('while the other Mac watches, the host app\'s resize waits; it applies when that Mac leaves', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const pipes: Duplex[] = []
+        const remote = remoteMac(userData, tempDir('home'), pipes)
+        const pty = await spawnRemote(remote, 'remote-size')
+        const taken = await host.attach('remote-size')
+        const hostOut = collect(taken!.pty)
+        taken!.pty.confirmAttached()
+        const size = async (): Promise<string> => {
+            const t = (await host.list())?.find((x) => x.id === 'remote-size')
+            return `${t?.cols}x${t?.rows}`
+        }
+        taken!.pty.resize(120, 40)
+        await sleep(400)
+        expect(await size()).toBe('90x24')
+        pty.resize(100, 30)
+        await expect.poll(size).toBe('100x30')
+        // the other Mac goes (its pipe ends, as a closed lid does): the host's last size applies
+        remote.disconnect()
+        await expect.poll(size, { timeout: 8_000 }).toBe('120x40')
+        taken!.pty.write('stty size\n')
+        await until(hostOut, '40 120')
+    })
+
+    test('a client on another Mac reaches only other Macs\' ptys and cannot end the daemon', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const own = await host.spawn({ id: 'own-2', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+        let ownExited = false
+        own.onExit(() => {
+            ownExited = true
+        })
+        const remote = remoteMac(userData, tempDir('home'))
+        await spawnRemote(remote, 'remote-4')
+        expect((await remote.list())?.map((t) => t.id)).toEqual(['remote-4'])
+        expect(await remote.attach('own-2')).toBeNull()
+        remote.send({ t: 'kill', id: 'own-2' })
+        await remote.shutdown()
+        await sleep(600)
+        expect(ownExited).toBe(false)
+        expect(alive(own.pid)).toBe(true)
+        expect(alive(host.daemon!.pid)).toBe(true)
+        // a spawn without an origin is still marked as another Mac's
+        const bare = await remote.spawn({ id: 'remote-bare', file: '', args: [], cwd: '~', cols: 80, rows: 24, env: {} })
+        expect(bare.pid).toBeGreaterThan(0)
+        expect((await host.list())?.find((t) => t.id === 'remote-bare')?.meta?.from).toBe('another Mac')
+    })
+
+    test('the host app lets go of another Mac\'s pty with detach; it runs on for that Mac', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const remote = remoteMac(userData, tempDir('home'))
+        const pty = await spawnRemote(remote, 'remote-5')
+        const remoteOut = collect(pty)
+        const taken = await host.attach('remote-5')
+        const hostOut = collect(taken!.pty)
+        taken!.pty.confirmAttached()
+        host.detach(taken!.pty)
+        await sleep(300)
+        pty.write('echo STILL-$((6*7))\n')
+        await until(remoteOut, 'STILL-42')
+        expect(hostOut()).not.toContain('STILL-42')
+        expect(alive(pty.pid)).toBe(true)
+    })
+
+    test('a local client that was disconnected reconnects after its connection drops again', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        host.disconnect()
+        await host.ensure()
+        const p = await host.spawn({ id: 'local-1', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
+        const out = collect(p)
+        let lost = false
+        p.onExit((e) => {
+            if (e.hostLost) lost = true
+        })
+        // the daemon ends the connection (not the client): the client must try again, as it does when never disconnected
+        const socket = (host as unknown as { socket: { destroy(): void } }).socket
+        socket.destroy()
+        await expect.poll(() => host.connected, { timeout: 8_000 }).toBe(true)
+        await sleep(300)
+        p.write('echo BACK-$((1+1))\n')
+        await until(out, 'BACK-2')
+        expect(lost).toBe(false)
+    })
+
     test('the remote command answers no-app on a host without CLI Manager', () => {
         const home = tempDir('noapp')
         const { execFileSync } = require('child_process') as typeof import('child_process')

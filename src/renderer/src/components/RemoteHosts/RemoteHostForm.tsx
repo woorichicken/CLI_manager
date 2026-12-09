@@ -22,6 +22,7 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
     const [cwd, setCwd] = useState(host?.defaultCwd ?? '')
     const [accountMode, setAccountMode] = useState<'none' | 'aswap' | 'fixed'>(host?.claudeAccount?.mode ?? 'none')
     const [accountName, setAccountName] = useState(host?.claudeAccount?.mode === 'fixed' ? host.claudeAccount.name : '')
+    const [runsCliManager, setRunsCliManager] = useState(host?.runsCliManager === true)
     const [error, setError] = useState<string | null>(null)
     const [saving, setSaving] = useState(false)
     const destination = remoteHostDestination(target)
@@ -32,7 +33,7 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
         setError(null)
         try {
             const claudeAccount = accountMode === 'fixed' ? { mode: 'fixed', name: accountName.trim() } : { mode: accountMode }
-            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount })
+            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount, runsCliManager })
             if (result.ok) onDone()
             else setError(result.message)
         } catch {
@@ -99,6 +100,19 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                         : `New sessions use ~/.config/climanager-tokens/token-${accountName.trim() || '<name>'} on the host.`}
                 </p>
             )}
+            <label className="flex items-start gap-2 text-[11px] text-gray-400" data-testid="remote-host-runs-cli-manager-row">
+                <input
+                    type="checkbox"
+                    checked={runsCliManager}
+                    onChange={(e) => setRunsCliManager(e.target.checked)}
+                    className="mt-0.5"
+                    data-testid="remote-host-runs-cli-manager"
+                />
+                <span>
+                    Open new sessions in CLI Manager on this host — they keep running there when this Mac is off, and the host&apos;s app shows
+                    them. The host needs CLI Manager with «Sessions from other Macs» on. Instead of tmux; sessions already open stay where they are.
+                </span>
+            </label>
             <p className="text-[11px] text-gray-500 font-mono truncate" data-testid="remote-host-destination">
                 {target.trim() === '' ? 'Keys and jump hosts stay in ~/.ssh/config.' : destination ? `ssh ${destination}` : 'Not an ssh target this app accepts.'}
             </p>

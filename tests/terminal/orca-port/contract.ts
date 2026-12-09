@@ -71,7 +71,8 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
     },
     3: {
         client: {
-            hello: ['protocol', 'token'],
+            // `peer?` (decision 0024): the bridge marks a client on another Mac; an older daemon ignores it.
+            hello: ['peer?', 'protocol', 'token'],
             // `meta?` and shutdown's `keepForeign?` added without a bump (decision 0024): announced in the hello's
             // `features`, so a client asks for them only from a daemon that has them; an older daemon ignores them.
             spawn: ['args', 'cols', 'cwd', 'env', 'file', 'gen?', 'history?', 'id', 'meta?', 'rid', 'rows'],
@@ -82,7 +83,9 @@ const FROZEN: Record<number, { client: Shape; daemon: Shape; attach: string[]; t
             clear: ['gen?', 'id'],
             kill: ['gen?', 'id'],
             list: ['rid'],
-            shutdown: ['keepForeign?', 'rid']
+            shutdown: ['keepForeign?', 'rid'],
+            // feature `foreign` (decision 0024): let go of one pty, leave it running
+            detach: ['gen?', 'id']
         },
         daemon: {
             // `features?` (decision 0024): what this daemon can do beyond protocol 3; only on an accepted hello.

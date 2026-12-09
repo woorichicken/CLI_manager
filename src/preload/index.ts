@@ -26,6 +26,8 @@ const api = {
     listSshHosts: (): Promise<string[]> => ipcRenderer.invoke('list-ssh-hosts'),
     // Settings › Remote hosts (decision 0021): the app's own list; saved through these calls, not Settings' Save.
     listRemoteHosts: (): Promise<RemoteHost[]> => ipcRenderer.invoke('remote-hosts-list'),
+    getSessionsFromOtherMacs: (): Promise<{ enabled: boolean; dismissed: string[] }> => ipcRenderer.invoke('sessions-from-other-macs-get'),
+    setSessionsFromOtherMacs: (enabled: boolean): Promise<{ enabled: boolean; dismissed: string[] }> => ipcRenderer.invoke('sessions-from-other-macs-set', enabled),
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),

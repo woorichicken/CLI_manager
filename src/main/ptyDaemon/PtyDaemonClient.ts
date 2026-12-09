@@ -439,8 +439,10 @@ export class PtyDaemonClient {
     daemon: { pid: number; generation: string } | null = null
     /** What the daemon said it can do (PTY_DAEMON_FEATURES); empty from an older daemon. */
     features: string[] = []
-    /** disconnect() was called: a dropped pipe is not tried again. */
+    /** disconnect() was called and no connection was made since: a dropped pipe is not tried again. */
     private closed = false
+    /** The connection came up (true) or dropped (false) — a remote daemon's state for the host mark (decision 0024). */
+    onConnection?: (connected: boolean) => void
     /** The connection dropped (the daemon died): every pty it held is gone. */
     onLost?: () => void
 
@@ -701,6 +703,12 @@ export class PtyDaemonClient {
     /** @internal */
     forget(id: string, p: DaemonPty): void {
         if (this.ptys.get(id) === p) this.ptys.delete(id)
+    }
+
+    /** Stop getting a pty's output and leave it running (feature `foreign` — another Mac's session, decision 0024). */
+    detach(p: DaemonPty): void {
+        this.forget(p.id, p)
+        if (this.features.includes('foreign')) this.send({ t: 'detach', id: p.id, ...(p.gen ? { gen: p.gen } : {}) })
     }
 
     private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
@@ -969,6 +977,8 @@ export class PtyDaemonClient {
                         this.socket = socket
                         this.daemon = { pid: m.pid, generation: m.generation }
                         this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
+                        this.closed = false
+                        this.onConnection?.(true)
                         this.sendUnsentKills()
                         resolve()
                         return
@@ -986,6 +996,7 @@ export class PtyDaemonClient {
                 const generation = this.daemon?.generation ?? null
                 this.socket = null
                 this.daemon = null
+                this.onConnection?.(false)
                 for (const { resolve: answer, timer } of this.pending.values()) {
                     clearTimeout(timer)
                     answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })

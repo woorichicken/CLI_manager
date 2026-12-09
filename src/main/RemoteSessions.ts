@@ -71,6 +71,8 @@ interface LiveRemote {
      * succeeds and turn its normal end into a reconnect (review)
      */
     sleeping?: boolean
+    /** In the host's terminal daemon (decision 0024): the pipe reports the connection, and there is no launcher to retry. */
+    daemon?: true
 }
 
 /**
@@ -189,6 +191,21 @@ export class RemoteSessions {
         })
     }
 
+    /** A session in the host's terminal daemon (decision 0024): its client's pipe came up or dropped (it reconnects itself). */
+    noteDaemonConnection(sessionId: string, connected: boolean): void {
+        if (!isValidRemoteSessionId(sessionId)) return
+        const before = this.live.get(sessionId)
+        const state: RemoteConnectionState = connected ? 'connected' : before?.everConnected ? 'waiting' : 'failing'
+        if (before?.state === state) return
+        this.setState(sessionId, {
+            state,
+            everConnected: connected || Boolean(before?.everConnected),
+            scanner: before?.scanner ?? new RemoteStateScanner(),
+            since: Date.now(),
+            daemon: true
+        })
+    }
+
     /** The terminal is gone (its launcher ended, or it was closed): nothing to report any more. */
     noteExited(sessionId: string): void {
         if (!this.live.delete(sessionId)) return
@@ -226,7 +243,7 @@ export class RemoteSessions {
      */
     retryNow(sessionId: string, pid: number | undefined, reason: RemoteRetryReason, processes?: () => string): boolean {
         const entry = this.live.get(sessionId)
-        if (!entry || entry.state === 'connecting') return false
+        if (!entry || entry.state === 'connecting' || entry.daemon) return false
         if (entry.state === 'connected' && reason !== 'stale') return false
         if (entry.state !== 'connected' && !entry.sleeping) return false
         const now = Date.now()

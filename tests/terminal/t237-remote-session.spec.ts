@@ -129,7 +129,7 @@ test.describe('T237 remote sessions', () => {
 
         // The terminal runs on the "host": its shell starts in the host folder, and input goes there.
         const api = await controlApi(apiHome)
-        await expect.poll(async () => (await api('GET', `/v1/sessions/${remoteId}`)).json?.remote, { timeout: 10_000 }).toEqual({ host: 'fakehost', cwd: '~/proj', hostId: 'h-fake', claudeAccount: null })
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${remoteId}`)).json?.remote, { timeout: 10_000 }).toEqual({ host: 'fakehost', cwd: '~/proj', hostId: 'h-fake', claudeAccount: null, runsIn: 'tmux' })
         await expect.poll(() => fs.readFileSync(box.log, 'utf8'), { timeout: 15_000 }).toContain(`tmux-arg ${remoteTmuxSessionName(remoteId!)}`)
         const typed = await api('POST', `/v1/sessions/${remoteId}/input`, { text: 'echo "AT-$(pwd)"' })
         expect(typed.status, JSON.stringify(typed.json) + '\n' + JSON.stringify((await api('GET', `/v1/sessions/${remoteId}/output?mode=tail`)).json)).toBe(200)

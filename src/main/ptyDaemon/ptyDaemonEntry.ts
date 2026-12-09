@@ -132,6 +132,11 @@ interface Hosted {
     gone: boolean
     /** Where it came from (feature `meta`); `from` marks another Mac's pty. */
     meta: PtyDaemonSessionMeta | undefined
+    /**
+     * Another Mac's pty (decision 0024): a size this Mac's app asked for while a client on another Mac is attached — the
+     * other Mac's size wins while it is there, and this one is applied when the last of them leaves.
+     */
+    heldSize: { cols: number; rows: number } | null
 }
 
 /** Every chunk: a marker can be cut across two reads (the scanner keeps the start). */
@@ -176,6 +181,14 @@ const tombstones: Hosted[] = []
 const MAX_TOMBSTONES = 8
 /** Every client that said hello, with the ptys it has a queue on — also ptys that are gone but still owe it something. */
 const clients = new Map<net.Socket, Set<Hosted>>()
+/** Clients the bridge brought in from another Mac (hello `peer: 'remote'`, decision 0024). */
+const remoteClients = new Set<net.Socket>()
+
+/** An app on another Mac watches this pty now. */
+function remoteAttached(h: Hosted): boolean {
+    for (const c of h.clients.keys()) if (remoteClients.has(c)) return true
+    return false
+}
 let idleSince = Date.now()
 
 function send(client: net.Socket, message: DaemonMessage): void {
@@ -223,6 +236,13 @@ function unsubscribe(h: Hosted, client: net.Socket): void {
     if (d?.pausing) resumeFor(h, client)
     h.clients.delete(client)
     clients.get(client)?.delete(h)
+    // The other Mac left: the size this Mac asked for meanwhile applies now.
+    if (remoteClients.has(client) && h.heldSize && !h.exited && !h.gone && !remoteAttached(h)) {
+        const size = h.heldSize
+        h.heldSize = null
+        applyResize(h, size.cols, size.rows)
+        for (const c of h.clients.keys()) send(c, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
+    }
     settleExited(h)
 }
 
@@ -375,6 +395,29 @@ function info(h: Hosted): PtyDaemonTerminalInfo {
     return { id: h.id, gen: h.gen, pid: h.pty.pid, cols: h.cols, rows: h.rows, exited: h.exited, ...(h.meta ? { meta: h.meta } : {}) }
 }
 
+/** Resize a pty and, once the output before it is parsed, its mirror (rendering invariant 7). False when it could not. */
+function applyResize(h: Hosted, cols: number, rows: number): boolean {
+    // Before the program can answer: its next wipe is the repaint for this size.
+    h.guard.resized(rows)
+    try {
+        h.pty.resize(cols, rows)
+    } catch (e) {
+        if (!/EBADF|ESRCH/.test(String(e))) log(`resize ${h.id} failed: ${String(e)}`)
+        return false
+    }
+    h.cols = cols
+    h.rows = rows
+    // After the output that came before it is parsed: xterm parses writes later (in slices, yielding under load),
+    // and a resize applied now laid that old-size output into the new size — under CPU load T411 flap-width lost
+    // 0–2 more markers at the scrollback cap, a different number each run. Same function as the app's mirror and
+    // the renderer (rendering invariant 7).
+    h.mirror.write('', () => {
+        if (hosted.get(h.id) !== h) return
+        if (h.mirror.cols !== cols || h.mirror.rows !== rows) resizeKeepingBottom(h.mirror as any, cols, rows)
+    })
+    return true
+}
+
 function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>): number {
     const existing = hosted.get(m.id)
     if (existing && !existing.exited) throw new Error(`terminal ${m.id} is already running`)
@@ -413,7 +456,8 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
         pausedFor: new Set(),
         exitHeard: false,
         gone: false,
-        meta: cleanSessionMeta(m.meta)
+        meta: cleanSessionMeta(m.meta),
+        heldSize: null
     }
     mirror.onTitleChange((title) => {
         h.title = title
@@ -516,7 +560,27 @@ function dispose(h: Hosted): void {
     // attach that confirms after another client killed or respawned the id (third review #2).
 }
 
+/**
+ * A client on another Mac (decision 0024) reaches only other Macs' ptys — this Mac's own sessions are not its to read,
+ * type into or end — and may not end the daemon. Its spawns are always another Mac's (`from` set).
+ */
+function allowedForRemote(client: net.Socket, m: ClientMessage): boolean {
+    if (!remoteClients.has(client)) return true
+    if (m.t === 'shutdown') {
+        send(client, { t: 'reply', rid: m.rid, ok: false, error: 'not_allowed' })
+        return false
+    }
+    if (m.t === 'spawn' || m.t === 'list' || m.t === 'hello') return true
+    const h = hosted.get(m.id)
+    if (!h || h.meta?.from) return true
+    if (m.t === 'attach') send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
+    else if (m.t === 'input' || m.t === 'resize' || m.t === 'clear') gone(client, m.id, m.gen)
+    return false
+}
+
 function handle(client: net.Socket, m: ClientMessage): void {
+    if (!allowedForRemote(client, m)) return
+    if (m.t === 'spawn' && remoteClients.has(client)) m = { ...m, meta: { ...(cleanSessionMeta(m.meta) ?? {}), from: cleanSessionMeta(m.meta)?.from ?? 'another Mac' } }
     switch (m.t) {
         case 'spawn': {
             if (refusingNew) {
@@ -535,7 +599,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'list':
-            send(client, { t: 'reply', rid: m.rid, ok: true, terminals: [...hosted.values()].map(info) })
+            send(client, { t: 'reply', rid: m.rid, ok: true, terminals: [...hosted.values()].filter((h) => !remoteClients.has(client) || h.meta?.from).map(info) })
             return
         case 'attach': {
             const h = hosted.get(m.id)
@@ -628,25 +692,18 @@ function handle(client: net.Socket, m: ClientMessage): void {
             if (!h) return gone(client, m.id, m.gen)
             const applied = (): void => send(client, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
             if (h.exited || !isPtySize(m.cols, m.rows)) return applied()
-            // Before the program can answer: its next wipe is the repaint for this size.
-            h.guard.resized(m.rows)
-            try {
-                h.pty.resize(m.cols, m.rows)
-            } catch (e) {
-                if (!/EBADF|ESRCH/.test(String(e))) log(`resize ${m.id} failed: ${String(e)}`)
+            // Another Mac's pty while that Mac watches it: its size wins; this one waits until it leaves (decision 0024).
+            if (h.meta?.from && !remoteClients.has(client) && remoteAttached(h)) {
+                h.heldSize = { cols: m.cols, rows: m.rows }
                 return applied()
             }
-            h.cols = m.cols
-            h.rows = m.rows
+            applyResize(h, m.cols, m.rows)
             applied()
-            // After the output that came before it is parsed: xterm parses writes later (in slices, yielding under load),
-            // and a resize applied now laid that old-size output into the new size — under CPU load T411 flap-width lost
-            // 0–2 more markers at the scrollback cap, a different number each run. Same function as the app's mirror and
-            // the renderer (rendering invariant 7).
-            h.mirror.write('', () => {
-                if (hosted.get(h.id) !== h) return
-                if (h.mirror.cols !== m.cols || h.mirror.rows !== m.rows) resizeKeepingBottom(h.mirror as any, m.cols, m.rows)
-            })
+            return
+        }
+        case 'detach': {
+            const h = current(m.id, m.gen)
+            if (h) unsubscribe(h, client)
             return
         }
         case 'clear': {
@@ -769,6 +826,7 @@ function serve(client: net.Socket): void {
                     return
                 }
                 authed = true
+                if (hello?.peer === 'remote') remoteClients.add(client)
                 clients.set(client, new Set())
                 return
             }
@@ -787,6 +845,7 @@ function serve(client: net.Socket): void {
     const forget = (): void => {
         for (const h of [...(clients.get(client) ?? []), ...hosted.values()]) unsubscribe(h, client)
         clients.delete(client)
+        remoteClients.delete(client)
         idleSince = Date.now()
     }
     client.on('close', forget)

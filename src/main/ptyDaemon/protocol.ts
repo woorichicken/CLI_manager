@@ -105,7 +105,8 @@ export interface PtyDaemonTerminalInfo {
 }
 
 export type ClientMessage =
-    | { t: 'hello'; token: string; protocol: number }
+    /** `peer: 'remote'` (feature `foreign`): set by the bridge — the client is on another Mac. */
+    | { t: 'hello'; token: string; protocol: number; peer?: 'remote' }
     | {
           t: 'spawn'
           rid: number
@@ -142,6 +143,8 @@ export type ClientMessage =
     /** Cmd+K: the daemon's copy of the history forgets it too. */
     | { t: 'clear'; id: string; gen?: string }
     | { t: 'kill'; id: string; gen?: string }
+    /** Feature `foreign`: stop getting this pty's output, leave it running (the host's app closing another Mac's session). */
+    | { t: 'detach'; id: string; gen?: string }
     | { t: 'list'; rid: number }
     /**
      * Kill every pty and exit — "Terminate All & Quit". `keepForeign` (feature `foreign`): kill only the ptys without

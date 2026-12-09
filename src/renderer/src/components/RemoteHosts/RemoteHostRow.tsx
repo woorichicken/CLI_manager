@@ -135,6 +135,11 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                     <p className="text-[11px] text-gray-500 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
                         {host.target}{host.defaultCwd ? ` · ${host.defaultCwd}` : ''}
                     </p>
+                    {host.runsCliManager && (
+                        <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-runs-cli-manager">
+                            Sessions run in CLI Manager there
+                        </p>
+                    )}
                     {host.claudeAccount && (
                         <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-account">
                             Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap' : host.claudeAccount.name}

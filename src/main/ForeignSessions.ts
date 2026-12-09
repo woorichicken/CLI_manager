@@ -1,0 +1,137 @@
+import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
+import type { TerminalSession, Workspace } from '../shared/types'
+
+/** The session folder another Mac's sessions are shown in. */
+export const FOREIGN_SESSIONS_FOLDER = 'From other Macs'
+export const FOREIGN_SESSIONS_POLL_MS = 10_000
+/** Dismissed ids kept at most — older ones go first (their ptys ended long ago). */
+const MAX_DISMISSED = 200
+
+/** Settings › Remote hosts «Sessions from other Macs» (decision 0024), stored under `sessionsFromOtherMacs`. */
+export interface ForeignSessionsSettings {
+    enabled: boolean
+    /** Ids the person closed here: not shown again while their pty runs. */
+    dismissed: string[]
+}
+
+export function readForeignSessionsSettings(value: unknown): ForeignSessionsSettings {
+    const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+    const dismissed = Array.isArray(raw.dismissed) ? raw.dismissed.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(id)) : []
+    return { enabled: raw.enabled === true, dismissed: dismissed.slice(-MAX_DISMISSED) }
+}
+
+/**
+ * One look at the daemon: which of another Mac's ptys to show (running, not a session here, not dismissed), which shown
+ * sessions to close (their pty is gone), and which dismissals to forget (their pty is gone too).
+ */
+export function planForeignSessions(input: {
+    live: PtyDaemonTerminalInfo[]
+    sessions: TerminalSession[]
+    dismissed: string[]
+}): { adopt: PtyDaemonTerminalInfo[]; drop: string[]; forget: string[] } {
+    const running = new Map(input.live.filter((t) => t.meta?.from && !t.exited).map((t) => [t.id, t]))
+    const here = new Set(input.sessions.map((s) => s.id))
+    const dismissed = new Set(input.dismissed)
+    return {
+        adopt: [...running.values()].filter((t) => !here.has(t.id) && !dismissed.has(t.id)),
+        drop: input.sessions.filter((s) => s.fromOtherMac && !running.has(s.id)).map((s) => s.id),
+        forget: input.dismissed.filter((id) => !running.has(id))
+    }
+}
+
+export interface ForeignSessionsDeps {
+    store: { get(key: string): unknown; set(key: string, value: unknown): void }
+    /** This Mac's daemon's ptys, or null when it does not answer (then nothing is closed). */
+    list(): Promise<PtyDaemonTerminalInfo[] | null>
+    open(info: PtyDaemonTerminalInfo): Promise<void>
+    close(sessionId: string): void
+    /** The switch changed: the daemon is kept up while it is on. */
+    onEnabled?(enabled: boolean): void
+    pollMs?: number
+}
+
+/**
+ * Shows, as sessions of this app, the ptys another Mac opened in this Mac's daemon (decision 0024) — so this Mac's
+ * phone server and Control API reach them when that Mac is off. It closes only what it showed, and never ends a pty.
+ */
+export class ForeignSessions {
+    private timer: ReturnType<typeof setInterval> | null = null
+    private ticking = false
+    private readonly dropping = new Set<string>()
+
+    constructor(private readonly deps: ForeignSessionsDeps) {}
+
+    settings(): ForeignSessionsSettings {
+        return readForeignSessionsSettings(this.deps.store.get('sessionsFromOtherMacs'))
+    }
+
+    setEnabled(enabled: boolean): ForeignSessionsSettings {
+        const next = { ...this.settings(), enabled }
+        this.deps.store.set('sessionsFromOtherMacs', next)
+        this.apply()
+        return next
+    }
+
+    /** Starts or stops the look-around to match the stored switch (at startup and after a change). */
+    apply(): void {
+        const { enabled } = this.settings()
+        this.deps.onEnabled?.(enabled)
+        if (enabled && !this.timer) {
+            this.timer = setInterval(() => void this.tick(), this.deps.pollMs ?? FOREIGN_SESSIONS_POLL_MS)
+            void this.tick()
+        } else if (!enabled && this.timer) {
+            clearInterval(this.timer)
+            this.timer = null
+        }
+    }
+
+    stop(): void {
+        if (this.timer) clearInterval(this.timer)
+        this.timer = null
+    }
+
+    /** A session is being ended: one shown here that this class is not closing was closed by the person — not shown again. */
+    noteForgotten(session: TerminalSession | undefined): void {
+        if (!session?.fromOtherMac || this.dropping.has(session.id)) return
+        const current = this.settings()
+        if (current.dismissed.includes(session.id)) return
+        this.deps.store.set('sessionsFromOtherMacs', { ...current, dismissed: [...current.dismissed, session.id].slice(-MAX_DISMISSED) })
+    }
+
+    async tick(): Promise<void> {
+        if (this.ticking || !this.settings().enabled) return
+        this.ticking = true
+        try {
+            const live = await this.deps.list()
+            if (live === null) return
+            const settings = this.settings()
+            const plan = planForeignSessions({ live, sessions: this.sessions(), dismissed: settings.dismissed })
+            if (plan.forget.length) {
+                this.deps.store.set('sessionsFromOtherMacs', { ...settings, dismissed: settings.dismissed.filter((id) => !plan.forget.includes(id)) })
+            }
+            for (const id of plan.drop) {
+                this.dropping.add(id)
+                try {
+                    this.deps.close(id)
+                } catch (error) {
+                    console.warn('[foreign-sessions] could not close', id, error)
+                } finally {
+                    this.dropping.delete(id)
+                }
+            }
+            for (const info of plan.adopt) {
+                if (!this.settings().enabled) break
+                await this.deps.open(info).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
+            }
+        } catch (error) {
+            console.warn('[foreign-sessions] look-around failed:', error)
+        } finally {
+            this.ticking = false
+        }
+    }
+
+    private sessions(): TerminalSession[] {
+        const workspaces = this.deps.store.get('workspaces')
+        return Array.isArray(workspaces) ? (workspaces as Workspace[]).flatMap((workspace) => workspace.sessions ?? []) : []
+    }
+}

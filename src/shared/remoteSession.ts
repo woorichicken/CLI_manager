@@ -40,6 +40,11 @@ export interface RemoteTarget {
      * runs no command, so a session keeps the account it started with.
      */
     claudeAccount?: RemoteClaudeAccount
+    /**
+     * `daemon`: the session runs in CLI Manager's terminal daemon on the host, reached with `ssh <host> <bridge>`
+     * (decision 0024), not in tmux. Decided once when the session is made, from the host entry; unset = tmux (0018).
+     */
+    via?: 'daemon'
 }
 
 /** Why a session that should follow agent-swap started without an account — the app's side; the host's is a line in the pane. */
@@ -269,6 +274,7 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
     }
     const account = normalizeClaudeAccount(raw.claudeAccount)
     if (account) target.claudeAccount = account
+    if (raw.via === 'daemon') target.via = 'daemon'
     if (raw.tmux !== undefined && raw.tmux !== null) {
         const tmux = raw.tmux as Record<string, unknown>
         if (typeof tmux !== 'object' || (tmux.socket !== 'climanager' && tmux.socket !== 'default') || !isValidTmuxName(tmux.name)) return null
@@ -277,7 +283,10 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
         delete target.cwd
         delete target.command
         delete target.claudeAccount
+        delete target.via
     }
+    // The host's own login (its app started the daemon in the person's GUI session) — no token file is read there.
+    if (target.via === 'daemon') delete target.claudeAccount
     return target
 }
 
