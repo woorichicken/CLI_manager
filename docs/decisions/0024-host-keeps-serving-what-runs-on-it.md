@@ -35,20 +35,23 @@ With CLI Manager on both Macs — the person's baseline — there is another way
   away and A kept working. Both hellos were accepted.
 - Both Macs have OpenSSH 9+ (Unix-socket forwarding since 6.7) and `/usr/bin/nc`.
 - **The mini runs CLI Manager 1.6.0** — no daemon. It needs the release that carries this.
+- **A process started over ssh cannot use the host's keychain:** on the mini, an ssh shell is in the `Background` session and
+  `security show-keychain-info login.keychain` answers «User interaction is not allowed» — why Claude under 0018's tmux is not
+  logged in without 0021's token files. A daemon the host's app starts is in the person's GUI session.
 
 ### Code review — what the daemon assumes today
 
 | Assumption | Where | What remote use needs |
 |---|---|---|
 | The socket is local | `PtyDaemonClient.greet` · `askLegacyDaemon`: `net.connect(paths.socket)` | a stream factory: local socket, or an ssh child's stdin/stdout |
-| The client starts the daemon | `connectOrLaunch` runs the app executable with `ELECTRON_RUN_AS_NODE` | on a host, its own bundle must start it — a bridge entry run over ssh |
+| The client starts the daemon | `connectOrLaunch` runs the app executable with `ELECTRON_RUN_AS_NODE` | the host's app starts its daemon; the bridge only connects (a daemon started over ssh could not reach the keychain) and says «open CLI Manager on <host>» when none answers |
 | The client sends the token | `hello { token }` | the bridge reads the host's token and says hello itself; the token never leaves the host |
 | `spawn` carries the client's `env` | `ptyDaemonEntry` `pty.spawn(…, env: m.env)` | a MacBook's PATH/HOME are wrong on the host: the host's login environment, as 0018's launcher gets it |
 | No names in the daemon | `PtyDaemonTerminalInfo` = id · pid · size · gen | `meta { name, from }` on spawn and list (protocol 4) — replaces 0018/0024's label file |
 | Any client resizes | `ptyDaemonEntry` `case 'resize'` applies whoever sends it; last wins | the opener's size wins while it is attached; the host's adopted view and phones do not resize (0009); once the opener leaves, the host's view sizes it |
 | Quitting ends every pty | `shutdown` = «Kill every pty and exit» (Terminate All & Quit, tray Quit; an update with the switch off) | the host's app ends only its own sessions; a session another Mac opened stays until that Mac or a person ends it |
 | Two clients on one pty are rare and known to drift | `docs/found-defects.md` (12-06, narrowed 12-08): one app's resize folds the other's screen, Cmd+K does not reach the other | the size rule above, and a `clear` the daemon tells every attached client about |
-| Same protocol on both ends | socket name `v<protocol>.sock` | both Macs on one release; a mismatch says so in the session instead of falling back |
+| Same protocol on both ends | socket name `v<protocol>.sock`; a daemon of the same protocol outlives an app update | the new meanings (meta, foreign ptys kept on quit, size by opener) are announced as `features` in the daemon's hello — no protocol bump; the bridge refuses a daemon without them («update CLI Manager on <host>») |
 | Off by default | Settings › Terminal «Keep Sessions Across Restarts» | the host's daemon runs for remote sessions whatever that switch says (it governs this Mac's own terminals) |
 
 ## Decision (proposed)
@@ -69,13 +72,32 @@ With CLI Manager on both Macs — the person's baseline — there is another way
    offers the next. Opening a page that is already gone needs an offline page in the service worker — that amends 0009
    (`sw.js` keeps no cache today).
 
+## Decided with the person (2026-12-09)
+
+| Question | Answer |
+|---|---|
+| The phone opens the mini while the MacBook is on — the MacBook's own sessions? | **Macs bridge both ways:** every app lists its own daemon and the daemon of each Remote host that runs CLI Manager, grouped by Mac. Needs, on the MacBook side, Remote Login (sshd) and its daemon switch on — a terminal held in the app process is not visible to another Mac |
+| Relations (Tree · Map · Related) across Macs | **Carried as origin, read-only:** `meta { from, openedBy { id, name } }` rides with the pty; the other Mac shows B under «MacBook › A»; relations are edited only on the Mac that holds them |
+| What goes in the release before the mini updates | **Slices 1–3, marked Preview (0022)**; the phone order (4) in the next release |
+| The tmux-adopter slice on the branch | **Reverted**; the «From other Macs» folder and close rules are rewritten for the daemon in slice 3 |
+
+### What 0018's tmux launcher carried, on the daemon path
+
+| Today (tmux launcher) | Daemon path |
+|---|---|
+| 0021 Claude account: the token file exported inside the tmux command | not needed when the host's app started the daemon (keychain login); a fixed account still sets `CLAUDE_CODE_OAUTH_TOKEN` in the spawn env the bridge builds on the host |
+| Connection markers (OSC 6973) · `remote_disconnected` 409 · retry ladder | the bridge connection's state: connected / reconnecting; input while reconnecting is refused the same way |
+| `RemoteTranscripts` finds Claude under the tmux pane | under the pty's pid (the real shell on the host) — over ssh from the opener, locally on the host |
+| `RemoteCommands` (host skills) · phone host mark · Control API `host` | unchanged; `host` opens a daemon session when the host is checked to run CLI Manager |
+| Attaching to a person's own tmux (0018 ④) | stays tmux |
+
 ## Slices
 
 | # | Slice | Proves |
 |---|---|---|
 | 1 | Stream factory in `PtyDaemonClient` + bridge entry + `meta` (protocol 4); test with a fake ssh (`sh -c`) like T236 | a second client spawns, both see it, the opener leaving ends nothing |
 | 2 | New session › Where: a host with CLI Manager → daemon session; reconnect; size rule | the MacBook flow, with the T237 fake host |
-| 3 | Host adopter reads the daemon; Chat on the host | the mini app shows and drives it |
+| 3 | Each app lists its own and its peers' daemons (origin, read-only relations); Chat on the host; quitting keeps foreign ptys | the mini app shows and drives it; the MacBook's own sessions show on the mini |
 | 4 | Settings › Phone order + phone banner; then the offline page (0009 amendment) | the phone reaches the mini when the MacBook is off |
 | 5 | Real pair: MacBook ↔ macmini-company on the new release | the whole note |
 
@@ -92,8 +114,6 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 
 ## Not known yet
 
-- Whether the bridge should start the host's daemon when the host's app is not running (it can — the daemon outlives the app),
-  or refuse so a host always has its app.
 - How the size handover feels with a real Claude when the MacBook sleeps (no longer tmux — the daemon resizes one pty).
 - Whether the phone list should come from each Mac's Settings or be shared through Remote hosts.
 
