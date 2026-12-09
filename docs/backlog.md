@@ -19,6 +19,17 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 
 ## Open
 
+### Autocron 을 다른 기계(맥미니)에서 돌리기 — 맥북이 꺼져 있어도 같은 목록으로
+- Discovered: 2026-12-09 brand 세션의 사람 요청(「맥미니든 맥북이든 Anthropic 클라우드와 별개로 예약하고, CLI Manager(Autocron · `clim cron`)에서 관리·실행하고 싶다 — 맥미니가 직접 돌리되 지금 cron 목록을 공유」).
+- Evidence:
+  1. `docs/architecture/control-api.md` Autocron 절 「Not in this version: script/remote kinds, running on another machine when this Mac is off」 — cron 작업에 host 칸이 없다.
+  2. 결정 0018 「Attach ④」 — 새 세션 › Where › host › Session 으로 호스트 tmux 세션에 붙기는 되지만 Control API·`clim` 에는 Attach 가 없다.
+  3. 맥미니(12-09 실측): `/opt/homebrew/bin/tmux` 있음 · crontab 비어 있음 · CLI Manager.app v1.6.0 설치돼 있으나 꺼짐.
+- Why deferred: 사람이 「일단 적립만, 구현은 승인 뒤」. 결정 0018 의 「호스트에 우리 것을 설치하지 않는다」를 고쳐야 하는 일이다.
+- Trigger: 사람이 구현을 승인할 때 · 맥북이 꺼진 동안 돌아야 할 예약이 처음 생길 때.
+- Fix direction(추천): Autocron 작업에 `host`·`remoteCwd` 칸. 저장·수정·멈춤·삭제 때 맥북 앱이 ssh 로 호스트의 launchd 예약(plist + 실행 스크립트)을 맞춘다 → 그 시각 호스트가 `tmux -L climanager new-session -d -s clim-cron-…` 로 에이전트를 띄우고 실행 기록을 호스트 파일에 남김 → 맥북 앱이 켜지면 그 기록을 읽어 Runs 에 보이고 「Open session」은 Attach 로 연다. 같이: Control API·`clim` 에 호스트 tmux 세션 Attach. 대안(비추천): 맥미니에서도 앱을 켜고 `CLIM_URL`/`CLIM_TOKEN` 터널로 — 목록이 두 앱으로 갈라지고 그 세션은 맥북에서 붙을 수 없다.
+- Owner: 없음
+
 ### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
 - Discovered: 2026-12-07 pty-daemon-followup8-1207(브리프 #5 · QA-01).
 - Evidence:
