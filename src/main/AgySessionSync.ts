@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execFile, type ChildProcess, type ExecFileException } from 'child_process'
 import { realpathSync, statSync } from 'fs'
 import path from 'path'
 import type { StoredLink } from './ClaudeSessionSync'
@@ -44,16 +44,27 @@ export interface AgySessionSyncDeps {
     fullScanMs?: number
     /** timeout for `ps` and `lsof` subprocesses; `EXEC_TIMEOUT_MS` by default */
     execTimeoutMs?: number
+    /** override subprocess runner for tests; `child_process.execFile` by default */
+    exec?: ExecFileFn
     /** the process table; `ps` by default */
     processes?: () => Promise<AgyProcess[]>
     /** files a process holds open; `lsof` by default */
     openFiles?: (pid: number) => Promise<string[]>
 }
 
+export type ExecFileFn = (
+    file: string,
+    args: readonly string[],
+    options: { maxBuffer?: number; timeout?: number; killSignal?: NodeJS.Signals | number },
+    callback: (error: ExecFileException | null, stdout: string, stderr: string) => void
+) => Pick<ChildProcess, 'kill' | 'stdout' | 'stderr'>
+
 const DEFAULT_INTERVAL_MS = 5_000
 const DEFAULT_FULL_SCAN_MS = 30_000
 /** ps and lsof must not hold a tick forever (e.g. a stalled network mount): time out so the next tick runs. */
 export const EXEC_TIMEOUT_MS = 10_000
+/** Hard cap after `timeout` in case a child in uninterruptible sleep never emits `close` after SIGKILL. */
+export const EXEC_GRACE_MS = 1_000
 /** An agy run deeper under the shell than this is not the terminal's agent (a tool it started, say). */
 const MAX_DEPTH = 4
 const LOCK = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.lock$/i
@@ -119,7 +130,8 @@ export class AgySessionSync {
         if (ptyPids.size === 0) return
         if (mark === this.folderMark && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
         const timeout = this.deps.execTimeoutMs ?? EXEC_TIMEOUT_MS
-        const rows = await (this.deps.processes ? this.deps.processes() : readProcesses(timeout))
+        const run = this.deps.exec ?? execFile
+        const rows = await (this.deps.processes ? this.deps.processes() : readProcesses(timeout, run))
         if (rows.length === 0) return // ps failed: next tick tries again
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // the saved links, read once and only when a repeat is about to be skipped
@@ -142,7 +154,7 @@ export class AgySessionSync {
             if (!terminalId) continue
             let files: string[]
             try {
-                files = await (this.deps.openFiles ? this.deps.openFiles(row.pid) : readOpenFiles(row.pid, timeout))
+                files = await (this.deps.openFiles ? this.deps.openFiles(row.pid) : readOpenFiles(row.pid, timeout, run))
             } catch (error) {
                 console.warn('[AgySessionSync] lsof failed:', error)
                 incomplete = true
@@ -229,29 +241,65 @@ function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<numb
     return null
 }
 
-function readProcesses(timeout = EXEC_TIMEOUT_MS): Promise<AgyProcess[]> {
+function readProcesses(timeout = EXEC_TIMEOUT_MS, run: ExecFileFn = execFile): Promise<AgyProcess[]> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
-            if (error) return resolve([])
+        let settled = false
+        let hardTimer: NodeJS.Timeout | undefined
+        const finish = (rows: AgyProcess[]): void => {
+            if (settled) return
+            settled = true
+            if (hardTimer) clearTimeout(hardTimer)
+            resolve(rows)
+        }
+        const child = run('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
+            if (settled) return
+            if (error) return finish([])
             const rows: AgyProcess[] = []
             for (const line of stdout.split('\n')) {
                 const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
                 if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] })
             }
-            resolve(rows)
+            finish(rows)
         })
+        if (!settled) {
+            hardTimer = setTimeout(() => {
+                try { child?.kill?.('SIGKILL') } catch {}
+                child?.stdout?.destroy()
+                child?.stderr?.destroy()
+                finish([])
+            }, timeout + EXEC_GRACE_MS)
+            hardTimer.unref?.()
+        }
     })
 }
 
-function readOpenFiles(pid: number, timeout = EXEC_TIMEOUT_MS): Promise<string[]> {
+function readOpenFiles(pid: number, timeout = EXEC_TIMEOUT_MS, run: ExecFileFn = execFile): Promise<string[]> {
     return new Promise((resolve, reject) => {
-        execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { maxBuffer: 8 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
+        let settled = false
+        let hardTimer: NodeJS.Timeout | undefined
+        const finish = (fn: () => void): void => {
+            if (settled) return
+            settled = true
+            if (hardTimer) clearTimeout(hardTimer)
+            fn()
+        }
+        const child = run('lsof', ['-a', '-p', String(pid), '-Fn'], { maxBuffer: 8 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
+            if (settled) return
             if (error && (error.killed || error.signal === 'SIGKILL' || error.signal === 'SIGTERM' || error.code === 'ETIMEDOUT')) {
-                return reject(error)
+                return finish(() => reject(error))
             }
             // lsof exits 1 when some descriptors could not be read: what it printed still counts
-            resolve((stdout ?? '').split('\n').filter((line) => line.startsWith('n')).map((line) => line.slice(1)))
+            finish(() => resolve((stdout ?? '').split('\n').filter((line) => line.startsWith('n')).map((line) => line.slice(1))))
         })
+        if (!settled) {
+            hardTimer = setTimeout(() => {
+                try { child?.kill?.('SIGKILL') } catch {}
+                child?.stdout?.destroy()
+                child?.stderr?.destroy()
+                finish(() => reject(new Error(`lsof timed out after ${timeout}ms`)))
+            }, timeout + EXEC_GRACE_MS)
+            hardTimer.unref?.()
+        }
     })
 }
 
