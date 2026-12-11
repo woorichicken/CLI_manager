@@ -3,7 +3,7 @@ description: When changing which Control API calls relate two sessions, the rela
 authority: Rationale for relations coming only from creating and editing — not from reaching a session — and for the crown leaving the sidebar and the phone; amends 0006's relation side
 status: active
 owner: maintainer
-last-reviewed: 2026-12-04
+last-reviewed: 2026-12-12
 ---
 
 # 0020. Reaching a session is not a relation
@@ -79,3 +79,26 @@ watch, [0015](0015-session-role-and-tags.md)) already says it on purpose.
   do not bring back "first input relates": it is what made reaching look like managing.
 - If a "who is directing now" mark is wanted again, derive it from the role and the tree, not from API
   traffic.
+
+## Amendment 2026-12-12 — a closed session's children move up to its parents (fb-1212 39d95d19)
+
+The maintainer's report: «세션을 닫았을때, 지금 보면 1->2->3일때, 2를 지우면 1->3이 되어야하는데, 그게 아니라, 부모 세션이
+없어짐». Closing a session used to delete every pair it was in, so 3 fell out to «Not in a tree». The tree is a record of
+who leads whom; taking the middle out must not cut the rest off.
+
+- **When a session closes, what hung under it in the tree hangs under what it hung under.** The tree is the sidebar's
+  (`splitTreeRelations`: a hand-added parent beats the opener, removed pairs left out, only sessions that still exist).
+  **Every tree parent takes every tree child**, the rule the Map already uses to bridge a hidden session
+  (`bridgedRelations`). A closed root leaves its children as roots, as before.
+- **The new pair is the child pair moved up**: the same kind, **the same time** (`at` — so a hand-added parent still wins
+  and children keep their order) and the same `source`. **Its anchor is dropped**: a reply thread of the closed session
+  is an ordinary session under the parent now.
+- A pair the two sessions already have — either direction, a removed one included — is left as it is: the person's
+  removal stands, and no loop or second pair appears.
+- **A hand-over (`DELETE /v1/sessions/:id?handTo=`) does not bridge**: the heir takes the closed session's place above
+  and below, as before.
+- Every way of closing goes through the same `SessionRelations.forget` (the sidebar, ⌘W, a tab's End Session, the
+  Board's and the Map's menus, End All, the API, the phone's End session, deleting a workspace), so all of them do this.
+  The lead confirmed the three choices above (every parent, time kept, anchor dropped, no bridge on a hand-over) on
+  2026-12-12.
+

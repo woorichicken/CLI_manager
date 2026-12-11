@@ -1302,7 +1302,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
-        this.deps.relations.forget(sessionId)
+        this.deps.relations.forget(sessionId, { present: (id) => this.hasSession(id), bridge: handTo === undefined })
 
         const workspaces = this.workspaces()
         const target = workspaces.find((w) => w.id === workspace.id)
@@ -1736,7 +1736,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
-        this.deps.relations.forget(sessionId)
+        this.deps.relations.forget(sessionId, { present: (id) => this.hasSession(id) })
     }
 
     async peekSessions(sessionIds: string[]): Promise<SessionPeek[]> {
