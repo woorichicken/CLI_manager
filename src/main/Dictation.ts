@@ -6,6 +6,8 @@ import {
     type DictationCancelReason,
     type DictationErrorCode,
     type DictationEvent,
+    type DictationLocaleOption,
+    type DictationLocalesResult,
     type DictationOutcome,
     type DictationStartContext,
     type DictationStartResult,
@@ -37,6 +39,8 @@ export interface DictationServiceOptions {
     send(owner: number, event: DictationEvent): void
     /** the dictation log (Settings › Chat view, default off); absent in tests that do not need it */
     recorder?: DictationRecorder
+    /** configured locale (Settings › Chat › Dictation language); absent/empty follows Mac language */
+    locale?: () => string | undefined
 }
 
 interface ActiveRun {
@@ -63,6 +67,14 @@ const HELPER_ERRORS = new Set<DictationErrorCode>([
 ])
 
 const PERMISSION_STATES = new Set(['authorized', 'denied', 'restricted', 'notDetermined'])
+const LOCALE_TAG = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}$/
+
+/** Accepts a plain locale tag (`en-US`, `ko_KR`, `zh-Hans-CN`); rejects empty strings, whitespace or flag-like text. */
+export function normalizeDictationLocale(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined
+    const trimmed = value.trim()
+    return trimmed && LOCALE_TAG.test(trimmed) ? trimmed : undefined
+}
 
 function unavailable(reason: DictationStatus['reason']): DictationStatus {
     return { available: false, reason, locale: '', speech: 'unknown', mic: 'unknown' }
@@ -71,7 +83,7 @@ function unavailable(reason: DictationStatus['reason']): DictationStatus {
 export class DictationService {
     private active: ActiveRun | null = null
     private nextId = 1
-    private statusCache: { value: DictationStatus; at: number } | null = null
+    private statusCache: { locale: string; value: DictationStatus; at: number } | null = null
 
     constructor(private readonly options: DictationServiceOptions) {}
 
@@ -81,13 +93,41 @@ export class DictationService {
         return helper && existsSync(helper) ? helper : null
     }
 
-    async status(): Promise<DictationStatus> {
+    private configuredLocale(): string | undefined {
+        return normalizeDictationLocale(this.options.locale?.())
+    }
+
+    clearStatusCache(): void {
+        this.statusCache = null
+    }
+
+    async locales(): Promise<DictationLocalesResult> {
+        const helper = this.helper()
+        if (!helper) return { systemLocale: '', locales: [] }
+        return await new Promise<DictationLocalesResult>((resolve) => {
+            execFile(helper, ['locales'], { timeout: STATUS_TIMEOUT_MS }, (error, stdout) => {
+                if (error) {
+                    console.warn('[dictation] locales failed:', error.message)
+                    resolve({ systemLocale: '', locales: [] })
+                    return
+                }
+                resolve(parseLocales(stdout))
+            })
+        })
+    }
+
+    async status(localeOverride?: string): Promise<DictationStatus> {
         if ((this.options.platform ?? process.platform) !== 'darwin') return unavailable('not_mac')
         const helper = this.helper()
         if (!helper) return unavailable('no_helper')
-        if (this.statusCache && Date.now() - this.statusCache.at < STATUS_CACHE_MS) return this.statusCache.value
+        const locale = localeOverride !== undefined ? normalizeDictationLocale(localeOverride) : this.configuredLocale()
+        const cacheKey = locale ?? ''
+        if (this.statusCache && this.statusCache.locale === cacheKey && Date.now() - this.statusCache.at < STATUS_CACHE_MS) {
+            return this.statusCache.value
+        }
+        const args = locale ? ['status', '--locale', locale] : ['status']
         const value = await new Promise<DictationStatus>((resolve) => {
-            execFile(helper, ['status'], { timeout: STATUS_TIMEOUT_MS }, (error, stdout) => {
+            execFile(helper, args, { timeout: STATUS_TIMEOUT_MS }, (error, stdout) => {
                 if (error) {
                     console.warn('[dictation] status failed:', error.message)
                     resolve(unavailable('helper_failed'))
@@ -96,7 +136,7 @@ export class DictationService {
                 resolve(parseStatus(stdout))
             })
         })
-        this.statusCache = { value, at: Date.now() }
+        this.statusCache = { locale: cacheKey, value, at: Date.now() }
         return value
     }
 
@@ -110,10 +150,12 @@ export class DictationService {
         // The answers can change at the first use (macOS asks): read them again next time.
         this.statusCache = null
         const recorder = this.options.recorder
+        const locale = context.locale !== undefined ? normalizeDictationLocale(context.locale) : this.configuredLocale()
         let child: ChildProcessWithoutNullStreams
         try {
             // CLIMANAGER_DICTATION_DEBUG=1: the helper logs its microphone and audio levels (no sound vs. no words)
             const args = process.env.CLIMANAGER_DICTATION_DEBUG === '1' ? ['listen', '--debug'] : ['listen']
+            if (locale) args.push('--locale', locale)
             const audioPath = recorder?.begin(id, owner, context).audioPath
             if (audioPath) args.push('--audio-out', audioPath)
             child = spawn(helper, args, { stdio: ['pipe', 'pipe', 'pipe'] })
@@ -216,6 +258,28 @@ export class DictationService {
     dispose(): void {
         if (this.active) this.active.child.kill('SIGTERM')
         this.options.recorder?.flush()
+    }
+}
+
+export function parseLocales(stdout: string): DictationLocalesResult {
+    try {
+        const raw = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Record<string, unknown>
+        const systemLocale = typeof raw.systemLocale === 'string' ? raw.systemLocale.trim() : ''
+        const list = Array.isArray(raw.locales) ? raw.locales : []
+        const seen = new Set<string>()
+        const locales: DictationLocaleOption[] = []
+        for (const item of list) {
+            if (!item || typeof item !== 'object') continue
+            const row = item as Record<string, unknown>
+            const id = normalizeDictationLocale(row.id)
+            if (!id || seen.has(id)) continue
+            seen.add(id)
+            const rawLabel = typeof row.label === 'string' ? row.label.trim() : ''
+            locales.push({ id, label: rawLabel || id })
+        }
+        return { systemLocale, locales }
+    } catch {
+        return { systemLocale: '', locales: [] }
     }
 }
 

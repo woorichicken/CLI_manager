@@ -257,6 +257,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         dictation: transport.dictation,
         sessionId,
         agent: codex ? 'codex' : 'claude',
+        locale: preferences?.dictationLocale,
         readBox,
         write: setDraft,
         onError: (message) => setNotice({ tone: 'error', text: message })
