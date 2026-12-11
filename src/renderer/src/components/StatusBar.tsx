@@ -1,8 +1,15 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { Activity, Filter, Folder, XCircle, RefreshCw } from 'lucide-react'
+import { Activity, Copy, Filter, Folder, Link, XCircle, RefreshCw } from 'lucide-react'
 import { PortInfo, UsageAlertSettings, DEFAULT_USAGE_ALERTS } from '../../../shared/types'
 import { UsageIndicator } from './UsageIndicator'
+import { CopyNotice, useCopyWithNotice } from './Sidebar/CopyNotice'
+
+const MENU_PADDING = 4
+
+export function portUrl(port: number): string {
+    return `http://localhost:${port}`
+}
 
 interface PortFilter {
     enabled: boolean
@@ -41,6 +48,24 @@ export function StatusBar({
     const [ports, setPorts] = useState<PortInfo[]>([])
     const [contextMenu, setContextMenu] = useState<{ x: number, y: number, port: PortInfo } | null>(null)
     const [isRefreshing, setIsRefreshing] = useState(false)
+    const [menuPlace, setMenuPlace] = useState<{ top: number, left: number } | null>(null)
+    const menuRef = useRef<HTMLDivElement>(null)
+    const { notice, copy } = useCopyWithNotice()
+
+    // Placed from its drawn size, inside the window: the bar is at the bottom, so it opens above the pointer.
+    useLayoutEffect(() => {
+        const menu = menuRef.current
+        if (!contextMenu || !menu) {
+            setMenuPlace(null)
+            return
+        }
+        const { width, height } = menu.getBoundingClientRect()
+        let left = contextMenu.x + MENU_PADDING
+        let top = contextMenu.y + MENU_PADDING
+        if (left + width > window.innerWidth) left = Math.max(MENU_PADDING, contextMenu.x - width - MENU_PADDING)
+        if (top + height > window.innerHeight) top = Math.max(MENU_PADDING, contextMenu.y - height - MENU_PADDING)
+        setMenuPlace({ top, left })
+    }, [contextMenu])
 
     useEffect(() => {
         // Subscribe to port updates
@@ -63,22 +88,12 @@ export function StatusBar({
 
     const handleContextMenu = (e: React.MouseEvent, port: PortInfo) => {
         e.preventDefault()
-        const menuWidth = 140
-        const menuHeight = port.cwd ? 110 : 85
-        const padding = 4
+        setContextMenu({ x: e.clientX, y: e.clientY, port })
+    }
 
-        // Position near the cursor while keeping the menu inside the viewport.
-        let x = e.clientX + padding
-        let y = e.clientY + padding
-
-        if (x + menuWidth > window.innerWidth) {
-            x = Math.max(padding, e.clientX - menuWidth - padding)
-        }
-        if (y + menuHeight > window.innerHeight) {
-            y = Math.max(padding, e.clientY - menuHeight - padding)
-        }
-
-        setContextMenu({ x, y, port })
+    const copyFromMenu = (text: string, label: string) => {
+        void copy(text, label)
+        setContextMenu(null)
     }
 
     const handleKillProcess = async () => {
@@ -218,19 +233,48 @@ export function StatusBar({
                 />
             </div>
 
-            {/* Custom Context Menu - 클릭 위치 바로 위에 표시 (메뉴 높이 약 130px) */}
             {contextMenu && createPortal(
                 <div
+                    ref={menuRef}
+                    data-testid="port-menu"
                     className="fixed z-50 bg-[#252526] border border-white/10 rounded shadow-xl py-0.5 min-w-[140px]"
                     style={{
-                        top: contextMenu.y,
-                        left: contextMenu.x
+                        top: menuPlace?.top ?? contextMenu.y,
+                        left: menuPlace?.left ?? contextMenu.x,
+                        visibility: menuPlace ? 'visible' : 'hidden'
                     }}
                     onClick={(e) => e.stopPropagation()}
                 >
                     <div className="px-2 py-1 text-[10px] text-gray-400 border-b border-white/5 mb-0.5">
                         Port {contextMenu.port.port} ({getProcessName(contextMenu.port.cwd)})
                     </div>
+                    <button
+                        data-testid="port-menu-copy-url"
+                        onClick={() => copyFromMenu(portUrl(contextMenu.port.port), 'URL')}
+                        className="w-full text-left px-2 py-1 text-xs text-gray-300 hover:bg-white/5 flex items-center gap-1.5"
+                    >
+                        <Link size={12} />
+                        Copy URL
+                    </button>
+                    <button
+                        data-testid="port-menu-copy-port"
+                        onClick={() => copyFromMenu(String(contextMenu.port.port), 'port')}
+                        className="w-full text-left px-2 py-1 text-xs text-gray-300 hover:bg-white/5 flex items-center gap-1.5"
+                    >
+                        <Copy size={12} />
+                        Copy Port
+                    </button>
+                    {contextMenu.port.cwd && (
+                        <button
+                            data-testid="port-menu-copy-path"
+                            onClick={() => copyFromMenu(contextMenu.port.cwd!, 'path')}
+                            className="w-full text-left px-2 py-1 text-xs text-gray-300 hover:bg-white/5 flex items-center gap-1.5"
+                        >
+                            <Folder size={12} />
+                            Copy Path
+                        </button>
+                    )}
+                    <div className="my-0.5 border-t border-white/5" />
                     <button 
                         onClick={handleKillProcess}
                         className="w-full text-left px-2 py-1 text-xs text-red-400 hover:bg-white/5 flex items-center gap-1.5"
@@ -254,6 +298,12 @@ export function StatusBar({
                             Ignore '{getProcessName(contextMenu.port.cwd)}'
                         </button>
                     )}
+                </div>,
+                document.body
+            )}
+            {notice && createPortal(
+                <div className="fixed left-4 bottom-8 w-80 h-9 pointer-events-none z-50">
+                    <CopyNotice notice={notice} />
                 </div>,
                 document.body
             )}

@@ -870,6 +870,11 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T451 agy 대기열 유닛(fb-1212 9ac97de0) — agy 1.5.29 는 대기 메시지가 있으면 footer 가 `esc to cancel` 대신 `Press up to edit queued messages`(실측 `fixtures/agy/agy-1.5.29-*`, 계정·경로 가림) → 스피너와 함께면 일하는 중·Chat Stop 이 Esc. footer 만·말만은 아님. 옛 코드에서 4건 실패
   - T452 백그라운드 에이전트 중 대기열 유닛(fb-1212 973275a9) — 실제 claude 2.1.345 녹화 재생(`fixtures/claude-345/background-wait.jsonl.gz` — 메인 턴이 끝나 `✻ Waiting for 1 background agent to finish`, Stop 이 옴, 그때 친 말을 바로 받음): 입력 상자 아래 에이전트 패널 타이머·제목이 매초 바뀌어 대기열의 1.5초 조용함이 안 왔다 → 조용함은 상자까지의 화면(`rowsThroughInputBox`)이 바뀐 때로 잼. 옛 코드에서 안 보내져 실패
   - T453 중단된 턴 앱(fb-1212 20e528d0) — chat-mock 에 UserPromptSubmit 스풀을 쓰고 Esc → 사이드바 점 없음·Map 알약 idle(옛 빌드: 둘 다 working). `T453_SHOTS`·`T453_LABEL`
+  - T454 What's new 카드 고정 크기(fb-1212 6af79540) — 일곱 장을 › 로 넘겨도 카드 상자·‹ ›·Got it 좌표가 같음(1280×800, 카드 330×480 · 낮은 창이면 `100vh-6rem` 까지 줄고 가운데만 스크롤), 560 높이 창에서도 창 안, Settings 가 앞이면 숨음(루트에 display 클래스를 안 둬 `hidden` 이 이김). 옛 빌드에서 phone·keep-sessions… 상자가 달라 실패. `FB1212_SHOTS`·`FB1212_LABEL`
+  - T455 Settings 검색칸의 단축키(fb-1212 623983b4) — 검색칸에 커서가 있을 때 ⌘ 키를 누르면 그 키에 묶인 동작이 「Shortcuts」 묶음으로(앱과 같은 `matchShortcut` — 사람이 바꾼 ⌘⇧U = Copy Memo Page, 기본 ⌥⌘C 는 그때 「No shortcut uses this key」), 글자를 치면 낱말 검색으로, Esc 는 키 결과부터, ⌘A 는 글 선택·⌘F 는 그대로, 키는 보여 주기만(⌘J 가 Settings 뒤 메모를 안 엶 — 원래대로), 줄을 누르면 Keyboard 의 그 줄. 옛 빌드에서 결과가 없어 실패
+  - T456 상태 막대 포트 복사(fb-1212 95e0e361) — 임시 폴더에서 뜬 실제 서버 포트(포트 필터로 그것만)를 우클릭 → Copy URL `http://localhost:<port>` · Copy Port · Copy Path(서버 폴더)가 시스템 클립보드(시험 뒤 복원)에 「Copied …」와 함께, 늘어난 메뉴도 창 안(그린 크기로 자리 — 막대가 맨 아래라 위로 열림), Kill·Ignore 줄 그대로. 옛 빌드에서 Copy 줄이 없어 실패
+  - T457 메모 읽기 보기 스킬 칠하기(fb-1212 a9d272f2) — 유닛 `memoReadPieces`(줄마다 `commandPieces` — 줄 머리는 내장 명령도, 줄 가운데는 스킬만, `/nope`·`src/a`·링크 그대로, 이어 붙이면 원문, 목록 없으면 링크만, Codex 는 `$`) · 앱: 스킬 셋을 둔 chat-mock Claude 세션 메모 읽기 보기에서 네 낱말이 rgb(147,197,253), 칠한 낱말을 누르면 편집, 셸 세션은 칠 없음. 옛 빌드에서 실패
+  - T458 플러그인 피드백 Copy(fb-1212 ecafc21d) — 유닛 `feedbackCopyText`(글 · `Selector: …`(있을 때) · `Plugin feedback: <plugin>/<id>`) · 앱: hello-todos 에 둘 저장 → 목록 카드마다 Copy 가 제 글을 시스템 클립보드에(복원)·「Copied feedback」. 옛 빌드에서 Copy 가 없어 실패
   - `loop-counter.spec.ts` — Electron 없이 도는 순수 유닛
 - **실행**: `pnpm build && pnpm test:term` (빌드된 `out/`을 구동하므로 빌드 필수)
   - 범위·옵션 지정은 `pnpm exec playwright test tests/terminal/<spec>.spec.ts --workers=1`로 한다.
