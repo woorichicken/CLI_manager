@@ -68,12 +68,14 @@ export interface MaskResult {
     lines: string[]
     /** How many values were masked. */
     masked: number
+    /** How many input lines each output line is: more than 1 where cut rows were joined back. */
+    joined: number[]
 }
 
 export function maskSecretLines(lines: string[], options: MaskOptions = {}): MaskResult {
     let masked = 0
     let inPrivateKey = false
-    const rows = options.joinLines === false ? lines : joinSplitSecrets(lines, options)
+    const { rows, joined } = options.joinLines === false ? { rows: lines, joined: lines.map(() => 1) } : joinSplitSecrets(lines, options)
     const out = rows.map((line) => {
         if (inPrivateKey || PRIVATE_KEY_BEGIN.test(line)) {
             inPrivateKey = !PRIVATE_KEY_END.test(line)
@@ -84,7 +86,7 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
         masked += result.masked
         return result.text
     })
-    return { lines: out, masked }
+    return { lines: out, masked, joined }
 }
 
 /**
@@ -97,8 +99,9 @@ export function maskSecretLines(lines: string[], options: MaskOptions = {}): Mas
  * keep their shape — and a join that would hide less (it can: an account name
  * glued to the row before) is never made.
  */
-function joinSplitSecrets(lines: string[], options: MaskOptions): string[] {
+function joinSplitSecrets(lines: string[], options: MaskOptions): { rows: string[]; joined: number[] } {
     const out: string[] = []
+    const joinedCount: number[] = []
     for (const line of lines) {
         const last = out.length - 1
         // Whether a row was cut or simply ended there cannot be told from the text. Joining
@@ -107,12 +110,14 @@ function joinSplitSecrets(lines: string[], options: MaskOptions): string[] {
             const joined = out[last] + line
             if (visibleLength(maskLine(joined, options).text) < visibleLength(maskLine(out[last], options).text) + visibleLength(maskLine(line, options).text)) {
                 out[last] = joined
+                joinedCount[last]++
                 continue
             }
         }
         out.push(line)
+        joinedCount.push(1)
     }
-    return out
+    return { rows: out, joined: joinedCount }
 }
 
 /** Characters of the original still shown — the mask itself does not count. */

@@ -1,5 +1,5 @@
-import type { ShellPeek, StyledLine, StyledRun } from '../shared/terminalStyle'
-import { lineText, sameRunStyle } from '../shared/terminalStyle'
+import type { ShellPeek, StyledLine, StyledRun, TailLine } from '../shared/terminalStyle'
+import { keepLineEnd, lineText, sameRunStyle, STYLED_LINE_CELLS } from '../shared/terminalStyle'
 import type { TerminalMirror } from './TerminalMirror'
 import { maskSecretLines, type MaskOptions } from './maskSecrets'
 
@@ -20,32 +20,29 @@ const MIN_KEPT_CHARS = 3
 const MAX_COMPARED_PAIRS = 40_000
 
 /**
- * A shell's last lines with their colours, masked as a feedback report masks them. Masking reads whole lines, the way
- * the plain tail is masked, so a secret drawn in two colours is still caught. What leaves main is exactly the masked
- * text: a line the mask left alone keeps its colours; in a line it changed, the stretches it kept keep theirs and what it
- * wrote is plain; rows it joined into one come back as the masked text without colours.
+ * A shell's last lines with their colours, masked as a feedback report masks them. The mask reads each line whole —
+ * before any cutting — so a secret drawn in two colours, or a key name far from the end of a long line, is still caught;
+ * only then is a long line cut to its end. What leaves main is the masked text: a line the mask left alone keeps its
+ * colours; in a line it changed, the stretches it kept keep theirs and what it wrote is plain; rows it joined into one
+ * come back plain.
  */
-export function maskStyledLines(styled: StyledLine[], mask: MaskOptions): StyledLine[] {
-    const plain = styled.map(lineText)
-    const masked = maskSecretLines(plain, mask).lines
+export function maskStyledLines(lines: Array<TailLine | StyledLine>, mask: MaskOptions): StyledLine[] {
+    const tail = lines.map(line => (Array.isArray(line) ? { text: lineText(line), runs: line } : line))
+    const { lines: masked, joined } = maskSecretLines(tail.map(line => line.text), mask)
     const out: StyledLine[] = []
     let i = 0
-    for (let j = 0; j < masked.length && i < plain.length; j++) {
-        const take = rowsJoinedInto(plain, i, masked[j], plain.length - i - (masked.length - j), mask)
-        out.push(take === 1 ? restyle(styled[i], masked[j]) : [{ text: masked[j] }])
-        i += take
-    }
+    masked.forEach((text, j) => {
+        const shown = joined[j] === 1 ? restyle(wholeLine(tail[i]), text) : [{ text }]
+        out.push(keepLineEnd(shown, STYLED_LINE_CELLS))
+        i += joined[j]
+    })
     return out
 }
 
-/** How many rows from `i` the mask joined into `line`: the fewest whose joined text masks to it, else one. */
-function rowsJoinedInto(plain: string[], i: number, line: string, joinsLeft: number, mask: MaskOptions): number {
-    if (joinsLeft <= 0 || plain[i] === line) return 1
-    for (let take = 2; take <= joinsLeft + 1 && i + take <= plain.length; take++) {
-        const joined = plain.slice(i, i + take).join('')
-        if (maskSecretLines([joined], { ...mask, joinLines: false }).lines[0] === line) return take
-    }
-    return 1
+/** A line's text with the colours known for its end; the uncoloured front is plain. */
+function wholeLine(line: TailLine): StyledLine {
+    const front = line.text.length - lineText(line.runs).length
+    return front > 0 ? [{ text: line.text.slice(0, front) }, ...line.runs] : line.runs
 }
 
 /** `line`'s colours on `text`, the masked form of it: matching stretches keep theirs, the rest is plain. */

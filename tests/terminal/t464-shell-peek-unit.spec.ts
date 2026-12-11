@@ -17,6 +17,9 @@ import { shellTailLines } from '../../src/renderer/src/utils/sessionPeek'
  */
 
 const ID = 's1'
+
+/** The coloured ends the mirror reads (all of a short line). */
+const runsOf = (mirror: TerminalMirror, count: number): StyledLine[] => mirror.styledLogicalTail(ID, count).map(line => line.runs)
 const ESC = '\x1b'
 
 function fakeTerminals(cols = 60) {
@@ -75,7 +78,7 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
             '',
             ''
         ].join('\r\n'))
-        const lines = mirror.styledLogicalTail(ID, 50)
+        const lines = runsOf(mirror, 50)
         expect(lines.map(lineText)).toEqual(mirror.logicalTail(ID, 50).map((text, i) => (i === 2 ? lineText(lines[2]) : text)))
         expect(lines[0]).toEqual([
             { text: 'user@host', fg: ANSI_COLORS[2] },
@@ -102,14 +105,15 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
     test('rows the terminal wrapped are one line, as in the plain tail', async () => {
         const long = `${ESC}[33m${'y'.repeat(25)}${ESC}[0m${'n'.repeat(20)}`
         const mirror = await mirrorWith(long, 30)
-        const lines = mirror.styledLogicalTail(ID, 10)
+        const lines = runsOf(mirror, 10)
         expect(lines).toEqual([[{ text: 'y'.repeat(25), fg: ANSI_COLORS[3] }, { text: 'n'.repeat(20) }]])
         expect(lines.map(lineText)).toEqual(mirror.logicalTail(ID, 10))
     })
 
     test('the last `count` lines, as the plain tail keeps them', async () => {
         const mirror = await mirrorWith(Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\r\n'))
-        expect(mirror.styledLogicalTail(ID, 5).map(lineText)).toEqual(mirror.logicalTail(ID, 5))
+        expect(runsOf(mirror, 5).map(lineText)).toEqual(mirror.logicalTail(ID, 5))
+        expect(mirror.styledLogicalTail(ID, 5).map(l => l.text)).toEqual(mirror.logicalTail(ID, 5))
         expect(mirror.styledLogicalTail('nobody', 5)).toEqual([])
     })
 
@@ -169,6 +173,24 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         expect(lineText(out[0])).toContain('[REDACTED]')
     })
 
+    test('a line the mask changed is matched alone before any join: an empty row after it stays its own (#358 review 2nd B)', async () => {
+        const { maskSecretLines } = await import('../../src/main/maskSecrets')
+        const key = `sk-ant-api03-${'B'.repeat(48)}`
+        const styled: StyledLine[] = [
+            [{ text: 'TOKEN=', fg: ANSI_COLORS[3] }, { text: `ghp_${'E'.repeat(36)}` }],
+            [],
+            [{ text: `export KEY=${key.slice(0, 30)}`, fg: ANSI_COLORS[3] }],
+            [{ text: key.slice(30), fg: ANSI_COLORS[4] }],
+            [{ text: '$ after.', fg: ANSI_COLORS[5] }]
+        ]
+        const expected = maskSecretLines(styled.map(lineText), {}).lines
+        const out = maskStyledLines(styled, {})
+        expect(out.map(lineText)).toEqual(expected)
+        expect(out[1]).toEqual([])
+        expect(out[0][0]).toEqual({ text: 'TOKEN=', fg: ANSI_COLORS[3] })
+        expect(out[out.length - 1]).toEqual(styled[4])
+    })
+
     test('a changed line right before joined rows: every line lands on its own row (#358 review 2)', async () => {
         const { maskSecretLines } = await import('../../src/main/maskSecrets')
         const key = `sk-ant-api03-${'B'.repeat(48)}`
@@ -191,33 +213,60 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         expect(out[2][0]).toEqual({ text: '$ cd ', fg: ANSI_COLORS[5] })
     })
 
-    test('a line wrapped over many rows keeps its end from a word start; one huge word is dropped (#358 review 1)', async () => {
+    test('a line wrapped over many rows: whole text for the mask, colours only for its end (#358 review 1)', async () => {
         const words = Array.from({ length: 4000 }, (_, i) => `w${i}`).join(' ')
-        let mirror = await mirrorWith(`${ESC}[32m${words}${ESC}[0m`, 50)
-        let line = mirror.styledLogicalTail(ID, 5)[0]
-        const text = lineText(line)
-        expect(text.startsWith('…')).toBe(true)
-        expect(text.length).toBeLessThanOrEqual(4096 + 1)
-        expect(words.endsWith(text.slice(1))).toBe(true)
-        expect(text.slice(1, 2)).toBe('w')
-        expect(line[1].fg).toBe(ANSI_COLORS[2])
+        const mirror = await mirrorWith(`${ESC}[32m${words}${ESC}[0m`, 50)
+        const [read] = mirror.styledLogicalTail(ID, 5)
+        expect(read.text).toBe(words)
+        expect(lineText(read.runs).length).toBeGreaterThanOrEqual(4096)
+        expect(lineText(read.runs).length).toBeLessThanOrEqual(4096 + 2 * 50)
+        expect(words.endsWith(lineText(read.runs))).toBe(true)
+        expect(read.runs[0].fg).toBe(ANSI_COLORS[2])
+        const [shown] = (await buildShellPeek(ID, { mirror, mask: {} })).lines
+        expect(shown[0]).toEqual({ text: '…', dim: true })
+        expect(Array.from(lineText(shown)).length).toBe(4096 + 1)
+        expect(words.endsWith(lineText(shown).slice(1))).toBe(true)
+        expect(shown[1].fg).toBe(ANSI_COLORS[2])
+    })
 
-        // the cut lands inside a secret: the secret's tail is not shown
-        const secret = `sk-ant-api03-${'Q'.repeat(6000)}`
-        mirror = await mirrorWith(`pre ${secret} tail`, 50)
-        line = mirror.styledLogicalTail(ID, 5)[0]
-        expect(lineText(line)).toBe('…tail')
-        expect(JSON.stringify((await buildShellPeek(ID, { mirror, mask: {} })).lines)).not.toContain('QQQQ')
+    test('a long line is masked whole before it is cut: a key name before the cut still hides the value after it (#358 review 2nd A)', async () => {
+        const cols = 50
+        const length = 6000
+        /** Where the code before this review cut a line this long: the start of its last ceil(4096 / cols) rows. */
+        const cut = (Math.ceil(length / cols) - Math.ceil(4096 / cols)) * cols
+        const lineWith = (secret: string, keyStartsBeforeCut: number): string => {
+            const front = `${'a '.repeat(Math.floor((cut - keyStartsBeforeCut) / 2))}`.padEnd(cut - keyStartsBeforeCut, ' ')
+            const rest = length - front.length - secret.length
+            return front + secret + ' b'.repeat(Math.ceil(rest / 2)).slice(0, rest)
+        }
+        const token = 'Q7xkP2mZ9wLr4TbN8vYc1HsJ6dFg3QeA5uKi0oPl'
+        const cases: Array<[string, string, number]> = [
+            ['password: hunter2-T464-value', 'hunter2-T464-value', 4],
+            ['DB_PASSWORD=hunter2-T464-value', 'hunter2-T464-value', 5],
+            [`Authorization: Bearer ${token}`, token, 3],
+            [`Authorization: Bearer ${token}`, token, 18]
+        ]
+        for (const [secret, value, before] of cases) {
+            const line = lineWith(secret, before)
+            expect(line).toHaveLength(length)
+            const { maskSecretLines } = await import('../../src/main/maskSecrets')
+            expect(maskSecretLines([line]).lines[0], `${secret} is masked on the whole line`).not.toContain(value)
+            const mirror = await mirrorWith(line, cols)
+            const peek = await buildShellPeek(ID, { mirror, mask: {} })
+            expect(JSON.stringify(peek), `${secret} cut ${before} letters into its key`).not.toContain(value)
+        }
+    })
 
-        // no space at all: only the ellipsis
-        mirror = await mirrorWith('x'.repeat(20000), 50)
-        expect(mirror.styledLogicalTail(ID, 5)).toEqual([[{ text: '…', dim: true }]])
+    test('a huge word with no space shows its end; the read stops at its letter budget', async () => {
+        const mirror = await mirrorWith('x'.repeat(20000), 50)
+        const [shown] = (await buildShellPeek(ID, { mirror, mask: {} })).lines
+        expect(lineText(shown)).toBe(`…${'x'.repeat(4096)}`)
     })
 
     test('one read stops at its cell budget even when every line is long', async () => {
         const long = (i: number): string => `${i} ${'y '.repeat(3000)}`
         const mirror = await mirrorWith(Array.from({ length: 60 }, (_, i) => long(i)).join('\r\n'), 100)
-        const lines = mirror.styledLogicalTail(ID, 200)
+        const lines = runsOf(mirror, 200)
         const cells = lines.reduce((sum, l) => sum + lineText(l).length, 0)
         expect(cells).toBeLessThanOrEqual(65536 + 4096)
         expect(lines.length).toBeLessThan(60)

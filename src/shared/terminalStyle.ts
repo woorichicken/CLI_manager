@@ -13,6 +13,36 @@ export interface StyledRun {
 /** One logical line (wrapped rows joined), as runs. */
 export type StyledLine = StyledRun[]
 
+/**
+ * One logical line as the mirror reads it for the panel: its whole text, and the colours of its end — `runs` is the end
+ * of `text` (all of it, unless the line is longer than `STYLED_LINE_CELLS`). The mask reads `text`, whole.
+ */
+export interface TailLine {
+    text: string
+    runs: StyledLine
+}
+
+/** How much of one long line the panel shows: its end. */
+export const STYLED_LINE_CELLS = 4096
+
+/** The last `max` letters of a line, with an ellipsis in front when it was cut. */
+export function keepLineEnd(line: StyledLine, max: number): StyledLine {
+    const total = line.reduce((sum, run) => sum + Array.from(run.text).length, 0)
+    if (total <= max) return line
+    let skip = total - max
+    const out: StyledLine = [{ text: '…', dim: true }]
+    for (const run of line) {
+        const letters = Array.from(run.text)
+        if (skip >= letters.length) {
+            skip -= letters.length
+            continue
+        }
+        out.push({ ...run, text: letters.slice(skip).join('') })
+        skip = 0
+    }
+    return out
+}
+
 /** A shell's last lines for the Board's and the Map's session panel, already masked. */
 export interface ShellPeek {
     lines: StyledLine[]
