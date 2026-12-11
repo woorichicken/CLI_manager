@@ -147,4 +147,34 @@ test.describe('T14 terminal links', () => {
         await expect.poll(() => fs.existsSync(editorLog), { timeout: 10_000 }).toBe(true)
         expect(fs.readFileSync(editorLog, 'utf-8')).toContain(path.join(REPO_ROOT, 'src/main/index.ts'))
     })
+
+    test('a Korean absolute image path (.jpg) opens on ⌘-click', async () => {
+        ctx = await launchAppWithSessions([{ id: 'sess-t14c', name: 'T14SESSC' }])
+        const { page } = ctx
+
+        await page.evaluate(async (editorPath) => {
+            const api = (window as unknown as {
+                api: {
+                    getSettings: () => Promise<Record<string, unknown>>
+                    saveSettings: (s: Record<string, unknown>) => Promise<unknown>
+                }
+            }).api
+            const current = await api.getSettings()
+            await api.saveSettings({ ...current, defaultEditor: 'custom', customEditorPath: editorPath })
+        }, fakeEditor)
+
+        const koreanJpg = path.join(tempDir, '1-비교표-시안.jpg')
+        fs.writeFileSync(koreanJpg, Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+
+        await activateSession(page, 'T14SESSC')
+        await writeToTerminal(page, 'sess-t14c', `printf '보낼 사진: ${koreanJpg}\\n'\n`)
+        await expect.poll(() => termText(page, 'sess-t14c'), { timeout: 20_000 }).toContain('1-비교표-시안.jpg')
+
+        await clickText(page, '1-비교표-시안.jpg')
+        expect(fs.existsSync(editorLog), 'a plain click must not launch the editor').toBe(false)
+
+        await clickText(page, '1-비교표-시안.jpg', ['Meta'])
+        await expect.poll(() => fs.existsSync(editorLog), { timeout: 10_000 }).toBe(true)
+        expect(fs.readFileSync(editorLog, 'utf-8')).toContain(koreanJpg)
+    })
 })
