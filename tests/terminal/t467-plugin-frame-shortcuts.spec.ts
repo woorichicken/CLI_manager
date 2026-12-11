@@ -17,7 +17,8 @@ import { focusedFrameUrl, focusablePlugin, pluginConfig, pluginFrame, recordFram
  *
  * Keys go in through main (`webContents.sendInputEvent`, as T54 / T209) and main records what it did with each — those
  * keys stop at the main frame's widget, so the page's own keydown log cannot tell. The macOS menu's path is not this test's.
- * Fails on the code before this change: ⌘B in the frame leaves the sidebar open. T467_SHOTS=<dir> saves captures.
+ * Fails on the code before this change at main's record: ⌘B is not kept from the frame (prevented false) and nothing is
+ * handed over — the sidebar itself toggles there too, since `sendInputEvent` keys reach the main frame's renderer. T467_SHOTS=<dir> saves captures.
  */
 
 const SESSION = '46700000-0000-4000-8000-000000000001'

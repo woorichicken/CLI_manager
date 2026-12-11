@@ -121,15 +121,17 @@ let pluginFrameChordUntil = 0
  * main hands it the ones its shortcut table names and leaves every other key to the page.
  */
 function sendPluginFrameShortcut(event: Electron.Event, contents: Electron.WebContents, input: Electron.Input): void {
-    if (input.type !== 'keyDown' || !pluginFrameFocused(contents)) return
+    if (input.type !== 'keyDown') return
     const press: KeyPress = { key: input.key, code: input.code, metaKey: input.meta, ctrlKey: input.control, altKey: input.alt, shiftKey: input.shift }
-    if (Date.now() < pluginFrameChordUntil && chordDigit(press)) {
+    const inChord = Date.now() < pluginFrameChordUntil && chordDigit(press)
+    if (!inChord && !isPrimaryModifier(input)) return
+    if (!pluginFrameFocused(contents)) return
+    if (inChord) {
         pluginFrameChordUntil = 0
         event.preventDefault()
         contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
         return
     }
-    if (!isPrimaryModifier(input)) return
     const settings = store.get('settings') as UserSettings | undefined
     const action = frameShortcutFor(press, effectiveShortcuts(settings?.keyboard?.shortcuts), process.platform === 'darwin')
     if (!action) return

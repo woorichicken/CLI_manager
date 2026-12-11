@@ -868,7 +868,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T422 Settings › Remote hosts(0024) — 호스트 폼 「Open new sessions in CLI Manager」 체크 → config.json `runsCliManager`·줄에 「Sessions run in CLI Manager there」 · 「Sessions from other Macs」 스위치 → `sessionsFromOtherMacs.enabled`·이 맥 데몬이 뜸 → 끄면 false. `T422_SHOTS`·`T422_LABEL`·`T422_BEFORE=1`(옛 빌드 캡처만)
   - T466 프레임 단축키 유닛(147a14f2) — Electron 없이 `frameShortcutFor`: ⌘J·⌘⇧L·⌘1·⌘4·⌘[ ]·⌘⇧.·⌘⇧W·⌘B·⌘T·⌘W·⌥⌘C·⌥⌘←·한글 입력기 ⌘ㅓ 는 앱 몫, 글자·⇧글자·⌘C/V/X/A/Z(±⇧)·화살표·Enter·Esc 는 페이지 몫(⌘C 에 바인딩이 있어도), 사람이 바꾼 키는 따라가고 옛 키는 페이지로, macOS Ctrl 은 아님·다른 OS 는 Ctrl, 옮긴 `shortcutMatches` 가 훅의 옛 판정과 같음, `chordDigit`
   - T467 플러그인 탭 프레임 단축키 — hello-todos 에 입력칸을 붙인 플러그인 탭, `focusedFrame` 이 플러그인인지 확인한 뒤 `sendInputEvent`: 글자·⌘A/C/V/Z·←·⌘←·Enter·Esc 는 main 이 안 막고 아무것도 안 넘김(탭 그대로), ⌘B 두 번 = 사이드바 닫힘·열림 한 번씩·막고 넘김 둘, ⌘4 → Board, ⌘⇧W → 플러그인 탭 닫힘·창 그대로, ⌘W 는 옛 길(`plugin-frame-close-key`). main 이 키마다 막았나·무엇을 넘겼나를 기록해 판정 — `sendInputEvent` 키는 OOPIF 페이지까지 안 가 옛 빌드에서도 렌더러가 ⌘B 를 받는다(그래서 동작 단언만으론 못 가른다). 옛 빌드에서 `prevented` 로 실패. `T467_SHOTS`
-  - T468 플러그인 분할 칸 프레임 단축키 — ⌘\` → 옆 터미널로 키보드, 사람이 바꾼 viewList ⌘⇧Y → List·⌘2 는 페이지 몫, ⌘T 뒤 1 → 템플릿 세션(숫자도 막음), 0.7초 뒤 숫자는 페이지 몫 · 문서 칸(`climanager-doc:`) 측정: ⌘B·⌘4 를 main 이 안 막고 안 넘김(앞뒤 같음 — 고칠지는 팀장 질문). 옛 빌드에서 ⌘\` `prevented` 로 실패. `T468_SHOTS`
+  - T468 플러그인 분할 칸 프레임 단축키 — ⌘\` → 옆 터미널로 키보드, 사람이 바꾼 viewList ⌘⇧Y → List·⌘2 는 페이지 몫, ⌘T 없는 맨 숫자는 페이지 몫, ⌘T 뒤 1 → 템플릿 세션(숫자도 막음) · 문서 칸(`climanager-doc:`) 측정: ⌘B·⌘4 를 main 이 안 막고 안 넘김(앞뒤 같음 — 고칠지는 팀장 질문). 옛 빌드에서 ⌘\` `prevented` 로 실패. `T468_SHOTS`
   - `loop-counter.spec.ts` — Electron 없이 도는 순수 유닛
 - **실행**: `pnpm build && pnpm test:term` (빌드된 `out/`을 구동하므로 빌드 필수)
   - 범위·옵션 지정은 `pnpm exec playwright test tests/terminal/<spec>.spec.ts --workers=1`로 한다.

@@ -90,6 +90,11 @@ test('T468 keys in a plugin split pane: ⌘` leaves the frame, a person\'s own k
     expect(own.sends).toEqual(['plugin-frame-shortcut:Y'])
     await shot(page, 't468-2-own-key-list')
 
+    // ---- a bare digit with no ⌘T before it is the page's ----
+    await focusFrame()
+    await sendKey(run, '1')
+    expect((await takeFrameKeys(run)).keys.map((key) => key.prevented)).toEqual([false])
+
     // ---- ⌘T then 1: the template's session; the digit is taken, not typed in the page ----
     const before = sessionsInConfig(run).length
     await focusFrame()
@@ -100,13 +105,6 @@ test('T468 keys in a plugin split pane: ⌘` leaves the frame, a person\'s own k
     const chord = await takeFrameKeys(run)
     expect(chord.keys.map((key) => key.prevented)).toEqual([true, true])
     expect(chord.sends).toEqual(['plugin-frame-shortcut:t', 'plugin-frame-shortcut:1'])
-    // a digit later than the chord's time is the page's again
-    await focusFrame().catch(() => undefined)
-    if ((await focusedFrameUrl(run)).startsWith('climanager-plugin:')) {
-        await page.waitForTimeout(700)
-        await sendKey(run, '1')
-        expect((await takeFrameKeys(run)).keys.map((key) => key.prevented)).toEqual([false])
-    }
     expect(run.pageErrors).toEqual([])
 })
 
