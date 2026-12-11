@@ -268,6 +268,20 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         expect(restyle([run('TOKEN=abc def')], 'TOKEN=[REDACTED] def')[0]).toMatchObject({ text: 'TOKEN=', fg: ANSI_COLORS[2] })
     })
 
+    test('a long line with no secret name is masked in linear time (#358 review 3rd D)', async () => {
+        const { maskSecretLines } = await import('../../src/main/maskSecrets')
+        const line = '1.'.repeat(100_000)
+        let started = performance.now()
+        expect(maskSecretLines([line], { joinLines: false }).lines[0]).toBe(line)
+        const withoutName = performance.now() - started
+        expect(withoutName).toBeLessThan(1000)
+        // a secret name in the line still masks what follows it
+        expect(maskSecretLines([`${'1.'.repeat(1000)} password=hunter2-T464`], { joinLines: false }).lines[0]).toBe(`${'1.'.repeat(1000)} password=[REDACTED]`)
+        started = performance.now()
+        maskSecretLines([`token ${'1.'.repeat(10_000)}`], { joinLines: false })
+        console.log(`T464 mask '1.'×100000 without a name: ${withoutName.toFixed(0)}ms · with 'token' in front, '1.'×10000: ${(performance.now() - started).toFixed(0)}ms`)
+    })
+
     test('a huge word with no space shows its end; the read stops at its letter budget', async () => {
         const mirror = await mirrorWith('x'.repeat(20000), 50)
         const [shown] = (await buildShellPeek(ID, { mirror, mask: {} })).lines

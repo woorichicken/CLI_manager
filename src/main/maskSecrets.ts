@@ -31,8 +31,13 @@ const VENDOR_TOKENS: RegExp[] = [
  * `NAME=value`, `name: value`, `"name": "value"` where the name says it is secret.
  * Group 1 is the name, 2 the separator (quotes included), 3 the value.
  */
-const SECRET_ASSIGNMENT =
-    /\b([A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)s?[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"',;]{4,})/gi
+const SECRET_NAME_WORDS = String.raw`password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential`
+const SECRET_ASSIGNMENT = new RegExp(
+    String.raw`\b([A-Za-z0-9_.-]*(?:${SECRET_NAME_WORDS})s?[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"',;]{4,})`,
+    'gi'
+)
+/** A line without one of these words cannot match SECRET_ASSIGNMENT, whose scan is quadratic on a long line of name characters. */
+const SECRET_NAME_WORD = new RegExp(SECRET_NAME_WORDS, 'i')
 
 /** `Authorization: Bearer …` and the like. Case-sensitive so prose ("basic usage") is left alone. */
 const AUTH_SCHEME = /\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{12,}/g
@@ -139,11 +144,13 @@ function maskLine(line: string, options: MaskOptions): { text: string; masked: n
             return MASK
         })
     }
-    text = text.replace(SECRET_ASSIGNMENT, (match, name: string, separator: string, value: string) => {
-        if (value === MASK) return match
-        masked++
-        return `${name}${separator}${MASK}`
-    })
+    if (SECRET_NAME_WORD.test(text)) {
+        text = text.replace(SECRET_ASSIGNMENT, (match, name: string, separator: string, value: string) => {
+            if (value === MASK) return match
+            masked++
+            return `${name}${separator}${MASK}`
+        })
+    }
     text = text.replace(AUTH_SCHEME, (_match, scheme: string, space: string) => {
         masked++
         return `${scheme}${space}${MASK}`
