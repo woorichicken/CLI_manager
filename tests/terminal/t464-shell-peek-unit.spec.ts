@@ -113,7 +113,7 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         expect(mirror.styledLogicalTail('nobody', 5)).toEqual([])
     })
 
-    test('masking reads whole lines: a key in two colours is masked, its line loses colours, the others keep them', () => {
+    test('masking reads whole lines: a key in two colours is masked; what the mask wrote is plain, the rest keeps its colours', () => {
         const key = `sk-ant-api03-${'A'.repeat(40)}`
         const styled: StyledLine[] = [
             [{ text: '/Users/someone/work', fg: ANSI_COLORS[6] }],
@@ -122,11 +122,11 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         ]
         const out = maskStyledLines(styled, { homeDir: '/Users/someone', username: 'someone' })
         expect(out).toHaveLength(3)
-        expect(out[0]).toEqual([{ text: '~/work' }])
+        expect(out[0]).toEqual([{ text: '~' }, { text: '/work', fg: ANSI_COLORS[6] }])
         expect(out[1]).toEqual(styled[1])
-        expect(out[2]).toHaveLength(1)
-        expect(out[2][0].fg).toBeUndefined()
+        expect(out[2][0]).toEqual({ text: 'TOKEN=', fg: ANSI_COLORS[3] })
         expect(lineText(out[2])).toContain('[REDACTED]')
+        for (const run of out[2]) if (run.text.includes('REDACTED')) expect(run.fg).toBeUndefined()
         expect(JSON.stringify(out)).not.toContain(key.slice(20, 40))
     })
 
@@ -143,6 +143,84 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
             expect(out.map(lineText)).toEqual(maskSecretLines(styled.map(lineText)).lines)
             expect(JSON.stringify(out)).not.toContain(key.slice(10, 30))
         }
+    })
+
+    test('the default prompt keeps its colours around the account and home the mask replaces (#358 review 3)', async () => {
+        const { maskSecretLines } = await import('../../src/main/maskSecrets')
+        const styled: StyledLine[] = [[
+            { text: 'someone@MacBook-Pro', fg: ANSI_COLORS[2], bold: true },
+            { text: ' ' },
+            { text: '/Users/someone/projects/demo', fg: ANSI_COLORS[4] },
+            { text: ' % ls' }
+        ]]
+        const mask = { homeDir: '/Users/someone', username: 'someone' }
+        const out = maskStyledLines(styled, mask)
+        expect(out.map(lineText)).toEqual(maskSecretLines(styled.map(lineText), mask).lines)
+        expect(lineText(out[0])).not.toContain('someone')
+        const run = (needle: string) => out[0].find(r => r.text.includes(needle))
+        expect(run('MacBook-Pro')).toMatchObject({ fg: ANSI_COLORS[2], bold: true })
+        expect(run('/projects/demo')).toMatchObject({ fg: ANSI_COLORS[4] })
+    })
+
+    test('a stretch shorter than three letters does not borrow a colour from the secret it hides', () => {
+        const styled: StyledLine[] = [[{ text: 'TOKEN=', fg: ANSI_COLORS[3] }, { text: `sk-ant-api03-${'RED'.repeat(15)}`, fg: ANSI_COLORS[1] }]]
+        const out = maskStyledLines(styled, {})
+        for (const r of out[0]) if (r.fg === ANSI_COLORS[1]) expect(r.text.length).toBeGreaterThanOrEqual(3)
+        expect(lineText(out[0])).toContain('[REDACTED]')
+    })
+
+    test('a changed line right before joined rows: every line lands on its own row (#358 review 2)', async () => {
+        const { maskSecretLines } = await import('../../src/main/maskSecrets')
+        const key = `sk-ant-api03-${'B'.repeat(48)}`
+        const other = `ghp_${'E'.repeat(36)}`
+        const styled: StyledLine[] = [
+            [{ text: 'TOKEN=', fg: ANSI_COLORS[3] }, { text: `${other} done.` }],
+            [{ text: `export KEY=${key.slice(0, 30)}`, fg: ANSI_COLORS[3] }],
+            [{ text: key.slice(30), fg: ANSI_COLORS[4] }],
+            [{ text: '$ cd ', fg: ANSI_COLORS[5] }, { text: '/Users/someone/proj', fg: ANSI_COLORS[6] }]
+        ]
+        const mask = { homeDir: '/Users/someone', username: 'someone' }
+        const expected = maskSecretLines(styled.map(lineText), mask).lines
+        expect(expected).toHaveLength(3)
+        const out = maskStyledLines(styled, mask)
+        expect(out.map(lineText)).toEqual(expected)
+        // the first line is restyled from itself, the last from the last — not from a neighbour
+        expect(out[0][0]).toEqual({ text: 'TOKEN=', fg: ANSI_COLORS[3] })
+        expect(out[1]).toHaveLength(1)
+        expect(out[2].find(r => r.text.includes('/proj'))).toMatchObject({ fg: ANSI_COLORS[6] })
+        expect(out[2][0]).toEqual({ text: '$ cd ', fg: ANSI_COLORS[5] })
+    })
+
+    test('a line wrapped over many rows keeps its end from a word start; one huge word is dropped (#358 review 1)', async () => {
+        const words = Array.from({ length: 4000 }, (_, i) => `w${i}`).join(' ')
+        let mirror = await mirrorWith(`${ESC}[32m${words}${ESC}[0m`, 50)
+        let line = mirror.styledLogicalTail(ID, 5)[0]
+        const text = lineText(line)
+        expect(text.startsWith('…')).toBe(true)
+        expect(text.length).toBeLessThanOrEqual(4096 + 1)
+        expect(words.endsWith(text.slice(1))).toBe(true)
+        expect(text.slice(1, 2)).toBe('w')
+        expect(line[1].fg).toBe(ANSI_COLORS[2])
+
+        // the cut lands inside a secret: the secret's tail is not shown
+        const secret = `sk-ant-api03-${'Q'.repeat(6000)}`
+        mirror = await mirrorWith(`pre ${secret} tail`, 50)
+        line = mirror.styledLogicalTail(ID, 5)[0]
+        expect(lineText(line)).toBe('…tail')
+        expect(JSON.stringify((await buildShellPeek(ID, { mirror, mask: {} })).lines)).not.toContain('QQQQ')
+
+        // no space at all: only the ellipsis
+        mirror = await mirrorWith('x'.repeat(20000), 50)
+        expect(mirror.styledLogicalTail(ID, 5)).toEqual([[{ text: '…', dim: true }]])
+    })
+
+    test('one read stops at its cell budget even when every line is long', async () => {
+        const long = (i: number): string => `${i} ${'y '.repeat(3000)}`
+        const mirror = await mirrorWith(Array.from({ length: 60 }, (_, i) => long(i)).join('\r\n'), 100)
+        const lines = mirror.styledLogicalTail(ID, 200)
+        const cells = lines.reduce((sum, l) => sum + lineText(l).length, 0)
+        expect(cells).toBeLessThanOrEqual(65536 + 4096)
+        expect(lines.length).toBeLessThan(60)
     })
 
     test('rows the mask joins come back as one plain line, the lines around them keep their colours', () => {
@@ -195,5 +273,18 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         times.sort((a, b) => a - b)
         console.log(`T464 shell peek 200×200 of ${mirror.lineCount(ID)} rows: median ${times[4].toFixed(2)}ms, min ${times[0].toFixed(2)}ms`)
         expect(times[4]).toBeLessThan(100)
+
+        // every line a prompt the mask rewrites (account and home), compared letter by letter
+        const prompt = (i: number): string => `${ESC}[1;32msomeone@MacBook-Pro${ESC}[0m ${ESC}[34m/Users/someone/projects/${'deep/'.repeat(20)}${i}${ESC}[0m % ls`
+        const prompts = await mirrorWith(Array.from({ length: 2200 }, (_, i) => prompt(i)).join('\r\n'), 200)
+        const masked: number[] = []
+        for (let i = 0; i < 9; i++) {
+            const start = performance.now()
+            await buildShellPeek(ID, { mirror: prompts, mask: { homeDir: '/Users/someone', username: 'someone' } })
+            masked.push(performance.now() - start)
+        }
+        masked.sort((a, b) => a - b)
+        console.log(`T464 shell peek, 200 masked prompts: median ${masked[4].toFixed(2)}ms`)
+        expect(masked[4]).toBeLessThan(100)
     })
 })

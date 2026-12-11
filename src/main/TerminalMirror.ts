@@ -47,6 +47,9 @@ const DEFAULT_ROWS = 30
  * which scale with width — RSS ~2.5MB at 80 columns, ~8MB at 200.
  */
 const MIRROR_SCROLLBACK = 2000
+/** How much of one long line a read-only copy keeps (its end), and how many cells one read takes at most. */
+const STYLED_LINE_CELLS = 4096
+const STYLED_TAIL_CELLS = 65536
 
 /**
  * A turn in progress is read from the agent's spinner row (`isBusyRow` — "esc to interrupt", or
@@ -456,22 +459,28 @@ export class TerminalMirror {
 
     /**
      * `logicalTail` with the colours and marks the program drew, for a read-only copy of the screen. Read from the
-     * bottom up, only as far as `count` lines need: a full history is ten times the rows a panel shows.
+     * bottom up, only as far as `count` lines need: a full history is ten times the rows a panel shows. A line that
+     * wrapped over many rows (a minified file catted) keeps only its last `STYLED_LINE_CELLS` cells, cut where a word
+     * starts (`cutToWordStart`), and the whole read stops at `STYLED_TAIL_CELLS`.
      */
     styledLogicalTail(id: string, count: number): StyledLine[] {
         const mirror = this.mirrors.get(id)
         if (!mirror) return []
         const buffer = mirror.term.buffer.active
         const cell = buffer.getNullCell()
+        const rowsPerLine = Math.max(1, Math.ceil(STYLED_LINE_CELLS / Math.max(1, mirror.term.cols)))
         const lines: StyledLine[] = []
+        let cells = 0
         let row = buffer.length - 1
-        while (row >= 0 && lines.length < count) {
+        while (row >= 0 && lines.length < count && cells < STYLED_TAIL_CELLS) {
             let start = row
             while (start > 0 && buffer.getLine(start)?.isWrapped) start--
+            const first = Math.max(start, row - rowsPerLine + 1)
             const runs: StyledLine = []
-            for (let r = start; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, runs)
+            for (let r = first; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, runs)
+            cells += (row - first + 1) * mirror.term.cols
             row = start - 1
-            const line = trimLineEnd(runs)
+            const line = trimLineEnd(first > start ? cutToWordStart(runs) : runs)
             if (lines.length === 0 && lineText(line).trim() === '') continue
             lines.push(line)
         }
@@ -937,6 +946,28 @@ function questionLine(region: string[]): string {
     const heading = firstOption > 0 ? [...above].reverse().find((line) => line.trim() !== '') : undefined
     const chars = Array.from(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
+}
+
+/**
+ * The end of a line too long to keep whole, from the first word that starts inside it: a secret cut at its front would
+ * no longer look like one to the mask, so a cut word is dropped, not shown. No word start — one huge token — is
+ * dropped whole. A leading ellipsis says the line goes on.
+ */
+function cutToWordStart(runs: StyledLine): StyledLine {
+    const text = lineText(runs)
+    const space = text.search(/\s/)
+    if (space < 0) return [{ text: '…', dim: true }]
+    let skip = space + 1
+    const out: StyledLine = [{ text: '…', dim: true }]
+    for (const run of runs) {
+        if (skip >= run.text.length) {
+            skip -= run.text.length
+            continue
+        }
+        out.push({ ...run, text: run.text.slice(skip) })
+        skip = 0
+    }
+    return out
 }
 
 function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine): void {
