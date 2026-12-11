@@ -17,6 +17,7 @@ import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager } from './TerminalManager'
+import { RestoreQueue } from './restoreQueue'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
@@ -326,11 +327,29 @@ const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCo
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
-terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id) })
-terminalManager.events.on('restoreInputFinished', (id: string) => pendingSessionRestores.delete(id))
+const restoreTiming = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_RESTORE_TIMING
+    ? (() => {
+        const [batchSize, readyTimeoutMs] = process.env.CLIMANAGER_TEST_RESTORE_TIMING.split(',').map(Number)
+        return { batchSize: batchSize > 0 ? batchSize : undefined, readyTimeoutMs: readyTimeoutMs > 0 ? readyTimeoutMs : undefined }
+    })()
+    : {}
+const restoreQueue = new RestoreQueue({
+    ...restoreTiming,
+    ready: async (id, since) => {
+        if (!(await terminalManager.hasChildProcess(id))) return false
+        await terminalMirror.flush(id)
+        if (terminalMirror.lastOutputAt(id) < since) return false
+        if (terminalMirror.showsAwaitingInput(id)) return true
+        const composer = terminalMirror.inputBox(id) ?? terminalMirror.codexInput(id) ?? terminalMirror.opencodeInput(id)
+        return composer !== null && !terminalMirror.showsBusy(id)
+    }
+})
+terminalManager.events.on('exited', (id: string) => { stopCodexCapture(id); pendingSessionRestores.delete(id); restoreQueue.release(id) })
+terminalManager.events.on('restoreInputFinished', (id: string) => { pendingSessionRestores.delete(id); restoreQueue.typed(id) })
 terminalManager.beforeRestoredInput = (id) => {
     const pending = cliSessionTracker.getPendingInput(id)
     if (!cliSessionTracker.hasReceivedInput(id) && !pending.text && !pending.uncertain) return true
+    restoreQueue.release(id)
     broadcast('session-restore-blocked', { sessionId: id, message: 'This terminal received input — resume was not typed. Use Connect in the session menu or type the resume command yourself.' })
     return false
 }
@@ -792,6 +811,11 @@ const controlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
+    restoreRefusal: (sessionId) => {
+        if (!restoreQueue.isWaiting(sessionId) && !restoreQueue.isStartingUntyped(sessionId)) return null
+        restoreQueue.pullForward(sessionId)
+        return 'This session is still being restored after the restart; its agent is starting now. Try again in a few seconds.'
+    },
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
@@ -832,6 +856,7 @@ const controlApiService = new ControlApiService({
         inbox.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
+        restoreQueue.release(sessionId)
         stopCodexCapture(sessionId)
         forgetClaudeSession(sessionId)
         phone?.forgetSession(sessionId)
@@ -2292,8 +2317,36 @@ app.whenReady().then(async () => {
     ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
         typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
 
-    ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
+    const pageLoads = new WeakMap<Electron.WebContents, number>()
+    const pageLoadOf = (contents: Electron.WebContents): number => {
+        if (!pageLoads.has(contents)) {
+            pageLoads.set(contents, 0)
+            contents.on('did-start-loading', () => pageLoads.set(contents, (pageLoads.get(contents) ?? 0) + 1))
+        }
+        return pageLoads.get(contents) ?? 0
+    }
+    ipcMain.handle('get-session-resume-command', async (event, terminalId: string): Promise<string | undefined> => {
+        const asker = event.sender
+        const askedOnLoad = pageLoadOf(asker)
+        const askerGone = (): boolean => asker.isDestroyed() || pageLoadOf(asker) !== askedOnLoad
         await ensureShellAliases()
+        const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
+        if (!session?.cliSessionId || (session.cliToolName !== 'codex' && session.cliToolName !== 'claude' && session.cliToolName !== 'agy' && session.cliToolName !== 'opencode')) { pendingSessionRestores.delete(terminalId); return undefined }
+        if (!(await restoreQueue.wait(terminalId))) { pendingSessionRestores.delete(terminalId); return undefined }
+        const command = await sessionResumeCommand(terminalId)
+        if (command === undefined) {
+            restoreQueue.release(terminalId)
+            return undefined
+        }
+        if (askerGone()) {
+            if (terminalManager.hasTerminal(terminalId)) terminalManager.writeRestoredInput(terminalId, command + '\n')
+            else restoreQueue.release(terminalId)
+            return undefined
+        }
+        return command
+    })
+
+    const sessionResumeCommand = async (terminalId: string): Promise<string | undefined> => {
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
         if (!session?.cliSessionId || (session.cliToolName !== 'codex' && session.cliToolName !== 'claude' && session.cliToolName !== 'agy' && session.cliToolName !== 'opencode')) { pendingSessionRestores.delete(terminalId); return undefined }
         // OpenCode: the command it was started with (OpencodeSessionSync stored it without session flags)
@@ -2305,7 +2358,7 @@ app.whenReady().then(async () => {
         // agy: the command it was started with (AgySessionSync stored it without conversation flags)
         if (session.cliToolName === 'agy') return `${agyStartCommand(session.cliCommand)} --conversation ${session.cliSessionId}`
         return agentResumeCommand(session.cliToolName, session.cliSessionId, session.cliCommand)
-    })
+    }
 
     ipcMain.handle('watch-codex-session', (_, sessionId: string, command: string): boolean => {
         const resumed = cliSessionTracker.codexResume(command)
@@ -2995,6 +3048,7 @@ app.whenReady().then(async () => {
         const onScreen = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
         unseenDone.setOnScreen(onScreen)
         phoneUnseenDone.setOnScreen(onScreen)
+        restoreQueue.setOnScreen(onScreen)
         sessionScreenStatus.nudge()
     })
     // The main window says which of its status-drawing page tabs are open (Board, Map) — sent on mount too, so a reload

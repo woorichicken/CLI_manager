@@ -746,11 +746,8 @@ export class TerminalManager {
         ipcMain.on('terminal-input', (_, id: string, data: string, restoring?: boolean) => {
             // A restored conversation is already identified. Observing the projected input as
             // a new manual resume would overwrite the original remembered options.
-            if (restoring === true) {
-                try {
-                    if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data)
-                } finally { this.events.emit('restoreInputFinished', id) }
-            } else this.writeInput(id, data)
+            if (restoring === true) this.writeRestoredInput(id, data)
+            else this.writeInput(id, data)
         })
 
         ipcMain.handle('terminal-resize', (_, id: string, requestedCols: number, requestedRows: number) => {
@@ -1423,6 +1420,12 @@ export class TerminalManager {
      * @param id   - terminal id
      * @param data - raw data to write (use '\r' as line terminator, not '\n')
      */
+    public writeRestoredInput(id: string, data: string): void {
+        try {
+            if (this.beforeRestoredInput?.(id) !== false) this.writeToTerminal(id, data)
+        } finally { this.events.emit('restoreInputFinished', id) }
+    }
+
     public writeToTerminal(id: string, data: string): void {
         try {
             const ptyProcess = this.terminals.get(id)
