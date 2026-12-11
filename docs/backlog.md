@@ -19,6 +19,11 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 가림(`maskSecrets` `SECRET_ASSIGNMENT`)이 긴 한 줄에서 이차 시간 — '1.' 반복 줄이 main 을 멈춤
+- Discovered: 2026-12-12 #358(셸 세션 칸) 3회차 리뷰 D — origin/main 부터 있던 것.
+- Evidence: `maskSecretLines(['1.'.repeat(n)], { joinLines: false })` 한 번 — n 1만(2만 자) 331ms · 3만(6만 자) 2,849ms · 10만(20만 자) 30,510ms(맥북 12-12, 부하 있음 · 리뷰 쪽 측정 7.2초). 길이 3배에 8.6배·10배에 92배 = 이차. #358 의 셸 칸은 긴 줄을 통째로 가린 뒤 자르므로(한 번에 글 100만 자 상한) 그런 줄이 미러 끝 200줄에 있으면 3초마다 main 에서 이 비용을 낸다. 제보·폰 파일·Chat 가림도 같은 함수.
+- Trigger: 셸 칸을 연 동안 앱이 멈춘다는 제보, 또는 `maskSecrets` 를 다시 만질 때 — 정규식을 줄 길이에 선형으로(값 앞 이름 길이 상한·소유 그룹 흉내), 시험은 위 세 길이의 시간 비가 선형인지.
+
 ### 폰 메모 읽기에서도 스킬 칠하기 (Mac 짝: fb-1212 a9d272f2)
 
 - Why: Mac 메모 읽기 보기는 세션이 아는 `/스킬` 을 Chat 입력칸 색으로 칠한다(T457, `memoReadPieces`). 폰 `PhoneMemoPanel` 은 같은 글을 그냥 그린다.

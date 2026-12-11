@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'events'
 import { TerminalMirror } from '../../src/main/TerminalMirror'
-import { buildShellPeek, maskStyledLines, SHELL_PEEK_LINES } from '../../src/main/shellPeek'
+import { buildShellPeek, maskStyledLines, restyle, SHELL_PEEK_LINES } from '../../src/main/shellPeek'
 import { ANSI_COLORS, lineText, paletteColor, rgbColor, runStyle, TERMINAL_BACKGROUND, TERMINAL_FOREGROUND, type CellStyle, type StyledLine } from '../../src/shared/terminalStyle'
 import { shellTailLines } from '../../src/renderer/src/utils/sessionPeek'
 
@@ -255,6 +255,17 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
             const peek = await buildShellPeek(ID, { mirror, mask: {} })
             expect(JSON.stringify(peek), `${secret} cut ${before} letters into its key`).not.toContain(value)
         }
+    })
+
+    test('a changed line too long to compare is plain before anything is built per letter (#358 review 3rd C)', () => {
+        let opened = 0
+        const run = (text: string) => new Proxy({ text, fg: ANSI_COLORS[2] }, { ownKeys: (target) => (opened++, Reflect.ownKeys(target)) })
+        const line: StyledLine = Array.from({ length: 2000 }, () => run('word '))
+        const text = lineText(line).replace('word', '[REDACTED]')
+        expect(restyle(line, text)).toEqual([{ text }])
+        expect(opened).toBe(0)
+        // a short changed line is still compared
+        expect(restyle([run('TOKEN=abc def')], 'TOKEN=[REDACTED] def')[0]).toMatchObject({ text: 'TOKEN=', fg: ANSI_COLORS[2] })
     })
 
     test('a huge word with no space shows its end; the read stops at its letter budget', async () => {

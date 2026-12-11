@@ -47,7 +47,9 @@ function wholeLine(line: TailLine): StyledLine {
 
 /** `line`'s colours on `text`, the masked form of it: matching stretches keep theirs, the rest is plain. */
 export function restyle(line: StyledLine, text: string): StyledLine {
-    if (lineText(line) === text) return line
+    const shown = lineText(line)
+    if (shown === text) return line
+    if (shown.length * text.length > MAX_COMPARED_PAIRS) return [{ text }]
     const before: Array<{ ch: string; style: Omit<StyledRun, 'text'> }> = []
     for (const run of line) {
         const { text: runText, ...style } = run
