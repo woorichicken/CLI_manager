@@ -1,4 +1,4 @@
-import type { IBufferCell, Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
 // electron-vite resolves "module" first. The file path is its real CommonJS
@@ -454,31 +454,28 @@ export class TerminalMirror {
         return trimTrailingBlank(lines.map((text) => text.trimEnd())).slice(-count)
     }
 
-    /** `logicalTail` with the colours and marks the program drew, for a read-only copy of the screen. */
+    /**
+     * `logicalTail` with the colours and marks the program drew, for a read-only copy of the screen. Read from the
+     * bottom up, only as far as `count` lines need: a full history is ten times the rows a panel shows.
+     */
     styledLogicalTail(id: string, count: number): StyledLine[] {
         const mirror = this.mirrors.get(id)
         if (!mirror) return []
         const buffer = mirror.term.buffer.active
         const cell = buffer.getNullCell()
         const lines: StyledLine[] = []
-        for (let i = 0; i < buffer.length; i++) {
-            const line = buffer.getLine(i)
-            const runs: StyledLine = line?.isWrapped && lines.length > 0 ? lines[lines.length - 1] : []
-            if (!line?.isWrapped || lines.length === 0) lines.push(runs)
-            if (!line) continue
-            for (let x = 0; x < line.length; x++) {
-                if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
-                const style = runStyle(cellStyleOf(cell))
-                const text = cell.getChars() || ' '
-                const last = runs[runs.length - 1]
-                if (last && sameRunStyle(last, style)) last.text += text
-                else runs.push({ text, ...style })
-            }
+        let row = buffer.length - 1
+        while (row >= 0 && lines.length < count) {
+            let start = row
+            while (start > 0 && buffer.getLine(start)?.isWrapped) start--
+            const runs: StyledLine = []
+            for (let r = start; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, runs)
+            row = start - 1
+            const line = trimLineEnd(runs)
+            if (lines.length === 0 && lineText(line).trim() === '') continue
+            lines.push(line)
         }
-        const trimmed = lines.map(trimLineEnd)
-        let end = trimmed.length
-        while (end > 0 && lineText(trimmed[end - 1]).trim() === '') end--
-        return trimmed.slice(0, end).slice(-count)
+        return lines.reverse()
     }
 
     /** Lines in history plus screen. */
@@ -940,6 +937,18 @@ function questionLine(region: string[]): string {
     const heading = firstOption > 0 ? [...above].reverse().find((line) => line.trim() !== '') : undefined
     const chars = Array.from(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
+}
+
+function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine): void {
+    if (!line) return
+    for (let x = 0; x < line.length; x++) {
+        if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
+        const style = runStyle(cellStyleOf(cell))
+        const text = cell.getChars() || ' '
+        const last = runs[runs.length - 1]
+        if (last && sameRunStyle(last, style)) last.text += text
+        else runs.push({ text, ...style })
+    }
 }
 
 function cellColorOf(mode: 'fg' | 'bg', cell: IBufferCell): CellColor {

@@ -182,9 +182,10 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
         expect(lineText(tail[tail.length - 1])).toBe('l49')
     })
 
-    test('reading 200 lines × 200 columns of cells stays cheap', async () => {
+    test('reading the last 200 lines × 200 columns of a full mirror stays cheap', async () => {
         const row = (i: number): string => `${ESC}[3${i % 8}m${'x'.repeat(90)}${ESC}[0m ${ESC}[1m${'y'.repeat(100)}${ESC}[0m`
-        const mirror = await mirrorWith(Array.from({ length: 220 }, (_, i) => row(i)).join('\r\n'), 200)
+        const mirror = await mirrorWith(Array.from({ length: 2200 }, (_, i) => row(i)).join('\r\n'), 200)
+        expect(mirror.lineCount(ID)).toBeGreaterThan(1900)
         const times: number[] = []
         for (let i = 0; i < 9; i++) {
             const start = performance.now()
@@ -192,7 +193,7 @@ test.describe('T464 a shell beside the Board or the Map keeps its colours (fb-12
             times.push(performance.now() - start)
         }
         times.sort((a, b) => a - b)
-        console.log(`T464 shell peek 200×200: median ${times[4].toFixed(2)}ms, min ${times[0].toFixed(2)}ms`)
+        console.log(`T464 shell peek 200×200 of ${mirror.lineCount(ID)} rows: median ${times[4].toFixed(2)}ms, min ${times[0].toFixed(2)}ms`)
         expect(times[4]).toBeLessThan(100)
     })
 })
