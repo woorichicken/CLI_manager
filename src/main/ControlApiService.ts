@@ -1470,7 +1470,7 @@ export class ControlApiService {
 
     updateRemoteHost(ref: string, body: unknown): { host: ApiRemoteHost } {
         const store = this.hostStore()
-        const entry = this.apiOwnedHost(ref)
+        const entry = this.knownHost(ref)
         const result = store.update(entry.id, remoteHostInputFrom(body))
         if (!result.ok) throw remoteHostError(result.error)
         return { host: toApiRemoteHost(result.host) }
@@ -1478,7 +1478,7 @@ export class ControlApiService {
 
     removeRemoteHost(ref: string): { removed: boolean; host: ApiRemoteHost } {
         const store = this.hostStore()
-        const entry = this.apiOwnedHost(ref)
+        const entry = this.knownHost(ref)
         return { removed: store.remove(entry.id), host: toApiRemoteHost(entry) }
     }
 
@@ -1502,12 +1502,9 @@ export class ControlApiService {
         return this.deps.remoteHostStore
     }
 
-    private apiOwnedHost(ref: string): RemoteHost {
+    private knownHost(ref: string): RemoteHost {
         const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
         if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
-        if (entry.addedBy !== 'api') {
-            throw new ControlApiError(403, 'added_by_user', `"${entry.name}" was added in Settings — only the user edits or deletes it there.`)
-        }
         return entry
     }
 

@@ -343,13 +343,13 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_hosts',
         description:
-            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each: api (you may edit or remove it — update_host, remove_host) or user (theirs).",
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each (api or user); update_host and remove_host work on either.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
         name: 'add_host',
         description:
-            "Add a remote host to CLI Manager's Settings › Remote hosts so sessions can open there (open_session's host). target is an ssh alias, user@host, host:port or user@host:port — it must already connect without a password prompt (check_host tells you). claude_account picks the Claude account new sessions there log in as: none, aswap (the account agent-swap has active on this Mac when a session starts) or a name whose token file ~/.config/climanager-tokens/token-<name> is on the host. The entry is marked as added by the API: you may edit or remove it later; entries the user added are theirs.",
+            "Add a remote host to CLI Manager's Settings › Remote hosts so sessions can open there (open_session's host). target is an ssh alias, user@host, host:port or user@host:port — it must already connect without a password prompt (check_host tells you). claude_account picks the Claude account new sessions there log in as: none, aswap (the account agent-swap has active on this Mac when a session starts) or a name whose token file ~/.config/climanager-tokens/token-<name> is on the host. The entry is marked as added by the API (Settings shows «Added by API»).",
         inputSchema: {
             type: 'object',
             properties: {
@@ -366,7 +366,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'update_host',
         description:
-            'Change a host the API added (its id or name): only the fields you pass change; default_cwd "" clears the folder. Turning it off (enabled false) stops new sessions there; sessions already open keep running. A host the user added is refused (added_by_user).',
+            'Change a host (its id or name), whoever added it: only the fields you pass change; default_cwd "" clears the folder. Turning it off (enabled false) stops new sessions there; sessions already open keep running.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -384,7 +384,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'remove_host',
         description:
-            'Remove a host the API added (its id or name) from Settings › Remote hosts. Sessions already open there keep running. A host the user added is refused (added_by_user).',
+            'Remove a host (its id or name) from Settings › Remote hosts, whoever added it. Sessions already open there keep running.',
         inputSchema: {
             type: 'object',
             properties: { host: { type: 'string', description: "The host's id or name." } },

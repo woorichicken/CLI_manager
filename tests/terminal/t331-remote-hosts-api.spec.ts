@@ -7,7 +7,7 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 /**
  * T331 — the Control API adds, edits and deletes Settings › Remote hosts entries in the app (decision 0021,
  * amended 2026-12-05): an open Settings › Remote hosts follows without reopening, the API's entries carry an
- * «Added by API» badge, the person's entry answers 403 added_by_user over HTTP and stays, and a target that
+ * «Added by API» badge, the person's entry is edited and deleted over HTTP too (amended 2026-12-11) and keeps its mark, and a target that
  * is an ssh option never reaches config.json. Seeds the person's entry in config.json.
  */
 
@@ -52,7 +52,7 @@ test.describe('T331 remote hosts API in the app', () => {
         for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true })
     })
 
-    test('add · edit · delete over REST; Settings follows; the person’s entry is theirs', async () => {
+    test('add · edit · delete over REST; Settings follows; the person’s entry too', async () => {
         test.setTimeout(120_000)
         const apiHome = temp('climanager-t331-api-')
         const macHome = temp('climanager-t331-home-')
@@ -98,13 +98,13 @@ test.describe('T331 remote hosts API in the app', () => {
         expect(optionTarget.json.error.code).toBe('bad_target')
         expect((await api('POST', '/v1/hosts', { name: 'build BOX', target: 'other' })).json.error.code).toBe('name_taken')
         expect((await api('POST', '/v1/hosts', '{not json')).status).toBe(400)
-        const theirsEdit = await api('POST', '/v1/hosts/Laptop%20box', { enabled: false })
-        expect(theirsEdit.status).toBe(403)
-        expect(theirsEdit.json.error.code).toBe('added_by_user')
-        const theirsDelete = await api('DELETE', '/v1/hosts/person-host')
-        expect(theirsDelete.status).toBe(403)
-        expect(theirsDelete.json.error.code).toBe('added_by_user')
         expect(storedHosts(userDataDir).map((h) => h.name)).toEqual(['Laptop box', 'Build box'])
+        // the person's entry: the API edits it too (amended 2026-12-11) — the mark still says who added it
+        const theirsEdit = await api('POST', '/v1/hosts/Laptop%20box', { enabled: false })
+        expect(theirsEdit.status).toBe(200)
+        expect(theirsEdit.json.host).toMatchObject({ id: 'person-host', enabled: false, addedBy: 'user' })
+        await expect(row('person-host')).toHaveAttribute('data-enabled', 'false')
+        expect((await api('POST', '/v1/hosts/person-host', { enabled: true })).status).toBe(200)
         await expect(row('person-host')).toHaveAttribute('data-enabled', 'true')
 
         // edit: off, renamed — the row follows
@@ -125,6 +125,10 @@ test.describe('T331 remote hosts API in the app', () => {
         await expect(row(id)).toHaveCount(0)
         expect(storedHosts(userDataDir).map((h) => h.id)).toEqual(['person-host'])
         expect((await api('DELETE', `/v1/hosts/${id}`)).status).toBe(404)
+        // and deletes the person's entry
+        expect((await api('DELETE', '/v1/hosts/person-host')).json).toMatchObject({ removed: true, host: { addedBy: 'user' } })
+        await expect(row('person-host')).toHaveCount(0)
+        expect(storedHosts(userDataDir)).toEqual([])
         await shot(page, 'settings-after')
         expect(fs.existsSync('/tmp/t331')).toBe(false)
     })

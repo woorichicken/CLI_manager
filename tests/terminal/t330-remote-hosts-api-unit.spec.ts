@@ -8,7 +8,7 @@ import { readRemoteHosts, type RemoteHost } from '../../src/shared/remoteHosts'
 /**
  * T330 — the Control API adds, edits and deletes Settings › Remote hosts entries (decision 0021, amended
  * 2026-12-05). The API goes through the same store and checks as Settings, marks what it adds, and edits or
- * deletes only those: the person's own entries answer 403 added_by_user. Electron-free.
+ * deletes every entry — since 2026-12-11 the person's own too; the mark only says who added it. Electron-free.
  */
 
 interface Fixture {
@@ -147,17 +147,14 @@ test.describe('T330 remote hosts API — edit and delete only what the API added
         expect(stored(data)[0].target).toBe('mini')
     })
 
-    test("the person's entry: 403 added_by_user for edit and delete, nothing written", () => {
-        const { service, store, data, changes } = make()
+    test("the person's entry: edited and deleted too (amended 2026-12-11), its mark kept while it is there", () => {
+        const { service, store, data } = make()
         const mine = store.add({ name: 'Laptop box', target: 'laptop-box' })
         expect(mine.ok).toBe(true)
-        const before = JSON.stringify(stored(data))
-        const writes = changes.length
-        expect(refusal(() => service.updateRemoteHost('Laptop box', { enabled: false }))).toMatchObject({ status: 403, code: 'added_by_user' })
-        expect(refusal(() => service.removeRemoteHost('laptop-box'))).toMatchObject({ status: 403, code: 'added_by_user' })
-        expect(JSON.stringify(stored(data))).toBe(before)
-        expect(changes.length).toBe(writes)
-        expect(service.listRemoteHosts().hosts[0].addedBy).toBe('user')
+        expect(service.updateRemoteHost('Laptop box', { enabled: false, runsCliManager: true }).host).toMatchObject({ enabled: false, runsCliManager: true, addedBy: 'user' })
+        expect(stored(data)[0]).not.toHaveProperty('addedBy')
+        expect(service.removeRemoteHost('laptop-box')).toMatchObject({ removed: true, host: { name: 'Laptop box', addedBy: 'user' } })
+        expect(stored(data)).toEqual([])
     })
 
     test('delete: 200 removed with the entry it was; then 404 unknown_host', () => {
@@ -195,7 +192,7 @@ test.describe('T330 remote hosts API — edit and delete only what the API added
 })
 
 test.describe('T330 remote hosts API — MCP', () => {
-    test('add_host · update_host · remove_host are listed and do what REST does; the person’s entry is an error', async () => {
+    test('add_host · update_host · remove_host are listed and do what REST does, the person’s entry included', async () => {
         const { service, store } = make()
         store.add({ name: 'Theirs', target: 'theirs' })
         const rpc = async (method: string, params?: unknown) => {
@@ -222,13 +219,12 @@ test.describe('T330 remote hosts API — MCP', () => {
         const bad = await call('add_host', { name: 'Evil', target: '-oProxyCommand=x' })
         expect(bad.isError).toBe(true)
         expect(bad.text).toContain('bad_target')
-        const theirs = await call('remove_host', { host: 'Theirs' })
-        expect(theirs.isError).toBe(true)
-        expect(theirs.text).toContain('added_by_user')
         expect(store.list().map((h) => h.name)).toEqual(['Theirs', 'Mini'])
         const removed = await call('remove_host', { host: 'Mini' })
         expect(JSON.parse(removed.text).removed).toBe(true)
-        expect(store.list().map((h) => h.name)).toEqual(['Theirs'])
+        const theirs = await call('remove_host', { host: 'Theirs' })
+        expect(theirs.isError).toBe(false)
+        expect(store.list()).toEqual([])
     })
 })
 
@@ -244,9 +240,9 @@ test.describe('T330 CLI Manager hosts and «Sessions from other Macs» from the 
         expect(refusal(() => service.addRemoteHost({ name: 'Other', target: 'other', runsCliManager: 1 }))).toMatchObject({ status: 400, code: 'bad_request' })
         expect(store.list().map((h) => h.name)).toEqual(['Mini'])
         expect(service.listRemoteHosts().hosts[0].runsCliManager).toBe(false)
-        // the person's entry stays theirs, this field included
+        // the person's entry too (amended 2026-12-11)
         store.add({ name: 'Theirs', target: 'theirs' })
-        expect(refusal(() => service.updateRemoteHost('Theirs', { runsCliManager: true }))).toMatchObject({ status: 403, code: 'added_by_user' })
+        expect(service.updateRemoteHost('Theirs', { runsCliManager: true }).host).toMatchObject({ runsCliManager: true, addedBy: 'user' })
     })
 
     test('the switch: read, set, 400 for anything but a boolean, 503 in a build without it', () => {

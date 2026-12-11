@@ -229,9 +229,10 @@ test.describe('T277 remote hosts', () => {
         expect(checked.json.check).toMatchObject({ connected: true, tmux: 'tmux 3.8-fake', claudeLogin: 'logged-out' })
         expect(JSON.stringify(checked.json)).not.toContain('example.com')
         expect((await api('POST', '/v1/hosts/nope/check')).status).toBe(404)
-        // the API edits only what it added (2026-12-05, T330·T331): the person's entries here are theirs
-        expect((await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}`, { enabled: false })).status).toBe(403)
-        expect((await api('DELETE', `/v1/hosts/${encodeURIComponent('Port host')}`)).status).toBe(403)
+        // the API edits the person's entries too (0021 amended 2026-12-11); the mark still says who added them
+        const sameFolder = await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}`, { defaultCwd: '~/proj' })
+        expect(sameFolder.status).toBe(200)
+        expect(sameFolder.json.host).toMatchObject({ name: 'Fake host', defaultCwd: '~/proj', addedBy: 'user' })
 
         // Close Settings: Where lists the hosts that are on and fills in the entry's folder.
         await page.locator('.w-\\[800px\\] button', { hasText: 'Cancel' }).last().click()
