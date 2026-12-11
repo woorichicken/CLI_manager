@@ -13,7 +13,7 @@ import { focusedFrameUrl, focusablePlugin, pluginConfig, pluginFrame, recordFram
  *  - ⌘B closes the sidebar once and opens it again once (no double firing); ⌘4 brings the Board tab in front;
  *    ⌘⇧W (Close Tab) closes the plugin's tab (docs/found-defects.md 12-01)
  *  - the page keeps its keys: letters, ⌘A ⌘C ⌘V ⌘Z, ←, Enter, Esc pass main untouched and nothing is handed to the
- *    renderer; the tab stays in front after its Esc. ⌘W still takes the old way (main asks for the tab to close)
+ *    renderer; so do the keys for the session hidden under the tab (⌘J ⌘K ⌘F ⌘R ⌥⌘C — #357 review); the tab stays in front after its Esc. ⌘W still takes the old way (main asks for the tab to close)
  *
  * Keys go in through main (`webContents.sendInputEvent`, as T54 / T209) and main records what it did with each — those
  * keys stop at the main frame's widget, so the page's own keydown log cannot tell. The macOS menu's path is not this test's.
@@ -114,6 +114,17 @@ test('T467 keys in a plugin tab: the app\'s shortcuts act once, the page keeps i
 
     // ---- ⌘W still goes the old way: main asks for the tab to close ----
     await openTab()
+    await focusFrame()
+    await takeFrameKeys(run)
+    // keys for the session hidden under the tab (#357 review): ⌘J ⌘K ⌘F ⌘R ⌥⌘C stay the page's — main lets them through.
+    // (`sendInputEvent` keys main lets through land in the main frame's renderer, not the page: what the app then does
+    // with them is this test's artefact, so this comes last, before ⌘W.)
+    for (const [keyCode, mods] of [['j', ['meta']], ['k', ['meta']], ['f', ['meta']], ['r', ['meta']], ['c', ['meta', 'alt']]] as const) {
+        await sendKey(run, keyCode, [...mods])
+    }
+    const hidden = await takeFrameKeys(run)
+    expect(hidden.keys.map((key) => key.prevented)).toEqual([false, false, false, false, false])
+    expect(hidden.sends).toEqual([])
     await focusFrame()
     await takeFrameKeys(run)
     await sendKey(run, 'w', ['meta'])

@@ -47,10 +47,19 @@ function editsPageText(press: KeyPress): boolean {
     return PAGE_EDIT_KEYS.has(typed) || PAGE_EDIT_KEYS.has(keyFromCode(press.code) ?? '')
 }
 
+export const FRAME_SHORTCUT_ACTIONS: ReadonlySet<ShortcutAction> = new Set<ShortcutAction>([
+    'nextSession', 'prevSession', 'sessionHistoryBack', 'sessionHistoryForward',
+    'nextTab', 'prevTab', 'closeTab', 'closeSession',
+    'nextWorkspace', 'prevWorkspace', 'nextSplitPane', 'prevSplitPane',
+    'toggleSidebar', 'toggleSettings', 'searchSessions', 'newSession', 'toggleRelated',
+    'viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap',
+])
+
 export function frameShortcutFor(press: KeyPress, shortcuts: KeyboardShortcutMap, isMac: boolean): ShortcutAction | null {
     if (!(isMac ? press.metaKey : press.ctrlKey)) return null
     if (editsPageText(press)) return null
-    for (const [action, binding] of Object.entries(shortcuts) as [ShortcutAction, KeyBinding | undefined][]) {
+    for (const action of FRAME_SHORTCUT_ACTIONS) {
+        const binding = shortcuts[action]
         if (binding?.code && shortcutMatches(press, binding, isMac)) return action
     }
     return null
