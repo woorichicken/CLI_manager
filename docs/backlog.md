@@ -15,7 +15,7 @@ Any session may append to `## Open` without running a curation skill — the ses
 problem is the one holding the evidence. Appending sessions do not reorder or remove other entries.
 
 Remove an entry in the same change that resolves it. If resolving it produced a durable rule, that
-rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into this file.
+rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into this file.
 
 ## Open
 
@@ -508,7 +508,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Trigger: 디스크 여유가 10GB 아래인 기계에서 t150 을 돌릴 때.
 
 ### Antigravity CLI(`agy`) — 남은 것: 되감기 반영 · 질문 카드 · 사용량 · fork
-- Discovered: 2026-11-20 brand 총괄 세션(「climanager 에 백로그로 안티그래비티 파싱도 넣어줘」). 1차는 2026-11-25 `feat/agents-1125` 에서 했다 — 대화 찾기(presence lock)·재시작 resume·Chat 읽기/보내기/Stop·화면 상태·읽기만 모델 칩(T176–T179, CLAUDE.md `AgySessionSync.ts` 줄).
+- Discovered: 2026-11-20 brand 총괄 세션(「climanager 에 백로그로 안티그래비티 파싱도 넣어줘」). 1차는 2026-11-25 `feat/agents-1125` 에서 했다 — 대화 찾기(presence lock)·재시작 resume·Chat 읽기/보내기/Stop·화면 상태·읽기만 모델 칩(T176–T179, AGENTS.md `AgySessionSync.ts` 줄).
 - Evidence: 본문은 `.db` blob 이 아니라 `brain/<id>/.system_generated/logs/transcript_full.jsonl`(JSONL)에 있다(이 Mac 590개 전부). ovis 는 `.db` 를 되감기 색인(살아 있는 step 번호)으로만 읽는다(server/agy.ts:30–110, bun:sqlite — Electron 39 의 `node:sqlite` `DatabaseSync` 로 열리는 것 확인, ExperimentalWarning 1줄). agy 대화상자는 `↑/↓ Navigate · enter Select · esc Skip`(질문)·`tab Amend`(권한)·`enter Confirm`(신뢰) 힌트로 읽히지만 카드 파서(`promptScreen.ts`)는 Claude·Codex 형식뿐 — ovis 도 agy 카드 없음(server/dialogs/agy.ts 빈 파일). `/` 명령은 ovis server/skills/agy.ts(`~/.gemini/config/skills`). 사용량은 ovis 가 키체인 `gemini/antigravity` OAuth 토큰으로 `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary` 를 부른다(server/usage.ts:684) — 새 외부 통신·자격증명 읽기라 사람 결정.
 - `/` 메뉴는 2026-12-06 fb-1206 S1(75c9209c)에서 넣었다 — 아래 「agy `/` 메뉴 — 남은 것」.
 - Why deferred: 1차 범위는 「정상 사용」(사람 11-25). 되감기는 ledger 가 step_index 를 다시 쓸 때만 반영된다 — idle 되감기는 DB 가 먼저 바뀐다(ovis 주석).
@@ -540,7 +540,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Discovered: 2026-11-17 fb-1117 2회차 작업 세션 D.
 - Evidence: codex-cli 0.166 → 0.169 업데이트 알림이 시작 때 떠서 첫 녹화의 입력이 그 메뉴로 갔다.
 - Why deferred: 이번 녹화는 다시 떠서 끝냈다.
-- Trigger: `scripts/mock-cli/record-claude.cjs` 로 Codex 를 다시 녹화할 때 — `-c check_for_update_on_startup=false` 안내 한 줄을 스크립트·`scripts/CLAUDE.md` 에.
+- Trigger: `scripts/mock-cli/record-claude.cjs` 로 Codex 를 다시 녹화할 때 — `-c check_for_update_on_startup=false` 안내 한 줄을 스크립트·`scripts/AGENTS.md` 에.
 - 2026-11-23 fb-1123 재발: 0adc1255 확인용 pty 스크립트의 Enter 가 같은 메뉴의 「Update now」를 골라 이 Mac 의 codex 가 `brew upgrade --cask codex`(0.166 → 0.171)로 올라갔다. 실제 codex 를 띄우는 모든 탐침·녹화에 이 옵션을 기본으로.
 - Owner: 없음
 
@@ -1005,7 +1005,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
 - Discovered: 2026-08-16, 저장소 ops 부트스트랩 중 구조 감사가 검출
 - Why deferred: 이번 요청은 문서 구조 정리였고, 디자인 가이드를 쓰려면 실제 토큰 체계를 먼저
   정해야 한다. 없는 체계를 문서로 만들어내면 그 문서가 곧 거짓이 된다.
-- Trigger: 테마 커스터마이징(root `CLAUDE.md`의 Future Improvements)에 착수하거나, 컴포넌트가
+- Trigger: 테마 커스터마이징(root `AGENTS.md`의 Future Improvements)에 착수하거나, 컴포넌트가
   20개를 더 넘어 색·간격이 갈리기 시작할 때
 - Evidence: `audit-repository.mjs`가 component/token 파일 27개를 검출했고 인덱스된 디자인 가이드
   없음. 현재 디자인 규칙은 `.claude/rules/tip-box-style.md` 한 건뿐이고 나머지는 컴포넌트마다
@@ -1057,7 +1057,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `CLAUDE.md`, never back into
   `Cannot find module '../build/Debug/pty.node'` (node-pty가 Node ABI로 빌드돼 있다). postinstall은
   `[node-pty] SKIP: missing prebuilds dir .../prebuilds/darwin-arm64`만 남기고 성공으로 끝난다
   (node-pty@1.0.0에는 그 디렉토리가 아예 없다). 해결: `pnpm exec electron-builder install-app-deps`
-  (electronVersion=39.8.10, arm64, 약 30초). 현재는 루트 `CLAUDE.md`의 실행 절차에만 적어뒀다.
+  (electronVersion=39.8.10, arm64, 약 30초). 현재는 루트 `AGENTS.md`의 실행 절차에만 적어뒀다.
 - Owner: Maintainer
 
 ### `src/main/index.ts` — worktree sync가 심링크 경로를 다른 경로로 읽어 워크스페이스를 자기 자신의 워크트리로 등록한다

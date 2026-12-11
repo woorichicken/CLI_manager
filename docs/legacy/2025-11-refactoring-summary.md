@@ -7,7 +7,7 @@ last-reviewed: 2026-08-16
 ---
 
 > **Archived.** This records a completed refactor as of 2025-11 and is not current guidance.
-> Current architecture lives in the root [`CLAUDE.md`](../../CLAUDE.md).
+> Current architecture lives in the root [`AGENTS.md`](../../AGENTS.md).
 
 # 코드 최적화 및 리팩토링 요약
 
@@ -296,7 +296,7 @@ interface SessionItemProps {
 
 ---
 
-## 📝 CLAUDE.md 업데이트 내용
+## 📝 AGENTS.md 업데이트 내용
 
 1. **새로운 기능 문서화**
    - Git Worktree를 별도 Workspace로 관리

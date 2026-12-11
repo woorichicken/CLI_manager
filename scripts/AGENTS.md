@@ -1,3 +1,174 @@
-# AGENTS.md
+---
+description: Before running, adding, or removing a script in scripts/
+authority: What each script does, whether it is safe to run, and where new ones belong
+status: active
+owner: maintainer
+last-reviewed: 2026-08-18
+---
 
-Follow the instructions in `CLAUDE.md`.
+# scripts/
+
+Everything here is a development or test utility. **No script in this directory touches production,
+publishes anything, or mutates user data** — release side effects live in
+[`docs/operations/AGENTS.md`](../docs/operations/AGENTS.md) instead. Keep it that way: a script that
+gains an outward-facing effect belongs there, documented, not here.
+
+## Entry points
+
+| Script | Kind | Purpose | Side effects |
+|---|---|---|---|
+| `release.cjs` | manual | Release orchestrator: preflight, build, artifact verification, publish | Commits, tags, pushes, creates a GitHub release |
+| `post-release.cjs` | manual | Distribution after a release: R2 upload, website download links, changelog row | Uploads to R2, commits and pushes the website repo, writes to the changelog database |
+| `build-dictation.cjs` | `build:mac` / `publish:mac` / `build:dictation` | Builds the Chat dictation helper (`native/dictation/main.swift`) into a universal `native/dictation/bin/climanager-dictation`; electron-builder copies it to `Resources/dictation/`. Not macOS: skips, exit 0 | Writes `native/dictation/bin/` (gitignored) |
+| `prepublish-check.cjs` | manual / CI | Repository hygiene gate: committed credentials, personal absolute paths, tracked-but-ignored files, oversized files, unpushed release commits | None (read-only) |
+| `sync-node-pty-prebuilds.cjs` | automatic | Runs on `postinstall`. Repairs `node-pty` native binaries when an install leaves wrong-arch `pty.node` / non-executable `spawn-helper`. | Rewrites files under `node_modules/node-pty/build/Release` |
+| `mock-cli/claude-mock.cjs` | manual | Generates Claude-Code-shaped terminal output (fps, history size, full-clear cadence) for the terminal tests | None |
+| `mock-cli/loop-mock.cjs` | manual | Emits burst/silence iterations so the Loop Dashboard counter can be exercised | None |
+| `mock-cli/chat-mock.cjs` | Chat tests | Interactive chat + transcript; `--quiet-stop` records no interrupt marker on Esc (T202); `--wrap-box` word-wraps the input box over rows and Ctrl+U clears one row, as Claude Code 2.1.332 (T202); `--copy-transcript` copies inherited timestamps/UUIDs into a unique child conversation and appends new turns | Explicit test transcript files and, with `--copy-transcript`, the supplied isolated `CLAUDE_CONFIG_DIR/sessions` registry; never defaults to the real registry |
+| `mock-cli/agent-mock.cjs` | T15 | Interactive agent TUI: bracketed paste, an "esc to interrupt" spinner, an approval question — what the AI Control API reads | None |
+| `bench-control-api.mjs` | manual | Measures what the AI Control API costs: event emit with no listener, mirror parse, wait poll, mirror memory. Takes a recording; falls back to synthetic output | None |
+| `mock-cli/record-claude.cjs` | manual | Drives a **real** CLI through a pty and records the byte stream to JSONL | Spends real API tokens; writes to `mock-cli/recordings/` |
+| `mock-cli/replay.cjs` | manual | Replays a recording with original timing — the token-free way to reproduce a real session | None |
+| `mock-cli/analyze-recording.cjs` | manual | Reports ANSI sequence statistics for a recording | None |
+| `subset-phone-font.py` | manual | Cuts Nanum Gothic Coding (OFL) to ASCII + KS X 1001 Hangul as the phone terminal's woff2 (G3). Needs `fonttools` + `brotli` | Writes the output path it is given |
+
+`record-claude.cjs` is the only script here that costs money and the only one that needs an
+authenticated CLI. Prefer `replay.cjs` against an existing recording; record again only when you
+need a pattern the existing recordings do not contain.
+
+It runs under Electron-as-Node because it needs the repo's `node-pty`:
+
+```bash
+ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/mock-cli/record-claude.cjs
+```
+
+For a resize recording (T366): `--cwd <scratch folder> --trust` (answers Claude's folder trust question
+with Yes — only on a scratch folder), `--args "--model sonnet"`, `--resize-plan "ms:COLSxROWS,…"` (ms
+counted from the first `MARK-0` in the answer), `--after-idle <sec>` or `--focus-away <sec>` (idle
+compaction / recap watch). It strips `CLAUDECODE` and `CLAUDE_CODE_*` from the child, so it can run
+from inside another Claude Code session. Mask the home name before committing
+(`tests/terminal/fixtures/resize-recordings/make-fixtures.cjs`).
+
+## Releasing
+
+`release.cjs` is the only supported way to cut a release. Run the preflight any
+time — it changes nothing:
+
+```bash
+pnpm release:check                       # preflight only
+pnpm release -- --version 1.7.0 --notes /tmp/notes.md
+```
+
+The ordering is deliberate. Every cheap, checkable precondition runs before the
+build, because the build is where they used to surface: a v1.6.1 attempt spent
+minutes signing and then died at notarization on an expired Apple agreement that
+one read-only API call reports instantly. Preflight covers branch and push state,
+**installed packages matching `pnpm-lock.yaml`** (`node_modules/.pnpm/lock.yaml` is pnpm's copy of
+the lockfile it installed from — v1.13.0 nearly shipped simple-git 3 against `^4`), version availability, signing identity, **notarization reachability**, repository
+hygiene, typecheck, a fresh `pnpm build` and tests — the tests launch the app in
+`out/`, and a leftover `out/` from an older checkout tested the old app five times.
+
+After the build it asks the artifacts — not the build log — whether they are
+publishable: `spctl` must report `source=Notarized Developer ID`, and
+`latest-mac.yml` must advertise the version being released. electron-builder can
+exit 0 with an app Gatekeeper will reject, so the build's own success is not
+evidence.
+
+On any failure the version bump is reverted and `release/` is deleted. A
+signed-but-unnotarized `.app` left in that directory looks identical to a good
+one in a listing, and is the artifact most likely to be uploaded by mistake.
+
+Release notes are written by hand and passed with `--notes`; `--generate-notes`
+is the fallback.
+
+## Distributing after a release
+
+`release.cjs` stops at the GitHub release. `post-release.cjs` does the rest:
+
+```bash
+node scripts/post-release.cjs --version 1.7.0 --check
+DATABASE_URL=... node scripts/post-release.cjs --version 1.7.0 --notes notes.json
+```
+
+Order is load-bearing. The R2 upload is verified against the **public** URL —
+status 200 *and* a content length matching the local file — before the website
+is rewritten to point at it. An upload API call returning success is not the
+same fact as a working download, and the site is what users click. If R2
+verification fails the website is left untouched, still pointing at the previous
+release, which is the safe state.
+
+Preflight also fetches the website repository and fails when its `main` is behind `origin/main`:
+a link commit made on a stale tree is rejected at push, after R2 and the site files were already
+touched (v1.11.0, `COMPLETED WITH FAILURES`).
+
+The site's version strings are found by reading the current version out of the
+files rather than assuming it, and a repository-wide grep afterwards fails the
+run if any stale reference survives in a file not on the known list.
+
+`DATABASE_URL` is read from the environment. A connection string committed here
+would be a credential in a public repository, and `prepublish-check` would
+rightly fail on it.
+
+The changelog SQL is fed on **stdin**, not `-c`: psql only interpolates `:'var'`
+placeholders for file or stdin input and forwards them verbatim to the server
+otherwise, which fails as a syntax error.
+
+## Pre-publish gate
+
+`prepublish-check.cjs` runs in CI on every push and can be run by hand:
+
+```bash
+pnpm check:publish                       # every check
+node scripts/prepublish-check.cjs --list # check names
+node scripts/prepublish-check.cjs --only=secrets
+```
+
+The `ignored-but-tracked` check exists because `.gitignore` once listed
+`.claude/` while ten files under it were tracked: new rule files were dropped
+without appearing in `git status`. That class of mistake is invisible by
+inspection, so it is enforced here rather than remembered.
+
+It scans **tracked content only** — local scratch files are not the repository's
+problem, and scanning them produces noise that trains people to skip the gate.
+Failures block; warnings do not. Its own checks are pinned by
+`tests/terminal/t10-prepublish-check.spec.ts`, which plants each problem in a
+throwaway repository and asserts the gate fails — a gate nobody verified is
+worse than no gate.
+
+## Recordings
+
+`mock-cli/recordings/` holds captured byte streams used as test fixtures. The directory is
+**gitignored** (`.gitignore:13`), so a fresh clone has none.
+
+Two terminal tests replay `recordings/claude.jsonl` and fail with a 96-second timeout when it is
+absent — see [`docs/found-defects.md`](../docs/found-defects.md). Until that is decided, record
+one locally before running the full suite on a new machine:
+
+```bash
+ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/mock-cli/record-claude.cjs
+```
+
+## Package commands that call these
+
+| Command | Runs |
+|---|---|
+| `pnpm check:publish` | `prepublish-check.cjs` — repository hygiene gate |
+| `pnpm release:check` | `release.cjs --check` — release preflight, changes nothing |
+| `pnpm release` | `release.cjs` — build and publish (pass `--version`) |
+| `pnpm release:post` | `post-release.cjs` — R2, website links, changelog |
+| `pnpm test:term` | Playwright terminal + agent suites |
+| `pnpm test:term:baseline` | Same suite, writing metrics under a `baseline` label for before/after comparison |
+
+## Adding a script
+
+1. Decide it belongs here — dev/test only, no outward effect.
+2. Add a row to the table above in the same change. An undocumented script is reported by the
+   structural audit and, more importantly, gets rediscovered by the next person from scratch.
+3. If it is invoked from `package.json`, say which command runs it.
+4. If it spends money, makes network calls, or writes outside `node_modules/` and `scripts/`, say
+   so in the side-effects column explicitly.
+
+## Update triggers
+
+Update when a script is added, removed, or gains a side effect, and when a `package.json` hook
+starts or stops calling one.

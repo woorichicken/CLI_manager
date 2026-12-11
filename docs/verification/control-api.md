@@ -48,7 +48,7 @@ last-reviewed: 2026-12-06
 
 - **자동(ship-bar `e2e-changed`)**: `pnpm build` 뒤
   `heavy-run -- pnpm exec playwright test tests/terminal/t15-control-api.spec.ts --workers=1`
-  — 워크스페이스 등록·해제를 만졌으면 `t21-control-api-workspaces.spec.ts` 도(루트 `CLAUDE.md` 「AI Control API Invariants」)
+  — 워크스페이스 등록·해제를 만졌으면 `t21-control-api-workspaces.spec.ts` 도(루트 `AGENTS.md` 「AI Control API Invariants」)
 - 화면: 사이드바에 AI 표시 세션 · 그 터미널에 `VERIFY-42`
 - **저장: 다시 읽은 `config.json`** — 열면 세션 + `aiControl`, 닫으면 없음
 - 거절: 401 · 401 · 403 과 화면에 거절된 글 0회

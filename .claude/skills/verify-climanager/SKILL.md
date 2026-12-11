@@ -6,7 +6,7 @@ description: CLI Manager(Electron 데스크톱 앱 · 폰 페이지)를 실사�
 # verify-climanager — CLI Manager 를 띄우고 몰아 보는 법
 
 기능마다 무엇을 보면 통과인지는 `docs/verification/*.md` 가 정한다. 이 파일은 **어떻게 띄우고 누르고 증거를 남기나**만 적는다.
-자동 회귀는 이미 있다 — `tests/terminal/` 의 Playwright Electron 시험(루트 `CLAUDE.md` 「Terminal Pipeline Testing」). 그 경로를 지나는 스펙이 있으면 손으로 몰기 전에 그걸 돌린다.
+자동 회귀는 이미 있다 — `tests/terminal/` 의 Playwright Electron 시험(루트 `AGENTS.md` 「Terminal Pipeline Testing」). 그 경로를 지나는 스펙이 있으면 손으로 몰기 전에 그걸 돌린다.
 
 **가장 큰 위험은 실사용 앱을 모는 것이다.** 이 Mac 에서는 지금 사람과 다른 세션들이 CLI Manager 를 쓰고 있고, `clim` 은 기본으로 그 앱(`~/.climanager/control-api.json`)을 본다.
 하네스는 항상 **격리한 두 번째 인스턴스**를 띄운다 — 저장소(`CLIMANGER_TEST_USERDATA`)·발견 파일(`CLIMANAGER_HOME`)·창(`CLIMANGER_TEST_HEADLESS=1`) 셋 다.
@@ -53,7 +53,7 @@ lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트�
 ## 몰기
 
 - **이미 있는 스펙이 그 경로를 지나가면 그걸 돌린다** — `pnpm build` 뒤 `heavy-run -- pnpm exec playwright test tests/terminal/<스펙> --workers=1`.
-  어느 스펙인지는 그 기능 지도의 「증명」 칸, 지도가 없으면 루트 `CLAUDE.md` 의 시험 표. 스펙은 저마다 임시 저장소로 앱을 띄우고 닫는다 — 위 「띄우기」가 필요 없다
+  어느 스펙인지는 그 기능 지도의 「증명」 칸, 지도가 없으면 루트 `AGENTS.md` 의 시험 표. 스펙은 저마다 임시 저장소로 앱을 띄우고 닫는다 — 위 「띄우기」가 필요 없다
 - 앱 동작(세션·입력·화면)은 Control API 로 — `clim`(climanager-session 스킬). 앱 터미널 안에서 부르면 봉투 머리가 붙으니 셸 세션에는 `env -u CLIMANAGER_SESSION_ID … --no-envelope`:
   ```bash
   CLIMANAGER_HOME=$R/home node $C open $R/ws --command zsh --name verify-shell --no-policy --no-group      # → 세션 id

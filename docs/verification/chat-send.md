@@ -68,6 +68,6 @@ last-reviewed: 2026-12-05
 
 ## 함정
 
-- 화면은 미러를 flush 한 뒤에만 읽는다 — 아니면 그리기 전 화면을 읽고 카드가 남는다(루트 `CLAUDE.md` Chat view 항목)
+- 화면은 미러를 flush 한 뒤에만 읽는다 — 아니면 그리기 전 화면을 읽고 카드가 남는다(루트 `AGENTS.md` Chat view 항목)
 - Claude Code 2.1.318 부터 일하는 중에 「esc to interrupt」 를 안 찍는다 — 스피너 줄로 판정(`screenLines.isBusyRow`, T94)
 - 시험 기록은 합성(`tests/terminal/fixtures/transcripts`) — 실제 대화 기록을 커밋하지 않는다
