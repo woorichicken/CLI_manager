@@ -39,7 +39,7 @@ Settings › Agents 에서 Claude Code·Codex 의 공식 훅을 켜면, 앱이 �
 
 - **자동(ship-bar `e2e-changed`·`invariant-specs`)**: `pnpm build` 뒤
   `heavy-run -- pnpm exec playwright test tests/terminal/t8-hook-install.spec.ts tests/terminal/t11-ui-round-trip.spec.ts --workers=1`
-  (루트 `CLAUDE.md` 「Agent Hook Invariants」 = t8·t11)
+  (루트 `AGENTS.md` 「Agent Hook Invariants」 = t8·t11)
 - 화면: Settings › Agents 스위치가 켜진 채 남음(T11 은 실제로 클릭한다)
 - **파일: 가짜 HOME 의 `settings.json`·`config.toml` 을 다시 읽는다** — 기존 statusLine·notify 가 감싸졌고, 끄면 원래 값 그대로
 - 거절: 시험 모드에서 허용 플래그 없이는 설치되지 않는다(실제 `~/.claude` 무변화)

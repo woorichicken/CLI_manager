@@ -137,7 +137,7 @@ last-reviewed: 2026-12-05
     },
     "e2e-changed": {
       "where": "manual",
-      "desc": "바뀐 화면·영역의 tests/terminal 스펙을 `pnpm build` 뒤 `pnpm exec playwright test <spec> --workers=1` 로 돌림. 바뀐 기능에 지도(docs/verification/<기능>.md)가 있으면 그 지도의 「증명」 칸 명령이 이 관문이다 — 지도가 없는 영역은 루트 CLAUDE.md 「Terminal Pipeline Testing」 표에서 고른다. 그 스펙 대부분은 CI 에 없다(ci-green 이 대신하지 않는다). 새 워크트리는 먼저 `pnpm exec electron-builder install-app-deps`"
+      "desc": "바뀐 화면·영역의 tests/terminal 스펙을 `pnpm build` 뒤 `pnpm exec playwright test <spec> --workers=1` 로 돌림. 바뀐 기능에 지도(docs/verification/<기능>.md)가 있으면 그 지도의 「증명」 칸 명령이 이 관문이다 — 지도가 없는 영역은 루트 AGENTS.md 「Terminal Pipeline Testing」 표에서 고른다. 그 스펙 대부분은 CI 에 없다(ci-green 이 대신하지 않는다). 새 워크트리는 먼저 `pnpm exec electron-builder install-app-deps`"
     },
     "old-code-fails": {
       "where": "manual",
@@ -149,7 +149,7 @@ last-reviewed: 2026-12-05
     },
     "invariant-specs": {
       "where": "manual",
-      "desc": "루트 CLAUDE.md 불변식 시험: 렌더링 → `pnpm test:term` 의 t1·t4·t38·t41·t86·t87 · 훅 → t8·t11 · Control API → t15·t21 · 폰 접근 → t75·t76·t79 · 폰 파일/문서 → t97·t101·t102"
+      "desc": "루트 AGENTS.md 불변식 시험: 렌더링 → `pnpm test:term` 의 t1·t4·t38·t41·t86·t87 · 훅 → t8·t11 · Control API → t15·t21 · 폰 접근 → t75·t76·t79 · 폰 파일/문서 → t97·t101·t102"
     },
     "human-approve": {
       "where": "manual",
@@ -238,4 +238,4 @@ last-reviewed: 2026-12-05
 | --- | --- | --- |
 | 2026-11-16 | 처음 세움 — inventory 초안에 CLImanger 관문(PR CI · 바뀐 영역 E2E · 불변식 시험)과 T3 경로·단어를 더함 | 사용자 요청 「수정 사항 자동 반영 가능하도록」 |
 | 2026-12-03 | `ci-green` 을 로컬 CI(맥미니에서 ci.yml 단계 전부)로도 채울 수 있게 함 — 기준은 낮추지 않음: 단계·판·시험 9종이 같아야 하고 main 머지본이어야 한다 | 사용자 결정 「맥미니 CI 인정」 — PR 전이나 GitHub Actions 를 못 쓸 때도 판정하려고. 12-03 맥미니 시험 실행에서 ci.yml 단계가 SSH 로 그대로 돌았다(T31 Electron 포함) |
-| 2026-12-05 | `e2e-changed` 가 무엇을 돌리는지를 기능 지도(`docs/verification/`)의 「증명」 칸으로 이음 — 관문을 빼거나 확신 단계를 내리지 않음, 지도 없는 영역은 예전대로 CLAUDE.md 표 | 사람 요청 「CLI Manager 에도 검증 체계」(verify-system 적용) — 어느 스펙이 그 기능을 증명하는지 세션마다 다시 찾지 않게 |
+| 2026-12-05 | `e2e-changed` 가 무엇을 돌리는지를 기능 지도(`docs/verification/`)의 「증명」 칸으로 이음 — 관문을 빼거나 확신 단계를 내리지 않음, 지도 없는 영역은 예전대로 AGENTS.md 표 | 사람 요청 「CLI Manager 에도 검증 체계」(verify-system 적용) — 어느 스펙이 그 기능을 증명하는지 세션마다 다시 찾지 않게 |

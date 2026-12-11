@@ -53,7 +53,7 @@ string is ever committed.
 ## Before you tag
 
 Two hazards have bitten this repository; both are gated now, and both are described in
-[`../../docs/operations/CLAUDE.md`](../../docs/operations/CLAUDE.md):
+[`../../docs/operations/AGENTS.md`](../../docs/operations/AGENTS.md):
 
 - The DMG step needs a working Python. Preflight proves one and pins `PYTHON_PATH`; a broken
   interpreter otherwise surfaces as an unrelated `hdiutil` failure ten minutes into a build.

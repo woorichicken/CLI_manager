@@ -43,7 +43,7 @@ Settings › Phone 을 켜면 `127.0.0.1` 의 두 번째 서버가 폰 페이지
 
 - **자동(ship-bar `e2e-changed`·`invariant-specs`)**: `pnpm build` 뒤
   `heavy-run -- pnpm exec playwright test tests/terminal/t75-phone-unit.spec.ts tests/terminal/t76-phone.spec.ts tests/terminal/t79-phone-security-unit.spec.ts --workers=1`
-  (루트 `CLAUDE.md` 의 폰 접근 불변식 시험 = t75·t76·t79)
+  (루트 `AGENTS.md` 의 폰 접근 불변식 시험 = t75·t76·t79)
 - 화면: 폰 창의 세션 목록 = Mac 사이드바 순서 · 짝 끊으면 짝짓기 화면
 - **저장: 다시 읽은 기기 파일** — 해시만 있고 0600 · 끊은 기기는 빠짐
 - 거절: 위 `refuse` 표의 상태 코드 + 끊은 기기의 소켓 입력이 PTY 에 닿지 않음 · Mac PTY 크기 그대로(`resized` 0)

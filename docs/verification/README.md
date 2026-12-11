@@ -16,7 +16,7 @@ last-reviewed: 2026-12-05
 
 `verify-system` 의 `vsys.mjs scan` 은 이 저장소에서 **기능 0개**를 낸다(2026-12-05, `origin/main` b35a7a0 — E2E 309 개 전부 「기능에 못 붙임」).
 도구가 Next 라우트·폰 `screens/`·`actions/` 로 기능을 묶기 때문이다. Electron 앱인 여기는 기능이 `src/main/*.ts`(IPC·저장·Control API·`phone/`)와
-`src/renderer/src/components/<영역>/` 로 나뉘고, 시험은 루트 `CLAUDE.md` 「Terminal Pipeline Testing」 표로 기능에 붙는다.
+`src/renderer/src/components/<영역>/` 로 나뉘고, 시험은 루트 `AGENTS.md` 「Terminal Pipeline Testing」 표로 기능에 붙는다.
 틀림은 `miss` 로 남겼다(`m26120414593` — `node ~/.claude/skills/verify-system/scripts/vsys.mjs misses`). 도구가 고쳐질 때까지 아래 표가 원본이다.
 
 신호는 스킬과 같다(쓰기 · 권한 · 90일 5커밋). 단 이 앱에서 「쓰기」는 아래 넷으로 읽는다 — 정렬·펼침·탭 같은 앱 자신의 화면 상태(`config.json`)는 쓰기로 세지 않는다.
@@ -54,7 +54,7 @@ P3 는 유닛·스모크로 충분하다 — E2E 를 더 쓰지 않는다. P2 �
 ## 이 저장소가 이미 정한 것(저장소 규칙이 이긴다)
 
 - 변경 등급 T0~T3 와 관문은 `docs/ship-bar.md`. 기능 등급과 변경 등급 중 **높은 쪽**을 따른다.
-- 불변식 시험(렌더링·훅·Control API·폰)은 루트 `CLAUDE.md` 의 「Invariants」 절이 정한 스펙을 그대로 돌린다(ship-bar `invariant-specs`).
+- 불변식 시험(렌더링·훅·Control API·폰)은 루트 `AGENTS.md` 의 「Invariants」 절이 정한 스펙을 그대로 돌린다(ship-bar `invariant-specs`).
 - **CI 는 시험 9종만 돈다**(`.github/workflows/ci.yml` — loop-counter·t1·t4·t5·t6·t7·t8·t9·t31). 지도의 증명 스펙 대부분(t15·t74·t76…)은 CI 에 없다 —
   「CI 초록」이 그 기능을 증명하지 않는다. 증명 칸 명령을 로컬에서 돌린다.
 - 알려진 빨간불·CI 제외: `t2`·`t3`(녹화 fixture 가 gitignore — `docs/found-defects.md`).

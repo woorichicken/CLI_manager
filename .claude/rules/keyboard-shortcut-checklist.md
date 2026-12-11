@@ -17,5 +17,5 @@
 3. **`src/renderer/src/App.tsx`**
    - `useKeyboardShortcuts()` 호출 시 콜백 전달
 
-4. **CLAUDE.md**
+4. **AGENTS.md**
    - IPC나 기능 관련 섹션 업데이트
