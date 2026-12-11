@@ -1,0 +1,41 @@
+ ▐▛███▛█   Claude Code v2.1.345
+▝▜██████▀  Sonnet 5.5 with high effort · Claude API
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ Launch ONE background agent with the Agent tool (subagent_type general-purpose, run_in_background true). Its  
+  task: run this bash command in the foreground (not in background): python3 -c 'import time; time.sleep(100)'  
+  and then reply ok. After launching it, reply with the single word LAUNCHED and end your turn. Do not wait for 
+  it.                                                                                                           
+
+⏺ Agent(100초 대기 후 ok 응답)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ LAUNCHED
+
+✻ Waiting for 1 background agent to finish
+
+❯ Reply with only the word PINGTWO.                                                                             
+
+✽ Deciphering… 
+  ⎿  Tip: Set COLORTERM=truecolor for richer colors
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  /tmp/fixture/work
+  [API 429] | session:0m | ctx:[###-------]30%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← 1 agent · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  100초 대기 후 ok 응답                                                13s · ↓ 96.6k tokens
+
+
+
+
+
+
+
+
+
+

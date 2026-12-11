@@ -69,6 +69,11 @@ export function opencodeAwaitsSecondEsc(rows: readonly string[]): boolean {
  * and mid-row, so they never match. Case-sensitive on purpose.
  */
 const AGY_CANCEL_FOOTER = /^esc to cancel(?:\s{2,}|$)/
+/**
+ * agy's footer while a message the person sent mid-turn waits in its queue: `Press up to edit queued messages`
+ * in place of `esc to cancel`, the turn still running under its spinner (agy 1.5.29, recorded 2026-12-12).
+ */
+const AGY_QUEUED_FOOTER = /^Press up to edit queued messages(?:\s{2,}|$)/
 /** agy's spinner row above its input box: a braille glyph and a word (`⡿  Generating...`, `⡿  Running command...`). */
 const AGY_SPINNER_ROW = /^\s*[⠁-⣿]\s+\S/
 
@@ -77,21 +82,60 @@ export function isAgyCancelFooter(row: string): boolean {
     return AGY_CANCEL_FOOTER.test(row.trimStart())
 }
 
+function isAgyTurnFooter(row: string): boolean {
+    return isAgyCancelFooter(row) || AGY_QUEUED_FOOTER.test(row.trimStart())
+}
+
 /**
  * The screen shows a turn in progress: a busy row (above), or agy's spinner over its `esc to cancel`
- * footer. agy keeps that footer under its dialogs too, but a dialog draws no spinner — both are
- * required, so a shell with a braille progress bar (npm) never reads as an agent at work.
+ * footer (or its queued-message footer). agy keeps that footer under its dialogs too, but a dialog draws
+ * no spinner — both are required, so a shell with a braille progress bar (npm) never reads as an agent at work.
  */
 export function screenShowsBusy(rows: readonly string[]): boolean {
     if (rows.some(isBusyRow) || opencodeBusyRow(rows) !== undefined) return true
     const shown = rows.filter((row) => row.trim() !== '')
     const last = shown.at(-1)
-    return last !== undefined && isAgyCancelFooter(last) && shown.some((row) => AGY_SPINNER_ROW.test(row))
+    return last !== undefined && isAgyTurnFooter(last) && shown.some((row) => AGY_SPINNER_ROW.test(row))
 }
 
 /** One edge of an agent's input box. `trimmed` is a row with its edges' blanks removed. */
 export function isInputBoxRule(trimmed: string): boolean {
     return INPUT_BOX_RULE.test(trimmed) || BOX_LABELED_RULE.test(trimmed)
+}
+
+/**
+ * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
+ * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
+ */
+function promptBox(rows: readonly string[]): { bottom: number; first: string } | null {
+    const rules: number[] = []
+    for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
+        if (isInputBoxRule(rows[row].trim())) rules.push(row)
+    }
+    if (rules.length < 2) return null
+    const [bottom, top] = rules
+    const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
+    if (first === undefined || !/^\s*[❯>›]/.test(first) || rest.some((row) => !/^\s/.test(row))) return null
+    return { bottom, first: first.trimStart() }
+}
+
+/**
+ * The screen down to the agent's input box, or all of it when it shows none (a dialog's rule is no box). What
+ * changes under the box is no redraw of the turn: Claude's background-agent panel ticks its timer there every
+ * second, and so does its title — the Chat's queue would wait for quiet that never comes (2.1.345, recorded
+ * 2026-12-12).
+ */
+export function rowsThroughInputBox(rows: readonly string[]): readonly string[] {
+    const box = promptBox(rows)
+    return box ? rows.slice(0, box.bottom + 1) : rows
+}
+
+/**
+ * The screen ends in Claude Code's input box (`❯` between its last two rules) with no turn in progress:
+ * the agent waits for the next prompt. A dialog replaces the box, so a question never reads as this.
+ */
+export function screenShowsIdleInputBox(rows: readonly string[]): boolean {
+    return !screenShowsBusy(rows) && promptBox(rows)?.first.startsWith('❯') === true
 }
 
 /** Claude Code's mode row under its input box: `⏵⏵ bypass permissions on (shift+tab to cycle)`, `⏸ plan mode on`. */
