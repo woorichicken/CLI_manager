@@ -231,6 +231,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         element.style.overflowY = element.scrollHeight > max ? 'auto' : 'hidden'
     }, [text])
 
+    const pendingCaret = useRef<{ text: string; caret: number } | null>(null)
+    const [caretRequest, setCaretRequest] = useState(0)
+    useLayoutEffect(() => {
+        const pending = pendingCaret.current
+        pendingCaret.current = null
+        const element = box.current
+        if (!pending || !element || element.value !== pending.text) return
+        element.focus()
+        element.setSelectionRange(pending.caret, pending.caret)
+    }, [caretRequest])
+
     const setDraft = useCallback(
         (next: string, nextCaret?: number) => {
             setText(next)
@@ -238,10 +249,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
                 setCaret(nextCaret)
-                window.requestAnimationFrame(() => {
-                    box.current?.focus()
-                    box.current?.setSelectionRange(nextCaret, nextCaret)
-                })
+                pendingCaret.current = { text: next, caret: nextCaret }
+                setCaretRequest((count) => count + 1)
             }
         },
         [sessionId]
