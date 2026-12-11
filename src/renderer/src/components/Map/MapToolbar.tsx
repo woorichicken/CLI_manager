@@ -59,9 +59,9 @@ const LEGEND_STATES: ReadonlyArray<{ state: SessionScreenState; label: string }>
     { state: 'idle', label: 'idle' }
 ]
 
-const SEGMENT = 'flex items-center rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
+const SEGMENT = 'flex items-center h-7 rounded-md border border-white/10 bg-white/[0.03] p-0.5 text-[12px]'
 const segmentItem = (on: boolean): string =>
-    `px-2.5 py-0.5 rounded transition-colors ${on ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200'}`
+    `h-full flex items-center px-2.5 rounded transition-colors ${on ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200'}`
 
 /**
  * The Map tab's top row (mock mapBar): «Map» · All sessions | Around <session> ▾ · (Around) List | Map and the
