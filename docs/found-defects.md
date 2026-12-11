@@ -127,13 +127,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: PR #248 독립 검토.
 - Fix direction: 쪽 id 가 생기면 「그 쪽 원문에 마스크로 바뀐 비밀이 있었나」로 판정해, 비밀 없던 쪽의 `[REDACTED]` 글자는 글로 저장한다.
 
-### 🐛 플러그인 탭 — 포커스가 플러그인 프레임 안이면 ⌘⇧W(Close Tab)가 아무 일도 안 한다
-- Date: 2026-12-01
-- Where: `src/main/index.ts` 의 플러그인 프레임 키 전달(`before-input-event`, ⌘W 만 — `!input.shift`) · App `handleTabShortcut`.
-- What: 렌더러는 프레임 안의 키를 못 받는다. ⌘W 는 main 이 대신 받아 플러그인 탭을 닫지만 ⌘⇧W 는 넘기지 않는다. 포커스가 프레임 밖이면 `handleTabShortcut` 이 플러그인 탭을 닫는다(시험 없음).
-- Surfaced by: fb-1201 r2 탭 단축키(79e0a2f) 검토. 이번 범위 밖이라 안 고쳤다.
-- Fix direction: main 의 프레임 키 전달에 Close Tab 바인딩(사람이 바꾼 키 포함)을 더하고 T219 에 프레임 포커스 ⌘⇧W 를 단언한다.
-
 ### 🐛 Control API state — 답 전에 Esc 로 멈춘 Claude 세션이 15초 넘게 `busy` 로 남는다
 - Date: 2026-11-28
 - Where: Control API 세션 `state`(`ControlApiService` 의 busy/idle 판정 — 화면·출력 시각).

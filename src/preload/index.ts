@@ -8,6 +8,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
@@ -580,6 +581,11 @@ const api = {
         const listener = () => callback()
         ipcRenderer.on('plugin-frame-close-key', listener)
         return () => ipcRenderer.removeListener('plugin-frame-close-key', listener)
+    },
+    onPluginFrameShortcut: (callback: (press: KeyPress & { repeat: boolean }) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, press: KeyPress & { repeat: boolean }) => callback(press)
+        ipcRenderer.on('plugin-frame-shortcut', listener)
+        return () => ipcRenderer.removeListener('plugin-frame-shortcut', listener)
     }
 }
 
