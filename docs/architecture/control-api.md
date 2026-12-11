@@ -67,7 +67,6 @@ opened others in rose with a crown («master»); it no longer does — a lead is
 | `X-Caller-Session` | Optional request header, REST and MCP alike. The caller copies its `CLIMANAGER_SESSION_ID` into it. Must match `^[A-Za-z0-9_-]{1,64}$`; anything else, or an id that names no session, is **ignored, not rejected**. |
 | Related sessions | Opening a session with the header relates the two (`opened`). Nothing else the header rides on does — input, connecting a conversation, a fork's caller, read, wait, focus (decision 0020). To lead a session you did not open, use the [relation API](#related-sessions). |
 | `openedBy` | On every session object: the session that opened it with the header, `null` otherwise. **Memory only** — an app restart clears it (count with Related's `opened` pairs, which persist). |
-| `orchestrator` | **Deprecated** (decision 0020), kept one release for the `climanager-session` skill: `{ since, lastSeen, client, openedCount } \| null` (ISO times) for a session that opened others in the last **30 minutes** of requests carrying its id (`ORCHESTRATOR_IDLE_MS`); cleared when its shell exits, it closes, or the API is switched off. Nothing in the app draws it. |
 
 **The header is self-reported, so it is a hint, never a permission.** Anyone with the token can claim any
 session id. Access is still decided only by the API being on
@@ -461,7 +460,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `list_loops`, `get_usage`) are code in `ControlApiService.readTurns`·`listLoops`·`getUsage`, wired in `index.ts` from `ConversationService`, `LoopManager` and `UsageTracker`. Tests: `t213-control-api-gap-unit.spec.ts` (no Electron), `t214-control-api-gap.spec.ts` (the app). Not on the phone: it holds no API token ([`0009`](../decisions/0009-phone-connection-second-server.md)).
 
 A session carries `aiControlled`, `controlledBy`, `connectedAt` (both `''` when unmarked),
-`screenPartial`, `orchestrator` (deprecated) and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
+`screenPartial` and `openedBy` (see [Caller sessions](#caller-sessions-x-caller-session)).
 
 Status codes that carry meaning: `409 disconnected` (the session was released during a wait),
 `404 not_found`, `409 awaiting_input` (a question is on screen), `409 not_started`,

@@ -23,7 +23,7 @@ function fakeStore() {
 
 test('Control API: a broken %-escape in the path is 400 bad_path, not 500', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 't141-'))
-    const stand = { clearOrchestrators: () => {}, noteCaller: () => {} } as unknown as ControlApiService
+    const stand = { clearOpenedBy: () => {} } as unknown as ControlApiService
     const server = new ControlApiServer({ service: stand, store: fakeStore(), appVersion: 't141', homeDir: home })
     try {
         const state = await server.apply({ ...DEFAULT_CONTROL_API, enabled: true, port: 0 })

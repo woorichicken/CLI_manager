@@ -111,8 +111,8 @@ test.describe('T290 relation edit API', () => {
         const childId = opened.json.session.id
         expect(opened.json.session.openedBy).toBe(LEAD)
         await expect.poll(pairs).toContain(`${LEAD}>${childId}:opened`)
-        const leadApi = (await api<{ orchestrator: unknown }>('GET', `/v1/sessions/${LEAD}`)).json
-        expect(leadApi.orchestrator).toBeTruthy() // kept one more release, deprecated
+        const leadApi = (await api<Record<string, unknown>>('GET', `/v1/sessions/${LEAD}`)).json
+        expect('orchestrator' in leadApi).toBe(false)
         const leadRow = page.locator(`[data-session-item="${LEAD}"]`).first()
         await page.locator(`[data-session-item="${childId}"]`).first().waitFor({ timeout: 10_000 })
         await page.waitForTimeout(500)
