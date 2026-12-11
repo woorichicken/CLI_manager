@@ -414,6 +414,7 @@ export class ControlApiServer {
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
                 service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
             ),
+            route('POST', '/v1/plugins/:id/restart', ({ params }) => service.restartPlugin(params.id)),
             route('GET', '/v1/plugins/:id/feedback', ({ params, query }) => {
                 const open = query.get('open')
                 if (open !== null && !['1', '0', 'true', 'false', ''].includes(open)) throw new ControlApiError(400, 'bad_request', 'open must be 1 or 0')
