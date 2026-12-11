@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 세션이 `forget` 을 안 거치고 사라지는 자동 정리 둘 — 관계를 잇지도, 탭·인박스를 지우지도 않는다
+- Discovered: 2026-12-12 fb-1212 39d95d19(닫힌 세션의 아래를 위로 잇기) 리뷰 중 — 닫는 길을 거꾸로(세션을 저장소에서 빼는 곳) 훑었다.
+- Evidence:
+  1. `src/main/index.ts` `syncWorktreeWorkspaces` — git 에서 사라진 워크트리의 워크스페이스를 `nextWorkspaces` 에서 빼고 `store.set` 만 한다(그 안 세션에 `controlApiService.forgetSession` 없음).
+  2. 같은 파일 Home 워크스페이스 처리 — Settings 「Home Workspace」를 끄면 `workspaces.filter(w => !w.isHome)` 로 Home 과 그 세션을 빼고 `store.set` 만 한다.
+  3. 두 길 모두 관계는 다음 시작의 `SessionRelations.prune` 이 지우고(잇지 않음), 탭·인박스·스크롤백·최근 본 목록도 그때까지 남는다. 사용자가 「닫는」 길(Delete·⌘W·API·폰·End All·워크스페이스 삭제)은 전부 `forget` 을 탄다.
+- Trigger: 워크트리를 앱 밖에서 지운 뒤 Tree 가 끊겼다는 제보, 또는 Home 끄기 뒤 남은 탭·인박스 제보.
+
 ### 백그라운드 에이전트가 도는 동안 Control API 상태가 계속 busy — `clim wait` 가 안 돌아옴
 - Discovered: 2026-12-12 fb-1212 973275a9 조사(실제 claude 2.1.345 녹화 `tests/terminal/fixtures/claude-345/background-wait.jsonl.gz`).
 - Evidence: 메인 턴이 끝난 `✻ Waiting for 1 background agent to finish` 동안 입력 상자 아래 에이전트 패널 타이머·OSC 제목이 매초 출력된다(녹화 12–21.5초 최대 간격 890ms). `ControlApiService.stateOf` 는 `recentOutput`(1.5초) 이면 busy 라 그동안 계속 busy, idle 을 기다리는 `wait` 가 백그라운드 에이전트가 끝날 때까지 안 돌아온다. Claude 는 그때 입력을 바로 받는다(같은 녹화 21.8초에 친 말 → 25초 답).
