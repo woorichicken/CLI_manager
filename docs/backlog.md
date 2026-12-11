@@ -19,6 +19,22 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 백그라운드 에이전트가 도는 동안 Control API 상태가 계속 busy — `clim wait` 가 안 돌아옴
+- Discovered: 2026-12-12 fb-1212 973275a9 조사(실제 claude 2.1.345 녹화 `tests/terminal/fixtures/claude-345/background-wait.jsonl.gz`).
+- Evidence: 메인 턴이 끝난 `✻ Waiting for 1 background agent to finish` 동안 입력 상자 아래 에이전트 패널 타이머·OSC 제목이 매초 출력된다(녹화 12–21.5초 최대 간격 890ms). `ControlApiService.stateOf` 는 `recentOutput`(1.5초) 이면 busy 라 그동안 계속 busy, idle 을 기다리는 `wait` 가 백그라운드 에이전트가 끝날 때까지 안 돌아온다. Claude 는 그때 입력을 바로 받는다(같은 녹화 21.8초에 친 말 → 25초 답).
+- 고친 것과 다른 점: Chat 대기열은 이번에 「상자까지의 화면 변화」로 쟀다(T452). API 의 busy 는 다른 계약(`wait` 의 뜻)이라 손대지 않았다.
+- Trigger: 총괄·팀장이 백그라운드 에이전트를 쓰는 세션에 `wait` 를 걸어 안 돌아올 때, 또는 API 상태 계약을 다시 볼 때.
+
+### agy 의 작업 패널이 입력칸 글로 읽혀 Chat 보내기가 막힘
+- Discovered: 2026-12-12 fb-1212 9ac97de0 녹화(agy 1.5.29, `tests/terminal/fixtures/agy/agy-1.5.29-queued-task.txt`).
+- Evidence: 백그라운드 작업이 있으면 agy 가 입력 상자 아래에 `● [01:02:55] sleep 45 running` 줄과 규칙선 하나를 더 그린다. `TerminalMirror.inputBox` 는 마지막 두 선 사이를 상자로 읽어 `typed: "● [01:02:55] sleep 45 running"` 을 낸다(실측) — Chat 보내기·대기열이 「입력칸에 글이 있다」로 거절될 수 있다.
+- Trigger: agy 세션 Chat 보내기가 작업이 도는 동안 input_busy 로 막힌다는 제보, 또는 agy 입력 읽기를 손볼 때.
+
+### 옛 상태 배지(Session Monitoring)는 Esc 로 멈춘 턴을 30분 Running 으로 둔다
+- Discovered: 2026-12-12 fb-1212 20e528d0.
+- Evidence: Claude 는 중단된 턴에 Stop 훅을 안 부른다(2.1.345 실측). 이번 고침은 화면을 읽는 곳(`hookSaysRunning` — 점·Board·Map·폰·System Monitor·API)만이고, `AgentStatusResolver` 의 hook `running` 은 다음 프롬프트나 `HOOK_AUTHORITY_MS`(30분)까지 남는다 — Settings › Sidebar 「Show Session Status」를 끈 사람의 옛 배지와 제보의 `agentStatus` 가 그 값이다.
+- Trigger: 옛 배지 경로를 다시 손볼 때(또는 「Show Session Status」를 기본 켬으로 바꿀 때 이 항목은 닫는다).
+
 ### 폰 메모 읽기에서도 스킬 칠하기 (Mac 짝: fb-1212 a9d272f2)
 
 - Why: Mac 메모 읽기 보기는 세션이 아는 `/스킬` 을 Chat 입력칸 색으로 칠한다(T457, `memoReadPieces`). 폰 `PhoneMemoPanel` 은 같은 글을 그냥 그린다.
