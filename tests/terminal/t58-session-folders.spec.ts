@@ -30,7 +30,14 @@ const storedSession = (userDataDir: string, id: string): StoredSession | undefin
     return undefined
 }
 
-/** Press on a sidebar row and move onto `target` with the mouse; the button stays down. */
+const DRAG_NUDGES = 20
+
+/**
+ * Press on a sidebar row and move onto `target` with the mouse; the button stays down, and returns once the target
+ * shows it is under the drag. Chromium starts the HTML drag only after the pointer has moved past its threshold, and
+ * under load that can come after the last step: the drop target then never got a dragover. Small moves on the target
+ * keep the drag going until it does.
+ */
 async function dragRowOver(page: Page, sessionId: string, target: Locator): Promise<void> {
     const from = await page.locator(`[data-session-item="${sessionId}"]`).boundingBox()
     const to = await target.boundingBox()
@@ -38,7 +45,12 @@ async function dragRowOver(page: Page, sessionId: string, target: Locator): Prom
     await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2)
     await page.mouse.down()
     await page.mouse.move(from!.x + from!.width / 2 + 6, from!.y + from!.height / 2 + 6, { steps: 3 })
-    await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 })
+    const x = to!.x + to!.width / 2
+    const y = to!.y + to!.height / 2
+    await page.mouse.move(x, y, { steps: 12 })
+    for (let nudge = 0; nudge < DRAG_NUDGES && (await target.getAttribute('data-drop-state')) !== 'over'; nudge++) {
+        await page.mouse.move(x + (nudge % 2 === 0 ? 2 : -2), y, { steps: 2 })
+    }
 }
 
 test.describe('T58 session folders', () => {
@@ -110,6 +122,7 @@ test.describe('T58 session folders', () => {
         // The heading folds the folder, and the header's fold-all button acts on session folders —
         // one press, out of the … menu since 09aa3d01.
         await dragRowOver(page, 's-a1', heading)
+        await expect(heading).toHaveAttribute('data-drop-state', 'over')
         await page.mouse.up()
         await expect(body.locator('[data-session-item="s-a1"]')).toBeVisible()
         await heading.click()
