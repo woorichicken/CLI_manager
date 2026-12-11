@@ -21,6 +21,7 @@ import {
     type GettingStartedState,
     type GettingStartedStep,
     type AiConnectStatus,
+    type SkillInstallEnv,
     AGENT_CLIS,
     unknownAgentCliStatuses
 } from '../shared/gettingStarted'
@@ -47,8 +48,12 @@ export interface GettingStartedDeps {
 }
 
 /** Real check for `GettingStartedDeps.skillInstalled`: a skill folder (a symlink to one counts) in any agent's skills dir. */
-export function isSkillInstalled(home: string = homedir(), exists: (path: string) => boolean = existsSync): boolean {
-    return skillInstallPaths(home).some((path) => exists(path))
+export function isSkillInstalled(
+    home: string = homedir(),
+    exists: (path: string) => boolean = existsSync,
+    env: SkillInstallEnv = process.env
+): boolean {
+    return skillInstallPaths(home, env).some((path) => exists(path))
 }
 
 export class GettingStarted {
@@ -94,7 +99,7 @@ export class GettingStarted {
     async check(): Promise<GettingStartedState | null> {
         const state = this.get()
         if (!gettingStartedVisible(state)) return state
-        // two flags and three file lookups: cheap enough for the card's 3-second timer, and only read while that step is open
+        // one flag and a handful of existsSync checks: runs on every 3-second tick while `done.ai` is not yet latched (even when an earlier step is current)
         const aiStep = stepsOf(state).includes('ai') && !state.done.ai
         const ai: AiConnectStatus | undefined = aiStep
             ? { apiOn: this.deps.controlApiRunning(), skillFound: this.deps.skillInstalled() }

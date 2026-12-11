@@ -1382,6 +1382,10 @@ function App() {
     // saved key as Settings › Agents; the App's own copy of the settings is updated too, because
     // this window saves it back whole and would otherwise switch the API off again on its next save.
     const [controlApiError, setControlApiError] = useState<string | null>(null)
+    const clearControlApiError = useCallback(() => setControlApiError(null), [])
+    useEffect(() => {
+        if (gettingStarted.state?.ai?.apiOn) setControlApiError(null)
+    }, [gettingStarted.state?.ai?.apiOn])
     const controlApiStarting = useRef(false) // a ref: two clicks in one frame both see the same state value
     const handleTurnOnControlApi = async () => {
         // one start at a time: a second click while the first is binding the port would hit EADDRINUSE and stop the server the first one started
@@ -1406,7 +1410,11 @@ function App() {
     // Settings › Agents and › Phone apply their switches at once, also when the dialog is then cancelled;
     // this window saves its settings back whole, so its copy follows main's or a later save switches them off
     const syncLiveSettingsFromMain = async () => {
-        const saved = (await window.api.getSettings().catch(() => undefined)) as UserSettings | undefined
+        const [saved, apiState] = await Promise.all([
+            window.api.getSettings().catch(() => undefined) as Promise<UserSettings | undefined>,
+            window.api.getControlApiState().catch(() => undefined)
+        ])
+        if (apiState?.running) setControlApiError(null)
         if (!saved) return
         setSettings(prev => ({ ...prev, controlApi: saved.controlApi ?? prev.controlApi, phone: saved.phone ?? prev.phone }))
     }
@@ -2187,6 +2195,7 @@ function App() {
                     onFolderAdded={handleFirstRunFolder}
                     onTurnOnControlApi={handleTurnOnControlApi}
                     controlApiError={controlApiError}
+                    onControlApiRunning={clearControlApiError}
                     onPhoneEnabled={(enabled) => setSettings(prev => ({ ...prev, phone: { ...DEFAULT_PHONE, ...(prev.phone ?? {}), enabled } }))}
                     onDone={handleFirstRunDone}
                 />
