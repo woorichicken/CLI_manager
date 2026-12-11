@@ -1,4 +1,5 @@
 import type { SystemInfo } from '../shared/types'
+import { hookSaysRunning } from './hookRunning'
 
 /**
  * Pure parts of the System Monitor tab (header button — a popover before fb-1203), kept free of Electron and
@@ -70,12 +71,14 @@ export interface SessionActivityReader {
     ids(): string[]
     hasExited(id: string): boolean
     screenStatus(id: string): { busy: boolean; question: string | null }
+    showsIdleInputBox?(id: string): boolean
 }
 
 export interface SessionActivityHook {
     status?: string
     source?: string
     awaitingInput?: boolean
+    at?: number
 }
 
 /**
@@ -96,7 +99,7 @@ export function countSessionActivity(
         const hook = hookStatus(id)
         if (screen.question !== null || hook?.awaitingInput === true) {
             waiting += 1
-        } else if (screen.busy || (hook?.source === 'hook' && hook.status === 'running')) {
+        } else if (screen.busy || hookSaysRunning(hook, { idleBox: mirror.showsIdleInputBox?.(id) ?? false }, Date.now())) {
             working += 1
         }
     }

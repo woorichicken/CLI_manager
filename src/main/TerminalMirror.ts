@@ -10,7 +10,7 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
+import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -720,6 +720,11 @@ export class TerminalMirror {
     /** The screen currently shows an agent turn in progress. */
     showsBusy(id: string): boolean {
         return screenShowsBusy(this.screen(id))
+    }
+
+    /** The screen ends in Claude's empty input box, no turn in progress. */
+    showsIdleInputBox(id: string): boolean {
+        return screenShowsIdleInputBox(this.screen(id))
     }
 
     /**
