@@ -8,8 +8,9 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult, REPO_ROOT, SeedSession
  * T431 — after a restart, restored agent sessions start a few at a time (backlog «세션 복원»: 35–65 `--resume`
  * at once loaded the Mac to 362 and MCP servers timed out). Nine saved Claude sessions run the mock agent,
  * which writes its start time and takes READY_MS before it draws its input box — so a second batch can only
- * start after the first one is up. The session on screen is never held back. A renderer reload re-attaches to
- * the running agents (`existed: true`) and must type nothing: the start log stays at nine.
+ * start after the first one is up. The session on screen is never held back. A renderer reload while the rest
+ * still wait: the new views attach with `existed: true` and never ask, so main types the waiting ones itself —
+ * each of the nine starts exactly once.
  */
 const AGENTS = 9
 const READY_MS = 2_500
@@ -44,7 +45,7 @@ test.describe('T431 restored agents start in batches', () => {
         for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
     })
 
-    test('nine restored agents: four at a time, the shown one first, none typed again on reload', async () => {
+    test('nine restored agents: four at a time, the shown one first, a reload mid-line still starts each once', async () => {
         test.setTimeout(150_000)
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t431-'))
         temps.push(dir)
@@ -66,6 +67,14 @@ test.describe('T431 restored agents start in batches', () => {
             config: { sessionTabs: { ids: [shown], activeId: shown, previewIds: [] } }
         })
 
+        await expect.poll(() => readStarts(startLog).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(4)
+        expect(readStarts(startLog).length, 'some still wait when the window reloads').toBeLessThan(AGENTS)
+        await ctx.page.reload()
+        await ctx.page.waitForFunction(() => {
+            const dbg = (window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug
+            return Boolean(dbg && dbg.ids().length >= 10)
+        }, undefined, { timeout: 30_000 })
+
         await expect.poll(() => readStarts(startLog).length, { timeout: 90_000 }).toBe(AGENTS)
         const starts = readStarts(startLog).sort((a, b) => a.at - b.at)
         const first = starts[0].at
@@ -77,13 +86,8 @@ test.describe('T431 restored agents start in batches', () => {
         expect(starts[starts.length - 1].at - first, 'the last one waited for an earlier batch').toBeGreaterThanOrEqual(READY_MS)
         expect(inFirstWindow.map((start) => start.conversation), 'the session on screen is in the first batch').toContain(uuid(9))
 
-        await ctx.page.reload()
-        await ctx.page.waitForFunction(() => {
-            const dbg = (window as unknown as { __termDebug?: { ids: () => string[] } }).__termDebug
-            return Boolean(dbg && dbg.ids().length >= 10)
-        }, undefined, { timeout: 30_000 })
         await ctx.page.waitForTimeout(3_000)
-        expect(readStarts(startLog).length, 'a reloaded window types no resume into running agents').toBe(AGENTS)
+        expect(readStarts(startLog).length, 'no resume typed twice').toBe(AGENTS)
     })
 
     test('typing into a session still in the line: 409 restoring, and it starts now', async () => {

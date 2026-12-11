@@ -781,9 +781,11 @@ const controlApiService = new ControlApiService({
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
-    restoreRefusal: (sessionId) => restoreQueue.pullForward(sessionId)
-        ? 'This session is still being restored after the restart; its agent is starting now. Try again in a few seconds.'
-        : null,
+    restoreRefusal: (sessionId) => {
+        if (!restoreQueue.isWaiting(sessionId) && !restoreQueue.isStartingUntyped(sessionId)) return null
+        restoreQueue.pullForward(sessionId)
+        return 'This session is still being restored after the restart; its agent is starting now. Try again in a few seconds.'
+    },
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
@@ -2283,13 +2285,32 @@ app.whenReady().then(async () => {
     ipcMain.handle('list-remote-tmux-sessions', (_e, host: unknown) =>
         typeof host === 'string' ? remoteSessions.listTmuxSessions(host, remoteTmuxHeld(host)) : { sessions: [], error: 'Not a valid ssh host' })
 
-    ipcMain.handle('get-session-resume-command', async (_event, terminalId: string): Promise<string | undefined> => {
+    const pageLoads = new WeakMap<Electron.WebContents, number>()
+    const pageLoadOf = (contents: Electron.WebContents): number => {
+        if (!pageLoads.has(contents)) {
+            pageLoads.set(contents, 0)
+            contents.on('did-start-loading', () => pageLoads.set(contents, (pageLoads.get(contents) ?? 0) + 1))
+        }
+        return pageLoads.get(contents) ?? 0
+    }
+    ipcMain.handle('get-session-resume-command', async (event, terminalId: string): Promise<string | undefined> => {
+        const asker = event.sender
+        const askedOnLoad = pageLoadOf(asker)
+        const askerGone = (): boolean => asker.isDestroyed() || pageLoadOf(asker) !== askedOnLoad
         await ensureShellAliases()
         const session = ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions).find((s) => s.id === terminalId)
         if (!session?.cliSessionId || (session.cliToolName !== 'codex' && session.cliToolName !== 'claude' && session.cliToolName !== 'agy' && session.cliToolName !== 'opencode')) { pendingSessionRestores.delete(terminalId); return undefined }
         if (!(await restoreQueue.wait(terminalId))) { pendingSessionRestores.delete(terminalId); return undefined }
         const command = await sessionResumeCommand(terminalId)
-        if (command === undefined) restoreQueue.release(terminalId)
+        if (command === undefined) {
+            restoreQueue.release(terminalId)
+            return undefined
+        }
+        if (askerGone()) {
+            if (terminalManager.hasTerminal(terminalId)) terminalManager.writeRestoredInput(terminalId, command + '\n')
+            else restoreQueue.release(terminalId)
+            return undefined
+        }
         return command
     })
 

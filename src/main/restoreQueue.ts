@@ -1,6 +1,6 @@
 export const RESTORE_BATCH_SIZE = 4
 export const RESTORE_READY_TIMEOUT_MS = 20_000
-export const RESTORE_TYPED_GRACE_MS = 5_000
+export const RESTORE_TYPED_GRACE_MS = 10_000
 export const RESTORE_POLL_MS = 500
 
 export interface RestoreQueueOptions {
@@ -64,6 +64,10 @@ export class RestoreQueue {
 
     isWaiting(id: string): boolean {
         return this.waiting.some((waiter) => waiter.id === id)
+    }
+
+    isStartingUntyped(id: string): boolean {
+        return this.starting.get(id)?.typed === false
     }
 
     waitingIds(): string[] {

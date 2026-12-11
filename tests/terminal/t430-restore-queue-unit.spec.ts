@@ -144,6 +144,18 @@ test.describe('T430 restore queue', () => {
         expect(t.queue.waitingIds()).toEqual(['e'])
     })
 
+    test('started but not typed yet is told apart from typed', async () => {
+        const t = setup({ batchSize: 1 })
+        void t.request('a')
+        void t.request('b')
+        await t.settle()
+        expect(t.queue.isStartingUntyped('a')).toBe(true)
+        expect(t.queue.isStartingUntyped('b')).toBe(false)
+        expect(t.queue.isWaiting('b')).toBe(true)
+        t.queue.typed('a')
+        expect(t.queue.isStartingUntyped('a')).toBe(false)
+    })
+
     test('released while waiting: refused, never started', async () => {
         const t = setup({ batchSize: 1 })
         void t.request('a')
