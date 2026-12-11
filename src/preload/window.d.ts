@@ -8,7 +8,7 @@ import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
-import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
+import type { DictationCancelReason, DictationEvent, DictationLocalesResult, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 declare global {
     interface Window {
@@ -354,7 +354,8 @@ declare global {
             saveChatAttachment: (name: string, bytes: Uint8Array) => Promise<AttachResult>
             openChatPath: (target: string, sessionId?: string) => Promise<{ success: boolean; error?: string }>
             openDocPreview: (target: string) => Promise<DocPreviewOpenResult>
-            dictationStatus: () => Promise<DictationStatus>
+            dictationStatus: (locale?: string) => Promise<DictationStatus>
+            dictationLocales: () => Promise<DictationLocalesResult>
             startDictation: (context?: DictationStartContext) => Promise<DictationStartResult>
             stopDictation: (id: number) => Promise<void>
             cancelDictation: (id: number, reason?: DictationCancelReason) => Promise<void>

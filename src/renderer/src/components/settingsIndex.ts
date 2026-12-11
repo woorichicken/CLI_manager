@@ -70,6 +70,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'chat', title: 'Quick replies', keywords: 'quick reply replies chip chips phrase colour color' },
     { category: 'chat', title: 'Keep dictation log', keywords: 'dictation voice microphone mic speech log' },
     { category: 'chat', title: 'Also keep audio', keywords: 'dictation audio wav sound' },
+    { category: 'chat', title: 'Dictation language', keywords: 'dictation voice microphone mic speech language locale korean english' },
     { category: 'templates', title: 'Terminal Templates', keywords: 'template templates command agent logo' },
     { category: 'agents', title: 'AI Control API', keywords: 'api mcp token port control ai' },
     { category: 'agents', title: 'Agent Skill', keywords: 'skill skills install npx climanager-session claude codex antigravity opencode' },
