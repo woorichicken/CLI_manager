@@ -81,7 +81,8 @@ export function opencodeDatabasePath(env: Record<string, string | undefined>, ho
  * with an ellipsis. An untitled session (and the home screen) is plain `OpenCode`: it names no session.
  */
 export function opencodeTerminalTitle(title: string): string {
-    return `OC | ${title.length > 40 ? `${title.slice(0, 37)}…` : title}`
+    const chars = Array.from(title)
+    return `OC | ${chars.length > 40 ? `${chars.slice(0, 37).join('')}…` : title}`
 }
 
 /** The start of the titles a terminal title may stand for (the shown title, or the part kept by a cut), or null. */

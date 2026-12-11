@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'fs'
 import path from 'path'
 import { OPENCODE_SESSION_ID, opencodeTitleStart } from './transcript/opencodeTranscript'
 import { hasSession, sessionsIn, sessionsTitled } from './transcript/opencodeStore'
+import { opencodeStartCommand } from '../shared/agentCommand'
 import type { StoredLink } from './ClaudeSessionSync'
 
 /**
@@ -147,21 +148,31 @@ export class OpencodeSessionSync {
         if (mark === this.mark && titles === this.titles && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
         const rows = await (this.deps.processes ?? readProcesses)()
         if (rows.length === 0) return // ps failed: next tick tries again
-        this.mark = mark
-        this.titles = titles
-        this.scannedAt = now
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // a session bound to one terminal is no candidate for another in this pass
         const taken = new Set<string>()
         const found: { terminalId: string; id: string; args: string; pid: number }[] = []
+        let incomplete = false
         for (const row of rows) {
             if (!isInteractiveOpencode(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
             if (!terminalId) continue
-            const id = await this.sessionOf(row, terminalId, store, rows, now, taken)
+            let id: string | null
+            try {
+                id = await this.sessionOf(row, terminalId, store, rows, now, taken)
+            } catch (error) {
+                console.warn('[OpencodeSessionSync] session lookup failed:', error)
+                incomplete = true
+                continue
+            }
             if (!id) continue
             taken.add(id)
             found.push({ terminalId, id, args: row.args, pid: row.pid })
+        }
+        if (!incomplete) {
+            this.mark = mark
+            this.titles = titles
+            this.scannedAt = now
         }
         // the saved links, read once and only when a repeat is about to be skipped
         let links: ReadonlyMap<string, StoredLink> | undefined | null = null
@@ -305,14 +316,7 @@ export function resumableCommand(args: string): string {
     return kept.join(' ')
 }
 
-/**
- * The stored start command, when it is one `resumableCommand` could have made: `opencode` and plain flags.
- * Anything else (it is typed into the shell on restart) falls back to plain `opencode`.
- */
-export function opencodeStartCommand(stored: string | undefined): string {
-    // single spaces only: `\s` would take a newline, and the shell runs what follows it (agy review 11-25)
-    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim() : 'opencode'
-}
+export { opencodeStartCommand }
 
 function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<number, string>): string | null {
     let current = pid
