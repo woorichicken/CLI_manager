@@ -199,8 +199,11 @@ export class PluginServer {
 
     private addLog(line: string): void {
         const clipped = line.slice(0, PLUGIN_LOG_LINE_MAX)
+        if (this.onLog) {
+            this.onLog(clipped)
+            return
+        }
         this.logLines.push(clipped)
         if (this.logLines.length > PLUGIN_LOG_LINES) this.logLines.splice(0, this.logLines.length - PLUGIN_LOG_LINES)
-        this.onLog?.(clipped)
     }
 }
