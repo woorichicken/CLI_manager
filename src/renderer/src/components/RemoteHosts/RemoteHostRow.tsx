@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Server } from 'lucide-react'
-import { remoteHostDestination, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
+import { remoteHostDestination, type CliManagerSessions, type RemoteHost, type RemoteHostCheckResult } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
 
 /** How long «Delete» waits for the second press. */
@@ -34,6 +34,22 @@ function CheckLine({ line, label, value, tone }: { line: string; label: string; 
     )
 }
 
+const CLI_MANAGER_SESSIONS_TEXT: Record<CliManagerSessions, string> = {
+    ok: 'ready for sessions from this Mac',
+    'no-daemon': 'not running, or «Sessions from other Macs» is off there',
+    'daemon-too-old': 'an older version — update it there',
+    unknown: 'an older version — update it there',
+    refused: 'its terminal host refused this Mac',
+    'no-answer': 'its terminal host did not answer'
+}
+
+function cliManagerLine(result: RemoteHostCheckResult): { value: string; tone: 'ok' | 'warn' } | null {
+    if (result.cliManager === undefined) return null
+    if (result.cliManager === null) return { value: 'Not installed', tone: 'warn' }
+    const sessions = result.cliManagerSessions ?? 'unknown'
+    return { value: `${result.cliManager} · ${CLI_MANAGER_SESSIONS_TEXT[sessions]}`, tone: sessions === 'ok' ? 'ok' : 'warn' }
+}
+
 function CheckResult({ result }: { result: RemoteHostCheckResult }) {
     if (!result.connected) {
         return (
@@ -48,9 +64,11 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
         : result.claudeLogin === 'logged-out'
             ? 'Not logged in — over ssh a Mac\'s keychain is locked; a setup token is needed'
             : 'Unknown'
+    const cliManager = cliManagerLine(result)
     return (
         <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
             <CheckLine line="connection" label="Connection" value={`Connected (${(result.tookMs / 1000).toFixed(1)} s)`} tone="ok" />
+            {cliManager && <CheckLine line="cli-manager" label="CLI Manager" value={cliManager.value} tone={cliManager.tone} />}
             <CheckLine line="tmux" label="tmux" value={result.tmux ?? 'Not installed — sessions end when the connection drops'} tone={result.tmux ? 'ok' : 'warn'} />
             <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
             <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
@@ -135,6 +153,11 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                     <p className="text-[11px] text-gray-500 truncate font-mono" title={remoteHostDestination(host.target) ?? host.target} data-testid="remote-host-row-target">
                         {host.target}{host.defaultCwd ? ` · ${host.defaultCwd}` : ''}
                     </p>
+                    {host.runsCliManager && (
+                        <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-runs-cli-manager">
+                            Sessions run in CLI Manager there
+                        </p>
+                    )}
                     {host.claudeAccount && (
                         <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-account">
                             Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap' : host.claudeAccount.name}

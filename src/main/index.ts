@@ -17,6 +17,8 @@ import { rgPath } from '@vscode/ripgrep'
 
 import { TerminalManager } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
+import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
+import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -601,6 +603,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
+const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
  * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
@@ -622,6 +625,27 @@ const remoteSessions = new RemoteSessions({
         broadcast('remote-session-state', { sessionId, info })
     }
 })
+// Remote sessions in another Mac's CLI Manager (decision 0024): one client per host, over `ssh <host> <bridge>`. Tests
+// run the bridge through `sh -c` (CLIMANAGER_TEST_REMOTE_BRIDGE, test mode only), as the fake ssh runs a command.
+const remoteDaemonBridge = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_REMOTE_BRIDGE : undefined
+terminalManager.setRemoteDaemons({
+    route: (id) => {
+        const session = sessionById(id)
+        if (session?.remote?.via !== 'daemon') return null
+        const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
+        const openerName = opener ? sessionById(opener.from)?.name : undefined
+        return {
+            target: session.remote.host,
+            ...(session.remote.cwd ? { cwd: session.remote.cwd } : {}),
+            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...(opener ? { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } } : {}) }
+        }
+    },
+    client: (target) =>
+        new PtyDaemonClient(ptyDaemonPaths(path.join(os.tmpdir(), 'climanager-remote-unused')), { execPath: process.execPath, entry: '' }, {
+            transport: remoteDaemonBridge ? commandTransport('sh', ['-c', remoteDaemonBridge], target) : sshBridgeTransport(target, remoteSshBinary)
+        })
+})
+terminalManager.onRemoteConnection = (id, connected) => remoteSessions.noteDaemonConnection(id, connected)
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
@@ -639,7 +663,12 @@ const remoteTranscripts = new RemoteTranscripts({
         return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
             .flatMap((w) => w.sessions ?? [])
             .filter((s) => s.remote && states[s.id] === 'connected')
-            .map((s) => ({ sessionId: s.id, target: s.remote! }))
+            .flatMap((s) => {
+                if (s.remote!.via !== 'daemon') return [{ sessionId: s.id, target: s.remote! }]
+                // in the host's daemon: the pty's pid is the shell there (decision 0024)
+                const pid = terminalManager.remotePtyPid(s.id)
+                return pid ? [{ sessionId: s.id, target: s.remote!, pid }] : []
+            })
     },
     onConversation: (sessionId, conversation) => persistRemoteConversation(sessionId, conversation),
     dir: path.join(app.getPath('userData'), 'remote-transcripts'),
@@ -735,7 +764,15 @@ const controlApiService = new ControlApiService({
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
-    checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
+    checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
+    sessionsFromOtherMacs: {
+        get: () => foreignSessions.settings(),
+        set: (enabled) => {
+            const next = foreignSessions.setEnabled(enabled)
+            broadcast(SESSIONS_FROM_OTHER_MACS_CHANNEL, next.enabled)
+            return next
+        }
+    },
     remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
@@ -748,8 +785,13 @@ const controlApiService = new ControlApiService({
     },
     onSessionForgotten: (sessionId) => {
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
+        foreignSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
-        if (remote) {
+        if (remote?.via === 'daemon') {
+            // its pty is in the host's daemon (decision 0024): ended there, through its client
+            terminalManager.endRemoteSession(sessionId)
+            remoteSessions.noteExited(sessionId)
+        } else if (remote) {
             remoteSessions.end(sessionId, remote)
             remoteTranscripts.forget(sessionId)
         }
@@ -765,6 +807,34 @@ const controlApiService = new ControlApiService({
         phone?.forgetSession(sessionId)
     }
 })
+// Settings › Remote hosts «Sessions from other Macs» (decision 0024): while on, this Mac's daemon runs and stays
+// connected, and the ptys another Mac opened in it are shown here as sessions (same id), in «From other Macs».
+const foreignSessions = new ForeignSessions({
+    store,
+    list: () => ptyDaemon.list(),
+    pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
+    open: async (info) => {
+        await controlApiService.openSession({
+            path: os.homedir(),
+            name: info.meta?.name || 'From another Mac',
+            sessionFolder: FOREIGN_SESSIONS_FOLDER,
+            focus: false,
+            aiMark: false,
+            fixedId: info.id,
+            fromOtherMac: { from: info.meta?.from ?? 'another Mac', ...(info.meta?.openedBy ? { openedBy: info.meta.openedBy } : {}) },
+            client: 'other-macs'
+        })
+    },
+    close: (sessionId) => {
+        controlApiService.closeSession(sessionId)
+    },
+    onEnabled: (enabled) => {
+        terminalManager.setDaemonHostsOthers(enabled)
+        // two apps on one daemon would both take these over (followup8 #8)
+        if (enabled) claimSingleInstance()
+    }
+})
+terminalManager.setForeignSessions((id) => Boolean(sessionById(id)?.fromOtherMac))
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
@@ -2148,6 +2218,9 @@ app.whenReady().then(async () => {
     ipcMain.handle('get-remote-launch-command', (_event, sessionId: string): string | undefined => {
         const remote = sessionById(sessionId)?.remote
         if (!remote) return undefined
+        // in the host's daemon (decision 0024): the pty is a shell there already — type only its command, and nothing
+        // when it did not start (there is no shell on this Mac to type into)
+        if (remote.via === 'daemon') return terminalManager.remoteDaemonStarted(sessionId) ? remote.command : undefined
         try {
             return remoteSessions.launchCommand(sessionId, remote)
         } catch (error) {
@@ -2155,6 +2228,10 @@ app.whenReady().then(async () => {
             return undefined
         }
     })
+
+    // Settings › Remote hosts «Sessions from other Macs» (decision 0024) — saved at once, like the host list.
+    ipcMain.handle('sessions-from-other-macs-get', () => foreignSessions.settings())
+    ipcMain.handle('sessions-from-other-macs-set', (_e, enabled: unknown) => foreignSessions.setEnabled(enabled === true))
 
     // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
     ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))
@@ -2170,7 +2247,7 @@ app.whenReady().then(async () => {
         if (!entry) return { connected: false, error: 'That host is no longer in the list.', tookMs: 0 }
         // a host that is off can still be checked: Check is how the person sees whether to turn it back on
         const destination = remoteHostDestination(entry.target)
-        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
     })
     ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
     // ④: the person's «Retry now» on a dropped remote session
@@ -2390,13 +2467,13 @@ app.whenReady().then(async () => {
                 return { success: false, error: resolved.error === 'host_disabled' ? 'That host is turned off in Settings › Remote hosts' : 'That host is not in Settings › Remote hosts', errorType: 'UNKNOWN_ERROR' }
             }
             // the account is the entry's to decide, never the renderer's
-            const target = normalizeRemoteTarget({ ...(remoteRequest as object), host: resolved.host, hostId: resolved.hostId, command: initialCommand, claudeAccount: undefined })
+            const target = normalizeRemoteTarget({ ...(remoteRequest as object), host: resolved.host, hostId: resolved.hostId, command: initialCommand, claudeAccount: undefined, via: resolved.via })
             if (!target) return { success: false, error: 'Not a valid ssh host or remote folder', errorType: 'UNKNOWN_ERROR' }
             // attaching (④): never to a tmux session another stored session shows — two windows fight over its size
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux) {
+            if (!target.tmux && target.via !== 'daemon') {
                 const account = await remoteClaudeAccountFor(resolved.claudeAccount)
                 if (account) target.claudeAccount = account
             }
@@ -4810,6 +4887,7 @@ app.whenReady().then(async () => {
     void controlApiServer.apply(getControlApiSettings()).then((state) => {
         if (state.error) console.error('[control-api]', state.error)
     })
+    foreignSessions.apply()
 
     phone = setupPhone({
         store,
@@ -4938,6 +5016,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    foreignSessions.stop()
     cronService.stop()
     void controlApiServer.stop()
     void phone?.server.stop()

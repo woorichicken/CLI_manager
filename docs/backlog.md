@@ -19,6 +19,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 메인서버 — 원격 세션을 호스트 데몬으로 (결정 0024, 조각 1·2·3a 됨)
+
+- Why: 12-08 사람 결정 「맥미니에도 CLI manager 를 설치하고 … 둘다 데몬에서 관리」 · 「평소엔 맥북이고 맥미니인데, 이 순서는 설정에서」 · 12-09 「맥끼리 서로 다리 · 관계는 출처로 읽기만 · 조각 1~3 Preview 로 릴리즈」.
+- 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기.
+- 남음: ③b 맥미니가 맥북 자기 세션 읽기(맥북 sshd + 데몬 스위치) · 관계 읽기만 그리기(`openedBy` 는 실림) · 원격 데몬 세션의 Claude 계정 고르기 · 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게 · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · ④ Settings › Phone 순서 + 폰 「다음 맥으로」 띠 → sw 오프라인 쪽(0009 고침) · ⑤ 맥북↔맥미니 실기(릴리즈 뒤).
+- Trigger: 릴리즈 뒤 맥미니를 올렸을 때 실기 ⑤, 그 결과로 ③b·④ 순서.
+
 ### Autocron 을 다른 기계(맥미니)에서 돌리기 — 맥북이 꺼져 있어도 같은 목록으로
 - Discovered: 2026-12-09 brand 세션의 사람 요청(「맥미니든 맥북이든 Anthropic 클라우드와 별개로 예약하고, CLI Manager(Autocron · `clim cron`)에서 관리·실행하고 싶다 — 맥미니가 직접 돌리되 지금 cron 목록을 공유」).
 - Evidence:

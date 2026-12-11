@@ -8,6 +8,7 @@
  * temp directory named by a hash of the long one.
  */
 import net from 'net'
+import type { Duplex } from 'stream'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -415,20 +416,40 @@ export interface PtyDaemonLaunch {
     entry: string
 }
 
+/**
+ * Another Mac's daemon, reached through a byte pipe — `ssh <host> <bridge>` (decision 0024). The bridge on the host says
+ * hello with the host's token, so this client sends none, never starts a daemon, and never asks after older ones.
+ */
+export interface PtyDaemonTransport {
+    open(): Duplex
+    /** For messages: «mac-mini». */
+    describe: string
+}
+
+/** A dropped pipe to another Mac is retried this often at most, for as long as the client is kept. */
+const TRANSPORT_RETRY_MAX_MS = 30_000
+
 export class PtyDaemonClient {
-    private socket: net.Socket | null = null
+    private socket: Duplex | null = null
     private connecting: Promise<void> | null = null
     private nextRid = 1
     private pending = new Map<number, Pending>()
     private ptys = new Map<string, DaemonPty>()
     /** The daemon this client talks to (pid · generation), once connected. */
     daemon: { pid: number; generation: string } | null = null
+    /** What the daemon said it can do (PTY_DAEMON_FEATURES); empty from an older daemon. */
+    features: string[] = []
+    /** disconnect() was called and no connection was made since: a dropped pipe is not tried again. */
+    private closed = false
+    /** The connection came up (true) or dropped (false) — a remote daemon's state for the host mark (decision 0024). */
+    onConnection?: (connected: boolean) => void
     /** The connection dropped (the daemon died): every pty it held is gone. */
     onLost?: () => void
 
     constructor(
         readonly paths: PtyDaemonPaths,
-        private readonly launch: PtyDaemonLaunch
+        private readonly launch: PtyDaemonLaunch,
+        readonly options: { transport?: PtyDaemonTransport } = {}
     ) {}
 
     /** Connects, starting the daemon first when none answers. */
@@ -585,16 +606,18 @@ export class PtyDaemonClient {
      * after SHUTDOWN_WAIT_MS, so quitting never hangs on a daemon that does not answer. Await it before the app goes:
      * a message still in this process's write buffer goes with it.
      */
-    shutdown(): Promise<void> {
+    shutdown(options: { keepForeign?: boolean } = {}): Promise<void> {
         if (!this.socket || this.socket.destroyed) return Promise.resolve()
+        const keepForeign = options.keepForeign === true && this.features.includes('foreign')
         return Promise.race([
-            this.request({ t: 'shutdown', rid: 0 }).then(() => undefined),
+            this.request({ t: 'shutdown', rid: 0, ...(keepForeign ? { keepForeign: true } : {}) }).then(() => undefined),
             new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS))
         ])
     }
 
     /** The app is going away; the daemon and its ptys stay. */
     disconnect(): void {
+        this.closed = true
         this.socket?.end()
         this.socket = null
         this.daemon = null
@@ -680,6 +703,12 @@ export class PtyDaemonClient {
     /** @internal */
     forget(id: string, p: DaemonPty): void {
         if (this.ptys.get(id) === p) this.ptys.delete(id)
+    }
+
+    /** Stop getting a pty's output and leave it running (feature `foreign` — another Mac's session, decision 0024). */
+    detach(p: DaemonPty): void {
+        this.forget(p.id, p)
+        if (this.features.includes('foreign')) this.send({ t: 'detach', id: p.id, ...(p.gen ? { gen: p.gen } : {}) })
     }
 
     private request(message: ClientMessage & { rid: number }): Promise<Extract<DaemonMessage, { t: 'reply' }>> {
@@ -845,6 +874,7 @@ export class PtyDaemonClient {
     }
 
     private async connectOrLaunch(): Promise<void> {
+        if (this.options.transport) return this.connectExisting()
         try {
             await this.connectOrReclaim()
             void this.retireLegacy().catch(() => undefined)
@@ -888,16 +918,25 @@ export class PtyDaemonClient {
 
     private greet(): Promise<void> {
         return new Promise((resolve, reject) => {
+            const transport = this.options.transport
             // The folder first (second review #3): the hello carries the token.
+            if (!transport) {
+                try {
+                    checkSocketFolder(this.paths.socket)
+                } catch (e) {
+                    reject(e)
+                    return
+                }
+            }
+            // No token yet still probes the endpoint (Orca daemon-client-token.ts): no socket means no daemon.
+            const token = transport ? '' : this.readToken()
+            let socket: Duplex
             try {
-                checkSocketFolder(this.paths.socket)
+                socket = transport ? transport.open() : net.connect(this.paths.socket)
             } catch (e) {
                 reject(e)
                 return
             }
-            // No token yet still probes the endpoint (Orca daemon-client-token.ts): no socket means no daemon.
-            const token = this.readToken()
-            const socket = net.connect(this.paths.socket)
             socket.setEncoding('utf8')
             let buffer = ''
             let greeted = false
@@ -937,6 +976,9 @@ export class PtyDaemonClient {
                         greeted = true
                         this.socket = socket
                         this.daemon = { pid: m.pid, generation: m.generation }
+                        this.features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === 'string') : []
+                        this.closed = false
+                        this.onConnection?.(true)
                         this.sendUnsentKills()
                         resolve()
                         return
@@ -954,6 +996,7 @@ export class PtyDaemonClient {
                 const generation = this.daemon?.generation ?? null
                 this.socket = null
                 this.daemon = null
+                this.onConnection?.(false)
                 for (const { resolve: answer, timer } of this.pending.values()) {
                     clearTimeout(timer)
                     answer({ t: 'reply', rid: 0, ok: false, error: 'disconnected' })
@@ -976,14 +1019,23 @@ export class PtyDaemonClient {
      */
     private async recover(lost: DaemonPty[], generation: string | null): Promise<void> {
         let back = false
+        // Another Mac's daemon is behind a network that comes and goes (a closed lid, a train): its ptys run on there, so
+        // the pipe is tried again until the daemon itself answers as a different one, refuses, or this client is closed.
+        const remote = Boolean(this.options.transport)
         if (generation !== null && lost.length > 0) {
-            for (let attempt = 0; attempt < RECOVER_ATTEMPTS && !back; attempt++) {
-                if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, RECOVER_RETRY_MS * attempt))
+            for (let attempt = 0; (remote || attempt < RECOVER_ATTEMPTS) && !back && !this.closed; attempt++) {
+                if (attempt > 0) {
+                    const wait = remote ? Math.min(TRANSPORT_RETRY_MAX_MS, 1_000 * 2 ** Math.min(attempt - 1, 5)) : RECOVER_RETRY_MS * attempt
+                    await new Promise((resolve) => setTimeout(resolve, wait))
+                }
+                if (this.closed) return
                 try {
                     await this.connectExisting()
                 } catch (e) {
                     const code = (e as NodeJS.ErrnoException)?.code
                     if (code === 'ENOENT' || code === 'ECONNREFUSED' || e instanceof PtyDaemonEndpointError) break
+                    // The bridge reached the host and found no daemon there, or one that refuses: the ptys are gone.
+                    if (remote && /refused: (no-daemon|token|protocol|daemon-too-old)/.test(String((e as Error)?.message))) break
                     continue
                 }
                 if (this.daemon?.generation !== generation) break

@@ -30,6 +30,8 @@ const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
 export interface RemoteSyncRow {
     sessionId: string
     tmux: RemoteTmuxRef
+    /** A session in the host's terminal daemon (decision 0024): its shell's pid on the host, read instead of a tmux pane. */
+    pid?: number
     /** the conversation the copy holds, '-' for none */
     known: string
     /** bytes of it already copied */
@@ -69,7 +71,7 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         `tm() { if [ "$1" = default ]; then shift; tmux "$@"; else shift; tmux -L ${REMOTE_TMUX_SOCKET} "$@"; fi; }`,
         'row() {',
         '  sid=$1; socket=$2; name=$3; known=$4; off=$5',
-        '  pane=$(tm "$socket" list-panes -t "=$name" -F \'#{pane_pid}\' 2>/dev/null | head -n 1)',
+        '  if [ "$socket" = pid ]; then pane=$name; else pane=$(tm "$socket" list-panes -t "=$name" -F \'#{pane_pid}\' 2>/dev/null | head -n 1); fi',
         '  conv=""',
         '  [ -n "$pane" ] && conv=$(conv_of "$pane")',
         '  if [ -z "$conv" ]; then printf \'@@ %s - 0 0 0\\n\' "$sid"; return; fi',
@@ -85,7 +87,10 @@ export function remoteSyncScript(rows: RemoteSyncRow[], sentinel: string, chunk 
         '}'
     ]
     for (const row of rows) {
-        lines.push(`row ${shQuote(row.sessionId)} ${row.tmux.socket === 'default' ? 'default' : 'ours'} ${shQuote(row.tmux.name)} ${shQuote(row.known)} ${Math.max(0, Math.floor(row.offset))}`)
+        const where = row.pid !== undefined && Number.isInteger(row.pid) && row.pid > 0
+            ? `pid ${row.pid}`
+            : `${row.tmux.socket === 'default' ? 'default' : 'ours'} ${shQuote(row.tmux.name)}`
+        lines.push(`row ${shQuote(row.sessionId)} ${where} ${shQuote(row.known)} ${Math.max(0, Math.floor(row.offset))}`)
     }
     lines.push('exit 0')
     return lines.join('\n')
@@ -133,6 +138,8 @@ export function parseRemoteSync(output: Buffer, sentinel: string, wanted?: Reado
 export interface RemoteTranscriptSession {
     sessionId: string
     target: RemoteTarget
+    /** In the host's terminal daemon: the shell's pid there (decision 0024). */
+    pid?: number
 }
 
 export interface RemoteTranscriptsDeps {
@@ -224,7 +231,7 @@ export class RemoteTranscripts {
                 const tmux = remoteTmuxSessionFor(session.target, session.sessionId)
                 if (!isValidTmuxName(tmux.name) || !SESSION_ID.test(session.sessionId)) continue
                 const copy = this.copies.get(session.sessionId)
-                rows.push({ sessionId: session.sessionId, tmux, known: copy?.conversation ?? '-', offset: copy?.conversation ? copy.offset : 0 })
+                rows.push({ sessionId: session.sessionId, tmux, ...(session.pid ? { pid: session.pid } : {}), known: copy?.conversation ?? '-', offset: copy?.conversation ? copy.offset : 0 })
             }
             if (rows.length === 0) return
             const sentinel = `__CLIM_SYNC_${Math.random().toString(36).slice(2)}__`

@@ -78,6 +78,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },
     { category: 'phone', title: 'Phone', keywords: 'phone mobile tailscale pair device qr remote' },
     { category: 'remote-hosts', title: 'Remote hosts', keywords: 'remote host hosts ssh server machine mac mini linux tmux where connect' },
+    { category: 'remote-hosts', title: 'Sessions from other Macs', keywords: 'main server fallback other mac macbook off phone daemon host keep running from other macs' },
     { category: 'remote-hosts', title: 'Hosts', keywords: 'add host edit turn off disable delete check tmux claude login' },
     { category: 'remote-hosts', title: 'Claude account', keywords: 'claude account token setup-token aswap agent-swap login oauth work personal' },
     { category: 'plugins', title: 'Plugins', keywords: 'plugin plugins extension extensions addon add-on panel github install' },

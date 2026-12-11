@@ -1,8 +1,7 @@
 import { spawn } from 'child_process'
-import { homedir, userInfo } from 'os'
-import type { RemoteHostCheckResult } from '../shared/remoteHosts'
+import type { CliManagerSessions, RemoteHostCheckResult } from '../shared/remoteHosts'
 import { REMOTE_CLAUDE_TOKEN_DIR, isValidClaudeAccountName, isValidRemoteHost, shQuote } from '../shared/remoteSession'
-import { maskSecretLines } from './maskSecrets'
+import { bridgeExecShell, locateAppShell, maskSshLine } from './ptyDaemon/remoteTransport'
 
 /** ssh gives up on a host that does not answer within this (only for the Check — never the launcher, decision 0018). */
 export const CHECK_CONNECT_TIMEOUT_SECONDS = 10
@@ -12,6 +11,8 @@ export const CHECK_TIMEOUT_MS = 25_000
 export const CHECK_SENTINEL = '__CLIM_HOST_CHECK__'
 
 const MAX_VALUE = 120
+/** The bridge probe's words (ptyDaemonBridge `--probe`). */
+const CLI_MANAGER_SESSIONS = new Set<string>(['ok', 'no-daemon', 'daemon-too-old', 'refused', 'no-answer'])
 /** At most this many setup tokens are tried (each is one `claude auth status`). */
 export const CHECK_MAX_TOKENS = 12
 
@@ -20,11 +21,19 @@ export const CHECK_MAX_TOKENS = 12
  * there. From `claude auth status` only `loggedIn` and `authMethod` are printed — its email and org stay on
  * the host (decision 0021).
  */
-export function remoteHostCheckScript(): string {
+export function remoteHostCheckScript(productName?: string): string {
     const version = (key: string, program: string, args: string): string =>
         `if command -v ${program} >/dev/null 2>&1; then printf '${key}=%s\\n' "$(${program} ${args} 2>&1 | head -n 1)"; else echo '${key}=-'; fi`
     return [
         `printf '%s\\n' '${CHECK_SENTINEL}'`,
+        // CLI Manager there (decision 0024): its version, and what a session from this Mac would get from its daemon —
+        // the bridge's own probe, in a subshell so its `exec` ends only that
+        locateAppShell(productName),
+        'if [ -d "$A" ]; then',
+        `  v=$(plutil -extract CFBundleShortVersionString raw -o - "$A/Contents/Info.plist" 2>/dev/null)`,
+        `  printf 'cliManager=%s\\n' "\${v:-?}"`,
+        `  printf 'cliManagerSessions=%s\\n' "$( (${bridgeExecShell(productName, '--probe')}) </dev/null 2>/dev/null | head -n 1)"`,
+        "else echo 'cliManager=-'; fi",
         version('tmux', 'tmux', '-V'),
         version('claude', 'claude', '--version'),
         version('codex', 'codex', '--version'),
@@ -51,19 +60,13 @@ export function remoteHostCheckScript(): string {
 }
 
 /** What ssh is asked to run: the host user's login shell, given the check script (as a session's launcher does). */
-export function remoteHostCheckCommand(): string {
-    return `exec "$SHELL" -lc ${shQuote(remoteHostCheckScript())}`
+export function remoteHostCheckCommand(productName?: string): string {
+    return `exec "$SHELL" -lc ${shQuote(remoteHostCheckScript(productName))}`
 }
 
 /** Printable ASCII only, one line, short — a host's output is not trusted. */
 function cleanValue(value: string): string {
     return value.replace(/[^\x20-\x7e]/g, '').trim().slice(0, MAX_VALUE)
-}
-
-function maskLine(line: string): string {
-    let username: string | undefined
-    try { username = userInfo().username } catch { username = undefined }
-    return maskSecretLines([line], { homeDir: homedir(), username, joinLines: false }).lines[0] ?? ''
 }
 
 /** Reads the host's answer (stdout) into the result's fields. Exported for the unit tests. */
@@ -73,7 +76,7 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
     if (start < 0) return null
     const values = new Map<string, string>()
     for (const line of lines.slice(start + 1)) {
-        const match = /^(tmux|claude|codex|claudeLogin|claudeAuth)=(.*)$/.exec(line.trim())
+        const match = /^(tmux|claude|codex|claudeLogin|claudeAuth|cliManager|cliManagerSessions)=(.*)$/.exec(line.trim())
         if (match && !values.has(match[1])) values.set(match[1], cleanValue(match[2]))
     }
     const program = (key: string): string | null | undefined => {
@@ -89,9 +92,14 @@ export function parseRemoteHostCheck(stdout: string): Omit<RemoteHostCheckResult
         tokens.push({ name: match[1], loggedIn: match[2] === 'true' ? true : match[2] === 'false' ? false : null })
         if (tokens.length >= CHECK_MAX_TOKENS) break
     }
+    const sessions = values.get('cliManagerSessions')
     const login = values.get('claudeLogin')
     const auth = values.get('claudeAuth')
     return {
+        ...(values.has('cliManager') ? { cliManager: program('cliManager') } : {}),
+        ...(values.has('cliManager') && program('cliManager')
+            ? { cliManagerSessions: sessions && CLI_MANAGER_SESSIONS.has(sessions) ? (sessions as CliManagerSessions) : 'unknown' }
+            : {}),
         tmux: program('tmux'),
         claude: program('claude'),
         codex: program('codex'),
@@ -117,6 +125,8 @@ const GROUP_KILL_GRACE_MS = 2_000
 export interface RemoteHostCheckOptions {
     sshBinary?: string
     timeoutMs?: number
+    /** The app looked for on the host (tests: a fake one under the fake host's ~/Applications). */
+    productName?: string
 }
 
 /**
@@ -142,7 +152,7 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
             '-o', 'BatchMode=yes',
             '-o', `ConnectTimeout=${CHECK_CONNECT_TIMEOUT_SECONDS}`,
             destination,
-            remoteHostCheckCommand()
+            remoteHostCheckCommand(options.productName)
         ], {
             stdio: ['ignore', 'pipe', 'pipe'],
             // its own process group: on a timeout the whole group ends — ssh and what it started (a ProxyCommand
@@ -163,7 +173,7 @@ export function checkRemoteHost(destination: string, options: RemoteHostCheckOpt
                 return
             }
             const last = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop()
-            const reason = last ? cleanValue(maskLine(last)) : code === 255 ? 'ssh could not connect.' : `The host's shell did not run the check (exit ${code ?? 'signal'}).`
+            const reason = last ? cleanValue(maskSshLine(last)) : code === 255 ? 'ssh could not connect.' : `The host's shell did not run the check (exit ${code ?? 'signal'}).`
             finish({ connected: false, error: reason })
         })
     })

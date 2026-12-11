@@ -22,6 +22,8 @@ interface Discovery { url: string; token: string }
 
 const SHOTS = process.env.T277_SHOTS
 const BEFORE = process.env.T277_BEFORE === '1'
+/** The app the Check looks for on the fake host (`CLIMANAGER_TEST_HOST_APP`): a fake under its ~/Applications. */
+const HOST_APP = 'T277 Product'
 
 async function shot(page: Page, name: string): Promise<void> {
     if (!SHOTS) return
@@ -78,6 +80,12 @@ test.describe('T277 remote hosts', () => {
             'esac'
         ].join('\n'))
         chmodSync(path.join(box.bin, 'claude'), 0o755)
+        // CLI Manager on the host: an Info.plist and a bridge whose probe says the daemon is there
+        const hostApp = path.join(box.home, 'Applications', `${HOST_APP}.app`, 'Contents')
+        fs.mkdirSync(path.join(hostApp, 'MacOS'), { recursive: true })
+        fs.writeFileSync(path.join(hostApp, 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.49.0</string></dict></plist>\n')
+        fs.writeFileSync(path.join(hostApp, 'MacOS', HOST_APP), '#!/bin/sh\ncase "$*" in *--probe*) echo ok ;; esac\n')
+        chmodSync(path.join(hostApp, 'MacOS', HOST_APP), 0o755)
         const macHome = temp('climanager-t277-home-')
         fs.mkdirSync(path.join(macHome, '.ssh'))
         const sshConfig = 'Host *\n  ServerAliveInterval 30\nHost fakehost other-host\n  HostName 127.0.0.1\n'
@@ -89,7 +97,7 @@ test.describe('T277 remote hosts', () => {
             [{ id: 'ws-t277', name: 'T277 project', path: folder, sessions: [{ id: 's-local', name: 'T277 local' }] }],
             {
                 settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
-                env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') }
+                env: { HOME: macHome, CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_TEST_HOST_APP: HOST_APP }
             }
         )
         const { page, userDataDir } = ctx
@@ -162,6 +170,9 @@ test.describe('T277 remote hosts', () => {
         await expect(line('claude')).toContainText('2.1.335 (Claude Code)')
         await expect(line('codex')).toContainText('Not installed')
         await expect(line('login')).toContainText('Not logged in')
+        // CLI Manager there (decision 0024): its version and what its bridge probe answered
+        await expect(line('cli-manager')).toContainText('1.49.0 · ready for sessions from this Mac')
+        await expect(line('cli-manager')).toHaveAttribute('data-tone', 'ok')
         await expect(settings).not.toContainText('example.com')
         await shot(page, 'after-check')
         // a host ssh cannot reach says ssh's words
@@ -190,12 +201,12 @@ test.describe('T277 remote hosts', () => {
         const listed = await api('GET', '/v1/hosts')
         expect(listed.status).toBe(200)
         expect(listed.json.hosts).toEqual([
-            { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user' },
-            { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user' }
+            { id: fakeId, name: 'Fake host', target: 'fakehost', destination: 'fakehost', defaultCwd: '~/proj', enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user', runsCliManager: false },
+            { id: portId, name: 'Port host', target: 'bob@fakehost:2200', destination: 'ssh://bob@fakehost:2200', defaultCwd: null, enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'user', runsCliManager: false }
         ])
         const onPort = await api('POST', '/v1/sessions', { path: folder, host: 'Port host', name: 'T277 port' })
         expect(onPort.status, JSON.stringify(onPort.json)).toBe(200)
-        expect(onPort.json.session.remote).toEqual({ host: 'ssh://bob@fakehost:2200', cwd: null, hostId: portId, claudeAccount: null })
+        expect(onPort.json.session.remote).toEqual({ host: 'ssh://bob@fakehost:2200', cwd: null, hostId: portId, claudeAccount: null, runsIn: 'tmux' })
         const portSession = onPort.json.session.id as string
         await expect.poll(() => fs.readFileSync(box!.log, 'utf8'), { timeout: 15_000 }).toContain('ssh-t ssh://bob@fakehost:2200')
         await expect(page.locator(`[data-session-item="${portSession}"] [data-session-host="ssh://bob@fakehost:2200"]`)).toContainText('fakehost')
@@ -212,15 +223,16 @@ test.describe('T277 remote hosts', () => {
         // an alias in no entry still opens (v1.43.0 callers); a listed host gives its folder
         const unlisted = await api('POST', '/v1/sessions', { path: folder, host: 'other-host', name: 'T277 unlisted' })
         expect(unlisted.status, JSON.stringify(unlisted.json)).toBe(200)
-        expect(unlisted.json.session.remote).toEqual({ host: 'other-host', cwd: null, hostId: null, claudeAccount: null })
+        expect(unlisted.json.session.remote).toEqual({ host: 'other-host', cwd: null, hostId: null, claudeAccount: null, runsIn: 'tmux' })
         const checked = await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}/check`)
         expect(checked.status).toBe(200)
         expect(checked.json.check).toMatchObject({ connected: true, tmux: 'tmux 3.8-fake', claudeLogin: 'logged-out' })
         expect(JSON.stringify(checked.json)).not.toContain('example.com')
         expect((await api('POST', '/v1/hosts/nope/check')).status).toBe(404)
-        // the API edits only what it added (2026-12-05, T330·T331): the person's entries here are theirs
-        expect((await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}`, { enabled: false })).status).toBe(403)
-        expect((await api('DELETE', `/v1/hosts/${encodeURIComponent('Port host')}`)).status).toBe(403)
+        // the API edits the person's entries too (0021 amended 2026-12-11); the mark still says who added them
+        const sameFolder = await api('POST', `/v1/hosts/${encodeURIComponent('Fake host')}`, { defaultCwd: '~/proj' })
+        expect(sameFolder.status).toBe(200)
+        expect(sameFolder.json.host).toMatchObject({ name: 'Fake host', defaultCwd: '~/proj', addedBy: 'user' })
 
         // Close Settings: Where lists the hosts that are on and fills in the entry's folder.
         await page.locator('.w-\\[800px\\] button', { hasText: 'Cancel' }).last().click()

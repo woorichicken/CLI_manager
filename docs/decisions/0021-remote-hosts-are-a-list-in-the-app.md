@@ -58,9 +58,12 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
     target that starts with `-` or holds shell characters (`isValidRemoteHost`, the `-oProxyCommand` guard), a bad
     port, folder or account name, a taken name (409) and the 51st entry (409); every window hears `remote-hosts-changed`.
   - **Marked, like 0007's workspaces.** An entry the API adds is stored with `addedBy: 'api'` — set by the route, never
-    read from the body. The API edits and deletes only those; the person's entries answer `403 added_by_user`
-    (0007's rule: an AI does not remove what the person added). The mark stays when the person edits the entry in
-    Settings; the person edits and deletes every entry. Settings shows «Added by API» on the row.
+    read from the body. The mark stays when the person edits the entry in Settings, and Settings shows «Added by API»
+    on the row. ~~The API edits and deletes only those; the person's entries answer `403 added_by_user` (0007's rule).~~
+    **Amended 2026-12-11** (the person, setting up two Macs from the CLI: «this setting isn't needed»): the API edits and
+    deletes every entry, whoever added it — the mark only says who added it. A host entry is a line in a list: deleting
+    it ends no session and removes nothing from the host, and the person adds it back in seconds, so 0007's reason
+    (an AI removing what the person made) does not carry the cost here that it does for workspaces.
   - **What it widens, and why that is acceptable.** `open_session` already reaches any raw ssh destination not in the
     list (the list is what the app offers, not an allow-list), so adding an entry gives an agent no machine it could not
     reach. What it adds is the entry's Claude account choice for sessions there — a name, never a token; the token file
@@ -122,7 +125,7 @@ token, a host restart or a new launch starts without one. The token files on hos
   running; `/v1/hosts`, `host_disabled`, and an unlisted alias still opening.
 - `tests/terminal/t330-remote-hosts-api-unit.spec.ts` — the API's add, edit and delete through the store: the
   target guards (an ssh option, shell characters, ports), 400/409 codes, the `addedBy` mark set by the route and kept
-  through a Settings edit, `403 added_by_user` writing nothing, `host_disabled` for an API entry turned off, MCP
+  through a Settings edit, the person's entry edited and deleted too (2026-12-11), `host_disabled` for an API entry turned off, MCP
   `add_host` · `update_host` · `remove_host`.
 - `tests/terminal/t331-remote-hosts-api.spec.ts` — in the app with Settings › Remote hosts open: an add over REST
   appears with «Added by API», an edit and a delete follow without reopening, the person's seeded entry answers 403 and

@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import type { RemoteHost } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
 import { RemoteHostRow } from './RemoteHostRow'
+import { SessionsFromOtherMacsSetting } from './SessionsFromOtherMacsSetting'
 
 /** The list as main has it, kept current by `remote-hosts-changed` (any window, the Control API's checks do not change it). */
 export function useRemoteHosts(): RemoteHost[] | null {
@@ -40,8 +41,9 @@ export function RemoteHostsSettings() {
             <div className="mb-6 pb-6 border-b border-white/10">
                 <h3 className="text-sm font-semibold text-white mb-1">Remote hosts</h3>
                 <p className="text-xs text-gray-400">
-                    Machines a new session can run on over ssh (New session › Where). The session runs inside tmux there, so it survives a
-                    dropped connection. Turning a host off or deleting it only stops new sessions — sessions already open on it keep running.
+                    Machines a new session can run on over ssh (New session › Where). The session runs inside tmux there — or in CLI Manager
+                    there, when its entry says so — so it survives a dropped connection. Turning a host off or deleting it only stops new
+                    sessions — sessions already open on it keep running.
                     Changes here are saved at once.
                 </p>
             </div>
@@ -77,6 +79,8 @@ export function RemoteHostsSettings() {
                     {(hosts ?? []).map((host) => <RemoteHostRow key={host.id} host={host} />)}
                 </ul>
             </div>
+
+            <SessionsFromOtherMacsSetting />
 
             <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="remote-hosts-account-help">
                 <h3 className="text-sm font-semibold text-white">Claude account</h3>

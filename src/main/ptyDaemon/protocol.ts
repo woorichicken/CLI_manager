@@ -22,6 +22,47 @@
  */
 export const PTY_DAEMON_PROTOCOL = 3
 
+/**
+ * Meanings added without a protocol bump (a daemon of the same protocol outlives an app update, so a client asks for them
+ * instead of assuming): `meta` on spawn and list, and `shutdown { keepForeign }` (decision 0024). Sent in the hello.
+ */
+export const PTY_DAEMON_FEATURES = ['meta', 'foreign'] as const
+
+/**
+ * Where a pty came from, carried by the daemon so every app that lists it can name it (decision 0024). `from` is set
+ * when another Mac opened it — such a pty is «foreign» to the host's app.
+ */
+export interface PtyDaemonSessionMeta {
+    name?: string
+    from?: string
+    openedBy?: { id: string; name?: string }
+}
+
+const META_TEXT_MAX = 200
+
+function metaText(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined
+    const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+    return text ? Array.from(text).slice(0, META_TEXT_MAX).join('') : undefined
+}
+
+/** A client's meta, kept only in this shape: short one-line strings, nothing else. */
+export function cleanSessionMeta(value: unknown): PtyDaemonSessionMeta | undefined {
+    if (!value || typeof value !== 'object') return undefined
+    const raw = value as { name?: unknown; from?: unknown; openedBy?: unknown }
+    const meta: PtyDaemonSessionMeta = {}
+    const name = metaText(raw.name)
+    const from = metaText(raw.from)
+    if (name) meta.name = name
+    if (from) meta.from = from
+    if (raw.openedBy && typeof raw.openedBy === 'object') {
+        const id = metaText((raw.openedBy as { id?: unknown }).id)
+        const openerName = metaText((raw.openedBy as { name?: unknown }).name)
+        if (id) meta.openedBy = openerName ? { id, name: openerName } : { id }
+    }
+    return Object.keys(meta).length > 0 ? meta : undefined
+}
+
 /** Bytes, not characters: a line this long is a broken peer, not a message. */
 export const PTY_DAEMON_MAX_LINE_BYTES = 64 * 1024 * 1024
 /** Before hello: the only line allowed is the hello. */
@@ -59,10 +100,13 @@ export interface PtyDaemonTerminalInfo {
     exited: PtyDaemonExited | null
     /** The pty's incarnation (protocol 2). */
     gen: string
+    /** Feature `meta`: where it came from. Absent for the host's own ptys and from older daemons. */
+    meta?: PtyDaemonSessionMeta
 }
 
 export type ClientMessage =
-    | { t: 'hello'; token: string; protocol: number }
+    /** `peer: 'remote'` (feature `foreign`): set by the bridge — the client is on another Mac. */
+    | { t: 'hello'; token: string; protocol: number; peer?: 'remote' }
     | {
           t: 'spawn'
           rid: number
@@ -80,6 +124,8 @@ export type ClientMessage =
            * of an earlier one under the same id before the reply comes. The daemon makes one when it is missing.
            */
           gen?: string
+          /** Feature `meta`. */
+          meta?: PtyDaemonSessionMeta
       }
     /** Subscribe to a pty and get its history. Output is held for this client until it sends `attached`. */
     | { t: 'attach'; rid: number; id: string }
@@ -97,9 +143,14 @@ export type ClientMessage =
     /** Cmd+K: the daemon's copy of the history forgets it too. */
     | { t: 'clear'; id: string; gen?: string }
     | { t: 'kill'; id: string; gen?: string }
+    /** Feature `foreign`: stop getting this pty's output, leave it running (the host's app closing another Mac's session). */
+    | { t: 'detach'; id: string; gen?: string }
     | { t: 'list'; rid: number }
-    /** Kill every pty and exit — "Terminate All & Quit". */
-    | { t: 'shutdown'; rid: number }
+    /**
+     * Kill every pty and exit — "Terminate All & Quit". `keepForeign` (feature `foreign`): kill only the ptys without
+     * `meta.from` and keep running while another Mac's ptys are left.
+     */
+    | { t: 'shutdown'; rid: number; keepForeign?: boolean }
 
 export type DaemonMessage =
     | {
@@ -110,6 +161,8 @@ export type DaemonMessage =
           /** Random per daemon start: a different value means the earlier daemon (and its ptys) are gone. */
           generation: string
           error?: string
+          /** PTY_DAEMON_FEATURES this daemon has. Older daemons omit it. */
+          features?: string[]
       }
     | { t: 'reply'; rid: number; ok: true; pid?: number; terminals?: PtyDaemonTerminalInfo[]; attach?: PtyDaemonAttach }
     | { t: 'reply'; rid: number; ok: false; error: string }

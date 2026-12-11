@@ -90,6 +90,11 @@ export interface TerminalSession {
      */
     remote?: RemoteTarget
     /**
+     * Another Mac opened this session in this Mac's terminal daemon (decision 0024): this app shows it, under the same
+     * id, from its own daemon. Closing it here only lets go of it — the other Mac's session keeps running.
+     */
+    fromOtherMac?: { from: string; openedBy?: { id: string; name?: string } }
+    /**
      * Set while an external AI works in this session through the Control API:
      * when the API opens it, or the first time the API reads, types into, waits
      * on or focuses it. A visible mark, not a permission — the API reaches every
