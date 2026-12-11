@@ -4,7 +4,7 @@ import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
 import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
-import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server } from 'lucide-react'
+import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
 import { v4 as uuidv4 } from 'uuid'
@@ -21,6 +21,8 @@ import { TerminalLinkSchemesSetting } from './TerminalLinkSchemesSetting'
 import { StatusCommandSetting } from './StatusCommandSetting'
 import { SessionStatusOptions } from './SessionStatusOptions'
 import { HeaderButtonsSetting } from './HeaderButtonsSetting'
+import { GuideSettings } from './GuideSettings'
+import { requestAppPageTab } from '../hooks/usePluginTabs'
 import { SettingsCategoryList, revealSetting } from './SettingsCategoryList'
 import type { SettingsCategory } from './settingsIndex'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
@@ -49,6 +51,11 @@ interface SettingsProps {
 /** How long the search keeps looking for a found setting's title while its tab draws (some load their parts). */
 const REVEAL_TRIES = 20
 const REVEAL_TRY_MS = 50
+
+/** The settings as a person edits them: `github` is filled in by the git check that runs as Settings opens, not by them. */
+function comparableSettings(value: UserSettings): string {
+    return JSON.stringify({ ...value, github: undefined })
+}
 
 export function Settings({ isOpen, onClose, onSave, initialCategory = 'general', onResetOnboarding, onOpenPluginsTab }: SettingsProps) {
     /** What was loaded on open, to tell whether «Open in a tab» may close the window without dropping an edit. */
@@ -132,7 +139,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                     }
 
                     setSettings(cleanedSettings)
-                    loadedRef.current.settings = JSON.stringify(cleanedSettings)
+                    loadedRef.current.settings = comparableSettings(cleanedSettings)
                     // Check if current shell is a custom path
                     setIsCustomShell(!standardShells.includes(loadedSettings.defaultShell))
                     // Check if current editor is custom
@@ -350,7 +357,22 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                 // { id: 'developer', label: 'Developer', icon: <Bug size={16} /> },
             ],
         },
+        {
+            label: 'Help',
+            items: [
+                { id: 'guide', label: 'Guide', icon: <BookOpen size={16} /> },
+            ],
+        },
     ]
+
+    /** Settings was edited since it opened: closing it for a tab would drop the edit, so the tab opens behind it. */
+    const editedSinceOpen = (): boolean => {
+        const loaded = loadedRef.current
+        return (loaded.settings !== undefined && loaded.settings !== comparableSettings(settings))
+            || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
+            || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
+    }
+    const OPENED_BEHIND = 'Opened in a tab. Save or Cancel your other changes to see it.'
 
     return (
         <div ref={layerRef} className="contents" data-settings-layer>
@@ -1538,17 +1560,29 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                 <PluginSettings
                                     onOpenAsTab={onOpenPluginsTab ? () => {
                                         onOpenPluginsTab()
-                                        const loaded = loadedRef.current
-                                        const edited = (loaded.settings !== undefined && loaded.settings !== JSON.stringify(settings))
-                                            || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
-                                            || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
                                         // an unsaved edit elsewhere in Settings stays: the tab opens behind, Save or Cancel shows it
-                                        if (edited) return 'Opened in a tab. Save or Cancel your other changes to see it.'
+                                        if (editedSinceOpen()) return OPENED_BEHIND
                                         onClose()
                                     } : undefined}
                                 />
                             )}
                             {activeCategory === 'remote-hosts' && <RemoteHostsSettings />}
+
+                            {activeCategory === 'guide' && (
+                                <GuideSettings
+                                    shortcuts={effectiveShortcuts(settings.keyboard?.shortcuts)}
+                                    onOpenKeyboard={() => setActiveCategory('keyboard')}
+                                    onShow={(item) => {
+                                        if (item.place.kind === 'settings') {
+                                            setActiveCategory(item.place.tab)
+                                            return
+                                        }
+                                        requestAppPageTab(item.place.tabId, item.place.tabName)
+                                        if (editedSinceOpen()) return OPENED_BEHIND
+                                        onClose()
+                                    }}
+                                />
+                            )}
 
                             {activeCategory === 'phone' && (
                                 <PhoneSettings
