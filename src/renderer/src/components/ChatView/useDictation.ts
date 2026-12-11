@@ -41,6 +41,8 @@ interface Options {
     sessionId: string
     /** which agent the words are for — the dictation log keeps it */
     agent?: DictationAgent
+    /** language locale from Settings › Chat › Dictation language; absent/empty follows Mac language */
+    locale?: string
     /** the box's text and selection when listening starts */
     readBox(): { text: string; start: number; end: number }
     /** puts the box's text and moves the cursor */
@@ -57,7 +59,7 @@ interface Options {
  */
 const awaitingSend = new Map<string, number[]>()
 
-export function useDictation({ dictation, sessionId, agent, readBox, write, onError }: Options): DictationControls {
+export function useDictation({ dictation, sessionId, agent, locale, readBox, write, onError }: Options): DictationControls {
     const [available, setAvailable] = useState(false)
     const [state, setState] = useState<DictationState>('idle')
     const run = useRef<{ id: number | null; anchor: DictationAnchor } | null>(null)
@@ -69,7 +71,7 @@ export function useDictation({ dictation, sessionId, agent, readBox, write, onEr
         if (!dictation) return
         let alive = true
         dictation
-            .status()
+            .status(locale)
             .then((status) => {
                 if (alive) setAvailable(status.available)
             })
@@ -77,7 +79,7 @@ export function useDictation({ dictation, sessionId, agent, readBox, write, onEr
         return () => {
             alive = false
         }
-    }, [dictation])
+    }, [dictation, locale])
 
     useEffect(() => {
         if (!dictation) return
@@ -119,7 +121,7 @@ export function useDictation({ dictation, sessionId, agent, readBox, write, onEr
         setState('starting')
         let result
         try {
-            result = await dictation.start({ agent })
+            result = await dictation.start({ agent, locale })
         } catch (error) {
             result = { status: 'rejected' as const, code: 'helper_failed' as const, message: error instanceof Error ? error.message : String(error) }
         }
@@ -135,7 +137,7 @@ export function useDictation({ dictation, sessionId, agent, readBox, write, onEr
             return
         }
         current.id = result.id
-    }, [dictation, readBox, agent])
+    }, [dictation, readBox, agent, locale])
 
     const stop = useCallback((): void => {
         const current = run.current

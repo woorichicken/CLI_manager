@@ -22,6 +22,20 @@ export interface DictationStatus {
     mic: 'authorized' | 'denied' | 'restricted' | 'notDetermined' | 'unknown'
 }
 
+export interface DictationLocaleOption {
+    /** locale identifier passed to the helper's `--locale` flag (e.g. "en_US", "ko_KR") */
+    id: string
+    /** human-readable label from macOS */
+    label: string
+}
+
+export interface DictationLocalesResult {
+    /** the Mac's default recognizer locale identifier, or "" when unavailable */
+    systemLocale: string
+    /** locales this Mac can recognize on the device */
+    locales: DictationLocaleOption[]
+}
+
 /** Why a listening run ended without words. */
 export type DictationErrorCode =
     | 'speech_denied'
@@ -50,6 +64,8 @@ export type DictationAgent = 'claude' | 'codex'
 
 export interface DictationStartContext {
     agent?: DictationAgent
+    /** explicit locale override; absent/empty follows the saved setting (or Mac language) */
+    locale?: string
 }
 
 /**
@@ -67,7 +83,7 @@ export type DictationOutcome = { type: 'sent'; text: string } | { type: 'edited-
 
 /** What a Chat view needs; absent on a transport that has no dictation (the phone uses its keyboard's mic). */
 export interface ChatDictation {
-    status(): Promise<DictationStatus>
+    status(locale?: string): Promise<DictationStatus>
     start(context?: DictationStartContext): Promise<DictationStartResult>
     /** ends listening; the last words still arrive as `final` */
     stop(id: number): Promise<void>

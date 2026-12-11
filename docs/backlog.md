@@ -1363,15 +1363,6 @@ Any session may append to `## Open` without running a curation skill.
 - Fix direction(미정): Hark형 — 질문 대기가 뜨면 TTS 로 읽고, 받아쓰기 헬퍼로 답을 듣고, 질문 카드 경로로 보낸다. herdr형 — 실시간 음성 클라이언트가 Control API MCP 를 도구로 쓴다.
 - Owner: 없음
 
-### 받아쓰기 — 듣는 언어를 고르는 설정
-- PR 2026-12-12 night-1212: #359 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
-- Discovered: 2026-11-08 Chat 받아쓰기 시범.
-- Evidence: 헬퍼는 Mac 의 언어로 듣는다(`SFSpeechRecognizer()`, `native/dictation/main.swift`). `--locale` 은 받지만 앱이 넘기지 않는다.
-- Why deferred: 시범이라 가장 좁게 시작했다. 한국어 Mac 에서 영어로 말하면 한국어로 받아 적힌다.
-- Trigger: 시스템 언어와 다른 언어로 받아 적고 싶다는 말이 나올 때.
-- Fix direction: Settings › Terminal(Chat) 에 언어 선택, `dictation-start` 가 locale 을 넘기고 `status` 도 그 locale 로 기기 안 지원을 다시 본다.
-- Owner: 없음
-
 ### 보낸 기기에 맞춘 답변 형태(폰/컴퓨터)
 - Discovered: 2026-11-07 사람 아이디어: 「각 메세지 앞에, 컴퓨터에서 보내는지, 핸드폰에서 보내는지를 헤더처럼 달아서, 각 화면에서 보기 좋은 형태의 답변을 내게」.
 - Evidence: 폰 폭 390 에는 넓은 표가 맞지 않는다. 앱은 폰 입력을 이미 안다(`recordPhoneInput`, `src/main/phone/phoneApi.ts:64`).
