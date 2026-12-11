@@ -263,6 +263,20 @@ test.describe('main-side check', () => {
         expect(isSkillInstalled('/h', () => false)).toBe(false)
         for (const path of skillInstallPaths('/h')) expect(isSkillInstalled('/h', (p) => p === path)).toBe(true)
         expect(isSkillInstalled('/h', (p) => p === '/h/.claude/skills/other/SKILL.md')).toBe(false)
+        // CLAUDE_CONFIG_DIR and CODEX_HOME are honoured when set, and ignored when unset or empty
+        expect(skillInstallPaths('/h', { CLAUDE_CONFIG_DIR: '/custom/claude/', CODEX_HOME: '/custom/codex' })).toEqual([
+            '/h/.claude/skills/climanager-session/SKILL.md',
+            '/h/.agents/skills/climanager-session/SKILL.md',
+            '/h/.codex/skills/climanager-session/SKILL.md',
+            '/h/.gemini/config/skills/climanager-session/SKILL.md',
+            '/h/.config/opencode/skills/climanager-session/SKILL.md',
+            '/custom/claude/skills/climanager-session/SKILL.md',
+            '/custom/codex/skills/climanager-session/SKILL.md'
+        ])
+        expect(skillInstallPaths('/h', { CLAUDE_CONFIG_DIR: '', CODEX_HOME: '   ' })).toEqual(skillInstallPaths('/h'))
+        expect(isSkillInstalled('/h', (p) => p === '/custom/claude/skills/climanager-session/SKILL.md', { CLAUDE_CONFIG_DIR: '/custom/claude' })).toBe(true)
+        expect(isSkillInstalled('/h', (p) => p === '/custom/codex/skills/climanager-session/SKILL.md', { CODEX_HOME: '/custom/codex' })).toBe(true)
+        expect(isSkillInstalled('/h', (p) => p === '/custom/claude/skills/climanager-session/SKILL.md', {})).toBe(false)
     })
 
     test('only Home: the folder step stays open; a session without a conversation id is not read', async () => {

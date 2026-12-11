@@ -24,6 +24,7 @@ export interface SetupWizardProps {
     onFolderAdded: (workspace: Workspace, added: boolean) => void
     onTurnOnControlApi: () => Promise<void>
     controlApiError: string | null
+    onControlApiRunning?: () => void
     onPhoneEnabled: (enabled: boolean) => void
     onDone: (result: WizardResult) => Promise<void>
 }
@@ -64,7 +65,7 @@ function StepList({ step, notes }: { step: Step; notes: (string | null)[] }) {
     )
 }
 
-export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOnControlApi, controlApiError, onPhoneEnabled, onDone }: SetupWizardProps) {
+export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOnControlApi, controlApiError, onControlApiRunning, onPhoneEnabled, onDone }: SetupWizardProps) {
     const layerRef = useRef<HTMLDivElement>(null)
     const dialogRef = useRef<HTMLDivElement>(null)
     const [step, setStep] = useState<Step>(0)
@@ -138,6 +139,7 @@ export function SetupWizard({ workspaces, previousAgent, onFolderAdded, onTurnOn
                 agent={agent}
                 onTurnOnControlApi={onTurnOnControlApi}
                 controlApiError={controlApiError}
+                onControlApiRunning={onControlApiRunning}
                 onBack={() => setStep(1)}
                 onBusyChange={setBusy}
                 onNext={() => {
