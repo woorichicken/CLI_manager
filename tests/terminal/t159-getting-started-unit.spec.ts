@@ -10,10 +10,12 @@ import {
     latchGettingStarted,
     readGettingStartedState,
     skillInstallPaths,
+    skillInstallPathsFor,
     stepsOf,
     type GettingStartedState
 } from '../../src/shared/gettingStarted'
 import { AgentCliChecker, GettingStarted, checkAgentClis, isSkillInstalled, parseAgentCliFake, type ShellRunner } from '../../src/main/GettingStarted'
+import { SkillInstaller } from '../../src/main/Onboarding'
 import type { Workspace } from '../../src/shared/types'
 
 /**
@@ -277,6 +279,33 @@ test.describe('main-side check', () => {
         expect(isSkillInstalled('/h', (p) => p === '/custom/claude/skills/climanager-session/SKILL.md', { CLAUDE_CONFIG_DIR: '/custom/claude' })).toBe(true)
         expect(isSkillInstalled('/h', (p) => p === '/custom/codex/skills/climanager-session/SKILL.md', { CODEX_HOME: '/custom/codex' })).toBe(true)
         expect(isSkillInstalled('/h', (p) => p === '/custom/claude/skills/climanager-session/SKILL.md', {})).toBe(false)
+        // Onboarding wizard / Settings › Agents SkillInstaller uses the same env overrides
+        expect(skillInstallPathsFor('claude', '/h', { CLAUDE_CONFIG_DIR: '/custom/claude' })).toContain('/custom/claude/skills/climanager-session/SKILL.md')
+        expect(skillInstallPathsFor('codex', '/h', { CODEX_HOME: '/custom/codex' })).toContain('/custom/codex/skills/climanager-session/SKILL.md')
+        expect(
+            new SkillInstaller({
+                shell: 'sh',
+                home: () => '/h',
+                env: () => ({ CLAUDE_CONFIG_DIR: '/custom/claude' }),
+                exists: (p) => p === '/custom/claude/skills/climanager-session/SKILL.md'
+            }).installedPath('claude')
+        ).toBe('/custom/claude/skills/climanager-session/SKILL.md')
+        expect(
+            new SkillInstaller({
+                shell: 'sh',
+                home: () => '/h',
+                env: () => ({ CODEX_HOME: '/custom/codex' }),
+                exists: (p) => p === '/custom/codex/skills/climanager-session/SKILL.md'
+            }).installedPath('codex')
+        ).toBe('/custom/codex/skills/climanager-session/SKILL.md')
+        expect(
+            new SkillInstaller({
+                shell: 'sh',
+                home: () => '/h',
+                env: () => ({}),
+                exists: (p) => p === '/custom/claude/skills/climanager-session/SKILL.md'
+            }).installedPath('claude')
+        ).toBeNull()
     })
 
     test('only Home: the folder step stays open; a session without a conversation id is not read', async () => {
