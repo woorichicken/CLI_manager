@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
 import { opencodeMeta, opencodeTerminalTitle, opencodeTurns } from '../../src/main/transcript/opencodeTranscript'
-import { readSession, sessionsIn, sessionsTitled, shouldClearOpencodeSession } from '../../src/main/transcript/opencodeStore'
+import { readSession, sessionsIn, sessionsTitled } from '../../src/main/transcript/opencodeStore'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { etimeSeconds, isInteractiveOpencode, namedSession, OpencodeSessionSync, opencodeStartCommand, parseOpenFiles, resumableCommand, type OpencodeProcess } from '../../src/main/OpencodeSessionSync'
@@ -350,29 +350,6 @@ test.describe('T194 OpenCode session sync', () => {
         expect(sessionsTitled(s.path, opencodeTerminalTitle(exact40))).toEqual(['ses_emoji40'])
         expect(opencodeTerminalTitle(cut41)).toBe(`OC | ${'b'.repeat(35)}🚀✨…`)
         expect(sessionsTitled(s.path, opencodeTerminalTitle(cut41))).toEqual(['ses_emoji41'])
-    })
-
-    test('code-review #210 nits: stale OpenCode session id clears only when default store is readable and no env override is set', () => {
-        const home = fs.mkdtempSync(path.join(root, 'home-'))
-        const storeDir = path.join(home, '.local', 'share', 'opencode')
-        fs.mkdirSync(storeDir, { recursive: true })
-        const s = storeV1('ses_alive1', storeDir)
-        s.db.close()
-        fs.renameSync(s.path, path.join(storeDir, 'opencode.db'))
-
-        expect(shouldClearOpencodeSession('ses_alive1', {}, home)).toBe(false)
-        expect(shouldClearOpencodeSession('ses_gone1', {}, home)).toBe(true)
-        expect(shouldClearOpencodeSession('ses_gone1', { OPENCODE_DB: 'custom.db' }, home)).toBe(false)
-        expect(shouldClearOpencodeSession('ses_gone1', { XDG_DATA_HOME: '/tmp/other' }, home)).toBe(false)
-
-        const noStoreHome = fs.mkdtempSync(path.join(root, 'nostore-'))
-        expect(shouldClearOpencodeSession('ses_gone1', {}, noStoreHome)).toBe(false)
-
-        const corruptHome = fs.mkdtempSync(path.join(root, 'corrupt-'))
-        const corruptDir = path.join(corruptHome, '.local', 'share', 'opencode')
-        fs.mkdirSync(corruptDir, { recursive: true })
-        fs.writeFileSync(path.join(corruptDir, 'opencode.db'), 'not a sqlite db')
-        expect(shouldClearOpencodeSession('ses_gone1', {}, corruptHome)).toBe(false)
     })
 
     test('code-review #210 nits: renderer resumeCommandFor keeps safe OpenCode options', () => {

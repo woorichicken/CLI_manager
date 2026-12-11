@@ -8,7 +8,7 @@
 import { existsSync } from 'fs'
 import { createRequire } from 'module'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
-import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_SESSION_ID, OPENCODE_TOOL_REF, opencodeDatabasePath, opencodeImages, opencodeTerminalTitle, opencodeTitleStart, opencodeToolText, type OpencodeMessage } from './opencodeTranscript'
+import { adaptOpencodeV2Message, OPENCODE_IMAGE_REF, OPENCODE_SESSION_ID, OPENCODE_TOOL_REF, opencodeImages, opencodeTerminalTitle, opencodeTitleStart, opencodeToolText, type OpencodeMessage } from './opencodeTranscript'
 
 type Row = Record<string, unknown>
 
@@ -240,27 +240,6 @@ export function image(path: string | null, sessionId: string, ref: string): { me
 export function hasSession(path: string | null, sessionId: string): boolean {
     if (!OPENCODE_SESSION_ID.test(sessionId)) return false
     return withStore(path, (db, schema) => sessionVersion(db, schema, sessionId) !== null) ?? false
-}
-
-/**
- * Whether the store is readable and holds `sessionId`, or `null` when the store itself cannot
- * be read (missing file, unsupported schema, or SQLite error — callers must preserve the binding).
- */
-export function sessionExistsInStore(path: string | null, sessionId: string): boolean | null {
-    try {
-        return withStore(path, (db, schema) => OPENCODE_SESSION_ID.test(sessionId) && sessionVersion(db, schema, sessionId) !== null)
-    } catch {
-        return null
-    }
-}
-
-/**
- * Clears a stored OpenCode binding on startup only when the app's default store is readable and
- * lacks `sessionId`, and neither `OPENCODE_DB` nor `XDG_DATA_HOME` redirects OpenCode elsewhere.
- */
-export function shouldClearOpencodeSession(sessionId: string, env: Record<string, string | undefined>, home: string): boolean {
-    if (env.OPENCODE_DB || env.XDG_DATA_HOME) return false
-    return sessionExistsInStore(opencodeDatabasePath(env, home), sessionId) === false
 }
 
 /** Every session whose terminal title OpenCode would make `terminalTitle` (a cut title stands for several). */
