@@ -5,7 +5,9 @@ import { createPortal } from 'react-dom'
 import { useShortcutHint } from '../utils/shortcutHints'
 import { memoDrawnAt, useMemoHost } from './memoHosts'
 import { pageTabInFront } from '../hooks/usePageTabFocus'
-import { MemoCommandMenu, useMemoCommands } from './MemoCommandMenu'
+import { MemoCommandMenu, useMemoCommands, useMemoReadCommands } from './MemoCommandMenu'
+import { commandPieces } from './ChatView/chatLib'
+import type { ChatCommand } from '../../../shared/conversation'
 
 interface SessionMemoProps {
     sessionId: string
@@ -75,6 +77,27 @@ export function splitMemoLinks(text: string): MemoSegment[] {
     }
     if (cursor < text.length) segments.push({ type: 'text', text: text.slice(cursor) })
     return segments
+}
+
+export type MemoReadPiece = MemoSegment | { type: 'command'; text: string }
+
+/**
+ * The reading view's pieces: links as splitMemoLinks finds them, and the session's `/skill` words painted as the Chat
+ * box paints them (commandPieces). Each line is read as its own message — the memo's `/` menu offers every command at
+ * a line's start too. A command word never overlaps a link: it stands after a space, a URL has none.
+ */
+export function memoReadPieces(text: string, commands: ChatCommand[] | null, codex: boolean): MemoReadPiece[] {
+    if (!commands || commands.length === 0) return splitMemoLinks(text)
+    const pieces: MemoReadPiece[] = []
+    const lines = text.split('\n')
+    lines.forEach((line, index) => {
+        for (const piece of commandPieces(line, commands, codex)) {
+            if (piece.command) pieces.push({ type: 'command', text: piece.text })
+            else pieces.push(...splitMemoLinks(piece.text))
+        }
+        if (index < lines.length - 1) pieces.push({ type: 'text', text: '\n' })
+    })
+    return pieces
 }
 
 /** "docs.example.com/…/page-name": host plus the last path piece, about LINK_DISPLAY_MAX_CHARS long. */
@@ -318,6 +341,8 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         // `/` offers the session's commands, as in the Chat box (fb-1204 577a424b)
         const [caret, setCaret] = useState(0)
         const readCaret = (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart ?? 0)
+        const reading = isOpen && !isEditing && !!memo
+        const readCommands = useMemoReadCommands(sessionId, memo, reading)
         const commandMenu = useMemoCommands({
             sessionId,
             text: memo,
@@ -574,8 +599,10 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
                                 onKeyDown={handleReadViewKeyDown}
                                 className="w-full h-32 px-3 py-2 text-sm text-gray-200 whitespace-pre-wrap break-words overflow-y-auto cursor-text outline-none"
                             >
-                                {splitMemoLinks(memo).map((segment, index) => segment.type === 'text' ? (
+                                {memoReadPieces(memo, readCommands.commands, readCommands.codex).map((segment, index) => segment.type === 'text' ? (
                                     <React.Fragment key={index}>{segment.text}</React.Fragment>
+                                ) : segment.type === 'command' ? (
+                                    <span key={index} data-memo-command className="text-blue-300">{segment.text}</span>
                                 ) : (
                                     <a
                                         key={index}
