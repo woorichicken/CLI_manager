@@ -36,7 +36,7 @@ async function boxes(page: Page, selectors: string[]): Promise<{ selector: strin
     return out
 }
 
-test('T461 every control on the Map toolbar row is 28px tall and centred on one line', async () => {
+test('T461 the scope and view segments, the Focus chip and the find box are 28px tall on one line', async () => {
     ctx = await launchAppWithWorkspaces(
         [{ id: 'ws-t461', name: 'T461', path: fs.mkdtempSync(path.join(os.tmpdir(), 't461-')), sessions: [{ id: LEAD, name: '팀장' }, { id: WORKER, name: '작업' }] }],
         { settings: { showHomeWorkspace: false, showSessionStatus: false }, config: { sessionRelations: [{ from: LEAD, to: WORKER, kind: 'opened', at: 1 }] } }
@@ -60,4 +60,6 @@ test('T461 every control on the Map toolbar row is 28px tall and centred on one 
     await expect(map(page).locator('[data-map-view]')).toBeVisible()
     const around = await boxes(page, ['[data-map-scope]', '[data-map-view]'])
     for (const row of around) expect(row.height, `${row.selector} height (Around)`).toBe(28)
+    const pills = await boxes(page, ['[data-map-scope-all]', '[data-map-scope-around]', '[data-map-view-option="list"]'])
+    for (const row of pills) expect(row.height, `${row.selector} pill height`).toBe(pills[0].height)
 })

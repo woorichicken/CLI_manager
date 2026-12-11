@@ -113,10 +113,10 @@ export function MapToolbar(props: MapToolbarProps): React.ReactElement {
                 <button type="button" className={segmentItem(!aroundId)} onClick={onAll} aria-pressed={!aroundId} data-map-scope-all>
                     All sessions
                 </button>
-                <div className="relative" ref={pickerRef}>
+                <div className="relative h-full" ref={pickerRef}>
                     <button
                         type="button"
-                        className={`${segmentItem(Boolean(aroundId))} flex items-center gap-1 max-w-[260px]`}
+                        className={`${segmentItem(Boolean(aroundId))} gap-1 max-w-[260px]`}
                         aria-pressed={Boolean(aroundId)}
                         aria-expanded={picking}
                         title={aroundId ? 'Pick another session for the middle' : 'One session in the middle'}
