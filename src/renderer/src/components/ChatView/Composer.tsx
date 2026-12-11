@@ -237,7 +237,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         const pending = pendingCaret.current
         pendingCaret.current = null
         const element = box.current
-        if (!pending || !element || element.value !== pending.text) return
+        if (!pending || !element || element.value !== pending.text.replace(/\r\n?/g, '\n')) return
         element.focus()
         element.setSelectionRange(pending.caret, pending.caret)
     }, [caretRequest])
