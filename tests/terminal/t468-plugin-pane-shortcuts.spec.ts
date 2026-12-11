@@ -9,14 +9,14 @@ import { focusedFrameUrl, focusablePlugin, pluginConfig, pluginFrame, recordFram
 /**
  * T468 — the app's shortcuts with the keys inside a plugin's split pane (147a14f2), and what a document pane does.
  *
- *  - ⌘` (next pane) from the plugin's frame moves the keyboard to the session's terminal beside it
+ *  - ⌘` (next pane) is the page's (#357 review 2); ⌘B from the pane's frame is the app's
  *  - a person's own key: viewList bound to ⌘⇧Y switches the sidebar to List from the frame; ⌘2 (no longer bound) is
  *    left to the page
  *  - ⌘T and then a bare 1 within the chord's time: the template's session opens; the digit is not the page's
  *  - a document's split pane (climanager-doc:) is measured, not changed: main hands nothing over from it (asked of the
  *    team lead — the report says whether to extend it)
  *
- * Fails on the code before this change: main lets ⌘` through to the frame (prevented false) and hands nothing over.
+ * Fails on the code before this change: main lets ⌘B through to the frame (prevented false) and hands nothing over.
  */
 
 const SESSION = '46800000-0000-4000-8000-000000000001'
@@ -70,15 +70,25 @@ test('T468 keys in a plugin split pane: ⌘` leaves the frame, a person\'s own k
         await expect.poll(() => focusedFrameUrl(run)).toMatch(/^climanager-plugin:/)
     }
 
-    // ---- ⌘`: the keyboard leaves the frame for the terminal beside it ----
+    // ---- ⌘` is the page's (#357 review 2: under a plugin tab it moved a split pane out of sight) ----
     await focusFrame()
     await shot(page, 't468-1-pane-focused')
     await sendKey(run, '`', ['meta'])
-    await expect.poll(() => focusedFrameUrl(run)).toMatch(/^file:/)
-    await expect.poll(() => page.evaluate((id) => Boolean(document.activeElement?.closest(`[data-session-id="${id}"]`)), SESSION)).toBe(true)
     const pane = await takeFrameKeys(run)
-    expect(pane.keys.map((key) => key.prevented)).toEqual([true])
-    expect(pane.sends).toEqual(['plugin-frame-shortcut:`'])
+    expect(pane.keys.map((key) => key.prevented)).toEqual([false])
+    expect(pane.sends).toEqual([])
+
+    // ---- ⌘B from the pane's frame: the sidebar ----
+    await focusFrame()
+    await sendKey(run, 'b', ['meta'])
+    await expect(page.getByTestId('sidebar-header')).toHaveCount(0)
+    const sidebar = await takeFrameKeys(run)
+    expect(sidebar.keys.map((key) => key.prevented)).toEqual([true])
+    expect(sidebar.sends).toEqual(['plugin-frame-shortcut:b'])
+    await focusFrame()
+    await sendKey(run, 'b', ['meta'])
+    await expect(page.getByTestId('sidebar-header')).toHaveCount(1)
+    await takeFrameKeys(run)
 
     // ---- a person's own key: ⌘⇧Y is List now; ⌘2 is the page's ----
     await focusFrame()

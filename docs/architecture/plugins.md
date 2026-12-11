@@ -92,11 +92,11 @@ works from the page; a call that needs a key belongs in the server.
 
 Keys: while the person types in the page, the app's shortcuts that show something with the page in front still work
 (147a14f2) — the keys of the sessions and tabs (⌘[ ⌘] ⌥⌘[ ⌥⌘] ⌘⇧. ⌘⇧, ⌘⇧[ ⌘⇧] Close Tab ⌘⇧W), the views ⌘1–⌘5, the
-sidebar ⌘B and its search ⌘⇧S, Settings ⌘,, Related ⌘⇧L, the next split pane ⌘`, New session ⌘T and its template
-digit — a person's own bindings for them included (`FRAME_SHORTCUT_ACTIONS` in `src/shared/shortcutKeys.ts`). The
+sidebar ⌘B and its search ⌘⇧S, Settings ⌘,, Related ⌘⇧L, New session ⌘T and its template digit — a person's own bindings for them included (`FRAME_SHORTCUT_ACTIONS` in `src/shared/shortcutKeys.ts`). The
 page never sees those. Every other key is the page's: the memo's, the Chat's, the terminal's, Rename, the path keys and
-dictation (⌘J ⌘K ⌘F ⌘R ⌘⇧M …) — they would act on the session hidden under the page — and ⌘A ⌘C ⌘V ⌘X ⌘Z (±⇧), the
-arrows, Enter and Esc even if a binding names them. ⌘W closes the plugin's tab or pane, never the window.
+dictation (⌘J ⌘K ⌘F ⌘R ⌘⇧M …) and the next split pane ⌘` — they would act on the session or the panes hidden under
+the page — and ⌘A ⌘C ⌘V ⌘X ⌘Z (±⇧), the arrows, Enter and Esc even if a binding names them. With a page tab in
+front ⌘[ ⌘] go to the previous or next session, never to a split pane under the tab. ⌘W closes the plugin's tab or pane, never the window.
 
 ## Panel feedback: `window.climanager.feedback.open()`
 

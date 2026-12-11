@@ -193,18 +193,19 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
     }, [splitLayout, activeSplitIndex, onSetActiveSplitIndex])
 
     const navigateSession = useCallback((direction: 1 | -1) => {
-        // In split view, delegate to split pane navigation
-        if (splitLayout && splitLayout.sessionIds.length > 0) {
+        // In split view, delegate to split pane navigation — not under a page tab, where the panes are out of sight
+        if (splitLayout && splitLayout.sessionIds.length > 0 && !pageTabInFront) {
             navigateSplitPane(direction)
             return
         }
+        const currentSessionId = activeSession?.id ?? splitLayout?.sessionIds[activeSplitIndex] ?? null
 
         // Sidebar in All sessions: the row above or below on screen, not the workspace's own
         // order (dc11b60f). Off that view (folders, search results) the list is not registered.
         const visibleOrder = visibleAllSessionsOrder()
         if (visibleOrder) {
             // the Threads list (fb-1204 2a9e1ae0): a parent on screen with a thread beside it steps from that thread's row
-            const currentId = activeSession && visibleOrder.includes(activeSession.id) ? activeSession.id : selectedThreadRow() ?? activeSession?.id ?? null
+            const currentId = currentSessionId && visibleOrder.includes(currentSessionId) ? currentSessionId : selectedThreadRow() ?? currentSessionId
             const targetId = stepInOrder(visibleOrder, currentId, direction)
             // a thread row opens as its click does — the sessions passed in leave threads out
             if (targetId && openThreadRow(targetId)) return
@@ -223,15 +224,15 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         }
 
         const sessions = activeWorkspace.sessions
-        const currentIndex = activeSession
-            ? sessions.findIndex(s => s.id === activeSession.id)
+        const currentIndex = currentSessionId
+            ? sessions.findIndex(s => s.id === currentSessionId)
             : -1
         const nextIndex = currentIndex < 0
             ? 0
             : (currentIndex + direction + sessions.length) % sessions.length
         console.log(`[Shortcuts] navigateTab: ${currentIndex} → ${nextIndex} (${sessions[nextIndex]?.name})`)
         onSelectSession(activeWorkspace, sessions[nextIndex])
-    }, [activeWorkspace, activeSession, splitLayout, workspacesInSidebarOrder, onSelectSession, navigateSplitPane])
+    }, [activeWorkspace, activeSession, splitLayout, activeSplitIndex, pageTabInFront, workspacesInSidebarOrder, onSelectSession, navigateSplitPane])
 
     const navigateWorkspace = useCallback((direction: 1 | -1) => {
         const workspacesWithSessions = workspacesInSidebarOrder.filter(w => w.sessions.length > 0)

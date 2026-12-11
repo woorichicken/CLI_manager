@@ -50,7 +50,7 @@ function editsPageText(press: KeyPress): boolean {
 export const FRAME_SHORTCUT_ACTIONS: ReadonlySet<ShortcutAction> = new Set<ShortcutAction>([
     'nextSession', 'prevSession', 'sessionHistoryBack', 'sessionHistoryForward',
     'nextTab', 'prevTab', 'closeTab', 'closeSession',
-    'nextWorkspace', 'prevWorkspace', 'nextSplitPane', 'prevSplitPane',
+    'nextWorkspace', 'prevWorkspace',
     'toggleSidebar', 'toggleSettings', 'searchSessions', 'newSession', 'toggleRelated',
     'viewFolders', 'viewList', 'viewTree', 'openBoard', 'openMap',
 ])

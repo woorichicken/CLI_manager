@@ -36,14 +36,13 @@ test.describe('T466 frame shortcut keys', () => {
         expect(frameShortcutFor(press('b', 'KeyB', cmd), table, true)).toBe('toggleSidebar')
         expect(frameShortcutFor(press(',', 'Comma', cmd), table, true)).toBe('toggleSettings')
         expect(frameShortcutFor(press('S', 'KeyS', { ...cmd, shiftKey: true }), table, true)).toBe('searchSessions')
-        expect(frameShortcutFor(press('`', 'Backquote', cmd), table, true)).toBe('nextSplitPane')
         expect(frameShortcutFor(press('t', 'KeyT', cmd), table, true)).toBe('newSession')
         expect(frameShortcutFor(press('w', 'KeyW', cmd), table, true)).toBe('closeSession')
         // a Korean input source: the letter the key types is 'ㅠ', its place is KeyB
         expect(frameShortcutFor(press('ㅠ', 'KeyB', cmd), table, true)).toBe('toggleSidebar')
     })
 
-    test('keys for the session hidden under the page stay the page\'s (#357 review): memo, Chat, terminal, Rename, paths, dictation', () => {
+    test('keys for the session hidden under the page stay the page\'s (#357 review): memo, Chat, terminal, Rename, paths, dictation, the split pane ⌘`', () => {
         const pageKeys: [string, string, Partial<KeyPress>][] = [
             ['j', 'KeyJ', cmd], ['ㅓ', 'KeyJ', cmd], ['k', 'KeyK', cmd], ['f', 'KeyF', cmd], ['r', 'KeyR', cmd],
             ['M', 'KeyM', { ...cmd, shiftKey: true }], ['I', 'KeyI', { ...cmd, shiftKey: true }], ['D', 'KeyD', { ...cmd, shiftKey: true }],
@@ -52,10 +51,11 @@ test.describe('T466 frame shortcut keys', () => {
             ['O', 'KeyO', { ...cmd, shiftKey: true }], ['E', 'KeyE', { ...cmd, shiftKey: true }],
             ['ç', 'KeyC', { ...cmd, altKey: true }], ['˜', 'KeyN', { ...cmd, altKey: true }], ['Backspace', 'Backspace', { ...cmd, altKey: true }],
             ['ArrowLeft', 'ArrowLeft', { ...cmd, altKey: true }], ['J', 'KeyJ', { ...cmd, shiftKey: true }],
-            ['P', 'KeyP', { ...cmd, shiftKey: true }], ['p', 'KeyP', cmd], ['F', 'KeyF', { ...cmd, shiftKey: true }]
+            ['P', 'KeyP', { ...cmd, shiftKey: true }], ['p', 'KeyP', cmd], ['F', 'KeyF', { ...cmd, shiftKey: true }],
+            ['`', 'Backquote', cmd], ['~', 'Backquote', { ...cmd, shiftKey: true }]
         ]
         for (const [key, code, mods] of pageKeys) expect(frameShortcutFor(press(key, code, mods), table, true), `${JSON.stringify(mods)} ${key}`).toBeNull()
-        for (const action of ['toggleMemo', 'clearSession', 'findInChat', 'renameSession', 'toggleChatView', 'focusChatInput', 'toggleDictation', 'revealInFinder', 'openInEditor', 'chatOnlyMine', 'chatHideAgents', 'memoCopyPage', 'toggleChecklists', 'fileSearch', 'toggleTabPin'] as const) {
+        for (const action of ['toggleMemo', 'clearSession', 'findInChat', 'renameSession', 'toggleChatView', 'focusChatInput', 'toggleDictation', 'revealInFinder', 'openInEditor', 'chatOnlyMine', 'chatHideAgents', 'memoCopyPage', 'toggleChecklists', 'fileSearch', 'toggleTabPin', 'nextSplitPane', 'prevSplitPane'] as const) {
             expect(FRAME_SHORTCUT_ACTIONS.has(action)).toBe(false)
         }
     })
