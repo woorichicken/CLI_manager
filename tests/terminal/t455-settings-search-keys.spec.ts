@@ -10,7 +10,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult } from './helpers'
  *  - ⌘J → Toggle Memo (the default); ⌥⌘C → Copy Memo Page; a key the person rebound (⌘⇧U) shows its new action;
  *  - a key nothing uses says so; a row opens Keyboard at that shortcut;
  *  - typing a letter goes back to the word search; Esc clears the key first and only then leaves;
- *  - ⌘A selects the box's text (no key result), ⌘F still focuses the box;
+ *  - ⌘A selects the box's text (no key result, on a Korean layout too), ⌘← ⌘→ ⌘⌫ keep the text, ⌘F still focuses the box;
  *  - the key is shown only: ⌘J does not open the memo behind Settings (as before).
  *
  * FB1212_SHOTS=<dir> (+ FB1212_LABEL) saves the list before the checks. Fails on the code before this change: a ⌘ key
@@ -106,6 +106,25 @@ test('T455 623983b4: a ⌘ key in the Settings search shows the shortcut bound t
     await page.keyboard.press('Meta+f')
     await expect(search).toBeFocused()
     await expect(modal.getByTestId('settings-search-pressed')).toHaveCount(0)
+
+    // ⌘← ⌘→ ⌘⌫ move or delete in the text; they never wipe it for a key result (review of #349)
+    await search.fill('memo')
+    for (const key of ['Meta+ArrowLeft', 'Meta+ArrowRight', 'Meta+ArrowUp', 'Meta+ArrowDown', 'Meta+Home', 'Meta+End']) {
+        await page.keyboard.press(key)
+        await expect(search, key).toHaveValue('memo')
+        await expect(modal.getByTestId('settings-search-pressed'), key).toHaveCount(0)
+    }
+    await page.keyboard.press('Meta+Backspace')
+    await expect(modal.getByTestId('settings-search-pressed')).toHaveCount(0)
+    // a Korean layout reports ⌘A as «ㅁ» (code KeyA): still the box's select-all, not a key result
+    await search.fill('memo')
+    await search.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅁ', code: 'KeyA', metaKey: true, bubbles: true, cancelable: true })))
+    await expect(search).toHaveValue('memo')
+    await expect(modal.getByTestId('settings-search-pressed')).toHaveCount(0)
+    // …and ⌘J on it («ㅓ», code KeyJ) is still Toggle Memo
+    await search.fill('')
+    await search.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', metaKey: true, bubbles: true, cancelable: true })))
+    await expect.poll(() => shownActions(modal)).toEqual(['toggleMemo'])
 
     // a row opens Keyboard at that shortcut
     await search.fill('')

@@ -25,8 +25,10 @@ const SHORTCUTS_SHOWN = 3
 /** The «+N more» key of the Shortcuts group (the others are keyed by their tab). */
 const SHORTCUTS_GROUP = 'shortcuts'
 
-/** ⌘ keys the search box keeps for its text (select all, copy, paste, cut, undo): pressing one there finds nothing. */
+/** ⌘ letters the search box keeps for its text (select all, copy, paste, cut, undo): pressing one there finds nothing. */
 const TEXT_BOX_KEYS = new Set(['a', 'c', 'v', 'x', 'z'])
+/** Keys that move the caret or delete with ⌘ (and ⌥⌘) in a text box — kept by the box whatever else is held. */
+const CARET_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Backspace', 'Delete', 'Home', 'End'])
 
 const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Shift', 'Alt'])
 
@@ -38,11 +40,13 @@ export interface PressedKeys {
 
 /**
  * The shortcuts a ⌘ key pressed in the search box would run — matched as the app matches them, so a key the person
- * rebound shows its new action. Null for a key the box keeps: a plain or ⇧ letter, a lone modifier, ⌘A/C/V/X/Z.
+ * rebound shows its new action. Null for a key the box keeps: a plain or ⇧ letter, a lone modifier, ⌘A/C/V/X/Z (on any layout), a caret or delete key.
  */
 export function pressedShortcut(event: KeyboardEvent, shortcuts: KeyboardShortcutMap): PressedKeys | null {
-    if (MODIFIER_KEYS.has(event.key) || !hasPrimaryModifier(event) || hasTerminalOnlyModifier(event)) return null
-    const key = (event.altKey && keyFromCode(event.code)) || event.key
+    if (event.isComposing || MODIFIER_KEYS.has(event.key) || !hasPrimaryModifier(event) || hasTerminalOnlyModifier(event)) return null
+    if (CARET_KEYS.has(event.key)) return null
+    // The physical key first: a Korean layout reports ⌘A as «ㅁ», and ⌥ turns letters into symbols.
+    const key = keyFromCode(event.code) || event.key
     if (!event.altKey && TEXT_BOX_KEYS.has(key.toLowerCase())) return null
     const modifiers: KeyBinding['modifiers'] = ['mod']
     if (event.shiftKey) modifiers.push('shift')
