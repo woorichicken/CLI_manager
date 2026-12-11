@@ -8,6 +8,7 @@ import type { AgentConversationList, AgentConversationConnectInput, AgentConvers
 import type { PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { ShellPeek } from '../shared/terminalStyle'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -98,6 +99,7 @@ const api = {
     getAppVersion: (): Promise<string> => ipcRenderer.invoke('get-app-version'),
     feedbackRelay: (request: FeedbackRelayRequest): Promise<FeedbackRelayResponse> => ipcRenderer.invoke('feedback-relay', request),
     feedbackTerminalContext: (sessionId: string | null): Promise<FeedbackTerminalContext> => ipcRenderer.invoke('feedback-terminal-context', sessionId),
+    shellPeek: (sessionId: string): Promise<ShellPeek> => ipcRenderer.invoke('shell-peek', sessionId),
     reportFeedbackMode: (on: boolean): void => ipcRenderer.send('feedback-mode', on),
     setHeaderCompact: (compact: boolean): void => ipcRenderer.send('window-header-compact', compact),
 
