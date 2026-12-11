@@ -7,6 +7,7 @@
  */
 
 import { SHORTCUT_GROUP_NAMES, SHORTCUT_LABELS, type ShortcutAction } from '../../../shared/types'
+import { WHATS_NEW_ITEMS } from './WhatsNew/whatsNewItems'
 
 export type SettingsCategory =
     | 'general'
@@ -25,6 +26,7 @@ export type SettingsCategory =
     | 'plugins'
     | 'remote-hosts'
     | 'developer'
+    | 'guide'
 
 export interface SettingsEntry {
     category: SettingsCategory
@@ -90,7 +92,11 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'port-monitoring', title: 'Port Filter', keywords: 'filter' },
     { category: 'port-monitoring', title: 'Ignored Items', keywords: 'ignore ignored' },
     { category: 'port-monitoring', title: 'Action Logs', keywords: 'log logs kill' },
-    { category: 'loop', title: 'Loop Detection', keywords: 'loop repeat autocron' }
+    { category: 'loop', title: 'Loop Detection', keywords: 'loop repeat autocron' },
+    { category: 'guide', title: 'Guide', keywords: 'guide help how to use tutorial learn manual features what\'s new show me' },
+    { category: 'guide', title: 'Keyboard shortcuts', keywords: 'guide help shortcuts keys' },
+    // the Guide draws every What's new row under its own title
+    ...WHATS_NEW_ITEMS.map((item): SettingsEntry => ({ category: 'guide', title: item.title, keywords: `guide help ${item.tip}` }))
 ]
 
 /**
