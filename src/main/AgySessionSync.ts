@@ -42,6 +42,8 @@ export interface AgySessionSyncDeps {
     storedLinks?: () => ReadonlyMap<string, StoredLink>
     intervalMs?: number
     fullScanMs?: number
+    /** timeout for `ps` and `lsof` subprocesses; `EXEC_TIMEOUT_MS` by default */
+    execTimeoutMs?: number
     /** the process table; `ps` by default */
     processes?: () => Promise<AgyProcess[]>
     /** files a process holds open; `lsof` by default */
@@ -50,6 +52,8 @@ export interface AgySessionSyncDeps {
 
 const DEFAULT_INTERVAL_MS = 5_000
 const DEFAULT_FULL_SCAN_MS = 30_000
+/** ps and lsof must not hold a tick forever (e.g. a stalled network mount): time out so the next tick runs. */
+export const EXEC_TIMEOUT_MS = 10_000
 /** An agy run deeper under the shell than this is not the terminal's agent (a tool it started, say). */
 const MAX_DEPTH = 4
 const LOCK = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.lock$/i
@@ -114,10 +118,9 @@ export class AgySessionSync {
         const ptyPids = this.deps.ptyPids()
         if (ptyPids.size === 0) return
         if (mark === this.folderMark && now - this.scannedAt < (this.deps.fullScanMs ?? DEFAULT_FULL_SCAN_MS)) return
-        const rows = await (this.deps.processes ?? readProcesses)()
+        const timeout = this.deps.execTimeoutMs ?? EXEC_TIMEOUT_MS
+        const rows = await (this.deps.processes ? this.deps.processes() : readProcesses(timeout))
         if (rows.length === 0) return // ps failed: next tick tries again
-        this.folderMark = mark
-        this.scannedAt = now
         const parents = new Map(rows.map((row) => [row.pid, row.ppid]))
         // the saved links, read once and only when a repeat is about to be skipped
         let links: ReadonlyMap<string, StoredLink> | undefined | null = null
@@ -132,15 +135,28 @@ export class AgySessionSync {
             }
             return Boolean(link.cliSessionId) && this.reportedFrom.get(terminalId) === process
         }
+        let incomplete = false
         for (const row of rows) {
             if (!isInteractiveAgy(row.args)) continue
             const terminalId = terminalOf(row.pid, parents, ptyPids)
             if (!terminalId) continue
-            const id = lockedConversation(await (this.deps.openFiles ?? readOpenFiles)(row.pid), folders)
+            let files: string[]
+            try {
+                files = await (this.deps.openFiles ? this.deps.openFiles(row.pid) : readOpenFiles(row.pid, timeout))
+            } catch (error) {
+                console.warn('[AgySessionSync] lsof failed:', error)
+                incomplete = true
+                continue
+            }
+            const id = lockedConversation(files, folders)
             if (!id || repeat(terminalId, id, String(row.pid))) continue
             this.reported.set(terminalId, id)
             this.reportedFrom.set(terminalId, String(row.pid))
             this.deps.onConversation(terminalId, id, resumableCommand(row.args))
+        }
+        if (!incomplete) {
+            this.folderMark = mark
+            this.scannedAt = now
         }
     }
 }
@@ -213,9 +229,9 @@ function terminalOf(pid: number, parents: Map<number, number>, ptyPids: Map<numb
     return null
 }
 
-function readProcesses(): Promise<AgyProcess[]> {
+function readProcesses(timeout = EXEC_TIMEOUT_MS): Promise<AgyProcess[]> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+        execFile('ps', ['-axww', '-o', 'pid=,ppid=,args='], { maxBuffer: 16 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
             if (error) return resolve([])
             const rows: AgyProcess[] = []
             for (const line of stdout.split('\n')) {
@@ -227,9 +243,12 @@ function readProcesses(): Promise<AgyProcess[]> {
     })
 }
 
-function readOpenFiles(pid: number): Promise<string[]> {
-    return new Promise((resolve) => {
-        execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { maxBuffer: 8 * 1024 * 1024 }, (_error, stdout) => {
+function readOpenFiles(pid: number, timeout = EXEC_TIMEOUT_MS): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+        execFile('lsof', ['-a', '-p', String(pid), '-Fn'], { maxBuffer: 8 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
+            if (error && (error.killed || error.signal === 'SIGKILL' || error.signal === 'SIGTERM' || error.code === 'ETIMEDOUT')) {
+                return reject(error)
+            }
             // lsof exits 1 when some descriptors could not be read: what it printed still counts
             resolve((stdout ?? '').split('\n').filter((line) => line.startsWith('n')).map((line) => line.slice(1)))
         })
