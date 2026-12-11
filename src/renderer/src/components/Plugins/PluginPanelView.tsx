@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
-import { PLUGIN_CALL_MESSAGE, PLUGIN_FEEDBACK_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../../../shared/plugins'
+import { PLUGIN_CALL_MESSAGE, PLUGIN_FEEDBACK_MESSAGE, PLUGIN_LOG_MESSAGE, PLUGIN_PANEL_LOG_INPUT_MAX, PLUGIN_PANEL_SANDBOX, PLUGIN_RESULT_MESSAGE } from '../../../../shared/plugins'
 
 interface PluginPanelViewProps {
     pluginId: string
@@ -48,15 +48,18 @@ export function PluginPanelView({ pluginId, reloadKey, onFrameFocus, frameRef, o
                 return
             }
             if (data.type === PLUGIN_LOG_MESSAGE) {
-                if (typeof data.text === 'string' && data.text.trim()) {
-                    // bridge caps at 20/s + 1 summary; guard IPC here too against raw postMessage loops
-                    const now = Date.now()
-                    if (now - logBudget.current.windowStart >= 1000) {
-                        logBudget.current = { windowStart: now, count: 0 }
-                    }
-                    if (logBudget.current.count < 25) {
-                        logBudget.current.count++
-                        void window.api.logPluginPanelError(pluginId, data.text).catch(() => undefined)
+                if (typeof data.text === 'string') {
+                    const clipped = data.text.slice(0, PLUGIN_PANEL_LOG_INPUT_MAX)
+                    if (clipped.trim()) {
+                        // bridge caps at 20/s + 1 summary; guard IPC here too against raw postMessage loops
+                        const now = Date.now()
+                        if (now - logBudget.current.windowStart >= 1000) {
+                            logBudget.current = { windowStart: now, count: 0 }
+                        }
+                        if (logBudget.current.count < 25) {
+                            logBudget.current.count++
+                            void window.api.logPluginPanelError(pluginId, clipped).catch(() => undefined)
+                        }
                     }
                 }
                 return
