@@ -1153,16 +1153,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
   "Connect to AI")를 적어 뒀다.
 - Owner: Human Review
 
-### `src/main/index.ts` — 앱을 재시작하면 AI 세션의 돌던 작업과 화면이 사라진다
-- Discovered: 2026-09-30, "노트북이 꺼지면 연결이 끊긴다"를 조사하며
-- Why deferred: 이번 범위는 잠자기까지였다(잠자기는 `t20-control-api-sleep.spec.ts` 로 고정).
-- Trigger: 재시작 후 AI 가 세션을 이어받아야 할 때
-- Evidence: 재시작 후 `aiControl` 과 세션 id 는 남지만 pty 는 새로 뜨고 미러는 비어 있다. AI 는 빈 화면을 idle 로 읽을 수
-  있다. 제안: 세션 응답에 "재시작됨" 표시, AI 세션은 `--resume` 으로 다시 띄우기. `clearAllCliSessionIds()`
-  (`src/main/index.ts` 849행 부근)는 정의만 있고 호출처가 없어 대화 id 는 종료 때 지워지지 않는다.
-- Update 2026-10-13: 화면은 이제 돌아온다 — 미러가 디스크 히스토리로 시작해서 AI 가 빈 화면 대신 복원본과 "Restored from previous session" 줄을 읽는다(0008). 돌던 작업이 멈추는 건 그대로다.
-- Owner: 없음
-
 ### 개선안 — Control API 로 세션 메모 쓰기
 - Discovered: 2026-09-29, API 응답에 `memo`(읽기 전용)를 추가하면서
 - Why deferred: 쓰기는 AI 가 사용자가 적은 메모를 바꾸게 되는 일이라 허용 여부가 사람 결정이다.
@@ -1268,14 +1258,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Why deferred: 사람 결정(2026-10-27 지시문 「화면의 「넘기기」 고르기는 범위 밖」).
 - Trigger: 사람이 손으로 닫은 세션의 Related 가 사라졌다는 말이 나올 때.
 - Fix direction: 닫기 확인 상자(또는 Related 창)에 「Hand relations to…」 세션 고르기 → 같은 `inherit`. 반나절.
-- Owner: 없음
-
-### 헤더 「상위 세션」 바로가기는 끌어 넣은(손 짝) 부모를 따르지 않는다
-- Discovered: 2026-10-29 fb-1028, 제보 9fa825e7(끌어 넣은 자리 = 부모) 작업 세션 B.
-- Evidence: 1.22.0 부터 사이드바 Tree·Related 창은 손으로 끌어 넣은 짝을 부모→자식으로 그리고 손 짝이 연 세션을 이긴다(`splitTreeRelations`). 헤더 ↑ 바로가기(`parentSessionsOf`, `SessionNavButtons.tsx`)는 여전히 `manual` 을 빼고 「이 세션을 연 세션」만 본다 — 끌어 옮긴 세션에서 트리 부모와 ↑ 가 다른 곳을 가리킨다. 버튼 글도 "the session that opened this one" 이라 의미로는 맞다.
-- Why deferred: 그 파일들(App.tsx·SessionNavButtons)이 이번 브랜치 몫이 아니었고, 제보가 사이드바·Related 창만 말했다.
-- Trigger: 끌어 옮긴 세션에서 ↑ 가 트리와 다른 세션으로 간다는 제보.
-- Fix direction: `parentSessionsOf` 가 `splitTreeRelations` 의 부모를 쓰고 버튼 글을 「위 세션」으로. T50 갱신.
 - Owner: 없음
 
 ### 터미널 ⌘-클릭 링크는 한글 파일명·이미지 확장자·끊긴 경로를 잡지 않는다
