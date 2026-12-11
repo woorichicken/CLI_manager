@@ -467,6 +467,7 @@ main 이 로드 중 죽고 앱 구동 시험마다 `electron.launch` 가 180초�
   - T13 워크트리 숨김 — 설정 토글이 저장값이 아니라 **사이드바**를 바꾸는지
   - T14 터미널 링크 — OSC 8 링크가 `shell.openExternal`까지 도달하는지, 파일경로는 수식키 없이
     클릭했을 때 에디터를 띄우지 **않는지**. 둘 다 끝단(main의 shell / 가짜 에디터 스크립트)에서 본다
+    · ⌘-클릭한 그림·문서(한글 `.jpg`·`.pdf`)는 `shell.openPath`(가로챔)로 Mac 기본 앱·에디터 안 부름, 줄 번호가 붙은 `.pdf:3` 은 에디터(IPC `open-terminal-file-link`, 판정 `shared/fileKinds.ts` `opensInOwnApp` — T441 유닛이 링크 패턴의 확장자 전부를 나눔)
   - T15 AI Control API — 모의 에이전트(`agent-mock.cjs`)를 API로 열고·입력·대기·읽기·회수·닫기까지,
     사용자가 연 세션 읽기·입력·이름 변경·닫기, `release` 가 `wait`를 끊는지(세션 메뉴엔 Disconnect AI 없음)와 그 뒤 재접속,
     그리고 토큰/Host/Origin 거부. 판정은 프로그램이 찍은 `ANSWER[n]`·사이드바 DOM·config.json

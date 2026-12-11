@@ -85,7 +85,7 @@ import { BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from 
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
-import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
+import { BROWSER_PAGE_EXTENSIONS, opensInOwnApp } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import type { PluginManager } from './plugins/PluginManager'
@@ -4089,13 +4089,50 @@ app.whenReady().then(async () => {
 
     // Open specific file in editor (with optional line/column)
     // Used for Cmd+Click on file paths in terminal
-    ipcMain.handle('open-file-in-editor', async (
-        _,
+    /** A path as a terminal or a tool prints it: `~/…`, absolute, project-root (`/src/x.ts` under the workspace) or relative. */
+    function resolveOpenTarget(filePath: string, baseCwd: string): string | null {
+        let target = filePath
+        if (target.startsWith('~/')) target = path.join(os.homedir(), target.slice(2))
+        else if (target === '~') target = os.homedir()
+        if (!path.isAbsolute(target)) {
+            const relative = path.resolve(baseCwd, target)
+            return existsSync(relative) ? relative : null
+        }
+        if (existsSync(target)) return target
+        const underProject = path.join(baseCwd, target)
+        return existsSync(underProject) ? underProject : null
+    }
+
+    ipcMain.handle('open-terminal-file-link', async (
+        _e,
+        filePath: unknown,
+        baseCwd: unknown,
+        line?: unknown,
+        column?: unknown
+    ): Promise<{ success: boolean; error?: string }> => {
+        if (typeof filePath !== 'string' || typeof baseCwd !== 'string') return { success: false, error: 'Bad path' }
+        const lineNumber = typeof line === 'number' && Number.isSafeInteger(line) && line > 0 ? line : undefined
+        const columnNumber = typeof column === 'number' && Number.isSafeInteger(column) && column > 0 ? column : undefined
+        if (lineNumber !== undefined || !opensInOwnApp(filePath)) {
+            return openFileInEditor(filePath, baseCwd, lineNumber, columnNumber)
+        }
+        const target = resolveOpenTarget(filePath, baseCwd)
+        if (!target) return { success: false, error: `File not found: ${filePath}` }
+        try {
+            if (!statSync(target).isFile()) return { success: false, error: `Not a file: ${filePath}` }
+        } catch (e) {
+            return { success: false, error: (e as Error).message }
+        }
+        const error = await shell.openPath(target)
+        return error ? { success: false, error } : { success: true }
+    })
+
+    async function openFileInEditor(
         filePath: string,
         baseCwd: string,
         line?: number,
         column?: number
-    ): Promise<{ success: boolean; error?: string }> => {
+    ): Promise<{ success: boolean; error?: string }> {
         console.log('[open-file-in-editor] ===== START =====')
         console.log('[open-file-in-editor] Input:', { filePath, baseCwd, line, column })
 
@@ -4103,55 +4140,15 @@ app.whenReady().then(async () => {
             const settings = store.get('settings') as UserSettings
             const editor = settings?.defaultEditor || 'vscode'
 
-            // 1. Resolve path - try multiple strategies
-            let absolutePath = filePath
-            let found = false
-
-            // Strategy 0: Expand ~ to home directory
-            if (absolutePath.startsWith('~/')) {
-                absolutePath = path.join(os.homedir(), absolutePath.slice(2))
-            } else if (absolutePath === '~') {
-                absolutePath = os.homedir()
-            }
-
-            // Strategy 1: If absolute path (including expanded ~), check if exists
-            if (path.isAbsolute(absolutePath)) {
-                console.log('[open-file-in-editor] Path is absolute, checking if exists...')
-                console.log('[open-file-in-editor] File exists?', existsSync(absolutePath))
-                if (existsSync(absolutePath)) {
-                    found = true
-                    console.log('[open-file-in-editor] ✓ Found with Strategy 1 (absolute path)')
-                } else {
-                    // Strategy 2: Treat as project-root relative (e.g., /jcon/api/... -> cwd/jcon/api/...)
-                    const cwdRelative = path.join(baseCwd, absolutePath)
-                    console.log('[open-file-in-editor] Trying Strategy 2 (cwd relative):', cwdRelative)
-                    console.log('[open-file-in-editor] File exists?', existsSync(cwdRelative))
-                    if (existsSync(cwdRelative)) {
-                        absolutePath = cwdRelative
-                        found = true
-                        console.log('[open-file-in-editor] ✓ Found with Strategy 2')
-                    }
-                }
-            } else {
-                // Strategy 3: Relative path from cwd
-                absolutePath = path.resolve(baseCwd, absolutePath)
-                console.log('[open-file-in-editor] Trying Strategy 3 (resolve):', absolutePath)
-                found = existsSync(absolutePath)
-                console.log('[open-file-in-editor] File exists?', found)
-                if (found) {
-                    console.log('[open-file-in-editor] ✓ Found with Strategy 3')
-                }
-            }
-
-            // 2. Check if file exists
-            if (!found) {
+            const absolutePath = resolveOpenTarget(filePath, baseCwd)
+            if (!absolutePath) {
                 console.log('[open-file-in-editor] ✗ File not found!')
                 return { success: false, error: `File not found: ${filePath}` }
             }
 
             console.log('[open-file-in-editor] Final absolutePath:', absolutePath)
 
-            // 3. Get editor command
+            // Get editor command
             let command: string
             if (editor === 'custom') {
                 const customPath = settings?.customEditorPath
@@ -4171,7 +4168,7 @@ app.whenReady().then(async () => {
                 }
             }
 
-            // 4. Build command with project folder + file
+            // Build command with project folder + file
             // VSCode, Cursor support: code /project -g file:line:column
             const escapedPath = absolutePath.replace(/'/g, "'\\''")
             const escapedCwd = baseCwd.replace(/'/g, "'\\''")
@@ -4201,7 +4198,11 @@ app.whenReady().then(async () => {
             console.error('[open-file-in-editor] Error:', e.message)
             return { success: false, error: e.message }
         }
-    })
+    }
+
+    ipcMain.handle('open-file-in-editor', (_e, filePath: string, baseCwd: string, line?: number, column?: number) =>
+        openFileInEditor(filePath, baseCwd, line, column)
+    )
 
     // ---------------------------------------------------------------------
     // Agent integration IPC

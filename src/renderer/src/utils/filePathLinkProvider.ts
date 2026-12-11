@@ -8,7 +8,7 @@ import { stitchPathRows, type PathBuffer } from './terminalPathSelection'
  */
 
 // File extensions to recognize: code + images + documents (longer extensions first to avoid partial matches)
-const FILE_EXTENSIONS =
+export const FILE_EXTENSIONS =
     'tsx|jsx|cjs|mjs|cts|mts|ts|js|json|mdx|md|scss|sass|less|css|html|htm|vue|svelte|py|rb|go|rs|java|kt|swift|cpp|hpp|cs|c|h|bash|zsh|sh|fish|yaml|yml|toml|ini|env|sql|graphql|prisma|php' +
     '|jpeg|jpg|png|gif|webp|avif|heic|heif|svg|ico|bmp|tiff|tif' +
     '|pdf|docx|doc|xlsx|xls|pptx|ppt|hwpx|hwp|csv|tsv|txt|rtf|xml|log'
@@ -186,7 +186,7 @@ class FilePathLinkProvider implements ILinkProvider {
  */
 export function registerFilePathLinks(term: Terminal, cwd: string): IDisposable {
     const handler = (path: string, line?: number, column?: number) => {
-        window.api.openFileInEditor(path, cwd, line, column)
+        window.api.openTerminalFileLink(path, cwd, line, column)
             .then((result) => {
                 if (!result.success) {
                     console.warn('[FilePathLink] Failed to open file:', result.error)
