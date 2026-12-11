@@ -90,6 +90,11 @@ prefix so the panel token never leaks; sandbox flags and CSP stay unchanged). `l
 navigate the frame. Sources are the plugin's own folder; `connect-src` is `network`. A web API answering the `null` origin
 works from the page; a call that needs a key belongs in the server.
 
+Keys: while the person types in the page, the app's own shortcuts still work (147a14f2). A press with ⌘ (Ctrl off macOS)
+that the app's shortcut table names — a person's own bindings included — is the app's: the page never sees it (⌘J, ⌘B,
+⌘1–⌘5, ⌘[ ⌘], ⌘⇧. …; ⌘T and its template digit). Every other key is the page's, and so are ⌘A ⌘C ⌘V ⌘X ⌘Z (±⇧), the
+arrows, Enter and Esc even if a binding names them. ⌘W closes the plugin's tab or pane, never the window.
+
 ## Panel feedback: `window.climanager.feedback.open()`
 
 The app gives every panel a way for the person to say «this spot is wrong» to whoever is fixing the plugin (decision 0016,

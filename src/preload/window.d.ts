@@ -390,6 +390,7 @@ declare global {
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
+            onPluginFrameShortcut: (callback: (press: import('../shared/shortcutKeys').KeyPress & { repeat: boolean }) => void) => () => void
         }
     }
 }
