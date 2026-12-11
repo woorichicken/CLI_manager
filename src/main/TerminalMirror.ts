@@ -1,4 +1,4 @@
-import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IBufferCell, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
 // electron-vite resolves "module" first. The file path is its real CommonJS
@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 // Same reason as above: bundled by file so the packaged app does not need it in node_modules.
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
+import { runStyle, sameRunStyle, trimLineEnd, lineText, type CellColor, type CellStyle, type StyledLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
 import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
@@ -451,6 +452,33 @@ export class TerminalMirror {
             else lines.push(text)
         }
         return trimTrailingBlank(lines.map((text) => text.trimEnd())).slice(-count)
+    }
+
+    /** `logicalTail` with the colours and marks the program drew, for a read-only copy of the screen. */
+    styledLogicalTail(id: string, count: number): StyledLine[] {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return []
+        const buffer = mirror.term.buffer.active
+        const cell = buffer.getNullCell()
+        const lines: StyledLine[] = []
+        for (let i = 0; i < buffer.length; i++) {
+            const line = buffer.getLine(i)
+            const runs: StyledLine = line?.isWrapped && lines.length > 0 ? lines[lines.length - 1] : []
+            if (!line?.isWrapped || lines.length === 0) lines.push(runs)
+            if (!line) continue
+            for (let x = 0; x < line.length; x++) {
+                if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
+                const style = runStyle(cellStyleOf(cell))
+                const text = cell.getChars() || ' '
+                const last = runs[runs.length - 1]
+                if (last && sameRunStyle(last, style)) last.text += text
+                else runs.push({ text, ...style })
+            }
+        }
+        const trimmed = lines.map(trimLineEnd)
+        let end = trimmed.length
+        while (end > 0 && lineText(trimmed[end - 1]).trim() === '') end--
+        return trimmed.slice(0, end).slice(-count)
     }
 
     /** Lines in history plus screen. */
@@ -912,6 +940,26 @@ function questionLine(region: string[]): string {
     const heading = firstOption > 0 ? [...above].reverse().find((line) => line.trim() !== '') : undefined
     const chars = Array.from(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
+}
+
+function cellColorOf(mode: 'fg' | 'bg', cell: IBufferCell): CellColor {
+    if (mode === 'fg' ? cell.isFgRGB() : cell.isBgRGB()) return { kind: 'rgb', value: mode === 'fg' ? cell.getFgColor() : cell.getBgColor() }
+    if (mode === 'fg' ? cell.isFgPalette() : cell.isBgPalette()) return { kind: 'palette', index: mode === 'fg' ? cell.getFgColor() : cell.getBgColor() }
+    return { kind: 'default' }
+}
+
+function cellStyleOf(cell: IBufferCell): CellStyle {
+    return {
+        fg: cellColorOf('fg', cell),
+        bg: cellColorOf('bg', cell),
+        bold: cell.isBold() !== 0,
+        italic: cell.isItalic() !== 0,
+        dim: cell.isDim() !== 0,
+        underline: cell.isUnderline() !== 0,
+        strike: cell.isStrikethrough() !== 0,
+        inverse: cell.isInverse() !== 0,
+        invisible: cell.isInvisible() !== 0
+    }
 }
 
 function trimTrailingBlank(lines: string[]): string[] {

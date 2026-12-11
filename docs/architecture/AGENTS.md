@@ -406,6 +406,7 @@ User Action (Renderer)
 
 #### Feedback Widget
 - `feedback-relay`: 피드백 위젯의 요청을 main 이 `Origin: https://desktop.climanager.solhun.com` 으로 보낸다. `https://*.supabase.co/functions/v1/dp-agentation-ingest/…` 의 GET·POST 만 허용하고, 실패는 던지지 않고 `{ error }` 로 돌려준다(렌더러 쪽이 던져서 위젯 큐가 재시도하게 한다)
+- `shell-peek(sessionId)` → `ShellPeek { lines: StyledLine[] }`(`shared/terminalStyle.ts`): Board·Map 세션 칸의 셸 화면 — 미러의 마지막 200 논리 줄을 색 묶음으로, 제보와 같은 가림(논리 줄 통째로, 바뀐 줄은 색 없이). pty 에 붙지 않는다. 모르는 id·문자열 아님 → `lines: []`
 - `feedback-terminal-context(sessionId | null)` → `FeedbackTerminalContext`: 창 사건(`appEvents`)과 그 터미널의 상태·사건·최근 200줄(비밀값 가림). 모르는 id·문자열이 아닌 값이면 `terminal: null`. 제보를 보낼 때 위젯이 부르고, 2초 안에 답이 없으면 그 정보 없이 보낸다
 
 #### Agent Integration (NEW)
