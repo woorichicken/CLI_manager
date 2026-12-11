@@ -19,7 +19,7 @@ import type { LoopTypeResult } from './CronService'
 import type { AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationList, ChatForkRequest, ChatForkResult, ConversationSnapshot, ConversationTurn } from '../shared/conversation'
 import { appUsageForPhone } from './phone/phoneUsage'
 import { maskSecretLines } from './maskSecrets'
-import { PLUGIN_LOG_LINES, type PluginFeedbackItem, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
+import { PLUGIN_LOG_LINES, type PluginActionResult, type PluginFeedbackItem, type PluginFeedbackList, type PluginFeedbackStatus, type PluginSource, type PluginState, type PluginsOverview, type PluginStatus } from '../shared/plugins'
 import { PluginFeedbackError } from './plugins/PluginFeedbackStore'
 import type { ForkOpenInput, ForkOpenResult } from './ConversationService'
 import { existsSync, realpathSync, statSync } from 'fs'
@@ -255,6 +255,12 @@ export interface ApiPluginLog {
     lines: string[]
 }
 
+export interface ApiPluginRestart {
+    id: string
+    state: PluginState
+    reason: string | null
+}
+
 /** One piece of panel feedback (`GET /v1/plugins/:id/feedback`): the person's words and the spot's text masked, times ISO. */
 export interface ApiPluginFeedback {
     id: string
@@ -282,6 +288,7 @@ export interface ApiPluginFeedbackList {
 export interface ControlApiPlugins {
     overview(): Promise<PluginsOverview>
     statusById(id: string): Promise<PluginStatus | null>
+    restart(id: string): Promise<PluginActionResult>
     feedbackList(id: string): Promise<PluginFeedbackList | null>
     feedbackCapturePath(id: string, feedbackId: string): string | null
     markFeedbackWorking(id: string, feedbackId: string, by: string): PluginFeedbackItem
@@ -685,6 +692,19 @@ export class ControlApiService {
             total: masked.length,
             lines: masked.slice(-limit)
         }
+    }
+
+    async restartPlugin(id: string): Promise<ApiPluginRestart> {
+        const manager = this.pluginManager()
+        const overview = await manager.overview()
+        const existing = overview.plugins.find((entry) => entry.id === id)
+        if (!existing) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        if (!overview.enabled) throw new ControlApiError(409, 'plugins_off', 'Plugins are switched off in Settings › Plugins.')
+        if (!existing.enabled) throw new ControlApiError(409, 'plugin_off', `Plugin "${id}" is switched off in Settings › Plugins.`)
+        await manager.restart(id)
+        const after = await manager.statusById(id)
+        if (!after) throw new ControlApiError(404, 'plugin_not_found', `No plugin "${id}".`)
+        return { id: after.id, state: after.state, reason: after.reason }
     }
 
     async listPluginFeedback(id: string, options: { open?: boolean } = {}): Promise<ApiPluginFeedbackList> {

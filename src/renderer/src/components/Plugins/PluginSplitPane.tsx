@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PanelTop, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
 import { PluginFeedbackButton, PluginFeedbackLayer } from './PluginFeedbackLayer'
@@ -22,6 +22,11 @@ interface PluginSplitPaneProps {
 /** A plugin's panel in split view: the same header place as a document's pane, and its page below (decision 0016). */
 export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, className = '', onActivate, onClose, onOpenAsTab, onRestart }: PluginSplitPaneProps) {
     const [reloadKey, setReloadKey] = useState(0)
+    useEffect(() => {
+        return window.api.onPluginRestarted((restartedId) => {
+            if (restartedId === pluginId) setReloadKey((value) => value + 1)
+        })
+    }, [pluginId])
     const feedback = usePluginFeedback(pluginId, true, reloadKey)
     /** «Restart» (fb-1201 1b25118b) — as the tab page's: the server again, then the page */
     const [restart, setRestart] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
@@ -34,7 +39,6 @@ export function PluginSplitPane({ paneId, pluginId, title, isActive, wide, class
             .then((result) => {
                 setRestart({ busy: false, error: result.status === 'ok' ? null : result.message })
                 onRestart?.(result.status === 'ok' ? 'ok' : 'failed')
-                if (result.status === 'ok') setReloadKey((value) => value + 1)
             })
             .catch((error: unknown) => {
                 setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' })
