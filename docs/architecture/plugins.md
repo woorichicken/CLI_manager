@@ -120,7 +120,7 @@ and the panel frame cannot read it. Removing a plugin keeps its feedback folder 
 The list (right of the panel) shows Open · Agent working · Done newest first; each row has Show spot (the box comes back over the
 element), Edit (open and working rows) or Reopen (done rows), and Delete (press twice).
 
-An agent reads and answers through the Control API: `GET /v1/plugins/:id/feedback?open=1` → fix → `POST /v1/plugins/:id/restart` (MCP `restart_plugin`; only when the global Plugins switch and the plugin's own switch are on — returns `{ id, state, reason }`) → `POST
+An agent reads and answers through the Control API: `GET /v1/plugins/:id/feedback?open=1` → fix → `POST /v1/plugins/:id/restart` (MCP `restart_plugin`; only when the global Plugins switch and the plugin's own switch are on — reloads any open panel tab or split pane and returns `{ id, state, reason }`) → `POST
 /v1/plugins/:id/feedback/:fid/working` and `…/done` with `{ note }` (MCP `plugin_feedback_list`, `plugin_feedback_working`,
 `plugin_feedback_done`). The person's words, the spot's text and the note leave through `maskSecrets`; the list follows without a click.
 
@@ -143,5 +143,5 @@ row says Not reviewed, a row whose repository is installed from GitHub says Inst
 branch, pinned, approval dialog). GitHub's refusal, its rate limit (10 searches a minute signed out) or no connection is one line in the pane.
 
 Code: `src/main/plugins/` (manifest · server · install · browse · panel scheme · manager · feedback store · setup), `src/shared/plugins.ts`, renderer
-`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app), T371 (log API & panel error bridge unit + app E2E), T372 (panel feedback unit — store, API, bridge), T373 (panel feedback app E2E); Browse T257 (unit), T258 (app). Example plugin:
+`components/Plugins/`, `hooks/usePlugins.ts`, `ChatView/pluginChoices.ts`. Tests: T218 (unit), T219 (app), T371 (log API & panel error bridge unit + app E2E), T372 (panel feedback unit — store, API, bridge), T373 (panel feedback app E2E), T436 (restart API unit), T440 (restart API panel reload app E2E); Browse T257 (unit), T258 (app). Example plugin:
 `tests/fixtures/plugins/hello-todos`.

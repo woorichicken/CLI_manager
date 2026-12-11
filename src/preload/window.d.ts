@@ -389,6 +389,7 @@ declare global {
             deletePluginFeedback: (id: string, feedbackId: string) => Promise<PluginActionResult>
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
+            onPluginRestarted: (callback: (id: string) => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
         }
     }

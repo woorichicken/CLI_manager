@@ -573,6 +573,11 @@ const api = {
         ipcRenderer.on('plugins-changed', listener)
         return () => ipcRenderer.removeListener('plugins-changed', listener)
     },
+    onPluginRestarted: (callback: (id: string) => void) => {
+        const listener = (_event: Electron.IpcRendererEvent, id: string) => callback(id)
+        ipcRenderer.on('plugin-restarted', listener)
+        return () => ipcRenderer.removeListener('plugin-restarted', listener)
+    },
     /** ⌘W pressed inside a plugin's frame — main kept it from closing the window */
     onPluginFrameCloseKey: (callback: () => void) => {
         const listener = () => callback()

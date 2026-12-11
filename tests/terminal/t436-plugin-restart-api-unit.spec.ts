@@ -65,7 +65,7 @@ rl.on('line', (line) => {
     return dir
 }
 
-async function makeManager(root: string): Promise<PluginManager> {
+async function makeManager(root: string, onRestart?: (id: string) => void): Promise<PluginManager> {
     const store = new MemoryStore()
     const installer = new PluginInstaller({ pluginsRoot: path.join(root, 'plugins'), stagingRoot: path.join(root, 'staging') })
     const manager = new PluginManager({
@@ -73,7 +73,8 @@ async function makeManager(root: string): Promise<PluginManager> {
         installer,
         appVersion: '1.49.0',
         dataRoot: path.join(root, 'data'),
-        onChange: () => undefined
+        onChange: () => undefined,
+        onRestart
     })
     await manager.start()
     return manager
@@ -149,7 +150,8 @@ async function mcpCall(service: ControlApiService, name: string, args: Record<st
 test.describe('T436 Plugin Restart Control API & MCP', () => {
     test('REST enforces 401, 404, 503, 409 (global off / plugin off), restarts with new PID, and reports broken manifest', async () => {
         const root = tmp()
-        const manager = await makeManager(root)
+        const restartedEvents: string[] = []
+        const manager = await makeManager(root, (id) => restartedEvents.push(id))
         const folder = makePluginFolder(path.join(root, 'demo'), 'v1')
         await installFolder(manager, folder)
         const service = makeService(manager)
@@ -190,6 +192,7 @@ test.describe('T436 Plugin Restart Control API & MCP', () => {
             const second = await waitInfo(manager, 'restart-demo')
             expect(second.pid).not.toBe(first.pid)
             expect(second.tag).toBe('v2')
+            expect(restartedEvents).toEqual(['restart-demo'])
 
             // MCP restart_plugin: succeeds and spawns PID3
             makePluginFolder(folder, 'v3')
@@ -199,12 +202,13 @@ test.describe('T436 Plugin Restart Control API & MCP', () => {
             const third = await waitInfo(manager, 'restart-demo')
             expect(third.pid).not.toBe(second.pid)
             expect(third.tag).toBe('v3')
+            expect(restartedEvents).toEqual(['restart-demo', 'restart-demo'])
 
             // MCP domain errors return isError
             const mcpMissing = await mcpCall(service, 'restart_plugin', { plugin_id: 'no-such' })
             expect(mcpMissing.result.isError).toBe(true)
 
-            // Broken manifest after edit: returns state='broken' and non-null reason
+            // Broken manifest after edit: returns state='broken' and non-null reason (does NOT emit onRestart)
             fs.writeFileSync(path.join(folder, 'climanager-plugin.json'), '{not valid json')
             const broken = await post('/v1/plugins/restart-demo/restart')
             expect(broken.status).toBe(200)
@@ -212,6 +216,7 @@ test.describe('T436 Plugin Restart Control API & MCP', () => {
             expect(broken.json.state).toBe('broken')
             expect(typeof broken.json.reason).toBe('string')
             expect(broken.json.reason.length).toBeGreaterThan(0)
+            expect(restartedEvents).toEqual(['restart-demo', 'restart-demo'])
         } finally {
             await stop()
             manager.stopAll(true)
