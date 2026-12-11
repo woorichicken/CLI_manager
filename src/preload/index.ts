@@ -198,6 +198,7 @@ const api = {
     // Editor
     openInEditor: (workspacePath: string, editorType?: string): Promise<{ success: boolean; editor?: string; error?: string }> => ipcRenderer.invoke('open-in-editor', workspacePath, editorType),
     openFileInEditor: (filePath: string, baseCwd: string, line?: number, column?: number): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('open-file-in-editor', filePath, baseCwd, line, column),
+    openTerminalFileLink: (filePath: string, baseCwd: string, line?: number, column?: number): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('open-terminal-file-link', filePath, baseCwd, line, column),
 
     // Dialog
     selectDirectory: (): Promise<string | null> => ipcRenderer.invoke('select-directory'),
