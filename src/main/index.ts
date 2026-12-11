@@ -6,7 +6,8 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts } from '../shared/types'
+import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
@@ -41,6 +42,7 @@ import { TerminalMirror } from './TerminalMirror'
 import { ScrollbackStore } from './ScrollbackStore'
 import { TerminalEventLog } from './TerminalEventLog'
 import { buildFeedbackTerminalContext } from './feedbackTerminalContext'
+import { buildShellPeek } from './shellPeek'
 import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
@@ -114,6 +116,34 @@ let pluginFrameCloseKeyAt = 0
 function pluginFrameFocused(contents: Electron.WebContents): boolean {
     const frame = contents.focusedFrame
     return Boolean(frame && frame !== contents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`))
+}
+let pluginFrameChordUntil = 0
+/**
+ * The app's shortcuts with the keys inside a plugin's frame (147a14f2): the renderer never sees those presses either, so
+ * main hands it the ones its shortcut table names and leaves every other key to the page.
+ */
+function sendPluginFrameShortcut(event: Electron.Event, contents: Electron.WebContents, input: Electron.Input): void {
+    if (input.type !== 'keyDown') return
+    const press: KeyPress = { key: input.key, code: input.code, metaKey: input.meta, ctrlKey: input.control, altKey: input.alt, shiftKey: input.shift }
+    const inChord = Date.now() < pluginFrameChordUntil && chordDigit(press)
+    if (!inChord && !isPrimaryModifier(input)) return
+    if (!pluginFrameFocused(contents)) return
+    if (inChord) {
+        pluginFrameChordUntil = 0
+        event.preventDefault()
+        contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
+        return
+    }
+    const settings = store.get('settings') as UserSettings | undefined
+    const action = frameShortcutFor(press, effectiveShortcuts(settings?.keyboard?.shortcuts), process.platform === 'darwin')
+    if (!action) return
+    event.preventDefault()
+    if (action === 'closeSession') {
+        sendPluginFrameClose(contents, 'key')
+        return
+    }
+    pluginFrameChordUntil = action === 'newSession' ? Date.now() + CHORD_TIMEOUT_MS : 0
+    contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
 }
 function sendPluginFrameClose(contents: Electron.WebContents, from: 'key' | 'menu'): void {
     if (from === 'menu' && Date.now() - pluginFrameCloseKeyAt < PLUGIN_FRAME_CLOSE_DEDUPE_MS) return
@@ -1726,7 +1756,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (isModifier && input.type === 'keyDown' && (input.code === 'KeyW' || input.key.toLowerCase() === 'w') && !input.shift && mainWindow && pluginFrameFocused(mainWindow.webContents)) {
             event.preventDefault()
             sendPluginFrameClose(mainWindow.webContents, 'key')
+            return
         }
+        if (mainWindow && !event.defaultPrevented) sendPluginFrameShortcut(event, mainWindow.webContents, input)
     })
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -3086,6 +3118,11 @@ app.whenReady().then(async () => {
     ipcMain.handle('feedback-relay', (_, request: FeedbackRelayRequest) => relayFeedbackRequest(request))
     // What a feedback report carries about the terminal it is about (see feedbackTerminalContext)
     ipcMain.handle('feedback-terminal-context', (_, sessionId: unknown) => feedbackTerminalContext(sessionId))
+    // A shell beside the Board or the Map: its last lines with colours, read from the mirror — never a view on its pty
+    ipcMain.handle('shell-peek', (_, sessionId: unknown) => buildShellPeek(sessionId, {
+        mirror: terminalMirror,
+        mask: { homeDir: os.homedir(), username: currentUsername() }
+    }))
     // Whether this Mac shows the widget — the renderer knows (build values, password unlock); the
     // phone page asks main through /api/phone/me (see feedbackMode.ts)
     ipcMain.on('feedback-mode', (_, on: unknown) => feedbackMode.report(on))

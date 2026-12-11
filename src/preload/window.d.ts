@@ -5,6 +5,7 @@ import type { PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { ShellPeek } from '../shared/terminalStyle'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -189,6 +190,8 @@ declare global {
             getAppVersion: () => Promise<string>
             feedbackRelay: (request: FeedbackRelayRequest) => Promise<FeedbackRelayResponse>
             feedbackTerminalContext: (sessionId: string | null) => Promise<FeedbackTerminalContext>
+            /** A shell's last lines with colours, masked (the Board's and the Map's session panel). */
+            shellPeek: (sessionId: string) => Promise<ShellPeek>
             /** Tells main whether the feedback widget is shown here; the phone page follows it */
             reportFeedbackMode: (on: boolean) => void
             /** macOS main window: the header row is the short split-view one — main re-centres the traffic lights. */
@@ -390,6 +393,7 @@ declare global {
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
+            onPluginFrameShortcut: (callback: (press: import('../shared/shortcutKeys').KeyPress & { repeat: boolean }) => void) => () => void
         }
     }
 }

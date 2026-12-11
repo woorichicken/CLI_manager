@@ -1,0 +1,41 @@
+
+❯ Run the bash command: sleep 40 ; then reply DONE.                                                             
+
+⏺ Bash(sleep 40)
+  ⎿  Error: Blocked: standalone sleep 40. To wait for a condition, use Monitor with an until-loop (e.g. `until 
+     <check>; do sleep 2; done`). To wait for a command you started, use run_in_background: true. Do not chain 
+     shorter sleeps to work around this block.
+
+∷ Interrupted · What should Claude do instead?
+
+❯ Launch ONE background agent with the Agent tool (subagent_type general-purpose, run_in_background true). Its  
+  task: run the bash command 'sleep 150' and then reply ok. After launching it, end your turn immediately by    
+  replying only STARTED. Do not wait for it.                                                                    
+
+⏺ Agent(Sleep 150 background)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ STARTED
+
+✻ Waiting for 1 background agent to finish
+
+⏺ Agent "Sleep 150 background" is waiting on its own background work · 10s
+
+⏺
+
+❯ Reply only PING-ONE.                                                                                          
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+· Blanching… (1s · ↓ 150 tokens · thinking with high effort)
+  ⎿  Tip: Use git worktrees to run multiple Claude sessions in parallel.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  /tmp/fixture/work
+  [API 429] | session:0m | ctx:[###-------]30%
+  ⏵⏵ bypass permissions on · 1 shell, 1 monitor · esc to interrupt · ← 1 agent · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  waiting on 1 shell, 1 monitor · Sleep 150 background · since 1:04 AM
+
