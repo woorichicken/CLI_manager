@@ -31,6 +31,8 @@ interface UseKeyboardShortcutsConfig {
     fileSearchOpen: boolean
     /** A page tab (Map, Board, a plugin) covers the session area: the Chat behind it does not take Chat keys. */
     pageTabInFront?: boolean
+    /** Sends the page tab in front back behind the sessions. */
+    onHidePageTab?: () => void
     templates: TerminalTemplate[]  // Custom templates for chord shortcuts
     onSelectSession: (workspace: Workspace, session: TerminalSession) => void
     /** ⌘> / ⌘<: the next or previous tab in the tab row at the top (wraps round). */
@@ -141,6 +143,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         settingsOpen,
         fileSearchOpen,
         pageTabInFront = false,
+        onHidePageTab,
         templates,
         onSelectSession,
         onStepTab,
@@ -193,8 +196,14 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
     }, [splitLayout, activeSplitIndex, onSetActiveSplitIndex])
 
     const navigateSession = useCallback((direction: 1 | -1) => {
-        // In split view, delegate to split pane navigation — not under a page tab, where the panes are out of sight
-        if (splitLayout && splitLayout.sessionIds.length > 0 && !pageTabInFront) {
+        // In split view, delegate to split pane navigation — under a page tab the page goes back first, then the panes
+        // step as usual once they are on screen (the layout stays)
+        if (splitLayout && splitLayout.sessionIds.length > 0) {
+            if (pageTabInFront) {
+                onHidePageTab?.()
+                requestAnimationFrame(() => requestAnimationFrame(() => navigateSplitPane(direction)))
+                return
+            }
             navigateSplitPane(direction)
             return
         }
@@ -232,7 +241,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             : (currentIndex + direction + sessions.length) % sessions.length
         console.log(`[Shortcuts] navigateTab: ${currentIndex} → ${nextIndex} (${sessions[nextIndex]?.name})`)
         onSelectSession(activeWorkspace, sessions[nextIndex])
-    }, [activeWorkspace, activeSession, splitLayout, activeSplitIndex, pageTabInFront, workspacesInSidebarOrder, onSelectSession, navigateSplitPane])
+    }, [activeWorkspace, activeSession, splitLayout, activeSplitIndex, pageTabInFront, onHidePageTab, workspacesInSidebarOrder, onSelectSession, navigateSplitPane])
 
     const navigateWorkspace = useCallback((direction: 1 | -1) => {
         const workspacesWithSessions = workspacesInSidebarOrder.filter(w => w.sessions.length > 0)

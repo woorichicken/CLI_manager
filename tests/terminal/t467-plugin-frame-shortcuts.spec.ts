@@ -15,8 +15,8 @@ import { focusedFrameUrl, focusablePlugin, pluginConfig, pluginFrame, recordFram
  *  - the page keeps its keys: letters, ⌘A ⌘C ⌘V ⌘Z, ←, Enter, Esc pass main untouched and nothing is handed to the
  *    renderer; so do the keys for the session hidden under the tab (⌘J ⌘K ⌘F ⌘R ⌥⌘C — #357 review); the tab stays in front after its Esc. ⌘W still takes the old way (main asks for the tab to close)
  *
- *  - a split under the plugin's tab (#357 review 2): ⌘] shows a session (the tab goes back) instead of moving a pane out
- *    of sight; ⌘` is the page's
+ *  - a split under the plugin's tab (#357 review 2·3): ⌘[ ⌘] send the tab back and step between the panes — the
+ *    layout stays, a session outside the split does not replace a pane; ⌘` is the page's
  *
  * Keys go in through main (`webContents.sendInputEvent`, as T54 / T209) and main records what it did with each — those
  * keys stop at the main frame's widget, so the page's own keydown log cannot tell. The macOS menu's path is not this test's.
@@ -26,6 +26,7 @@ import { focusedFrameUrl, focusablePlugin, pluginConfig, pluginFrame, recordFram
 
 const SESSION = '46700000-0000-4000-8000-000000000001'
 const SECOND = '46700000-0000-4000-8000-000000000002'
+const THIRD = '46700000-0000-4000-8000-000000000003'
 
 let result: LaunchResult | null = null
 test.afterEach(async () => {
@@ -47,7 +48,7 @@ test('T467 keys in a plugin tab: the app\'s shortcuts act once, the page keeps i
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
     const plugin = focusablePlugin(home)
-    result = await launchAppWithWorkspaces([{ id: 'w-t467', name: 'T467 project', path: project, sessions: [{ id: SESSION, name: 'T467 shell' }, { id: SECOND, name: 'T467 second' }] }], { config: pluginConfig(plugin), settings: { previewSessionTabs: false } })
+    result = await launchAppWithWorkspaces([{ id: 'w-t467', name: 'T467 project', path: project, sessions: [{ id: SESSION, name: 'T467 shell' }, { id: THIRD, name: 'T467 third' }, { id: SECOND, name: 'T467 second' }] }], { config: pluginConfig(plugin), settings: { previewSessionTabs: false } })
     const run = result
     const { app, page } = run
     await resizeMainWindow(app, 1400, 900)
@@ -136,7 +137,7 @@ test('T467 keys in a plugin tab: the app\'s shortcuts act once, the page keeps i
     expect((await takeFrameKeys(run)).sends).toEqual(['plugin-frame-close-key:'])
     expect(app.windows().length).toBe(windows)
 
-    // ---- a split under the plugin's tab (#357 review 2): ⌘] goes to a session, not to a pane out of sight; ⌘` is the page's ----
+    // ---- a split under the plugin's tab (#357 review 2·3): ⌘[ ⌘] send the tab back and step the panes; ⌘` is the page's ----
     await page.locator(`[data-session-item="${SECOND}"]`).first().click()
     await page.locator(`[data-session-tab="${SESSION}"]`).click({ button: 'right' })
     await page.locator('[data-tab-menu-item="side-by-side"]').click()
@@ -145,13 +146,18 @@ test('T467 keys in a plugin tab: the app\'s shortcuts act once, the page keeps i
     await openTab()
     await focusFrame()
     await takeFrameKeys(run)
-    await sendKey(run, ']', ['meta'])
-    expect((await takeFrameKeys(run)).sends).toEqual(['plugin-frame-shortcut:]'])
-    await expect(pageTab).not.toHaveAttribute('data-active', 'true')
-    await shot(page, 't467-4-split-under-tab-next-session')
-    await openTab()
-    await focusFrame()
-    await takeFrameKeys(run)
+    for (const direction of [']', '[', ']'] as const) {
+        await sendKey(run, direction, ['meta'])
+        expect((await takeFrameKeys(run)).sends).toEqual([`plugin-frame-shortcut:${direction}`])
+        // the page goes back and the split stays as it was: the third session (outside it) does not replace a pane
+        await expect(pageTab).not.toHaveAttribute('data-active', 'true')
+        await expect(page.locator(`[data-session-id="${SESSION}"] .xterm`)).toBeVisible()
+        await expect(page.locator(`[data-session-id="${SECOND}"] .xterm`)).toBeVisible()
+        await expect(page.locator(`[data-session-id="${THIRD}"] .xterm`)).toBeHidden()
+        await openTab()
+        await focusFrame()
+        await takeFrameKeys(run)
+    }
     await sendKey(run, '`', ['meta'])
     const splitKey = await takeFrameKeys(run)
     expect(splitKey.keys.map((key) => key.prevented)).toEqual([false])

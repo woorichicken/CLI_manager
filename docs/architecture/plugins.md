@@ -96,7 +96,7 @@ sidebar ⌘B and its search ⌘⇧S, Settings ⌘,, Related ⌘⇧L, New session
 page never sees those. Every other key is the page's: the memo's, the Chat's, the terminal's, Rename, the path keys and
 dictation (⌘J ⌘K ⌘F ⌘R ⌘⇧M …) and the next split pane ⌘` — they would act on the session or the panes hidden under
 the page — and ⌘A ⌘C ⌘V ⌘X ⌘Z (±⇧), the arrows, Enter and Esc even if a binding names them. With a page tab in
-front ⌘[ ⌘] go to the previous or next session, never to a split pane under the tab. ⌘W closes the plugin's tab or pane, never the window.
+front over a split, ⌘[ ⌘] send the page back and step between the panes on screen; the split stays as it was. ⌘W closes the plugin's tab or pane, never the window.
 
 ## Panel feedback: `window.climanager.feedback.open()`
 
