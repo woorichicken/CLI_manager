@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { SessionRelations, SESSION_RELATIONS_KEY, RelationStore } from '../../src/main/SessionRelations'
+import { EventEmitter } from 'events'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import type { SessionRelation } from '../../src/shared/types'
 
 /**
@@ -111,13 +113,32 @@ test.describe('T462 a closed session hands its children to its parent (fb-1212 3
         expect(stored(store)).toEqual([{ from: 'kid', to: 'top', kind: 'manual', at: 5 }])
     })
 
-    test('a reply thread loses its anchor when it moves up', () => {
+    test('a reply thread loses its anchor when it moves up, and the API still may not take it apart (#356 review 2)', () => {
         const { store, relations } = seeded([
             { from: 'top', to: 'parent', kind: 'opened', at: 10 },
             { from: 'parent', to: 'thread', kind: 'opened', at: 20, anchor: { turnTs: '2026-12-12T00:00:00.000Z', turnIndex: 3 } }
         ])
         relations.forget('parent')
-        expect(stored(store)).toEqual([{ from: 'top', to: 'thread', kind: 'opened', at: 20 }])
+        expect(stored(store)).toEqual([{ from: 'top', to: 'thread', kind: 'opened', at: 20, fromReplyThread: true }])
+        expect(relations.deleteFromApi('top', 'thread')).toBe('reply_thread')
+        // moved up once more, still the person's
+        relations.recordOpened('root', 'top', 5)
+        relations.forget('top')
+        expect(relations.deleteFromApi('root', 'thread')).toBe('reply_thread')
+        // a pair the API opened moves up as the API's
+        const api = seeded([
+            { from: 'lead', to: 'mid', kind: 'opened', at: 1 },
+            { from: 'mid', to: 'worker', kind: 'opened', at: 2 }
+        ]).relations
+        api.forget('mid')
+        expect(api.deleteFromApi('lead', 'worker')).toBe('removed')
+        // a dragged pair moves up as the person's
+        const hand = seeded([
+            { from: 'lead', to: 'mid', kind: 'opened', at: 1 },
+            { from: 'mid', to: 'kid', kind: 'manual', at: 2 }
+        ]).relations
+        hand.forget('mid')
+        expect(hand.deleteFromApi('lead', 'kid')).toBe('added_by_user')
     })
 
     test('a parent that no longer exists is not one', () => {
@@ -126,7 +147,7 @@ test.describe('T462 a closed session hands its children to its parent (fb-1212 3
             { from: 'live', to: 'x', kind: 'opened', at: 10 },
             { from: 'x', to: 'kid', kind: 'opened', at: 20 }
         ])
-        relations.forget('x', { present: (id) => id !== 'dead' })
+        relations.forget('x', { present: new Set(['x', 'live', 'kid']) })
         // the dead hand-added parent would win the tree; gone, the opener is the parent
         expect(stored(store)).toEqual([{ from: 'live', to: 'kid', kind: 'opened', at: 20 }])
     })
@@ -175,6 +196,49 @@ test.describe('T462 a closed session hands its children to its parent (fb-1212 3
         relations.forget('b')
         // a → c would pair a and c twice: c → a is there already
         expect(stored(store)).toEqual([{ from: 'c', to: 'a', kind: 'opened', at: 3 }])
+    })
+
+    test('closing through the service reads the stored sessions a fixed number of times, however many pairs there are (#356 review 1)', () => {
+        const reads = (pairs: number): number => {
+            const sessions = Array.from({ length: pairs + 2 }, (_, i) => ({ id: `s${i}`, name: `S${i}`, cwd: '/w' }))
+            const data: Record<string, unknown> = {
+                workspaces: [{ id: 'w1', name: 'W1', path: '/w', sessions }],
+                [SESSION_RELATIONS_KEY]: [
+                    { from: 's0', to: 's1', kind: 'opened', at: 1 },
+                    ...Array.from({ length: pairs }, (_, i) => ({ from: 's1', to: `s${i + 2}`, kind: 'opened', at: i + 2 }))
+                ]
+            }
+            let workspaceReads = 0
+            const store = {
+                get: (key: string) => {
+                    if (key === 'workspaces') workspaceReads++
+                    return JSON.parse(JSON.stringify(data[key] ?? null)) ?? undefined
+                },
+                set: (key: string, value: unknown) => void (data[key] = value)
+            }
+            const quiet = new Proxy({}, { get: () => () => false })
+            const service = new ControlApiService({
+                store,
+                terminals: new Proxy({ events: new EventEmitter() }, { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => false) }),
+                mirror: quiet,
+                broadcast: () => {},
+                hookStatus: () => null,
+                relations: new SessionRelations(store),
+                sessionFolders: { list: () => [] },
+                inbox: quiet,
+                checklists: quiet
+            } as unknown as ControlApiDeps)
+            const before = workspaceReads
+            service.closeSession('s1')
+            const closing = workspaceReads - before
+            const pairsLeft = (data[SESSION_RELATIONS_KEY] as SessionRelation[]).filter(r => r.from === 's0').length
+            expect(pairsLeft).toBe(pairs)
+            const forgetBefore = workspaceReads
+            service.forgetSession('s2')
+            return closing + (workspaceReads - forgetBefore)
+        }
+        expect(reads(56)).toBe(reads(2))
+        expect(reads(56)).toBeLessThanOrEqual(8)
     })
 
     test('nothing to bridge or forget writes nothing', () => {

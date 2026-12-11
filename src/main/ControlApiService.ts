@@ -1302,7 +1302,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
-        this.deps.relations.forget(sessionId, { present: (id) => this.hasSession(id), bridge: handTo === undefined })
+        this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
 
         const workspaces = this.workspaces()
         const target = workspaces.find((w) => w.id === workspace.id)
@@ -1736,7 +1736,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
-        this.deps.relations.forget(sessionId, { present: (id) => this.hasSession(id) })
+        this.deps.relations.forget(sessionId, { present: this.sessionIds() })
     }
 
     async peekSessions(sessionIds: string[]): Promise<SessionPeek[]> {
@@ -1915,6 +1915,11 @@ export class ControlApiService {
             ...w,
             sessions: w.sessions ?? []
         }))
+    }
+
+    /** Every stored session's id, from one read of the store. */
+    private sessionIds(): Set<string> {
+        return new Set(this.workspaces().flatMap((w) => w.sessions.map((s) => s.id)))
     }
 
     private hasSession(sessionId: string): boolean {

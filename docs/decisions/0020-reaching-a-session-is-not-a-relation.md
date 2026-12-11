@@ -92,7 +92,9 @@ who leads whom; taking the middle out must not cut the rest off.
   (`bridgedRelations`). A closed root leaves its children as roots, as before.
 - **The new pair is the child pair moved up**: the same kind, **the same time** (`at` — so a hand-added parent still wins
   and children keep their order) and the same `source`. **Its anchor is dropped**: a reply thread of the closed session
-  is an ordinary session under the parent now.
+  is an ordinary session under the parent now. The API still did not make that pair: it is stored with
+  `fromReplyThread` and `DELETE …/relations/:other` refuses it with `409 reply_thread`, as it refused the thread (the
+  rule of 0007; a dragged pair moves up as `manual` without `source` and stays `409 added_by_user`).
 - A pair the two sessions already have — either direction, a removed one included — is left as it is: the person's
   removal stands, and no loop or second pair appears.
 - **A hand-over (`DELETE /v1/sessions/:id?handTo=`) does not bridge**: the heir takes the closed session's place above
