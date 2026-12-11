@@ -187,8 +187,40 @@ function checkLargeFiles(files) {
     }
 }
 
+const RELEASE_SUBJECT_RE = /^(?:chore(?:\([^)]*\))?:\s*(?:release:?\s+)?v\d|release:?\s+v\d|릴리즈\s+v?\d|v\d+(?:\.\d+)*\s+릴리즈)/i
+
+function isReleaseCommitLine(oneline) {
+    const subject = oneline.replace(/^[0-9a-f]+\s+/, '')
+    return RELEASE_SUBJECT_RE.test(subject)
+}
+
+function isTopicTrackingDefaultBranch(branch, upstreamFullRef) {
+    const match = /^refs\/remotes\/([^/]+)\/(.+)$/.exec(upstreamFullRef)
+    if (!match) return false
+    const [, remote, remoteBranch] = match
+    if (branch === remoteBranch) return false
+    try {
+        const remoteHead = git(['symbolic-ref', `refs/remotes/${remote}/HEAD`]).trim()
+        if (remoteHead === upstreamFullRef) return true
+    } catch {
+        // Remote HEAD ref may not be configured locally; fall back to standard names.
+    }
+    return remoteBranch === 'main' || remoteBranch === 'master'
+}
+
 /** The release the world can download must be reproducible from the source. */
 function checkReleaseCommitPushed() {
+    let upstreamFullRef = ''
+    try {
+        upstreamFullRef = git(['rev-parse', '--symbolic-full-name', '@{upstream}']).trim()
+    } catch {
+        warn('unpushed', 'no upstream configured for the current branch', 'git branch --set-upstream-to=origin/<branch>')
+        return
+    }
+
+    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim()
+    if (isTopicTrackingDefaultBranch(branch, upstreamFullRef)) return
+
     let unpushed = ''
     try {
         unpushed = git(['log', '--oneline', '@{upstream}..HEAD'])
@@ -200,7 +232,7 @@ function checkReleaseCommitPushed() {
     const commits = unpushed.split('\n').filter(Boolean)
     if (commits.length === 0) return
 
-    const release = commits.find((line) => /릴리즈|release|chore: v\d/i.test(line))
+    const release = commits.find(isReleaseCommitLine)
     if (release) {
         fail('unpushed', 'a release commit has not been pushed — the published build is not reproducible from source', release)
     } else {
