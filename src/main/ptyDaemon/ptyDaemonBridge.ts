@@ -59,15 +59,45 @@ export function hostSpawn(m: Extract<ClientMessage, { t: 'spawn' }>, hostEnv: No
     return { ...m, file, args, cwd, env, ...(meta ? { meta } : {}) }
 }
 
+/** `--probe` (Settings' Check): greet the daemon as another Mac would, print one word, end. */
+const PROBE_FLAG = '--probe'
+/** A probe gives up on a daemon that does not answer within this. */
+const PROBE_TIMEOUT_MS = 5_000
+
+/** The words a probe prints: `ok`, or the refusal another Mac's session would get. */
+export type BridgeProbeResult = 'ok' | 'no-daemon' | 'daemon-too-old' | 'refused' | 'no-answer'
+
+let probing = false
+let refused = false
+let logPath: string | null = null
+
+/** One line in this Mac's daemon.log — only when its folder is there; a bridge never makes it. */
+function note(message: string): void {
+    if (!logPath || !fs.existsSync(path.dirname(logPath))) return
+    try {
+        fs.appendFileSync(logPath, `[${new Date().toISOString()}] bridge: ${message}\n`, { mode: 0o600 })
+    } catch { /* the log is for a person looking later; it must not stop the bridge */ }
+}
+
 function refuse(error: string): void {
+    if (refused) return
+    refused = true
+    note(`${probing ? 'probe' : 'another Mac'} refused: ${error}`)
+    if (probing) {
+        process.stdout.write(`${error}\n`, () => process.exit(0))
+        return
+    }
     const hello: DaemonMessage = { t: 'hello', ok: false, protocol: PTY_DAEMON_PROTOCOL, pid: 0, generation: '', error }
     process.stdout.write(JSON.stringify(hello) + '\n', () => process.exit(2))
 }
 
 function main(): void {
-    const userData = bridgeUserData(process.argv.slice(2))
+    const argv = process.argv.slice(2)
+    probing = argv.includes(PROBE_FLAG)
+    const userData = bridgeUserData(argv)
     if (!userData) return refuse('no-app')
     const paths = ptyDaemonPaths(userData)
+    logPath = paths.log
     let token = ''
     try {
         checkSocketFolder(paths.socket)
@@ -78,7 +108,10 @@ function main(): void {
     if (!token || !fs.existsSync(paths.socket)) return refuse('no-daemon')
 
     const daemon = net.connect(paths.socket)
-    daemon.on('error', () => (greeted ? process.exit(0) : refuse('no-daemon')))
+    daemon.on('error', () => {
+        if (!greeted) refuse('no-daemon')
+        else if (!probing) process.exit(0)
+    })
     daemon.setEncoding('utf8')
     process.stdin.setEncoding('utf8')
 
@@ -104,9 +137,25 @@ function main(): void {
         const features = hello.features ?? []
         if (!PTY_DAEMON_FEATURES.every((f) => features.includes(f))) return refuse('daemon-too-old')
         greeted = true
+        if (probing) {
+            note('probe ok')
+            process.stdout.write('ok\n', () => {
+                daemon.destroy()
+                process.exit(0)
+            })
+            return
+        }
         process.stdout.write(first + '\n' + rest)
     })
-    daemon.on('close', () => process.exit(0))
+    daemon.on('close', () => {
+        if (!probing) process.exit(0)
+        else if (!greeted) refuse('refused')
+    })
+    if (probing) {
+        setTimeout(() => refuse('no-answer'), PROBE_TIMEOUT_MS).unref()
+        daemon.write(JSON.stringify({ t: 'hello', token, protocol: PTY_DAEMON_PROTOCOL, peer: 'remote' } satisfies ClientMessage) + '\n')
+        return
+    }
 
     let fromClient = ''
     let clientBytes = 0

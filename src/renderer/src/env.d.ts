@@ -17,6 +17,7 @@ declare global {
             listRemoteHosts: () => Promise<import('../../shared/remoteHosts').RemoteHost[]>
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
+            onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void
             addRemoteHost: (input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../../shared/remoteHosts').RemoteHostInput) => Promise<import('../../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>

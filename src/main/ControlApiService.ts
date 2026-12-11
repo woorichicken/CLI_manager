@@ -458,6 +458,8 @@ export interface ControlApiDeps {
         remove(id: string): boolean
     }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
+    /** This Mac's «Sessions from other Macs» switch (decision 0024). */
+    sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     loops?: () => LoopState
     usage?: () => UsageSnapshot
@@ -1480,6 +1482,21 @@ export class ControlApiService {
         return { removed: store.remove(entry.id), host: toApiRemoteHost(entry) }
     }
 
+    sessionsFromOtherMacs(): { enabled: boolean } {
+        return { enabled: this.otherMacsSwitch().get().enabled }
+    }
+
+    setSessionsFromOtherMacs(body: unknown): { enabled: boolean } {
+        const enabled = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).enabled : undefined
+        if (typeof enabled !== 'boolean') throw new ControlApiError(400, 'bad_request', 'Send { "enabled": true } or { "enabled": false }.')
+        return { enabled: this.otherMacsSwitch().set(enabled).enabled }
+    }
+
+    private otherMacsSwitch(): NonNullable<ControlApiDeps['sessionsFromOtherMacs']> {
+        if (!this.deps.sessionsFromOtherMacs) throw new ControlApiError(503, 'unavailable', '«Sessions from other Macs» is not available in this build.')
+        return this.deps.sessionsFromOtherMacs
+    }
+
     private hostStore(): NonNullable<ControlApiDeps['remoteHostStore']> {
         if (!this.deps.remoteHostStore) throw new ControlApiError(503, 'unavailable', 'Editing hosts is not available in this build.')
         return this.deps.remoteHostStore
@@ -2145,15 +2162,20 @@ export interface ApiRemoteHost {
     enabled: boolean
     claudeAccount: { mode: 'none' } | { mode: 'aswap' } | { mode: 'fixed'; name: string }
     addedBy: 'api' | 'user'
+    /** New sessions there live in its CLI Manager's terminal host (decision 0024), not its tmux */
+    runsCliManager: boolean
 }
 
 function remoteHostInputFrom(body: unknown): RemoteHostInput {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount? }.')
+        throw new ControlApiError(400, 'bad_request', 'Send a JSON object: { name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }.')
     }
     const raw = body as Record<string, unknown>
     const input: RemoteHostInput = {}
-    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount'] as const) {
+    if ('runsCliManager' in raw && typeof raw.runsCliManager !== 'boolean') {
+        throw new ControlApiError(400, 'bad_request', 'runsCliManager is true or false.')
+    }
+    for (const key of ['name', 'target', 'defaultCwd', 'enabled', 'claudeAccount', 'runsCliManager'] as const) {
         if (key in raw) input[key] = raw[key]
     }
     return input
@@ -2174,7 +2196,8 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         defaultCwd: host.defaultCwd ?? null,
         enabled: host.enabled,
         claudeAccount: host.claudeAccount ?? { mode: 'none' },
-        addedBy: host.addedBy === 'api' ? 'api' : 'user'
+        addedBy: host.addedBy === 'api' ? 'api' : 'user',
+        runsCliManager: host.runsCliManager === true
     }
 }
 

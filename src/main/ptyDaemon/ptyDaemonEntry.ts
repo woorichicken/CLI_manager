@@ -501,7 +501,7 @@ function spawnPty(client: net.Socket, m: Extract<ClientMessage, { t: 'spawn' }>)
     })
     hosted.set(m.id, h)
     clients.get(client)?.add(h)
-    log(`spawn ${m.id} pid ${p.pid} ${m.cols}x${m.rows}`)
+    log(`spawn ${m.id} pid ${p.pid} ${m.cols}x${m.rows}${h.meta?.from ? ` from ${h.meta.from}` : ''}`)
     return p.pid
 }
 
@@ -567,12 +567,14 @@ function dispose(h: Hosted): void {
 function allowedForRemote(client: net.Socket, m: ClientMessage): boolean {
     if (!remoteClients.has(client)) return true
     if (m.t === 'shutdown') {
+        log('another Mac asked to shut the daemon down: refused')
         send(client, { t: 'reply', rid: m.rid, ok: false, error: 'not_allowed' })
         return false
     }
     if (m.t === 'spawn' || m.t === 'list' || m.t === 'hello') return true
     const h = hosted.get(m.id)
     if (!h || h.meta?.from) return true
+    log(`another Mac's ${m.t} on ${m.id} refused: a session of this Mac`)
     if (m.t === 'attach') send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
     else if (m.t === 'input' || m.t === 'resize' || m.t === 'clear') gone(client, m.id, m.gen)
     return false
@@ -826,7 +828,10 @@ function serve(client: net.Socket): void {
                     return
                 }
                 authed = true
-                if (hello?.peer === 'remote') remoteClients.add(client)
+                if (hello?.peer === 'remote') {
+                    remoteClients.add(client)
+                    log(`another Mac connected (${remoteClients.size} connected)`)
+                }
                 clients.set(client, new Set())
                 return
             }
@@ -845,7 +850,7 @@ function serve(client: net.Socket): void {
     const forget = (): void => {
         for (const h of [...(clients.get(client) ?? []), ...hosted.values()]) unsubscribe(h, client)
         clients.delete(client)
-        remoteClients.delete(client)
+        if (remoteClients.delete(client)) log(`another Mac disconnected (${remoteClients.size} connected)`)
         idleSince = Date.now()
     }
     client.on('close', forget)

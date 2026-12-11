@@ -8,6 +8,9 @@ export const FOREIGN_SESSIONS_POLL_MS = 10_000
 const MAX_DISMISSED = 200
 
 /** Settings › Remote hosts «Sessions from other Macs» (decision 0024), stored under `sessionsFromOtherMacs`. */
+/** main → renderers: the «Sessions from other Macs» switch changed outside Settings (the Control API). */
+export const SESSIONS_FROM_OTHER_MACS_CHANNEL = 'sessions-from-other-macs-changed'
+
 export interface ForeignSessionsSettings {
     enabled: boolean
     /** Ids the person closed here: not shown again while their pty runs. */

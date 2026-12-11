@@ -187,11 +187,21 @@ export function importableSshAliases(aliases: string[], hosts: RemoteHost[]): st
 }
 
 /** A Check's answer: what the host said, one line each. Never more than these fields leave the host. */
+/**
+ * The host's bridge probe (decision 0024): `ok`; `no-daemon` — the app is not running or «Sessions from other Macs» is
+ * off; `daemon-too-old`; `refused`; `no-answer`; `unknown` — an app too old to probe.
+ */
+export type CliManagerSessions = 'ok' | 'no-daemon' | 'daemon-too-old' | 'refused' | 'no-answer' | 'unknown'
+
 export interface RemoteHostCheckResult {
     /** ssh got through and the host's login shell ran the check */
     connected: boolean
     /** when not connected: ssh's last line (masked), or why the check stopped */
     error?: string
+    /** CLI Manager's version on the host (decision 0024), null when it is not installed; unset from an older app */
+    cliManager?: string | null
+    /** What a session from this Mac would get from the host's terminal daemon — set when CLI Manager is there */
+    cliManagerSessions?: CliManagerSessions
     /** `tmux -V`'s line, or null when tmux is not installed there */
     tmux?: string | null
     claude?: string | null

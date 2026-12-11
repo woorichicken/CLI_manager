@@ -357,7 +357,8 @@ const TOOLS: ToolDefinition[] = [
                 target: { type: 'string', description: 'ssh alias, user@host, host:port or user@host:port.' },
                 default_cwd: { type: 'string', description: 'Folder on the host new sessions start in (default: home). It must exist there.' },
                 enabled: { type: 'boolean', description: 'Default true.' },
-                claude_account: { type: 'string', description: '"none", "aswap", or a token name (letters, digits, _ and -).' }
+                claude_account: { type: 'string', description: '"none", "aswap", or a token name (letters, digits, _ and -).' },
+                runs_cli_manager: { type: 'boolean', description: 'The host runs CLI Manager with «Sessions from other Macs» on: new sessions there live in its terminal host (it keeps them when this Mac is off) instead of tmux. Default false.' }
             },
             required: ['name', 'target']
         }
@@ -374,7 +375,8 @@ const TOOLS: ToolDefinition[] = [
                 target: { type: 'string' },
                 default_cwd: { type: 'string' },
                 enabled: { type: 'boolean' },
-                claude_account: { type: 'string', description: '"none", "aswap", or a token name.' }
+                claude_account: { type: 'string', description: '"none", "aswap", or a token name.' },
+                runs_cli_manager: { type: 'boolean', description: 'New sessions there live in its CLI Manager (true) or its tmux (false). Sessions already open keep how they started.' }
             },
             required: ['host']
         }
@@ -392,12 +394,18 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'check_host',
         description:
-            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, and the setup tokens there by name with whether each logs in (values never leave the host). Takes up to about 25 seconds.",
+            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, the setup tokens there by name with whether each logs in (values never leave the host), and CLI Manager there: its version and whether a session from this Mac would start in it (cliManagerSessions ok, or no-daemon — not running or «Sessions from other Macs» off there — daemon-too-old, refused, no-answer, unknown). Takes up to about 25 seconds.",
         inputSchema: {
             type: 'object',
             properties: { host: { type: 'string', description: "The host's id or name (or its target)." } },
             required: ['host']
         }
+    },
+    {
+        name: 'sessions_from_other_macs',
+        description:
+            "This Mac's «Sessions from other Macs» switch (Settings › Remote hosts): while on, its terminal host stays up for another Mac's CLI Manager to open sessions in over ssh, and those sessions are listed here under «From other Macs». Without enabled it only reads the switch; with enabled true or false it sets it. Turning it off ends nothing: sessions already running stay.",
+        inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } }
     },
     {
         name: 'inbox_list',
@@ -594,6 +602,7 @@ function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     if ('target' in args) body.target = args.target
     if ('default_cwd' in args) body.defaultCwd = args.default_cwd
     if ('enabled' in args) body.enabled = args.enabled
+    if ('runs_cli_manager' in args) body.runsCliManager = args.runs_cli_manager
     if ('claude_account' in args) {
         const account = args.claude_account
         body.claudeAccount = account === 'none' || account === 'aswap' ? { mode: account } : { mode: 'fixed', name: account }
@@ -830,6 +839,10 @@ async function callTool(
             return JSON.stringify(service.removeRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'check_host':
             return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
+        case 'sessions_from_other_macs': {
+            const enabled = bool(args, 'enabled')
+            return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
+        }
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {

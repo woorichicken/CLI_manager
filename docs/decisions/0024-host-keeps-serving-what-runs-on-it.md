@@ -102,6 +102,28 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | 4 | Settings › Phone order + phone banner; then the offline page (0009 amendment) | the phone reaches the mini when the MacBook is off |
 | 5 | Real pair: MacBook ↔ macmini-company on the new release | the whole note |
 
+### When a remote session does not start (2026-12-11)
+
+Three places to look, so a failure on the real pair can be read later without reproducing it:
+
+- **The session's terminal** — the refusal line names the reason: not installed · not running or «Sessions from other Macs»
+  off · older version · or ssh's own last stderr line (`could not reach mini (Permission denied (publickey).)`), masked like
+  the Check's.
+- **The host's `pty-daemon/daemon.log`** — another Mac connecting and leaving, its spawns (`from MacBook`), what the daemon
+  refused it (a session of the host's own, shutdown), and the bridge's refusals (`bridge: another Mac refused: no-daemon`).
+  The bridge writes only into a folder that exists; it makes none.
+- **Settings › Remote hosts › Check** — «CLI Manager»: the version on the host and what its bridge answers a probe
+  (`--probe`: the same hello a session sends, then one word — `ok`, `no-daemon`, `daemon-too-old`, `refused`, `no-answer`).
+
+No crash or error service is added; these stay on the two Macs.
+
+### Set from the command line (2026-12-11)
+
+Every switch this needs is in the Control API, so `clim` sets it up without Settings: the entry's `runsCliManager`
+(`POST /v1/hosts`, `/v1/hosts/:host` · MCP `runs_cli_manager`), the host's «Sessions from other Macs»
+(`GET|POST /v1/sessions-from-other-macs` · MCP `sessions_from_other_macs`) and the Check above. The API still edits only
+the hosts it added (0021): a person's own entry is changed in Settings, or the API adds its own entry for that Mac.
+
 ## Consequences
 
 - Reverses 0018 for hosts with CLI Manager, and 0018 ①–② (markers through tmux, `RemoteTranscripts` finding Claude under the

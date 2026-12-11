@@ -11,7 +11,11 @@ export function SessionsFromOtherMacsSetting() {
     useEffect(() => {
         let cancelled = false
         void window.api.getSessionsFromOtherMacs().then((value) => { if (!cancelled) setEnabled(value.enabled) }).catch(() => { if (!cancelled) setEnabled(false) })
-        return () => { cancelled = true }
+        const stop = window.api.onSessionsFromOtherMacsChanged((value) => setEnabled(value))
+        return () => {
+            cancelled = true
+            stop()
+        }
     }, [])
 
     const toggle = (): void => {

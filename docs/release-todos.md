@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Publish `clim other-macs` and `clim hosts … --cli-manager|--tmux`** (decision 0024, branch `feat/main-server-1208`)
+  - **Waits for**: the release that carries `GET /v1/sessions-from-other-macs` — `GET /v1/hosts` answers with a `runsCliManager` field.
+  - **Do**: in the skills repo, check `OTHER_MACS_MIN_APP` in `climanager-session/scripts/clim.mjs` equals the released version (written as
+    1.49.0), then push its local commit (clim.mjs + clim.test.mjs) and sync the public copy the way that skill says.
+  - **Not before**: an older app drops `runsCliManager` silently, so the gate must name the version that really has it.
+
 - **Publish the `climanager-plugin` skill's panel-feedback section** (PR #324, plugin panel feedback)
   - **Waits for**: the release that carries `GET /v1/plugins/:id/feedback` — `GET /v1/plugins` answers with a `feedback` field on each plugin.
   - **Do**: push the skills repo commits `a1a1e05` · `2c41b07` (「피드백 읽고 처리하는 순서」 + the manifest copy's `feedback` field) and sync its public

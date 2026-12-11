@@ -28,6 +28,11 @@ const api = {
     listRemoteHosts: (): Promise<RemoteHost[]> => ipcRenderer.invoke('remote-hosts-list'),
     getSessionsFromOtherMacs: (): Promise<{ enabled: boolean; dismissed: string[] }> => ipcRenderer.invoke('sessions-from-other-macs-get'),
     setSessionsFromOtherMacs: (enabled: boolean): Promise<{ enabled: boolean; dismissed: string[] }> => ipcRenderer.invoke('sessions-from-other-macs-set', enabled),
+    onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void): (() => void) => {
+        const handler = (_: unknown, enabled: boolean): void => callback(enabled === true)
+        ipcRenderer.on('sessions-from-other-macs-changed', handler)
+        return () => ipcRenderer.removeListener('sessions-from-other-macs-changed', handler)
+    },
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
     removeRemoteHost: (id: string): Promise<boolean> => ipcRenderer.invoke('remote-hosts-remove', id),

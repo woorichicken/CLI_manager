@@ -12,6 +12,7 @@ import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta } from './ptyDaemon/protocol'
+import { remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -139,19 +140,6 @@ export interface RemoteDaemonRoute {
     cwd?: string
     /** What the host's app shows it as. */
     meta: PtyDaemonSessionMeta
-}
-
-/** Why a remote daemon session did not start — the bridge's refusals, in the words the person can act on. */
-export function remoteDaemonRefusalLine(error: unknown, target: string): string {
-    const text = String((error as Error)?.message ?? error)
-    const why = /no-app/.test(text)
-        ? `CLI Manager is not installed on ${target}`
-        : /no-daemon/.test(text)
-          ? `CLI Manager on ${target} is not running, or «Sessions from other Macs» is off there`
-          : /daemon-too-old|protocol/.test(text)
-            ? `CLI Manager on ${target} is an older version — update it there`
-            : `could not reach ${target}`
-    return `\r\n\x1b[2m[Not started — ${why}. Press Enter to try again.]\x1b[0m\r\n`
 }
 
 /** The terminal variables a remote spawn carries — the bridge keeps only these and the session id. */

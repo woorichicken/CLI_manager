@@ -6,7 +6,7 @@ import type { Duplex } from 'stream'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty, type PtyDaemonTransport } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { cleanSessionMeta } from '../../src/main/ptyDaemon/protocol'
 import { bridgeUserData, hostSpawn } from '../../src/main/ptyDaemon/ptyDaemonBridge'
-import { bridgeRemoteCommand, commandTransport } from '../../src/main/ptyDaemon/remoteTransport'
+import { bridgeRemoteCommand, commandTransport, remoteDaemonRefusalLine } from '../../src/main/ptyDaemon/remoteTransport'
 import { APP_ROOT } from './helpers'
 
 /**
@@ -268,6 +268,14 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
         const bare = await remote.spawn({ id: 'remote-bare', file: '', args: [], cwd: '~', cols: 80, rows: 24, env: {} })
         expect(bare.pid).toBeGreaterThan(0)
         expect((await host.list())?.find((t) => t.id === 'remote-bare')?.meta?.from).toBe('another Mac')
+        // what the other Mac did is in this Mac's daemon.log, for a person looking later
+        const log = fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')
+        expect(log).toMatch(/another Mac connected \(1 connected\)/)
+        expect(log).toMatch(/spawn remote-4 pid \d+ 90x24 from MacBook/)
+        expect(log).toContain("another Mac's attach on own-2 refused: a session of this Mac")
+        expect(log).toContain('another Mac asked to shut the daemon down: refused')
+        remote.disconnect()
+        await expect.poll(() => fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')).toMatch(/another Mac disconnected \(0 connected\)/)
     })
 
     test('the host app lets go of another Mac\'s pty with detach; it runs on for that Mac', async () => {
@@ -318,5 +326,58 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
             out = String((e as { stdout?: string }).stdout ?? '')
         }
         expect(JSON.parse(out.trim())).toMatchObject({ t: 'hello', ok: false, error: 'no-app' })
+    })
+
+    const probe = (userData: string): string => {
+        const { execFileSync } = require('child_process') as typeof import('child_process')
+        return execFileSync(electronBinary, [bridgeEntry, '--user-data', userData, '--probe'], {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+            encoding: 'utf8',
+            timeout: 15_000
+        }).trim()
+    }
+
+    test('the bridge probe answers what a session from another Mac would get, and leaves a line in daemon.log', async () => {
+        const empty = tempDir('probe-empty')
+        expect(probe(empty)).toBe('no-daemon')
+        // no daemon folder: the bridge makes none, not even for its log
+        expect(fs.existsSync(path.join(empty, 'pty-daemon'))).toBe(false)
+
+        const userData = tempDir('probe-ud')
+        const host = await hostApp(userData)
+        expect(probe(userData)).toBe('ok')
+        await expect.poll(() => fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')).toMatch(/bridge: probe ok/)
+        expect(alive(host.daemon!.pid)).toBe(true)
+
+        fs.writeFileSync(ptyDaemonPaths(userData).token, 'not-the-token\n', { mode: 0o600 })
+        expect(probe(userData)).toBe('token')
+        expect(fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')).toMatch(/bridge: probe refused: token/)
+    })
+
+    test('ssh\'s own last line says why the pipe ended — masked — in the session\'s refusal line', async () => {
+        const home = os.homedir()
+        const transport = commandTransport(
+            'sh',
+            ['-c', 'echo "Warning: Permanently added mini" >&2; echo "Load key \\"$0/.ssh/id_t420\\": bad permissions" >&2; echo "Permission denied (publickey)." >&2; exit 255', home],
+            'mini'
+        )
+        const client = new PtyDaemonClient(ptyDaemonPaths(tempDir('unused')), { execPath: '/nonexistent', entry: '/nonexistent' }, { transport })
+        clients.push(client)
+        const error = await client.ensure().then(() => null, (e: Error) => e)
+        expect(error?.message).toBe('ssh: Permission denied (publickey).')
+        const line = remoteDaemonRefusalLine(error, 'mini')
+        expect(line).toContain('[Not started — could not reach mini (Permission denied (publickey).). Press Enter to try again.]')
+
+        const masked = remoteDaemonRefusalLine(new Error(`ssh: Load key "${home}/.ssh/id_t420": bad permissions`), 'mini')
+        expect(masked).toContain('Load key "~/.ssh/id_t420": bad permissions')
+        expect(masked).not.toContain(home)
+
+        // an ssh complaint that mentions a protocol is still ssh's, not an older CLI Manager
+        expect(remoteDaemonRefusalLine(new Error('ssh: Protocol major versions differ: 2 vs. 1'), 'mini')).toContain('could not reach mini (Protocol major versions differ')
+        // the bridge's own refusals keep their words
+        expect(remoteDaemonRefusalLine(new Error('pty daemon refused: no-app'), 'mini')).toContain('CLI Manager is not installed on mini')
+        expect(remoteDaemonRefusalLine(new Error('pty daemon refused: daemon-too-old'), 'mini')).toContain('older version')
+        // a child that ends cleanly, or ends quiet, gives no reason
+        expect(remoteDaemonRefusalLine(new Error('pty daemon closed the connection before hello'), 'mini')).toContain('could not reach mini. Press Enter')
     })
 })

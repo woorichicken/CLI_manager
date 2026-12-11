@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import {
     MAX_REMOTE_HOSTS,
@@ -203,6 +203,44 @@ test.describe('T276 remote hosts — Check', () => {
             rmSync(join(box.root, 'ssh-hold'))
             // a bad destination never reaches ssh
             expect(await checkRemoteHost('-oProxyCommand=touch x', { sshBinary: wrapper })).toMatchObject({ connected: false, error: 'Not a valid ssh destination.' })
+        } finally {
+            rmSync(box.root, { recursive: true, force: true })
+        }
+    })
+})
+
+test.describe('T276 remote hosts — Check: CLI Manager there (decision 0024)', () => {
+    test('the CLI Manager lines are read only for the words the bridge probe prints', () => {
+        const at = (lines: string[]) => parseRemoteHostCheck([CHECK_SENTINEL, ...lines, 'tmux=-'].join('\n'))
+        expect(at(['cliManager=1.49.0', 'cliManagerSessions=ok'])).toMatchObject({ cliManager: '1.49.0', cliManagerSessions: 'ok' })
+        expect(at(['cliManager=1.49.0', 'cliManagerSessions=no-daemon'])).toMatchObject({ cliManagerSessions: 'no-daemon' })
+        // an app too old to probe prints nothing; a host's stray word is not taken as a state
+        expect(at(['cliManager=1.48.0', 'cliManagerSessions='])).toMatchObject({ cliManager: '1.48.0', cliManagerSessions: 'unknown' })
+        expect(at(['cliManager=1.49.0', 'cliManagerSessions=everything fine'])).toMatchObject({ cliManagerSessions: 'unknown' })
+        expect(at(['cliManager=-'])).toEqual({ cliManager: null, tmux: null, claude: undefined, codex: undefined, claudeLogin: 'unknown' })
+        // an older app's Check said nothing about it
+        expect(at([])).not.toHaveProperty('cliManager')
+    })
+
+    test('against a fake host: the app\'s version and its bridge probe, run with --probe and no stdin', async () => {
+        const box = sandbox({ tmux: false })
+        const product = 'T276 Product'
+        try {
+            const result = await checkRemoteHost('fakehost', { sshBinary: join(box.bin, 'ssh'), productName: product })
+            expect(result).toMatchObject({ connected: true, cliManager: null })
+
+            const app = join(box.home, 'Applications', `${product}.app`, 'Contents')
+            mkdirSync(join(app, 'MacOS'), { recursive: true })
+            writeFileSync(join(app, 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.49.0</string></dict></plist>\n')
+            const seen = join(box.root, 'probe-args.txt')
+            writeFileSync(join(app, 'MacOS', product), `#!/bin/sh\nprintf '%s\\n' "$ELECTRON_RUN_AS_NODE" "$@" > ${shQuote(seen)}\ncat >/dev/null\necho no-daemon\necho second-line\n`)
+            chmodSync(join(app, 'MacOS', product), 0o755)
+            const found = await checkRemoteHost('fakehost', { sshBinary: join(box.bin, 'ssh'), productName: product })
+            expect(found).toMatchObject({ connected: true, cliManager: '1.49.0', cliManagerSessions: 'no-daemon' })
+            const args = readFileSync(seen, 'utf8').trim().split('\n')
+            expect(args[0]).toBe('1')
+            expect(args[1]).toMatch(/T276 Product\.app\/Contents\/Resources\/app\.asar\/out\/main\/ptyDaemonBridge\.js$/)
+            expect(args.slice(2)).toEqual(['--app-name', product, '--probe'])
         } finally {
             rmSync(box.root, { recursive: true, force: true })
         }

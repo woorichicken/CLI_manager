@@ -128,4 +128,53 @@ test.describe('T331 remote hosts API in the app', () => {
         await shot(page, 'settings-after')
         expect(fs.existsSync('/tmp/t331')).toBe(false)
     })
+
+    test('CLI Manager hosts and «Sessions from other Macs» over REST; the open Settings page follows (decision 0024)', async () => {
+        test.setTimeout(120_000)
+        const apiHome = temp('climanager-t331-api-')
+        const macHome = temp('climanager-t331-home-')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t331b', name: 'T331 other Macs', sessions: [{ id: 's-t331b', name: 'T331 local' }] }], {
+            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+            env: { HOME: macHome, CLIMANAGER_HOME: apiHome }
+        })
+        const { page, userDataDir } = ctx
+        const pidFile = path.join(userDataDir, 'pty-daemon', 'daemon.pid')
+        try {
+            await page.setViewportSize({ width: 1280, height: 860 })
+            const api = await controlApi(apiHome)
+            await page.locator('button[title^="Settings"]').first().click()
+            await page.locator('.w-\\[800px\\]').getByTestId('settings-category-remote-hosts').click()
+            const toggle = page.getByTestId('sessions-from-other-macs-switch')
+            await expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+            const added = await api('POST', '/v1/hosts', { name: 'Mini', target: 'mini', runsCliManager: true })
+            expect(added.status).toBe(201)
+            expect(added.json.host).toMatchObject({ name: 'Mini', runsCliManager: true })
+            await expect(page.getByTestId('remote-host-row-runs-cli-manager')).toHaveText('Sessions run in CLI Manager there')
+            expect((await api('POST', '/v1/hosts', { name: 'Other', target: 'other', runsCliManager: 'yes' })).status).toBe(400)
+
+            expect(await api('GET', '/v1/sessions-from-other-macs')).toEqual({ status: 200, json: { enabled: false } })
+            expect((await api('POST', '/v1/sessions-from-other-macs', { enabled: 'on' })).status).toBe(400)
+            expect(await api('POST', '/v1/sessions-from-other-macs', { enabled: true })).toEqual({ status: 200, json: { enabled: true } })
+            // the page that was already open follows without being opened again
+            await expect(toggle).toHaveAttribute('aria-checked', 'true')
+            const config = (): any => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
+            await expect.poll(() => config().sessionsFromOtherMacs?.enabled).toBe(true)
+            // on, this Mac's daemon runs for the other Macs
+            await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
+            await shot(page, 'api-other-macs-on')
+            expect(await api('POST', '/v1/sessions-from-other-macs', { enabled: false })).toEqual({ status: 200, json: { enabled: false } })
+            await expect(toggle).toHaveAttribute('aria-checked', 'false')
+            await expect.poll(() => config().sessionsFromOtherMacs?.enabled).toBe(false)
+        } finally {
+            const pid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').split('\n')[0]) : 0
+            if (ctx) await closeApp(ctx)
+            ctx = undefined
+            if (pid) {
+                try {
+                    process.kill(pid, 'SIGKILL')
+                } catch { /* gone */ }
+            }
+        }
+    })
 })

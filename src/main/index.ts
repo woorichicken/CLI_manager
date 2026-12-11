@@ -18,7 +18,7 @@ import { rgPath } from '@vscode/ripgrep'
 import { TerminalManager } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
-import { FOREIGN_SESSIONS_FOLDER, ForeignSessions } from './ForeignSessions'
+import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -603,6 +603,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
+const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
  * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
@@ -763,7 +764,15 @@ const controlApiService = new ControlApiService({
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
-    checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary }),
+    checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
+    sessionsFromOtherMacs: {
+        get: () => foreignSessions.settings(),
+        set: (enabled) => {
+            const next = foreignSessions.setEnabled(enabled)
+            broadcast(SESSIONS_FROM_OTHER_MACS_CHANNEL, next.enabled)
+            return next
+        }
+    },
     remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
@@ -2238,7 +2247,7 @@ app.whenReady().then(async () => {
         if (!entry) return { connected: false, error: 'That host is no longer in the list.', tookMs: 0 }
         // a host that is off can still be checked: Check is how the person sees whether to turn it back on
         const destination = remoteHostDestination(entry.target)
-        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
     })
     ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
     // ④: the person's «Retry now» on a dropped remote session
