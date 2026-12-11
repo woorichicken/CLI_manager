@@ -25,6 +25,20 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: `src/main/index.ts` `pluginFrameFocused` 의 스킴 판정에 문서 스킴을 더해 `sendPluginFrameShortcut` 을 태우고, ⌘W 경로(`plugin-frame-close-key` → 렌더러 `pluginFrameCloseRef` 는 플러그인 탭·칸만 닫음 · 메뉴 Close)를 문서 칸·미리보기 창에서 어떻게 할지 검토. T468 측정 단언을 뒤집어 회귀로.
 - Trigger: 문서 칸에서 단축키가 안 된다는 제보, 또는 다음 키 작업.
 
+### 가림(`maskSecrets` `SECRET_ASSIGNMENT`)이 비밀 이름이 든 긴 한 줄에서 이차 시간
+- Discovered: 2026-12-12 #358(셸 세션 칸) 3회차 리뷰 D — origin/main 부터 있던 것.
+- 고친 것(#358): 줄에 비밀 이름 낱말(password·token·secret…)이 없으면 그 정규식을 안 돌린다(없으면 원래도 못 맞음 — 가림 결과 같음). '1.'×10만 줄 30,908ms → 1ms(T464).
+- 남은 것: 이름이 든 긴 줄은 그대로 이차 — `token ` + '1.'×1만 293ms, 길이 10배면 약 100배. 셸 칸은 긴 줄을 통째로 가리므로 그런 줄이 끝 200줄에 있으면 3초마다 낸다.
+- Trigger: 셸 칸을 연 동안 앱이 멈춘다는 제보, 또는 `maskSecrets` 를 다시 만질 때 — 이름 앞부분 `[A-Za-z0-9_.-]*` 에 길이 상한을 두고, 시험은 이름이 든 1만·10만 줄 시간 비가 선형인지.
+
+### 세션이 `forget` 을 안 거치고 사라지는 자동 정리 둘 — 관계를 잇지도, 탭·인박스를 지우지도 않는다
+- Discovered: 2026-12-12 fb-1212 39d95d19(닫힌 세션의 아래를 위로 잇기) 리뷰 중 — 닫는 길을 거꾸로(세션을 저장소에서 빼는 곳) 훑었다.
+- Evidence:
+  1. `src/main/index.ts` `syncWorktreeWorkspaces` — git 에서 사라진 워크트리의 워크스페이스를 `nextWorkspaces` 에서 빼고 `store.set` 만 한다(그 안 세션에 `controlApiService.forgetSession` 없음).
+  2. 같은 파일 Home 워크스페이스 처리 — Settings 「Home Workspace」를 끄면 `workspaces.filter(w => !w.isHome)` 로 Home 과 그 세션을 빼고 `store.set` 만 한다.
+  3. 두 길 모두 관계는 다음 시작의 `SessionRelations.prune` 이 지우고(잇지 않음), 탭·인박스·스크롤백·최근 본 목록도 그때까지 남는다. 사용자가 「닫는」 길(Delete·⌘W·API·폰·End All·워크스페이스 삭제)은 전부 `forget` 을 탄다.
+- Trigger: 워크트리를 앱 밖에서 지운 뒤 Tree 가 끊겼다는 제보, 또는 Home 끄기 뒤 남은 탭·인박스 제보.
+
 ### 백그라운드 에이전트가 도는 동안 Control API 상태가 계속 busy — `clim wait` 가 안 돌아옴
 - Discovered: 2026-12-12 fb-1212 973275a9 조사(실제 claude 2.1.345 녹화 `tests/terminal/fixtures/claude-345/background-wait.jsonl.gz`).
 - Evidence: 메인 턴이 끝난 `✻ Waiting for 1 background agent to finish` 동안 입력 상자 아래 에이전트 패널 타이머·OSC 제목이 매초 출력된다(녹화 12–21.5초 최대 간격 890ms). `ControlApiService.stateOf` 는 `recentOutput`(1.5초) 이면 busy 라 그동안 계속 busy, idle 을 기다리는 `wait` 가 백그라운드 에이전트가 끝날 때까지 안 돌아온다. Claude 는 그때 입력을 바로 받는다(같은 녹화 21.8초에 친 말 → 25초 답).

@@ -108,13 +108,15 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
  * A shell around a child ChatView: keeping it as children avoids a recursive view import. The Board's and the Map's
  * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
  */
-export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, titleExtra, statusExtra, children }: {
+export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, icon, titleExtra, statusExtra, children }: {
     thread: Pick<ChatThread, 'childId' | 'name' | 'status'>
     onClose: () => void
     onOpenSession?: () => void
     onRename?: (name: string) => Promise<boolean>
     /** a whole session beside a page tab, not a reply thread */
     session?: boolean
+    /** In place of the speech bubble before the name — a shell's panel draws a terminal. */
+    icon?: ReactNode
     /**
      * Drawn after the name — the session panel's host mark for a remote session (fb-1205 2081d033). A slot, not an
      * import: this file is in the phone's bundle too.
@@ -227,7 +229,7 @@ export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session 
             />
             <header className="chat-thread-panel-header">
                 <div className="chat-thread-panel-title">
-                    {session ? <MessageSquareText size={15} aria-hidden="true" /> : <MessagesSquare size={15} aria-hidden="true" />}
+                    {icon ?? (session ? <MessageSquareText size={15} aria-hidden="true" /> : <MessagesSquare size={15} aria-hidden="true" />)}
                     <ThreadName name={thread.name} onRename={onRename} />
                     {titleExtra}
                 </div>
