@@ -98,7 +98,7 @@ export function keyFromCode(code: string): string | null {
     return PUNCTUATION_BY_CODE[code] ?? null
 }
 
-function matchShortcut(e: KeyboardEvent, binding: KeyBinding): boolean {
+export function matchShortcut(e: KeyboardEvent, binding: KeyBinding): boolean {
     const wanted = binding.code.toLowerCase()
     // e.key first: it is what custom bindings were recorded from.
     const keyMatches = e.key.toLowerCase() === wanted || keyFromCode(e.code) === wanted

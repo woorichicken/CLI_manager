@@ -27,6 +27,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
   3. 두 길 모두 관계는 다음 시작의 `SessionRelations.prune` 이 지우고(잇지 않음), 탭·인박스·스크롤백·최근 본 목록도 그때까지 남는다. 사용자가 「닫는」 길(Delete·⌘W·API·폰·End All·워크스페이스 삭제)은 전부 `forget` 을 탄다.
 - Trigger: 워크트리를 앱 밖에서 지운 뒤 Tree 가 끊겼다는 제보, 또는 Home 끄기 뒤 남은 탭·인박스 제보.
 
+### 폰 메모 읽기에서도 스킬 칠하기 (Mac 짝: fb-1212 a9d272f2)
+
+- Why: Mac 메모 읽기 보기는 세션이 아는 `/스킬` 을 Chat 입력칸 색으로 칠한다(T457, `memoReadPieces`). 폰 `PhoneMemoPanel` 은 같은 글을 그냥 그린다.
+- Evidence: `src/renderer/src/phone/PhoneMemoPanel.tsx` 는 `splitMemoLinks` 계열만 쓰고 명령 목록을 안 받는다 — 폰은 `GET /api/phone/chat/<id>/commands` 로 같은 목록을 받을 수 있다(T238).
+- Trigger: 폰 메모를 다시 만질 때, 또는 사람이 폰에서도 원할 때.
+
 ### 메인서버 — 원격 세션을 호스트 데몬으로 (결정 0024, 조각 1·2·3a 됨)
 
 - Why: 12-08 사람 결정 「맥미니에도 CLI manager 를 설치하고 … 둘다 데몬에서 관리」 · 「평소엔 맥북이고 맥미니인데, 이 순서는 설정에서」 · 12-09 「맥끼리 서로 다리 · 관계는 출처로 읽기만 · 조각 1~3 Preview 로 릴리즈」.
