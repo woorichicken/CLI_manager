@@ -1022,7 +1022,14 @@ export class ConversationService {
             return { status: 'rejected', reason: 'not_running', message: refusal }
         }
         this.deps.writeInput(sessionId, INTERRUPT_KEY)
-        if (opencode && !armed) await this.secondEsc(sessionId, sender)
+        if (opencode && !armed) {
+            const sent = await this.secondEsc(sessionId, sender)
+            if (!sent) {
+                this.bump(sessionId, entry)
+                this.dropIfIdle(sessionId, entry)
+                return { status: 'rejected', reason: 'not_stopped', message: 'OpenCode did not ask for a second Esc; press Stop again if it is still running.' }
+            }
+        }
         this.bump(sessionId, entry)
         this.dropIfIdle(sessionId, entry)
         return { status: 'stopped' }
@@ -1033,16 +1040,17 @@ export class ConversationService {
      * within OPENCODE_SECOND_ESC_MS (the first was lost, the turn ended): nothing more is sent; an Esc that lands
      * on an idle OpenCode would go to its composer or a dialog (Codex review). Stop can be pressed again.
      */
-    private async secondEsc(sessionId: string, sender: ChatSender | null): Promise<void> {
+    private async secondEsc(sessionId: string, sender: ChatSender | null): Promise<boolean> {
         const deadline = Date.now() + OPENCODE_SECOND_ESC_MS
         while (Date.now() < deadline) {
             await sleep(OPENCODE_SECOND_ESC_POLL_MS)
             await this.deps.mirror.flush(sessionId)
             if (!opencodeAwaitsSecondEsc(this.deps.mirror.screen(sessionId))) continue
-            if ((sender && !sender.allowed()) || this.refusal(sessionId)) return
+            if ((sender && !sender.allowed()) || this.refusal(sessionId)) return false
             this.deps.writeInput(sessionId, INTERRUPT_KEY)
-            return
+            return true
         }
+        return false
     }
 
     private refusal(sessionId: string): string | null {

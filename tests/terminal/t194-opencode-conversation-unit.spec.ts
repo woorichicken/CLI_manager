@@ -3,10 +3,12 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
-import { opencodeMeta, opencodeTurns } from '../../src/main/transcript/opencodeTranscript'
-import { readSession, sessionsIn } from '../../src/main/transcript/opencodeStore'
+import { opencodeMeta, opencodeTerminalTitle, opencodeTurns } from '../../src/main/transcript/opencodeTranscript'
+import { readSession, sessionsIn, sessionsTitled, shouldClearOpencodeSession } from '../../src/main/transcript/opencodeStore'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
+import { ConversationService, type ConversationServiceDeps } from '../../src/main/ConversationService'
 import { etimeSeconds, isInteractiveOpencode, namedSession, OpencodeSessionSync, opencodeStartCommand, parseOpenFiles, resumableCommand, type OpencodeProcess } from '../../src/main/OpencodeSessionSync'
+import { resumeCommandFor } from '../../src/renderer/src/utils/resumeCommand'
 import { storeV1 } from './ovis-port/opencodeStoreV1'
 
 /**
@@ -294,5 +296,134 @@ test.describe('T194 OpenCode session sync', () => {
         expect(h.opened()).toBe(after + 1)
         await h.sync.tick(UPDATED + 3000 + 31_000)
         expect(h.opened()).toBe(after + 2)
+    })
+
+    test('code-review #210 nits: one failing terminal does not drop others or lock out the next tick', async () => {
+        const { file, db, session, directory } = recordedStore()
+        db.prepare("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_second1', 'p', NULL, 's', ?, 'Second session title', '1.18.15', 1, 2)").run(directory)
+        const reported: [string, string, string][] = []
+        const titles = new Map<string, string | null>([
+            ['term-1', 'OC | Counting folder entries with ls -1'],
+            ['term-2', 'OC | Second session title']
+        ])
+        const processes: OpencodeProcess[] = [
+            { pid: 100, ppid: 1, age: 9999, args: 'login' },
+            { pid: 200, ppid: 100, age: 9999, args: '-zsh' },
+            { pid: 300, ppid: 200, age: 60, args: 'opencode' },
+            { pid: 400, ppid: 100, age: 9999, args: '-zsh' },
+            { pid: 500, ppid: 400, age: 60, args: 'opencode' }
+        ]
+        const ptys = new Map<number, string>([[200, 'term-1'], [400, 'term-2']])
+        let firstFail = true
+        const sync = new OpencodeSessionSync({
+            defaultStore: () => file,
+            ptyPids: () => ptys,
+            title: (id) => titles.get(id) ?? null,
+            onSession: (terminal, id, command) => reported.push([terminal, id, command]),
+            processes: async () => processes,
+            openFiles: async (pid) => {
+                if (pid === 300 && firstFail) {
+                    firstFail = false
+                    throw new Error('SQLITE_BUSY')
+                }
+                return { cwd: directory, files: [file, `${file}-wal`] }
+            }
+        })
+        await sync.tick(UPDATED + 1000)
+        // term-2 succeeded in the same tick despite term-1 throwing
+        expect(reported).toEqual([['term-2', 'ses_second1', 'opencode']])
+        // same timestamp & unchanged store/titles: incomplete tick did not stamp mark, so next tick retries term-1
+        await sync.tick(UPDATED + 1000)
+        expect(reported).toEqual([
+            ['term-2', 'ses_second1', 'opencode'],
+            ['term-1', session, 'opencode']
+        ])
+    })
+
+    test('code-review #210 nits: emoji titles cut by code points match SQLite substr', () => {
+        const s = storeV1()
+        const exact40 = `${'a'.repeat(38)}🚀✨` // 40 code points, 42 UTF-16 code units
+        const cut41 = `${'b'.repeat(35)}🚀✨tail` // 41 code points; UTF-16 slice(0, 37) would split ✨
+        s.db.prepare("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_emoji40', 'p', NULL, 's', '/tmp', ?, '1.18.15', 1, 10)").run(exact40)
+        s.db.prepare("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_emoji41', 'p', NULL, 's', '/tmp', ?, '1.18.15', 1, 10)").run(cut41)
+        expect(opencodeTerminalTitle(exact40)).toBe(`OC | ${exact40}`)
+        expect(sessionsTitled(s.path, opencodeTerminalTitle(exact40))).toEqual(['ses_emoji40'])
+        expect(opencodeTerminalTitle(cut41)).toBe(`OC | ${'b'.repeat(35)}🚀✨…`)
+        expect(sessionsTitled(s.path, opencodeTerminalTitle(cut41))).toEqual(['ses_emoji41'])
+    })
+
+    test('code-review #210 nits: stale OpenCode session id clears only when default store is readable and no env override is set', () => {
+        const home = fs.mkdtempSync(path.join(root, 'home-'))
+        const storeDir = path.join(home, '.local', 'share', 'opencode')
+        fs.mkdirSync(storeDir, { recursive: true })
+        const s = storeV1('ses_alive1', storeDir)
+        s.db.close()
+        fs.renameSync(s.path, path.join(storeDir, 'opencode.db'))
+
+        expect(shouldClearOpencodeSession('ses_alive1', {}, home)).toBe(false)
+        expect(shouldClearOpencodeSession('ses_gone1', {}, home)).toBe(true)
+        expect(shouldClearOpencodeSession('ses_gone1', { OPENCODE_DB: 'custom.db' }, home)).toBe(false)
+        expect(shouldClearOpencodeSession('ses_gone1', { XDG_DATA_HOME: '/tmp/other' }, home)).toBe(false)
+
+        const noStoreHome = fs.mkdtempSync(path.join(root, 'nostore-'))
+        expect(shouldClearOpencodeSession('ses_gone1', {}, noStoreHome)).toBe(false)
+
+        const corruptHome = fs.mkdtempSync(path.join(root, 'corrupt-'))
+        const corruptDir = path.join(corruptHome, '.local', 'share', 'opencode')
+        fs.mkdirSync(corruptDir, { recursive: true })
+        fs.writeFileSync(path.join(corruptDir, 'opencode.db'), 'not a sqlite db')
+        expect(shouldClearOpencodeSession('ses_gone1', {}, corruptHome)).toBe(false)
+    })
+
+    test('code-review #210 nits: renderer resumeCommandFor keeps safe OpenCode options', () => {
+        expect(resumeCommandFor({ cliToolName: 'opencode', cliSessionId: 'ses_AbC123', cliCommand: 'opencode -m anthropic/claude-sonnet-4-5' })).toBe(
+            'opencode -m anthropic/claude-sonnet-4-5 --session ses_AbC123'
+        )
+        expect(resumeCommandFor({ cliToolName: 'opencode', cliSessionId: 'ses_AbC123', cliCommand: 'opencode; rm -rf /' })).toBe(
+            'opencode --session ses_AbC123'
+        )
+        expect(resumeCommandFor({ cliToolName: 'opencode', cliSessionId: 'ses_AbC123' })).toBe(
+            'opencode --session ses_AbC123'
+        )
+    })
+
+    test('code-review #210 nits: OpenCode Stop returns not_stopped when second Esc prompt never appears', async () => {
+        const makeService = (onEsc?: () => void) => {
+            let screen = ['   ⬝■■■■■■⬝  esc interrupt']
+            const writes: string[] = []
+            const deps: ConversationServiceDeps = {
+                reader: new TranscriptReader({ claudeConfigDir: () => root, codexHome: () => root }),
+                session: () => ({ id: 's', name: 's', cwd: root, cliToolName: 'opencode', cliSessionId: 'ses_1' } as any),
+                mirror: {
+                    screen: () => screen,
+                    flush: async () => undefined,
+                    lastOutputAt: () => Date.now(),
+                    hasExited: () => false,
+                    showsAwaitingInput: () => false,
+                    inputBox: () => ({ typed: '' }),
+                    codexInput: () => ({ typed: '' })
+                },
+                hasTerminal: () => true,
+                writeInput: (_id, data) => {
+                    writes.push(data)
+                    onEsc?.()
+                },
+                type: async () => true,
+                onChange: () => undefined,
+                listCommands: () => []
+            }
+            return { service: new ConversationService(deps), writes, setScreen: (next: string[]) => { screen = next } }
+        }
+
+        const stuck = makeService()
+        expect(await stuck.service.interrupt('s')).toMatchObject({ status: 'rejected', reason: 'not_stopped' })
+        expect(stuck.writes).toEqual(['\x1b'])
+
+        let ref: ReturnType<typeof makeService>
+        ref = makeService(() => {
+            if (ref.writes.length === 1) ref.setScreen(['   ⬝■■■■■■⬝  esc again to interrupt'])
+        })
+        expect(await ref.service.interrupt('s')).toEqual({ status: 'stopped' })
+        expect(ref.writes).toEqual(['\x1b', '\x1b'])
     })
 })

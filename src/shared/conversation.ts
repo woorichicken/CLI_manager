@@ -391,7 +391,7 @@ export interface ChatSendOptions {
 
 export type InterruptResult =
     | { status: 'stopped' }
-    | { status: 'rejected'; reason: 'not_working' | 'not_running' | 'revoked'; message: string }
+    | { status: 'rejected'; reason: 'not_working' | 'not_running' | 'not_stopped' | 'revoked'; message: string }
 
 /**
  * «Fork into a new session» on one of the agent's replies: a new session in the same workspace, with the
