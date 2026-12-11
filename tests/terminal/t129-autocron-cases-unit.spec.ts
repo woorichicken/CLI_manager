@@ -570,7 +570,7 @@ test.describe('T129 autocron cases', () => {
             notify: () => {},
             focusSession: () => true
         })
-        const stand = { clearOrchestrators: () => {}, noteCaller: () => {} } as unknown as ControlApiService
+        const stand = { clearOpenedBy: () => {} } as unknown as ControlApiService
         const server = new ControlApiServer({ service: stand, crons: service, store: fakeStore(), appVersion: 't129', homeDir: home })
         const without = new ControlApiServer({ service: stand, store: fakeStore(), appVersion: 't129', homeDir: fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t129b-')) })
         try {
