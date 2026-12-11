@@ -1,4 +1,5 @@
 import { SessionRelation, SessionRelationAnchor, SessionRelationKind } from '../shared/types'
+import { splitTreeRelations } from '../renderer/src/utils/relatedSessions'
 
 export const SESSION_RELATIONS_KEY = 'sessionRelations'
 export const SESSION_RELATIONS_CHANNEL = 'session-relations'
@@ -61,7 +62,7 @@ export class SessionRelations {
         const all = this.all()
         const shown = all.find((r) => !r.dismissed && samePair(r, a, b))
         if (!shown) return 'none'
-        if (shown.anchor) return 'reply_thread'
+        if (shown.anchor || shown.fromReplyThread) return 'reply_thread'
         if (shown.kind === 'manual' && shown.source !== 'api') return 'added_by_user'
         this.save(all.filter((r) => r !== shown))
         return 'removed'
@@ -109,11 +110,34 @@ export class SessionRelations {
         return added.length
     }
 
-    /** A session closed or was deleted: every relation it was part of goes with it. */
-    forget(sessionId: string): void {
+    /**
+     * A session closed or was deleted: every relation it was part of goes with it, and what hung under it in the tree
+     * hangs under what it hung under — 1 → 2 → 3 without 2 is 1 → 3. The tree is the sidebar's (`splitTreeRelations`);
+     * every parent takes every child, as the Map's `bridgedRelations` does. A new pair is the child pair moved up: same
+     * kind, time and source, no anchor — a reply thread's stays the API's to refuse (`fromReplyThread`). A pair the two
+     * already have, a removed one too, is left alone. `present` is every session that exists, read once by the caller.
+     * `bridge: false` is for a hand-over, where the heir takes the place.
+     */
+    forget(sessionId: string, options: { present?: ReadonlySet<string>; bridge?: boolean } = {}): void {
         const all = this.all()
-        const next = all.filter((r) => r.from !== sessionId && r.to !== sessionId)
-        if (next.length !== all.length) this.save(next)
+        const kept = all.filter((r) => r.from !== sessionId && r.to !== sessionId)
+        if (kept.length === all.length) return
+        const bridged: SessionRelation[] = []
+        if (options.bridge !== false) {
+            const present = options.present
+            const tree = splitTreeRelations(all, (id) => id === sessionId || !present || present.has(id)).tree
+            const parents = tree.filter((r) => r.to === sessionId).map((r) => r.from)
+            const children = tree.filter((r) => r.from === sessionId)
+            for (const parent of parents) {
+                for (const child of children) {
+                    if (parent === child.to) continue
+                    if (kept.some((r) => samePair(r, parent, child.to)) || bridged.some((r) => samePair(r, parent, child.to))) continue
+                    const { anchor, ...moved } = child
+                    bridged.push({ ...moved, from: parent, ...(anchor ? { fromReplyThread: true as const } : {}) })
+                }
+            }
+        }
+        this.save([...kept, ...bridged])
     }
 
     /**

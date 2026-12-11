@@ -1277,6 +1277,11 @@ export interface SessionRelation {
      */
     source?: 'api'
     /**
+     * Moved up from a reply thread's pair when the session between them closed: the anchor is gone, but the API still
+     * may not take it apart (`409 reply_thread`) — it did not make it.
+     */
+    fromReplyThread?: true
+    /**
      * The user removed it from the list. Kept so the next API call from the
      * same agent does not put it straight back; adding it by hand clears it.
      */

@@ -1,4 +1,4 @@
-import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from '@xterm/headless'
 // Imported by file, not by package name: @xterm/headless 6.0.0 points its
 // "module" field at lib/xterm.mjs, which the package does not ship, and
 // electron-vite resolves "module" first. The file path is its real CommonJS
@@ -8,8 +8,9 @@ import { Terminal } from '@xterm/headless/lib-headless/xterm-headless.js'
 // Same reason as above: bundled by file so the packaged app does not need it in node_modules.
 import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
+import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenSummary } from './screenLines'
+import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -46,6 +47,9 @@ const DEFAULT_ROWS = 30
  * which scale with width — RSS ~2.5MB at 80 columns, ~8MB at 200.
  */
 const MIRROR_SCROLLBACK = 2000
+/** How many coloured cells, and how many letters of text, one read-only copy of a tail takes at most. */
+const STYLED_TAIL_CELLS = 65536
+const STYLED_TAIL_TEXT = 1_000_000
 
 /**
  * A turn in progress is read from the agent's spinner row (`isBusyRow` — "esc to interrupt", or
@@ -453,6 +457,42 @@ export class TerminalMirror {
         return trimTrailingBlank(lines.map((text) => text.trimEnd())).slice(-count)
     }
 
+    /**
+     * `logicalTail` with the colours and marks the program drew, for a read-only copy of the screen. Read from the
+     * bottom up, only as far as `count` lines need: a full history is ten times the rows a panel shows. Each line comes
+     * whole as text, for the mask; its colours are read only for its last `STYLED_LINE_CELLS` cells (a minified file
+     * catted is one line of thousands of rows), and a read stops at `STYLED_TAIL_CELLS` coloured cells or
+     * `STYLED_TAIL_TEXT` letters.
+     */
+    styledLogicalTail(id: string, count: number): TailLine[] {
+        const mirror = this.mirrors.get(id)
+        if (!mirror) return []
+        const buffer = mirror.term.buffer.active
+        const cell = buffer.getNullCell()
+        const rowsPerLine = Math.ceil(STYLED_LINE_CELLS / Math.max(1, mirror.term.cols)) + 1
+        const lines: TailLine[] = []
+        let cells = 0
+        let letters = 0
+        let row = buffer.length - 1
+        while (row >= 0 && lines.length < count && cells < STYLED_TAIL_CELLS && letters < STYLED_TAIL_TEXT) {
+            let start = row
+            while (start > 0 && buffer.getLine(start)?.isWrapped) start--
+            const first = Math.max(start, row - rowsPerLine + 1)
+            let head = ''
+            for (let r = start; r < first; r++) head += buffer.getLine(r)?.translateToString(false) ?? ''
+            const styled: StyledLine = []
+            for (let r = first; r <= row; r++) appendStyledRow(buffer.getLine(r), cell, styled)
+            cells += (row - first + 1) * mirror.term.cols
+            row = start - 1
+            const runs = trimLineEnd(styled)
+            const text = runs.length > 0 ? head + lineText(runs) : head.replace(/\s+$/, '')
+            if (lines.length === 0 && text.trim() === '') continue
+            lines.push({ text, runs })
+            letters += text.length
+        }
+        return lines.reverse()
+    }
+
     /** Lines in history plus screen. */
     lineCount(id: string): number {
         return this.mirrors.get(id)?.term.buffer.active.length ?? 0
@@ -680,6 +720,11 @@ export class TerminalMirror {
     /** The screen currently shows an agent turn in progress. */
     showsBusy(id: string): boolean {
         return screenShowsBusy(this.screen(id))
+    }
+
+    /** The screen ends in Claude's empty input box, no turn in progress. */
+    showsIdleInputBox(id: string): boolean {
+        return screenShowsIdleInputBox(this.screen(id))
     }
 
     /**
@@ -912,6 +957,38 @@ function questionLine(region: string[]): string {
     const heading = firstOption > 0 ? [...above].reverse().find((line) => line.trim() !== '') : undefined
     const chars = Array.from(asked ?? matched ?? heading ?? cleaned.at(-1) ?? '')
     return chars.length > QUESTION_LINE_MAX ? `${chars.slice(0, QUESTION_LINE_MAX - 1).join('')}…` : chars.join('')
+}
+
+function appendStyledRow(line: IBufferLine | undefined, cell: IBufferCell, runs: StyledLine): void {
+    if (!line) return
+    for (let x = 0; x < line.length; x++) {
+        if (!line.getCell(x, cell) || cell.getWidth() === 0) continue
+        const style = runStyle(cellStyleOf(cell))
+        const text = cell.getChars() || ' '
+        const last = runs[runs.length - 1]
+        if (last && sameRunStyle(last, style)) last.text += text
+        else runs.push({ text, ...style })
+    }
+}
+
+function cellColorOf(mode: 'fg' | 'bg', cell: IBufferCell): CellColor {
+    if (mode === 'fg' ? cell.isFgRGB() : cell.isBgRGB()) return { kind: 'rgb', value: mode === 'fg' ? cell.getFgColor() : cell.getBgColor() }
+    if (mode === 'fg' ? cell.isFgPalette() : cell.isBgPalette()) return { kind: 'palette', index: mode === 'fg' ? cell.getFgColor() : cell.getBgColor() }
+    return { kind: 'default' }
+}
+
+function cellStyleOf(cell: IBufferCell): CellStyle {
+    return {
+        fg: cellColorOf('fg', cell),
+        bg: cellColorOf('bg', cell),
+        bold: cell.isBold() !== 0,
+        italic: cell.isItalic() !== 0,
+        dim: cell.isDim() !== 0,
+        underline: cell.isUnderline() !== 0,
+        strike: cell.isStrikethrough() !== 0,
+        inverse: cell.isInverse() !== 0,
+        invisible: cell.isInvisible() !== 0
+    }
 }
 
 function trimTrailingBlank(lines: string[]): string[] {

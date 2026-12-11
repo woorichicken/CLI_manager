@@ -1757,6 +1757,7 @@ function App() {
         settingsOpen,
         fileSearchOpen,
         pageTabInFront: Boolean(pluginTabs.activeId),
+        onHidePageTab: pluginTabs.hide,
         templates: customTemplates,
         onSelectSession: handleSelect,
         onStepTab: handleStepTab,

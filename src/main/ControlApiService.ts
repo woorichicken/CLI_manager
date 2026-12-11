@@ -48,6 +48,7 @@ import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
+import { hookSaysRunning } from './hookRunning'
 
 const DEFAULT_QUIET_MS = 1500
 
@@ -1293,7 +1294,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.openedBy.delete(sessionId)
-        this.deps.relations.forget(sessionId)
+        this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
 
         const workspaces = this.workspaces()
         const target = workspaces.find((w) => w.id === workspace.id)
@@ -1727,7 +1728,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.openedBy.delete(sessionId)
-        this.deps.relations.forget(sessionId)
+        this.deps.relations.forget(sessionId, { present: this.sessionIds() })
     }
 
     async peekSessions(sessionIds: string[]): Promise<SessionPeek[]> {
@@ -1858,6 +1859,11 @@ export class ControlApiService {
         }))
     }
 
+    /** Every stored session's id, from one read of the store. */
+    private sessionIds(): Set<string> {
+        return new Set(this.workspaces().flatMap((w) => w.sessions.map((s) => s.id)))
+    }
+
     private hasSession(sessionId: string): boolean {
         return this.workspaces().some((w) => w.sessions.some((s) => s.id === sessionId))
     }
@@ -1944,7 +1950,8 @@ export class ControlApiService {
         if (!this.deps.terminals.hasTerminal(sessionId)) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
         const recentOutput = Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs
-        if (recentOutput || this.deps.mirror.showsBusy(sessionId) || (hook?.source === 'hook' && hook.status === 'running')) {
+        const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
+        if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
         }
         return 'idle'
