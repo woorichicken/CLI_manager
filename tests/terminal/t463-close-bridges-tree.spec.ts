@@ -12,7 +12,26 @@ import { chooseSidebarView, closeApp, launchAppWithWorkspaces, LaunchResult } fr
  * time the child hangs under the parent on disk (config.json) and in the sidebar Tree (depth 1 under it, not «Not in a
  * tree»). Handing over (`DELETE …?handTo=`) does not bridge: the child goes to the heir only.
  * Fails on the code before this change: the child lost its parent each time.
+ * `T463_SHOTS=<dir>` leaves `<T463_LABEL>-map-1-before-close.png` and `-map-2-after-close.png` (the Map, the sidebar Tree
+ * beside it); `T463_BEFORE=1` (with T463_SHOTS, on the build before) takes them and stops.
  */
+
+const SHOTS = process.env.T463_SHOTS
+const LABEL = process.env.T463_LABEL ?? 'after'
+const BEFORE_ONLY = process.env.T463_BEFORE === '1'
+
+async function shot(page: Page, name: string): Promise<void> {
+    if (!SHOTS) return
+    fs.mkdirSync(SHOTS, { recursive: true })
+    await page.waitForTimeout(800)
+    await page.screenshot({ path: path.join(SHOTS, `${LABEL}-${name}.png`) })
+}
+
+async function openMap(page: Page): Promise<void> {
+    await page.getByTestId('sidebar-view-menu').click()
+    await page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="map"]').click()
+    await page.locator('[data-map-page] [data-map-node="t463-one"]').waitFor()
+}
 
 type Stored = { from: string; to: string; kind: string; at: number; dismissed?: boolean; anchor?: unknown }
 
@@ -85,16 +104,29 @@ test('T463 closing the middle of a chain hangs the rest on the parent (fb-1212 3
     })
     await chooseSidebarView(page, 'tree')
     await expect(treeRow(page, 't463-three')).toHaveAttribute('data-tree-depth', '2')
+    await openMap(page)
+    await shot(page, 'map-1-before-close')
 
     // ① the sidebar's Delete on the middle one
     const row = treeRow(page, 't463-two')
     await row.hover()
     await row.getByTitle('Delete session').click()
     await expect.poll(() => savedIds(c)).not.toContain('t463-two')
+    if (BEFORE_ONLY) {
+        await openMap(page)
+        await shot(page, 'map-2-after-close')
+        return
+    }
     await expect.poll(() => pairs(c)).toContain('t463-one>t463-three')
     const moved = disk(c).find(r => r.from === 't463-one' && r.to === 't463-three')
     expect(moved).toEqual({ from: 't463-one', to: 't463-three', kind: 'opened', at: 2 })
     await expect(treeRow(page, 't463-three')).toHaveAttribute('data-tree-depth', '1')
+    // the Map draws the line the report asked for: one → three, three a column right of one
+    await openMap(page)
+    await expect(page.locator('[data-map-page] [data-map-edge="t463-one>t463-three"]')).toHaveCount(1)
+    const x = async (id: string): Promise<number> => (await page.locator(`[data-map-page] [data-map-node="${id}"]`).boundingBox())!.x
+    expect(await x('t463-three')).toBeGreaterThan(await x('t463-one'))
+    await shot(page, 'map-2-after-close')
 
     // ② the Control API's close
     const discoveryPath = path.join(home, 'clim', 'control-api.json')

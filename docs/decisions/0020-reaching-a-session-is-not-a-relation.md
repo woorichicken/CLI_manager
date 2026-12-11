@@ -99,6 +99,8 @@ who leads whom; taking the middle out must not cut the rest off.
   and below, as before.
 - Every way of closing goes through the same `SessionRelations.forget` (the sidebar, ⌘W, a tab's End Session, the
   Board's and the Map's menus, End All, the API, the phone's End session, deleting a workspace), so all of them do this.
-  The lead confirmed the three choices above (every parent, time kept, anchor dropped, no bridge on a hand-over) on
+  Two automatic clean-ups drop sessions without it — a worktree removed outside the app, Home turned off in Settings —
+  and their pairs are pruned at the next start without bridging (`docs/backlog.md`).
+  The lead confirmed the four choices above (every parent, time kept, anchor dropped, no bridge on a hand-over) on
   2026-12-12.
 
