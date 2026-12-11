@@ -973,6 +973,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Trigger: 다음에 세션 복원 코드를 만지거나, 재시작 직후 부하·MCP 누락 제보가 다시 나올 때.
 - Update 2026-11-06: v1.26.1 업데이트 재시작(09:00:56)에서 다시 잼 — claude 프로세스 65개의 시작 시각이 5초 안(`ps -axo etime,comm`). 31분 뒤 15분 부하 평균이 아직 15.56. 재시작 직후 최고 부하와 MCP 누락은 안 쟀다.
 - Fix direction: 복원을 몇 개씩 나눠 띄운다(예: 4개씩, 앞 묶음의 에이전트가 프롬프트를 띄운 뒤 다음). 오래 쉰 세션은 탭만 복원하고 프로세스는 첫 포커스 때 띄우는 선택지.
+- Update 2026-12-12: 앞 절반을 했다 — `src/main/restoreQueue.ts` 로 4개씩(입력칸·질문이 보이거나 20초 뒤 다음, 화면 세션은 안 기다림, T430·T431). 남은 것: 「오래 쉰 세션은 탭만 복원하고 첫 포커스 때 띄우기」(사람 결정 필요) · 재시작 직후 부하·MCP 누락 재측정(실사용 앱 재시작 때).
 - Owner: 없음
 
 ### `tests/terminal/t26-session-navigation.spec.ts` — 「split view 삭제」가 셸 자식 대기 뒤에도 간헐로 남는다
