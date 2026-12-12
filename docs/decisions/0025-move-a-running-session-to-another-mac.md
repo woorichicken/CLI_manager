@@ -37,13 +37,13 @@ to a new agent on the other Mac, and does the same in reverse.
   mini answered a marker the MacBook had been told, and appended to the **same id**. Copying it back and resuming on the
   MacBook, the conversation knew both turns. Rewriting the home prefix in the file (`/Users/jeong-gyeonghun/` ↔
   `/Users/jeong-gyeonghun-mac/`) was not needed for resume, but keeps the file paths in the history true on that Mac.
-- **The mini's own Claude login had expired**, and **a session opened in the host's daemon (0024) gets no account
-  token**: `ControlApiService` applies `claudeAccount` only when `target.via !== 'daemon'` (`ControlApiService.ts`
-  around line 776). A `clim open --host "Mac mini" --command 'echo ${CLAUDE_CODE_OAUTH_TOKEN:+yes}; claude auth status'`
-  printed an empty value and `"loggedIn": false`; `claude --resume` there answered «Login expired». The skill works around
-  it by prefixing the resume command with `CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/climanager-tokens/token-<account>)"`
-  (0021's token file, read on the host, value never on screen); with that, the resumed session on the mini answered the
-  marker the MacBook had been told.
+- **The mini's own Claude login had expired**, and a session opened in the host's daemon (0024) uses exactly that login:
+  by 0024's design the daemon runs in the person's GUI session and reads the host's keychain, so `ControlApiService`
+  applies 0021's token file only when `target.via !== 'daemon'` (around line 776). With the host login lapsed, a
+  `clim open --host "Mac mini"` session printed `"loggedIn": false` and `claude --resume` there answered «Login expired».
+  The fix is one login on the mini; until then the skill prefixes the resume command with
+  `CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/climanager-tokens/token-<account>)"` (read on the host, value never on
+  screen), and the resumed session on the mini answered the marker the MacBook had been told.
 - The skill's round-trip table (dirty files, binaries, Hangul names, worktrees, repositories without origin, refused
   dirty or diverged targets, an unreachable host, timings) is `~/skills/macbook-cc/mac-handoff/references/test-results.md`.
 
@@ -65,9 +65,8 @@ to a new agent on the other Mac, and does the same in reverse.
    5. The transcript (and its sidecar folder) is copied into the host's project folder for the mapped cwd, with the home
       prefix rewritten. If the host already has a longer copy of that id, the move is refused.
    6. The host opens a session there with `resumeCommandFor(session)` — through 0024, so it lives in the host's daemon,
-      **with the session's Claude account** (0021's token on the host). This needs 0024 sessions to carry the account,
-      which they do not today (Measured) — a fix worth making on its own, since every daemon session on a host whose own
-      login lapsed starts logged out.
+      using the host's own login (0024). A move first checks that login (`claude auth status` on the host) and says
+      «log in on <host>» instead of opening a session that starts logged out.
    7. The local session ends with a line «Moved to <host> at <time>» kept in its scrollback, and Related carries over as
       0024's `openedBy`.
 3. **Not moved**: `node_modules` and other ignored files (the host installs from the lockfile); `.env*` files only when the
@@ -97,4 +96,4 @@ to a new agent on the other Mac, and does the same in reverse.
 |---|---|
 | `.env*` by default? | Off, ticked per move — they hold secrets, and a worktree made by the person's tooling on the host usually has them already |
 | After a move, close the local session or keep it read-only? | Close it, keeping the scrollback line — two live copies of one conversation fork it |
-| 0024 sessions start without the Claude account (Measured) — apply 0021's token there too, or log in on the mini once? | Apply the token: it is the same choice 0021 made for tmux sessions, and a lapsed host login otherwise fails silently |
+| The mini's own Claude login lapsed (Measured) — log in there once, or make 0024 sessions also take 0021's token? | Log in once (the 0024 design: the host's GUI login). A token fallback in daemon sessions is the alternative if the host login keeps lapsing |
