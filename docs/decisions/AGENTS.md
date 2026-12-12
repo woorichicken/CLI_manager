@@ -46,6 +46,7 @@ know X".
 | [0022](0022-preview-features-are-marked-and-switchable.md) | Little-used features carry a small Preview mark above their names — no switch, no separate group | active |
 | [0023](0023-terminals-live-in-a-pty-daemon.md) | Terminals can live in a pty daemon the app reattaches to — same protocol keeps the old daemon (stage 1); handover is stage 2 | proposed |
 | [0024](0024-host-keeps-serving-what-runs-on-it.md) | A remote session lives in the host's terminal daemon (both Macs' apps hold one pty); the phone tries Macs in an order set in Settings | proposed — plan; the tmux-adopter slice is superseded |
+| [0025](0025-move-a-running-session-to-another-mac.md) | A running session moves to another Mac as a git snapshot plus its transcript, resumed there | proposed — design; mechanics proven in the `mac-handoff` skill |
 
 ## Template
 
