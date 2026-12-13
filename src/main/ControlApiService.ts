@@ -773,7 +773,7 @@ export class ControlApiService {
             }
             const target = normalizeRemoteTarget({ host, hostId, cwd, command, via })
             if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
-            if (accountChoice && target.via !== 'daemon' && this.deps.remoteClaudeAccount) {
+            if (accountChoice && this.deps.remoteClaudeAccount) {
                 const account = await this.deps.remoteClaudeAccount(accountChoice)
                 if (account) target.claudeAccount = account
             }

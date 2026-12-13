@@ -162,7 +162,8 @@ in Settings.
   Mac which account is active); the session's `remote.claudeAccount` is `{ via, name, note }` — `name` null and `note`
   (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
   response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
-  file on the host; no value passes through the API. Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+  file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
+  carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
 
 ## Inbox
 
