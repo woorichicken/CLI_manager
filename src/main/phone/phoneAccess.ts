@@ -95,10 +95,16 @@ export function hostName(host: string | null | undefined): string | null {
  * (`*.ts.net`, what serve passes through) or a tailnet address. Any other name is a page
  * whose DNS points at 127.0.0.1 (rebinding) — refused before anything else is read.
  */
+export function isLoopbackHost(host: string | null | undefined): boolean {
+    const name = hostName(host)
+    if (name === null) return false
+    return name === 'localhost' || /^127(?:\.\d{1,3}){3}$/.test(name) || name === '[::1]'
+}
+
 export function hostAllowed(host: string | null | undefined): boolean {
     const name = hostName(host)
     if (name === null) return false
-    if (name === 'localhost' || /^127(?:\.\d{1,3}){3}$/.test(name) || name === '[::1]') return true
+    if (isLoopbackHost(host)) return true
     if (name.endsWith('.ts.net')) return true
     return isTailnetAddress(name.replace(/^\[|\]$/g, ''))
 }
@@ -165,5 +171,87 @@ export function parseTailscaleDnsName(statusJson: string | null): string | null 
         return name ? name.replace(/\.$/, '') : null
     } catch {
         return null
+    }
+}
+
+export interface TailscaleMacPeer {
+    name: string
+    url: string
+    dnsName: string
+    online: boolean
+}
+
+function cleanPeerName(hostNameValue: unknown, dnsName: string): string {
+    const text = typeof hostNameValue === 'string' ? hostNameValue.replace(/\s+/g, ' ').trim() : ''
+    if (text) return text.slice(0, 80)
+    return dnsName.split('.')[0] || dnsName
+}
+
+function cleanPeerDns(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null
+    const dns = raw.trim().replace(/\.$/, '').toLowerCase()
+    if (!dns || !hostAllowed(dns) || isLoopbackHost(dns)) return null
+    return dns
+}
+
+interface RawTailscaleNode {
+    UserID?: number | string | null
+    Tags?: unknown[]
+    ShareeNode?: boolean
+    OS?: unknown
+    HostName?: unknown
+    DNSName?: unknown
+    Online?: unknown
+}
+
+export function parseTailscaleMacPeers(statusJson: string | null): { self: TailscaleMacPeer | null; peers: TailscaleMacPeer[] } {
+    if (!statusJson) return { self: null, peers: [] }
+    try {
+        // Keep Tailscale's 64-bit UserID as a string past JS's 2^53 precision limit.
+        const status = JSON.parse(statusJson.replace(/("UserID"\s*:\s*)(\d+)/g, '$1"$2"')) as {
+            Self?: RawTailscaleNode
+            Peer?: Record<string, RawTailscaleNode>
+        }
+        const selfNode = status.Self
+        const selfDns = cleanPeerDns(selfNode?.DNSName)
+        const self: TailscaleMacPeer | null = selfDns
+            ? {
+                  name: cleanPeerName(selfNode?.HostName, selfDns),
+                  url: `https://${selfDns}/`,
+                  dnsName: selfDns,
+                  online: selfNode?.Online !== false
+              }
+            : null
+
+        const selfUserId = selfNode?.UserID !== undefined && selfNode?.UserID !== null ? String(selfNode.UserID) : null
+        const selfTagged = Array.isArray(selfNode?.Tags) && selfNode.Tags.length > 0
+        if (!selfUserId || selfTagged || !status.Peer || typeof status.Peer !== 'object') {
+            return { self, peers: [] }
+        }
+
+        const seen = new Set<string>(self ? [self.url] : [])
+        const peers: TailscaleMacPeer[] = []
+        for (const node of Object.values(status.Peer)) {
+            if (!node || typeof node !== 'object') continue
+            if (typeof node.OS !== 'string' || node.OS.toLowerCase() !== 'macos') continue
+            if (Array.isArray(node.Tags) && node.Tags.length > 0) continue
+            if (node.ShareeNode === true) continue
+            if (node.UserID === undefined || node.UserID === null || String(node.UserID) !== selfUserId) continue
+            const dns = cleanPeerDns(node.DNSName)
+            if (!dns) continue
+            const url = `https://${dns}/`
+            if (seen.has(url)) continue
+            seen.add(url)
+            peers.push({
+                name: cleanPeerName(node.HostName, dns),
+                url,
+                dnsName: dns,
+                online: node.Online === true
+            })
+        }
+        peers.sort((a, b) => a.url.localeCompare(b.url))
+        return { self, peers }
+    } catch {
+        return { self: null, peers: [] }
     }
 }

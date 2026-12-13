@@ -1,7 +1,7 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
 import { PhoneHostTag } from './SessionRow'
 import { carryDraft } from '../components/ChatView/draftHandoff'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Menu, MessageSquareText, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
 import { sendChatCommand } from '../components/ChatView/chatContext'
 import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
@@ -52,6 +52,7 @@ export function SessionScreen({
     showMenuButton,
     menuBadge = 0,
     offline = false,
+    fallbackBanner = null,
     refreshing = false,
     chatPreferences,
     onSessionLink,
@@ -72,6 +73,7 @@ export function SessionScreen({
     menuBadge?: number
     /** the Mac stopped answering: said in the header, its height unchanged (ovis headerConnection.ts) */
     offline?: boolean
+    fallbackBanner?: ReactNode
     /** back on the page after a while away: being read again (e05bf978) */
     refreshing?: boolean
     /** this phone's own chat settings (phoneChatSettings.ts) with the Mac's quick replies */
@@ -225,6 +227,7 @@ export function SessionScreen({
                     </div>
                 )}
             </header>
+            {fallbackBanner}
             <div className="phone-session-body">
                 {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={() => setMemoOpen(false)} />}
                 {renaming && (

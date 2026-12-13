@@ -4,11 +4,11 @@ import { existsSync, readFileSync } from 'fs'
 import { gzipSync } from 'zlib'
 import { extname, join, normalize } from 'path'
 import { WebSocketServer, type WebSocket } from 'ws'
-import type { PhoneMe, PhoneRole } from '../../shared/phone'
+import type { PhoneMac, PhoneMe, PhoneRole } from '../../shared/phone'
 import { PHONE_API } from '../../shared/phone'
-import type { PhoneSettings, PhoneState, SessionScreenStatus } from '../../shared/types'
+import type { PhoneMacItem, PhoneSettings, PhoneState, SessionScreenStatus } from '../../shared/types'
 import { DEFAULT_PHONE } from '../../shared/types'
-import { decidePhoneAccess, hostAllowed, isLoopbackAddress, sameOrigin, type PhoneAccess } from './phoneAccess'
+import { decidePhoneAccess, hostAllowed, isLoopbackAddress, isLoopbackHost, sameOrigin, type PhoneAccess } from './phoneAccess'
 import { describeBrowser, PhoneConnections } from './phoneConnections'
 import type { PhoneDevices } from './PhoneDevices'
 import type { PhonePush } from './PhonePush'
@@ -58,19 +58,24 @@ const TYPES: Record<string, string> = {
     '.ttf': 'font/ttf'
 }
 
-const CSP = [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self' data:",
-    "connect-src 'self'",
-    "worker-src 'self'",
-    "manifest-src 'self'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-    "form-action 'self'"
-].join('; ')
+function phoneCsp(host: string | undefined): string {
+    const imgSources = isLoopbackHost(host)
+        ? "'self' data: blob: https://*.ts.net http://127.0.0.1:* http://localhost:*"
+        : "'self' data: blob: https://*.ts.net"
+    return [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        `img-src ${imgSources}`,
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "worker-src 'self'",
+        "manifest-src 'self'",
+        "base-uri 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self'"
+    ].join('; ')
+}
 
 export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' | 'devices' | 'push' | 'stillAllowed' | 'trackDownload'>, PhoneSocketDeps {
     devices: PhoneDevices
@@ -101,6 +106,7 @@ export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' |
     foldWorkOff?(): boolean
     /** Settings › Chat «Messages from other sessions» is Hide (efa3932b r2): the phone's chat leaves them out too */
     hideOtherSessions?(): boolean
+    macOrder?(): { macName: string; items: PhoneMacItem[]; enabled: PhoneMac[] }
 }
 
 export interface PhoneRequestAccess {
@@ -178,9 +184,11 @@ export class PhoneServer {
             void this.deps.tailscale.read(true).then(() => this.deps.onStateChange())
             if (this.tailscaleTimer) clearInterval(this.tailscaleTimer)
             this.tailscaleTimer = setInterval(() => {
-                const before = this.deps.tailscale.peek()?.stopped
+                const prev = this.deps.tailscale.peek()
+                const prevKey = `${prev?.stopped}:${prev?.dnsName}:${(prev?.peers ?? []).map((p) => `${p.url}:${p.online}`).join(',')}`
                 void this.deps.tailscale.read(true).then((info) => {
-                    if (this.tailscaleTimer && info.stopped !== before) this.deps.onStateChange()
+                    const nextKey = `${info.stopped}:${info.dnsName}:${info.peers.map((p) => `${p.url}:${p.online}`).join(',')}`
+                    if (this.tailscaleTimer && nextKey !== prevKey) this.deps.onStateChange()
                 })
             }, TAILSCALE_RECHECK_MS)
         } catch (error) {
@@ -238,7 +246,8 @@ export class PhoneServer {
             ...(() => {
                 const pushError = this.deps.push.keysProblem()
                 return pushError ? { pushError } : {}
-            })()
+            })(),
+            macs: this.deps.macOrder?.().items ?? []
         }
     }
 
@@ -413,7 +422,7 @@ export class PhoneServer {
             send(res, 405, { error: 'method' })
             return
         }
-        this.serveStatic(path, res)
+        this.serveStatic(path, res, req.headers.host)
     }
 
     /** Bytes on their way to a paired device (the owner cannot be revoked): a disconnect ends them. */
@@ -431,6 +440,10 @@ export class PhoneServer {
             via: access.via,
             ...(access.login ? { login: access.login } : {}),
             ...(access.deviceLabel ? { deviceLabel: access.deviceLabel } : {}),
+            ...(() => {
+                const order = this.deps.macOrder?.()
+                return order ? { macName: order.macName, macs: order.enabled } : {}
+            })(),
             ...this.pushInfo(),
             // the widget only for a device that may send — what a view-only device could report it cannot send
             ...(access.role === 'drive' && this.deps.feedback?.enabled() ? { feedback: { appVersion: this.deps.feedback.appVersion() } } : {}),
@@ -521,11 +534,13 @@ export class PhoneServer {
     // Static files: phone.html and only the assets it loads
     // ------------------------------------------------------------------
 
-    private serveStatic(path: string, res: http.ServerResponse): void {
+    private serveStatic(path: string, res: http.ServerResponse, host: string | undefined): void {
         const dir = this.deps.staticDir
         let file: string | null = null
         if (path === '/' || path === '/index.html' || path === '/phone.html') file = 'phone.html'
         else if (path === '/sw.js') file = 'phone/sw.js'
+        else if (path === '/phone/offline.html') file = 'phone/offline.html'
+        else if (path === '/phone/offline.js') file = 'phone/offline.js'
         else if (path === '/manifest.webmanifest' || path === '/phone/manifest.webmanifest') file = 'phone/manifest.webmanifest'
         else if (/^\/phone\/[a-z0-9-]+\.png$/.test(path)) file = path.slice(1)
         else if (path.startsWith('/assets/')) {
@@ -544,7 +559,7 @@ export class PhoneServer {
         const body = readFileSync(full)
         res.statusCode = 200
         res.setHeader('Content-Type', TYPES[extname(full)] ?? 'application/octet-stream')
-        if (file === 'phone.html') res.setHeader('Content-Security-Policy', CSP)
+        if (file === 'phone.html' || file === 'phone/offline.html') res.setHeader('Content-Security-Policy', phoneCsp(host))
         // hashed assets never change; the page, the worker and the manifest must not stick
         res.setHeader('Cache-Control', file.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache')
         if (file === 'phone/sw.js') res.setHeader('Service-Worker-Allowed', '/')

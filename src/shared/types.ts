@@ -1394,10 +1394,23 @@ export interface ChecklistItem {
 // in shared/phone.ts; these are the Electron side's settings and Settings view.
 // ---------------------------------------------------------------------------
 
+export interface PhoneMacOrderEntry {
+    url: string
+    name: string
+    enabled: boolean
+}
+
+export interface PhoneMacItem extends PhoneMacOrderEntry {
+    self: boolean
+    fromTailscale: boolean
+    online?: boolean
+}
+
 export interface PhoneSettings {
     enabled: boolean
     /** 127.0.0.1 port; `tailscale serve` forwards to it. 0 picks a free port (tests). */
     port: number
+    macOrder?: PhoneMacOrderEntry[]
 }
 
 export const DEFAULT_PHONE: PhoneSettings = {
@@ -1474,6 +1487,7 @@ export interface PhoneState {
     pushDevices: number
     /** the alert key file is there but malformed: no alert goes out until it is restored or deleted */
     pushError?: string
+    macs: PhoneMacItem[]
 }
 
 /**
