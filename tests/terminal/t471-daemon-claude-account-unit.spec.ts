@@ -11,7 +11,7 @@ import { REMOTE_CLAUDE_TOKEN_DIR, normalizeRemoteTarget, remoteClaudeAccountLine
 import { APP_ROOT } from './helpers'
 
 /**
- * T469 — a daemon session (decision 0024) carries the host entry's Claude account like a tmux session (0021). Electron-less:
+ * T471 — a daemon session (decision 0024) carries the host entry's Claude account like a tmux session (0021). Electron-less:
  * the built daemon started by a «host app» client, another Mac's client through `sh -c "<bridge>"`. The token the shell
  * gets hashes the same as the tmux path's, and its value is in no pipe byte, daemon.log, argv or session record.
  */
@@ -22,7 +22,7 @@ const daemonEntry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
 const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 
 /** A made-up token, put together at run time (the secret scan reads test files too). */
-const fakeToken = (): string => ['sk', 'ant', 'oat01', 'T469', randomBytes(16).toString('hex')].join('-')
+const fakeToken = (): string => ['sk', 'ant', 'oat01', 'T471', randomBytes(16).toString('hex')].join('-')
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 function collect(p: DaemonPty): () => string {
@@ -33,7 +33,7 @@ function collect(p: DaemonPty): () => string {
     return () => out
 }
 
-test.describe('T469 a daemon session starts with the host entry\'s Claude account', () => {
+test.describe('T471 a daemon session starts with the host entry\'s Claude account', () => {
     const dirs: string[] = []
     const daemons: number[] = []
     const clients: PtyDaemonClient[] = []
@@ -49,7 +49,7 @@ test.describe('T469 a daemon session starts with the host entry\'s Claude accoun
     })
 
     function tempDir(name: string): string {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t469-${name}-`))
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t471-${name}-`))
         dirs.push(dir)
         return dir
     }
@@ -106,7 +106,7 @@ test.describe('T469 a daemon session starts with the host entry\'s Claude accoun
             cols: 100,
             rows: 24,
             env: { TERM: 'xterm-256color', LANG: 'en_US.UTF-8' },
-            meta: { name: 'T469', from: 'MacBook' }
+            meta: { name: 'T471', from: 'MacBook' }
         })
 
     function putToken(home: string, name: string, value: string): void {

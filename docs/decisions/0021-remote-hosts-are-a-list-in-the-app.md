@@ -137,7 +137,7 @@ token, a host restart or a new launch starts without one. The token files on hos
   shell after it) and is in no launcher, argv or log; a missing file or aswap starts without one; Check's token list.
   `REAL_REMOTE_HOST=<alias>`: each token logs in when read on the host, plain and in a real tmux whose server
   environment keeps none (Mac mini, 2026-12-03: three tokens).
-- `tests/terminal/t469-daemon-claude-account-unit.spec.ts` · `t470-daemon-claude-account.spec.ts` — a daemon session
+- `tests/terminal/t471-daemon-claude-account-unit.spec.ts` · `t472-daemon-claude-account.spec.ts` — a daemon session
   (0024): the token hashes the same in the daemon shell as in a tmux session, the pane lines and an unset variable
   when there is none, and the value in no pipe byte, daemon.log, argv, config.json, API answer or screen.
 - `tests/terminal/t279-remote-claude-account.spec.ts` — Settings (Follow aswap, one account, a bad name), Check's
