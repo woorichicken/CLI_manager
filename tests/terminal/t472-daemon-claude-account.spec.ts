@@ -100,7 +100,7 @@ test.describe('T472 daemon sessions carry the host entry\'s Claude account', () 
 
         const macHome = temp('climanager-t472-mac-home-')
         const macApi = temp('climanager-t472-mac-api-')
-        const bridge = `HOME=${shQuote(hostHome)} SHELL=/bin/sh ELECTRON_RUN_AS_NODE=1 exec ${shQuote(electronBinary)} ${shQuote(bridgeEntry)} --user-data ${shQuote(hostUserData)}`
+        const bridge = `unset CLAUDE_CODE_OAUTH_TOKEN; HOME=${shQuote(hostHome)} SHELL=/bin/sh ELECTRON_RUN_AS_NODE=1 exec ${shQuote(electronBinary)} ${shQuote(bridgeEntry)} --user-data ${shQuote(hostUserData)}`
         app = await launchAppWithWorkspaces([{ id: 'ws-mac', name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_REMOTE_BRIDGE: bridge, CLIMANAGER_AGENT_SWAP_FAKE: fakeShell },

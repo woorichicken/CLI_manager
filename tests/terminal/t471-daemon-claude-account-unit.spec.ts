@@ -25,6 +25,12 @@ const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 const fakeToken = (): string => ['sk', 'ant', 'oat01', 'T471', randomBytes(16).toString('hex')].join('-')
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex')
 
+/** A developer's own CLAUDE_CODE_OAUTH_TOKEN must not reach the host shell, or `unset` checks would see it. */
+function withoutToken(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const { CLAUDE_CODE_OAUTH_TOKEN: _drop, ...rest } = env
+    return rest
+}
+
 function collect(p: DaemonPty): () => string {
     let out = ''
     p.onData((d) => {
@@ -75,7 +81,7 @@ test.describe('T471 a daemon session starts with the host entry\'s Claude accoun
             'sh',
             ['-c', `ELECTRON_RUN_AS_NODE=1 exec "$0" "$1" --user-data "$2"`, electronBinary, bridgeEntry, userData],
             'fake-host',
-            { ...process.env, HOME: home, SHELL: '/bin/sh' }
+            { ...withoutToken(process.env), HOME: home, SHELL: '/bin/sh' }
         )
         const transport: PtyDaemonTransport = {
             describe: inner.describe,
