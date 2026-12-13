@@ -1,6 +1,7 @@
 import type { PhoneMac } from '../../../shared/phone'
 
 export const PHONE_MACS_STORAGE_KEY = 'climanager-phone-macs'
+export const OFFLINE_SELF_RETRY_KEY = 'climanager-phone-offline-self-retried'
 export const MAC_PROBE_TIMEOUT_MS = 3000
 
 export interface StoredPhoneMacs {
@@ -118,6 +119,15 @@ export function fallbackTargetUrl(macUrl: string, currentSearch: string): string
         if (view === 'chat' || view === 'terminal') next.set('view', view)
     }
     return next.toString() ? `${normalized}?${next.toString()}` : normalized
+}
+
+export function clearOfflineSelfRetry(storage: Pick<Storage, 'removeItem'> | null | undefined): void {
+    if (!storage) return
+    try {
+        storage.removeItem(OFFLINE_SELF_RETRY_KEY)
+    } catch {
+        // storage unavailable
+    }
 }
 
 export async function pickFirstReachableMac(

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, Gauge, Layers, LayoutGrid, MessageSquareWarning } from 'lucide-react'
 import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
-import { candidateFallbackMacs, fallbackTargetUrl, pickFirstReachableMac, probeMacImage, readStoredPhoneMacs, writeStoredPhoneMacs } from './macFallback'
+import { candidateFallbackMacs, clearOfflineSelfRetry, fallbackTargetUrl, pickFirstReachableMac, probeMacImage, readStoredPhoneMacs, writeStoredPhoneMacs } from './macFallback'
 import { AlertsMenu } from './AlertsMenu'
 import { DropletPill } from './DropletPill'
 import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } from './droplets'
@@ -188,6 +188,7 @@ export function PhoneApp() {
             .then((next) => {
                 setMe(next)
                 setOffline(false)
+                clearOfflineSelfRetry(window.sessionStorage)
                 if (next.access === 'full' && Array.isArray(next.macs)) {
                     writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
                 }

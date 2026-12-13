@@ -1,5 +1,6 @@
 (function () {
     const STORAGE_KEY = 'climanager-phone-macs'
+    const SELF_RETRY_KEY = 'climanager-phone-offline-self-retried'
     const PROBE_TIMEOUT_MS = 3000
 
     function isLoopbackName(hostname) {
@@ -76,6 +77,30 @@
         return next.toString() ? macUrl + '?' + next.toString() : macUrl
     }
 
+    function alreadyRetriedSelf() {
+        try {
+            return window.sessionStorage.getItem(SELF_RETRY_KEY) === '1'
+        } catch {
+            return false
+        }
+    }
+
+    function markSelfRetried() {
+        try {
+            window.sessionStorage.setItem(SELF_RETRY_KEY, '1')
+        } catch {
+            // sessionStorage unavailable
+        }
+    }
+
+    function clearSelfRetried() {
+        try {
+            window.sessionStorage.removeItem(SELF_RETRY_KEY)
+        } catch {
+            // sessionStorage unavailable
+        }
+    }
+
     function probeMac(macUrl) {
         return new Promise((resolve) => {
             const img = new Image()
@@ -141,36 +166,41 @@
         if (titleEl) titleEl.textContent = currentName + " doesn't answer"
 
         const selfOrigin = window.location.origin.toLowerCase()
-        const candidates = stored.macs.filter((mac) => {
-            try {
-                return new URL(mac.url).origin.toLowerCase() !== selfOrigin
-            } catch {
-                return false
-            }
-        })
+        const candidates = stored.macs.slice()
 
         renderList(candidates, null)
         if (candidates.length === 0) {
-            if (statusEl) statusEl.textContent = 'No other Macs are saved on this phone yet.'
+            if (statusEl) statusEl.textContent = 'No Macs are saved on this phone yet.'
             checking = false
             return
         }
 
-        if (statusEl) statusEl.textContent = 'Checking your other Macs…'
+        if (statusEl) statusEl.textContent = 'Checking your Macs…'
         const found = await pickFirstReachable(candidates)
         checking = false
         if (found) {
+            const isSelf = new URL(found.url).origin.toLowerCase() === selfOrigin
+            if (isSelf && alreadyRetriedSelf()) {
+                renderList(candidates, found.url)
+                if (statusEl) statusEl.textContent = found.name + ' answered, but the page did not open. Tap a Mac below or try again.'
+                return
+            }
+            if (isSelf) markSelfRetried()
+            else clearSelfRetried()
             navigating = true
             renderList(candidates, found.url)
             if (statusEl) statusEl.textContent = 'Opening ' + found.name + '…'
-            window.location.replace(targetUrl(found.url))
+            const dest = targetUrl(found.url)
+            if (isSelf && dest === window.location.href) window.location.reload()
+            else window.location.replace(dest)
             return
         }
-        if (statusEl) statusEl.textContent = 'None of your other Macs answered. Tap a Mac below or try again.'
+        if (statusEl) statusEl.textContent = 'None of your Macs answered. Tap a Mac below or try again.'
     }
 
     if (retryEl) {
         retryEl.addEventListener('click', () => {
+            clearSelfRetried()
             window.location.reload()
         })
     }

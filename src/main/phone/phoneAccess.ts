@@ -90,17 +90,17 @@ export function hostName(host: string | null | undefined): string | null {
     return match ? match[1].toLowerCase().replace(/\.$/, '') : null
 }
 
-/**
- * The Host names this Mac: loopback (a browser on the Mac itself), its MagicDNS name
- * (`*.ts.net`, what serve passes through) or a tailnet address. Any other name is a page
- * whose DNS points at 127.0.0.1 (rebinding) — refused before anything else is read.
- */
 export function isLoopbackHost(host: string | null | undefined): boolean {
     const name = hostName(host)
     if (name === null) return false
     return name === 'localhost' || /^127(?:\.\d{1,3}){3}$/.test(name) || name === '[::1]'
 }
 
+/**
+ * The Host names this Mac: loopback (a browser on the Mac itself), its MagicDNS name
+ * (`*.ts.net`, what serve passes through) or a tailnet address. Any other name is a page
+ * whose DNS points at 127.0.0.1 (rebinding) — refused before anything else is read.
+ */
 export function hostAllowed(host: string | null | undefined): boolean {
     const name = hostName(host)
     if (name === null) return false

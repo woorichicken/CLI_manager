@@ -11,6 +11,7 @@ const CACHE_NAME = 'climanager-phone-v1'
 const OFFLINE_URL = '/phone/offline.html'
 const OFFLINE_ASSETS = [OFFLINE_URL, '/phone/offline.js', '/phone/icon-192.png']
 const NAV_TIMEOUT_MS = 5000
+const ASSET_TIMEOUT_MS = 1500
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -66,15 +67,51 @@ function fetchNavigationOrOffline(request) {
     ])
 }
 
+function fetchAssetNetworkFirst(request, cacheKey) {
+    let timer = null
+    const network = fetch(request).then((response) => {
+        if (timer !== null) clearTimeout(timer)
+        if (response && response.ok) {
+            const copy = typeof response.clone === 'function' ? response.clone() : response
+            void caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(cacheKey, copy))
+                .catch(() => undefined)
+            return response
+        }
+        return caches.match(cacheKey).then((cached) => cached || response)
+    })
+    const timedOut = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            caches
+                .match(cacheKey)
+                .then((cached) => {
+                    if (cached) resolve(cached)
+                    else reject(new Error('asset_timeout'))
+                })
+                .catch(reject)
+        }, ASSET_TIMEOUT_MS)
+    })
+    network.catch(() => undefined)
+    return Promise.race([
+        network.catch((error) => {
+            if (timer !== null) clearTimeout(timer)
+            return caches.match(cacheKey).then((cached) => {
+                if (cached) return cached
+                throw error
+            })
+        }),
+        timedOut
+    ])
+}
+
 self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return
     const url = new URL(event.request.url)
     if (url.origin !== self.location.origin) return
 
     if (url.pathname === OFFLINE_URL || url.pathname === '/phone/offline.js' || (url.pathname === '/phone/icon-192.png' && url.search === '')) {
-        event.respondWith(
-            caches.match(url.pathname).then((cached) => cached || fetch(event.request))
-        )
+        event.respondWith(fetchAssetNetworkFirst(event.request, url.pathname))
         return
     }
 

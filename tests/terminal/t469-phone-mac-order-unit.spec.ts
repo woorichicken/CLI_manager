@@ -262,7 +262,10 @@ test.describe('T469 phone Mac order unit', () => {
                 const map = cacheStore.get(name)!
                 return {
                     addAll: async (urls: string[]) => {
-                        for (const u of urls) map.set(u, { cached: u, status: 200 })
+                        for (const u of urls) map.set(u, { cached: u, status: 200, ok: true })
+                    },
+                    put: async (key: string, value: unknown) => {
+                        map.set(key, value)
                     }
                 }
             },
@@ -323,14 +326,16 @@ test.describe('T469 phone Mac order unit', () => {
         }
         expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/?session=abc' })).toEqual({
             cached: '/phone/offline.html',
-            status: 200
+            status: 200,
+            ok: true
         })
 
         // Main-page navigation HTTP 502 (tailscale serve up, CLI Manager closed) → cached offline page
-        nextFetch = async () => ({ status: 502 })
+        nextFetch = async () => ({ status: 502, ok: false })
         expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/' })).toEqual({
             cached: '/phone/offline.html',
-            status: 200
+            status: 200,
+            ok: true
         })
 
         // Sandboxed /doc/ frame navigation, /api/, and cross-origin probes are NOT intercepted
@@ -338,17 +343,165 @@ test.describe('T469 phone Mac order unit', () => {
         expect(await dispatchFetch({ method: 'GET', mode: 'cors', url: 'https://macbook.taile83671.ts.net/api/phone/me' })).toBeNull()
         expect(await dispatchFetch({ method: 'GET', mode: 'no-cors', url: 'https://macmini-1.taile83671.ts.net/phone/icon-192.png?t=1' })).toBeNull()
 
-        // Cached offline.js loads without touching network
-        let fetchCalls = 0
+        // /phone/offline.js is network-first and updates cache via cache.put when online; falls back to cache on error or 502
+        const freshAsset = { status: 200, ok: true, version: 2, clone: () => ({ status: 200, ok: true, version: 2 }) }
+        nextFetch = async () => freshAsset
+        expect(await dispatchFetch({ method: 'GET', mode: 'no-cors', url: 'https://macbook.taile83671.ts.net/phone/offline.js' })).toBe(freshAsset)
+        await new Promise((r) => setTimeout(r, 10))
+        expect(cacheStore.get('climanager-phone-v1')!.get('/phone/offline.js')).toEqual({ status: 200, ok: true, version: 2 })
+
         nextFetch = async () => {
-            fetchCalls++
-            return { status: 200 }
+            throw new Error('ECONNREFUSED')
         }
         expect(await dispatchFetch({ method: 'GET', mode: 'no-cors', url: 'https://macbook.taile83671.ts.net/phone/offline.js' })).toEqual({
-            cached: '/phone/offline.js',
-            status: 200
+            status: 200,
+            ok: true,
+            version: 2
         })
-        expect(fetchCalls).toBe(0)
+
+        nextFetch = async () => ({ status: 502, ok: false })
+        expect(await dispatchFetch({ method: 'GET', mode: 'no-cors', url: 'https://macbook.taile83671.ts.net/phone/offline.js' })).toEqual({
+            status: 200,
+            ok: true,
+            version: 2
+        })
+    })
+
+    test('offline.js probes self in saved order, retries self once via sessionStorage, stops loop on second try, and fails over when self is down', async () => {
+        const code = fs.readFileSync(path.join(__dirname, '../../src/renderer/public/phone/offline.js'), 'utf8')
+        const selfUrl = 'https://macbook.taile83671.ts.net/'
+        const miniUrl = 'https://macmini-1.taile83671.ts.net/'
+
+        async function runOffline(opts: {
+            aliveOrigins: string[]
+            retriedBefore?: boolean
+            macs?: Array<{ name: string; url: string }>
+        }) {
+            const localMap = new Map<string, string>([
+                [
+                    PHONE_MACS_STORAGE_KEY,
+                    JSON.stringify({
+                        currentName: 'MacBook',
+                        macs: opts.macs ?? [
+                            { name: 'MacBook', url: selfUrl },
+                            { name: 'Mac mini', url: miniUrl }
+                        ]
+                    })
+                ]
+            ])
+            const sessionMap = new Map<string, string>(
+                opts.retriedBefore ? [['climanager-phone-offline-self-retried', '1']] : []
+            )
+            const makeEl = (tag = 'div') => {
+                const el: any = {
+                    tag,
+                    _text: '',
+                    get textContent() {
+                        return this._text
+                    },
+                    set textContent(value: string) {
+                        this._text = value
+                        if (value === '') this.children = []
+                    },
+                    className: '',
+                    href: '',
+                    children: [] as any[],
+                    attrs: {} as Record<string, string>,
+                    appendChild(child: any) {
+                        this.children.push(child)
+                    },
+                    setAttribute(k: string, v: string) {
+                        this.attrs[k] = v
+                    },
+                    addEventListener: () => undefined
+                }
+                return el
+            }
+            const elements: Record<string, any> = {
+                title: makeEl('h1'),
+                status: makeEl('p'),
+                macs: makeEl('div'),
+                retry: makeEl('button')
+            }
+            const actions: string[] = []
+            const fakeWindow = {
+                location: {
+                    origin: 'https://macbook.taile83671.ts.net',
+                    hostname: 'macbook.taile83671.ts.net',
+                    href: selfUrl,
+                    search: '',
+                    replace: (url: string) => actions.push(`replace:${url}`),
+                    reload: () => actions.push('reload')
+                },
+                localStorage: {
+                    getItem: (k: string) => localMap.get(k) ?? null,
+                    setItem: (k: string, v: string) => void localMap.set(k, v)
+                },
+                sessionStorage: {
+                    getItem: (k: string) => sessionMap.get(k) ?? null,
+                    setItem: (k: string, v: string) => void sessionMap.set(k, v),
+                    removeItem: (k: string) => void sessionMap.delete(k)
+                },
+                setTimeout,
+                clearTimeout,
+                addEventListener: () => undefined
+            }
+            const fakeDocument = {
+                visibilityState: 'visible',
+                getElementById: (id: string) => elements[id] ?? null,
+                createElement: (tag: string) => makeEl(tag),
+                addEventListener: () => undefined
+            }
+            class FakeImage {
+                onload: (() => void) | null = null
+                onerror: (() => void) | null = null
+                naturalWidth = 0
+                set src(value: string) {
+                    if (!value) return
+                    const origin = new URL(value).origin
+                    const ok = opts.aliveOrigins.includes(origin)
+                    setTimeout(() => {
+                        if (ok) {
+                            this.naturalWidth = 192
+                            this.onload?.()
+                        } else {
+                            this.onerror?.()
+                        }
+                    }, 5)
+                }
+            }
+
+            new Function('window', 'document', 'Image', code)(fakeWindow, fakeDocument, FakeImage)
+            await new Promise((r) => setTimeout(r, 40))
+            return {
+                actions,
+                status: elements.status.textContent as string,
+                links: elements.macs.children.map((c: any) => c.href as string),
+                retriedFlag: sessionMap.get('climanager-phone-offline-self-retried') ?? null
+            }
+        }
+
+        // 1. Slow LTE triggered SW timeout while MacBook is still alive: self is #1 and answers → reloads MacBook once
+        const firstSelf = await runOffline({ aliveOrigins: ['https://macbook.taile83671.ts.net', 'https://macmini-1.taile83671.ts.net'] })
+        expect(firstSelf.actions).toEqual(['reload'])
+        expect(firstSelf.retriedFlag).toBe('1')
+
+        // 2. Second time self answers with sessionStorage flag already set → no loop, shows list instead
+        const secondSelf = await runOffline({
+            aliveOrigins: ['https://macbook.taile83671.ts.net', 'https://macmini-1.taile83671.ts.net'],
+            retriedBefore: true
+        })
+        expect(secondSelf.actions).toEqual([])
+        expect(secondSelf.links).toEqual([selfUrl, miniUrl])
+        expect(secondSelf.status).toContain('MacBook answered')
+
+        // 3. MacBook is actually down while Mac mini answers → redirects to Mac mini and clears retry flag
+        const failover = await runOffline({
+            aliveOrigins: ['https://macmini-1.taile83671.ts.net'],
+            retriedBefore: true
+        })
+        expect(failover.actions).toEqual([`replace:${miniUrl}`])
+        expect(failover.retriedFlag).toBeNull()
     })
 
     test('PhoneServer omits macs from unauthenticated /me and serves offline assets with safe CSP', async () => {
