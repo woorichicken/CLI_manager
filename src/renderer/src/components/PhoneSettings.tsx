@@ -4,6 +4,7 @@ import qrcode from 'qrcode-generator'
 import type { PhoneState } from '../../../shared/types'
 import { usePhoneState } from '../hooks/usePhoneState'
 import { PhoneConnectionsList } from './PhoneConnectionsList'
+import { PhoneMacOrder } from './PhoneMacOrder'
 
 /**
  * Settings › Phone. One switch: on starts a small server on 127.0.0.1 for the phone page,
@@ -182,6 +183,12 @@ export function PhoneSettings({ onEnabledChange }: { onEnabledChange: (enabled: 
                             </p>
                         )}
                     </div>
+
+                    <PhoneMacOrder
+                        macs={state.macs ?? []}
+                        disabled={busy}
+                        onSave={(next) => run(() => window.api.setPhoneMacOrder(next))}
+                    />
 
                     <div>
                         <div className="flex items-center justify-between gap-2">

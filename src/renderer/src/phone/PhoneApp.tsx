@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, Gauge, Layers, LayoutGrid, MessageSquareWarning } from 'lucide-react'
-import type { PhoneDockItem, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
+import type { PhoneDockItem, PhoneMac, PhoneMe, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { getMe, getSessions, PhoneApiError } from './api'
+import { candidateFallbackMacs, clearOfflineSelfRetry, fallbackTargetUrl, pickFirstReachableMac, probeMacImage, readStoredPhoneMacs, writeStoredPhoneMacs } from './macFallback'
 import { AlertsMenu } from './AlertsMenu'
 import { DropletPill } from './DropletPill'
 import { dropletFor, nextSeen, waitingElsewhere, type Droplet, type SeenState } from './droplets'
@@ -111,6 +112,19 @@ const AWAY_MS = 5_000
 const REFRESH_MIN_MS = 600
 /** connecting usually takes a blink; past this the screen says the Mac may be busy (fb-1112) */
 const SLOW_CONNECT_MS = 4_000
+const FALLBACK_RECHECK_MS = 10_000
+
+function MacFallbackBanner({ currentMacName, nextMac }: { currentMacName: string; nextMac: PhoneMac }) {
+    const href = fallbackTargetUrl(nextMac.url, window.location.search)
+    return (
+        <div className="phone-mac-fallback" data-testid="phone-mac-fallback-banner" role="status">
+            <span className="phone-mac-fallback-text">{currentMacName} doesn&apos;t answer —</span>
+            <a className="phone-mac-fallback-link" data-testid="phone-open-next-mac" href={href}>
+                Open {nextMac.name}
+            </a>
+        </div>
+    )
+}
 
 export function PhoneApp() {
     const [me, setMe] = useState<PhoneMe | null>(null)
@@ -152,6 +166,7 @@ export function PhoneApp() {
     /** what a Dock row opened, over the panel: its document, or a file that document's link led to */
     const [dockFile, setDockFile] = useState<PhoneDockDocTarget | PhoneFileTarget | null>(null)
     const [offline, setOffline] = useState(false)
+    const [fallbackMac, setFallbackMac] = useState<PhoneMac | null>(null)
     /** back on the page after a while away: the list and chat are being read again (e05bf978) */
     const [refreshing, setRefreshing] = useState(false)
     const wide = useWide()
@@ -168,15 +183,65 @@ export function PhoneApp() {
         if (!chatSettings.alerts) setDroplet(null)
     }, [chatSettings.alerts])
 
+    const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
+    const rememberMacs = useCallback((next: PhoneMe) => {
+        // a device that lost access forgets where else to go; an empty list the Mac sends is the person's choice
+        if (next.access !== 'full') writeStoredPhoneMacs(window.localStorage, null, [])
+        else if (Array.isArray(next.macs)) writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
+        else return
+        setStoredMacs(readStoredPhoneMacs(window.localStorage))
+    }, [])
+
     const loadMe = useCallback(() => {
         getMe()
             .then((next) => {
                 setMe(next)
                 setOffline(false)
+                clearOfflineSelfRetry(window.sessionStorage)
+                rememberMacs(next)
             })
             .catch(() => setOffline(true))
-    }, [])
+    }, [rememberMacs])
     useEffect(loadMe, [loadMe])
+
+    const currentMacName = (me?.access === 'full' && me.macName) || storedMacs.currentName || 'This Mac'
+    const knownMacs = me?.access === 'full' && Array.isArray(me.macs) ? me.macs : storedMacs.macs
+    const knownMacsKey = knownMacs.map((m) => `${m.url}|${m.name}`).join('\n')
+
+    useEffect(() => {
+        if (!offline) {
+            setFallbackMac(null)
+            return
+        }
+        const candidates = candidateFallbackMacs(knownMacs, window.location.origin)
+        if (candidates.length === 0) {
+            setFallbackMac(null)
+            return
+        }
+        let cancelled = false
+        let probing = false
+        const check = (): void => {
+            if (cancelled || probing || document.visibilityState !== 'visible') return
+            probing = true
+            void pickFirstReachableMac(candidates, (mac) => probeMacImage(mac.url))
+                .then((found) => {
+                    if (!cancelled) setFallbackMac(found)
+                })
+                .finally(() => {
+                    probing = false
+                })
+        }
+        check()
+        const timer = window.setInterval(check, FALLBACK_RECHECK_MS)
+        document.addEventListener('visibilitychange', check)
+        window.addEventListener('online', check)
+        return () => {
+            cancelled = true
+            window.clearInterval(timer)
+            document.removeEventListener('visibilitychange', check)
+            window.removeEventListener('online', check)
+        }
+    }, [offline, knownMacsKey])
 
     // The first /me failed (the Mac asleep, the phone between networks): try again on a growing wait,
     // and at once when the page or the network comes back — the same rule as the terminal's socket
@@ -259,6 +324,13 @@ export function PhoneApp() {
             if (!away) return
             setRefreshing(true)
             const shown = Date.now()
+            void getMe()
+                .then((next) => {
+                    if (stopped) return
+                    setMe(next)
+                    rememberMacs(next)
+                })
+                .catch(() => undefined)
             readList()
                 .then((next) => {
                     if (stopped || !next) return
@@ -445,6 +517,11 @@ export function PhoneApp() {
             <div className="phone-empty phone-fill" data-testid="phone-unreachable">
                 <p>The Mac is not answering. Is CLI Manager running, with Settings › Phone on?</p>
                 <p className="phone-unreachable-note">Trying again by itself.</p>
+                {fallbackMac && (
+                    <div className="phone-unreachable-fallback">
+                        <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} />
+                    </div>
+                )}
                 <button type="button" className="phone-retry" data-testid="phone-retry" onClick={loadMe}>
                     Retry now
                 </button>
@@ -577,7 +654,7 @@ export function PhoneApp() {
                         {me.role === 'drive' && <PhoneSettingsMenu quickReplies={me.quickReplies ?? []} quickRepliesOn={quickRepliesOn} pinLastOn={pinLastOn} />}
                         {me.push && <AlertsMenu publicKey={me.push.publicKey} />}
                     </div>
-                    {offline && <div className="phone-offline">Reconnecting to the Mac…</div>}
+                    {offline && (fallbackMac ? <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} /> : <div className="phone-offline">Reconnecting to the Mac…</div>)}
                     {!offline && refreshing && (
                         <div className="phone-refreshing" data-testid="phone-list-refreshing">
                             <span className="phone-spinner" aria-hidden="true" /> Refreshing…
@@ -618,6 +695,7 @@ export function PhoneApp() {
                         showMenuButton={!wide}
                         menuBadge={badge}
                         offline={offline}
+                        fallbackBanner={offline && fallbackMac ? <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} /> : null}
                         refreshing={refreshing}
                         chatPreferences={chatPreferences}
                         onSessionLink={openSessionLink}

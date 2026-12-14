@@ -29,6 +29,7 @@ import { PhonePush } from './PhonePush'
 import { PhoneServer } from './PhoneServer'
 import { phoneTemplateLogo } from './templateLogos'
 import { TailscaleStatus } from './tailscaleStatus'
+import { currentMacDisplayName, macsForPhoneMe, resolvePhoneMacOrder, sanitizeSavedMacOrder } from './phoneMacOrder'
 import { phoneQueueHooks } from './phoneQueue'
 import { AgentSwapReader, appUsageForPhone, runAgentSwapInLoginShell, type AgentSwapRun } from './phoneUsage'
 import type { PhoneFeedbackDeps } from './phoneFeedback'
@@ -348,6 +349,18 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         pinLastMessage: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.pinLastMessage === true,
         foldWorkOff: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.foldWork === false,
         hideOtherSessions: () => (deps.store.get('settings') as UserSettings | undefined)?.chat?.otherSessionMessages === 'hide',
+        macOrder: () => {
+            const ts = tailscale.peek()
+            const discovered = { self: ts?.selfMac ?? null, peers: ts?.peers ?? [] }
+            const items = resolvePhoneMacOrder(settings().macOrder, discovered)
+            // nothing saved and Tailscale not read yet: the list is unknown, not empty — the phone keeps what it had
+            const known = ts !== null || sanitizeSavedMacOrder(settings().macOrder).length > 0
+            return {
+                macName: currentMacDisplayName(discovered.self, os.hostname()),
+                items,
+                enabled: known ? macsForPhoneMe(items) : null
+            }
+        },
         // what a disconnected device left in a Chat queue is not typed later (F03)
         onDeviceRevoked: (deviceId) => {
             queueHooks.deviceRevoked(deviceId)
@@ -409,6 +422,14 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         })
     )
     ipcMain.handle('phone-revoke-all', (): PhoneState => revoking(() => devices.revokeAll()))
+    ipcMain.handle('phone-set-mac-order', (_e, rawOrder: unknown): PhoneState => {
+        const saved = (deps.store.get('settings') as UserSettings | undefined) ?? ({} as UserSettings)
+        const next: PhoneSettings = { ...settings(), macOrder: sanitizeSavedMacOrder(rawOrder) }
+        deps.store.set('settings', { ...saved, phone: next })
+        const state = server.state()
+        broadcastState()
+        return state
+    })
     ipcMain.handle('phone-test-push', () => push.test())
 
     return {

@@ -3,7 +3,7 @@ description: When changing how a phone reaches the app (Settings › Phone), who
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-11-03
+last-reviewed: 2026-12-13
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -146,6 +146,10 @@ in the list), the one it is in ticked, and «No folder» when it is in one.
   404 `unknown_folder` — main checks the id itself, because the Control API's move also takes a name (and can
   find two of them). Making, renaming and deleting folders, moving a session to another workspace, and dragging
   stay on the Mac. Copy Path stays out: it would send the Mac's absolute path to the phone.
+
+## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
+
+`sw.js` previously kept no cache. To let a phone reach another Mac when this Mac is already off (or its app is closed behind `tailscale serve`), `sw.js` now pre-caches a small offline fallback page (`/phone/offline.html`, `/phone/offline.js`, `/phone/icon-192.png`) and serves it on failed main-page navigations (network error or 502–504, never `/doc/` frames or `/api/`). The offline page reads the Mac order saved in same-origin `localStorage` from `/api/phone/me` and probes each other Mac via `/phone/icon-192.png` (`img-src` allows `https://*.ts.net`, while `connect-src 'self'` and every `/api/phone/` access rule stay unchanged). Pairing cookies and Web Push subscriptions remain per origin. See [0024](0024-host-keeps-serving-what-runs-on-it.md) «Slice 4».
 
 ## Consequences
 
