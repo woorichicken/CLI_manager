@@ -30,6 +30,8 @@ export function normalizePhoneMacUrl(raw: unknown): string | null {
     if (parsed.username || parsed.password) return null
     if (!hostAllowed(parsed.host)) return null
     const loopback = isLoopbackHost(parsed.host)
+    // the phone page's img-src allows *.ts.net only (and loopback): a tailnet IP could never be probed
+    if (!loopback && !parsed.hostname.toLowerCase().replace(/\.$/, '').endsWith('.ts.net')) return null
     if (loopback) {
         if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
     } else if (parsed.protocol !== 'https:') {

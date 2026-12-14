@@ -18,16 +18,16 @@ export function PhoneMacOrder({
 }) {
     const move = (index: number, delta: -1 | 1): void => {
         const target = index + delta
-        if (target < 0 || target >= macs.length) return
+        if (disabled || target < 0 || target >= macs.length) return
         const next = [...macs]
         const [moved] = next.splice(index, 1)
         next.splice(target, 0, moved)
-        void onSave(toOrderEntries(next))
+        void onSave(toOrderEntries(next)).catch(() => undefined)
     }
 
     const toggle = (index: number): void => {
         const next = macs.map((item, i) => (i === index ? { ...item, enabled: !item.enabled } : item))
-        void onSave(toOrderEntries(next))
+        void onSave(toOrderEntries(next)).catch(() => undefined)
     }
 
     return (
@@ -79,23 +79,23 @@ export function PhoneMacOrder({
                             <div className="flex items-center gap-0.5 shrink-0">
                                 <button
                                     type="button"
-                                    disabled={disabled || index === 0}
+                                    aria-disabled={disabled || index === 0}
                                     title="Move up"
                                     aria-label={`Move ${mac.name} up`}
                                     data-testid="phone-mac-up"
                                     onClick={() => move(index, -1)}
-                                    className="p-1 text-gray-400 hover:text-white rounded hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-transparent"
+                                    className="p-1 text-gray-400 hover:text-white rounded hover:bg-white/10 aria-disabled:opacity-30 aria-disabled:hover:bg-transparent"
                                 >
                                     <ArrowUp size={12} />
                                 </button>
                                 <button
                                     type="button"
-                                    disabled={disabled || index === macs.length - 1}
+                                    aria-disabled={disabled || index === macs.length - 1}
                                     title="Move down"
                                     aria-label={`Move ${mac.name} down`}
                                     data-testid="phone-mac-down"
                                     onClick={() => move(index, 1)}
-                                    className="p-1 text-gray-400 hover:text-white rounded hover:bg-white/10 disabled:opacity-30 disabled:hover:bg-transparent"
+                                    className="p-1 text-gray-400 hover:text-white rounded hover:bg-white/10 aria-disabled:opacity-30 aria-disabled:hover:bg-transparent"
                                 >
                                     <ArrowDown size={12} />
                                 </button>

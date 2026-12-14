@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
+import http from 'http'
 import os from 'os'
 import path from 'path'
 import { parseTailscaleMacPeers } from '../../src/main/phone/phoneAccess'
@@ -103,7 +104,15 @@ test.describe('T469 phone Mac order unit', () => {
 
     test('normalizePhoneMacUrl and sanitizeSavedMacOrder reject unsafe URLs and defend malformed input', () => {
         expect(normalizePhoneMacUrl('https://macmini-1.taile83671.ts.net/foo?x=1#y')).toBe('https://macmini-1.taile83671.ts.net/')
-        expect(normalizePhoneMacUrl('https://100.101.102.103/')).toBe('https://100.101.102.103/')
+        // review: a tailnet IP is refused — the page's img-src allows *.ts.net only, so it could never be probed
+        expect(normalizePhoneMacUrl('https://100.101.102.103/')).toBeNull()
+        for (const lookalike of ['https://x.ts.net.evil.com/', 'https://evilts.net/', 'https://192.168.1.1/', 'http://macbook.taile83671.ts.net/', 'https://user@macbook.taile83671.ts.net/']) {
+            expect(normalizePhoneMacUrl(lookalike), lookalike).toBeNull()
+            expect(isAllowedPhoneMacUrl(lookalike), lookalike).toBeNull()
+        }
+        // control: the real form passes both
+        expect(normalizePhoneMacUrl('https://macmini-1.taile83671.ts.net/')).toBe('https://macmini-1.taile83671.ts.net/')
+        expect(isAllowedPhoneMacUrl('https://macmini-1.taile83671.ts.net/')).toBe('https://macmini-1.taile83671.ts.net/')
         expect(normalizePhoneMacUrl('http://127.0.0.1:47830/abc')).toBe('http://127.0.0.1:47830/')
         expect(normalizePhoneMacUrl('http://localhost:47831')).toBe('http://localhost:47831/')
 
@@ -207,6 +216,8 @@ test.describe('T469 phone Mac order unit', () => {
             { name: 'Mini 1', url: 'https://macmini-1.taile83671.ts.net/' },
             { name: 'Mini 2', url: 'https://macmini-2.taile83671.ts.net/' }
         ])
+        // review: a page opened over USB (loopback origin) still leaves out its own Mac, marked self
+        expect(candidateFallbackMacs(list, 'http://127.0.0.1:47830').map((m) => m.name)).toEqual(['Mini 1', 'Mini 2'])
 
         expect(fallbackTargetUrl('https://macmini-1.taile83671.ts.net/', '?session=s1&view=chat&other=drop')).toBe(
             'https://macmini-1.taile83671.ts.net/?session=s1&view=chat'
@@ -365,6 +376,30 @@ test.describe('T469 phone Mac order unit', () => {
             ok: true,
             version: 2
         })
+
+        // review: 503 and 504 are the same «Mac on, app gone» answers; 404 and 500 come from the app and pass through
+        for (const status of [503, 504]) {
+            nextFetch = async () => ({ status, ok: false })
+            expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/' })).toEqual({ cached: '/phone/offline.html', status: 200, ok: true })
+        }
+        for (const status of [404, 500]) {
+            nextFetch = async () => ({ status, ok: false, live: true })
+            expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/' })).toEqual({ status, ok: false, live: true })
+        }
+        expect(await dispatchFetch({ method: 'POST', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/' })).toBeNull()
+        expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/phone.html' })).not.toBeNull()
+
+        // review: a Mac that is slow but live (6 s) with no offline page cached is waited for, not failed at 5 s
+        const slowLive = { status: 200, live: true, slow: true }
+        nextFetch = () => new Promise((resolve) => setTimeout(() => resolve(slowLive), 6_000))
+        cacheStore.clear()
+        expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/' })).toBe(slowLive)
+        // and with the offline page cached, a hung load is answered with it after the 5 s wait
+        cacheStore.set('climanager-phone-v1', new Map([['/phone/offline.html', { cached: '/phone/offline.html', status: 200, ok: true }]]))
+        nextFetch = () => new Promise(() => undefined)
+        const started = Date.now()
+        expect(await dispatchFetch({ method: 'GET', mode: 'navigate', url: 'https://macbook.taile83671.ts.net/' })).toEqual({ cached: '/phone/offline.html', status: 200, ok: true })
+        expect(Date.now() - started).toBeGreaterThanOrEqual(4_900)
     })
 
     test('offline.js probes self in saved order, retries self once via sessionStorage, stops loop on second try, and fails over when self is down', async () => {
@@ -376,6 +411,7 @@ test.describe('T469 phone Mac order unit', () => {
             aliveOrigins: string[]
             retriedBefore?: boolean
             macs?: Array<{ name: string; url: string }>
+            search?: string
         }) {
             const localMap = new Map<string, string>([
                 [
@@ -428,8 +464,8 @@ test.describe('T469 phone Mac order unit', () => {
                 location: {
                     origin: 'https://macbook.taile83671.ts.net',
                     hostname: 'macbook.taile83671.ts.net',
-                    href: selfUrl,
-                    search: '',
+                    href: selfUrl + (opts.search ?? ''),
+                    search: opts.search ?? '',
                     replace: (url: string) => actions.push(`replace:${url}`),
                     reload: () => actions.push('reload')
                 },
@@ -500,8 +536,27 @@ test.describe('T469 phone Mac order unit', () => {
             aliveOrigins: ['https://macmini-1.taile83671.ts.net'],
             retriedBefore: true
         })
-        expect(failover.actions).toEqual([`replace:${miniUrl}`])
+        expect(failover.actions).toEqual([`replace:${miniUrl}?hop=1`])
         expect(failover.retriedFlag).toBeNull()
+
+        // review: the session and a known view go along; another view does not; links the person taps carry no hop mark
+        const withSession = await runOffline({ aliveOrigins: ['https://macmini-1.taile83671.ts.net'], search: '?session=s-1&view=chat' })
+        expect(withSession.actions).toEqual([`replace:${miniUrl}?session=s-1&view=chat&hop=1`])
+        expect(withSession.links).toEqual([`${selfUrl}?session=s-1&view=chat`, `${miniUrl}?session=s-1&view=chat`])
+        const oddView = await runOffline({ aliveOrigins: ['https://macmini-1.taile83671.ts.net'], search: '?session=s-1&view=evil' })
+        expect(oddView.actions).toEqual([`replace:${miniUrl}?session=s-1&hop=1`])
+
+        // review: a page reached by an automatic hop does not hop on (two slow Macs listing each other first would bounce)
+        const afterHop = await runOffline({ aliveOrigins: ['https://macmini-1.taile83671.ts.net'], search: '?hop=1' })
+        expect(afterHop.actions).toEqual([])
+        expect(afterHop.status).toContain('Mac mini answers')
+        // control: the same page without the mark does move
+        expect(failover.actions.length).toBe(1)
+
+        // nothing answers: the list stays with a reason, no move
+        const none = await runOffline({ aliveOrigins: [] })
+        expect(none.actions).toEqual([])
+        expect(none.status).toContain('None of your Macs answered')
     })
 
     test('PhoneServer omits macs from unauthenticated /me and serves offline assets with safe CSP', async () => {
@@ -577,10 +632,31 @@ test.describe('T469 phone Mac order unit', () => {
             // Offline static files served with tight CSP (connect-src 'self', img-src allows *.ts.net)
             const offlineHtml = await fetch(`${base}/phone/offline.html`)
             expect(offlineHtml.status).toBe(200)
-            const csp = offlineHtml.headers.get('content-security-policy') ?? ''
-            expect(csp).toContain("connect-src 'self'")
-            expect(csp).toContain("script-src 'self'")
-            expect(csp).toContain('https://*.ts.net')
+            const directives = (header: string | null): Record<string, string> =>
+                Object.fromEntries((header ?? '').split(';').map((part) => part.trim()).filter(Boolean).map((part) => {
+                    const [name, ...values] = part.split(/\s+/)
+                    return [name, values.join(' ')]
+                }))
+            // review: per directive, on both pages — only img-src widens, and only to *.ts.net (plus loopback when served on loopback)
+            const pageCsp = directives((await fetch(`${base}/`)).headers.get('content-security-policy'))
+            const csp = directives(offlineHtml.headers.get('content-security-policy'))
+            for (const each of [pageCsp, csp]) {
+                expect(each['connect-src']).toBe("'self'")
+                expect(each['script-src']).toBe("'self'")
+                expect(each['default-src']).toBe("'self'")
+                expect(each['img-src']).toBe("'self' data: blob: https://*.ts.net http://127.0.0.1:* http://localhost:*")
+            }
+            // fetch() drops a Host header; http.request sends it as tailscale serve would
+            const tailnetHeader = await new Promise<string | null>((resolve, reject) => {
+                const req = http.request(`${base}/`, { headers: { Host: 'macbook.taile83671.ts.net' } }, (res) => {
+                    res.resume()
+                    resolve((res.headers['content-security-policy'] as string | undefined) ?? null)
+                })
+                req.on('error', reject)
+                req.end()
+            })
+            const tailnetCsp = directives(tailnetHeader)
+            expect(tailnetCsp['img-src']).toBe("'self' data: blob: https://*.ts.net")
 
             const offlineJs = await fetch(`${base}/phone/offline.js`)
             expect(offlineJs.status).toBe(200)

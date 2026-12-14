@@ -76,7 +76,7 @@ test.describe('T470 phone Mac order two-app failover and cross-origin measuremen
     test.afterEach(async () => {
         for (const ctx of apps.splice(0)) {
             const closed = await Promise.race([
-                closeApp(ctx).then(() => true),
+                closeApp(ctx).then(() => true, () => false),
                 new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 15_000))
             ])
             if (!closed) {
@@ -166,8 +166,9 @@ test.describe('T470 phone Mac order two-app failover and cross-origin measuremen
         await expect(rows.nth(0).getByTestId('phone-mac-name')).toHaveText('Mac mini')
         await rows.nth(0).getByTestId('phone-mac-toggle').click()
         await expect(rows.nth(0)).toHaveAttribute('data-mac-enabled', 'false')
-        const savedAfterEdit = JSON.parse(fs.readFileSync(path.join(macbook.userDataDir, 'config.json'), 'utf8'))
-        expect(savedAfterEdit.settings.phone.macOrder[0]).toMatchObject({ url: 'https://macmini-1.taile83671.ts.net/', enabled: false })
+        await expect
+            .poll(() => JSON.parse(fs.readFileSync(path.join(macbook.userDataDir, 'config.json'), 'utf8')).settings?.phone?.macOrder?.[0] ?? null)
+            .toMatchObject({ url: 'https://macmini-1.taile83671.ts.net/', enabled: false })
 
         // Close Settings and configure App A's macOrder: [App A, unreachable Mac, App B] (distinct origins: 127.0.0.1 vs localhost)
         await macbook.page.keyboard.press('Escape')
@@ -252,15 +253,23 @@ test.describe('T470 phone Mac order two-app failover and cross-origin measuremen
         expect(originAState.swState).toBe('activated')
         expect(originAState.hasController).toBe(true)
         expect(originAState.offlineCached).toBe(true)
+        expect(originAState.cacheKeys).toContain('climanager-phone-v1')
+        expect(originAState.vapidKey).not.toBeNull()
         expect(originAState.pushSub).toBeNull()
 
         // Open a session on the narrow 390px phone so the drawer closes (banner must still appear on the session screen)
         await tap(cdp, phone, '[data-testid="phone-session-row"][data-session-id="mac-sess-1"]')
         await expect(phone.getByTestId('phone-session')).toBeVisible({ timeout: 15_000 })
 
+        // control: while App A answers there is no banner
+        await phone.waitForTimeout(1_500)
+        await expect(phone.getByTestId('phone-mac-fallback-banner')).toHaveCount(0)
+
         // Shut down App A completely (simulating MacBook power off)
         await closeApp(macbook)
         apps.splice(apps.indexOf(macbook), 1)
+        // App A really refuses now (connection refused — not tailscale serve's 502, which only the unit test covers)
+        await expect(fetch(urlA).then(() => 'answered', () => 'refused')).resolves.toBe('refused')
 
         // (a) Page already open on App A (inside session, drawer closed): skips Dead Mac -> banner offers Mac mini -> tap lands on App B
         const banner = phone.getByTestId('phone-mac-fallback-banner')

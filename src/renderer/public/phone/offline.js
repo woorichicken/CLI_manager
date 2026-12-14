@@ -2,22 +2,13 @@
     const STORAGE_KEY = 'climanager-phone-macs'
     const SELF_RETRY_KEY = 'climanager-phone-offline-self-retried'
     const PROBE_TIMEOUT_MS = 3000
+    // this Mac's own icon gets longer than the worker's 5 s navigation wait, so a slow but live Mac is not left
+    const SELF_PROBE_TIMEOUT_MS = 7000
+    const HOP_PARAM = 'hop'
 
     function isLoopbackName(hostname) {
         const clean = hostname.toLowerCase().replace(/\.$/, '')
         return clean === 'localhost' || /^127(?:\.\d{1,3}){3}$/.test(clean) || clean === '[::1]' || clean === '::1'
-    }
-
-    function isTailnetIp(hostname) {
-        const clean = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-        const v4 = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean)
-        if (v4) {
-            const b = Number(v4[1])
-            const c = Number(v4[2])
-            const d = Number(v4[3])
-            return b >= 64 && b <= 127 && c <= 255 && d <= 255
-        }
-        return clean.startsWith('fd7a:115c:a1e0:')
     }
 
     function normalizeUrl(raw) {
@@ -38,7 +29,7 @@
             return parsed.origin.toLowerCase() + '/'
         }
         if (parsed.protocol !== 'https:') return null
-        if (host.endsWith('.ts.net') || isTailnetIp(host)) return parsed.origin.toLowerCase() + '/'
+        if (host.endsWith('.ts.net')) return parsed.origin.toLowerCase() + '/'
         return null
     }
 
@@ -65,7 +56,11 @@
         }
     }
 
-    function targetUrl(macUrl) {
+    function arrivedByHop() {
+        return new URLSearchParams(window.location.search).get(HOP_PARAM) === '1'
+    }
+
+    function targetUrl(macUrl, hop) {
         const params = new URLSearchParams(window.location.search)
         const next = new URLSearchParams()
         const session = params.get('session')
@@ -74,6 +69,7 @@
             const view = params.get('view')
             if (view === 'chat' || view === 'terminal') next.set('view', view)
         }
+        if (hop) next.set(HOP_PARAM, '1')
         return next.toString() ? macUrl + '?' + next.toString() : macUrl
     }
 
@@ -101,7 +97,7 @@
         }
     }
 
-    function probeMac(macUrl) {
+    function probeMac(macUrl, timeoutMs) {
         return new Promise((resolve) => {
             const img = new Image()
             let done = false
@@ -116,7 +112,7 @@
             const timer = window.setTimeout(() => {
                 img.src = ''
                 finish(false)
-            }, PROBE_TIMEOUT_MS)
+            }, timeoutMs || PROBE_TIMEOUT_MS)
             img.onload = () => finish(img.naturalWidth > 0)
             img.onerror = () => finish(false)
             img.src = macUrl + 'phone/icon-192.png?t=' + Date.now()
@@ -125,7 +121,16 @@
 
     async function pickFirstReachable(candidates) {
         if (candidates.length === 0) return null
-        const checks = candidates.map((mac) => probeMac(mac.url).catch(() => false))
+        const self = window.location.origin.toLowerCase()
+        const checks = candidates.map((mac) => {
+            let own = false
+            try {
+                own = new URL(mac.url).origin.toLowerCase() === self
+            } catch {
+                own = false
+            }
+            return probeMac(mac.url, own ? SELF_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS).catch(() => false)
+        })
         for (let i = 0; i < candidates.length; i++) {
             if (await checks[i]) return candidates[i]
         }
@@ -185,12 +190,17 @@
                 if (statusEl) statusEl.textContent = found.name + ' answered, but the page did not open. Tap a Mac below or try again.'
                 return
             }
+            if (!isSelf && arrivedByHop()) {
+                renderList(candidates, found.url)
+                if (statusEl) statusEl.textContent = found.name + ' answers. Tap it below to open it.'
+                return
+            }
             if (isSelf) markSelfRetried()
             else clearSelfRetried()
             navigating = true
             renderList(candidates, found.url)
             if (statusEl) statusEl.textContent = 'Opening ' + found.name + '…'
-            const dest = targetUrl(found.url)
+            const dest = targetUrl(found.url, !isSelf)
             if (isSelf && dest === window.location.href) window.location.reload()
             else window.location.replace(dest)
             return

@@ -14,18 +14,6 @@ function isLoopbackName(hostname: string): boolean {
     return clean === 'localhost' || /^127(?:\.\d{1,3}){3}$/.test(clean) || clean === '[::1]' || clean === '::1'
 }
 
-function isTailnetIp(hostname: string): boolean {
-    const clean = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-    const v4 = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean)
-    if (v4) {
-        const b = Number(v4[1])
-        const c = Number(v4[2])
-        const d = Number(v4[3])
-        return b >= 64 && b <= 127 && c <= 255 && d <= 255
-    }
-    return clean.startsWith('fd7a:115c:a1e0:')
-}
-
 export function isAllowedPhoneMacUrl(raw: unknown): string | null {
     if (typeof raw !== 'string') return null
     const trimmed = raw.trim()
@@ -44,7 +32,7 @@ export function isAllowedPhoneMacUrl(raw: unknown): string | null {
         return `${parsed.origin.toLowerCase()}/`
     }
     if (parsed.protocol !== 'https:') return null
-    if (host.endsWith('.ts.net') || isTailnetIp(host)) return `${parsed.origin.toLowerCase()}/`
+    if (host.endsWith('.ts.net')) return `${parsed.origin.toLowerCase()}/`
     return null
 }
 
@@ -95,10 +83,21 @@ export function writeStoredPhoneMacs(storage: Pick<Storage, 'setItem'> | null | 
     }
 }
 
+/** The query mark offline.js puts on an automatic move to another Mac, so a page that loaded drops it (a later failure may move again). */
+export const FALLBACK_HOP_PARAM = 'hop'
+
+export function clearFallbackHop(): void {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has(FALLBACK_HOP_PARAM)) return
+    url.searchParams.delete(FALLBACK_HOP_PARAM)
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+}
+
 export function candidateFallbackMacs(macs: PhoneMac[], currentOrigin: string): PhoneMac[] {
     const normalizedCurrent = currentOrigin.toLowerCase()
     const cleaned = cleanStoredMacs(macs)
     return cleaned.filter((mac) => {
+        if (mac.self) return false
         try {
             return new URL(mac.url).origin.toLowerCase() !== normalizedCurrent
         } catch {

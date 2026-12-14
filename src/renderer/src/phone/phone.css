@@ -135,7 +135,7 @@ body.phone-body #root {
 .phone-mac-fallback-link {
     display: inline-flex;
     align-items: center;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: 8px;
     background: rgba(251, 191, 36, 0.22);

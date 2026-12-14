@@ -48,10 +48,10 @@ function fetchNavigationOrOffline(request) {
             caches
                 .match(OFFLINE_URL)
                 .then((cached) => {
+                    // no offline page cached: keep waiting for the Mac rather than failing a slow but live load
                     if (cached) resolve(cached)
-                    else reject(new Error('offline_timeout'))
                 })
-                .catch(reject)
+                .catch(() => undefined)
         }, NAV_TIMEOUT_MS)
     })
     network.catch(() => undefined)
@@ -87,9 +87,8 @@ function fetchAssetNetworkFirst(request, cacheKey) {
                 .match(cacheKey)
                 .then((cached) => {
                     if (cached) resolve(cached)
-                    else reject(new Error('asset_timeout'))
                 })
-                .catch(reject)
+                .catch(() => undefined)
         }, ASSET_TIMEOUT_MS)
     })
     network.catch(() => undefined)

@@ -183,21 +183,25 @@ export function PhoneApp() {
         if (!chatSettings.alerts) setDroplet(null)
     }, [chatSettings.alerts])
 
+    const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
+    const rememberMacs = useCallback((next: PhoneMe) => {
+        if (next.access !== 'full' || !Array.isArray(next.macs) || next.macs.length === 0) return
+        writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
+        setStoredMacs(readStoredPhoneMacs(window.localStorage))
+    }, [])
+
     const loadMe = useCallback(() => {
         getMe()
             .then((next) => {
                 setMe(next)
                 setOffline(false)
                 clearOfflineSelfRetry(window.sessionStorage)
-                if (next.access === 'full' && Array.isArray(next.macs)) {
-                    writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
-                }
+                rememberMacs(next)
             })
             .catch(() => setOffline(true))
-    }, [])
+    }, [rememberMacs])
     useEffect(loadMe, [loadMe])
 
-    const storedMacs = readStoredPhoneMacs(window.localStorage)
     const currentMacName = (me?.access === 'full' && me.macName) || storedMacs.currentName || 'This Mac'
     const knownMacs = me?.access === 'full' && Array.isArray(me.macs) ? me.macs : storedMacs.macs
     const knownMacsKey = knownMacs.map((m) => `${m.url}|${m.name}`).join('\n')
@@ -322,9 +326,7 @@ export function PhoneApp() {
                 .then((next) => {
                     if (stopped) return
                     setMe(next)
-                    if (next.access === 'full' && Array.isArray(next.macs)) {
-                        writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
-                    }
+                    rememberMacs(next)
                 })
                 .catch(() => undefined)
             readList()
