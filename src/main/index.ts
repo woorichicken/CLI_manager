@@ -667,6 +667,7 @@ terminalManager.setRemoteDaemons({
         return {
             target: session.remote.host,
             ...(session.remote.cwd ? { cwd: session.remote.cwd } : {}),
+            ...(session.remote.claudeAccount ? { claudeAccount: session.remote.claudeAccount } : {}),
             meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...(opener ? { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } } : {}) }
         }
     },
@@ -2505,7 +2506,7 @@ app.whenReady().then(async () => {
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux && target.via !== 'daemon') {
+            if (!target.tmux) {
                 const account = await remoteClaudeAccountFor(resolved.claudeAccount)
                 if (account) target.claudeAccount = account
             }

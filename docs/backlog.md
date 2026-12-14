@@ -19,6 +19,13 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 실행 중인 세션을 다른 맥으로 옮기기·되가져오기 (세션 우클릭 「Move to <host>…」/「Bring back to this Mac」)
+- Discovered: 2026-12-13 night-1213 이어받기 — 사람 요청 「작업 중 빠르게 맥미니로 보내고 가져올 수 있어야 한다」. 앱보다 먼저 개인 스킬 `mac-handoff`(스킬 저장소 `mac-handoff/scripts/handoff.mjs`)로 만들었고, 사람이 그걸 써 본 뒤 앱에 넣을지 정하기로 함(12-14).
+- Evidence: 스킬 실측 17건 — 워크트리+미커밋(스테이지·삭제·미추적·바이너리·한글 경로) git 스냅샷 + 번들 + 대화 jsonl 홈 경로 고쳐 쓰기 → 맥미니 `claude --resume` 이 같은 id 로 이어 씀, 되가져온 맥북 resume 이 양쪽 턴을 다 앎. 받는 쪽 더러움·갈라짐·대화 충돌은 아무것도 안 바꾸고 거부. 결과표는 스킬 `mac-handoff/references/test-results.md`.
+- Design: 초안 결정 0025 — PR #364(브랜치 `docs/0025-move-session-between-macs-n1213`, 닫힘 · 머지 안 함). 단계: 유휴 확인 → 스냅샷 → 번들(받는 쪽이 가진 커밋 제외) → 경로 매핑 → 대화 복사 → 0024 로 그 맥에 resume 세션 → 원래 세션 닫기.
+- 함께 본 것(12-14 실측): 맥미니 Claude 는 키체인 로그인이 비어 있고 셋업 토큰(`~/.config/climanager-tokens/token-*`, 0021)으로 돈다. 그런데 `ControlApiService` 는 `via !== 'daemon'` 일 때만 토큰을 넣어, 0024 데몬 세션의 `claude` 는 「Login expired」. 옮기기를 앱에 넣을 때는 그 세션에도 계정 토큰을 넣어야 한다(스킬은 토큰 파일을 명령 앞에 붙여 우회).
+- Trigger: 사람이 스킬을 써 보고 「앱에 넣자」고 할 때, 또는 스킬을 주 2회 넘게 쓰게 될 때.
+
 ### 문서 칸(`climanager-doc:`)에서도 앱 단축키 — 플러그인 프레임과 같은 규칙으로
 - Discovered: 2026-12-12 fb-1212 147a14f2(플러그인 프레임 단축키, PR #357) 작업 중. 팀장 결정: 이번 릴리즈엔 안 넣음.
 - Evidence: T468 「document pane (measured)」 — 문서 분할 칸 포커스(`focusedFrame` = `climanager-doc:`)에서 ⌘B·⌘4 를 main `before-input-event` 가 안 막고 아무것도 안 넘긴다(고치기 전후 같음). 문서 칸도 OOPIF 라 렌더러가 그 키를 못 받는다.

@@ -13,6 +13,7 @@ import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta } from './ptyDaemon/protocol'
 import { remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
+import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -140,6 +141,8 @@ export interface RemoteDaemonRoute {
     cwd?: string
     /** What the host's app shows it as. */
     meta: PtyDaemonSessionMeta
+    /** The session's Claude account (decision 0021): only the name crosses; the host's pty reads the token. */
+    claudeAccount?: RemoteClaudeAccount
 }
 
 /** The terminal variables a remote spawn carries — the bridge keeps only these and the session id. */
@@ -554,7 +557,8 @@ export class TerminalManager {
             const lastScreen = this.lastScreens.get(id)
             this.lastScreens.delete(id)
             await this.history?.prepare(id, cols, rows, lastScreen).catch(() => undefined)
-            const remotePty = await client.spawn({ id, file: '', args: [], cwd: route.cwd ?? '~', cols, rows, env: remoteSpawnEnv(id), meta: route.meta })
+            const shell = remoteDaemonAccountShell(route.claudeAccount) ?? { file: '', args: [] }
+            const remotePty = await client.spawn({ id, ...shell, cwd: route.cwd ?? '~', cols, rows, env: remoteSpawnEnv(id), meta: route.meta })
             if (this.cancelledStarts.has(id) || this.terminals.has(id)) {
                 remotePty.kill()
                 return false

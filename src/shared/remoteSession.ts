@@ -36,7 +36,8 @@ export interface RemoteTarget {
      * The Claude account its agent logs in as (decision 0021): decided once, when the session is made, from
      * the host entry (a fixed name, or the account agent-swap has active on this Mac). Only the name: the token
      * is a file on the host (`~/.config/climanager-tokens/token-<name>`) the host's shell reads inside the
-     * tmux session's command, so its value is never in the app, the launcher, an argv or a log. Reattaching
+     * tmux session's command — or, for a daemon session (0024), inside the pty before it becomes the login shell —
+     * so its value is never in the app, the launcher, a daemon message, an argv or a log. Reattaching
      * runs no command, so a session keeps the account it started with.
      */
     claudeAccount?: RemoteClaudeAccount
@@ -285,8 +286,6 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
         delete target.claudeAccount
         delete target.via
     }
-    // The host's own login (its app started the daemon in the person's GUI session) — no token file is read there.
-    if (target.via === 'daemon') delete target.claudeAccount
     return target
 }
 
@@ -319,6 +318,17 @@ export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefine
     return [
         `if [ -r ${file} ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${file})"; else ${say(`Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name} on this host — this session has none.`)}; fi`
     ]
+}
+
+/**
+ * What a daemon session (decision 0024) asks the host to start when it has an account: a shell that runs the same
+ * lines as a tmux session's command (remoteClaudeAccountLines — the token is read in the pty, on the host) and then
+ * becomes the host's login shell, keeping its pid. No account: null — the bridge starts the login shell itself.
+ */
+export function remoteDaemonAccountShell(account: RemoteClaudeAccount | undefined): { file: string; args: string[] } | null {
+    const lines = remoteClaudeAccountLines(account)
+    if (lines.length === 0) return null
+    return { file: '/bin/sh', args: ['-c', [...lines, 'exec "${SHELL:-/bin/zsh}" -l'].join('\n')] }
 }
 
 /** The tmux session a remote session shows: its own (`clim-<id8>` on our socket) or the one it attached to. */
