@@ -185,8 +185,10 @@ export function PhoneApp() {
 
     const [storedMacs, setStoredMacs] = useState(() => readStoredPhoneMacs(window.localStorage))
     const rememberMacs = useCallback((next: PhoneMe) => {
-        if (next.access !== 'full' || !Array.isArray(next.macs) || next.macs.length === 0) return
-        writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
+        // a device that lost access forgets where else to go; an empty list the Mac sends is the person's choice
+        if (next.access !== 'full') writeStoredPhoneMacs(window.localStorage, null, [])
+        else if (Array.isArray(next.macs)) writeStoredPhoneMacs(window.localStorage, next.macName ?? null, next.macs)
+        else return
         setStoredMacs(readStoredPhoneMacs(window.localStorage))
     }, [])
 

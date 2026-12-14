@@ -106,7 +106,8 @@ export interface PhoneServerDeps extends Omit<PhoneApiDeps, 'access' | 'owner' |
     foldWorkOff?(): boolean
     /** Settings › Chat «Messages from other sessions» is Hide (efa3932b r2): the phone's chat leaves them out too */
     hideOtherSessions?(): boolean
-    macOrder?(): { macName: string; items: PhoneMacItem[]; enabled: PhoneMac[] }
+    /** `enabled` null = not known yet (Tailscale unread, nothing saved): /me leaves `macs` out */
+    macOrder?(): { macName: string; items: PhoneMacItem[]; enabled: PhoneMac[] | null }
 }
 
 export interface PhoneRequestAccess {
@@ -442,7 +443,7 @@ export class PhoneServer {
             ...(access.deviceLabel ? { deviceLabel: access.deviceLabel } : {}),
             ...(() => {
                 const order = this.deps.macOrder?.()
-                return order ? { macName: order.macName, macs: order.enabled } : {}
+                return order ? { macName: order.macName, ...(order.enabled ? { macs: order.enabled } : {}) } : {}
             })(),
             ...this.pushInfo(),
             // the widget only for a device that may send — what a view-only device could report it cannot send

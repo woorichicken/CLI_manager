@@ -353,10 +353,12 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
             const ts = tailscale.peek()
             const discovered = { self: ts?.selfMac ?? null, peers: ts?.peers ?? [] }
             const items = resolvePhoneMacOrder(settings().macOrder, discovered)
+            // nothing saved and Tailscale not read yet: the list is unknown, not empty — the phone keeps what it had
+            const known = ts !== null || sanitizeSavedMacOrder(settings().macOrder).length > 0
             return {
                 macName: currentMacDisplayName(discovered.self, os.hostname()),
                 items,
-                enabled: macsForPhoneMe(items)
+                enabled: known ? macsForPhoneMe(items) : null
             }
         },
         // what a disconnected device left in a Chat queue is not typed later (F03)

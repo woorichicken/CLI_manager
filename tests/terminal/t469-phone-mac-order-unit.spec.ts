@@ -583,6 +583,7 @@ test.describe('T469 phone Mac order unit', () => {
         const devices = new PhoneDevices(path.join(dir, 'devices.json'))
         const push = new PhonePush({ keysFile: path.join(dir, 'vapid.json'), subscriptionsFile: path.join(dir, 'push.json'), macInUse: () => false, session: () => null })
         const tailscale = new TailscaleStatus()
+        let orderMode: 'known' | 'unknown' | 'none' = 'known'
         const server = new PhoneServer({
             devices,
             push,
@@ -602,7 +603,8 @@ test.describe('T469 phone Mac order unit', () => {
             macOrder: () => {
                 const ts = tailscale.peek()
                 const items = resolvePhoneMacOrder(undefined, { self: ts?.selfMac ?? null, peers: ts?.peers ?? [] })
-                return { macName: currentMacDisplayName(ts?.selfMac ?? null, 'MacBook'), items, enabled: macsForPhoneMe(items) }
+                const enabled = orderMode === 'unknown' ? null : orderMode === 'none' ? [] : macsForPhoneMe(items)
+                return { macName: currentMacDisplayName(ts?.selfMac ?? null, 'MacBook'), items, enabled }
             }
         })
 
@@ -628,6 +630,16 @@ test.describe('T469 phone Mac order unit', () => {
                 { name: 'MacBook', url: 'https://macbook.taile83671.ts.net/', self: true },
                 { name: 'Mac mini', url: 'https://macmini-1.taile83671.ts.net/' }
             ])
+
+            // Codex review: «not known yet» leaves macs out (the phone keeps its list); «all turned off» sends [] (the phone drops it)
+            const owner = { 'Tailscale-User-Login': 'owner@example.com', 'X-Forwarded-For': '100.101.102.103' }
+            orderMode = 'unknown'
+            const unknownMe = await (await fetch(`${base}/api/phone/me`, { headers: owner })).json()
+            expect(unknownMe.access).toBe('full')
+            expect('macs' in unknownMe).toBe(false)
+            orderMode = 'none'
+            expect((await (await fetch(`${base}/api/phone/me`, { headers: owner })).json()).macs).toEqual([])
+            orderMode = 'known'
 
             // Offline static files served with tight CSP (connect-src 'self', img-src allows *.ts.net)
             const offlineHtml = await fetch(`${base}/phone/offline.html`)
