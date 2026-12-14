@@ -3,7 +3,7 @@ description: When changing where a session another Mac opened on this Mac runs (
 authority: Rationale for running a remote session in the host's own terminal daemon — so both Macs' apps hold the same pty — and for letting the phone try the Macs in an order set in Settings
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-08
+last-reviewed: 2026-12-13
 ---
 
 # 0024. A remote session lives in the host's terminal daemon; the phone tries Macs in order
@@ -85,7 +85,7 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 
 | Today (tmux launcher) | Daemon path |
 |---|---|
-| 0021 Claude account: the token file exported inside the tmux command | **not carried yet**: a daemon session uses the host's own login (its app started the daemon in the GUI session, so the keychain works). A host entry's account choice is ignored for these sessions |
+| 0021 Claude account: the token file exported inside the tmux command | **carried (2026-12-13, the person: «a daemon session and an ssh + tmux session should not differ»)**: the spawn names `/bin/sh -c '<0021's token lines>; exec "${SHELL:-/bin/zsh}" -l'` — the host's pty reads the token, then becomes the login shell (same pid). Only the account's name crosses; the value is in no daemon message, argv or log. No account: the login shell as before (the host's own login). T471 · T472 |
 | Connection markers (OSC 6973) · `remote_disconnected` 409 · retry ladder | built: the client's pipe reports connected / waiting (`RemoteSessions.noteDaemonConnection`), the same 409 refuses input while it is down, the client retries 1·2·4…30 s; Retry now does nothing for these (no launcher) |
 | `RemoteTranscripts` finds Claude under the tmux pane | built: under the pty's pid on the host (the shell the daemon started), over the same ssh. Not tried with a real Claude |
 | `RemoteCommands` (host skills) · phone host mark · Control API `host` | unchanged; `host` opens a daemon session when its entry says «Open new sessions in CLI Manager». The API's `remote.runsIn` says which (`cli-manager` · `tmux`) |

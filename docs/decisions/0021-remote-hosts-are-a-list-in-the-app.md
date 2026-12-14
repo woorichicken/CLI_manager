@@ -3,7 +3,7 @@ description: When changing Settings › Remote hosts, where the New session dial
 authority: Rationale for keeping remote hosts as the app's own list (not ~/.ssh/config), for turning off and deleting stopping only new sessions, and for a host's Claude account being a token file the host reads, chosen once per new session
 status: active
 owner: maintainer
-last-reviewed: 2026-12-03
+last-reviewed: 2026-12-13
 ---
 
 # 0021. Remote hosts are a list the app keeps; turning one off stops only new sessions
@@ -81,7 +81,9 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
     in the server's environment every later session on our socket inherits. Not `tmux -e`/`set-environment` (argv
     again). `export`, not a `VAR=… cmd` prefix: a template like `glm-on && cldy`, and the shell left when the agent
     exits, keep it. The cost: that pane's shell holds the token for the session's life. Without tmux the same line
-    runs before the command, and again on every reconnect.
+    runs before the command, and again on every reconnect. **Amended 2026-12-13** — a session in the host's CLI Manager
+    (0024, no tmux) runs the same lines in its pty before it `exec`s the login shell; every new shell there (a restart
+    of the host, Enter after the shell ended) reads the file again by the stored name.
   - **Decided once, when the session is made** (the dialog's `add-session` and the API's `open_session` share one
     function): a fixed name as is; «Follow aswap» runs `aswap status --json` in this Mac's login shell (the phone's
     path and 10 s limit) and takes `active.alias` — nothing else of the answer is read or kept. The session stores
@@ -135,6 +137,9 @@ token, a host restart or a new launch starts without one. The token files on hos
   shell after it) and is in no launcher, argv or log; a missing file or aswap starts without one; Check's token list.
   `REAL_REMOTE_HOST=<alias>`: each token logs in when read on the host, plain and in a real tmux whose server
   environment keeps none (Mac mini, 2026-12-03: three tokens).
+- `tests/terminal/t471-daemon-claude-account-unit.spec.ts` · `t472-daemon-claude-account.spec.ts` — a daemon session
+  (0024): the token hashes the same in the daemon shell as in a tmux session, the pane lines and an unset variable
+  when there is none, and the value in no pipe byte, daemon.log, argv, config.json, API answer or screen.
 - `tests/terminal/t279-remote-claude-account.spec.ts` — Settings (Follow aswap, one account, a bad name), Check's
   tokens, a new session following aswap and the open one keeping its token after a switch, aswap missing and a
   missing file, a forged account from the renderer ignored, a session made while agent-swap is asked not saved over, and no token value in config.json, the launchers,
