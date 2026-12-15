@@ -247,7 +247,9 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                     ? <span className="text-[11px] text-red-400" role="alert" data-new-session-error>Could not start the session. Try again.</span>
                     : <span className="text-[11px] text-gray-500">{host === THIS_MAC ? note : (attachRef
                         ? `Shows ${attachRef.name} on ${hostName}. Ending this session ${attachRef.socket === 'default' ? 'only detaches — your tmux session keeps running' : 'stops it there'}.`
-                        : `Runs on ${hostName} over ssh, inside tmux when the host has it.`)}</span>}
+                        : hostEntry?.runsCliManager
+                            ? `Runs in CLI Manager on ${hostName}, reached over ssh — it keeps running when this Mac is off.`
+                            : `Runs on ${hostName} over ssh, inside tmux when the host has it.`)}</span>}
                 <button
                     onClick={onCancel}
                     className="ml-auto px-2.5 py-1 rounded text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-colors"

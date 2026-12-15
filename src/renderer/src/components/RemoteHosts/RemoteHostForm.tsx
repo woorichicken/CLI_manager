@@ -111,9 +111,8 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                     data-testid="remote-host-runs-cli-manager"
                 />
                 <span>
-                    Open new sessions in CLI Manager on this host — they keep running there when this Mac is off, and the host&apos;s app shows
-                    them. The host needs CLI Manager with «Sessions from other Macs» on. Instead of tmux; sessions already open stay where they are.
-                    Check turns this on by itself when CLI Manager is ready there, unless you turned it off.
+                    Open new sessions in CLI Manager on this host instead of tmux — they keep running when this Mac is off. Check turns this on
+                    when CLI Manager is ready there, unless you turned it off.
                 </span>
             </label>
             <p className="text-[11px] text-gray-500 font-mono truncate" data-testid="remote-host-destination">
