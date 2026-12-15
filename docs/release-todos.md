@@ -29,6 +29,13 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim hosts onboard` no longer needs `--fix` for «Open new sessions in CLI Manager»** (decision 0024, 2026-12-15, branch `feat/host-auto-cli-manager-1215`)
+  - **Waits for**: the release whose `POST /v1/hosts/:host/check` answer can carry `check.turnedOnCliManager`.
+  - **Do**: in the skills repo, `climanager-session/scripts/hosts-onboard.mjs` — say in its output that the check itself turned the
+    switch on (read `turnedOnCliManager`), keep `--fix` for hosts the person turned off, and update the help text and its test.
+  - **Not before**: an older app never turns it on, so `--fix` is still the only way there.
+
+
 - **Publish the `climanager-session` skill's other-Macs commands** (PR #339, decision 0024)
   - **Waits for**: the release that carries `GET /v1/sessions-from-other-macs` (1.49.0).
   - **Do**: push the skills repo commits `ed4bd9b` (`clim other-macs`, `hosts --cli-manager|--tmux`) · `ecdd832` (hosts edit/remove reach the person's hosts) and sync the public copy the way that skill says (`OTHER_MACS_MIN_APP` is `[1, 49, 0]`). Then on the Mac mini: update the app → `clim other-macs on` → on the MacBook `clim hosts edit <mini> --cli-manager` → `clim hosts check` → open a real session and turn the MacBook off (0024 slice 5).
