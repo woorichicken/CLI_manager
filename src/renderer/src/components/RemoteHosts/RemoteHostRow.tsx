@@ -58,12 +58,6 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
             </div>
         )
     }
-    const program = (value: string | null | undefined): string => value ?? 'Not installed'
-    const login = result.claudeLogin === 'logged-in'
-        ? `Logged in${result.claudeAuthMethod ? ` (${result.claudeAuthMethod})` : ''}`
-        : result.claudeLogin === 'logged-out'
-            ? 'Not logged in — over ssh a Mac\'s keychain is locked; a setup token is needed'
-            : 'Unknown'
     const cliManager = cliManagerLine(result)
     return (
         <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
@@ -73,19 +67,6 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
                 <CheckLine line="cli-manager-on" label="" value="Turned on «Open new sessions in CLI Manager» — new sessions here run in CLI Manager there" tone="ok" />
             )}
             <CheckLine line="tmux" label="tmux" value={result.tmux ?? 'Not installed — sessions end when the connection drops'} tone={result.tmux ? 'ok' : 'warn'} />
-            <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
-            <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
-            {result.claude && <CheckLine line="login" label="Claude login" value={login} tone={result.claudeLogin === 'logged-in' ? 'ok' : 'warn'} />}
-            {result.claude && (
-                <CheckLine
-                    line="tokens"
-                    label="Setup tokens"
-                    value={result.claudeTokens?.length
-                        ? result.claudeTokens.map((token) => `${token.name} ${token.loggedIn === true ? '✓' : token.loggedIn === false ? '✗ not logged in' : '?'}`).join(' · ')
-                        : 'None in ~/.config/climanager-tokens'}
-                    tone={result.claudeTokens?.length ? (result.claudeTokens.every((token) => token.loggedIn === true) ? 'ok' : 'warn') : 'warn'}
-                />
-            )}
         </div>
     )
 }

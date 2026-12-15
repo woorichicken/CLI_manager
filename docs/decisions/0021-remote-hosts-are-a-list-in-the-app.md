@@ -99,6 +99,13 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
     choice and a session's `{ via, name, note }` — a name is not a secret; no value exists in the app to show.
   - Attaching to a tmux session that already runs (0018 ④) runs nothing of ours, so it takes no account.
 
+### The Check screen shows the connection only (2026-12-15)
+
+The person: connecting and logging in are different subjects — login is left to each person. The Check result on
+Settings › Remote hosts now shows Connection, CLI Manager and tmux. Claude Code, Codex, the Claude login and the setup
+tokens stay in the check's answer (`POST /v1/hosts/:host/check`, MCP `check_host`, `clim hosts onboard`) but are not
+drawn. A host whose Claude account is set no longer shows its tokens' state on screen — the API does.
+
 ## Consequences
 
 - A port or user no longer needs an ssh config edit. Keys, `ProxyJump` and the like still do.

@@ -167,9 +167,8 @@ test.describe('T277 remote hosts', () => {
         await expect(result).toHaveAttribute('data-connected', 'true', { timeout: 20_000 })
         const line = (name: string) => row(fakeId).locator(`[data-testid="remote-host-check-line"][data-line="${name}"]`)
         await expect(line('tmux')).toContainText('tmux 3.8-fake')
-        await expect(line('claude')).toContainText('2.1.335 (Claude Code)')
-        await expect(line('codex')).toContainText('Not installed')
-        await expect(line('login')).toContainText('Not logged in')
+        // agent lines (Claude Code, Codex, login, tokens) stay in the API's check, not on this screen (2026-12-15)
+        for (const name of ['claude', 'codex', 'login', 'tokens']) await expect(line(name)).toHaveCount(0)
         // CLI Manager there (decision 0024): its version and what its bridge probe answered
         await expect(line('cli-manager')).toContainText('1.49.0 · ready for sessions from this Mac')
         await expect(line('cli-manager')).toHaveAttribute('data-tone', 'ok')
