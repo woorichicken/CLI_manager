@@ -1057,7 +1057,7 @@ export interface ControlApiSettings {
 }
 
 export const DEFAULT_CONTROL_API: ControlApiSettings = {
-    enabled: false,
+    enabled: true,
     port: 47821,
     aiFolderName: 'AI Work',
 }

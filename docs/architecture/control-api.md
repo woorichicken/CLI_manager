@@ -3,7 +3,7 @@ description: When calling, extending, or debugging the AI Control API (REST unde
 authority: Endpoint, tool, and state contract of the AI Control API
 status: active
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-15
 ---
 
 # AI Control API
@@ -18,7 +18,7 @@ Code: `src/main/ControlApiServer.ts` (HTTP, auth, routes) · `ControlApiService.
 
 ## Turning it on
 
-Settings > Agents > **AI Control API**. Default port 47821. The panel shows the verified state
+Settings > Agents > **AI Control API**. On by default (decision 0005, 2026-12-15); a saved off stays off. Default port 47821. The panel shows the verified state
 (listening, or why not), the token, and a copy-ready command:
 
 ```bash
