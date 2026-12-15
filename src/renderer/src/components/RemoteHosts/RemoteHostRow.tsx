@@ -160,7 +160,7 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                     )}
                     {host.claudeAccount && (
                         <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-account">
-                            Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap' : host.claudeAccount.name}
+                            Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap on this Mac' : host.claudeAccount.name}
                         </p>
                     )}
                 </div>
