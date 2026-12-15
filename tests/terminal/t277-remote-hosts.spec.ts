@@ -173,8 +173,23 @@ test.describe('T277 remote hosts', () => {
         // CLI Manager there (decision 0024): its version and what its bridge probe answered
         await expect(line('cli-manager')).toContainText('1.49.0 · ready for sessions from this Mac')
         await expect(line('cli-manager')).toHaveAttribute('data-tone', 'ok')
+        // Ready and nobody chose: the Check turns «Open new sessions in CLI Manager» on (0024, 2026-12-15) and says so
+        await expect(line('cli-manager-on')).toContainText('Turned on «Open new sessions in CLI Manager»')
+        await expect.poll(() => hosts()[0].runsCliManager).toBe(true)
+        await expect(row(fakeId).getByTestId('remote-host-row-runs-cli-manager')).toHaveText('Sessions run in CLI Manager there')
         await expect(settings).not.toContainText('example.com')
         await shot(page, 'after-check')
+        // The person turns it off: stored as false, and the next ready Check leaves it off
+        await row(fakeId).getByTestId('remote-host-edit').click()
+        await expect(page.getByTestId('remote-host-runs-cli-manager')).toBeChecked()
+        await page.getByTestId('remote-host-runs-cli-manager').uncheck()
+        await page.getByTestId('remote-host-save').click()
+        await expect.poll(() => hosts()[0].runsCliManager).toBe(false)
+        await expect(row(fakeId).getByTestId('remote-host-row-runs-cli-manager')).toHaveCount(0)
+        await row(fakeId).getByTestId('remote-host-check').click()
+        await expect(line('cli-manager')).toContainText('ready for sessions from this Mac', { timeout: 20_000 })
+        await expect(line('cli-manager-on')).toHaveCount(0)
+        expect(hosts()[0].runsCliManager).toBe(false)
         // a host ssh cannot reach says ssh's words
         fs.writeFileSync(path.join(box.root, 'fail-hosts'), 'ssh://bob@fakehost:2222\n')
         await row(portId).getByTestId('remote-host-check').click()

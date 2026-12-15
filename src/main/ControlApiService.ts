@@ -10,7 +10,7 @@ import {
     type RemoteHostInput,
     type RemoteHostInputError
 } from '../shared/remoteHosts'
-import type { RemoteHostResult } from './RemoteHostStore'
+import { checkHostEntry, type RemoteHostResult } from './RemoteHostStore'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { templateOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
@@ -457,6 +457,7 @@ export interface ControlApiDeps {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
         update(id: string, input: RemoteHostInput): RemoteHostResult
         remove(id: string): boolean
+        turnOnCliManager?(id: string, checkedDestination: string): boolean
     }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
@@ -1513,9 +1514,11 @@ export class ControlApiService {
         const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
         if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
         if (!this.deps.checkRemoteHost) throw new ControlApiError(503, 'unavailable', 'Host checks are not available in this build.')
-        const destination = remoteHostDestination(entry.target)
-        if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
-        return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
+        if (!remoteHostDestination(entry.target)) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
+        const store = this.deps.remoteHostStore
+        const check = await checkHostEntry(entry, store?.turnOnCliManager ? { turnOnCliManager: (id, at) => store.turnOnCliManager!(id, at) } : undefined, this.deps.checkRemoteHost)
+        const now = (this.deps.remoteHosts?.() ?? []).find((host) => host.id === entry.id) ?? entry
+        return { host: toApiRemoteHost(now), check }
     }
 
     listInbox(options: { unreadOnly?: boolean } = {}): { unreadCount: number; requests: ApiInboxRequest[] } {

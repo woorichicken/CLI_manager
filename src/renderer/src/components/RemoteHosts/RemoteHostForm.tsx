@@ -33,7 +33,9 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
         setError(null)
         try {
             const claudeAccount = accountMode === 'fixed' ? { mode: 'fixed', name: accountName.trim() } : { mode: accountMode }
-            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount, runsCliManager })
+            // sent only when the person changed it: an untouched box leaves «nobody chose», which a ready Check turns on
+            const choice = runsCliManager !== (host?.runsCliManager === true) ? { runsCliManager } : {}
+            const result = await onSave({ name, target, defaultCwd: cwd, claudeAccount, ...choice })
             if (result.ok) onDone()
             else setError(result.message)
         } catch {
@@ -111,6 +113,7 @@ export function RemoteHostForm({ host, initialTarget, onSave, onDone }: RemoteHo
                 <span>
                     Open new sessions in CLI Manager on this host — they keep running there when this Mac is off, and the host&apos;s app shows
                     them. The host needs CLI Manager with «Sessions from other Macs» on. Instead of tmux; sessions already open stay where they are.
+                    Check turns this on by itself when CLI Manager is ready there, unless you turned it off.
                 </span>
             </label>
             <p className="text-[11px] text-gray-500 font-mono truncate" data-testid="remote-host-destination">

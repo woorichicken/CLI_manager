@@ -235,7 +235,7 @@ test.describe('T330 CLI Manager hosts and «Sessions from other Macs» from the 
         expect(store.list()[0].runsCliManager).toBe(true)
         expect(service.updateRemoteHost('Mini', { defaultCwd: '~/w' }).host.runsCliManager).toBe(true)
         expect(service.updateRemoteHost('Mini', { runsCliManager: false }).host.runsCliManager).toBe(false)
-        expect(store.list()[0].runsCliManager).toBeUndefined()
+        expect(store.list()[0].runsCliManager).toBe(false)
         expect(refusal(() => service.updateRemoteHost('Mini', { runsCliManager: 'yes' }))).toMatchObject({ status: 400, code: 'bad_request' })
         expect(refusal(() => service.addRemoteHost({ name: 'Other', target: 'other', runsCliManager: 1 }))).toMatchObject({ status: 400, code: 'bad_request' })
         expect(store.list().map((h) => h.name)).toEqual(['Mini'])
@@ -269,7 +269,7 @@ test.describe('T330 CLI Manager hosts and «Sessions from other Macs» from the 
         const call = async (name: string, args: Record<string, unknown>) => (await rpc('tools/call', { name, arguments: args }))?.result
         expect(JSON.parse((await call('add_host', { name: 'Mini', target: 'mini', runs_cli_manager: true }))?.content?.[0]?.text ?? '{}').host.runsCliManager).toBe(true)
         expect(JSON.parse((await call('update_host', { host: 'Mini', runs_cli_manager: false }))?.content?.[0]?.text ?? '{}').host.runsCliManager).toBe(false)
-        expect(store.list()[0].runsCliManager).toBeUndefined()
+        expect(store.list()[0].runsCliManager).toBe(false)
         expect(JSON.parse((await call('sessions_from_other_macs', {}))?.content?.[0]?.text ?? '{}')).toEqual({ enabled: false })
         expect(otherMacs.sets).toEqual([])
         expect(JSON.parse((await call('sessions_from_other_macs', { enabled: true }))?.content?.[0]?.text ?? '{}')).toEqual({ enabled: true })

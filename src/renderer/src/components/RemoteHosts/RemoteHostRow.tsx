@@ -69,6 +69,9 @@ function CheckResult({ result }: { result: RemoteHostCheckResult }) {
         <div className="mt-2 space-y-0.5" data-testid="remote-host-check-result" data-connected="true">
             <CheckLine line="connection" label="Connection" value={`Connected (${(result.tookMs / 1000).toFixed(1)} s)`} tone="ok" />
             {cliManager && <CheckLine line="cli-manager" label="CLI Manager" value={cliManager.value} tone={cliManager.tone} />}
+            {result.turnedOnCliManager && (
+                <CheckLine line="cli-manager-on" label="" value="Turned on «Open new sessions in CLI Manager» — new sessions here run in CLI Manager there" tone="ok" />
+            )}
             <CheckLine line="tmux" label="tmux" value={result.tmux ?? 'Not installed — sessions end when the connection drops'} tone={result.tmux ? 'ok' : 'warn'} />
             <CheckLine line="claude" label="Claude Code" value={program(result.claude)} tone={result.claude ? 'ok' : 'warn'} />
             <CheckLine line="codex" label="Codex" value={program(result.codex)} tone={result.codex ? 'ok' : 'warn'} />
