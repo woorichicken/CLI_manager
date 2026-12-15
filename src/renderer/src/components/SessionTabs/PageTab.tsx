@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Bot, Columns3, Globe, Monitor, Puzzle, Repeat, Share2, X, type LucideIcon } from 'lucide-react'
 import { BOARD_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import { openerLabel, type BrowserTab } from '../../../../shared/browser'
@@ -83,6 +84,7 @@ export function PageTab(props: PageTabProps): React.ReactElement {
 
 function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragStart, onDragOver, onDragEnd, dropBefore = false, dropAfter = false }: PageTabProps & { browser: BrowserTab }): React.ReactElement {
     const [renaming, setRenaming] = useState(false)
+    const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
     const meta = [`by ${openerLabel(browser.openedBy)}`, ...browser.tags.map((tag) => `#${tag}`)].join(' · ')
     const inUse = browser.inUse
     return (
@@ -102,6 +104,10 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
             onDragEnd={onDragEnd}
             onClick={() => { if (!renaming) onSelect(id) }}
             onDoubleClick={() => setRenaming(true)}
+            onContextMenu={(event) => {
+                event.preventDefault()
+                setMenu({ x: event.clientX, y: event.clientY })
+            }}
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(id) } }}
             onMouseDown={(event) => { if (event.button === 1) event.preventDefault() }}
             className={`group relative no-drag flex items-center gap-1.5 pl-3 pr-1.5 ${TAB_WIDTH} ${renaming ? '' : 'cursor-pointer select-none'} border-r border-white/10 text-xs transition-colors ${
@@ -149,6 +155,67 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
             >
                 <X size={12} />
             </button>
+            {menu && (
+                <BrowserTabMenu
+                    at={menu}
+                    onClose={() => setMenu(null)}
+                    items={[
+                        { label: 'Rename…', run: () => setRenaming(true) },
+                        { label: 'Copy address', run: () => void navigator.clipboard.writeText(browser.url).catch(() => undefined) },
+                        { label: 'Reload', run: () => void window.api.browser.history(browser.id, 'reload') },
+                        ...(inUse ? [{ label: `Take it back from ${inUse.label}`, run: () => void window.api.browser.release(browser.id) }] : []),
+                        { label: 'Close tab', run: () => onClose(id) }
+                    ]}
+                />
+            )}
         </div>
+    )
+}
+
+function BrowserTabMenu({ at, items, onClose }: { at: { x: number; y: number }; items: Array<{ label: string; run: () => void }>; onClose: () => void }): React.ReactElement {
+    useEffect(() => {
+        const close = (): void => onClose()
+        const escape = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+        }
+        window.addEventListener('mousedown', close)
+        window.addEventListener('blur', close)
+        window.addEventListener('keydown', escape, true)
+        return () => {
+            window.removeEventListener('mousedown', close)
+            window.removeEventListener('blur', close)
+            window.removeEventListener('keydown', escape, true)
+        }
+    }, [onClose])
+    return createPortal(
+        <div
+            role="menu"
+            data-browser-tab-menu
+            className="fixed z-[200] min-w-[180px] rounded-md border border-white/15 bg-[#1b1d24] shadow-2xl py-1 text-xs text-gray-200"
+            style={{ left: Math.min(at.x, window.innerWidth - 200), top: at.y }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
+        >
+            {items.map((item) => (
+                <button
+                    key={item.label}
+                    type="button"
+                    role="menuitem"
+                    className="w-full text-left px-3 py-1.5 hover:bg-white/10"
+                    onClick={() => {
+                        onClose()
+                        item.run()
+                    }}
+                >
+                    {item.label}
+                </button>
+            ))}
+        </div>,
+        document.body
     )
 }

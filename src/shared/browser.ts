@@ -21,11 +21,15 @@ export interface BrowserTab {
     tags: string[]
     /** A name the person or an agent gave the tab; the tab row shows it instead of the page title. */
     name: string | null
+    canGoBack: boolean
+    canGoForward: boolean
     openedAt: number
     inUse: BrowserTabUse | null
 }
 
 /** Who is using the tab now: others are refused until it is released, its CDP client leaves and it idles, or its session ends. */
+export type BrowserHistoryStep = 'back' | 'forward' | 'reload' | 'stop'
+
 export interface BrowserTabUse {
     /** `session:<id>` or `api:<client>`. */
     key: string
@@ -147,7 +151,7 @@ export interface BrowserWindowApi {
     close: (id: string) => Promise<BrowserResult<void>>
     select: (id: string) => Promise<BrowserResult<void>>
     navigate: (id: string, url: string) => Promise<BrowserResult<BrowserTab>>
-    history: (id: string, direction: 'back' | 'forward' | 'reload') => Promise<BrowserResult<void>>
+    history: (id: string, direction: BrowserHistoryStep) => Promise<BrowserResult<void>>
     assign: (id: string, sessionId: string | null) => Promise<BrowserResult<BrowserTab>>
     /** The person takes the tab back from whoever is using it. */
     release: (id: string) => Promise<BrowserResult<BrowserTab>>

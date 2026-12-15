@@ -96,13 +96,25 @@ test.describe('T484 in-app Browser tab', () => {
         await expect(browserPageTabs(page)).toHaveCount(1)
         await expect(tabChips(page).first().locator('[data-browser-tab-title]')).toHaveText('New tab')
         await expect(tabChips(page).first()).toHaveAttribute('data-active', 'true')
+        // a blank page says what to do, and the address takes the typing
+        await expect(page.locator('[data-browser-empty]')).toBeVisible()
+        await expect(page.locator('[data-browser-address]')).toBeFocused()
+        await expect(page.locator('[data-browser-toolbar] button[aria-label="Back"]')).toBeDisabled()
+        // an address it will not open says why, under the field
+        await page.locator('[data-browser-address]').fill('file:///etc/hosts')
+        await page.locator('[data-browser-address]').press('Enter')
+        await expect(page.locator('[data-browser-address-error]')).toContainText('Only http and https')
         await shot(page, 'empty')
 
         await page.locator('[data-browser-address]').fill(server.url.replace('http://', ''))
         await page.locator('[data-browser-address]').press('Enter')
         // the page's own script wrote what it could reach: nothing of the app, no Node
         await expect(tabChips(page).first().locator('[data-browser-tab-title]')).toHaveText('T484 page api:undefined require:undefined process:undefined', { timeout: 20_000 })
-        await expect(page.locator('[data-browser-tab-meta]')).toHaveText('by you')
+        // the person's own tab says nothing about who opened it (the tab's tooltip does); the page draws on white, as in any browser
+        await expect(page.locator('[data-browser-tab-meta]')).toHaveCount(0)
+        await expect(tabChips(page).first()).toHaveAttribute('title', /by you/)
+        await expect(page.locator('[data-browser-empty]')).toHaveCount(0)
+        await expect(page.locator(`[data-browser-webview="${await tabChips(page).first().getAttribute('data-browser-tab')}"]`)).toHaveCSS('background-color', 'rgb(255, 255, 255)')
         await expect(tabChips(page).first()).toHaveAttribute('data-opened-by', 'person')
         await shot(page, 'loaded')
 
@@ -111,6 +123,7 @@ test.describe('T484 in-app Browser tab', () => {
         const nameField = page.locator('input[aria-label="Tab name"]')
         await expect(nameField).toBeFocused()
         await nameField.fill('Checkout flow')
+        await shot(page, 'rename')
         await nameField.press('Enter')
         await expect(tabChips(page).first().locator('[data-browser-tab-title]')).toHaveText('Checkout flow')
         expect(await app.evaluate(async ({ BrowserWindow }) => {
@@ -197,6 +210,12 @@ test.describe('T484 in-app Browser tab', () => {
         })
         await expect(tabChips(page)).toHaveCount(2, { timeout: 10_000 })
         await expect(tabChips(page).nth(1).locator('[data-browser-tab-title]')).toHaveText('Second page', { timeout: 15_000 })
+        await shot(page, 'two-tabs')
+        if (SHOTS) {
+            await page.setViewportSize({ width: 900, height: 700 })
+            await shot(page, 'two-tabs-900')
+            await page.setViewportSize({ width: 1280, height: 860 })
+        }
         expect(await windowCount()).toBe(windowsBefore)
 
         // links out of http(s) do not navigate. Chromium refuses file: and the app's scheme here by itself; a scheme it would
@@ -227,8 +246,23 @@ test.describe('T484 in-app Browser tab', () => {
         await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
         await expect(browserPageTabs(page)).toHaveCount(2)
 
-        // closing a page's tab closes that page
-        await page.locator(`[data-page-tab-close^="app:browser:"]`).last().click({ force: true })
+        // the tab's menu: Copy address puts it on the clipboard; Close tab closes that page and stays closed
+        const clipboardBefore = await app.evaluate(({ clipboard }) => clipboard.readText())
+        try {
+            await tabChips(page).last().click({ button: 'right' })
+            await expect(page.locator('[data-browser-tab-menu] [role="menuitem"]')).toHaveText(['Rename…', 'Copy address', 'Reload', 'Close tab'])
+            await page.locator('[data-browser-tab-menu] [role="menuitem"]', { hasText: 'Copy address' }).click()
+            await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(server.url + 'second')
+        } finally {
+            await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), clipboardBefore)
+        }
+        await tabChips(page).last().click({ button: 'right' })
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-browser-tab-menu]')).toHaveCount(0)
+        await tabChips(page).last().click({ button: 'right' })
+        await page.locator('[data-browser-tab-menu] [role="menuitem"]', { hasText: 'Close tab' }).click()
+        await expect(browserPageTabs(page)).toHaveCount(1)
+        await page.waitForTimeout(500)
         await expect(browserPageTabs(page)).toHaveCount(1)
         await expect.poll(() => app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getType() === 'webview' && !c.isDestroyed()).length)).toBe(1)
     })
@@ -283,6 +317,10 @@ test.describe('T484 in-app Browser tab', () => {
         await page.locator(`[data-page-tab="app:browser:${tabId}"]`).click()
         const chip = page.locator(`[data-browser-tab="${tabId}"]`)
         await expect(page.locator('[data-browser-tab-meta]')).toHaveText('by T484 agent · #qa')
+        // while an agent holds it the page says so, the address is read-only, and the strip takes it back
+        await expect(page.locator('[data-browser-in-use-strip]')).toContainText('T484 agent is using this tab')
+        await expect(page.locator('[data-browser-address]')).toHaveAttribute('readonly', '')
+        await expect(page.locator('[data-browser-address]')).toHaveValue(server.url)
 
         // an agent names its tab in the person's row; another session cannot rename a tab it does not hold
         const named = await agent('POST', `/v1/browser/tabs/${tabId}/name`, { name: 'QA  login\n page' })
@@ -316,6 +354,11 @@ test.describe('T484 in-app Browser tab', () => {
         await chip.locator('[data-browser-tab-release]').click()
         await expect(chip).not.toHaveAttribute('data-in-use', /.+/, { timeout: 1_000 })
         expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(200)
+        // …or with the strip under the toolbar
+        await expect(page.locator('[data-browser-in-use-strip]')).toContainText('T484 agent')
+        await page.locator('[data-browser-take-back]').click()
+        await expect(chip).not.toHaveAttribute('data-in-use', /.+/, { timeout: 1_000 })
+        await expect(page.locator('[data-browser-in-use-strip]')).toHaveCount(0)
 
         // an idle holder (no CDP client) lets go by itself (1.5 s in this test, 60 s in the app)
         await expect.poll(async () => (await other('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status, { timeout: 10_000 }).toBe(200)
@@ -380,6 +423,7 @@ test.describe('T484 in-app Browser tab', () => {
         try {
             await sheet.locator('[data-browser-pick-copy]').click()
             await expect(sheet.locator('[data-browser-pick-copy]')).toHaveAttribute('data-copied', 'done')
+            await shot(page, 'pick-copied')
             const copied = await ctx.app.evaluate(({ clipboard }) => clipboard.readText())
             expect(copied).toContain('Element: button "Pay now"')
             expect(copied).toContain('> Make it fit on a phone')

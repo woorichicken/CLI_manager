@@ -5,6 +5,7 @@ import type { WebContents } from 'electron'
 import {
     BROWSER_CLAIM_IDLE_MS,
     BROWSER_TAB_LIMIT,
+    type BrowserHistoryStep,
     cleanBrowserName,
     cleanBrowserTags,
     isAllowedBrowserUrl,
@@ -110,6 +111,8 @@ export class BrowserService {
             sessionId: input.sessionId ?? (input.opener.kind === 'session' ? input.opener.sessionId : null),
             tags: cleanBrowserTags(input.tags),
             name: cleanBrowserName(input.name),
+            canGoBack: false,
+            canGoForward: false,
             openedAt: this.now(),
             inUse: null
         }
@@ -170,12 +173,13 @@ export class BrowserService {
         return this.tab(id)
     }
 
-    async history(id: string, direction: 'back' | 'forward' | 'reload'): Promise<void> {
+    async history(id: string, direction: BrowserHistoryStep): Promise<void> {
         const guest = await this.guest(id)
         const nav = guest.navigationHistory
         if (direction === 'back' && nav.canGoBack()) nav.goBack()
         else if (direction === 'forward' && nav.canGoForward()) nav.goForward()
         else if (direction === 'reload') guest.reload()
+        else if (direction === 'stop') guest.stop()
     }
 
     /** Any session may use any tab, one at a time: a holder keeps it until release, idle or its session ends. */
@@ -308,10 +312,14 @@ export class BrowserService {
             const icon = favicons.find((value) => /^https?:/i.test(value))
             update({ favicon: icon ?? null })
         })
-        contents.on('did-navigate', (_event, url) => update({ url }))
-        contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url }) })
+        const history = (): Pick<BrowserTab, 'canGoBack' | 'canGoForward'> => ({
+            canGoBack: contents.navigationHistory.canGoBack(),
+            canGoForward: contents.navigationHistory.canGoForward()
+        })
+        contents.on('did-navigate', (_event, url) => update({ url, ...history() }))
+        contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, ...history() }) })
         contents.on('did-start-loading', () => update({ loading: true }))
-        contents.on('did-stop-loading', () => update({ loading: false }))
+        contents.on('did-stop-loading', () => update({ loading: false, ...history() }))
         contents.on('will-navigate', (event) => { if (!isAllowedBrowserUrl(event.url)) event.preventDefault() })
         contents.on('will-redirect', (event) => { if (!isAllowedBrowserUrl(event.url)) event.preventDefault() })
         contents.setWindowOpenHandler(({ url }) => {

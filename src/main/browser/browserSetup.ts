@@ -87,7 +87,7 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     handle('browser-select', (id) => service.select(String(id)))
     handle('browser-navigate', (id, url) => service.navigate(String(id), String(url ?? '')))
     handle('browser-history', (id, direction) => {
-        if (direction !== 'back' && direction !== 'forward' && direction !== 'reload') throw new BrowserError(400, 'bad_request', 'direction')
+        if (direction !== 'back' && direction !== 'forward' && direction !== 'reload' && direction !== 'stop') throw new BrowserError(400, 'bad_request', 'direction')
         return service.history(String(id), direction)
     })
     handle('browser-assign', (id, sessionId) => service.assign(String(id), typeof sessionId === 'string' && sessionId ? sessionId : null))

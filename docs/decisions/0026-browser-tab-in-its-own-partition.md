@@ -41,7 +41,8 @@ The same day the person asked that a remote session's Chat open the files it nam
 - **Any session uses any tab, one at a time.** The first caller to read, act on, open or ask CDP for a tab holds it
   (`inUse`: `session:<id>` or `api:<client>`); another gets 409 `tab_in_use` naming the holder. The hold ends when the holder
   releases it (`DELETE …/claim`), when it has no CDP client and sends nothing for 60 s, when its session closes, or when the
-  person clicks the badge. The person is never refused. A call that waits for the page checks the hold again before it acts or
+  person clicks the badge. The person is never refused: while an agent holds the tab, a strip under the toolbar names it and
+  takes it back, and the address and back/forward wait until then (UX review 12-16 — typing under a running agent collided). A call that waits for the page checks the hold again before it acts or
   hands out a token: whoever took the tab meanwhile keeps it, and the waiting call gets 409. Tagging a tab holds it too.
 - **CDP as Orca: a per-tab proxy on 127.0.0.1** (`browser/cdp/` — ported from Orca's `cdp-ws-proxy`, `cdp-target-discovery`,
   `cdp-synthetic-session-registry`, `electron-debugger-lease`, `cdp-loopback-request-guard`, MIT). `POST …/cdp` gives the

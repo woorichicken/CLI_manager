@@ -103,15 +103,15 @@ test.describe('T485 in the app', () => {
         await expect(panel.locator('[data-browser-logins-domains]')).toHaveValue('127.0.0.1')
         await panel.locator('[data-browser-logins-domains]').fill('127.0.0.1, google.com')
         await panel.locator('[data-browser-logins-import]').click()
-        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1, google.com.', { timeout: 10_000 })
+        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1. Google', { timeout: 10_000 })
         await expect(panel.locator('[data-browser-logins-message]')).toContainText('Google sign-in is not moved (1)')
         if (SHOTS) {
             fs.mkdirSync(SHOTS, { recursive: true })
             await page.screenshot({ path: path.join(SHOTS, 't485-logins.png') })
         }
 
-        // the server sees the login after a reload; nothing expired, nothing of Google, nothing unasked
-        await page.locator('[data-browser-toolbar] button[title="Reload"]').click()
+        // the panel's Reload button: the server sees the login; nothing expired, nothing of Google, nothing unasked
+        await panel.locator('[data-browser-logins-reload]').click()
         await expect(title).toHaveText('cookies:sid=logged-in-42', { timeout: 15_000 })
         const stored = await app.evaluate(async ({ session }) => ({
             browser: (await session.fromPartition('persist:climanager-browser').cookies.get({})).map((c) => `${c.domain}:${c.name}:${c.httpOnly}`),
@@ -125,6 +125,12 @@ test.describe('T485 in the app', () => {
         expect(Math.abs(stored.expires! - (Date.now() / 1000 + 86_400))).toBeLessThan(600)
 
         // Clear cookies signs out (two presses)
+        // the panel may still be open from the import (its Reload keeps it); Esc closes it without leaving the page
+        if (!(await panel.isVisible())) await page.locator('[data-browser-logins]').click()
+        await expect(panel).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(panel).toHaveCount(0)
+        await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(1)
         await page.locator('[data-browser-logins]').click()
         await page.locator('[data-browser-clear-cookies]').click()
         const afterFirst = await app.evaluate(async ({ session }) => (await session.fromPartition('persist:climanager-browser').cookies.get({})).length)

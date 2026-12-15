@@ -10,7 +10,7 @@ function hostOf(url: string | undefined): string {
     }
 }
 
-export function LoginImport({ currentUrl }: { currentUrl?: string }) {
+export function LoginImport({ currentUrl, onReload }: { currentUrl?: string; onReload?: () => void }) {
     const [open, setOpen] = useState(false)
     const [sources, setSources] = useState<BrowserCookieSource[] | null>(null)
     const [sourceId, setSourceId] = useState('')
@@ -18,11 +18,13 @@ export function LoginImport({ currentUrl }: { currentUrl?: string }) {
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
     const [confirmClear, setConfirmClear] = useState(false)
+    const [importedSome, setImportedSome] = useState(false)
     const root = useRef<HTMLDivElement>(null)
 
     useEffect(() => {
         if (!open) return
         setMessage(null)
+        setImportedSome(false)
         setConfirmClear(false)
         setDomains((current) => current || hostOf(currentUrl))
         void window.api.browser.cookieSources().then((result) => {
@@ -33,8 +35,24 @@ export function LoginImport({ currentUrl }: { currentUrl?: string }) {
         const outside = (event: MouseEvent): void => {
             if (root.current && !root.current.contains(event.target as Node)) setOpen(false)
         }
+        const escape = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            event.stopPropagation()
+            setOpen(false)
+        }
+        // a click into the page never reaches this document as a mousedown: the page's <webview> takes the focus instead
+        const intoPage = (event: FocusEvent): void => {
+            if ((event.target as Element | null)?.tagName === 'WEBVIEW') setOpen(false)
+        }
         window.addEventListener('mousedown', outside)
-        return () => window.removeEventListener('mousedown', outside)
+        window.addEventListener('keydown', escape, true)
+        document.addEventListener('focusin', intoPage)
+        return () => {
+            window.removeEventListener('mousedown', outside)
+            window.removeEventListener('keydown', escape, true)
+            document.removeEventListener('focusin', intoPage)
+        }
     }, [open, currentUrl])
 
     const run = async (): Promise<void> => {
@@ -47,10 +65,11 @@ export function LoginImport({ currentUrl }: { currentUrl?: string }) {
             return
         }
         const { imported, skippedGoogle, failed } = result.ok
-        const notes = [`Imported ${imported} cookie${imported === 1 ? '' : 's'} for ${result.ok.domains.join(', ')}.`]
+        const moved = result.ok.domains.filter((domain) => !/(^|\.)google\.com$/i.test(domain))
+        const notes = [imported ? `Imported ${imported} cookie${imported === 1 ? '' : 's'} for ${moved.join(', ')}.` : `No cookies found for ${moved.join(', ') || 'those sites'}.`]
         if (skippedGoogle) notes.push(`Google sign-in is not moved (${skippedGoogle}) — sign in to Google in the tab.`)
         if (failed) notes.push(`${failed} could not be read.`)
-        notes.push('Reload the tab.')
+        setImportedSome(imported > 0)
         setMessage(notes.join(' '))
     }
 
@@ -59,12 +78,13 @@ export function LoginImport({ currentUrl }: { currentUrl?: string }) {
             <button
                 type="button"
                 data-browser-logins
+                aria-label="Logins"
                 onClick={() => setOpen((value) => !value)}
                 className={`h-7 px-2 flex items-center gap-1 rounded text-xs ${open ? 'bg-white/10 text-white' : 'text-gray-300 hover:bg-white/10'}`}
                 title="Bring your logins from Chrome, Edge, Brave or Arc into this Browser"
             >
                 <KeyRound size={13} />
-                Logins
+                <span className="hidden min-[1100px]:inline">Logins</span>
             </button>
             {open && (
                 <div data-browser-logins-panel className="absolute right-0 top-8 z-30 w-[340px] rounded-lg border border-white/15 bg-[#1b1d24] shadow-2xl p-3 flex flex-col gap-2 text-xs text-gray-300">
@@ -96,6 +116,11 @@ export function LoginImport({ currentUrl }: { currentUrl?: string }) {
                         </>
                     )}
                     {message && <p data-browser-logins-message className="text-gray-300">{message}</p>}
+                    {importedSome && onReload && (
+                        <button type="button" data-browser-logins-reload onClick={onReload} className="h-7 rounded border border-white/15 text-gray-200 hover:bg-white/10">
+                            Reload the tab to use them
+                        </button>
+                    )}
                     <button
                         type="button"
                         data-browser-clear-cookies

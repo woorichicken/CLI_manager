@@ -1077,8 +1077,9 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
                 {remoteFileNotice && (
-                    <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] px-3 py-1.5 rounded bg-black/80 border border-white/15 text-xs text-gray-200">
-                        {remoteFileNotice}
+                    <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
+                        <span className="pt-0.5">{remoteFileNotice}</span>
+                        <button type="button" aria-label="Dismiss" title="Dismiss" className="shrink-0 px-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10" onClick={() => setRemoteFileNotice(null)}>×</button>
                     </div>
                 )}
                 {forkTarget && snapshot && (

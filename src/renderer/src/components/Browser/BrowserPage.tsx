@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Copy, Crosshair, Globe, Plus, RotateCw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bot, Check, Copy, Crosshair, Globe, Plus, RotateCw, X } from 'lucide-react'
 import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
@@ -91,12 +91,12 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            <BrowserToolbar tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
+            <BrowserToolbar active={active} tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
             <div className="relative flex-1 min-h-0" data-browser-viewport>
                 {state.tabs.map((tab) => (
                     <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === shownId} retained={tab.inUse !== null} />
                 ))}
-                {!activeTab && <EmptyBrowser />}
+                {(!activeTab || activeTab.url === 'about:blank') && <EmptyBrowser />}
                 {picking && (
                     <div data-browser-picking className="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded bg-amber-500/90 text-black text-xs shadow">
                         Click an element on the page · Esc to cancel
@@ -119,7 +119,8 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
     )
 }
 
-function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick, onNewTab }: {
+function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, onNewTab }: {
+    active: boolean
     tab: BrowserTab | null
     picking: boolean
     sessions: BrowserSessionChoice[]
@@ -127,83 +128,132 @@ function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick, onNewTab
     onCancelPick: () => void
     onNewTab: () => void
 }) {
-    const meta = tab ? [`by ${openerLabel(tab.openedBy)}`, ...tab.tags.map((tag) => `#${tag}`)].join(' · ') : ''
-    const [address, setAddress] = useState(tab?.url ?? '')
+    // what the person is typing; null shows the tab's own address (an agent's navigation shows at once)
+    const [draft, setDraft] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
-    const editing = useRef(false)
+    const field = useRef<HTMLInputElement>(null)
+    const blank = !tab || tab.url === 'about:blank'
     useEffect(() => {
-        if (!editing.current) setAddress(tab?.url === 'about:blank' ? '' : tab?.url ?? '')
+        setDraft(null)
         setError(null)
-    }, [tab?.id, tab?.url])
+    }, [tab?.id])
+    useEffect(() => {
+        if (!active || !blank) return
+        // after the page's own focus (usePageTabFocus focuses the page when it comes to the front)
+        const timer = window.setTimeout(() => field.current?.focus(), 0)
+        return () => window.clearTimeout(timer)
+    }, [active, blank, tab?.id])
 
     const go = async (): Promise<void> => {
-        editing.current = false
-        const result = tab ? await window.api.browser.navigate(tab.id, address) : await window.api.browser.open(address)
+        const typed = draft ?? ''
+        const result = tab ? await window.api.browser.navigate(tab.id, typed) : await window.api.browser.open(typed)
         setError(result.error ?? null)
+        if (!result.error) setDraft(null)
     }
-    const button = 'h-7 w-7 flex items-center justify-center rounded hover:bg-white/10 disabled:opacity-40 shrink-0'
+    const heldBy = tab?.inUse ?? null
+    const busyWhy = heldBy ? `${heldBy.label} is using this tab — take it back first` : undefined
+    const meta = tab && (tab.openedBy.kind !== 'person' || tab.tags.length > 0)
+        ? [`by ${openerLabel(tab.openedBy)}`, ...tab.tags.map((tag) => `#${tag}`)].join(' · ')
+        : ''
+    const button = 'h-7 w-7 flex items-center justify-center rounded hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent shrink-0'
     return (
-        <div className="flex items-center gap-1 px-2 h-10 border-b border-white/10 shrink-0" data-browser-toolbar>
-            <button type="button" className={button} title="Back" disabled={!tab} onClick={() => tab && void window.api.browser.history(tab.id, 'back')}>
-                <ArrowLeft size={14} className="text-gray-300" />
-            </button>
-            <button type="button" className={button} title="Forward" disabled={!tab} onClick={() => tab && void window.api.browser.history(tab.id, 'forward')}>
-                <ArrowRight size={14} className="text-gray-300" />
-            </button>
-            <button type="button" className={button} title="Reload" disabled={!tab} onClick={() => tab && void window.api.browser.history(tab.id, 'reload')}>
-                <RotateCw size={13} className="text-gray-300" />
-            </button>
-            <form
-                className="flex-1 min-w-0"
-                onSubmit={(event) => {
-                    event.preventDefault()
-                    void go()
-                }}
-            >
-                <input
-                    data-browser-address
-                    value={address}
-                    spellCheck={false}
-                    placeholder="Address — localhost:5173, https://…"
-                    onChange={(event) => {
-                        editing.current = true
-                        setAddress(event.target.value)
+        <div className="shrink-0 border-b border-white/10" data-browser-toolbar>
+            <div className="flex items-center gap-1.5 px-3.5 h-10">
+                <button type="button" className={button} title={busyWhy ?? 'Back'} aria-label="Back" disabled={!tab?.canGoBack || Boolean(heldBy)} onClick={() => tab && void window.api.browser.history(tab.id, 'back')}>
+                    <ArrowLeft size={14} className="text-gray-300" />
+                </button>
+                <button type="button" className={button} title={busyWhy ?? 'Forward'} aria-label="Forward" disabled={!tab?.canGoForward || Boolean(heldBy)} onClick={() => tab && void window.api.browser.history(tab.id, 'forward')}>
+                    <ArrowRight size={14} className="text-gray-300" />
+                </button>
+                {tab?.loading ? (
+                    <button type="button" className={button} title="Stop" aria-label="Stop" data-browser-stop disabled={Boolean(heldBy)} onClick={() => void window.api.browser.history(tab.id, 'stop')}>
+                        <X size={14} className="text-gray-300" />
+                    </button>
+                ) : (
+                    <button type="button" className={button} title={busyWhy ?? 'Reload'} aria-label="Reload" disabled={!tab || blank || Boolean(heldBy)} onClick={() => tab && void window.api.browser.history(tab.id, 'reload')}>
+                        <RotateCw size={13} className="text-gray-300" />
+                    </button>
+                )}
+                <form
+                    className="flex-1 min-w-[220px]"
+                    onSubmit={(event) => {
+                        event.preventDefault()
+                        void go()
                     }}
-                    onBlur={() => { editing.current = false }}
-                    className={`w-full h-7 px-2 rounded bg-black/30 border text-xs text-gray-200 outline-none focus:border-blue-500/60 ${error ? 'border-red-500/60' : 'border-white/10'}`}
-                    title={error ?? undefined}
-                />
-            </form>
-            {tab && <span className="text-[11px] text-gray-500 truncate max-w-[160px] shrink-0" data-browser-tab-meta title={meta}>{meta}</span>}
-            <select
-                data-browser-session
-                disabled={!tab}
-                value={tab?.sessionId ?? ''}
-                title="The session this tab belongs to: picks go there first, and its agent may drive the tab"
-                onChange={(event) => tab && void window.api.browser.assign(tab.id, event.target.value || null)}
-                className="h-7 max-w-[180px] rounded bg-black/30 border border-white/10 text-xs text-gray-300 px-1"
-            >
-                <option value="">No session (yours)</option>
-                {tab?.sessionId && !sessions.some((entry) => entry.id === tab.sessionId) && <option value={tab.sessionId}>{tab.sessionId.slice(0, 8)}</option>}
-                {sessions.map((entry) => (
-                    <option key={entry.id} value={entry.id}>{entry.name}</option>
-                ))}
-            </select>
-            <LoginImport currentUrl={tab?.url} />
-            <button
-                type="button"
-                data-browser-pick
-                disabled={!tab || !tab.url.startsWith('http')}
-                onClick={picking ? onCancelPick : onPick}
-                className={`h-7 px-2 flex items-center gap-1 rounded text-xs shrink-0 disabled:opacity-40 ${picking ? 'bg-amber-500/30 text-amber-200' : 'hover:bg-white/10 text-gray-300'}`}
-                title="Point at an element and put it in a session's input box"
-            >
-                <Crosshair size={13} />
-                {picking ? 'Cancel' : 'Pick'}
-            </button>
-            <button type="button" className={button} title="New tab" data-browser-new-tab onClick={onNewTab}>
-                <Plus size={14} className="text-gray-300" />
-            </button>
+                >
+                    <input
+                        ref={field}
+                        data-browser-address
+                        value={draft ?? (blank ? '' : tab?.url ?? '')}
+                        readOnly={Boolean(heldBy)}
+                        spellCheck={false}
+                        placeholder="Type an address — localhost:5173, https://…"
+                        aria-invalid={error ? true : undefined}
+                        onChange={(event) => setDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Escape' && draft !== null) {
+                                event.preventDefault()
+                                event.stopPropagation()
+                                setDraft(null)
+                                setError(null)
+                            }
+                        }}
+                        className={`w-full h-7 px-2 rounded bg-black/30 border text-xs text-gray-200 outline-none focus:border-blue-500/60 read-only:text-gray-400 ${error ? 'border-red-500/60' : 'border-white/10'}`}
+                        title={busyWhy}
+                    />
+                </form>
+                {meta && <span className="hidden lg:inline text-[11px] text-gray-400 truncate max-w-[160px] shrink-0" data-browser-tab-meta title={meta}>{meta}</span>}
+                <label className="flex items-center gap-1 shrink-0 text-[11px] text-gray-400" title="Picks from this tab go to this session first, and its agent may drive the tab">
+                    <span className="hidden min-[1100px]:inline shrink-0">For</span>
+                    <select
+                        data-browser-session
+                        disabled={!tab}
+                        value={tab?.sessionId ?? ''}
+                        onChange={(event) => tab && void window.api.browser.assign(tab.id, event.target.value || null)}
+                        className="h-7 w-[112px] min-[1100px]:w-[140px] rounded bg-black/30 border border-white/10 text-xs text-gray-300 px-1"
+                    >
+                        <option value="">No session</option>
+                        {tab?.sessionId && !sessions.some((entry) => entry.id === tab.sessionId) && <option value={tab.sessionId}>{tab.sessionId.slice(0, 8)}</option>}
+                        {sessions.map((entry) => (
+                            <option key={entry.id} value={entry.id}>{entry.name}</option>
+                        ))}
+                    </select>
+                </label>
+                <LoginImport currentUrl={tab?.url} onReload={tab ? () => void window.api.browser.history(tab.id, 'reload') : undefined} />
+                <button
+                    type="button"
+                    data-browser-pick
+                    disabled={!tab || !tab.url.startsWith('http')}
+                    onClick={picking ? onCancelPick : onPick}
+                    className={`h-7 px-2 flex items-center gap-1 rounded text-xs shrink-0 disabled:opacity-40 ${picking ? 'bg-amber-500/30 text-amber-200' : 'hover:bg-white/10 text-gray-300'}`}
+                    title={!tab || !tab.url.startsWith('http') ? 'Open a web page first' : 'Point at an element: copy it, or put it in a session\'s input box'}
+                    aria-label={picking ? 'Cancel pick' : 'Pick an element'}
+                >
+                    <Crosshair size={13} />
+                    <span className="hidden min-[1100px]:inline">{picking ? 'Cancel' : 'Pick'}</span>
+                </button>
+                <button type="button" className={button} title="New tab" aria-label="New tab" data-browser-new-tab onClick={onNewTab}>
+                    <Plus size={14} className="text-gray-300" />
+                </button>
+            </div>
+            {error && <p className="px-3.5 pb-1.5 -mt-1 text-[11px] text-red-300" data-browser-address-error>{error}</p>}
+            {heldBy && tab && (
+                <div className="flex items-center gap-2 px-3.5 h-8 bg-amber-500/10 border-t border-amber-500/20 text-xs text-amber-200" data-browser-in-use-strip>
+                    <Bot size={13} className="shrink-0" />
+                    <span className="truncate">
+                        <b className="font-medium">{heldBy.label}</b> is using this tab{heldBy.cdp ? ' over CDP' : ''} — other sessions wait.
+                    </span>
+                    <button
+                        type="button"
+                        data-browser-take-back
+                        className="ml-auto shrink-0 h-6 px-2 rounded border border-amber-400/40 text-amber-100 hover:bg-amber-500/20"
+                        onClick={() => void window.api.browser.release(tab.id)}
+                    >
+                        Take it back
+                    </button>
+                </div>
+            )}
+            <div className={`h-0.5 ${tab?.loading ? 'bg-blue-400/70 animate-pulse' : 'bg-transparent'}`} data-browser-loading={tab?.loading ? 'true' : undefined} aria-hidden />
         </div>
     )
 }
@@ -232,6 +282,8 @@ function BrowserWebview({ tab, visible, retained }: { tab: BrowserTab; visible: 
         // stays drawn at opacity 0 (clicks pass through) so its captures and input work; others are hidden
         style: {
             position: 'absolute', inset: 0, width: '100%', height: '100%',
+            // a guest is transparent: a page that sets no background would draw on the app's dark one, not a browser's white
+            background: tab.url === 'about:blank' ? 'transparent' : '#ffffff',
             visibility: visible || retained ? 'visible' : 'hidden',
             opacity: visible ? 1 : 0,
             pointerEvents: visible ? 'auto' : 'none'
@@ -243,8 +295,8 @@ function EmptyBrowser() {
     return (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-gray-500 text-sm" data-browser-empty>
             <Globe size={28} className="text-gray-600" />
-            <p>Type an address above.</p>
-            <p className="text-xs text-gray-600">Its own cookies — separate from the app and from Chrome.</p>
+            <p className="text-gray-400">Type an address above — <span className="font-mono text-gray-300">localhost:5173</span> or a site.</p>
+            <p className="text-xs text-gray-500">Its own cookies, separate from the app and from Chrome. Logins brings yours over.</p>
         </div>
     )
 }
@@ -291,11 +343,21 @@ function PickSheet({ pick, defaultSessionId, sessions, onCancel, onInsert }: {
                 data-browser-pick-comment
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && sessionId) {
+                        event.preventDefault()
+                        onInsert(sessionId, comment)
+                    }
+                }}
                 rows={3}
                 placeholder="What should change here?"
                 className="w-full rounded bg-black/30 border border-white/10 text-sm text-gray-200 p-2 outline-none focus:border-blue-500/60 resize-none"
             />
+            <p className="text-[11px] text-gray-500" data-browser-pick-summary>
+                Goes with it: the page address, the element's size and colours{pick.screenshotPath ? ', and a screenshot of it' : ''}.
+            </p>
             <div className="flex items-center gap-2">
+                <span className="text-[11px] text-gray-400 shrink-0">Send to</span>
                 <select
                     data-browser-pick-session
                     value={sessionId}
@@ -325,7 +387,7 @@ function PickSheet({ pick, defaultSessionId, sessions, onCancel, onInsert }: {
                     disabled={!sessionId}
                     onClick={() => onInsert(sessionId, comment)}
                     className="h-7 px-3 rounded text-xs bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40"
-                    title="Puts it in the session's input box — you press Enter"
+                    title="Puts it in the session's input box — you press Enter there (⌘↩ here)"
                 >
                     Put in input box
                 </button>
