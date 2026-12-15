@@ -172,9 +172,12 @@ test.describe('T483 Claude account on this Mac', () => {
         answers.push(missing.text)
         expect(missing.json).toMatchObject({ mode: 'fixed', name: 'play', tokenFileFound: false })
         const missingId = await openSession(call, 'After missing')
+        // the shell prints the line before its prompt; typing first would wrap it after the command at the screen's width
+        const missingLine = `[CLI Manager] Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-play on this Mac — this session has none.`
+        const joined = async (): Promise<string> => ((await call('GET', `/v1/sessions/${missingId}/output?mode=tail`)).json?.lines ?? []).join('')
+        await expect.poll(joined, { timeout: 20_000 }).toContain(missingLine)
         const noFile = await probe(call, home, missingId, 'missing')
         expect(noFile.hash).toBe(UNSET_HASH)
-        expect(noFile.screen).toContain(`[CLI Manager] Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-play on this Mac — this session has none.`)
 
         const back = await call('POST', '/v1/claude-account', { mode: 'fixed', name: 'work' })
         answers.push(back.text)
