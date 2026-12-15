@@ -28,6 +28,7 @@ const PAGE = `<!doctype html><html><head><title>pending</title></head><body styl
   <p id="out">nobody yet</p>
   <a id="popup" href="/second" target="_blank">open second</a>
   <a id="file" href="file:///etc/hosts">local file</a>
+  <a id="app-scheme" href="climanager-doc://doc/t473/x.html">app scheme</a>
 </div>
 <script>
   document.cookie = 't473=browser-only; path=/';
@@ -145,15 +146,18 @@ test.describe('T473 in-app Browser tab', () => {
         await expect(tabChips(page).nth(1).locator('[data-browser-tab-title]')).toHaveText('Second page', { timeout: 15_000 })
         expect(await windowCount()).toBe(windowsBefore)
 
-        // a file: link does not navigate
+        // links out of http(s) do not navigate. Chromium refuses both here as well (file: from http, and the app's scheme has no
+        // handler in this partition): main's will-navigate guard is a second wall, and removing it alone does not fail this check
         await tabChips(page).first().click()
-        await app.evaluate(async ({ webContents }) => {
-            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().endsWith('/'))
-            await found?.executeJavaScript(`document.getElementById('file').click()`, true)
-        })
-        await page.waitForTimeout(800)
+        for (const link of ['file', 'app-scheme']) {
+            await app.evaluate(async ({ webContents }, id) => {
+                const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().endsWith('/'))
+                await found?.executeJavaScript(`document.getElementById('${id}').click()`, true)
+            }, link)
+        }
+        await page.waitForTimeout(1500)
         const urls = await app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getType() === 'webview').map((c) => c.getURL()))
-        expect(urls.some((url) => url.startsWith('file:'))).toBe(false)
+        expect(urls.filter((url) => !url.startsWith('http'))).toEqual([])
 
         // Esc from the page sends it back; the tab row keeps it
         await page.locator('[data-browser-page]').focus()

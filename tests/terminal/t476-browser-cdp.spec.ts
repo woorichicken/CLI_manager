@@ -75,6 +75,10 @@ class CdpClient {
     }
 }
 
+function dropped(client: CdpClient, why: string): Promise<number> {
+    return Promise.race([client.closed, new Promise<number>((_resolve, reject) => setTimeout(() => reject(new Error(`the CDP client was not dropped: ${why}`)), 5_000))])
+}
+
 function rawGet(url: string, headers: Record<string, string>): Promise<number> {
     return new Promise((resolve, reject) => {
         http.get(url, { headers }, (res) => {
@@ -162,8 +166,8 @@ test.describe('T476 Browser tab CDP', () => {
         expect(Buffer.from(picture.result.data, 'base64').subarray(1, 4).toString()).toBe('PNG')
         // what the gate refuses at attach, CDP may not do either
         expect((await client.send('Page.navigate', { url: 'file:///etc/hosts' }, sessionId)).error?.message).toContain('Only http and https')
-        expect((await client.send('Target.createTarget', { url: server.url })).error).toBeTruthy()
-        expect((await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' })).error).toBeTruthy()
+        expect((await client.send('Target.createTarget', { url: server.url })).error?.message).toContain('not available on an in-app Browser tab')
+        expect((await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' })).error?.message).toContain('not available on an in-app Browser tab')
 
         // the person sees who is using it, over CDP
         await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T476 agent', cdp: true })
@@ -178,7 +182,7 @@ test.describe('T476 Browser tab CDP', () => {
 
         // releasing ends the connection and the token; the other session then gets its own endpoint
         expect((await agent('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(200)
-        await client.closed
+        await dropped(client, 'the holder released')
         await expect(CdpClient.open(endpoint)).rejects.toThrow('HTTP 404')
         const second = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
         expect(second.status).toBe(200)
@@ -187,10 +191,19 @@ test.describe('T476 Browser tab CDP', () => {
         const attached = await otherClient.send('Target.attachToTarget', { targetId: `climanager-tab-${tabId}`, flatten: true })
         expect((await otherClient.send('Runtime.evaluate', { expression: '1 + 1', returnByValue: true }, attached.result.sessionId)).result.result.value).toBe(2)
 
-        // the person takes it back: the client is dropped
+        // the person takes it back: the client is dropped (a CDP hold never idles, so only the badge can have done it)
         await page.locator(`[data-browser-tab="${tabId}"] [data-browser-tab-release]`).click()
-        await otherClient.closed
+        await dropped(otherClient, 'the person clicked the badge')
         await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toBeNull()
+
+        // a session that closes lets go of what it holds
+        const third = await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        const thirdClient = await CdpClient.open(third.json.endpoint)
+        await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse?.cdp, { timeout: 5_000 }).toBe(true)
+        expect((await other('DELETE', '/v1/sessions/s-t476-agent')).status).toBe(200)
+        await dropped(thirdClient, 'its session closed')
+        await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toBeNull()
+        await expect(CdpClient.open(third.json.endpoint)).rejects.toThrow('HTTP 404')
     })
 
     test('agent-browser drives the tab through the endpoint (as Orca hands it AGENT_BROWSER_CDP)', async () => {
