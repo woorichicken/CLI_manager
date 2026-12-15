@@ -94,6 +94,31 @@ test.describe('T482 unit', () => {
         expect(run.stdout + run.stderr).not.toContain(token)
     })
 
+    test('an inherited xtrace never prints the value; a missing file drops a token the app itself inherited', () => {
+        const home = tempDir('home')
+        const token = fakeToken()
+        putToken(home, 'work', token)
+        const traced = localClaudeAccountShell('work', '/bin/zsh', ['--login'])!
+        const run = spawnSync(traced.file, traced.args, {
+            input: 'printf \'%s\' "$CLAUDE_CODE_OAUTH_TOKEN" | shasum -a 256 | cut -c1-64\n',
+            env: { PATH: '/usr/bin:/bin', HOME: home, SHELLOPTS: 'xtrace' },
+            encoding: 'utf8'
+        })
+        expect(run.status, run.stderr).toBe(0)
+        expect(run.stdout.trim()).toBe(sha(token))
+        expect(run.stdout + run.stderr).not.toContain(token)
+
+        const inherited = fakeToken()
+        const missing = localClaudeAccountShell('nofile', '/bin/zsh', ['--login'])!
+        const dropped = spawnSync(missing.file, missing.args, {
+            input: 'echo "V=${CLAUDE_CODE_OAUTH_TOKEN-unset} END"\n',
+            env: { PATH: '/usr/bin:/bin', HOME: home, CLAUDE_CODE_OAUTH_TOKEN: inherited },
+            encoding: 'utf8'
+        })
+        expect(dropped.status, dropped.stderr).toBe(0)
+        expect(dropped.stdout).toContain('V=unset END')
+    })
+
     test('a shell path with a space and a quote is exec\'d as one word', () => {
         const home = tempDir('home')
         const token = fakeToken()

@@ -37,5 +37,5 @@ export function localClaudeAccountFor(
 export function localClaudeAccountShell(name: string | null, shell: string, shellArgs: string[]): { file: string; args: string[] } | null {
     if (!isValidClaudeAccountName(name)) return null
     const lines = remoteClaudeAccountLines({ via: 'fixed', name }, 'this Mac')
-    return { file: '/bin/sh', args: ['-c', [...lines, `exec ${[shell, ...shellArgs].map(shQuote).join(' ')}`].join('\n')] }
+    return { file: '/bin/sh', args: ['-c', ['set +x', 'unset CLAUDE_CODE_OAUTH_TOKEN', ...lines, `exec ${[shell, ...shellArgs].map(shQuote).join(' ')}`].join('\n')] }
 }

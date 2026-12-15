@@ -104,8 +104,9 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   name, stored as `localClaudeAccount: { mode: 'fixed', name }`; the Control API reads and sets it (`/v1/claude-account`,
   MCP `claude_account_on_this_mac`). Same file (`~/.config/climanager-tokens/token-<name>` on this Mac), same name rule,
   same lines: a new local pty — in the app or in the terminal daemon (0023) — runs `/bin/sh -c '<the lines>; exec <the shell>
-  --login'`, so the pid is the login shell it would have been and the value is read in the pty, never by the app. A missing
-  file is a line in the terminal and no variable. Unlike a remote session it is **not stored on the session**: the current
+  --login'`, so the pid is the login shell it would have been and the value is read in the pty, never by the app. The
+  wrapper turns off an inherited `xtrace` first (the `export` would print the value) and unsets a variable the app itself
+  inherited, so a missing file is a line in the terminal and no variable — never another account's. Unlike a remote session it is **not stored on the session**: the current
   name is read when a shell starts, so a session's shell started again (an app restart without the daemon, Enter after the
   shell ended) takes the current one — a Mac with an empty keychain wants that. A running pty, and one the daemon hands back
   (`existed: true`), keep what they started with. Remote sessions keep their entry's account (their local pty only runs
