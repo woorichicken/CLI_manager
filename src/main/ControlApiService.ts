@@ -454,7 +454,7 @@ export interface ApiBrowserTab {
 }
 
 export interface ControlApiDeps {
-    /** The in-app Browser (decision 0025); absent in builds without it. */
+    /** The in-app Browser (decision 0026); absent in builds without it. */
     browser?: () => BrowserService | null
     resolveAlias?: (name: string) => string | undefined
     store: ControlApiStore

@@ -362,7 +362,7 @@ test.describe('T237 remote sessions', () => {
         expect(fs.statSync(copyFile).mode & 0o777).toBe(0o600)
 
         // Nothing that would act on this Mac: no Reply in thread. The host's paths are links that copy the file from the
-        // host first (decision 0025 — T475), never a file of the same name here.
+        // host first (decision 0026 — T475), never a file of the same name here.
         await view.locator('[data-testid="chat-answer"]').first().hover()
         await expect(view.getByTestId('chat-fork')).toHaveCount(0)
         await expect(view.getByTestId('chat-file-link').first()).toBeVisible()

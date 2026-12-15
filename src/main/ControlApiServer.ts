@@ -411,7 +411,7 @@ export class ControlApiServer {
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),
             route('GET', '/v1/plugins', () => service.listPlugins()),
-            // the in-app Browser (decision 0025): an agent drives only the tabs its session opened or was given
+            // the in-app Browser (decision 0026): an agent drives only the tabs its session opened or was given
             route('GET', '/v1/browser/tabs', ({ caller }) => service.listBrowserTabs(caller)),
             route('POST', '/v1/browser/tabs', async ({ body, client, caller }) =>
                 created(await service.openBrowserTab({ url: body.url, tags: body.tags, activate: body.activate, client, caller }))

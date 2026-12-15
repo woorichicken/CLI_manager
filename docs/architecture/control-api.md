@@ -165,6 +165,38 @@ in Settings.
   file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
   carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
 
+## Browser
+
+The Browser tab (decision [0026](../decisions/0026-browser-tab-in-its-own-partition.md)) holds real web pages in their own
+partition. An agent opens its own tab and drives it; it may drive a tab of the person's only after the person gives it to that
+session (the tab's session picker). Code: `src/main/browser/` · `ControlApiService.*Browser*` · renderer
+`components/Browser/`. Tests: `t473-browser-tab.spec.ts`, `t474-browser-login-import.spec.ts`.
+
+| Rule | |
+|---|---|
+| Who drives | A caller with `X-Caller-Session` drives tabs whose `sessionId` is that session — the ones it opened, or one the person gave it. A caller without the header drives only tabs the API opened without one. Others: `409 not_your_tab`. `yours` on every tab says it |
+| Addresses | http(s) only (`localhost:3000` → `http://`, a bare host → `https://`); others `400 bad_url`. A page's own navigation to `file:`, `javascript:` or a custom scheme is stopped |
+| Refs | `snapshot` numbers the interactive elements (`@e1` …, 300 at most, text 4000 chars, no password values); refs are valid until the next snapshot or navigation (`409 stale_ref`) |
+| Limits | 20 tabs (`409 too_many_tabs`). A tab is a page drawn by the app's Browser tab (opened in the background): reading or driving waits up to 15 s for it to attach |
+| A closed session | Its tabs stay open and belong to nobody |
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/v1/browser/tabs` | — | `{ tabs: Tab[], activeId }` |
+| POST | `/v1/browser/tabs` | `url`, `tags?`, `activate?` | `201 Tab` (belongs to the caller's session) |
+| GET | `/v1/browser/tabs/:tab/snapshot` | — | `{ tab, url, title, elements: [{ ref, tag, name, role?, type?, value?, href?, disabled? }], text }` |
+| GET | `/v1/browser/tabs/:tab/screenshot` | — | `{ tab, path, width, height }` — a PNG in `userData/browser-shots` (0600) |
+| POST | `/v1/browser/tabs/:tab/navigate` | `url` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/click` | `ref` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/fill` | `ref`, `text` | `Tab` — focuses the field, selects it, inserts the text |
+| POST | `/v1/browser/tabs/:tab/press` | `key` (`Enter` `Tab` `Escape` `Backspace` `Delete` arrows `Home` `End` `PageUp` `PageDown` `Space`) | `Tab` |
+| POST | `/v1/browser/tabs/:tab/tags` | `tags` | `Tab` |
+| DELETE | `/v1/browser/tabs/:tab` | — | the closed `Tab` |
+
+`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, active, yours }`. MCP: `browser_tabs`,
+`browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_press`, `browser_navigate`, `browser_screenshot`,
+`browser_close`. The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
+
 ## Inbox
 
 A session that needs the user's hands — sign in somewhere (often a browser login an agent cannot do),

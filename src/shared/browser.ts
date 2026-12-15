@@ -1,4 +1,4 @@
-/** The in-app Browser tab (decision 0025): what main and the window share. */
+/** The in-app Browser tab (decision 0026): what main and the window share. */
 
 /** Its own cookie store: nothing the app, a document frame (0013) or a plugin (0016) keeps is in it. */
 export const BROWSER_PARTITION = 'persist:climanager-browser'

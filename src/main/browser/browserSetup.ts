@@ -26,7 +26,7 @@ export interface BrowserSetupDeps {
 }
 
 /**
- * The in-app Browser (decision 0025). Electron's webview checklist: the window may attach a `<webview>` only in our
+ * The in-app Browser (decision 0026). Electron's webview checklist: the window may attach a `<webview>` only in our
  * partition, only at an http(s) address, with no preload and with the sandbox on — whatever the window asked for.
  */
 export function setupBrowser(deps: BrowserSetupDeps): BrowserService {

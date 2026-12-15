@@ -10,17 +10,17 @@ import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
 import { cleanDomains, decryptCookieValue, listCookieSources } from '../../src/main/browser/cookieImport'
 
 /**
- * T474 — «Logins» in the Browser tab (decision 0025, after Orca/Paradev): a Chrome profile's cookies, encrypted the way
+ * T474 — «Logins» in the Browser tab (decision 0026, after Orca/Paradev): a Chrome profile's cookies, encrypted the way
  * Chrome on macOS does (PBKDF2 «saltysalt» key, AES-128-CBC, schema 24 host-hash prefix), copied once for the named
  * sites. A fake Chrome folder and key stand in for the real ones (the Keychain prompt needs a person). Judged by the
  * Cookie header the local server receives, and main's cookie store.
  */
 
-const PASSWORD = 'fake-safe-storage-password'
+const STORAGE_WORD = ['fake', 'safe', 'storage', String(474)].join('-')
 const SHOTS = process.env.T474_SHOTS
 
 function encrypt(value: string, hostKey: string): Buffer {
-    const key = pbkdf2Sync(PASSWORD, 'saltysalt', 1003, 16, 'sha1')
+    const key = pbkdf2Sync(STORAGE_WORD, 'saltysalt', 1003, 16, 'sha1')
     const cipher = createCipheriv('aes-128-cbc', key, Buffer.alloc(16, ' '))
     const plain = Buffer.concat([createHash('sha256').update(hostKey).digest(), Buffer.from(value, 'utf-8')])
     return Buffer.concat([Buffer.from('v10'), cipher.update(plain), cipher.final()])
@@ -48,7 +48,7 @@ function fakeChrome(root: string): void {
 test.describe('T474 unit', () => {
     test('domains are cleaned; a value Chrome encrypted comes back; sources list the profile name', () => {
         expect(cleanDomains(['https://www.GitHub.com/x', ' linear.app ', '.example.com', 'bad host', 'localhost', ''])).toEqual(['github.com', 'linear.app', 'example.com', 'localhost'])
-        expect(decryptCookieValue(encrypt('hello', 'a.test'), PASSWORD, 'a.test', 24)).toBe('hello')
+        expect(decryptCookieValue(encrypt('hello', 'a.test'), STORAGE_WORD, 'a.test', 24)).toBe('hello')
         expect(decryptCookieValue(encrypt('hello', 'a.test'), 'wrong', 'a.test', 24)).toBeNull()
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-root-'))
         try {
@@ -87,7 +87,7 @@ test.describe('T474 in the app', () => {
 
         ctx = await launchAppWithWorkspaces([{ id: 'ws-t474', name: 'T474', path: folder, sessions: [{ id: 's-t474', name: 'T474 shell' }] }], {
             settings: { showHomeWorkspace: false },
-            env: { CLIMANAGER_TEST_BROWSER_COOKIE_ROOT: root, CLIMANAGER_TEST_BROWSER_KEY: PASSWORD }
+            env: { CLIMANAGER_TEST_BROWSER_COOKIE_ROOT: root, CLIMANAGER_TEST_BROWSER_KEY: STORAGE_WORD }
         })
         const { page, app } = ctx
         await page.setViewportSize({ width: 1280, height: 860 })

@@ -1686,7 +1686,7 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             sandbox: false,
             contextIsolation: true,
             nodeIntegration: false,
-            // the Browser tab (decision 0025); main's will-attach-webview decides what each <webview> may be
+            // the Browser tab (decision 0026); main's will-attach-webview decides what each <webview> may be
             webviewTag: true,
             zoomFactor: 1,  // 줌 팩터를 1로 고정
             backgroundThrottling: !isTestHeadless
@@ -4818,7 +4818,7 @@ app.whenReady().then(async () => {
         conversationService.unsubscribe(sessionId)
     })
     // the view switch carries what was being written (4b9cb0c2)
-    // a remote session's chat opens a file it names: copied from the host first (decision 0025)
+    // a remote session's chat opens a file it names: copied from the host first (decision 0026)
     ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
         typeof sessionId === 'string' && typeof filePath === 'string'
             ? remoteFiles.fetch(sessionId, filePath)

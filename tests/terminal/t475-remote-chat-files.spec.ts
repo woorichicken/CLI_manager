@@ -8,7 +8,7 @@ import { shQuote } from '../../src/shared/remoteSession'
 import { remoteChatPath, tidyHostPath } from '../../src/main/RemoteFiles'
 
 /**
- * T475 — a remote session's Chat opens the files its conversation names (decision 0025, 0018's backlog). The fake ssh
+ * T475 — a remote session's Chat opens the files its conversation names (decision 0026, 0018's backlog). The fake ssh
  * host runs a Claude-shaped agent in ~/proj; a message names notes/report.md and docs/key.md (a link to ~/.ssh/id_rsa).
  * The first is copied to userData/remote-files (0600) and shown in the preview; the key stays on the host; a path the
  * conversation never named is refused without asking the host. `T475_SHOTS=<dir>` keeps captures.

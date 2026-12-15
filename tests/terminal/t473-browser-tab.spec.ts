@@ -7,7 +7,7 @@ import type { AddressInfo } from 'net'
 import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
 
 /**
- * T473 — the in-app Browser tab (decision 0025, after Orca's per-worktree browser). A local http server stands in for a
+ * T473 — the in-app Browser tab (decision 0026, after Orca's per-worktree browser). A local http server stands in for a
  * dev server. Judged at the ends: the page's own title (what its script could reach), main's cookie stores, the files
  * a screenshot writes, the Control API's answers and the session's saved Chat draft.
  */

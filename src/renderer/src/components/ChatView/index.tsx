@@ -531,7 +531,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             openPath: (target: string, mode?: ChatOpenMode) => {
                 const { path, line } = fileLineTarget(target)
                 if (remoteHost && transport.fetchRemoteFile) {
-                    // the host's path: copied here first (decision 0025), then shown like a file of this Mac
+                    // the host's path: copied here first (decision 0026), then shown like a file of this Mac
                     setRemoteFileNotice(`Copying ${path} from ${remoteHost}…`)
                     void transport.fetchRemoteFile(sessionId, path).then((result) => {
                         if (result.status === 'ok') {

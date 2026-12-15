@@ -24,7 +24,7 @@ interface BrowserPageProps {
 
 const EMPTY: BrowserState = { tabs: [], activeId: null }
 
-/** Keeps the window's copy of main's tab list (decision 0025 — main holds it, the window draws it). */
+/** Keeps the window's copy of main's tab list (decision 0026 — main holds it, the window draws it). */
 export function useBrowserState(): BrowserState {
     const [state, setState] = useState<BrowserState>(EMPTY)
     useEffect(() => {
@@ -42,7 +42,7 @@ export function useBrowserState(): BrowserState {
 }
 
 /**
- * The in-app Browser (decision 0025, after Orca's per-worktree browser): real Chromium tabs in their own cookie store,
+ * The in-app Browser (decision 0026, after Orca's per-worktree browser): real Chromium tabs in their own cookie store,
  * one `<webview>` each. Main decides what a webview may be (no preload, sandbox, http(s) only). The person can point at
  * an element (Pick) and put it in a session's input box; an agent drives the tabs that belong to its session.
  */

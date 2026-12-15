@@ -26,7 +26,7 @@ export const MONITOR_TAB_ID = 'app:monitor'
 export const PLUGINS_TAB_ID = 'app:plugins'
 /** The Loop Dashboard as a tab (fb-1204 6a5d4ff2) — it was a window of its own (`?mode=loop`). */
 export const LOOP_TAB_ID = 'app:loop'
-/** The in-app Browser (decision 0025). */
+/** The in-app Browser (decision 0026). */
 export const BROWSER_TAB_ID = 'app:browser'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */

@@ -7,7 +7,7 @@ import { join } from 'path'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
 
 /**
- * Logins from a Chromium browser on this Mac (decision 0025, after Orca and Paradev): its cookie file, decrypted with the
+ * Logins from a Chromium browser on this Mac (decision 0026, after Orca and Paradev): its cookie file, decrypted with the
  * key macOS keeps in the Keychain («Chrome Safe Storage» — macOS asks the person first). Copied once, only for the
  * domains the person names; never kept in sync. Google sign-in cookies are bound to the device and Google refuses them
  * elsewhere, so they are skipped.

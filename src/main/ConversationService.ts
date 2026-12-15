@@ -1107,7 +1107,7 @@ export class ConversationService {
     }
 
     /**
-     * A remote session's linked paths (decision 0025): written against the host folder with `~` kept, as RemoteFiles
+     * A remote session's linked paths (decision 0026): written against the host folder with `~` kept, as RemoteFiles
      * asks for them — never compared with this Mac's files.
      */
     async remoteMentionedPaths(sessionId: string, remoteCwd: string | undefined): Promise<ReadonlySet<string>> {

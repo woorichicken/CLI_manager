@@ -66,7 +66,7 @@ const ATTACH_TIMEOUT_MS = 15_000
 const KEY_CODES = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'])
 
 /**
- * The in-app Browser's tabs (decision 0025). Main holds the list; the window draws one `<webview>` per tab and reports
+ * The in-app Browser's tabs (decision 0026). Main holds the list; the window draws one `<webview>` per tab and reports
  * its guest here. Agents drive a tab through the Control API only when the tab is theirs: opened by their session, or
  * given to it by the person.
  */

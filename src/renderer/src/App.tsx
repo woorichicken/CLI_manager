@@ -195,7 +195,7 @@ function App() {
     const { overview: pluginsOverview } = usePlugins()
     // …or as a tab of their own, in front of the sessions (review 11-30)
     const pluginTabs = usePluginTabs(pluginsOverview)
-    // an agent can open a Browser tab while the page is closed: the page joins the tab row in the back (decision 0025)
+    // an agent can open a Browser tab while the page is closed: the page joins the tab row in the back (decision 0026)
     const addPageTab = pluginTabs.add
     useEffect(() => window.api.browser.onState((state) => {
         if (state.tabs.length > 0) addPageTab(BROWSER_TAB_ID, 'Browser')
@@ -1557,7 +1557,7 @@ function App() {
         ]
     }, [workspaces, workspaceOrder, sessionOrders])
 
-    // a pick from the Browser goes to an agent session's Chat input box (decision 0025)
+    // a pick from the Browser goes to an agent session's Chat input box (decision 0026)
     const browserSessions = useMemo<BrowserSessionChoice[]>(
         () => sortedWorkspaces.flatMap((workspace) => (workspace.sessions ?? [])
             .filter((session) => !session.hidden)

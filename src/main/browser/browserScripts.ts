@@ -1,5 +1,5 @@
 /**
- * Scripts run in the tab's isolated world (decision 0025): the page's own scripts cannot see their variables,
+ * Scripts run in the tab's isolated world (decision 0026): the page's own scripts cannot see their variables,
  * and the page cannot call them. Each returns plain JSON.
  */
 
@@ -69,7 +69,7 @@ export function focusForFillScript(ref: string): string {
 }
 
 /**
- * The person points at an element (decision 0025): an outline follows the pointer, a click picks it (the page does not
+ * The person points at an element (decision 0026): an outline follows the pointer, a click picks it (the page does not
  * get the click), Esc gives up. The outline lives in a closed shadow root and is removed when the pick ends.
  */
 export const PICK_SCRIPT = `(() => {
