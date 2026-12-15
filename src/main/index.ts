@@ -101,6 +101,8 @@ import { normalizeRemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
+import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
@@ -631,6 +633,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
 const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
+const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
 const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
@@ -804,6 +807,7 @@ const controlApiService = new ControlApiService({
             return next
         }
     },
+    localClaudeAccount,
     remoteClaudeAccount: remoteClaudeAccountFor,
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
@@ -866,6 +870,7 @@ const foreignSessions = new ForeignSessions({
     }
 })
 terminalManager.setForeignSessions((id) => Boolean(sessionById(id)?.fromOtherMac))
+terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
@@ -2265,6 +2270,8 @@ app.whenReady().then(async () => {
     // Settings › Remote hosts «Sessions from other Macs» (decision 0024) — saved at once, like the host list.
     ipcMain.handle('sessions-from-other-macs-get', () => foreignSessions.settings())
     ipcMain.handle('sessions-from-other-macs-set', (_e, enabled: unknown) => foreignSessions.setEnabled(enabled === true))
+    ipcMain.handle('local-claude-account-get', () => localClaudeAccount.view())
+    ipcMain.handle('local-claude-account-set', (_e, input: unknown) => localClaudeAccount.set(input))
 
     // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
     ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))

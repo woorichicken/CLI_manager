@@ -307,7 +307,7 @@ function normalizeClaudeAccount(value: unknown): RemoteClaudeAccount | undefined
  * `VAR=… cmd` prefix: a template like `glm-on && cldy` and the shell left when the agent exits keep it too.
  * A missing file, or no account the app could choose, is a line in the pane; the session starts anyway.
  */
-export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefined): string[] {
+export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefined, place = 'this host'): string[] {
     if (!account) return []
     const say = (text: string): string => `printf '%s\r\n' ${shQuote(`[CLI Manager] ${text}`)}`
     if (!isValidClaudeAccountName(account.name)) {
@@ -316,7 +316,7 @@ export function remoteClaudeAccountLines(account: RemoteClaudeAccount | undefine
     }
     const file = `"$HOME"/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name}`
     return [
-        `if [ -r ${file} ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${file})"; else ${say(`Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name} on this host — this session has none.`)}; fi`
+        `if [ -r ${file} ]; then export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${file})"; else ${say(`Claude account: no ~/${REMOTE_CLAUDE_TOKEN_DIR}/token-${account.name} on ${place} — this session has none.`)}; fi`
     ]
 }
 

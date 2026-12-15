@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
@@ -34,6 +35,15 @@ const api = {
         const handler = (_: unknown, enabled: boolean): void => callback(enabled === true)
         ipcRenderer.on('sessions-from-other-macs-changed', handler)
         return () => ipcRenderer.removeListener('sessions-from-other-macs-changed', handler)
+    },
+    // Settings › Agents «Claude account on this Mac» (decision 0021): a name only, saved through these calls.
+    getLocalClaudeAccount: (): Promise<LocalClaudeAccountView> => ipcRenderer.invoke('local-claude-account-get'),
+    setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }): Promise<{ ok: true; view: LocalClaudeAccountView } | { ok: false }> =>
+        ipcRenderer.invoke('local-claude-account-set', input),
+    onLocalClaudeAccountChanged: (callback: (view: LocalClaudeAccountView) => void): (() => void) => {
+        const handler = (_: unknown, view: LocalClaudeAccountView): void => callback(view)
+        ipcRenderer.on('local-claude-account-changed', handler)
+        return () => ipcRenderer.removeListener('local-claude-account-changed', handler)
     },
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),

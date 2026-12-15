@@ -26,6 +26,9 @@ declare global {
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
             onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void
+            getLocalClaudeAccount: () => Promise<import('../shared/localClaudeAccount').LocalClaudeAccountView>
+            setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }) => Promise<{ ok: true; view: import('../shared/localClaudeAccount').LocalClaudeAccountView } | { ok: false }>
+            onLocalClaudeAccountChanged: (callback: (view: import('../shared/localClaudeAccount').LocalClaudeAccountView) => void) => () => void
             addRemoteHost: (input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>

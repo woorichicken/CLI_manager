@@ -408,6 +408,15 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } }
     },
     {
+        name: 'claude_account_on_this_mac',
+        description:
+            "The Claude account new local sessions on this Mac start with (Settings › Agents «Claude account on this Mac») — for a Mac whose keychain has no Claude login. The shell of each new session reads ~/.config/climanager-tokens/token-<name> (a setup token from `claude setup-token`); the app keeps only the name. Without account it only reads the choice; account \"none\" sets none (this Mac's own login), any other value sets that name. Open sessions keep what they started with.",
+        inputSchema: {
+            type: 'object',
+            properties: { account: { type: 'string', description: '"none", or a token name: letters, digits, - and _ (at most 64).' } }
+        }
+    },
+    {
         name: 'inbox_list',
         description: "List the requests in CLI Manager's inbox, newest first, with whether the user has read each one.",
         inputSchema: {
@@ -842,6 +851,11 @@ async function callTool(
         case 'sessions_from_other_macs': {
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
+        }
+        case 'claude_account_on_this_mac': {
+            const account = str(args, 'account')
+            if (account === undefined) return JSON.stringify(service.localClaudeAccount(), null, 1)
+            return JSON.stringify(service.setLocalClaudeAccount(account === 'none' ? { mode: 'none' } : { mode: 'fixed', name: account }), null, 1)
         }
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
