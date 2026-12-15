@@ -272,6 +272,13 @@ test.describe('T473 in-app Browser tab', () => {
 
         // the session is on screen and its Chat draft holds the pick — nothing was sent
         await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
+        // the page behind is not drawn over the session: a webview showing itself stays visible in a hidden parent
+        await expect(page.locator('[data-browser-webview]').first()).toHaveCSS('visibility', 'hidden')
+        const onTop = await page.evaluate(() => {
+            const composer = document.querySelector('[data-testid="chat-view"][data-session-id="s-t473-claude"]')!.getBoundingClientRect()
+            return document.elementFromPoint(composer.left + composer.width / 2, composer.top + 140)?.closest('[data-browser-webview]') ? 'webview' : 'session'
+        })
+        expect(onTop).toBe('session')
         const draft = await page.evaluate(() => (JSON.parse(localStorage.getItem('chat-drafts') ?? '{}') as Record<string, string>)['s-t473-claude'] ?? '')
         expect(draft).toContain(`From the in-app browser — ${server.url}`)
         expect(draft).toContain('Element: button "Pay now"')

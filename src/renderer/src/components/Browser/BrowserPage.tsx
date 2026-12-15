@@ -76,7 +76,7 @@ export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: Bro
             <BrowserToolbar tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} />
             <div className="relative flex-1 min-h-0" data-browser-viewport>
                 {state.tabs.map((tab) => (
-                    <BrowserWebview key={tab.id} tab={tab} visible={tab.id === state.activeId} />
+                    <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === state.activeId} />
                 ))}
                 {state.tabs.length === 0 && <EmptyBrowser />}
                 {picking && (
