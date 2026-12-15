@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Crosshair, Globe, Plus, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bot, Crosshair, Globe, Plus, RotateCw, X } from 'lucide-react'
 import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
@@ -76,7 +76,7 @@ export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: Bro
             <BrowserToolbar tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} />
             <div className="relative flex-1 min-h-0" data-browser-viewport>
                 {state.tabs.map((tab) => (
-                    <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === state.activeId} />
+                    <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === state.activeId} retained={tab.inUse !== null} />
                 ))}
                 {state.tabs.length === 0 && <EmptyBrowser />}
                 {picking && (
@@ -134,16 +134,32 @@ function BrowserTabChip({ tab, active }: { tab: BrowserTab; active: boolean }) {
             data-browser-tab={tab.id}
             data-opened-by={tab.openedBy.kind}
             data-session={tab.sessionId ?? undefined}
-            title={`${tab.title}\n${tab.url}\n${meta}`}
+            data-in-use={tab.inUse ? tab.inUse.label : undefined}
+            title={`${tab.title}\n${tab.url}\n${meta}${tab.inUse ? `\nIn use by ${tab.inUse.label}${tab.inUse.cdp ? ' (CDP)' : ''}` : ''}`}
             onClick={() => void window.api.browser.select(tab.id)}
             onAuxClick={(event) => { if (event.button === 1) void window.api.browser.close(tab.id) }}
-            className={`group flex items-center gap-1.5 h-7 pl-2 pr-1 rounded min-w-[120px] max-w-[240px] cursor-pointer select-none shrink-0 ${active ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/5'}`}
+            className={`group flex items-center gap-1.5 h-7 pl-2 pr-1 rounded min-w-[120px] max-w-[300px] cursor-pointer select-none shrink-0 ${active ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/5'}`}
         >
             <Globe size={12} className={tab.loading ? 'animate-pulse text-blue-300 shrink-0' : 'text-gray-500 shrink-0'} />
             <span className="flex flex-col min-w-0 leading-tight">
                 <span className="truncate text-xs" data-browser-tab-title>{tab.title || tab.url}</span>
                 <span className="truncate text-[10px] text-gray-500" data-browser-tab-meta>{meta}</span>
             </span>
+            {tab.inUse && (
+                <button
+                    type="button"
+                    data-browser-tab-release
+                    title={`In use by ${tab.inUse.label}${tab.inUse.cdp ? ' over CDP' : ''} — other sessions wait. Click to take it back.`}
+                    className="ml-1 shrink-0 flex items-center gap-1 h-5 px-1.5 rounded bg-amber-500/15 text-amber-300 text-[10px] hover:bg-amber-500/25"
+                    onClick={(event) => {
+                        event.stopPropagation()
+                        void window.api.browser.release(tab.id)
+                    }}
+                >
+                    <Bot size={10} />
+                    <span className="max-w-[72px] truncate">{tab.inUse.label}</span>
+                </button>
+            )}
             <button
                 type="button"
                 aria-label="Close tab"
@@ -243,7 +259,7 @@ function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick }: {
 }
 
 /** One tab's guest. Its address is set once; later loads go through main (back, forward, navigate). */
-function BrowserWebview({ tab, visible }: { tab: BrowserTab; visible: boolean }) {
+function BrowserWebview({ tab, visible, retained }: { tab: BrowserTab; visible: boolean; retained: boolean }) {
     const ref = useRef<HTMLElement | null>(null)
     const [initialUrl] = useState(tab.url)
     useEffect(() => {
@@ -262,7 +278,14 @@ function BrowserWebview({ tab, visible }: { tab: BrowserTab; visible: boolean })
         partition: BROWSER_PARTITION,
         allowpopups: 'true',
         'data-browser-webview': tab.id,
-        style: { position: 'absolute', inset: 0, width: '100%', height: '100%', visibility: visible ? 'visible' : 'hidden' }
+        // Orca browser-client-page-paint-retention: Chromium composites only a sized, onscreen guest — a tab an agent is using
+        // stays drawn at opacity 0 (clicks pass through) so its captures and input work; others are hidden
+        style: {
+            position: 'absolute', inset: 0, width: '100%', height: '100%',
+            visibility: visible || retained ? 'visible' : 'hidden',
+            opacity: visible ? 1 : 0,
+            pointerEvents: visible ? 'auto' : 'none'
+        }
     })
 }
 

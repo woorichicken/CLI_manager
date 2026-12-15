@@ -1,17 +1,20 @@
-import { randomUUID } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { chmodSync, mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { WebContents } from 'electron'
 import {
+    BROWSER_CLAIM_IDLE_MS,
     BROWSER_TAB_LIMIT,
     cleanBrowserTags,
     isAllowedBrowserUrl,
     normalizeBrowserUrl,
+    type BrowserHolder,
     type BrowserOpener,
     type BrowserPick,
     type BrowserState,
     type BrowserTab
 } from '../../shared/browser'
+import { CdpProxy, HIDDEN_CAPTURE } from './cdp/cdpProxy'
 import { BROWSER_WORLD_ID, CANCEL_PICK_SCRIPT, focusForFillScript, locateScript, PICK_SCRIPT, snapshotScript } from './browserScripts'
 
 export class BrowserError extends Error {
@@ -32,6 +35,7 @@ export interface BrowserServiceDeps {
     hostContents: () => WebContents | null
     now?: () => number
     attachTimeoutMs?: number
+    claimIdleMs?: number
 }
 
 export interface OpenTabInput {
@@ -71,13 +75,17 @@ export class BrowserService {
     private readonly guests = new Map<string, WebContents>()
     private readonly waiting = new Map<string, Array<(contents: WebContents | null) => void>>()
     private readonly now: () => number
+    private readonly proxies = new Map<string, CdpProxy>()
+    private readonly tokens = new Map<string, { key: string; token: string }>()
+    private readonly lastUsed = new Map<string, number>()
+    private sweeper: ReturnType<typeof setInterval> | null = null
 
     constructor(private readonly deps: BrowserServiceDeps) {
         this.now = deps.now ?? Date.now
     }
 
     state(): BrowserState {
-        return { tabs: this.tabs.map((tab) => ({ ...tab, tags: [...tab.tags] })), activeId: this.activeId }
+        return { tabs: this.tabs.map((tab) => ({ ...tab, tags: [...tab.tags], inUse: tab.inUse ? { ...tab.inUse } : null })), activeId: this.activeId }
     }
 
     tab(id: string): BrowserTab {
@@ -99,7 +107,8 @@ export class BrowserService {
             openedBy: input.opener,
             sessionId: input.sessionId ?? (input.opener.kind === 'session' ? input.opener.sessionId : null),
             tags: cleanBrowserTags(input.tags),
-            openedAt: this.now()
+            openedAt: this.now(),
+            inUse: null
         }
         this.tabs.push(tab)
         if (input.activate !== false || !this.activeId) this.activeId = tab.id
@@ -110,6 +119,10 @@ export class BrowserService {
     close(id: string): void {
         this.tab(id)
         this.tabs = this.tabs.filter((tab) => tab.id !== id)
+        this.proxies.get(id)?.stop()
+        this.proxies.delete(id)
+        this.tokens.delete(id)
+        this.lastUsed.delete(id)
         const guest = this.guests.get(id)
         this.guests.delete(id)
         if (guest && !guest.isDestroyed()) guest.close()
@@ -153,18 +166,81 @@ export class BrowserService {
         else if (direction === 'reload') guest.reload()
     }
 
-    /** A session that started a session-bound tab, or the person gave it the tab. Callers without a session may only drive tabs the API opened without one. */
-    canDrive(tab: BrowserTab, caller?: string): boolean {
-        if (caller) return tab.sessionId === caller
-        return tab.openedBy.kind === 'api' && tab.sessionId === null
+    /** Any session may use any tab, one at a time: a holder keeps it until release, idle or its session ends. */
+    claim(id: string, holder: BrowserHolder): BrowserTab {
+        const tab = this.tab(id)
+        this.expire(tab)
+        if (tab.inUse && tab.inUse.key !== holder.key) {
+            throw new BrowserError(409, 'tab_in_use', `${tab.inUse.label} is using this tab. Try again when it is done, or ask the person to release it.`)
+        }
+        if (!tab.inUse) {
+            tab.inUse = { key: holder.key, label: holder.label, sessionId: holder.sessionId, since: this.now(), cdp: false }
+            this.changed()
+        }
+        this.lastUsed.set(id, this.now())
+        this.startSweeper()
+        return tab
     }
 
-    driven(id: string, caller?: string): BrowserTab {
+    /** `holderKey` given: only that holder may let go. Absent: the person releases whoever holds it. */
+    release(id: string, holderKey?: string): BrowserTab {
         const tab = this.tab(id)
-        if (!this.canDrive(tab, caller)) {
-            throw new BrowserError(409, 'not_your_tab', 'This tab belongs to the person or another session. Open your own tab, or ask the person to give this one to your session.')
-        }
+        if (!tab.inUse) return tab
+        if (holderKey && tab.inUse.key !== holderKey) throw new BrowserError(409, 'tab_in_use', `${tab.inUse.label} is using this tab — only it or the person can release it.`)
+        tab.inUse = null
+        this.tokens.delete(id)
+        this.lastUsed.delete(id)
+        this.proxies.get(id)?.setToken(null)
+        this.changed()
         return tab
+    }
+
+    /** A CDP endpoint for the holder (Orca's per-tab proxy): a fresh token per claim, one client at a time. */
+    async cdp(id: string, holder: BrowserHolder): Promise<{ tab: BrowserTab; endpoint: string; httpEndpoint: string }> {
+        this.claim(id, holder)
+        await this.guest(id)
+        let proxy = this.proxies.get(id)
+        if (!proxy) {
+            proxy = new CdpProxy(`climanager-tab-${id}`, () => this.guests.get(id) ?? null, { onClient: (connected) => this.cdpClient(id, connected) })
+            this.proxies.set(id, proxy)
+        }
+        await proxy.start()
+        const held = this.tokens.get(id)
+        if (!held || held.key !== holder.key) {
+            const token = randomBytes(24).toString('hex')
+            this.tokens.set(id, { key: holder.key, token })
+            proxy.setToken(token)
+        }
+        return { tab: this.tab(id), endpoint: proxy.endpoint()!, httpEndpoint: proxy.httpEndpoint()! }
+    }
+
+    private cdpClient(id: string, connected: boolean): void {
+        const tab = this.tabs.find((entry) => entry.id === id)
+        if (!tab?.inUse || tab.inUse.cdp === connected) return
+        tab.inUse.cdp = connected
+        this.lastUsed.set(id, this.now())
+        this.changed()
+    }
+
+    private expire(tab: BrowserTab): boolean {
+        if (!tab.inUse || tab.inUse.cdp) return false
+        const idle = this.deps.claimIdleMs ?? BROWSER_CLAIM_IDLE_MS
+        if (this.now() - (this.lastUsed.get(tab.id) ?? tab.inUse.since) < idle) return false
+        this.release(tab.id)
+        return true
+    }
+
+    private startSweeper(): void {
+        if (this.sweeper) return
+        const every = Math.max(250, Math.min(5_000, (this.deps.claimIdleMs ?? BROWSER_CLAIM_IDLE_MS) / 4))
+        this.sweeper = setInterval(() => {
+            for (const tab of [...this.tabs]) this.expire(tab)
+            if (!this.tabs.some((tab) => tab.inUse) && this.sweeper) {
+                clearInterval(this.sweeper)
+                this.sweeper = null
+            }
+        }, every)
+        this.sweeper.unref?.()
     }
 
     /** The window reports a tab's guest. Only a `<webview>` in our partition, inside the main window, counts. */
@@ -248,8 +324,8 @@ export class BrowserService {
         return (await contents.executeJavaScriptInIsolatedWorld(BROWSER_WORLD_ID, [{ code }], false)) as T
     }
 
-    async snapshot(id: string, caller?: string): Promise<BrowserSnapshot & { tab: BrowserTab }> {
-        this.driven(id, caller)
+    async snapshot(id: string, holder: BrowserHolder): Promise<BrowserSnapshot & { tab: BrowserTab }> {
+        this.claim(id, holder)
         const contents = await this.guest(id)
         const snapshot = await this.run<BrowserSnapshot>(contents, snapshotScript(SNAPSHOT_ELEMENTS, SNAPSHOT_TEXT))
         return { tab: this.tab(id), ...snapshot }
@@ -261,8 +337,8 @@ export class BrowserService {
         return found
     }
 
-    async click(id: string, ref: string, caller?: string): Promise<BrowserTab> {
-        this.driven(id, caller)
+    async click(id: string, ref: string, holder: BrowserHolder): Promise<BrowserTab> {
+        this.claim(id, holder)
         const contents = await this.guest(id)
         const { x, y } = await this.locate(contents, ref)
         const at = { x: Math.round(x), y: Math.round(y) }
@@ -272,8 +348,8 @@ export class BrowserService {
         return this.tab(id)
     }
 
-    async fill(id: string, ref: string, text: string, caller?: string): Promise<BrowserTab> {
-        this.driven(id, caller)
+    async fill(id: string, ref: string, text: string, holder: BrowserHolder): Promise<BrowserTab> {
+        this.claim(id, holder)
         const contents = await this.guest(id)
         const result = await this.run<{ ok: true } | { error: string }>(contents, focusForFillScript(ref))
         if ('error' in result) throw new BrowserError(409, result.error, result.error === 'stale_ref' ? 'That ref is gone — take a new snapshot.' : 'That element does not take text.')
@@ -282,8 +358,8 @@ export class BrowserService {
         return this.tab(id)
     }
 
-    async press(id: string, key: string, caller?: string): Promise<BrowserTab> {
-        this.driven(id, caller)
+    async press(id: string, key: string, holder: BrowserHolder): Promise<BrowserTab> {
+        this.claim(id, holder)
         if (!KEY_CODES.has(key)) throw new BrowserError(400, 'bad_key', `key must be one of: ${[...KEY_CODES].join(', ')}`)
         const contents = await this.guest(id)
         contents.sendInputEvent({ type: 'keyDown', keyCode: key })
@@ -292,10 +368,10 @@ export class BrowserService {
         return this.tab(id)
     }
 
-    async screenshot(id: string, caller?: string): Promise<{ tab: BrowserTab; path: string; width: number; height: number }> {
-        this.driven(id, caller)
+    async screenshot(id: string, holder: BrowserHolder): Promise<{ tab: BrowserTab; path: string; width: number; height: number }> {
+        this.claim(id, holder)
         const contents = await this.guest(id)
-        const image = await contents.capturePage()
+        const image = await contents.capturePage(undefined, HIDDEN_CAPTURE)
         if (image.isEmpty()) throw new BrowserError(409, 'not_drawn', 'The tab has not drawn anything yet.')
         const path = this.writeImage('browser-shots', `${id}-${this.now()}.png`, image.toPNG())
         const size = image.getSize()
@@ -329,10 +405,11 @@ export class BrowserService {
         if (contents && !contents.isDestroyed()) await this.run(contents, CANCEL_PICK_SCRIPT).catch(() => undefined)
     }
 
-    /** A closed session's tabs stay open but belong to nobody. */
+    /** A closed session's tabs stay open; what it was using is released. */
     forgetSession(sessionId: string): void {
         let changed = false
         for (const tab of this.tabs) {
+            if (tab.inUse?.sessionId === sessionId) this.release(tab.id)
             if (tab.sessionId === sessionId) {
                 tab.sessionId = null
                 changed = true

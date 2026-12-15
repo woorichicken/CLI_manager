@@ -162,7 +162,7 @@ test.describe('T473 in-app Browser tab', () => {
         await expect(page.locator('[data-page-tab="app:browser"]')).toHaveCount(1)
     })
 
-    test('agent: its own tab is drivable over the Control API, the person’s is not until given', async () => {
+    test('agent: any session uses any tab, one at a time — the holder releases, idles out, or the person takes it back', async () => {
         test.setTimeout(150_000)
         server = await startServer()
         const apiHome = temp('climanager-t473-api-')
@@ -172,7 +172,7 @@ test.describe('T473 in-app Browser tab', () => {
             sessions: [{ id: 's-t473-agent', name: 'T473 agent' }, { id: 's-t473-other', name: 'T473 other' }]
         }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: apiHome }
+            env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_BROWSER_CLAIM_MS: '1500' }
         })
         const { page, userDataDir } = ctx
         await page.setViewportSize({ width: 1280, height: 860 })
@@ -183,7 +183,7 @@ test.describe('T473 in-app Browser tab', () => {
         // the page is closed: opening a tab puts the Browser in the tab row, in the back
         const opened = await agent('POST', '/v1/browser/tabs', { url: server.url, tags: ['qa'] })
         expect(opened.status).toBe(201)
-        expect(opened.json).toMatchObject({ sessionId: 's-t473-agent', openedByLabel: 'T473 agent', tags: ['qa'], yours: true })
+        expect(opened.json).toMatchObject({ sessionId: 's-t473-agent', openedByLabel: 'T473 agent', tags: ['qa'], yours: true, inUse: { by: 'T473 agent', sessionId: 's-t473-agent', cdp: false } })
         const tabId = opened.json.id as string
         await expect(page.locator('[data-page-tab="app:browser"]')).toHaveCount(1)
         await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
@@ -199,18 +199,20 @@ test.describe('T473 in-app Browser tab', () => {
         expect((await agent('POST', `/v1/browser/tabs/${tabId}/click`, { ref: add.ref })).status).toBe(200)
         await expect.poll(async () => (await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).json.text, { timeout: 10_000 }).toContain('Hello Robin')
 
-        // another session, and a caller without one, may not drive it
+        // while it is in use, another session and a caller without one wait (409 tab_in_use); no file: either way
         const refusedOther = await other('POST', `/v1/browser/tabs/${tabId}/click`, { ref: add.ref })
         expect(refusedOther.status).toBe(409)
-        expect(refusedOther.json.error?.code ?? refusedOther.json.code).toBe('not_your_tab')
+        expect(refusedOther.json.error?.code ?? refusedOther.json.code).toBe('tab_in_use')
         expect((await anonymous('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(409)
         expect((await agent('POST', `/v1/browser/tabs/${tabId}/navigate`, { url: 'file:///etc/hosts' })).status).toBe(400)
+        expect((await other('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(409)
 
-        // the tab row shows who opened it
+        // the tab row shows who opened it and who is using it
         await page.locator('[data-page-tab="app:browser"]').click()
         const chip = page.locator(`[data-browser-tab="${tabId}"]`)
         await expect(chip.locator('[data-browser-tab-meta]')).toHaveText('by T473 agent · #qa')
         await expect(chip).toHaveAttribute('data-session', 's-t473-agent')
+        await expect(chip).toHaveAttribute('data-in-use', 'T473 agent')
         await shot(page, 'agent-tab')
 
         // screenshot: a PNG on this Mac, 0600
@@ -220,19 +222,35 @@ test.describe('T473 in-app Browser tab', () => {
         expect(fs.statSync(picture.json.path).mode & 0o777).toBe(0o600)
         expect(fs.readFileSync(picture.json.path).subarray(1, 4).toString()).toBe('PNG')
 
-        // the person's own tab: listed, not drivable — until the person gives it to the session
+        // the holder lets go → the other session may use it, and now holds it
+        expect((await agent('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(200)
+        await expect(chip).not.toHaveAttribute('data-in-use', /.+/)
+        const otherSnap = await other('GET', `/v1/browser/tabs/${tabId}/snapshot`)
+        expect(otherSnap.status).toBe(200)
+        expect(otherSnap.json.tab).toMatchObject({ yours: true, inUse: { by: 'T473 other' } })
+        await expect(chip).toHaveAttribute('data-in-use', 'T473 other')
+        expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(409)
+
+        // the person takes it back with the badge
+        await chip.locator('[data-browser-tab-release]').click()
+        await expect(chip).not.toHaveAttribute('data-in-use', /.+/)
+        expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(200)
+
+        // an idle holder (no CDP client) lets go by itself (1.5 s in this test, 60 s in the app)
+        await expect.poll(async () => (await other('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status, { timeout: 10_000 }).toBe(200)
+
+        // the person's own tab: any session may use it too
         await page.locator('[data-browser-new-tab]').click()
         await page.locator('[data-browser-address]').fill(server.url + 'second')
         await page.locator('[data-browser-address]').press('Enter')
         const list = (await agent('GET', '/v1/browser/tabs')).json
         const mine = list.tabs.find((tab: { id: string }) => tab.id !== tabId)
-        expect(mine).toMatchObject({ openedBy: { kind: 'person' }, sessionId: null, yours: false })
-        expect((await agent('GET', `/v1/browser/tabs/${mine.id}/snapshot`)).status).toBe(409)
-        await page.locator('[data-browser-session]').selectOption('s-t473-agent')
+        expect(mine).toMatchObject({ openedBy: { kind: 'person' }, sessionId: null, yours: false, inUse: null })
         await expect.poll(async () => (await agent('GET', `/v1/browser/tabs/${mine.id}/snapshot`)).json?.title, { timeout: 15_000 }).toBe('Second page')
 
-        // close: gone from the API and the strip
-        expect((await agent('DELETE', `/v1/browser/tabs/${tabId}`)).status).toBe(200)
+        // close: not while another session uses it; then gone from the API and the strip
+        expect((await agent('DELETE', `/v1/browser/tabs/${tabId}`)).status).toBe(409)
+        await expect.poll(async () => (await agent('DELETE', `/v1/browser/tabs/${tabId}`)).status, { timeout: 10_000 }).toBe(200)
         await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveCount(0)
         expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(404)
     })
@@ -274,6 +292,7 @@ test.describe('T473 in-app Browser tab', () => {
         await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
         // the page behind is not drawn over the session: a webview showing itself stays visible in a hidden parent
         await expect(page.locator('[data-browser-webview]').first()).toHaveCSS('visibility', 'hidden')
+        await expect(page.locator('[data-browser-webview]').first()).toHaveCSS('opacity', '0')
         const onTop = await page.evaluate(() => {
             const composer = document.querySelector('[data-testid="chat-view"][data-session-id="s-t473-claude"]')!.getBoundingClientRect()
             return document.elementFromPoint(composer.left + composer.width / 2, composer.top + 140)?.closest('[data-browser-webview]') ? 'webview' : 'session'

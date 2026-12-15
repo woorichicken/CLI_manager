@@ -29,6 +29,11 @@ export interface BrowserSetupDeps {
  * The in-app Browser (decision 0026). Electron's webview checklist: the window may attach a `<webview>` only in our
  * partition, only at an http(s) address, with no preload and with the sandbox on — whatever the window asked for.
  */
+function testClaimIdleMs(): number | null {
+    const value = Number(process.env.CLIMANAGER_TEST_BROWSER_CLAIM_MS)
+    return process.env.CLIMANGER_TEST_USERDATA && value > 0 ? value : null
+}
+
 export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     const browserSession = session.fromPartition(BROWSER_PARTITION)
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
@@ -42,7 +47,8 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
         dataDir: app.getPath('userData'),
         sessionName: deps.sessionName,
         isBrowserSession: (contents) => contents.session === browserSession,
-        hostContents: deps.mainContents
+        hostContents: deps.mainContents,
+        ...(testClaimIdleMs() ? { claimIdleMs: testClaimIdleMs()! } : {})
     })
 
     app.on('web-contents-created', (_event, contents) => {
@@ -86,6 +92,7 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     })
     handle('browser-assign', (id, sessionId) => service.assign(String(id), typeof sessionId === 'string' && sessionId ? sessionId : null))
     handle('browser-tags', (id, tags) => service.setTags(String(id), tags))
+    handle('browser-release', (id) => service.release(String(id)))
     handle('browser-attach', (id, contentsId) => service.attach(String(id), typeof contentsId === 'number' ? webContents.fromId(contentsId) : undefined))
     handle('browser-pick', (id) => service.pick(String(id)))
     handle('browser-cancel-pick', (id) => service.cancelPick(String(id)))

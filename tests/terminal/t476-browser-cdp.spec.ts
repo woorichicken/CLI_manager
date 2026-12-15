@@ -1,0 +1,230 @@
+import { test, expect, type Page } from '@playwright/test'
+import { execFileSync, spawnSync } from 'child_process'
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+import type { AddressInfo } from 'net'
+import WebSocket from 'ws'
+import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
+
+/**
+ * T476 — a Browser tab's own CDP endpoint (decision 0026, Orca's per-tab proxy). The holder gets ws://127.0.0.1:<port>/<token>;
+ * a raw CDP client drives the tab through it, a web page's request (Origin) and a wrong token are turned away, another
+ * session waits (409 tab_in_use), and releasing ends the token and the connection. With agent-browser on PATH the same
+ * endpoint is driven by it (Orca's `AGENT_BROWSER_CDP`). `T476_SHOTS=<dir>` keeps a capture of the in-use badge.
+ */
+
+const SHOTS = process.env.T476_SHOTS
+
+const PAGE = `<!doctype html><html><head><title>CDP page</title></head><body style="margin:0;font:16px sans-serif">
+<input id="name" placeholder="Your name"> <button id="add" onclick="document.getElementById('out').textContent='Hi ' + document.getElementById('name').value">Add</button>
+<p id="out">nobody</p></body></html>`
+
+async function startServer(): Promise<{ url: string; close: () => Promise<void> }> {
+    const server = http.createServer((_req, res) => {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.end(PAGE)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    return { url: `http://127.0.0.1:${port}/`, close: () => new Promise((resolve) => server.close(() => resolve())) }
+}
+
+async function controlApi(home: string, caller?: string): Promise<(method: string, route: string, body?: object) => Promise<{ status: number; json: any }>> {
+    const file = path.join(home, 'control-api.json')
+    await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
+    const discovery = JSON.parse(fs.readFileSync(file, 'utf-8')) as { url: string; token: string }
+    return async (method, route, body) => {
+        const headers: Record<string, string> = { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't476' }
+        if (caller) headers['X-Caller-Session'] = caller
+        const res = await fetch(discovery.url + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+        const text = await res.text()
+        return { status: res.status, json: text ? JSON.parse(text) : null }
+    }
+}
+
+class CdpClient {
+    private next = 1
+    private readonly pending = new Map<number, (message: any) => void>()
+    readonly closed: Promise<number>
+    private constructor(private readonly socket: WebSocket) {
+        socket.on('message', (data) => {
+            const message = JSON.parse(data.toString())
+            if (typeof message.id === 'number') this.pending.get(message.id)?.(message)
+        })
+        this.closed = new Promise((resolve) => socket.on('close', (code) => resolve(code)))
+    }
+    static open(url: string, headers: Record<string, string> = {}): Promise<CdpClient> {
+        return new Promise((resolve, reject) => {
+            const socket = new WebSocket(url, { headers })
+            socket.once('open', () => resolve(new CdpClient(socket)))
+            socket.once('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)))
+            socket.once('error', reject)
+        })
+    }
+    send(method: string, params: object = {}, sessionId?: string): Promise<any> {
+        const id = this.next++
+        return new Promise((resolve) => {
+            this.pending.set(id, resolve)
+            this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+        })
+    }
+    close(): void {
+        this.socket.close()
+    }
+}
+
+function rawGet(url: string, headers: Record<string, string>): Promise<number> {
+    return new Promise((resolve, reject) => {
+        http.get(url, { headers }, (res) => {
+            res.resume()
+            resolve(res.statusCode ?? 0)
+        }).on('error', reject)
+    })
+}
+
+function agentBrowserPath(): string | null {
+    try {
+        return execFileSync('/bin/sh', ['-lc', 'command -v agent-browser'], { encoding: 'utf-8' }).trim() || null
+    } catch {
+        return null
+    }
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+    if (!SHOTS) return
+    fs.mkdirSync(SHOTS, { recursive: true })
+    await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
+}
+
+test.describe('T476 Browser tab CDP', () => {
+    let ctx: LaunchResult | undefined
+    let server: { url: string; close: () => Promise<void> } | undefined
+    const temps: string[] = []
+    const temp = (prefix: string): string => {
+        const made = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+        temps.push(made)
+        return made
+    }
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = undefined
+        await server?.close()
+        server = undefined
+        for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true })
+    })
+
+    test('the holder drives the tab over its own endpoint; strangers and other sessions are turned away; release ends it', async () => {
+        test.setTimeout(150_000)
+        server = await startServer()
+        const apiHome = temp('climanager-t476-api-')
+        const folder = temp('climanager-t476-ws-')
+        ctx = await launchAppWithWorkspaces([{
+            id: 'ws-t476', name: 'T476 project', path: folder,
+            sessions: [{ id: 's-t476-agent', name: 'T476 agent' }, { id: 's-t476-other', name: 'T476 other' }]
+        }], {
+            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: apiHome }
+        })
+        const { page } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        const agent = await controlApi(apiHome, 's-t476-agent')
+        const other = await controlApi(apiHome, 's-t476-other')
+
+        const opened = await agent('POST', '/v1/browser/tabs', { url: server.url })
+        const tabId = opened.json.id as string
+        const cdp = await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        expect(cdp.status).toBe(200)
+        const endpoint = cdp.json.endpoint as string
+        expect(endpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{48}$/)
+        const port = Number(new URL(endpoint).port)
+        const token = new URL(endpoint).pathname.slice(1)
+
+        // discovery answers the token holder; a web page (Origin), a rebound host or a wrong token do not get in
+        const version = await (await fetch(`${cdp.json.httpEndpoint}/json/version`)).json()
+        expect(version.webSocketDebuggerUrl).toBe(endpoint)
+        expect(await rawGet(`http://127.0.0.1:${port}/${token}/json/version`, { Origin: 'https://evil.example' })).toBe(403)
+        expect(await rawGet(`http://127.0.0.1:${port}/${token}/json/version`, { Host: `evil.example:${port}` })).toBe(403)
+        expect(await rawGet(`http://127.0.0.1:${port}/${'0'.repeat(48)}/json/version`, {})).toBe(404)
+        await expect(CdpClient.open(endpoint, { Origin: 'https://evil.example' })).rejects.toThrow('HTTP 403')
+
+        // a CDP client attaches like Playwright does and drives the page
+        const client = await CdpClient.open(endpoint)
+        expect((await client.send('Target.getTargets')).result.targetInfos[0]).toMatchObject({ type: 'page', url: server.url })
+        const { result: { sessionId } } = await client.send('Target.attachToTarget', { targetId: `climanager-tab-${tabId}`, flatten: true })
+        const title = await client.send('Runtime.evaluate', { expression: 'document.title', returnByValue: true }, sessionId)
+        expect(title.result.result.value).toBe('CDP page')
+        expect(title.sessionId).toBe(sessionId)
+        await client.send('Runtime.evaluate', { expression: "document.getElementById('name').value='Ada'; document.getElementById('add').click()" }, sessionId)
+        expect((await client.send('Runtime.evaluate', { expression: "document.getElementById('out').textContent", returnByValue: true }, sessionId)).result.result.value).toBe('Hi Ada')
+        const picture = await client.send('Page.captureScreenshot', {}, sessionId)
+        expect(Buffer.from(picture.result.data, 'base64').subarray(1, 4).toString()).toBe('PNG')
+        // what the gate refuses at attach, CDP may not do either
+        expect((await client.send('Page.navigate', { url: 'file:///etc/hosts' }, sessionId)).error?.message).toContain('Only http and https')
+        expect((await client.send('Target.createTarget', { url: server.url })).error).toBeTruthy()
+        expect((await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' })).error).toBeTruthy()
+
+        // the person sees who is using it, over CDP
+        await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T476 agent', cdp: true })
+        await page.locator('[data-page-tab="app:browser"]').click()
+        await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveAttribute('data-in-use', 'T476 agent')
+        await shot(page, 't476-in-use')
+
+        // another session waits, and an idle timer does not take it from a connected client
+        const refused = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        expect(refused.status).toBe(409)
+        expect(refused.json.error?.code ?? refused.json.code).toBe('tab_in_use')
+
+        // releasing ends the connection and the token; the other session then gets its own endpoint
+        expect((await agent('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(200)
+        await client.closed
+        await expect(CdpClient.open(endpoint)).rejects.toThrow('HTTP 404')
+        const second = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        expect(second.status).toBe(200)
+        expect(second.json.endpoint).not.toBe(endpoint)
+        const otherClient = await CdpClient.open(second.json.endpoint)
+        const attached = await otherClient.send('Target.attachToTarget', { targetId: `climanager-tab-${tabId}`, flatten: true })
+        expect((await otherClient.send('Runtime.evaluate', { expression: '1 + 1', returnByValue: true }, attached.result.sessionId)).result.result.value).toBe(2)
+
+        // the person takes it back: the client is dropped
+        await page.locator(`[data-browser-tab="${tabId}"] [data-browser-tab-release]`).click()
+        await otherClient.closed
+        await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toBeNull()
+    })
+
+    test('agent-browser drives the tab through the endpoint (as Orca hands it AGENT_BROWSER_CDP)', async () => {
+        const binary = agentBrowserPath()
+        test.skip(!binary, 'agent-browser is not on PATH')
+        test.setTimeout(150_000)
+        server = await startServer()
+        const apiHome = temp('climanager-t476-api-')
+        const folder = temp('climanager-t476-ws-')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t476', name: 'T476 project', path: folder, sessions: [{ id: 's-t476-agent', name: 'T476 agent' }] }], {
+            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: apiHome }
+        })
+        const agent = await controlApi(apiHome, 's-t476-agent')
+        const tabId = (await agent('POST', '/v1/browser/tabs', { url: server.url })).json.id as string
+        const { endpoint } = (await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)).json as { endpoint: string }
+        const name = `t476-${process.pid}-${Date.now()}`
+        const run = (...args: string[]): { status: number | null; out: string } => {
+            const result = spawnSync(binary!, ['--session', name, ...args], { encoding: 'utf-8', timeout: 60_000, env: { ...process.env, AGENT_BROWSER_CDP: endpoint } })
+            return { status: result.status, out: `${result.stdout}\n${result.stderr}` }
+        }
+        try {
+            const title = run('get', 'title')
+            expect(title.out, title.out).toContain('CDP page')
+            const snapshot = run('snapshot', '-i')
+            expect(snapshot.out, snapshot.out).toMatch(/textbox[^\n]*@?e\d+|ref=e\d+/i)
+            const fill = run('fill', '#name', 'Grace')
+            expect(fill.status, fill.out).toBe(0)
+            const click = run('click', '#add')
+            expect(click.status, click.out).toBe(0)
+            const out = run('get', 'text', '#out')
+            expect(out.out, out.out).toContain('Hi Grace')
+        } finally {
+            spawnSync(binary!, ['--session', name, 'close'], { encoding: 'utf-8', timeout: 20_000, env: { ...process.env, AGENT_BROWSER_CDP: endpoint } })
+        }
+    })
+})

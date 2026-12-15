@@ -168,13 +168,22 @@ in Settings.
 ## Browser
 
 The Browser tab (decision [0026](../decisions/0026-browser-tab-in-its-own-partition.md)) holds real web pages in their own
-partition. An agent opens its own tab and drives it; it may drive a tab of the person's only after the person gives it to that
-session (the tab's session picker). Code: `src/main/browser/` · `ControlApiService.*Browser*` · renderer
-`components/Browser/`. Tests: `t473-browser-tab.spec.ts`, `t474-browser-login-import.spec.ts`.
+partition. Any session uses any tab, one at a time, through the REST verbs below or — as Orca does — the tab's own CDP endpoint
+with agent-browser or Playwright. Code: `src/main/browser/` (`cdp/` is the proxy) · `ControlApiService.*Browser*` · renderer
+`components/Browser/`. Tests: `t473-browser-tab.spec.ts`, `t474-browser-login-import.spec.ts`, `t476-browser-cdp.spec.ts`.
+
+```sh
+EP=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" \
+  "$URL/v1/browser/tabs/$TAB/cdp" | jq -r .endpoint)
+AGENT_BROWSER_CDP=$EP agent-browser --session "$CLIMANAGER_SESSION_ID" snapshot -i
+AGENT_BROWSER_CDP=$EP agent-browser --session "$CLIMANAGER_SESSION_ID" click @e3
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" "$URL/v1/browser/tabs/$TAB/claim"
+```
 
 | Rule | |
 |---|---|
-| Who drives | A caller with `X-Caller-Session` drives tabs whose `sessionId` is that session — the ones it opened, or one the person gave it. A caller without the header drives only tabs the API opened without one. Others: `409 not_your_tab`. `yours` on every tab says it |
+| Who drives | Anyone, one at a time. Opening, reading, acting on or asking CDP for a tab holds it for the caller (`X-Caller-Session`, else the client name); another caller gets `409 tab_in_use` naming the holder. The hold ends on `DELETE …/claim`, after 60 s with no command and no CDP client, when the holder's session closes, or when the person clicks the tab's badge. `inUse` and `yours` on every tab say it |
+| CDP | `POST …/cdp` → `{ endpoint: ws://127.0.0.1:<port>/<token>, httpEndpoint }` (also `/json/version`, `/json/list`). One client; a new hold gets a new token and drops the old client. Origin or a foreign Host → 403, wrong token → 404. Refused inside: `Page.navigate` to a non-http(s) address, new targets or browser contexts, download behaviour, `Browser.close` |
 | Addresses | http(s) only (`localhost:3000` → `http://`, a bare host → `https://`); others `400 bad_url`. A page's own navigation to `file:`, `javascript:` or a custom scheme is stopped |
 | Refs | `snapshot` numbers the interactive elements (`@e1` …, 300 at most, text 4000 chars, no password values); refs are valid until the next snapshot or navigation (`409 stale_ref`) |
 | Limits | 20 tabs (`409 too_many_tabs`). A tab is a page drawn by the app's Browser tab (opened in the background): reading or driving waits up to 15 s for it to attach |
@@ -186,6 +195,8 @@ session (the tab's session picker). Code: `src/main/browser/` · `ControlApiServ
 | POST | `/v1/browser/tabs` | `url`, `tags?`, `activate?` | `201 Tab` (belongs to the caller's session) |
 | GET | `/v1/browser/tabs/:tab/snapshot` | — | `{ tab, url, title, elements: [{ ref, tag, name, role?, type?, value?, href?, disabled? }], text }` |
 | GET | `/v1/browser/tabs/:tab/screenshot` | — | `{ tab, path, width, height }` — a PNG in `userData/browser-shots` (0600) |
+| POST | `/v1/browser/tabs/:tab/cdp` | — | `{ tab, endpoint, httpEndpoint }` — holds the tab |
+| DELETE | `/v1/browser/tabs/:tab/claim` | — | `Tab` — lets go (only the holder; `409 tab_in_use` for others) |
 | POST | `/v1/browser/tabs/:tab/navigate` | `url` | `Tab` |
 | POST | `/v1/browser/tabs/:tab/click` | `ref` | `Tab` |
 | POST | `/v1/browser/tabs/:tab/fill` | `ref`, `text` | `Tab` — focuses the field, selects it, inserts the text |
@@ -193,9 +204,9 @@ session (the tab's session picker). Code: `src/main/browser/` · `ControlApiServ
 | POST | `/v1/browser/tabs/:tab/tags` | `tags` | `Tab` |
 | DELETE | `/v1/browser/tabs/:tab` | — | the closed `Tab` |
 
-`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, active, yours }`. MCP: `browser_tabs`,
-`browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_press`, `browser_navigate`, `browser_screenshot`,
-`browser_close`. The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
+`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, active, inUse: { by, sessionId, since, cdp } | null, yours }`.
+MCP: `browser_tabs`, `browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_press`, `browser_navigate`,
+`browser_screenshot`, `browser_cdp`, `browser_release`, `browser_close`. The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
 
 ## Inbox
 

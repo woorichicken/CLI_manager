@@ -51,7 +51,7 @@ import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 import { hookSaysRunning } from './hookRunning'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
-import { openerLabel, type BrowserOpener, type BrowserTab } from '../shared/browser'
+import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
 
 const DEFAULT_QUIET_MS = 1500
 
@@ -444,12 +444,14 @@ export interface ApiBrowserTab {
     loading: boolean
     openedBy: BrowserOpener
     openedByLabel: string
-    /** The session the tab belongs to (null = the person's): only that session's agent may drive it. */
+    /** The session the tab is for (where a pick goes first); any session may use the tab while nobody else is. */
     sessionId: string | null
     sessionName: string | null
     tags: string[]
     active: boolean
-    /** Whether the caller of this request may drive it. */
+    /** Who is using it now; others are refused (409 tab_in_use) until it is released or idles. */
+    inUse: { by: string; sessionId: string | null; since: string; cdp: boolean } | null
+    /** The caller is the one using it. */
     yours: boolean
 }
 
@@ -724,7 +726,12 @@ export class ControlApiService {
         }
     }
 
-    private describeBrowserTab(browser: BrowserService, tab: BrowserTab, activeId: string | null, caller?: string): ApiBrowserTab {
+    private browserHolder(browser: BrowserService, caller: string | undefined, client: string): BrowserHolder {
+        if (caller && this.findSession(caller)) return { key: `session:${caller}`, label: browser.sessionLabel(caller), sessionId: caller }
+        return { key: `api:${client}`, label: client, sessionId: null }
+    }
+
+    private describeBrowserTab(browser: BrowserService, tab: BrowserTab, activeId: string | null, holder: BrowserHolder): ApiBrowserTab {
         return {
             id: tab.id,
             url: tab.url,
@@ -736,64 +743,84 @@ export class ControlApiService {
             sessionName: tab.sessionId ? browser.sessionLabel(tab.sessionId) : null,
             tags: [...tab.tags],
             active: tab.id === activeId,
-            yours: browser.canDrive(tab, caller)
+            inUse: tab.inUse ? { by: tab.inUse.label, sessionId: tab.inUse.sessionId, since: new Date(tab.inUse.since).toISOString(), cdp: tab.inUse.cdp } : null,
+            yours: tab.inUse?.key === holder.key
         }
     }
 
-    listBrowserTabs(caller?: string): Promise<{ tabs: ApiBrowserTab[]; activeId: string | null }> {
+    listBrowserTabs(caller: string | undefined, client = 'api'): Promise<{ tabs: ApiBrowserTab[]; activeId: string | null }> {
         return this.browserCall((browser) => {
+            const holder = this.browserHolder(browser, caller, client)
             const state = browser.state()
-            return { tabs: state.tabs.map((tab) => this.describeBrowserTab(browser, tab, state.activeId, caller)), activeId: state.activeId }
+            return { tabs: state.tabs.map((tab) => this.describeBrowserTab(browser, tab, state.activeId, holder)), activeId: state.activeId }
         })
     }
 
     openBrowserTab(input: { url: unknown; tags?: unknown; activate?: unknown; client: string; caller?: string }): Promise<ApiBrowserTab> {
         return this.browserCall((browser) => {
             if (typeof input.url !== 'string') throw new ControlApiError(400, 'bad_request', 'url is required.')
-            const opener: BrowserOpener = input.caller && this.findSession(input.caller)
-                ? { kind: 'session', sessionId: input.caller, name: browser.sessionLabel(input.caller) }
+            const holder = this.browserHolder(browser, input.caller, input.client)
+            const opener: BrowserOpener = holder.sessionId
+                ? { kind: 'session', sessionId: holder.sessionId, name: holder.label }
                 : { kind: 'api', client: input.client }
             const tab = browser.open({ url: input.url, opener, tags: input.tags, activate: input.activate === true })
-            return this.describeBrowserTab(browser, tab, browser.state().activeId, input.caller)
+            browser.claim(tab.id, holder)
+            return this.describeBrowserTab(browser, tab, browser.state().activeId, holder)
         })
     }
 
     browserTabAction(
         id: string,
-        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown },
-        caller?: string
+        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown } | { kind: 'release' },
+        caller: string | undefined,
+        client = 'api'
     ): Promise<ApiBrowserTab> {
         return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
             const text = (value: unknown, name: string): string => {
                 if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', `${name} is required.`)
                 return value
             }
-            browser.driven(id, caller)
-            if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'))
-            else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), caller)
-            else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), caller)
-            else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), caller)
-            else if (action.kind === 'tags') browser.setTags(id, action.tags)
+            if (action.kind === 'tags') browser.setTags(id, action.tags)
+            else if (action.kind === 'release') browser.release(id, holder.key)
+            else if (action.kind === 'navigate') {
+                browser.claim(id, holder)
+                await browser.navigate(id, text(action.url, 'url'))
+            } else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
+            else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), holder)
+            else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
             else {
-                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, caller)
+                browser.claim(id, holder)
+                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
                 browser.close(id)
                 return tab
             }
-            return this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, caller)
+            return this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
         })
     }
 
-    browserSnapshot(id: string, caller?: string): Promise<unknown> {
+    browserSnapshot(id: string, caller: string | undefined, client = 'api'): Promise<unknown> {
         return this.browserCall(async (browser) => {
-            const { tab, ...snapshot } = await browser.snapshot(id, caller)
-            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, caller), ...snapshot }
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, ...snapshot } = await browser.snapshot(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...snapshot }
         })
     }
 
-    browserScreenshot(id: string, caller?: string): Promise<unknown> {
+    browserScreenshot(id: string, caller: string | undefined, client = 'api'): Promise<unknown> {
         return this.browserCall(async (browser) => {
-            const { tab, ...shot } = await browser.screenshot(id, caller)
-            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, caller), ...shot }
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, ...shot } = await browser.screenshot(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...shot }
+        })
+    }
+
+    /** Orca's way in: the tab's own CDP endpoint, for agent-browser (`AGENT_BROWSER_CDP`) or Playwright `connectOverCDP`. */
+    browserCdp(id: string, caller: string | undefined, client = 'api'): Promise<{ tab: ApiBrowserTab; endpoint: string; httpEndpoint: string }> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, endpoint, httpEndpoint } = await browser.cdp(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), endpoint, httpEndpoint }
         })
     }
 

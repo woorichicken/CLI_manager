@@ -4,6 +4,8 @@
 export const BROWSER_PARTITION = 'persist:climanager-browser'
 
 export const BROWSER_TAB_LIMIT = 20
+/** A claim with no CDP client lasts this long after its last command. */
+export const BROWSER_CLAIM_IDLE_MS = 60_000
 
 export type BrowserOpener = { kind: 'person' } | { kind: 'session'; sessionId: string; name: string } | { kind: 'api'; client: string }
 
@@ -14,10 +16,28 @@ export interface BrowserTab {
     favicon: string | null
     loading: boolean
     openedBy: BrowserOpener
-    /** The session the tab belongs to: a pick goes there first, and that session's agent may drive the tab. */
+    /** The session the tab is for: a pick goes there first. Any session may use any tab, one at a time (`inUse`). */
     sessionId: string | null
     tags: string[]
     openedAt: number
+    inUse: BrowserTabUse | null
+}
+
+/** Who is using the tab now: others are refused until it is released, its CDP client leaves and it idles, or its session ends. */
+export interface BrowserTabUse {
+    /** `session:<id>` or `api:<client>`. */
+    key: string
+    label: string
+    sessionId: string | null
+    since: number
+    /** A CDP client is connected. */
+    cdp: boolean
+}
+
+export interface BrowserHolder {
+    key: string
+    label: string
+    sessionId: string | null
 }
 
 export interface BrowserState {
@@ -112,6 +132,8 @@ export interface BrowserWindowApi {
     navigate: (id: string, url: string) => Promise<BrowserResult<BrowserTab>>
     history: (id: string, direction: 'back' | 'forward' | 'reload') => Promise<BrowserResult<void>>
     assign: (id: string, sessionId: string | null) => Promise<BrowserResult<BrowserTab>>
+    /** The person takes the tab back from whoever is using it. */
+    release: (id: string) => Promise<BrowserResult<BrowserTab>>
     setTags: (id: string, tags: string[]) => Promise<BrowserResult<BrowserTab>>
     attach: (id: string, webContentsId: number) => Promise<BrowserResult<boolean>>
     pick: (id: string) => Promise<BrowserResult<BrowserPick | null>>
