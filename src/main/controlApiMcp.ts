@@ -232,7 +232,8 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 url: { type: 'string', description: 'http or https address; localhost:5173 is fine.' },
-                tags: { type: 'array', items: { type: 'string' }, description: 'Short labels shown on the tab.' }
+                tags: { type: 'array', items: { type: 'string' }, description: 'Short labels shown on the tab.' },
+                name: { type: 'string', description: 'A name for the tab in the person\'s tab row (default: the page title).' }
             },
             required: ['url']
         }
@@ -276,6 +277,11 @@ const TOOLS: ToolDefinition[] = [
         name: 'browser_cdp',
         description: "Hold a tab and get its own Chrome DevTools Protocol endpoint (ws://127.0.0.1:<port>/<token>), as Orca does. Use it with agent-browser: `AGENT_BROWSER_CDP=<endpoint> agent-browser --session <name> snapshot` (click @e1, fill, get text, screenshot …), or Playwright `chromium.connectOverCDP(httpEndpoint)`. One client at a time; the token ends when you release the tab.",
         inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_rename',
+        description: 'Name a Browser tab in the person\'s tab row (an empty name goes back to the page title). Holds the tab, like any action.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, name: { type: 'string' } }, required: ['tab_id', 'name'] }
     },
     {
         name: 'browser_release',
@@ -813,7 +819,7 @@ async function callTool(
         case 'browser_tabs':
             return JSON.stringify(await service.listBrowserTabs(caller, client), null, 1)
         case 'browser_open':
-            return JSON.stringify(await service.openBrowserTab({ url: str(args, 'url', true), tags: args.tags, client, caller }), null, 1)
+            return JSON.stringify(await service.openBrowserTab({ url: str(args, 'url', true), tags: args.tags, name: args.name, client, caller }), null, 1)
         case 'browser_snapshot':
             return JSON.stringify(await service.browserSnapshot(str(args, 'tab_id', true)!, caller, client), null, 1)
         case 'browser_click':
@@ -828,6 +834,8 @@ async function callTool(
             return JSON.stringify(await service.browserScreenshot(str(args, 'tab_id', true)!, caller, client), null, 1)
         case 'browser_cdp':
             return JSON.stringify(await service.browserCdp(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_rename':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'name', name: typeof args.name === 'string' ? args.name : undefined }, caller, client), null, 1)
         case 'browser_release':
             return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'release' }, caller, client), null, 1)
         case 'browser_close':

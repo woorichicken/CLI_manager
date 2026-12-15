@@ -19,14 +19,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
-### T149 「tab shortcuts」가 긴 묶음 실행에서만 한 번 실패 — 사이드바로 연 s-2 의 ⌘⇧P
-- Discovered: 2026-12-15 Browser 탭 회귀 묶음(T484·T485·T486·T15·T207·T235·T272·T237·T300·T149·T219·T74, 38건)에서 35 통과 · 1 실패.
-- Evidence: `t149-session-tabs.spec.ts:615` — 사이드바로 s-2·s-3 을 연 뒤 ⌘⇧P 로 고정, 기대 `['s-1','s-2','s-3']` 인데 s-2 가 빠짐(임시 탭이 s-3 으로 갈아 끼워진 듯). 같은 빌드에서 단독·3회 반복은 통과, origin/main 빌드(`CLIMANAGER_TEST_APP_ROOT`)도 단독 통과. 로그 `/tmp/inapp-1215-regress.log`.
-- Why deferred: 이 브랜치가 건드린 길(탭 줄의 앱 탭 `add`)과 겹치지 않고 단독으로는 재현이 안 된다.
-- Trigger: 이 시험이 묶음에서 다시 실패할 때.
-- Fix direction: 시험이 ⌘⇧P 직전에 `visibleSession` 만 보지 말고 그 탭이 임시 탭으로 보이는지(`previewTabs`)까지 기다린다.
-- Owner: 없음
-
 ### Browser 탭 다음 조각 — 링크 연결·다운로드·탭 저장·폰
 - Discovered: 2026-12-15 Browser 탭 1차(결정 0026)를 만들며 범위 밖으로 둔 것.
 - Evidence: 터미널·Chat 의 http 링크는 여전히 기본 브라우저(`shell.openExternal`)로 간다 · 다운로드는 Electron 기본 저장 창(`will-download` 처리 없음 — `browserSetup.ts`) · 탭 목록은 메모리만(`BrowserService`, 재시작하면 없음 — 쿠키는 파티션에 남음) · 탭 태그는 API(`/tags`)로만 바뀌고 사람이 고치는 칸이 없다 · 폰엔 Browser 가 없고 원격 Chat 파일은 폰에서 글 그대로(`phoneChatTransport` 에 `fetchRemoteFile` 없음).

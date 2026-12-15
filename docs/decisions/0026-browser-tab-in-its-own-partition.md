@@ -33,8 +33,11 @@ The same day the person asked that a remote session's Chat open the files it nam
   `clipboard-sanitized-write` and `fullscreen` are granted; camera, notifications, location and the rest are refused. Pop-ups open
   as a new tab; a navigation to `file:`, `javascript:` or a custom scheme is stopped in main.
 - **Main holds the tab list** (`BrowserService`, 20 at most, not saved): url, title, who opened it (`person` · `session` · `api`),
-  the session it is for, tags, and who is using it now. The tab strip shows «by <session> · #tag» and an «in use» badge. The renderer draws one webview per
-  tab and tells main its `webContents` id after attach; main checks it is a webview of the main window in the partition.
+  the session it is for, tags, a name, and who is using it now. **Each page is a tab of its own in the main tab row**
+  (`app:browser:<id>`, review 12-15 — not a strip inside one Browser tab): it shows the name (else the page title), an «in use»
+  badge that takes it back, closes the page on ×/⌘W, and is renamed by a double-click (`POST …/name` for an agent); the toolbar
+  says «by <session> · #tag». One host draws every page's webview (a webview that moves reloads) and tells main its
+  `webContents` id after attach; main checks it is a webview of the main window in the partition.
 - **Any session uses any tab, one at a time.** The first caller to read, act on, open or ask CDP for a tab holds it
   (`inUse`: `session:<id>` or `api:<client>`); another gets 409 `tab_in_use` naming the holder. The hold ends when the holder
   releases it (`DELETE …/claim`), when it has no CDP client and sends nothing for 60 s, when its session closes, or when the
@@ -75,11 +78,11 @@ The same day the person asked that a remote session's Chat open the files it nam
 ## Consequences
 
 - A page in the Browser is a real site with network and cookies — unlike a report frame (0013), which stays as it is.
-- The Browser tab is an app page tab (`app:browser`): one, not saved, opened by the header button or when an agent opens a tab.
-  An agent's tab opens it in the background.
+- A web page is an app page tab (`app:browser:<id>`), not saved, opened by the header button (a blank page when there is none)
+  or the toolbar's +; an agent's page joins the row in the background. A pick can also be copied as text instead of put in a box.
 - A download uses Electron's default save dialog: the person chooses or cancels.
 - Copied cookies are the person's sessions: any session can act as them on that site through any tab. That is why import names
-  sites, and why the strip says who is using a tab.
+  sites, and why each page's tab says who is using it.
 - A CDP client can do what DevTools can in that page (read its storage, run script, put a local file in an upload field). The token
   is only on this Mac's loopback and only for the holder — but the holder is named by `X-Caller-Session`, which the Control API
   does not authenticate (0005/0006: whoever has the API token is trusted), and callers without a session share `api:<client>`.

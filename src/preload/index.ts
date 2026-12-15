@@ -33,6 +33,7 @@ const browser: BrowserWindowApi = {
     assign: (id, sessionId) => ipcRenderer.invoke('browser-assign', id, sessionId),
     release: (id) => ipcRenderer.invoke('browser-release', id),
     setTags: (id, tags) => ipcRenderer.invoke('browser-tags', id, tags),
+    rename: (id, name) => ipcRenderer.invoke('browser-rename', id, name),
     attach: (id, webContentsId) => ipcRenderer.invoke('browser-attach', id, webContentsId),
     pick: (id) => ipcRenderer.invoke('browser-pick', id),
     cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id),

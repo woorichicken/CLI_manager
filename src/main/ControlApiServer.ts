@@ -414,7 +414,7 @@ export class ControlApiServer {
             // the in-app Browser (decision 0026): any session uses any tab, one at a time
             route('GET', '/v1/browser/tabs', ({ caller, client }) => service.listBrowserTabs(caller, client)),
             route('POST', '/v1/browser/tabs', async ({ body, client, caller }) =>
-                created(await service.openBrowserTab({ url: body.url, tags: body.tags, activate: body.activate, client, caller }))
+                created(await service.openBrowserTab({ url: body.url, tags: body.tags, name: body.name, activate: body.activate, client, caller }))
             ),
             route('GET', '/v1/browser/tabs/:tab/snapshot', ({ params, caller, client }) => service.browserSnapshot(params.tab, caller, client)),
             route('GET', '/v1/browser/tabs/:tab/screenshot', ({ params, caller, client }) => service.browserScreenshot(params.tab, caller, client)),
@@ -424,6 +424,7 @@ export class ControlApiServer {
             route('POST', '/v1/browser/tabs/:tab/fill', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'fill', ref: body.ref, text: body.text }, caller, client)),
             route('POST', '/v1/browser/tabs/:tab/press', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'press', key: body.key }, caller, client)),
             route('POST', '/v1/browser/tabs/:tab/tags', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'tags', tags: body.tags }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/name', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'name', name: body.name }, caller, client)),
             route('DELETE', '/v1/browser/tabs/:tab/claim', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'release' }, caller, client)),
             route('DELETE', '/v1/browser/tabs/:tab', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'close' }, caller, client)),
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>

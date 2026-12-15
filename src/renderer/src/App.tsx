@@ -73,8 +73,9 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, BROWSER_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
-import { BrowserPage, type BrowserSessionChoice } from './components/Browser/BrowserPage'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
+import { browserTabLabel } from '../../shared/browser'
 import { appendDraft } from './components/ChatView/draftStore'
 import { chatAgentOf } from '../../shared/conversation'
 import { BoardPage } from './components/Board/BoardPage'
@@ -194,12 +195,41 @@ function App() {
     // plugins (decision 0016): their panels open beside the session as one more pane
     const { overview: pluginsOverview } = usePlugins()
     // …or as a tab of their own, in front of the sessions (review 11-30)
-    const pluginTabs = usePluginTabs(pluginsOverview)
-    // an agent can open a Browser tab while the page is closed: the page joins the tab row in the back (decision 0026)
-    const addPageTab = pluginTabs.add
-    useEffect(() => window.api.browser.onState((state) => {
-        if (state.tabs.length > 0) addPageTab(BROWSER_TAB_ID, 'Browser')
-    }), [addPageTab])
+    const closeBrowserPage = useCallback((pageId: string) => {
+        const webTab = browserTabOfPage(pageId)
+        if (webTab) void window.api.browser.close(webTab)
+    }, [])
+    const pluginTabs = usePluginTabs(pluginsOverview, closeBrowserPage)
+    // every web page is a tab of its own in this row, an agent's in the back (decision 0026, review 12-15)
+    const browserState = useBrowserState()
+    const syncBrowserPages = pluginTabs.syncBrowser
+    useEffect(() => {
+        syncBrowserPages(browserState.tabs.map((tab) => ({ id: browserPageId(tab.id), title: browserTabLabel(tab) })))
+    }, [browserState.tabs, syncBrowserPages])
+    const shownBrowserTab = browserTabOfPage(pluginTabs.activeId)
+    const openBrowserPage = pluginTabs.open
+    // a page that opens a pop-up while the Browser is in front shows it, as main made it the active tab
+    const lastBrowserActive = useRef<string | null>(null)
+    useEffect(() => {
+        const next = browserState.activeId
+        if (next === lastBrowserActive.current) return
+        lastBrowserActive.current = next
+        const tab = browserState.tabs.find((entry) => entry.id === next)
+        if (tab && shownBrowserTab && shownBrowserTab !== tab.id) openBrowserPage(browserPageId(tab.id), browserTabLabel(tab))
+    }, [browserState, shownBrowserTab, openBrowserPage])
+    const openBlankBrowserTab = useCallback(async () => {
+        const result = await window.api.browser.open('about:blank')
+        if (result.ok) openBrowserPage(browserPageId(result.ok.id), browserTabLabel(result.ok))
+    }, [openBrowserPage])
+    const toggleBrowser = (): void => {
+        if (shownBrowserTab) {
+            pluginTabs.hide()
+            return
+        }
+        const tab = browserState.tabs.find((entry) => entry.id === browserState.activeId) ?? browserState.tabs.at(-1)
+        if (tab) openBrowserPage(browserPageId(tab.id), browserTabLabel(tab))
+        else void openBlankBrowserTab()
+    }
     // Width of the terminal area, so a split pane wide enough can carry the single-view header (report 08343040).
     const [splitAreaWidth, setSplitAreaWidth] = useState(0)
     const splitAreaObserver = useRef<ResizeObserver | null>(null)
@@ -2487,8 +2517,8 @@ function App() {
                                 )}
                                 {showHeaderButton('browser') && (
                                 <button
-                                    onClick={() => pluginTabs.activeId === BROWSER_TAB_ID ? pluginTabs.hide() : pluginTabs.open(BROWSER_TAB_ID, 'Browser')}
-                                    className={`h-7 w-7 hidden sm:flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === BROWSER_TAB_ID ? 'bg-white/10' : ''}`}
+                                    onClick={toggleBrowser}
+                                    className={`h-7 w-7 hidden sm:flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${shownBrowserTab ? 'bg-white/10' : ''}`}
                                     title="Browser"
                                     data-browser-button
                                 >
@@ -2536,7 +2566,10 @@ function App() {
                         compact={Boolean(splitLayout)}
                         // a renamed tab is one the person means to keep
                         onRename={(id, name) => { sessionTabs.keepTab(id); return renameSessionById(id, name) }}
-                        pages={pluginTabs.tabs.map((tab) => ({ id: tab.pluginId, title: tab.title, slot: tab.slot }))}
+                        pages={pluginTabs.tabs.map((tab) => {
+                            const webTab = browserTabOfPage(tab.pluginId)
+                            return { id: tab.pluginId, title: tab.title, slot: tab.slot, browser: webTab ? browserState.tabs.find((entry) => entry.id === webTab) : undefined }
+                        })}
                         activePageId={pluginTabs.activeId}
                         onSelectPage={(pluginId) => {
                             const tab = pluginTabs.tabs.find((entry) => entry.pluginId === pluginId)
@@ -2668,15 +2701,6 @@ function App() {
                                 onBack={pluginTabs.hide}
                                 reveal={loopReveal}
                             />
-                        ) : tab.pluginId === BROWSER_TAB_ID ? (
-                            <BrowserPage
-                                key={tab.pluginId}
-                                active={tab.pluginId === pluginTabs.activeId}
-                                sessions={browserSessions}
-                                onBack={pluginTabs.hide}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
-                                onInsert={insertBrowserPick}
-                            />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage
                                 key={tab.pluginId}
@@ -2690,6 +2714,18 @@ function App() {
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                             />
                         ))}
+                        {/* One host for every web page's tab: a webview never moves, so a page never reloads */}
+                        {browserState.tabs.length > 0 && (
+                            <BrowserPage
+                                active={shownBrowserTab !== null}
+                                shownId={shownBrowserTab}
+                                state={browserState}
+                                sessions={browserSessions}
+                                onBack={pluginTabs.hide}
+                                onNewTab={() => void openBlankBrowserTab()}
+                                onInsert={insertBrowserPick}
+                            />
+                        )}
 
                         {/* Split View Headers Only - z-20 to be above terminals */}
                         {splitLayout && splitLayout.sessionIds.length > 0 && (

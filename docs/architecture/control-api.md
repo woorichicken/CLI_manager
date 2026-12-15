@@ -192,7 +192,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMA
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/v1/browser/tabs` | — | `{ tabs: Tab[], activeId }` |
-| POST | `/v1/browser/tabs` | `url`, `tags?`, `activate?` | `201 Tab` (belongs to the caller's session) |
+| POST | `/v1/browser/tabs` | `url`, `tags?`, `name?`, `activate?` | `201 Tab` (belongs to the caller's session) |
 | GET | `/v1/browser/tabs/:tab/snapshot` | — | `{ tab, url, title, elements: [{ ref, tag, name, role?, type?, value?, href?, disabled? }], text }` |
 | GET | `/v1/browser/tabs/:tab/screenshot` | — | `{ tab, path, width, height }` — a PNG in `userData/browser-shots` (0600) |
 | POST | `/v1/browser/tabs/:tab/cdp` | — | `{ tab, endpoint, httpEndpoint }` — holds the tab |
@@ -202,11 +202,12 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMA
 | POST | `/v1/browser/tabs/:tab/fill` | `ref`, `text` | `Tab` — focuses the field, selects it, inserts the text |
 | POST | `/v1/browser/tabs/:tab/press` | `key` (`Enter` `Tab` `Escape` `Backspace` `Delete` arrows `Home` `End` `PageUp` `PageDown` `Space`) | `Tab` |
 | POST | `/v1/browser/tabs/:tab/tags` | `tags` | `Tab` — holds the tab |
+| POST | `/v1/browser/tabs/:tab/name` | `name` (string; `""` clears it) | `Tab` — holds the tab; the person's tab row shows the name |
 | DELETE | `/v1/browser/tabs/:tab` | — | the closed `Tab` |
 
-`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, active, inUse: { by, sessionId, since, cdp } | null, yours }`.
+`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, name, active, inUse: { by, sessionId, since, cdp } | null, yours }`.
 MCP: `browser_tabs`, `browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_press`, `browser_navigate`,
-`browser_screenshot`, `browser_cdp`, `browser_release`, `browser_close`. The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
+`browser_screenshot`, `browser_cdp`, `browser_rename`, `browser_release`, `browser_close` (`browser_open` takes `name`). The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
 
 ## Inbox
 

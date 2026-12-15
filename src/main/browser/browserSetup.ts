@@ -92,6 +92,7 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     })
     handle('browser-assign', (id, sessionId) => service.assign(String(id), typeof sessionId === 'string' && sessionId ? sessionId : null))
     handle('browser-tags', (id, tags) => service.setTags(String(id), tags))
+    handle('browser-rename', (id, name) => service.rename(String(id), name))
     handle('browser-release', (id) => service.release(String(id)))
     handle('browser-attach', (id, contentsId) => service.attach(String(id), typeof contentsId === 'number' ? webContents.fromId(contentsId) : undefined))
     handle('browser-pick', (id) => service.pick(String(id)))

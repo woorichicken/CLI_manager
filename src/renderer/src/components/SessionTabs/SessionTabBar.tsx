@@ -4,6 +4,7 @@ import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from '../Sidebar/SessionItem'
 import { SessionTabMenu, type SessionTabMenuActions } from './SessionTabMenu'
 import { PageTab } from './PageTab'
+import type { BrowserTab } from '../../../../shared/browser'
 import { RemoteHostMark } from '../RemoteHostMark'
 import { moveInTabRow, splitTabRow, tabRow, type PageTabSlot } from '../../../../shared/sessionTabs'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
@@ -38,7 +39,7 @@ interface SessionTabBarProps {
      * App pages that are not sessions (a plugin's panel, decision 0016; the Board, the Map …): after the session tabs,
      * or where the person dragged them (`slot`, fb-1203 d9eeace2).
      */
-    pages?: { id: string; title: string; slot?: PageTabSlot }[]
+    pages?: { id: string; title: string; slot?: PageTabSlot; browser?: BrowserTab }[]
     /** The page in front of the sessions — then no session tab is the active one. */
     activePageId?: string | null
     onSelectPage?: (id: string) => void
@@ -167,6 +168,7 @@ export function SessionTabBar({ tabs, activeId, visibleIds, onSelect, onClose, o
                             key={page.id}
                             id={page.id}
                             title={page.title}
+                            browser={page.browser}
                             active={page.id === activePageId}
                             onSelect={onSelectPage}
                             onClose={onClosePage}
@@ -243,7 +245,7 @@ interface SessionTabProps {
     onFinishRename: (name: string | null) => void
 }
 
-function TabNameInput({ name, onFinish }: { name: string; onFinish: (name: string | null) => void }): React.ReactElement {
+export function TabNameInput({ name, onFinish, label = 'Session name' }: { name: string; onFinish: (name: string | null) => void; label?: string }): React.ReactElement {
     const field = useRef<HTMLInputElement>(null)
     const done = useRef(false)
     const openedAt = useRef(Date.now())
@@ -257,7 +259,7 @@ function TabNameInput({ name, onFinish }: { name: string; onFinish: (name: strin
         <input
             ref={field}
             data-session-tab-rename
-            aria-label="Session name"
+            aria-label={label}
             defaultValue={name}
             className="flex-1 min-w-0 select-text bg-black/40 border border-white/20 rounded px-1 text-xs text-white outline-none focus:border-blue-400"
             onClick={(event) => event.stopPropagation()}

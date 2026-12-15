@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Bot, Crosshair, Globe, Plus, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Copy, Crosshair, Globe, Plus, RotateCw } from 'lucide-react'
 import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
@@ -14,10 +14,14 @@ export interface BrowserSessionChoice {
 
 interface BrowserPageProps {
     active: boolean
+    /** The web tab whose tab in the main row is in front (each page has its own tab there). */
+    shownId: string | null
+    state: BrowserState
     /** Every session a tab can belong to; the ones with `chat` can take a pick. */
     sessions: BrowserSessionChoice[]
     onBack: () => void
-    onClose: () => void
+    /** A blank tab, shown in front. */
+    onNewTab: () => void
     /** Puts the words in the session's input box without sending them, and shows the session. */
     onInsert: (sessionId: string, text: string) => void
 }
@@ -41,15 +45,18 @@ export function useBrowserState(): BrowserState {
     return state
 }
 
-export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: BrowserPageProps) {
+export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab, onInsert }: BrowserPageProps) {
     const root = useRef<HTMLDivElement>(null)
-    const state = useBrowserState()
     const [picking, setPicking] = useState(false)
     const [pick, setPick] = useState<{ tabId: string; pick: BrowserPick } | null>(null)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active && !picking && !pick, onBack)
 
-    const activeTab = state.tabs.find((tab) => tab.id === state.activeId) ?? null
+    const activeTab = state.tabs.find((tab) => tab.id === shownId) ?? null
+    // main's active tab follows the tab row: a pick, the address bar and the API's `active` all mean the one in front
+    useEffect(() => {
+        if (active && shownId) void window.api.browser.select(shownId)
+    }, [active, shownId])
 
     const startPick = useCallback(async () => {
         if (!activeTab || picking) return
@@ -84,13 +91,12 @@ export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: Bro
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            <BrowserTabStrip state={state} onClose={onClose} />
-            <BrowserToolbar tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} />
+            <BrowserToolbar tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
             <div className="relative flex-1 min-h-0" data-browser-viewport>
                 {state.tabs.map((tab) => (
-                    <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === state.activeId} retained={tab.inUse !== null} />
+                    <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === shownId} retained={tab.inUse !== null} />
                 ))}
-                {state.tabs.length === 0 && <EmptyBrowser />}
+                {!activeTab && <EmptyBrowser />}
                 {picking && (
                     <div data-browser-picking className="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded bg-amber-500/90 text-black text-xs shadow">
                         Click an element on the page · Esc to cancel
@@ -113,87 +119,15 @@ export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: Bro
     )
 }
 
-function BrowserTabStrip({ state, onClose }: { state: BrowserState; onClose: () => void }) {
-    return (
-        <div className="flex items-center gap-1 px-2 h-9 border-b border-white/10 shrink-0 overflow-x-auto" data-browser-tabs>
-            {state.tabs.map((tab) => (
-                <BrowserTabChip key={tab.id} tab={tab} active={tab.id === state.activeId} />
-            ))}
-            <button
-                type="button"
-                className="h-7 w-7 flex items-center justify-center rounded hover:bg-white/10 shrink-0"
-                title="New tab"
-                data-browser-new-tab
-                onClick={() => void window.api.browser.open('about:blank')}
-            >
-                <Plus size={14} className="text-gray-400" />
-            </button>
-            <div className="flex-1" />
-            <button type="button" className="h-7 w-7 flex items-center justify-center rounded hover:bg-white/10 shrink-0" title="Close the Browser page" onClick={onClose}>
-                <X size={14} className="text-gray-400" />
-            </button>
-        </div>
-    )
-}
-
-function BrowserTabChip({ tab, active }: { tab: BrowserTab; active: boolean }) {
-    const by = openerLabel(tab.openedBy)
-    const meta = [`by ${by}`, ...tab.tags.map((tag) => `#${tag}`)].join(' · ')
-    return (
-        <div
-            role="tab"
-            aria-selected={active}
-            data-browser-tab={tab.id}
-            data-opened-by={tab.openedBy.kind}
-            data-session={tab.sessionId ?? undefined}
-            data-in-use={tab.inUse ? tab.inUse.label : undefined}
-            title={`${tab.title}\n${tab.url}\n${meta}${tab.inUse ? `\nIn use by ${tab.inUse.label}${tab.inUse.cdp ? ' (CDP)' : ''}` : ''}`}
-            onClick={() => void window.api.browser.select(tab.id)}
-            onAuxClick={(event) => { if (event.button === 1) void window.api.browser.close(tab.id) }}
-            className={`group flex items-center gap-1.5 h-7 pl-2 pr-1 rounded min-w-[120px] max-w-[300px] cursor-pointer select-none shrink-0 ${active ? 'bg-white/10 text-white' : 'text-gray-400 hover:bg-white/5'}`}
-        >
-            <Globe size={12} className={tab.loading ? 'animate-pulse text-blue-300 shrink-0' : 'text-gray-500 shrink-0'} />
-            <span className="flex flex-col min-w-0 leading-tight">
-                <span className="truncate text-xs" data-browser-tab-title>{tab.title || tab.url}</span>
-                <span className="truncate text-[10px] text-gray-500" data-browser-tab-meta>{meta}</span>
-            </span>
-            {tab.inUse && (
-                <button
-                    type="button"
-                    data-browser-tab-release
-                    title={`In use by ${tab.inUse.label}${tab.inUse.cdp ? ' over CDP' : ''} — other sessions wait. Click to take it back.`}
-                    className="ml-1 shrink-0 flex items-center gap-1 h-5 px-1.5 rounded bg-amber-500/15 text-amber-300 text-[10px] hover:bg-amber-500/25"
-                    onClick={(event) => {
-                        event.stopPropagation()
-                        void window.api.browser.release(tab.id)
-                    }}
-                >
-                    <Bot size={10} />
-                    <span className="max-w-[72px] truncate">{tab.inUse.label}</span>
-                </button>
-            )}
-            <button
-                type="button"
-                aria-label="Close tab"
-                className="ml-auto h-5 w-5 flex items-center justify-center rounded hover:bg-white/10 opacity-60 group-hover:opacity-100"
-                onClick={(event) => {
-                    event.stopPropagation()
-                    void window.api.browser.close(tab.id)
-                }}
-            >
-                <X size={11} />
-            </button>
-        </div>
-    )
-}
-
-function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick }: {
+function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick, onNewTab }: {
     tab: BrowserTab | null
     picking: boolean
     sessions: BrowserSessionChoice[]
     onPick: () => void
     onCancelPick: () => void
+    onNewTab: () => void
 }) {
+    const meta = tab ? [`by ${openerLabel(tab.openedBy)}`, ...tab.tags.map((tag) => `#${tag}`)].join(' · ') : ''
     const [address, setAddress] = useState(tab?.url ?? '')
     const [error, setError] = useState<string | null>(null)
     const editing = useRef(false)
@@ -240,6 +174,7 @@ function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick }: {
                     title={error ?? undefined}
                 />
             </form>
+            {tab && <span className="text-[11px] text-gray-500 truncate max-w-[160px] shrink-0" data-browser-tab-meta title={meta}>{meta}</span>}
             <select
                 data-browser-session
                 disabled={!tab}
@@ -265,6 +200,9 @@ function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick }: {
             >
                 <Crosshair size={13} />
                 {picking ? 'Cancel' : 'Pick'}
+            </button>
+            <button type="button" className={button} title="New tab" data-browser-new-tab onClick={onNewTab}>
+                <Plus size={14} className="text-gray-300" />
             </button>
         </div>
     )
@@ -305,7 +243,7 @@ function EmptyBrowser() {
     return (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-gray-500 text-sm" data-browser-empty>
             <Globe size={28} className="text-gray-600" />
-            <p>Type an address above, or press + for a tab.</p>
+            <p>Type an address above.</p>
             <p className="text-xs text-gray-600">Its own cookies — separate from the app and from Chrome.</p>
         </div>
     )
@@ -319,6 +257,16 @@ function PickSheet({ pick, defaultSessionId, sessions, onCancel, onInsert }: {
     onInsert: (sessionId: string, comment: string) => void
 }) {
     const [comment, setComment] = useState('')
+    const [copied, setCopied] = useState<'done' | 'failed' | null>(null)
+    const copy = async (): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(pickMessage(pick, comment))
+            setCopied('done')
+        } catch {
+            setCopied('failed')
+        }
+        window.setTimeout(() => setCopied(null), 1500)
+    }
     const [sessionId, setSessionId] = useState(defaultSessionId && sessions.some((entry) => entry.id === defaultSessionId) ? defaultSessionId : sessions[0]?.id ?? '')
     const box = useRef<HTMLTextAreaElement>(null)
     useEffect(() => box.current?.focus(), [])
@@ -360,6 +308,17 @@ function PickSheet({ pick, defaultSessionId, sessions, onCancel, onInsert }: {
                     ))}
                 </select>
                 <button type="button" className="h-7 px-3 rounded text-xs text-gray-300 hover:bg-white/10" onClick={onCancel}>Cancel</button>
+                <button
+                    type="button"
+                    data-browser-pick-copy
+                    data-copied={copied ?? undefined}
+                    onClick={() => void copy()}
+                    className="h-7 px-3 flex items-center gap-1 rounded text-xs text-gray-200 border border-white/15 hover:bg-white/10"
+                    title="Copy the element and your comment as text, to paste anywhere"
+                >
+                    {copied === 'done' ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
+                    {copied === 'done' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy'}
+                </button>
                 <button
                     type="button"
                     data-browser-pick-insert

@@ -5,6 +5,7 @@ import type { WebContents } from 'electron'
 import {
     BROWSER_CLAIM_IDLE_MS,
     BROWSER_TAB_LIMIT,
+    cleanBrowserName,
     cleanBrowserTags,
     isAllowedBrowserUrl,
     normalizeBrowserUrl,
@@ -43,6 +44,7 @@ export interface OpenTabInput {
     opener: BrowserOpener
     sessionId?: string | null
     tags?: unknown
+    name?: unknown
     activate?: boolean
 }
 
@@ -107,6 +109,7 @@ export class BrowserService {
             openedBy: input.opener,
             sessionId: input.sessionId ?? (input.opener.kind === 'session' ? input.opener.sessionId : null),
             tags: cleanBrowserTags(input.tags),
+            name: cleanBrowserName(input.name),
             openedAt: this.now(),
             inUse: null
         }
@@ -141,6 +144,13 @@ export class BrowserService {
     assign(id: string, sessionId: string | null): BrowserTab {
         const tab = this.tab(id)
         tab.sessionId = sessionId
+        this.changed()
+        return tab
+    }
+
+    rename(id: string, name: unknown): BrowserTab {
+        const tab = this.tab(id)
+        tab.name = cleanBrowserName(name)
         this.changed()
         return tab
     }

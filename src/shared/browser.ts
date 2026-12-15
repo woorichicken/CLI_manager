@@ -19,6 +19,8 @@ export interface BrowserTab {
     /** The session the tab is for: a pick goes there first. Any session may use any tab, one at a time (`inUse`). */
     sessionId: string | null
     tags: string[]
+    /** A name the person or an agent gave the tab; the tab row shows it instead of the page title. */
+    name: string | null
     openedAt: number
     inUse: BrowserTabUse | null
 }
@@ -101,6 +103,21 @@ export function cleanBrowserTags(raw: unknown): string[] {
     return tags
 }
 
+export const BROWSER_NAME_MAX = 80
+
+export function cleanBrowserName(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null
+    const name = raw.replace(/\s+/g, ' ').trim().slice(0, BROWSER_NAME_MAX)
+    return name || null
+}
+
+/** What the tab row calls a tab: its name, else the page title, else the address. */
+export function browserTabLabel(tab: Pick<BrowserTab, 'name' | 'title' | 'url'>): string {
+    if (tab.name) return tab.name
+    if (!tab.url || tab.url === 'about:blank') return 'New tab'
+    return tab.title || tab.url
+}
+
 export function openerLabel(opener: BrowserOpener): string {
     if (opener.kind === 'person') return 'you'
     if (opener.kind === 'session') return opener.name
@@ -135,6 +152,8 @@ export interface BrowserWindowApi {
     /** The person takes the tab back from whoever is using it. */
     release: (id: string) => Promise<BrowserResult<BrowserTab>>
     setTags: (id: string, tags: string[]) => Promise<BrowserResult<BrowserTab>>
+    /** An empty name clears it: the tab is called by its page title again. */
+    rename: (id: string, name: string) => Promise<BrowserResult<BrowserTab>>
     attach: (id: string, webContentsId: number) => Promise<BrowserResult<boolean>>
     pick: (id: string) => Promise<BrowserResult<BrowserPick | null>>
     cancelPick: (id: string) => Promise<BrowserResult<void>>

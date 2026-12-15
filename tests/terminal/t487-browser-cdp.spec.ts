@@ -291,7 +291,7 @@ test.describe('T487 Browser tab CDP', () => {
 
         // the person sees who is using it, over CDP
         await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T487 agent', cdp: true })
-        await page.locator('[data-page-tab="app:browser"]').click()
+        await page.locator(`[data-page-tab="app:browser:${tabId}"]`).click()
         await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveAttribute('data-in-use', 'T487 agent')
         await shot(page, 't487-in-use')
         // with the idle limit at 1.5 s, a connected client keeps the hold

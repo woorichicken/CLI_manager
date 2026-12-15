@@ -448,6 +448,8 @@ export interface ApiBrowserTab {
     sessionId: string | null
     sessionName: string | null
     tags: string[]
+    /** The tab's name in the tab row (null: the page title is shown). */
+    name: string | null
     active: boolean
     /** Who is using it now; others are refused (409 tab_in_use) until it is released or idles. */
     inUse: { by: string; sessionId: string | null; since: string; cdp: boolean } | null
@@ -742,6 +744,7 @@ export class ControlApiService {
             sessionId: tab.sessionId,
             sessionName: tab.sessionId ? browser.sessionLabel(tab.sessionId) : null,
             tags: [...tab.tags],
+            name: tab.name,
             active: tab.id === activeId,
             inUse: tab.inUse ? { by: tab.inUse.label, sessionId: tab.inUse.sessionId, since: new Date(tab.inUse.since).toISOString(), cdp: tab.inUse.cdp } : null,
             yours: tab.inUse?.key === holder.key
@@ -756,14 +759,15 @@ export class ControlApiService {
         })
     }
 
-    openBrowserTab(input: { url: unknown; tags?: unknown; activate?: unknown; client: string; caller?: string }): Promise<ApiBrowserTab> {
+    openBrowserTab(input: { url: unknown; tags?: unknown; name?: unknown; activate?: unknown; client: string; caller?: string }): Promise<ApiBrowserTab> {
         return this.browserCall((browser) => {
             if (typeof input.url !== 'string') throw new ControlApiError(400, 'bad_request', 'url is required.')
             const holder = this.browserHolder(browser, input.caller, input.client)
             const opener: BrowserOpener = holder.sessionId
                 ? { kind: 'session', sessionId: holder.sessionId, name: holder.label }
                 : { kind: 'api', client: input.client }
-            const tab = browser.open({ url: input.url, opener, tags: input.tags, activate: input.activate === true })
+            if (input.name !== undefined && typeof input.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name must be a string.')
+            const tab = browser.open({ url: input.url, opener, tags: input.tags, name: input.name, activate: input.activate === true })
             browser.claim(tab.id, holder)
             return this.describeBrowserTab(browser, tab, browser.state().activeId, holder)
         })
@@ -771,7 +775,7 @@ export class ControlApiService {
 
     browserTabAction(
         id: string,
-        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown } | { kind: 'release' },
+        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown } | { kind: 'name'; name: unknown } | { kind: 'release' },
         caller: string | undefined,
         client = 'api'
     ): Promise<ApiBrowserTab> {
@@ -784,6 +788,10 @@ export class ControlApiService {
             if (action.kind === 'tags') {
                 browser.claim(id, holder)
                 browser.setTags(id, action.tags)
+            } else if (action.kind === 'name') {
+                if (typeof action.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name is required (an empty string clears it).')
+                browser.claim(id, holder)
+                browser.rename(id, action.name)
             } else if (action.kind === 'release') browser.release(id, holder.key)
             else if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'), holder)
             else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
