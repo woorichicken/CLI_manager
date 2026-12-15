@@ -90,6 +90,8 @@ import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import { setupBrowser } from './browser/browserSetup'
+import type { BrowserService } from './browser/BrowserService'
 import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
@@ -775,7 +777,10 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
 
 let pluginManager: PluginManager | null = null
 
+let browserService: BrowserService | null = null
+
 const controlApiService = new ControlApiService({
+    browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     store,
     terminals: terminalManager,
@@ -815,6 +820,7 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        browserService?.forgetSession(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
@@ -1667,6 +1673,8 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             sandbox: false,
             contextIsolation: true,
             nodeIntegration: false,
+            // the Browser tab (decision 0025); main's will-attach-webview decides what each <webview> may be
+            webviewTag: true,
             zoomFactor: 1,  // 줌 팩터를 1로 고정
             backgroundThrottling: !isTestHeadless
         }
@@ -1910,6 +1918,10 @@ app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
     setupDocPreview()
+    browserService = setupBrowser({
+        mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+        sessionName: sessionNameOf
+    })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
     pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
         for (const ws of store.get('workspaces') as Workspace[]) {

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
+import type { BrowserState, BrowserWindowApi } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
@@ -17,7 +18,27 @@ import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../s
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 // Custom APIs for renderer
+const browser: BrowserWindowApi = {
+    state: () => ipcRenderer.invoke('browser-state'),
+    onState: (listener) => {
+        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)
+        ipcRenderer.on('browser-state', wrapped)
+        return () => ipcRenderer.removeListener('browser-state', wrapped)
+    },
+    open: (url) => ipcRenderer.invoke('browser-open', url),
+    close: (id) => ipcRenderer.invoke('browser-close', id),
+    select: (id) => ipcRenderer.invoke('browser-select', id),
+    navigate: (id, url) => ipcRenderer.invoke('browser-navigate', id, url),
+    history: (id, direction) => ipcRenderer.invoke('browser-history', id, direction),
+    assign: (id, sessionId) => ipcRenderer.invoke('browser-assign', id, sessionId),
+    setTags: (id, tags) => ipcRenderer.invoke('browser-tags', id, tags),
+    attach: (id, webContentsId) => ipcRenderer.invoke('browser-attach', id, webContentsId),
+    pick: (id) => ipcRenderer.invoke('browser-pick', id),
+    cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id)
+}
+
 const api = {
+    browser,
     getWorkspaces: (): Promise<Workspace[]> => ipcRenderer.invoke('get-workspaces'),
     syncWorktreeWorkspaces: (): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
         ipcRenderer.invoke('sync-worktree-workspaces'),

@@ -1,6 +1,6 @@
 import React from 'react'
-import { Columns3, Monitor, Puzzle, Repeat, Share2, X, type LucideIcon } from 'lucide-react'
-import { BOARD_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
+import { Columns3, Globe, Monitor, Puzzle, Repeat, Share2, X, type LucideIcon } from 'lucide-react'
+import { BOARD_TAB_ID, BROWSER_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 
 /** Same width rule as a session tab (SessionTabBar's TAB_WIDTH). */
 const TAB_WIDTH = 'flex-none min-w-[80px] max-w-[200px]'
@@ -11,7 +11,8 @@ export const APP_PAGES: Readonly<Record<string, { icon: LucideIcon; about: strin
     [MAP_TAB_ID]: { icon: Share2, about: 'who opened whom' },
     [MONITOR_TAB_ID]: { icon: Monitor, about: "this Mac's CPU, memory, disk and queues" },
     [PLUGINS_TAB_ID]: { icon: Puzzle, about: 'install, browse and turn plugins on or off' },
-    [LOOP_TAB_ID]: { icon: Repeat, about: 'promoted /loop terminals and Autocron jobs' }
+    [LOOP_TAB_ID]: { icon: Repeat, about: 'promoted /loop terminals and Autocron jobs' },
+    [BROWSER_TAB_ID]: { icon: Globe, about: 'web pages you and your agents share' }
 }
 
 interface PageTabProps {

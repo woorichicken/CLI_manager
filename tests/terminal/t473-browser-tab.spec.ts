@@ -1,0 +1,285 @@
+import { test, expect, type Page } from '@playwright/test'
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+import type { AddressInfo } from 'net'
+import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
+
+/**
+ * T473 — the in-app Browser tab (decision 0025, after Orca's per-worktree browser). A local http server stands in for a
+ * dev server. Judged at the ends: the page's own title (what its script could reach), main's cookie stores, the files
+ * a screenshot writes, the Control API's answers and the session's saved Chat draft.
+ */
+
+const SHOTS = process.env.T473_SHOTS
+const LABEL = process.env.T473_LABEL ?? 'after'
+
+async function shot(page: Page, name: string): Promise<void> {
+    if (!SHOTS) return
+    fs.mkdirSync(SHOTS, { recursive: true })
+    await page.screenshot({ path: path.join(SHOTS, `${LABEL}-${name}.png`) })
+}
+
+const PAGE = `<!doctype html><html><head><title>pending</title></head><body style="margin:0;font:16px sans-serif">
+<button id="big" style="position:fixed;left:20px;top:20px;width:200px;height:80px;background:#2563eb;color:#fff">Pay now</button>
+<div style="position:fixed;left:20px;top:120px">
+  <input id="name" placeholder="Your name"> <button id="add" onclick="document.getElementById('out').textContent='Hello ' + document.getElementById('name').value">Add</button>
+  <p id="out">nobody yet</p>
+  <a id="popup" href="/second" target="_blank">open second</a>
+  <a id="file" href="file:///etc/hosts">local file</a>
+</div>
+<script>
+  document.cookie = 't473=browser-only; path=/';
+  document.title = 'T473 page api:' + typeof window.api + ' require:' + typeof require + ' process:' + typeof process;
+</script></body></html>`
+
+async function startServer(): Promise<{ url: string; close: () => Promise<void> }> {
+    const server = http.createServer((req, res) => {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        if (req.url?.startsWith('/second')) res.end('<!doctype html><title>Second page</title><p>second</p>')
+        else res.end(PAGE)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    return { url: `http://127.0.0.1:${port}/`, close: () => new Promise((resolve) => server.close(() => resolve())) }
+}
+
+async function controlApi(home: string, caller?: string): Promise<(method: string, route: string, body?: object) => Promise<{ status: number; json: any }>> {
+    const file = path.join(home, 'control-api.json')
+    await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
+    const discovery = JSON.parse(fs.readFileSync(file, 'utf-8')) as { url: string; token: string }
+    return async (method, route, body) => {
+        const headers: Record<string, string> = { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't473' }
+        if (caller) headers['X-Caller-Session'] = caller
+        const res = await fetch(discovery.url + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+        const text = await res.text()
+        return { status: res.status, json: text ? JSON.parse(text) : null }
+    }
+}
+
+const tabChips = (page: Page) => page.locator('[data-browser-tab]')
+
+test.describe('T473 in-app Browser tab', () => {
+    let ctx: LaunchResult | undefined
+    let server: { url: string; close: () => Promise<void> } | undefined
+    const temps: string[] = []
+    const temp = (prefix: string): string => {
+        const made = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+        temps.push(made)
+        return made
+    }
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = undefined
+        await server?.close()
+        server = undefined
+        for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true })
+    })
+
+    test('person: header button → address → the page loads in its own sandboxed, separate-cookie tab', async () => {
+        test.setTimeout(120_000)
+        server = await startServer()
+        const folder = temp('climanager-t473-ws-')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t473', name: 'T473 project', path: folder, sessions: [{ id: 's-t473-shell', name: 'T473 shell' }] }], {
+            settings: { showHomeWorkspace: false }
+        })
+        const { page, app } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+
+        await page.locator('[data-browser-button]').click()
+        await expect(page.locator('[data-browser-page][data-active="true"]')).toBeVisible()
+        await expect(page.locator('[data-page-tab="app:browser"]')).toHaveCount(1)
+        await expect(page.locator('[data-browser-empty]')).toBeVisible()
+        await shot(page, 'empty')
+
+        await page.locator('[data-browser-address]').fill(server.url.replace('http://', ''))
+        await page.locator('[data-browser-address]').press('Enter')
+        // the page's own script wrote what it could reach: nothing of the app, no Node
+        await expect(tabChips(page).first().locator('[data-browser-tab-title]')).toHaveText('T473 page api:undefined require:undefined process:undefined', { timeout: 20_000 })
+        await expect(tabChips(page).first().locator('[data-browser-tab-meta]')).toHaveText('by you')
+        await expect(tabChips(page).first()).toHaveAttribute('data-opened-by', 'person')
+        await shot(page, 'loaded')
+
+        // its cookie lives in the Browser's store only
+        const cookies = await app.evaluate(async ({ session }) => ({
+            browser: (await session.fromPartition('persist:climanager-browser').cookies.get({})).map((c) => c.name),
+            app: (await session.defaultSession.cookies.get({})).map((c) => c.name)
+        }))
+        expect(cookies.browser).toContain('t473')
+        expect(cookies.app).not.toContain('t473')
+
+        // the guest really is sandboxed with no preload, whatever the window asked for
+        const guest = await app.evaluate(({ webContents }) => {
+            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview')
+            if (!found) return null
+            const prefs = (found as unknown as { getLastWebPreferences?: () => Record<string, unknown> }).getLastWebPreferences?.() ?? {}
+            return { sandbox: prefs.sandbox, nodeIntegration: prefs.nodeIntegration, contextIsolation: prefs.contextIsolation, preload: prefs.preload ?? null }
+        })
+        expect(guest).toEqual({ sandbox: true, nodeIntegration: false, contextIsolation: true, preload: null })
+
+        // a page cannot attach a webview of its own kind: a second <webview> outside our partition is refused by main
+        const refused = await page.evaluate(async () => {
+            const element = document.createElement('webview') as HTMLElement & { src: string }
+            element.setAttribute('partition', 'persist:somewhere-else')
+            element.setAttribute('src', 'about:blank')
+            document.body.appendChild(element)
+            await new Promise((resolve) => setTimeout(resolve, 1500))
+            const id = (element as unknown as { getWebContentsId?: () => number }).getWebContentsId
+            let attached = true
+            try { id?.call(element) } catch { attached = false }
+            element.remove()
+            return attached
+        })
+        expect(refused).toBe(false)
+
+        // target=_blank becomes a second tab in the strip, not a window
+        // Playwright lists each <webview> as a page too: count Electron's windows
+        const windowCount = (): Promise<number> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+        const windowsBefore = await windowCount()
+        await app.evaluate(async ({ webContents }) => {
+            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview')
+            await found?.executeJavaScript(`document.getElementById('popup').click()`, true)
+        })
+        await expect(tabChips(page)).toHaveCount(2, { timeout: 10_000 })
+        await expect(tabChips(page).nth(1).locator('[data-browser-tab-title]')).toHaveText('Second page', { timeout: 15_000 })
+        expect(await windowCount()).toBe(windowsBefore)
+
+        // a file: link does not navigate
+        await tabChips(page).first().click()
+        await app.evaluate(async ({ webContents }) => {
+            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().endsWith('/'))
+            await found?.executeJavaScript(`document.getElementById('file').click()`, true)
+        })
+        await page.waitForTimeout(800)
+        const urls = await app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getType() === 'webview').map((c) => c.getURL()))
+        expect(urls.some((url) => url.startsWith('file:'))).toBe(false)
+
+        // Esc from the page sends it back; the tab row keeps it
+        await page.locator('[data-browser-page]').focus()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
+        await expect(page.locator('[data-page-tab="app:browser"]')).toHaveCount(1)
+    })
+
+    test('agent: its own tab is drivable over the Control API, the person’s is not until given', async () => {
+        test.setTimeout(150_000)
+        server = await startServer()
+        const apiHome = temp('climanager-t473-api-')
+        const folder = temp('climanager-t473-ws-')
+        ctx = await launchAppWithWorkspaces([{
+            id: 'ws-t473', name: 'T473 project', path: folder,
+            sessions: [{ id: 's-t473-agent', name: 'T473 agent' }, { id: 's-t473-other', name: 'T473 other' }]
+        }], {
+            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: apiHome }
+        })
+        const { page, userDataDir } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        const agent = await controlApi(apiHome, 's-t473-agent')
+        const other = await controlApi(apiHome, 's-t473-other')
+        const anonymous = await controlApi(apiHome)
+
+        // the page is closed: opening a tab puts the Browser in the tab row, in the back
+        const opened = await agent('POST', '/v1/browser/tabs', { url: server.url, tags: ['qa'] })
+        expect(opened.status).toBe(201)
+        expect(opened.json).toMatchObject({ sessionId: 's-t473-agent', openedByLabel: 'T473 agent', tags: ['qa'], yours: true })
+        const tabId = opened.json.id as string
+        await expect(page.locator('[data-page-tab="app:browser"]')).toHaveCount(1)
+        await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
+
+        // snapshot (waits for the tab to load in the back) → fill → click → the page changed
+        await expect.poll(async () => (await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).json?.title, { timeout: 20_000 }).toContain('T473 page')
+        const snap = (await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).json
+        const input = snap.elements.find((element: { tag: string; name: string }) => element.tag === 'input')
+        const add = snap.elements.find((element: { tag: string; name: string }) => element.name === 'Add')
+        expect(input?.ref).toMatch(/^@e\d+$/)
+        expect(add?.ref).toMatch(/^@e\d+$/)
+        expect((await agent('POST', `/v1/browser/tabs/${tabId}/fill`, { ref: input.ref, text: 'Robin' })).status).toBe(200)
+        expect((await agent('POST', `/v1/browser/tabs/${tabId}/click`, { ref: add.ref })).status).toBe(200)
+        await expect.poll(async () => (await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).json.text, { timeout: 10_000 }).toContain('Hello Robin')
+
+        // another session, and a caller without one, may not drive it
+        const refusedOther = await other('POST', `/v1/browser/tabs/${tabId}/click`, { ref: add.ref })
+        expect(refusedOther.status).toBe(409)
+        expect(refusedOther.json.error?.code ?? refusedOther.json.code).toBe('not_your_tab')
+        expect((await anonymous('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(409)
+        expect((await agent('POST', `/v1/browser/tabs/${tabId}/navigate`, { url: 'file:///etc/hosts' })).status).toBe(400)
+
+        // the tab row shows who opened it
+        await page.locator('[data-page-tab="app:browser"]').click()
+        const chip = page.locator(`[data-browser-tab="${tabId}"]`)
+        await expect(chip.locator('[data-browser-tab-meta]')).toHaveText('by T473 agent · #qa')
+        await expect(chip).toHaveAttribute('data-session', 's-t473-agent')
+        await shot(page, 'agent-tab')
+
+        // screenshot: a PNG on this Mac, 0600
+        const picture = await agent('GET', `/v1/browser/tabs/${tabId}/screenshot`)
+        expect(picture.status).toBe(200)
+        expect(picture.json.path.startsWith(userDataDir)).toBe(true)
+        expect(fs.statSync(picture.json.path).mode & 0o777).toBe(0o600)
+        expect(fs.readFileSync(picture.json.path).subarray(1, 4).toString()).toBe('PNG')
+
+        // the person's own tab: listed, not drivable — until the person gives it to the session
+        await page.locator('[data-browser-new-tab]').click()
+        await page.locator('[data-browser-address]').fill(server.url + 'second')
+        await page.locator('[data-browser-address]').press('Enter')
+        const list = (await agent('GET', '/v1/browser/tabs')).json
+        const mine = list.tabs.find((tab: { id: string }) => tab.id !== tabId)
+        expect(mine).toMatchObject({ openedBy: { kind: 'person' }, sessionId: null, yours: false })
+        expect((await agent('GET', `/v1/browser/tabs/${mine.id}/snapshot`)).status).toBe(409)
+        await page.locator('[data-browser-session]').selectOption('s-t473-agent')
+        await expect.poll(async () => (await agent('GET', `/v1/browser/tabs/${mine.id}/snapshot`)).json?.title, { timeout: 15_000 }).toBe('Second page')
+
+        // close: gone from the API and the strip
+        expect((await agent('DELETE', `/v1/browser/tabs/${tabId}`)).status).toBe(200)
+        await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveCount(0)
+        expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(404)
+    })
+
+    test('pick: point at an element → its description lands in the session’s input box, not sent', async () => {
+        test.setTimeout(120_000)
+        server = await startServer()
+        const folder = temp('climanager-t473-ws-')
+        ctx = await launchAppWithWorkspaces([{
+            id: 'ws-t473', name: 'T473 project', path: folder,
+            sessions: [{ id: 's-t473-shell', name: 'T473 shell' }, { id: 's-t473-claude', name: 'T473 claude', cliToolName: 'claude' }]
+        }], { settings: { showHomeWorkspace: false } })
+        const { page } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+
+        await page.locator('[data-browser-button]').click()
+        await page.locator('[data-browser-address]').fill(server.url)
+        await page.locator('[data-browser-address]').press('Enter')
+        await expect(tabChips(page).first().locator('[data-browser-tab-title]')).toContainText('T473 page', { timeout: 20_000 })
+
+        await page.locator('[data-browser-pick]').click()
+        await expect(page.locator('[data-browser-picking]')).toBeVisible()
+        const box = await page.locator(`[data-browser-webview]`).first().boundingBox()
+        expect(box).not.toBeNull()
+        await page.waitForTimeout(300)
+        await page.mouse.move(box!.x + 100, box!.y + 55)
+        await page.mouse.move(box!.x + 120, box!.y + 60)
+        await page.mouse.click(box!.x + 120, box!.y + 60)
+        const sheet = page.locator('[data-browser-pick-sheet]')
+        await expect(sheet).toBeVisible({ timeout: 10_000 })
+        await expect(sheet).toContainText('Pay now')
+        // only agent sessions are offered
+        await expect(sheet.locator('[data-browser-pick-session] option')).toHaveText(['T473 claude'])
+        await sheet.locator('[data-browser-pick-comment]').fill('Make it fit on a phone')
+        await shot(page, 'pick-sheet')
+        await sheet.locator('[data-browser-pick-insert]').click()
+
+        // the session is on screen and its Chat draft holds the pick — nothing was sent
+        await expect(page.locator('[data-browser-page][data-active="true"]')).toHaveCount(0)
+        const draft = await page.evaluate(() => (JSON.parse(localStorage.getItem('chat-drafts') ?? '{}') as Record<string, string>)['s-t473-claude'] ?? '')
+        expect(draft).toContain(`From the in-app browser — ${server.url}`)
+        expect(draft).toContain('Element: button "Pay now"')
+        expect(draft).toContain('#big')
+        expect(draft).toContain('> Make it fit on a phone')
+        const screenshotLine = draft.split('\n').find((line) => line.startsWith('Screenshot: '))
+        expect(screenshotLine).toBeTruthy()
+        expect(fs.existsSync(screenshotLine!.slice('Screenshot: '.length))).toBe(true)
+        await shot(page, 'after-insert')
+    })
+})

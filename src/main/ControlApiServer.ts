@@ -411,6 +411,19 @@ export class ControlApiServer {
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),
             route('GET', '/v1/plugins', () => service.listPlugins()),
+            // the in-app Browser (decision 0025): an agent drives only the tabs its session opened or was given
+            route('GET', '/v1/browser/tabs', ({ caller }) => service.listBrowserTabs(caller)),
+            route('POST', '/v1/browser/tabs', async ({ body, client, caller }) =>
+                created(await service.openBrowserTab({ url: body.url, tags: body.tags, activate: body.activate, client, caller }))
+            ),
+            route('GET', '/v1/browser/tabs/:tab/snapshot', ({ params, caller }) => service.browserSnapshot(params.tab, caller)),
+            route('GET', '/v1/browser/tabs/:tab/screenshot', ({ params, caller }) => service.browserScreenshot(params.tab, caller)),
+            route('POST', '/v1/browser/tabs/:tab/navigate', ({ params, body, caller }) => service.browserTabAction(params.tab, { kind: 'navigate', url: body.url }, caller)),
+            route('POST', '/v1/browser/tabs/:tab/click', ({ params, body, caller }) => service.browserTabAction(params.tab, { kind: 'click', ref: body.ref }, caller)),
+            route('POST', '/v1/browser/tabs/:tab/fill', ({ params, body, caller }) => service.browserTabAction(params.tab, { kind: 'fill', ref: body.ref, text: body.text }, caller)),
+            route('POST', '/v1/browser/tabs/:tab/press', ({ params, body, caller }) => service.browserTabAction(params.tab, { kind: 'press', key: body.key }, caller)),
+            route('POST', '/v1/browser/tabs/:tab/tags', ({ params, body, caller }) => service.browserTabAction(params.tab, { kind: 'tags', tags: body.tags }, caller)),
+            route('DELETE', '/v1/browser/tabs/:tab', ({ params, caller }) => service.browserTabAction(params.tab, { kind: 'close' }, caller)),
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
                 service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
             ),

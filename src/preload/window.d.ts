@@ -5,6 +5,7 @@ import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -15,6 +16,7 @@ declare global {
     interface Window {
         electron: ElectronAPI
         api: {
+            browser: BrowserWindowApi
             termDebugEnabled: boolean
             getWorkspaces: () => Promise<Workspace[]>
             syncWorktreeWorkspaces: () => Promise<IPCResult<{ imported: number; removed: number; updated: number }>>

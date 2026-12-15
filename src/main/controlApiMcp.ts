@@ -221,6 +221,58 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: {} }
     },
     {
+        name: 'browser_tabs',
+        description: "List the in-app Browser's tabs: id, url, title, who opened it, the session it belongs to, tags, and whether you may drive it (yours). You drive only tabs your session opened or the person gave to your session.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'browser_open',
+        description: 'Open an http(s) address in a new in-app Browser tab that belongs to your session (send X-Caller-Session). The person sees it in the Browser tab with your session name. Then browser_snapshot → browser_click / browser_fill → browser_snapshot.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                url: { type: 'string', description: 'http or https address; localhost:5173 is fine.' },
+                tags: { type: 'array', items: { type: 'string' }, description: 'Short labels shown on the tab.' }
+            },
+            required: ['url']
+        }
+    },
+    {
+        name: 'browser_snapshot',
+        description: 'Read a tab you may drive: url, title, visible text (first 4000 characters) and its interactive elements with refs (@e1 …). Refs last until the next snapshot or navigation. Password values are never returned.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_click',
+        description: 'Click an element by ref from browser_snapshot (a real mouse click in the tab). Take a new snapshot afterwards.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, ref: { type: 'string' } }, required: ['tab_id', 'ref'] }
+    },
+    {
+        name: 'browser_fill',
+        description: 'Replace the text of an input, textarea or editable element (ref from browser_snapshot) with the given text, typed into the tab.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['tab_id', 'ref', 'text'] }
+    },
+    {
+        name: 'browser_press',
+        description: 'Press one key in the tab: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, PageUp, PageDown, Space.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, key: { type: 'string' } }, required: ['tab_id', 'key'] }
+    },
+    {
+        name: 'browser_navigate',
+        description: 'Load another http(s) address in a tab you may drive.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, url: { type: 'string' } }, required: ['tab_id', 'url'] }
+    },
+    {
+        name: 'browser_screenshot',
+        description: 'Save a PNG of the tab on this Mac and return its path, width and height.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_close',
+        description: 'Close a tab you may drive.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
         name: 'list_plugins',
         description: "List installed CLI Manager plugins: whether the global Plugins switch is on, and each plugin's id, name, version, source, enabled flag, state (off, running, ready, crashed, incompatible, broken), reason, panel/mentions capabilities, and buffered log line count. Read only.",
         inputSchema: { type: 'object', properties: {} }
@@ -748,6 +800,24 @@ async function callTool(
             return JSON.stringify(service.listLoops(), null, 1)
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
+        case 'browser_tabs':
+            return JSON.stringify(await service.listBrowserTabs(caller), null, 1)
+        case 'browser_open':
+            return JSON.stringify(await service.openBrowserTab({ url: str(args, 'url', true), tags: args.tags, client, caller }), null, 1)
+        case 'browser_snapshot':
+            return JSON.stringify(await service.browserSnapshot(str(args, 'tab_id', true)!, caller), null, 1)
+        case 'browser_click':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'click', ref: str(args, 'ref', true) }, caller), null, 1)
+        case 'browser_fill':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'fill', ref: str(args, 'ref', true), text: str(args, 'text', true) }, caller), null, 1)
+        case 'browser_press':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'press', key: str(args, 'key', true) }, caller), null, 1)
+        case 'browser_navigate':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'navigate', url: str(args, 'url', true) }, caller), null, 1)
+        case 'browser_screenshot':
+            return JSON.stringify(await service.browserScreenshot(str(args, 'tab_id', true)!, caller), null, 1)
+        case 'browser_close':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'close' }, caller), null, 1)
         case 'list_plugins':
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':

@@ -50,6 +50,8 @@ import { checkInboxInput, InboxStore } from './InboxStore'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 import { hookSaysRunning } from './hookRunning'
+import { BrowserError, type BrowserService } from './browser/BrowserService'
+import { openerLabel, type BrowserOpener, type BrowserTab } from '../shared/browser'
 
 const DEFAULT_QUIET_MS = 1500
 
@@ -435,7 +437,25 @@ export function localDateKey(date = new Date()): string {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+export interface ApiBrowserTab {
+    id: string
+    url: string
+    title: string
+    loading: boolean
+    openedBy: BrowserOpener
+    openedByLabel: string
+    /** The session the tab belongs to (null = the person's): only that session's agent may drive it. */
+    sessionId: string | null
+    sessionName: string | null
+    tags: string[]
+    active: boolean
+    /** Whether the caller of this request may drive it. */
+    yours: boolean
+}
+
 export interface ControlApiDeps {
+    /** The in-app Browser (decision 0025); absent in builds without it. */
+    browser?: () => BrowserService | null
     resolveAlias?: (name: string) => string | undefined
     store: ControlApiStore
     terminals: TerminalManager
@@ -686,6 +706,95 @@ export class ControlApiService {
             total: masked.length,
             lines: masked.slice(-limit)
         }
+    }
+
+    private browserService(): BrowserService {
+        const browser = this.deps.browser?.()
+        if (!browser) throw new ControlApiError(503, 'browser_unavailable', 'The Browser tab is not available in this build.')
+        return browser
+    }
+
+    private async browserCall<T>(work: (browser: BrowserService) => T | Promise<T>): Promise<T> {
+        const browser = this.browserService()
+        try {
+            return await work(browser)
+        } catch (error) {
+            if (error instanceof BrowserError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
+    }
+
+    private describeBrowserTab(browser: BrowserService, tab: BrowserTab, activeId: string | null, caller?: string): ApiBrowserTab {
+        return {
+            id: tab.id,
+            url: tab.url,
+            title: tab.title,
+            loading: tab.loading,
+            openedBy: tab.openedBy,
+            openedByLabel: openerLabel(tab.openedBy),
+            sessionId: tab.sessionId,
+            sessionName: tab.sessionId ? browser.sessionLabel(tab.sessionId) : null,
+            tags: [...tab.tags],
+            active: tab.id === activeId,
+            yours: browser.canDrive(tab, caller)
+        }
+    }
+
+    listBrowserTabs(caller?: string): Promise<{ tabs: ApiBrowserTab[]; activeId: string | null }> {
+        return this.browserCall((browser) => {
+            const state = browser.state()
+            return { tabs: state.tabs.map((tab) => this.describeBrowserTab(browser, tab, state.activeId, caller)), activeId: state.activeId }
+        })
+    }
+
+    openBrowserTab(input: { url: unknown; tags?: unknown; activate?: unknown; client: string; caller?: string }): Promise<ApiBrowserTab> {
+        return this.browserCall((browser) => {
+            if (typeof input.url !== 'string') throw new ControlApiError(400, 'bad_request', 'url is required.')
+            const opener: BrowserOpener = input.caller && this.findSession(input.caller)
+                ? { kind: 'session', sessionId: input.caller, name: browser.sessionLabel(input.caller) }
+                : { kind: 'api', client: input.client }
+            const tab = browser.open({ url: input.url, opener, tags: input.tags, activate: input.activate === true })
+            return this.describeBrowserTab(browser, tab, browser.state().activeId, input.caller)
+        })
+    }
+
+    browserTabAction(
+        id: string,
+        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown },
+        caller?: string
+    ): Promise<ApiBrowserTab> {
+        return this.browserCall(async (browser) => {
+            const text = (value: unknown, name: string): string => {
+                if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', `${name} is required.`)
+                return value
+            }
+            browser.driven(id, caller)
+            if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'))
+            else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), caller)
+            else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), caller)
+            else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), caller)
+            else if (action.kind === 'tags') browser.setTags(id, action.tags)
+            else {
+                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, caller)
+                browser.close(id)
+                return tab
+            }
+            return this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, caller)
+        })
+    }
+
+    browserSnapshot(id: string, caller?: string): Promise<unknown> {
+        return this.browserCall(async (browser) => {
+            const { tab, ...snapshot } = await browser.snapshot(id, caller)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, caller), ...snapshot }
+        })
+    }
+
+    browserScreenshot(id: string, caller?: string): Promise<unknown> {
+        return this.browserCall(async (browser) => {
+            const { tab, ...shot } = await browser.screenshot(id, caller)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, caller), ...shot }
+        })
     }
 
     async listPluginFeedback(id: string, options: { open?: boolean } = {}): Promise<ApiPluginFeedbackList> {

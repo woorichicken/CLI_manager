@@ -16,7 +16,7 @@ import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, Termina
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
-import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
+import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
 import { SessionViewToggle } from './components/SessionViewToggle'
@@ -73,7 +73,10 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, BROWSER_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { BrowserPage, type BrowserSessionChoice } from './components/Browser/BrowserPage'
+import { appendDraft } from './components/ChatView/draftStore'
+import { chatAgentOf } from '../../shared/conversation'
 import { BoardPage } from './components/Board/BoardPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
@@ -192,6 +195,11 @@ function App() {
     const { overview: pluginsOverview } = usePlugins()
     // …or as a tab of their own, in front of the sessions (review 11-30)
     const pluginTabs = usePluginTabs(pluginsOverview)
+    // an agent can open a Browser tab while the page is closed: the page joins the tab row in the back (decision 0025)
+    const addPageTab = pluginTabs.add
+    useEffect(() => window.api.browser.onState((state) => {
+        if (state.tabs.length > 0) addPageTab(BROWSER_TAB_ID, 'Browser')
+    }), [addPageTab])
     // Width of the terminal area, so a split pane wide enough can carry the single-view header (report 08343040).
     const [splitAreaWidth, setSplitAreaWidth] = useState(0)
     const splitAreaObserver = useRef<ResizeObserver | null>(null)
@@ -1549,6 +1557,20 @@ function App() {
         ]
     }, [workspaces, workspaceOrder, sessionOrders])
 
+    // a pick from the Browser goes to an agent session's Chat input box (decision 0025)
+    const browserSessions = useMemo<BrowserSessionChoice[]>(
+        () => sortedWorkspaces.flatMap((workspace) => (workspace.sessions ?? [])
+            .filter((session) => !session.hidden)
+            .map((session) => ({ id: session.id, name: session.name, chat: chatAgentOf(session.cliToolName) !== null }))),
+        [sortedWorkspaces]
+    )
+    const insertBrowserPick = (sessionId: string, text: string): void => {
+        appendDraft(sessionId, text)
+        setSessionViewMode(sessionId, 'chat')
+        showSessions([sessionId])
+        pluginTabs.hide()
+    }
+
     // Toggle pin state for a workspace
     const handleTogglePin = async (workspaceId: string) => {
         const newPinned = await window.api.togglePinWorkspace(workspaceId)
@@ -2463,6 +2485,16 @@ function App() {
                                     <Repeat size={16} className="text-gray-400" />
                                 </button>
                                 )}
+                                {showHeaderButton('browser') && (
+                                <button
+                                    onClick={() => pluginTabs.activeId === BROWSER_TAB_ID ? pluginTabs.hide() : pluginTabs.open(BROWSER_TAB_ID, 'Browser')}
+                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === BROWSER_TAB_ID ? 'bg-white/10' : ''}`}
+                                    title="Browser"
+                                    data-browser-button
+                                >
+                                    <Globe size={16} className="text-gray-400" />
+                                </button>
+                                )}
                                 {showHeaderButton('systemMonitor') && (
                                 <button
                                     // a tab now (fb-1203 b5891d5d): opens it, or sends it back when it is in front
@@ -2635,6 +2667,15 @@ function App() {
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
                                 reveal={loopReveal}
+                            />
+                        ) : tab.pluginId === BROWSER_TAB_ID ? (
+                            <BrowserPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                sessions={browserSessions}
+                                onBack={pluginTabs.hide}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onInsert={insertBrowserPick}
                             />
                         ) : isAppPageTab(tab.pluginId) ? null : (
                             <PluginTabPage

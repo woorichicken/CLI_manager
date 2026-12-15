@@ -26,6 +26,8 @@ export const MONITOR_TAB_ID = 'app:monitor'
 export const PLUGINS_TAB_ID = 'app:plugins'
 /** The Loop Dashboard as a tab (fb-1204 6a5d4ff2) — it was a window of its own (`?mode=loop`). */
 export const LOOP_TAB_ID = 'app:loop'
+/** The in-app Browser (decision 0025). */
+export const BROWSER_TAB_ID = 'app:browser'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
@@ -63,6 +65,8 @@ export interface PluginTabsApi {
     activeId: string | null
     /** Opens the plugin's page as a tab (or brings its tab to the front). */
     open: (pluginId: string, title: string) => void
+    /** Adds the tab without bringing it to the front (an agent opened a Browser tab while the person works). */
+    add: (pluginId: string, title: string) => void
     /** Closes the tab; the session underneath shows again when it was the one in front. */
     close: (pluginId: string) => void
     /** Sends the page to the back — a session tab, a sidebar row or a link shows a session. */
@@ -95,6 +99,10 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
         setActiveId(pluginId)
     }, [])
 
+    const add = useCallback((pluginId: string, title: string) => {
+        setTabs((current) => (current.some((tab) => tab.pluginId === pluginId) ? current : [...current, { pluginId, title }]))
+    }, [])
+
     const close = useCallback((pluginId: string) => {
         setTabs((current) => current.filter((tab) => tab.pluginId !== pluginId))
         setActiveId((current) => (current === pluginId ? null : current))
@@ -124,5 +132,5 @@ export function usePluginTabs(overview: PluginsOverview): PluginTabsApi {
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
     }, [open])
 
-    return { tabs, activeId, open, close, hide, arrange }
+    return { tabs, activeId, open, add, close, hide, arrange }
 }

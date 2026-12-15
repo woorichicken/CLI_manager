@@ -1,0 +1,79 @@
+import { app, ipcMain, session, webContents, type WebContents } from 'electron'
+import { BROWSER_PARTITION, isAllowedBrowserUrl, type BrowserOpener } from '../../shared/browser'
+import { BrowserError, BrowserService } from './BrowserService'
+
+/** Permissions a page in the Browser tab gets without asking: none that reach the camera, microphone, location or files. */
+const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
+
+export interface BrowserSetupDeps {
+    mainContents: () => WebContents | null
+    sessionName: (sessionId: string) => string | undefined
+}
+
+/**
+ * The in-app Browser (decision 0025). Electron's webview checklist: the window may attach a `<webview>` only in our
+ * partition, only at an http(s) address, with no preload and with the sandbox on — whatever the window asked for.
+ */
+export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
+    const browserSession = session.fromPartition(BROWSER_PARTITION)
+    browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
+    browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission))
+
+    const service = new BrowserService({
+        send: (channel, payload) => {
+            const contents = deps.mainContents()
+            if (contents && !contents.isDestroyed()) contents.send(channel, payload)
+        },
+        dataDir: app.getPath('userData'),
+        sessionName: deps.sessionName,
+        isBrowserSession: (contents) => contents.session === browserSession,
+        hostContents: deps.mainContents
+    })
+
+    app.on('web-contents-created', (_event, contents) => {
+        contents.on('will-attach-webview', (event, webPreferences, params) => {
+            const host = deps.mainContents()
+            if (contents !== host || params.partition !== BROWSER_PARTITION || !isAllowedBrowserUrl(params.src)) {
+                event.preventDefault()
+                return
+            }
+            delete webPreferences.preload
+            webPreferences.nodeIntegration = false
+            webPreferences.nodeIntegrationInSubFrames = false
+            webPreferences.contextIsolation = true
+            webPreferences.sandbox = true
+            webPreferences.webSecurity = true
+            webPreferences.allowRunningInsecureContent = false
+            webPreferences.partition = BROWSER_PARTITION
+        })
+    })
+
+    const fromWindow = (event: Electron.IpcMainInvokeEvent): boolean => event.sender === deps.mainContents()
+    const handle = (channel: string, work: (...args: unknown[]) => unknown): void => {
+        ipcMain.handle(channel, async (event, ...args) => {
+            if (!fromWindow(event)) return { error: 'not_allowed' }
+            try {
+                return { ok: await work(...args) }
+            } catch (error) {
+                return { error: error instanceof BrowserError ? error.message : String(error) }
+            }
+        })
+    }
+    const person: BrowserOpener = { kind: 'person' }
+    handle('browser-state', () => service.state())
+    handle('browser-open', (url) => service.open({ url: String(url ?? ''), opener: person }))
+    handle('browser-close', (id) => service.close(String(id)))
+    handle('browser-select', (id) => service.select(String(id)))
+    handle('browser-navigate', (id, url) => service.navigate(String(id), String(url ?? '')))
+    handle('browser-history', (id, direction) => {
+        if (direction !== 'back' && direction !== 'forward' && direction !== 'reload') throw new BrowserError(400, 'bad_request', 'direction')
+        return service.history(String(id), direction)
+    })
+    handle('browser-assign', (id, sessionId) => service.assign(String(id), typeof sessionId === 'string' && sessionId ? sessionId : null))
+    handle('browser-tags', (id, tags) => service.setTags(String(id), tags))
+    handle('browser-attach', (id, contentsId) => service.attach(String(id), typeof contentsId === 'number' ? webContents.fromId(contentsId) : undefined))
+    handle('browser-pick', (id) => service.pick(String(id)))
+    handle('browser-cancel-pick', (id) => service.cancelPick(String(id)))
+    return service
+}
+

@@ -1,0 +1,119 @@
+/** The in-app Browser tab (decision 0025): what main and the window share. */
+
+/** Its own cookie store: nothing the app, a document frame (0013) or a plugin (0016) keeps is in it. */
+export const BROWSER_PARTITION = 'persist:climanager-browser'
+
+export const BROWSER_TAB_LIMIT = 20
+
+export type BrowserOpener = { kind: 'person' } | { kind: 'session'; sessionId: string; name: string } | { kind: 'api'; client: string }
+
+export interface BrowserTab {
+    id: string
+    url: string
+    title: string
+    favicon: string | null
+    loading: boolean
+    openedBy: BrowserOpener
+    /** The session the tab belongs to: a pick goes there first, and that session's agent may drive the tab. */
+    sessionId: string | null
+    tags: string[]
+    openedAt: number
+}
+
+export interface BrowserState {
+    tabs: BrowserTab[]
+    activeId: string | null
+}
+
+export interface BrowserPick {
+    url: string
+    title: string
+    selector: string
+    tag: string
+    text: string
+    rect: { x: number; y: number; width: number; height: number }
+    style: { color: string; background: string; font: string }
+    screenshotPath: string | null
+}
+
+const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
+
+/**
+ * What the address bar and the API accept: http(s) only. A bare host or `localhost:5173` becomes http(s); anything
+ * else (file:, javascript:, climanager-*:, data:) is null.
+ */
+export function normalizeBrowserUrl(raw: string): string | null {
+    const text = raw.trim()
+    if (!text || text.length > 4096 || /[\u0000-\u001f]/.test(text)) return null
+    if (/^about:blank$/i.test(text)) return 'about:blank'
+    const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) && !/^(localhost|[\w.-]+):\d+/i.test(text)
+    const candidate = hasScheme ? text : `${/^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(text) ? 'http' : 'https'}://${text}`
+    try {
+        const url = new URL(candidate)
+        if (!ALLOWED_PROTOCOLS.has(url.protocol) || !url.hostname) return null
+        return url.toString()
+    } catch {
+        return null
+    }
+}
+
+export function isAllowedBrowserUrl(raw: string): boolean {
+    if (raw === 'about:blank') return true
+    try {
+        return ALLOWED_PROTOCOLS.has(new URL(raw).protocol)
+    } catch {
+        return false
+    }
+}
+
+export function cleanBrowserTags(raw: unknown): string[] {
+    if (!Array.isArray(raw)) return []
+    const seen = new Set<string>()
+    const tags: string[] = []
+    for (const value of raw) {
+        if (typeof value !== 'string') continue
+        const tag = value.replace(/^#+/, '').replace(/\s+/g, ' ').trim().slice(0, 32)
+        if (!tag || seen.has(tag.toLowerCase())) continue
+        seen.add(tag.toLowerCase())
+        tags.push(tag)
+        if (tags.length >= 8) break
+    }
+    return tags
+}
+
+export function openerLabel(opener: BrowserOpener): string {
+    if (opener.kind === 'person') return 'you'
+    if (opener.kind === 'session') return opener.name
+    return opener.client || 'API'
+}
+
+/** The words that go into a session's input box for a pick — not sent; the person presses Enter. */
+export function pickMessage(pick: BrowserPick, comment: string): string {
+    const lines = [
+        `From the in-app browser — ${pick.url}`,
+        `Element: ${pick.tag}${pick.text ? ` "${pick.text}"` : ''}  (${pick.selector})`,
+        `Size: ${Math.round(pick.rect.width)}×${Math.round(pick.rect.height)} at (${Math.round(pick.rect.x)}, ${Math.round(pick.rect.y)}) · color ${pick.style.color} on ${pick.style.background} · font ${pick.style.font}`
+    ]
+    if (pick.screenshotPath) lines.push(`Screenshot: ${pick.screenshotPath}`)
+    const words = comment.trim()
+    if (words) lines.push('', ...words.split('\n').map((line) => `> ${line}`))
+    return `${lines.join('\n')}\n`
+}
+
+export type BrowserResult<T> = { ok: T; error?: undefined } | { ok?: undefined; error: string }
+
+/** The window's side of the Browser tab (preload `window.api.browser`). */
+export interface BrowserWindowApi {
+    state: () => Promise<BrowserResult<BrowserState>>
+    onState: (listener: (state: BrowserState) => void) => () => void
+    open: (url: string) => Promise<BrowserResult<BrowserTab>>
+    close: (id: string) => Promise<BrowserResult<void>>
+    select: (id: string) => Promise<BrowserResult<void>>
+    navigate: (id: string, url: string) => Promise<BrowserResult<BrowserTab>>
+    history: (id: string, direction: 'back' | 'forward' | 'reload') => Promise<BrowserResult<void>>
+    assign: (id: string, sessionId: string | null) => Promise<BrowserResult<BrowserTab>>
+    setTags: (id: string, tags: string[]) => Promise<BrowserResult<BrowserTab>>
+    attach: (id: string, webContentsId: number) => Promise<BrowserResult<boolean>>
+    pick: (id: string) => Promise<BrowserResult<BrowserPick | null>>
+    cancelPick: (id: string) => Promise<BrowserResult<void>>
+}
