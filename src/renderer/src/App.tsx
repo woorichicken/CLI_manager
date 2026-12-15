@@ -2488,7 +2488,7 @@ function App() {
                                 {showHeaderButton('browser') && (
                                 <button
                                     onClick={() => pluginTabs.activeId === BROWSER_TAB_ID ? pluginTabs.hide() : pluginTabs.open(BROWSER_TAB_ID, 'Browser')}
-                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === BROWSER_TAB_ID ? 'bg-white/10' : ''}`}
+                                    className={`h-7 w-7 hidden sm:flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === BROWSER_TAB_ID ? 'bg-white/10' : ''}`}
                                     title="Browser"
                                     data-browser-button
                                 >
