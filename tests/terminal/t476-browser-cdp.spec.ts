@@ -6,7 +6,10 @@ import os from 'os'
 import path from 'path'
 import type { AddressInfo } from 'net'
 import WebSocket from 'ws'
+import { EventEmitter } from 'events'
 import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
+import { BrowserService } from '../../src/main/browser/BrowserService'
+import type { BrowserHolder } from '../../src/shared/browser'
 
 /**
  * T476 — a Browser tab's own CDP endpoint (decision 0026, Orca's per-tab proxy). The holder gets ws://127.0.0.1:<port>/<token>;
@@ -65,8 +68,12 @@ class CdpClient {
     }
     send(method: string, params: object = {}, sessionId?: string): Promise<any> {
         const id = this.next++
-        return new Promise((resolve) => {
-            this.pending.set(id, resolve)
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`no answer to ${method} within 10 s`)), 10_000)
+            this.pending.set(id, (message) => {
+                clearTimeout(timer)
+                resolve(message)
+            })
             this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
         })
     }
@@ -102,6 +109,109 @@ async function shot(page: Page, name: string): Promise<void> {
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) })
 }
 
+const HOLDER_A: BrowserHolder = { key: 'session:a', label: 'Session A', sessionId: 'a' }
+const HOLDER_B: BrowserHolder = { key: 'session:b', label: 'Session B', sessionId: 'b' }
+
+function fakeGuest(host: object): any {
+    const guest = new EventEmitter() as any
+    Object.assign(guest, {
+        isDestroyed: () => false, getType: () => 'webview', hostWebContents: host,
+        getTitle: () => '', getURL: () => 'http://127.0.0.1/', isLoading: () => false,
+        setWindowOpenHandler: () => undefined, close: () => undefined,
+        executeJavaScriptInIsolatedWorld: async () => { throw new Error('the page was asked although the hold was lost') }
+    })
+    return guest
+}
+
+function unitService(dir: string): { service: BrowserService; host: object } {
+    const host = {}
+    const service = new BrowserService({
+        send: () => undefined, dataDir: dir, sessionName: (id) => `Session ${id}`,
+        isBrowserSession: () => true, hostContents: () => host as any, attachTimeoutMs: 10_000
+    })
+    return { service, host }
+}
+
+test.describe('T476 unit — the hold across a wait', () => {
+    const created: http.Server[] = []
+    const realCreateServer = http.createServer
+    let onCreate: (() => void) | null = null
+    test.beforeEach(() => {
+        ;(http as any).createServer = (...args: any[]) => {
+            const server = (realCreateServer as any)(...args)
+            created.push(server)
+            const hook = onCreate
+            onCreate = null
+            hook?.()
+            return server
+        }
+    })
+    test.afterEach(() => {
+        ;(http as any).createServer = realCreateServer
+        for (const server of created.splice(0)) server.close()
+    })
+    const tempDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t476-unit-'))
+    const listening = async (): Promise<number> => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        return created.filter((server) => server.listening).length
+    }
+
+    test('a hold taken by another while the endpoint waits for the page is not handed back to the first', async () => {
+        const { service, host } = unitService(tempDir())
+        const tab = service.open({ url: 'http://127.0.0.1/', opener: { kind: 'person' } })
+        const waiting = service.cdp(tab.id, HOLDER_A)
+        service.release(tab.id)
+        service.claim(tab.id, HOLDER_B)
+        service.attach(tab.id, fakeGuest(host))
+        await expect(waiting).rejects.toMatchObject({ status: 409, code: 'tab_in_use' })
+        expect(service.tab(tab.id).inUse).toMatchObject({ key: HOLDER_B.key, cdp: false })
+        expect(await listening()).toBe(0)
+        service.close(tab.id)
+    })
+
+    test('a REST verb waiting for the page does not act once another holds the tab', async () => {
+        const { service, host } = unitService(tempDir())
+        const tab = service.open({ url: 'http://127.0.0.1/', opener: { kind: 'person' } })
+        const waiting = service.snapshot(tab.id, HOLDER_A)
+        service.release(tab.id)
+        service.claim(tab.id, HOLDER_B)
+        service.attach(tab.id, fakeGuest(host))
+        await expect(waiting).rejects.toMatchObject({ status: 409, code: 'tab_in_use' })
+        service.close(tab.id)
+    })
+
+    test('closing a tab ends a call still waiting for its page at once', async () => {
+        const { service } = unitService(tempDir())
+        const tab = service.open({ url: 'http://127.0.0.1/', opener: { kind: 'person' } })
+        const started = Date.now()
+        const waiting = service.cdp(tab.id, HOLDER_A)
+        service.close(tab.id)
+        await expect(waiting).rejects.toMatchObject({ status: 409, code: 'tab_not_ready' })
+        expect(Date.now() - started).toBeLessThan(2_000)
+    })
+
+    test('a tab closed while its endpoint starts leaves no listener behind', async () => {
+        const { service, host } = unitService(tempDir())
+        const tab = service.open({ url: 'http://127.0.0.1/', opener: { kind: 'person' } })
+        service.attach(tab.id, fakeGuest(host))
+        onCreate = () => service.close(tab.id)
+        await expect(service.cdp(tab.id, HOLDER_A)).rejects.toMatchObject({ status: 404 })
+        expect(created.length).toBe(1)
+        expect(await listening()).toBe(0)
+    })
+
+    test('two endpoint calls at once share one listener', async () => {
+        const { service, host } = unitService(tempDir())
+        const tab = service.open({ url: 'http://127.0.0.1/', opener: { kind: 'person' } })
+        service.attach(tab.id, fakeGuest(host))
+        const [first, second] = await Promise.all([service.cdp(tab.id, HOLDER_A), service.cdp(tab.id, HOLDER_A)])
+        expect(first.endpoint).toBe(second.endpoint)
+        expect(created.length).toBe(1)
+        service.close(tab.id)
+        expect(await listening()).toBe(0)
+    })
+})
+
 test.describe('T476 Browser tab CDP', () => {
     let ctx: LaunchResult | undefined
     let server: { url: string; close: () => Promise<void> } | undefined
@@ -129,7 +239,7 @@ test.describe('T476 Browser tab CDP', () => {
             sessions: [{ id: 's-t476-agent', name: 'T476 agent' }, { id: 's-t476-other', name: 'T476 other' }]
         }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: apiHome }
+            env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_BROWSER_CLAIM_MS: '1500' }
         })
         const { page } = ctx
         await page.setViewportSize({ width: 1280, height: 860 })
@@ -155,11 +265,11 @@ test.describe('T476 Browser tab CDP', () => {
 
         // a CDP client attaches like Playwright does and drives the page
         const client = await CdpClient.open(endpoint)
-        expect((await client.send('Target.getTargets')).result.targetInfos[0]).toMatchObject({ type: 'page', url: server.url })
         const { result: { sessionId } } = await client.send('Target.attachToTarget', { targetId: `climanager-tab-${tabId}`, flatten: true })
+        await expect.poll(async () => (await client.send('Runtime.evaluate', { expression: 'document.title', returnByValue: true }, sessionId)).result.result.value, { timeout: 10_000 }).toBe('CDP page')
         const title = await client.send('Runtime.evaluate', { expression: 'document.title', returnByValue: true }, sessionId)
-        expect(title.result.result.value).toBe('CDP page')
         expect(title.sessionId).toBe(sessionId)
+        expect((await client.send('Target.getTargets')).result.targetInfos[0]).toMatchObject({ type: 'page', url: server.url })
         await client.send('Runtime.evaluate', { expression: "document.getElementById('name').value='Ada'; document.getElementById('add').click()" }, sessionId)
         expect((await client.send('Runtime.evaluate', { expression: "document.getElementById('out').textContent", returnByValue: true }, sessionId)).result.result.value).toBe('Hi Ada')
         const picture = await client.send('Page.captureScreenshot', {}, sessionId)
@@ -168,21 +278,40 @@ test.describe('T476 Browser tab CDP', () => {
         expect((await client.send('Page.navigate', { url: 'file:///etc/hosts' }, sessionId)).error?.message).toContain('Only http and https')
         expect((await client.send('Target.createTarget', { url: server.url })).error?.message).toContain('not available on an in-app Browser tab')
         expect((await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' })).error?.message).toContain('not available on an in-app Browser tab')
+        for (const method of ['Browser.close', 'Target.createBrowserContext', 'Network.getAllCookies', 'Storage.getCookies']) {
+            expect((await client.send(method)).error?.message, method).toContain('not available on an in-app Browser tab')
+        }
+        expect((await client.send('Page.navigate', { url: 'javascript:alert(1)' }, sessionId)).error?.message).toContain('Only http and https')
+        // another site's cookies in the partition (an imported login) are not read through a named `urls`; the page's own are
+        expect((await client.send('Network.setCookie', { name: 'other476', value: 'x', url: 'http://other.example/' }, sessionId)).result?.success).toBe(true)
+        expect((await client.send('Network.setCookie', { name: 'own476', value: 'y', url: server.url }, sessionId)).result?.success).toBe(true)
+        const cookieNames = (await client.send('Network.getCookies', { urls: ['http://other.example/', server.url] }, sessionId)).result.cookies.map((cookie: { name: string }) => cookie.name)
+        expect(cookieNames).toContain('own476')
+        expect(cookieNames).not.toContain('other476')
 
         // the person sees who is using it, over CDP
         await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T476 agent', cdp: true })
         await page.locator('[data-page-tab="app:browser"]').click()
         await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveAttribute('data-in-use', 'T476 agent')
         await shot(page, 't476-in-use')
+        // with the idle limit at 1.5 s, a connected client keeps the hold
+        await page.waitForTimeout(3_500)
+        expect((await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse).toMatchObject({ by: 'T476 agent', cdp: true })
 
         // another session waits, and an idle timer does not take it from a connected client
         const refused = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
         expect(refused.status).toBe(409)
         expect(refused.json.error?.code ?? refused.json.code).toBe('tab_in_use')
 
+        // one client at a time: a second on the same token takes over
+        const client2 = await CdpClient.open(endpoint)
+        await dropped(client, 'a second client used the same token')
+        const again = await client2.send('Target.attachToTarget', { targetId: `climanager-tab-${tabId}`, flatten: true })
+        expect((await client2.send('Runtime.evaluate', { expression: '2 + 2', returnByValue: true }, again.result.sessionId)).result.result.value).toBe(4)
+
         // releasing ends the connection and the token; the other session then gets its own endpoint
         expect((await agent('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(200)
-        await dropped(client, 'the holder released')
+        await dropped(client2, 'the holder released')
         await expect(CdpClient.open(endpoint)).rejects.toThrow('HTTP 404')
         const second = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
         expect(second.status).toBe(200)
@@ -204,6 +333,24 @@ test.describe('T476 Browser tab CDP', () => {
         await dropped(thirdClient, 'its session closed')
         await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toBeNull()
         await expect(CdpClient.open(third.json.endpoint)).rejects.toThrow('HTTP 404')
+        const left = (await other('GET', '/v1/browser/tabs')).json.tabs
+        expect(left).toHaveLength(1)
+        expect(left[0]).toMatchObject({ id: tabId, sessionId: null })
+
+        // a client that just disconnects (no release) leaves an ordinary hold, which idles out
+        const fourth = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        const fourthClient = await CdpClient.open(fourth.json.endpoint)
+        await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse?.cdp, { timeout: 5_000 }).toBe(true)
+        fourthClient.close()
+        await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 8_000 }).toBeNull()
+
+        // the page itself going away (its <webview> removed) drops the client, so the hold can idle out
+        const fifth = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        const fifthClient = await CdpClient.open(fifth.json.endpoint)
+        await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse?.cdp, { timeout: 5_000 }).toBe(true)
+        await page.evaluate((id) => document.querySelector(`[data-browser-webview="${id}"]`)?.remove(), tabId)
+        await dropped(fifthClient, 'its page was destroyed')
+        await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 8_000 }).toBeNull()
     })
 
     test('agent-browser drives the tab through the endpoint (as Orca hands it AGENT_BROWSER_CDP)', async () => {
@@ -221,8 +368,11 @@ test.describe('T476 Browser tab CDP', () => {
         const tabId = (await agent('POST', '/v1/browser/tabs', { url: server.url })).json.id as string
         const { endpoint } = (await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)).json as { endpoint: string }
         const name = `t476-${process.pid}-${Date.now()}`
+        // agent-browser keeps its state under HOME; a socket path there must stay under 104 bytes
+        const home = fs.mkdtempSync('/tmp/t476-')
+        temps.push(home)
         const run = (...args: string[]): { status: number | null; out: string } => {
-            const result = spawnSync(binary!, ['--session', name, ...args], { encoding: 'utf-8', timeout: 60_000, env: { ...process.env, AGENT_BROWSER_CDP: endpoint } })
+            const result = spawnSync(binary!, ['--session', name, ...args], { encoding: 'utf-8', timeout: 60_000, env: { ...process.env, HOME: home, AGENT_BROWSER_CDP: endpoint } })
             return { status: result.status, out: `${result.stdout}\n${result.stderr}` }
         }
         try {
@@ -237,7 +387,7 @@ test.describe('T476 Browser tab CDP', () => {
             const out = run('get', 'text', '#out')
             expect(out.out, out.out).toContain('Hi Grace')
         } finally {
-            spawnSync(binary!, ['--session', name, 'close'], { encoding: 'utf-8', timeout: 20_000, env: { ...process.env, AGENT_BROWSER_CDP: endpoint } })
+            spawnSync(binary!, ['--session', name, 'close'], { encoding: 'utf-8', timeout: 20_000, env: { ...process.env, HOME: home, AGENT_BROWSER_CDP: endpoint } })
         }
     })
 })

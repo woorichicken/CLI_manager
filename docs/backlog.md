@@ -33,6 +33,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Why deferred: 1차는 「앱 안에서 보고·에이전트가 쓰고·세션에 넘긴다」만. 링크를 가로채면 지금 습관(⌘-클릭 = 바깥 브라우저)이 바뀐다 — 사람이 정할 것.
 - Trigger: 사람이 Browser 탭을 써 보고 링크를 앱 안으로 열고 싶다고 할 때 · 다운로드가 필요한 사이트를 열 때 · 재시작 뒤 탭이 사라져 불편하다는 말이 나올 때.
 - Orca 에서 아직 안 옮긴 것(12-15 CDP 2회차): 스크린캐스트(폰·원격 보기) · 에이전트 포인터 표시 · 다른 사이트 iframe 입력 길 · 사람 입력 보호(에이전트가 치는 동안 사람 키 막기) · 페이지 명령 줄 세우기(한 페이지 명령을 하나씩) — 근거 `~/Downloads/opensource/orca/src/main/browser/cdp/`.
+- 독립 리뷰(12-15, CLI Manager 별도 세션 둘)가 남긴 것 — 고친 것은 커밋에, 아래는 아직: 시험이 없는 약속(탭 20개 `too_many_tabs` · `stale_ref` · `bad_url` 코드 · `press`·`activate` · `/json/list` · MCP `browser_*` 도구 · 에이전트 탭의 팝업 → 탭 · 15초 붙기 대기 · 잡힌 탭이 뒤에서 opacity 0 으로 그려짐 · 날 CDP 로 친 글자(`Input.insertText`)) · 하위 프레임 이동은 `will-navigate` 가 안 본다(`will-frame-navigate` 없음 — Chromium 이 file:·앱 스킴은 막음) · T475 의 ssh ControlPath 가 실제 앱과 같은 `/tmp/climanager-ssh-<uid>`(가짜 ssh 라 무해) · T474 「실제 Chrome 안 읽음」은 Chrome 이 깔린 맥에서만 뜻이 있다.
 - Fix direction: 링크 — 설정 「Open web links in the Browser tab」(기본 끔) · 다운로드 — `will-download` 로 `~/Downloads` 에 저장하고 탭 줄에 알림 · 탭 저장 — 주소·연 쪽·세션·태그만(쿠키는 이미 파티션) · 태그 — 탭 우클릭 「Edit Tags…」(세션 태그 창 재사용) · 폰 원격 파일 — 0010 의 보기 전용 규칙 뒤에서 `fetchRemoteFile`.
 - Owner: 없음
 

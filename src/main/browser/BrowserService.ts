@@ -123,6 +123,8 @@ export class BrowserService {
         this.proxies.delete(id)
         this.tokens.delete(id)
         this.lastUsed.delete(id)
+        for (const done of this.waiting.get(id) ?? []) done(null)
+        this.waiting.delete(id)
         const guest = this.guests.get(id)
         this.guests.delete(id)
         if (guest && !guest.isDestroyed()) guest.close()
@@ -150,10 +152,10 @@ export class BrowserService {
         return tab
     }
 
-    async navigate(id: string, raw: string): Promise<BrowserTab> {
+    async navigate(id: string, raw: string, holder?: BrowserHolder): Promise<BrowserTab> {
         const url = normalizeBrowserUrl(raw)
         if (!url) throw new BrowserError(400, 'bad_url', 'Only http and https addresses open in the Browser tab.')
-        const guest = await this.guest(id)
+        const guest = holder ? await this.held(id, holder) : await this.guest(id)
         void guest.loadURL(url).catch(() => undefined)
         return this.tab(id)
     }
@@ -182,6 +184,21 @@ export class BrowserService {
         return tab
     }
 
+    /** Claims, waits for the guest, then checks the hold again: another holder may have taken the tab while this waited. */
+    private async held(id: string, holder: BrowserHolder): Promise<WebContents> {
+        this.claim(id, holder)
+        const contents = await this.guest(id)
+        this.stillHeld(id, holder)
+        return contents
+    }
+
+    private stillHeld(id: string, holder: BrowserHolder): void {
+        const tab = this.tab(id)
+        if (tab.inUse?.key !== holder.key) {
+            throw new BrowserError(409, 'tab_in_use', tab.inUse ? `${tab.inUse.label} took this tab while the call waited.` : 'The tab was released while the call waited — call again.')
+        }
+    }
+
     /** `holderKey` given: only that holder may let go. Absent: the person releases whoever holds it. */
     release(id: string, holderKey?: string): BrowserTab {
         const tab = this.tab(id)
@@ -197,14 +214,18 @@ export class BrowserService {
 
     /** A CDP endpoint for the holder (Orca's per-tab proxy): a fresh token per claim, one client at a time. */
     async cdp(id: string, holder: BrowserHolder): Promise<{ tab: BrowserTab; endpoint: string; httpEndpoint: string }> {
-        this.claim(id, holder)
-        await this.guest(id)
+        await this.held(id, holder)
         let proxy = this.proxies.get(id)
         if (!proxy) {
             proxy = new CdpProxy(`climanager-tab-${id}`, () => this.guests.get(id) ?? null, { onClient: (connected) => this.cdpClient(id, connected) })
             this.proxies.set(id, proxy)
         }
         await proxy.start()
+        if (this.proxies.get(id) !== proxy) {
+            proxy.stop()
+            throw new BrowserError(404, 'not_found', 'The tab closed while the endpoint was starting.')
+        }
+        this.stillHeld(id, holder)
         const held = this.tokens.get(id)
         if (!held || held.key !== holder.key) {
             const token = randomBytes(24).toString('hex')
@@ -295,7 +316,9 @@ export class BrowserService {
             return { action: 'deny' }
         })
         contents.once('destroyed', () => {
-            if (this.guests.get(id) === contents) this.guests.delete(id)
+            if (this.guests.get(id) !== contents) return
+            this.guests.delete(id)
+            this.proxies.get(id)?.dropClient()
         })
     }
 
@@ -325,8 +348,7 @@ export class BrowserService {
     }
 
     async snapshot(id: string, holder: BrowserHolder): Promise<BrowserSnapshot & { tab: BrowserTab }> {
-        this.claim(id, holder)
-        const contents = await this.guest(id)
+        const contents = await this.held(id, holder)
         const snapshot = await this.run<BrowserSnapshot>(contents, snapshotScript(SNAPSHOT_ELEMENTS, SNAPSHOT_TEXT))
         return { tab: this.tab(id), ...snapshot }
     }
@@ -338,9 +360,9 @@ export class BrowserService {
     }
 
     async click(id: string, ref: string, holder: BrowserHolder): Promise<BrowserTab> {
-        this.claim(id, holder)
-        const contents = await this.guest(id)
+        const contents = await this.held(id, holder)
         const { x, y } = await this.locate(contents, ref)
+        this.stillHeld(id, holder)
         const at = { x: Math.round(x), y: Math.round(y) }
         contents.sendInputEvent({ type: 'mouseMove', ...at })
         contents.sendInputEvent({ type: 'mouseDown', ...at, button: 'left', clickCount: 1 })
@@ -349,19 +371,18 @@ export class BrowserService {
     }
 
     async fill(id: string, ref: string, text: string, holder: BrowserHolder): Promise<BrowserTab> {
-        this.claim(id, holder)
-        const contents = await this.guest(id)
+        const contents = await this.held(id, holder)
         const result = await this.run<{ ok: true } | { error: string }>(contents, focusForFillScript(ref))
         if ('error' in result) throw new BrowserError(409, result.error, result.error === 'stale_ref' ? 'That ref is gone — take a new snapshot.' : 'That element does not take text.')
+        this.stillHeld(id, holder)
         if (text) await contents.insertText(text)
         else contents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' })
         return this.tab(id)
     }
 
     async press(id: string, key: string, holder: BrowserHolder): Promise<BrowserTab> {
-        this.claim(id, holder)
         if (!KEY_CODES.has(key)) throw new BrowserError(400, 'bad_key', `key must be one of: ${[...KEY_CODES].join(', ')}`)
-        const contents = await this.guest(id)
+        const contents = await this.held(id, holder)
         contents.sendInputEvent({ type: 'keyDown', keyCode: key })
         if (key === 'Enter') contents.sendInputEvent({ type: 'char', keyCode: '\r' })
         contents.sendInputEvent({ type: 'keyUp', keyCode: key })
@@ -369,8 +390,7 @@ export class BrowserService {
     }
 
     async screenshot(id: string, holder: BrowserHolder): Promise<{ tab: BrowserTab; path: string; width: number; height: number }> {
-        this.claim(id, holder)
-        const contents = await this.guest(id)
+        const contents = await this.held(id, holder)
         const image = await contents.capturePage(undefined, HIDDEN_CAPTURE)
         if (image.isEmpty()) throw new BrowserError(409, 'not_drawn', 'The tab has not drawn anything yet.')
         const path = this.writeImage('browser-shots', `${id}-${this.now()}.png`, image.toPNG())

@@ -115,14 +115,20 @@ test.describe('T474 in the app', () => {
         await expect(title).toHaveText('cookies:sid=logged-in-42', { timeout: 15_000 })
         const stored = await app.evaluate(async ({ session }) => ({
             browser: (await session.fromPartition('persist:climanager-browser').cookies.get({})).map((c) => `${c.domain}:${c.name}:${c.httpOnly}`),
+            expires: (await session.fromPartition('persist:climanager-browser').cookies.get({ name: 'sid' }))[0]?.expirationDate ?? null,
             app: (await session.defaultSession.cookies.get({})).map((c) => c.name)
         }))
         expect(stored.browser).toEqual(['127.0.0.1:sid:true'])
         expect(stored.app).not.toContain('sid')
+        // the login keeps Chrome's expiry (a day ahead), not a session cookie or a mis-read 1601-based time
+        expect(stored.expires).not.toBeNull()
+        expect(Math.abs(stored.expires! - (Date.now() / 1000 + 86_400))).toBeLessThan(600)
 
         // Clear cookies signs out (two presses)
         await page.locator('[data-browser-logins]').click()
         await page.locator('[data-browser-clear-cookies]').click()
+        const afterFirst = await app.evaluate(async ({ session }) => (await session.fromPartition('persist:climanager-browser').cookies.get({})).length)
+        expect(afterFirst).toBe(1)
         await page.locator('[data-browser-clear-cookies]').click()
         await expect(panel.locator('[data-browser-logins-message]')).toContainText('Signed out')
         await page.locator('[data-browser-toolbar] button[title="Reload"]').click()

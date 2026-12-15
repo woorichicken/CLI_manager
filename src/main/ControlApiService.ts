@@ -781,12 +781,12 @@ export class ControlApiService {
                 if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', `${name} is required.`)
                 return value
             }
-            if (action.kind === 'tags') browser.setTags(id, action.tags)
-            else if (action.kind === 'release') browser.release(id, holder.key)
-            else if (action.kind === 'navigate') {
+            if (action.kind === 'tags') {
                 browser.claim(id, holder)
-                await browser.navigate(id, text(action.url, 'url'))
-            } else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
+                browser.setTags(id, action.tags)
+            } else if (action.kind === 'release') browser.release(id, holder.key)
+            else if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'), holder)
+            else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
             else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), holder)
             else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
             else {

@@ -45,8 +45,16 @@ const REFUSED_METHODS = new Set([
     'Browser.close',
     'Browser.crash',
     'Browser.setDownloadBehavior',
-    'Page.setDownloadBehavior'
+    'Page.setDownloadBehavior',
+    'Network.getAllCookies',
+    'Storage.getCookies'
 ])
+
+/** Network.getCookies answers for the page's own addresses; named `urls` would read any site in the partition. */
+function withoutUrls(params: Record<string, unknown>): Record<string, unknown> {
+    const { urls: _urls, ...rest } = params
+    return rest
+}
 
 function parseCommand(value: unknown): { command: ClientCommand } | { command: null; invalidId: number | null } {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return { command: null, invalidId: null }
@@ -135,8 +143,17 @@ export class CdpProxy {
         private readonly events: CdpProxyEvents
     ) {}
 
-    async start(): Promise<void> {
-        if (this.server) return
+    private starting: Promise<void> | null = null
+
+    /** Two callers at once share one listener; a stop() while it starts closes what it opened. */
+    start(): Promise<void> {
+        if (this.server) return Promise.resolve()
+        this.starting ??= this.listen().finally(() => { this.starting = null })
+        return this.starting
+    }
+
+    private async listen(): Promise<void> {
+        this.stopped = false
         const server = createServer((req, res) => {
             const admission = admitCdpRequest(req, this.port, this.token)
             if ('status' in admission) {
@@ -162,6 +179,11 @@ export class CdpProxy {
                 resolve()
             })
         })
+        if (this.stopped) {
+            wss.close()
+            server.close()
+            return
+        }
         this.server = server
         this.wss = wss
     }
@@ -185,7 +207,10 @@ export class CdpProxy {
         return this.client?.readyState === WebSocket.OPEN
     }
 
+    private stopped = false
+
     stop(): void {
+        this.stopped = true
         this.token = null
         this.dropClient()
         this.wss?.close()
@@ -221,7 +246,7 @@ export class CdpProxy {
         this.events.onClient(true)
     }
 
-    private dropClient(): void {
+    dropClient(): void {
         const client = this.client
         if (!client) return
         this.client = null
@@ -337,7 +362,9 @@ export class CdpProxy {
         if (REFUSED_METHODS.has(method)) return this.error(id, `${method} is not available on an in-app Browser tab.`)
         if (method === 'Page.navigate' && !isAllowedBrowserUrl(String(params.url ?? ''))) return this.error(id, 'Only http and https addresses open in the Browser tab.')
         if (method === 'Input.insertText' && !this.sessions.debuggerSession(sessionId)) return void this.insertText(id, String(params.text ?? ''))
-        const forwarded = method === 'Target.setAutoAttach' ? { ...params, waitForDebuggerOnStart: false } : params
+        const forwarded = method === 'Target.setAutoAttach'
+            ? { ...params, waitForDebuggerOnStart: false }
+            : method === 'Network.getCookies' ? withoutUrls(params) : params
         void this.forward(id, method, forwarded, this.sessions.debuggerSession(sessionId))
     }
 

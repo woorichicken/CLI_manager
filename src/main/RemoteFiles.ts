@@ -58,7 +58,8 @@ export class RemoteFiles {
         const lines = afterSentinel(probe, sentinel)?.toString('utf-8').split('\n') ?? []
         if (lines[0] === 'missing') return refuse('missing', `${raw} is not on ${session.host}.`)
         if (lines[0] === 'notfile') return refuse('not_file', `${raw} is not a file.`)
-        if (lines[0] !== 'ok' || lines.length < 5) return refuse('unreachable', `${session.host} gave no answer about ${raw}.`)
+        if (lines[0] === 'noresolve') return refuse('unreachable', `${session.host} cannot tell where ${raw} really points (no realpath or readlink -f), so it stays there.`)
+        if (lines[0] !== 'ok' || lines.length !== 6 || lines[5] !== '' || !lines[3].startsWith('/')) return refuse('unreachable', `${session.host} gave no answer about ${raw}.`)
         const [, home, realHome, real, sizeText] = lines
         const size = Number(sizeText)
         const homes = [home, realHome].filter(Boolean)
@@ -67,7 +68,7 @@ export class RemoteFiles {
         }
         if (!Number.isFinite(size) || size > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
 
-        const copy = await this.ssh(session.host, `printf '%s\\n' ${shQuote(sentinel)}; exec cat -- ${shQuote(real)}`, REMOTE_FILE_MAX_BYTES + 64 * 1024, COPY_TIMEOUT_MS)
+        const copy = await this.ssh(session.host, copyScript(path, real, sentinel), REMOTE_FILE_MAX_BYTES + 64 * 1024, COPY_TIMEOUT_MS)
         const bytes = copy && afterSentinel(copy, sentinel)
         if (!bytes) return refuse('unreachable', `The copy from ${session.host} did not finish.`)
         if (bytes.length > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
@@ -139,10 +140,23 @@ function probeScript(path: string, sentinel: string): string {
         `p=${shQuote(path)}`,
         'case "$p" in "~/"*) p="$HOME/${p#??}" ;; esac',
         'if [ ! -e "$p" ]; then echo missing; exit 0; fi',
-        'r=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null || printf %s "$p")',
+        'r=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null) || { echo noresolve; exit 0; }',
         'if [ ! -f "$r" ]; then echo notfile; exit 0; fi',
         's=$(wc -c < "$r" | tr -d " ")',
         'h=$(realpath -- "$HOME" 2>/dev/null || printf %s "$HOME")',
         `printf 'ok\\n%s\\n%s\\n%s\\n%s\\n' "$HOME" "$h" "$r" "$s"`
+    ].join('\n')
+}
+
+/** Resolves the path again and copies only if it still lands on the checked real file — a swap in between is refused. */
+function copyScript(path: string, real: string, sentinel: string): string {
+    return [
+        `p=${shQuote(path)}`,
+        'case "$p" in "~/"*) p="$HOME/${p#??}" ;; esac',
+        'r=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null) || exit 3',
+        `[ "$r" = ${shQuote(real)} ] || exit 4`,
+        '[ -f "$r" ] && [ ! -L "$r" ] || exit 5',
+        `printf '%s\\n' ${shQuote(sentinel)}`,
+        'exec cat -- "$r"'
     ].join('\n')
 }

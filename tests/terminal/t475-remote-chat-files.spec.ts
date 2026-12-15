@@ -52,6 +52,26 @@ test.describe('T475 in the app', () => {
         fs.writeFileSync(path.join(proj, 'notes', 'unnamed.md'), 'never named\n')
         fs.writeFileSync(path.join(box.home, '.ssh', 'id_rsa'), 'FAKE-KEY-475\n')
         fs.symlinkSync(path.join(box.home, '.ssh', 'id_rsa'), path.join(proj, 'docs', 'key.md'))
+        fs.writeFileSync(path.join(proj, 'docs', 'swap.md'), 'SWAP-PLAIN-475\n')
+        fs.symlinkSync(path.join(box.home, '.ssh', 'id_rsa'), path.join(proj, 'docs', 'key2.md'))
+        // the host's realpath/readlink, logged; `swap-after-check` turns docs/swap.md into a link to the key right after
+        // the probe checked it (its last realpath is $HOME's); `no-resolve` makes both fail for docs/key2.md
+        const swapTrigger = path.join(box.root, 'swap-after-check')
+        const noResolve = path.join(box.root, 'no-resolve')
+        for (const [tool, real] of [['realpath', '/bin/realpath'], ['readlink', '/usr/bin/readlink']]) {
+            fs.writeFileSync(path.join(box.bin, tool), [
+                '#!/bin/sh',
+                `printf '${tool} %s\\n' "$*" >> ${shQuote(box.log)}`,
+                `case "$*" in *key2.md) [ -f ${shQuote(noResolve)} ] && exit 1 ;; esac`,
+                `${real} "$@"; code=$?`,
+                `if [ ${tool} = realpath ] && [ -f ${shQuote(swapTrigger)} ] && [ "$2" = "$HOME" ]; then`,
+                `  rm -f ${shQuote(swapTrigger)} ${shQuote(path.join(proj, 'docs', 'swap.md'))}`,
+                `  ln -s ${shQuote(path.join(box.home, '.ssh', 'id_rsa'))} ${shQuote(path.join(proj, 'docs', 'swap.md'))}`,
+                'fi',
+                'exit $code',
+                ''
+            ].join('\n'), { mode: 0o755 })
+        }
         const agent = path.join(box.home, 'agent.sh')
         fs.writeFileSync(agent, [
             '#!/bin/sh',
@@ -64,7 +84,7 @@ test.describe('T475 in the app', () => {
 
         ctx = await launchAppWithWorkspaces(
             [{ id: 'ws-t475', name: 'T475 project', path: folder, sessions: [{ id: 's-t475-remote', name: 'T475 remote', remote: { host: 'fakehost', cwd: '~/proj', command: agent } }] }],
-            { settings: { showHomeWorkspace: false }, env: { CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_HOME: path.join(box.root, 'climanager') } }
+            { settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } }, env: { CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh'), CLIMANAGER_HOME: path.join(box.root, 'climanager') } }
         )
         const { page, userDataDir } = ctx
         const stored = (): any => (JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).workspaces as Array<{ sessions: any[] }>)
@@ -76,15 +96,14 @@ test.describe('T475 in the app', () => {
         await page.getByTestId('view-toggle-chat').click()
         const view = page.locator('[data-testid="chat-view"][data-session-id="s-t475-remote"]:visible')
         await expect(view).toBeVisible()
-        await view.getByTestId('chat-composer').fill('please read notes/report.md and docs/key.md')
+        await view.getByTestId('chat-composer').fill('please read notes/report.md, docs/key.md, docs/swap.md and docs/key2.md')
         await view.getByTestId('chat-composer').press('Enter')
         const report = view.locator('.chat-file-link', { hasText: 'notes/report.md' }).first()
         await expect(report).toBeVisible({ timeout: 20_000 })
 
-        const sshBefore = fs.readFileSync(box.log, 'utf8').split('\n').length
         const unnamed = await page.evaluate(() => window.api.fetchRemoteChatFile('s-t475-remote', 'notes/unnamed.md'))
         expect(unnamed).toMatchObject({ status: 'refused', reason: 'not_mentioned' })
-        expect(fs.readFileSync(box.log, 'utf8').split('\n').length).toBe(sshBefore)
+        expect(fs.readFileSync(box.log, 'utf8')).not.toContain('unnamed.md')
 
         await report.click()
         const preview = page.getByTestId('chat-file-preview')
@@ -106,9 +125,32 @@ test.describe('T475 in the app', () => {
         await expect(preview).toHaveCount(0)
         const copied = fs.readdirSync(path.join(userDataDir, 'remote-files', 's-t475-remote'), { recursive: true }).map(String)
         expect(copied.some((name) => name.includes('id_rsa') || name.includes('key.md'))).toBe(false)
-        for (const file of copied) {
-            const full = path.join(userDataDir, 'remote-files', 's-t475-remote', file)
-            if (fs.statSync(full).isFile()) expect(fs.readFileSync(full, 'utf8')).not.toContain('FAKE-KEY-475')
+        const noKeyCopied = (): void => {
+            for (const file of fs.readdirSync(path.join(userDataDir, 'remote-files', 's-t475-remote'), { recursive: true }).map(String)) {
+                const full = path.join(userDataDir, 'remote-files', 's-t475-remote', file)
+                if (fs.statSync(full).isFile()) expect(fs.readFileSync(full, 'utf8')).not.toContain('FAKE-KEY-475')
+            }
         }
+        noKeyCopied()
+
+        // a file swapped for a link to the key between the check and the copy is not copied
+        fs.writeFileSync(swapTrigger, '')
+        const swapped = await page.evaluate(() => window.api.fetchRemoteChatFile('s-t475-remote', 'docs/swap.md'))
+        expect(fs.existsSync(swapTrigger)).toBe(false)
+        expect(swapped).toMatchObject({ status: 'refused' })
+        noKeyCopied()
+
+        // a host that cannot resolve the link does not get its name checked in place of the target
+        fs.writeFileSync(noResolve, '')
+        const unresolved = await page.evaluate(() => window.api.fetchRemoteChatFile('s-t475-remote', 'docs/key2.md'))
+        expect(unresolved).toMatchObject({ status: 'refused', reason: 'unreachable' })
+        expect((unresolved as { message: string }).message).toContain('cannot tell where docs/key2.md really points')
+        noKeyCopied()
+
+        // the copies go when the session closes
+        const discovery = JSON.parse(fs.readFileSync(path.join(box.root, 'climanager', 'control-api.json'), 'utf-8')) as { url: string; token: string }
+        const closed = await fetch(`${discovery.url}/v1/sessions/s-t475-remote`, { method: 'DELETE', headers: { Authorization: `Bearer ${discovery.token}`, 'X-Client-Name': 't475' } })
+        expect(closed.status).toBe(200)
+        await expect.poll(() => fs.existsSync(path.join(userDataDir, 'remote-files', 's-t475-remote')), { timeout: 10_000 }).toBe(false)
     })
 })

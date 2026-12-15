@@ -63,6 +63,18 @@ export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: Bro
         if (activeTab) void window.api.browser.cancelPick(activeTab.id)
     }, [activeTab])
 
+    useEffect(() => {
+        if (!picking) return
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            event.stopPropagation()
+            cancelPick()
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+    }, [picking, cancelPick])
+
     return (
         <div
             ref={root}

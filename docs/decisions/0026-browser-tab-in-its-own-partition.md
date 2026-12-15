@@ -38,7 +38,8 @@ The same day the person asked that a remote session's Chat open the files it nam
 - **Any session uses any tab, one at a time.** The first caller to read, act on, open or ask CDP for a tab holds it
   (`inUse`: `session:<id>` or `api:<client>`); another gets 409 `tab_in_use` naming the holder. The hold ends when the holder
   releases it (`DELETE …/claim`), when it has no CDP client and sends nothing for 60 s, when its session closes, or when the
-  person clicks the badge. The person is never refused.
+  person clicks the badge. The person is never refused. A call that waits for the page checks the hold again before it acts or
+  hands out a token: whoever took the tab meanwhile keeps it, and the waiting call gets 409. Tagging a tab holds it too.
 - **CDP as Orca: a per-tab proxy on 127.0.0.1** (`browser/cdp/` — ported from Orca's `cdp-ws-proxy`, `cdp-target-discovery`,
   `cdp-synthetic-session-registry`, `electron-debugger-lease`, `cdp-loopback-request-guard`, MIT). `POST …/cdp` gives the
   holder `ws://127.0.0.1:<port>/<token>` (a new token per hold; ending the hold closes the client and the token). Requests with
@@ -47,7 +48,9 @@ The same day the person asked that a remote session's Chat open the files it nam
   discovery Playwright needs, routes root events to the attached session id, captures with `capturePage` (a guest's raw
   screenshot can hang), enables focus emulation and inserts text with the editor's `insertText` (a tab in the back has no
   native focus). It refuses what the attach gate refuses — `Page.navigate` to a non-http(s) address — and browser-level
-  commands a tab has no business with (new targets, browser contexts, the download folder, closing the browser).
+  commands a tab has no business with (new targets, browser contexts, the download folder, closing the browser). It does not read
+  other sites' cookies: `Network.getAllCookies` and `Storage.getCookies` are refused and `Network.getCookies` answers for the
+  page's own addresses (a named `urls` is dropped) — imported logins stay with their sites. A page going away drops its client.
 - **A tab in use stays drawn.** Chromium composites only a sized, onscreen guest (Orca's paint retention): a held tab in the
   back is visible at opacity 0 with clicks passing through; a tab nobody holds is `visibility: hidden`.
 - The REST verbs (snapshot with refs, click, fill, press, screenshot) stay for callers without agent-browser; they run in an
@@ -64,7 +67,8 @@ The same day the person asked that a remote session's Chat open the files it nam
   do the same; Orca keeps the same Google exclusion).
 - **A remote session's file links copy the file from the host first.** `RemoteFiles` asks over the kept ssh connection (the
   transcripts' ControlPath): only a path the conversation names (written against the host folder, `~` kept), never one on 0010's
-  protected list judged on the host's real path and home, a plain file up to 64 MB. The copy lands in
+  protected list judged on the host's real path and home, a plain file up to 64 MB. The copy resolves the path again and copies only
+  if it still lands on the checked file; a host with neither `realpath` nor `readlink -f` keeps its links' targets. The copy lands in
   `userData/remote-files/<session>/` (0700 · 0600), is shown by the same preview, and goes when the session closes. The phone's
   remote Chat keeps words: its transport has no `fetchRemoteFile`.
 
@@ -76,8 +80,10 @@ The same day the person asked that a remote session's Chat open the files it nam
 - A download uses Electron's default save dialog: the person chooses or cancels.
 - Copied cookies are the person's sessions: any session can act as them on that site through any tab. That is why import names
   sites, and why the strip says who is using a tab.
-- A CDP client can do what DevTools can in that page (read its storage, run script). The token is the boundary: only the holder
-  of the hold gets it, on this Mac's loopback.
+- A CDP client can do what DevTools can in that page (read its storage, run script, put a local file in an upload field). The token
+  is only on this Mac's loopback and only for the holder — but the holder is named by `X-Caller-Session`, which the Control API
+  does not authenticate (0005/0006: whoever has the API token is trusted), and callers without a session share `api:<client>`.
+  The hold keeps cooperating agents from colliding; it is not a wall between them.
 - Not ported from Orca yet: screencast, the agent pointer overlay, cross-site frame input routing, the person-input guard.
 - Imported cookies are a copy: a site that signs out in Chrome stays signed in here until cleared or expired.
 - What the host file was at the click is what the preview shows; a newer version needs another click.

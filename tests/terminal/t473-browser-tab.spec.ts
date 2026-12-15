@@ -29,6 +29,7 @@ const PAGE = `<!doctype html><html><head><title>pending</title></head><body styl
   <a id="popup" href="/second" target="_blank">open second</a>
   <a id="file" href="file:///etc/hosts">local file</a>
   <a id="app-scheme" href="climanager-doc://doc/t473/x.html">app scheme</a>
+  <a id="custom-scheme" href="t473-nowhere://open">custom scheme</a>
 </div>
 <script>
   document.cookie = 't473=browser-only; path=/';
@@ -134,6 +135,39 @@ test.describe('T473 in-app Browser tab', () => {
         })
         expect(refused).toBe(false)
 
+        // in our partition too: a non-http(s) src is refused, and a preload the element asks for is dropped
+        const ours = await page.evaluate(async () => {
+            const tryAttach = async (src: string, preload?: string): Promise<boolean> => {
+                const element = document.createElement('webview') as HTMLElement
+                element.setAttribute('partition', 'persist:climanager-browser')
+                element.setAttribute('data-t473-probe', src)
+                if (preload) element.setAttribute('preload', preload)
+                element.setAttribute('src', src)
+                document.body.appendChild(element)
+                await new Promise((resolve) => setTimeout(resolve, 1500))
+                let attached = true
+                try { (element as unknown as { getWebContentsId: () => number }).getWebContentsId() } catch { attached = false }
+                return attached
+            }
+            return { file: await tryAttach('file:///etc/hosts'), preloaded: await tryAttach('about:blank', 'file:///tmp/t473-preload.js') }
+        })
+        expect(ours.file).toBe(false)
+        expect(ours.preloaded).toBe(true)
+        const probe = await app.evaluate(({ webContents }) => {
+            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL() === 'about:blank')
+            const prefs = (found as unknown as { getLastWebPreferences?: () => Record<string, unknown> })?.getLastWebPreferences?.() ?? {}
+            return { found: Boolean(found), preload: prefs.preload ?? null, sandbox: prefs.sandbox }
+        })
+        expect(probe).toEqual({ found: true, preload: null, sandbox: true })
+        await page.evaluate(() => document.querySelectorAll('[data-t473-probe]').forEach((element) => element.remove()))
+
+        // a page asking for a permission is told no (only clipboard writes and fullscreen are allowed)
+        const permission = await app.evaluate(async ({ webContents }) => {
+            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().startsWith('http'))
+            return found?.executeJavaScript(`Promise.all([Notification.requestPermission(), navigator.permissions.query({ name: 'geolocation' }).then((p) => p.state)])`, true)
+        })
+        expect(permission).toEqual(['denied', 'denied'])
+
         // target=_blank becomes a second tab in the strip, not a window
         // Playwright lists each <webview> as a page too: count Electron's windows
         const windowCount = (): Promise<number> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
@@ -146,16 +180,25 @@ test.describe('T473 in-app Browser tab', () => {
         await expect(tabChips(page).nth(1).locator('[data-browser-tab-title]')).toHaveText('Second page', { timeout: 15_000 })
         expect(await windowCount()).toBe(windowsBefore)
 
-        // links out of http(s) do not navigate. Chromium refuses both here as well (file: from http, and the app's scheme has no
-        // handler in this partition): main's will-navigate guard is a second wall, and removing it alone does not fail this check
+        // links out of http(s) do not navigate. Chromium refuses file: and the app's scheme here by itself; a scheme it would
+        // hand to the OS reaches main's will-navigate, which must turn it down (seen by a listener added after the guard)
         await tabChips(page).first().click()
-        for (const link of ['file', 'app-scheme']) {
+        await app.evaluate(({ webContents }) => {
+            const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().endsWith('/'))
+            const seen: Array<{ url: string; prevented: boolean }> = []
+            ;(globalThis as unknown as { t473Navigations: typeof seen }).t473Navigations = seen
+            found?.on('will-navigate', (event) => { seen.push({ url: event.url, prevented: event.defaultPrevented }) })
+        })
+        for (const link of ['file', 'app-scheme', 'custom-scheme']) {
             await app.evaluate(async ({ webContents }, id) => {
                 const found = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().endsWith('/'))
                 await found?.executeJavaScript(`document.getElementById('${id}').click()`, true)
             }, link)
         }
-        await page.waitForTimeout(1500)
+        await expect.poll(() => app.evaluate(() => (globalThis as unknown as { t473Navigations: Array<{ url: string }> }).t473Navigations.map((entry) => entry.url)), { timeout: 10_000 })
+            .toContain('t473-nowhere://open')
+        const seen = await app.evaluate(() => (globalThis as unknown as { t473Navigations: Array<{ url: string; prevented: boolean }> }).t473Navigations)
+        expect(seen.filter((entry) => !entry.url.startsWith('http')).every((entry) => entry.prevented)).toBe(true)
         const urls = await app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((c) => c.getType() === 'webview').map((c) => c.getURL()))
         expect(urls.filter((url) => !url.startsWith('http'))).toEqual([])
 
@@ -208,6 +251,7 @@ test.describe('T473 in-app Browser tab', () => {
         expect(refusedOther.status).toBe(409)
         expect(refusedOther.json.error?.code ?? refusedOther.json.code).toBe('tab_in_use')
         expect((await anonymous('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(409)
+        expect((await other('POST', `/v1/browser/tabs/${tabId}/tags`, { tags: ['theirs'] })).status).toBe(409)
         expect((await agent('POST', `/v1/browser/tabs/${tabId}/navigate`, { url: 'file:///etc/hosts' })).status).toBe(400)
         expect((await other('DELETE', `/v1/browser/tabs/${tabId}/claim`)).status).toBe(409)
 
@@ -235,9 +279,10 @@ test.describe('T473 in-app Browser tab', () => {
         await expect(chip).toHaveAttribute('data-in-use', 'T473 other')
         expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(409)
 
-        // the person takes it back with the badge
+        // the person takes it back with the badge — sooner than the 1.5 s idle limit could have
+        expect((await other('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(200)
         await chip.locator('[data-browser-tab-release]').click()
-        await expect(chip).not.toHaveAttribute('data-in-use', /.+/)
+        await expect(chip).not.toHaveAttribute('data-in-use', /.+/, { timeout: 1_000 })
         expect((await agent('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(200)
 
         // an idle holder (no CDP client) lets go by itself (1.5 s in this test, 60 s in the app)
@@ -247,12 +292,14 @@ test.describe('T473 in-app Browser tab', () => {
         await page.locator('[data-browser-new-tab]').click()
         await page.locator('[data-browser-address]').fill(server.url + 'second')
         await page.locator('[data-browser-address]').press('Enter')
+        await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs.length, { timeout: 15_000 }).toBe(2)
         const list = (await agent('GET', '/v1/browser/tabs')).json
         const mine = list.tabs.find((tab: { id: string }) => tab.id !== tabId)
         expect(mine).toMatchObject({ openedBy: { kind: 'person' }, sessionId: null, yours: false, inUse: null })
         await expect.poll(async () => (await agent('GET', `/v1/browser/tabs/${mine.id}/snapshot`)).json?.title, { timeout: 15_000 }).toBe('Second page')
 
         // close: not while another session uses it; then gone from the API and the strip
+        expect((await other('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status).toBe(200)
         expect((await agent('DELETE', `/v1/browser/tabs/${tabId}`)).status).toBe(409)
         await expect.poll(async () => (await agent('DELETE', `/v1/browser/tabs/${tabId}`)).status, { timeout: 10_000 }).toBe(200)
         await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveCount(0)
@@ -267,13 +314,20 @@ test.describe('T473 in-app Browser tab', () => {
             id: 'ws-t473', name: 'T473 project', path: folder,
             sessions: [{ id: 's-t473-shell', name: 'T473 shell' }, { id: 's-t473-claude', name: 'T473 claude', cliToolName: 'claude' }]
         }], { settings: { showHomeWorkspace: false } })
-        const { page } = ctx
+        const { page, userDataDir } = ctx
         await page.setViewportSize({ width: 1280, height: 860 })
 
         await page.locator('[data-browser-button]').click()
         await page.locator('[data-browser-address]').fill(server.url)
         await page.locator('[data-browser-address]').press('Enter')
         await expect(tabChips(page).first().locator('[data-browser-tab-title]')).toContainText('T473 page', { timeout: 20_000 })
+
+        // Esc ends a pick with nothing chosen
+        await page.locator('[data-browser-pick]').click()
+        await expect(page.locator('[data-browser-picking]')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-browser-picking]')).toHaveCount(0, { timeout: 5_000 })
+        await expect(page.locator('[data-browser-pick-sheet]')).toHaveCount(0)
 
         await page.locator('[data-browser-pick]').click()
         await expect(page.locator('[data-browser-picking]')).toBeVisible()
@@ -309,7 +363,9 @@ test.describe('T473 in-app Browser tab', () => {
         expect(draft).toContain('> Make it fit on a phone')
         const screenshotLine = draft.split('\n').find((line) => line.startsWith('Screenshot: '))
         expect(screenshotLine).toBeTruthy()
-        expect(fs.existsSync(screenshotLine!.slice('Screenshot: '.length))).toBe(true)
+        const picked = screenshotLine!.slice('Screenshot: '.length)
+        expect(picked.startsWith(path.join(userDataDir, 'browser-picks') + path.sep)).toBe(true)
+        expect(fs.statSync(picked).mode & 0o777).toBe(0o600)
         await shot(page, 'after-insert')
     })
 })
