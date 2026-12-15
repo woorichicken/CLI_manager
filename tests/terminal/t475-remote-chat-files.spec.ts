@@ -102,6 +102,7 @@ test.describe('T475 in the app', () => {
 
         await view.locator('.chat-file-link', { hasText: 'docs/key.md' }).first().click()
         await expect(view.locator('[data-remote-file-notice]')).toContainText('protected list', { timeout: 15_000 })
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 't475-protected.png') })
         await expect(preview).toHaveCount(0)
         const copied = fs.readdirSync(path.join(userDataDir, 'remote-files', 's-t475-remote'), { recursive: true }).map(String)
         expect(copied.some((name) => name.includes('id_rsa') || name.includes('key.md'))).toBe(false)
