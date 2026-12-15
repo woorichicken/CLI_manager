@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Crosshair, Globe, Plus, RotateCw, X } from 'luci
 import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type BrowserState, type BrowserTab } from '../../../../shared/browser'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
+import { LoginImport } from './LoginImport'
 
 export interface BrowserSessionChoice {
     id: string
@@ -230,6 +231,7 @@ function BrowserToolbar({ tab, picking, sessions, onPick, onCancelPick }: {
                     <option key={entry.id} value={entry.id}>{entry.name}</option>
                 ))}
             </select>
+            <LoginImport currentUrl={tab?.url} />
             <button
                 type="button"
                 data-browser-pick

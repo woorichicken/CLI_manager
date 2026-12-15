@@ -1,6 +1,21 @@
 import { app, ipcMain, session, webContents, type WebContents } from 'electron'
 import { BROWSER_PARTITION, isAllowedBrowserUrl, type BrowserOpener } from '../../shared/browser'
 import { BrowserError, BrowserService } from './BrowserService'
+import { cleanDomains, defaultBrowserRoot, listCookieSources, readChromiumCookies, readKeychainPassword } from './cookieImport'
+
+/** Tests point at a fake browser folder and key; in test mode without them nothing of the real browsers is read. */
+function cookieRoot(): string | null {
+    if (process.env.CLIMANGER_TEST_USERDATA) return process.env.CLIMANAGER_TEST_BROWSER_COOKIE_ROOT || null
+    return defaultBrowserRoot()
+}
+
+function cookieKey(service: string, account: string): Promise<string> {
+    if (process.env.CLIMANGER_TEST_USERDATA) {
+        const key = process.env.CLIMANAGER_TEST_BROWSER_KEY
+        return key ? Promise.resolve(key) : Promise.reject(new Error('No Keychain in test mode.'))
+    }
+    return readKeychainPassword(service, account)
+}
 
 /** Permissions a page in the Browser tab gets without asking: none that reach the camera, microphone, location or files. */
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
@@ -74,6 +89,33 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     handle('browser-attach', (id, contentsId) => service.attach(String(id), typeof contentsId === 'number' ? webContents.fromId(contentsId) : undefined))
     handle('browser-pick', (id) => service.pick(String(id)))
     handle('browser-cancel-pick', (id) => service.cancelPick(String(id)))
+    handle('browser-cookie-sources', () => {
+        const root = cookieRoot()
+        return root ? listCookieSources(root).map((source) => ({ id: source.id, label: source.label })) : []
+    })
+    handle('browser-import-cookies', async (sourceId, rawDomains) => {
+        const root = cookieRoot()
+        const source = root ? listCookieSources(root).find((entry) => entry.id === sourceId) : undefined
+        if (!source) throw new BrowserError(404, 'no_source', 'That browser profile is not on this Mac.')
+        const domains = cleanDomains(Array.isArray(rawDomains) ? rawDomains.filter((entry): entry is string => typeof entry === 'string') : [])
+        if (domains.length === 0) throw new BrowserError(400, 'no_domains', 'Name at least one site, like example.com.')
+        const password = await cookieKey(source.browser.keychainService, source.browser.keychainAccount)
+        const read = readChromiumCookies(source.cookiesPath, password, domains)
+        let imported = 0
+        for (const cookie of read.cookies) {
+            try {
+                await browserSession.cookies.set(cookie)
+                imported++
+            } catch {
+                read.undecryptable++
+            }
+        }
+        return { imported, domains, skippedGoogle: read.skippedGoogle, failed: read.undecryptable }
+    })
+    handle('browser-clear-cookies', async () => {
+        await browserSession.clearStorageData()
+        return true
+    })
     return service
 }
 

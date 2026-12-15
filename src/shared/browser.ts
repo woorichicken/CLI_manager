@@ -116,4 +116,19 @@ export interface BrowserWindowApi {
     attach: (id: string, webContentsId: number) => Promise<BrowserResult<boolean>>
     pick: (id: string) => Promise<BrowserResult<BrowserPick | null>>
     cancelPick: (id: string) => Promise<BrowserResult<void>>
+    cookieSources: () => Promise<BrowserResult<BrowserCookieSource[]>>
+    importCookies: (sourceId: string, domains: string[]) => Promise<BrowserResult<BrowserCookieImport>>
+    clearCookies: () => Promise<BrowserResult<boolean>>
+}
+
+export interface BrowserCookieSource {
+    id: string
+    label: string
+}
+
+export interface BrowserCookieImport {
+    imported: number
+    domains: string[]
+    skippedGoogle: number
+    failed: number
 }

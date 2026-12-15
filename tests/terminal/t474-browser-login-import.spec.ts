@@ -1,0 +1,142 @@
+import { test, expect, type Page } from '@playwright/test'
+import { createCipheriv, createHash, pbkdf2Sync } from 'crypto'
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+import type { AddressInfo } from 'net'
+import { DatabaseSync } from 'node:sqlite'
+import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
+import { cleanDomains, decryptCookieValue, listCookieSources } from '../../src/main/browser/cookieImport'
+
+/**
+ * T474 — «Logins» in the Browser tab (decision 0025, after Orca/Paradev): a Chrome profile's cookies, encrypted the way
+ * Chrome on macOS does (PBKDF2 «saltysalt» key, AES-128-CBC, schema 24 host-hash prefix), copied once for the named
+ * sites. A fake Chrome folder and key stand in for the real ones (the Keychain prompt needs a person). Judged by the
+ * Cookie header the local server receives, and main's cookie store.
+ */
+
+const PASSWORD = 'fake-safe-storage-password'
+const SHOTS = process.env.T474_SHOTS
+
+function encrypt(value: string, hostKey: string): Buffer {
+    const key = pbkdf2Sync(PASSWORD, 'saltysalt', 1003, 16, 'sha1')
+    const cipher = createCipheriv('aes-128-cbc', key, Buffer.alloc(16, ' '))
+    const plain = Buffer.concat([createHash('sha256').update(hostKey).digest(), Buffer.from(value, 'utf-8')])
+    return Buffer.concat([Buffer.from('v10'), cipher.update(plain), cipher.final()])
+}
+
+/** Chrome's time: microseconds since 1601. */
+const chromeTime = (unixSeconds: number): number => Math.round((unixSeconds + 11_644_473_600) * 1_000_000)
+
+function fakeChrome(root: string): void {
+    const profile = path.join(root, 'Google', 'Chrome', 'Default', 'Network')
+    fs.mkdirSync(profile, { recursive: true })
+    fs.writeFileSync(path.join(root, 'Google', 'Chrome', 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Work' } } } }))
+    const db = new DatabaseSync(path.join(profile, 'Cookies'))
+    db.exec(`CREATE TABLE meta(key TEXT, value TEXT); INSERT INTO meta VALUES ('version', '24');
+      CREATE TABLE cookies(host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER)`)
+    const insert = db.prepare('INSERT INTO cookies VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    const future = chromeTime(Date.now() / 1000 + 86_400)
+    insert.run('127.0.0.1', 'sid', '', encrypt('logged-in-42', '127.0.0.1'), '/', future, 0, 1, 1)
+    insert.run('127.0.0.1', 'expired', '', encrypt('old', '127.0.0.1'), '/', chromeTime(Date.now() / 1000 - 86_400), 0, 0, 1)
+    insert.run('.google.com', 'SID', '', encrypt('google-secret', '.google.com'), '/', future, 1, 1, 0)
+    insert.run('other.example', 'nope', '', encrypt('not-asked', 'other.example'), '/', future, 0, 0, 1)
+    db.close()
+}
+
+test.describe('T474 unit', () => {
+    test('domains are cleaned; a value Chrome encrypted comes back; sources list the profile name', () => {
+        expect(cleanDomains(['https://www.GitHub.com/x', ' linear.app ', '.example.com', 'bad host', 'localhost', ''])).toEqual(['github.com', 'linear.app', 'example.com', 'localhost'])
+        expect(decryptCookieValue(encrypt('hello', 'a.test'), PASSWORD, 'a.test', 24)).toBe('hello')
+        expect(decryptCookieValue(encrypt('hello', 'a.test'), 'wrong', 'a.test', 24)).toBeNull()
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-root-'))
+        try {
+            fakeChrome(root)
+            expect(listCookieSources(root).map((source) => [source.id, source.label])).toEqual([['chrome:Default', 'Google Chrome — Work']])
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true })
+        }
+    })
+})
+
+test.describe('T474 in the app', () => {
+    let ctx: LaunchResult | undefined
+    let server: http.Server | undefined
+    const temps: string[] = []
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = undefined
+        await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
+        server = undefined
+        for (const made of temps.splice(0)) fs.rmSync(made, { recursive: true, force: true })
+    })
+
+    test('Logins copies the named site’s cookies once; Google and other sites stay behind', async () => {
+        test.setTimeout(120_000)
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-root-'))
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-ws-'))
+        temps.push(root, folder)
+        fakeChrome(root)
+        server = http.createServer((req, res) => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(`<!doctype html><title>cookies:${(req.headers.cookie ?? 'none').replace(/[<>]/g, '')}</title>`)
+        })
+        await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+        const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t474', name: 'T474', path: folder, sessions: [{ id: 's-t474', name: 'T474 shell' }] }], {
+            settings: { showHomeWorkspace: false },
+            env: { CLIMANAGER_TEST_BROWSER_COOKIE_ROOT: root, CLIMANAGER_TEST_BROWSER_KEY: PASSWORD }
+        })
+        const { page, app } = ctx
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await page.locator('[data-browser-button]').click()
+        await page.locator('[data-browser-address]').fill(url)
+        await page.locator('[data-browser-address]').press('Enter')
+        const title = page.locator('[data-browser-tab]').first().locator('[data-browser-tab-title]')
+        await expect(title).toHaveText('cookies:none', { timeout: 20_000 })
+
+        await page.locator('[data-browser-logins]').click()
+        const panel = page.locator('[data-browser-logins-panel]')
+        await expect(panel.locator('[data-browser-logins-source] option')).toHaveText(['Google Chrome — Work'])
+        await expect(panel.locator('[data-browser-logins-domains]')).toHaveValue('127.0.0.1')
+        await panel.locator('[data-browser-logins-domains]').fill('127.0.0.1, google.com')
+        await panel.locator('[data-browser-logins-import]').click()
+        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1, google.com.', { timeout: 10_000 })
+        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Google sign-in is not moved (1)')
+        if (SHOTS) {
+            fs.mkdirSync(SHOTS, { recursive: true })
+            await page.screenshot({ path: path.join(SHOTS, 't474-logins.png') })
+        }
+
+        // the server sees the login after a reload; nothing expired, nothing of Google, nothing unasked
+        await page.locator('[data-browser-toolbar] button[title="Reload"]').click()
+        await expect(title).toHaveText('cookies:sid=logged-in-42', { timeout: 15_000 })
+        const stored = await app.evaluate(async ({ session }) => ({
+            browser: (await session.fromPartition('persist:climanager-browser').cookies.get({})).map((c) => `${c.domain}:${c.name}:${c.httpOnly}`),
+            app: (await session.defaultSession.cookies.get({})).map((c) => c.name)
+        }))
+        expect(stored.browser).toEqual(['127.0.0.1:sid:true'])
+        expect(stored.app).not.toContain('sid')
+
+        // Clear cookies signs out (two presses)
+        await page.locator('[data-browser-logins]').click()
+        await page.locator('[data-browser-clear-cookies]').click()
+        await page.locator('[data-browser-clear-cookies]').click()
+        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Signed out')
+        await page.locator('[data-browser-toolbar] button[title="Reload"]').click()
+        await expect(title).toHaveText('cookies:none', { timeout: 15_000 })
+    })
+
+    test('test mode without a fake browser folder reads none of the real ones', async () => {
+        test.setTimeout(90_000)
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-ws-'))
+        temps.push(folder)
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t474', name: 'T474', path: folder, sessions: [{ id: 's-t474', name: 'T474 shell' }] }], { settings: { showHomeWorkspace: false } })
+        const { page } = ctx
+        await page.locator('[data-browser-button]').click()
+        await page.locator('[data-browser-logins]').click()
+        await expect(page.locator('[data-browser-logins-none]')).toBeVisible()
+    })
+})

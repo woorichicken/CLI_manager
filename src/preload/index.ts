@@ -34,7 +34,10 @@ const browser: BrowserWindowApi = {
     setTags: (id, tags) => ipcRenderer.invoke('browser-tags', id, tags),
     attach: (id, webContentsId) => ipcRenderer.invoke('browser-attach', id, webContentsId),
     pick: (id) => ipcRenderer.invoke('browser-pick', id),
-    cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id)
+    cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id),
+    cookieSources: () => ipcRenderer.invoke('browser-cookie-sources'),
+    importCookies: (sourceId, domains) => ipcRenderer.invoke('browser-import-cookies', sourceId, domains),
+    clearCookies: () => ipcRenderer.invoke('browser-clear-cookies')
 }
 
 const api = {
