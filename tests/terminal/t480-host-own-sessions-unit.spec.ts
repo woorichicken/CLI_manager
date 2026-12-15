@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import type { Duplex } from 'stream'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { commandTransport } from '../../src/main/ptyDaemon/remoteTransport'
 import { APP_ROOT } from './helpers'
@@ -76,13 +77,21 @@ test.describe('T480 another Mac reads and types into the host\'s own sessions', 
         return client
     }
 
-    function remoteMac(userData: string): PtyDaemonClient {
-        const transport = commandTransport(
+    function remoteMac(userData: string, pipes: Duplex[] = []): PtyDaemonClient {
+        const inner = commandTransport(
             'sh',
             ['-c', `ELECTRON_RUN_AS_NODE=1 exec "$0" "$1" --user-data "$2"`, electronBinary, bridgeEntry, userData],
             'fake-host',
             { ...process.env, HOME: tempDir('home'), SHELL: '/bin/sh' }
         )
+        const transport = {
+            describe: inner.describe,
+            open() {
+                const pipe = inner.open()
+                pipes.push(pipe)
+                return pipe
+            }
+        }
         const client = new PtyDaemonClient(ptyDaemonPaths(tempDir('unused')), { execPath: '/nonexistent', entry: '/nonexistent' }, { transport })
         clients.push(client)
         return client
@@ -221,5 +230,27 @@ test.describe('T480 another Mac reads and types into the host\'s own sessions', 
         await host.ensure()
         const kept = (await host.list())?.find((t) => t.id === 'own-6')
         expect(kept?.exited?.exitCode).toBe(5)
+    })
+
+    test('let go while the pipe is down: the pipe coming back does not attach it again', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const own = await ownShell(host, 'own-7')
+        const pipes: Duplex[] = []
+        const remote = remoteMac(userData, pipes)
+        const taken = await remote.attach('own-7')
+        expect(taken).not.toBeNull()
+        const remoteOut = collect(taken!.pty)
+        taken!.pty.confirmAttached()
+        pipes[0].destroy()
+        // the client is trying the pipe again (a new bridge is starting): let go now, before it is back
+        await expect.poll(() => pipes.length, { timeout: 10_000, intervals: [20] }).toBeGreaterThan(1)
+        expect(remote.connected).toBe(false)
+        remote.detach(taken!.pty)
+        await expect.poll(() => remote.connected, { timeout: 10_000 }).toBe(true)
+        await sleep(800)
+        own.write('echo AFTER-LET-GO\n')
+        await sleep(800)
+        expect(remoteOut()).not.toContain('AFTER-LET-GO')
     })
 })
