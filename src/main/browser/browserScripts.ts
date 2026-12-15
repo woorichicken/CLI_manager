@@ -1,7 +1,4 @@
-/**
- * Scripts run in the tab's isolated world (decision 0026): the page's own scripts cannot see their variables,
- * and the page cannot call them. Each returns plain JSON.
- */
+/** Run in an isolated world (`executeJavaScriptInIsolatedWorld`): the page's scripts cannot see or call these. */
 
 export const BROWSER_WORLD_ID = 7125
 

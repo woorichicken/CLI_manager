@@ -41,11 +41,6 @@ export function useBrowserState(): BrowserState {
     return state
 }
 
-/**
- * The in-app Browser (decision 0026, after Orca's per-worktree browser): real Chromium tabs in their own cookie store,
- * one `<webview>` each. Main decides what a webview may be (no preload, sandbox, http(s) only). The person can point at
- * an element (Pick) and put it in a session's input box; an agent drives the tabs that belong to its session.
- */
 export function BrowserPage({ active, sessions, onBack, onClose, onInsert }: BrowserPageProps) {
     const root = useRef<HTMLDivElement>(null)
     const state = useBrowserState()

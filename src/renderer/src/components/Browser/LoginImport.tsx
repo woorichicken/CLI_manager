@@ -10,10 +10,6 @@ function hostOf(url: string | undefined): string {
     }
 }
 
-/**
- * «Logins» (decision 0026): copies one Chromium profile's cookies for the sites the person names into the Browser's own
- * store, once. macOS asks for the Keychain first. Google sign-in does not move — sign in to Google in the tab itself.
- */
 export function LoginImport({ currentUrl }: { currentUrl?: string }) {
     const [open, setOpen] = useState(false)
     const [sources, setSources] = useState<BrowserCookieSource[] | null>(null)

@@ -6,13 +6,6 @@ import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
 
-/**
- * Logins from a Chromium browser on this Mac (decision 0026, after Orca and Paradev): its cookie file, decrypted with the
- * key macOS keeps in the Keychain («Chrome Safe Storage» — macOS asks the person first). Copied once, only for the
- * domains the person names; never kept in sync. Google sign-in cookies are bound to the device and Google refuses them
- * elsewhere, so they are skipped.
- */
-
 export interface ChromiumBrowser {
     id: string
     label: string
@@ -130,6 +123,7 @@ function hostMatches(hostKey: string, domains: string[]): boolean {
     return domains.some((domain) => host === domain || host.endsWith(`.${domain}`))
 }
 
+/** Google's sign-in cookies are bound to the device: Google refuses them in another browser (Orca skips them too). */
 function isGoogleHost(hostKey: string): boolean {
     const host = hostKey.replace(/^\./, '').toLowerCase()
     return host === 'google.com' || host.endsWith('.google.com')

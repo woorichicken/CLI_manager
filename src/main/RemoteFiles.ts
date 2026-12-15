@@ -41,11 +41,6 @@ export function tidyHostPath(path: string): string {
     return path === '/~' || path.startsWith('/~/') ? path.slice(1) : path
 }
 
-/**
- * A file a remote session's chat names, copied to this Mac to be shown in the app (decision 0026 · 0018's backlog).
- * The phone's rule (0010) on the host: only a path the conversation names, never one on the protected list (judged on
- * the host's real path and home), a plain file up to 64 MB. Over the kept ssh connection the transcripts already use.
- */
 export class RemoteFiles {
     constructor(private readonly deps: RemoteFilesDeps) {}
 
