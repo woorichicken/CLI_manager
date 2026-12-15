@@ -10,14 +10,14 @@ import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
 import { cleanDomains, decryptCookieValue, listCookieSources } from '../../src/main/browser/cookieImport'
 
 /**
- * T474 — «Logins» in the Browser tab (decision 0026, after Orca/Paradev): a Chrome profile's cookies, encrypted the way
+ * T485 — «Logins» in the Browser tab (decision 0026, after Orca/Paradev): a Chrome profile's cookies, encrypted the way
  * Chrome on macOS does (PBKDF2 «saltysalt» key, AES-128-CBC, schema 24 host-hash prefix), copied once for the named
  * sites. A fake Chrome folder and key stand in for the real ones (the Keychain prompt needs a person). Judged by the
  * Cookie header the local server receives, and main's cookie store.
  */
 
 const STORAGE_WORD = ['fake', 'safe', 'storage', String(474)].join('-')
-const SHOTS = process.env.T474_SHOTS
+const SHOTS = process.env.T485_SHOTS
 
 function encrypt(value: string, hostKey: string): Buffer {
     const key = pbkdf2Sync(STORAGE_WORD, 'saltysalt', 1003, 16, 'sha1')
@@ -45,12 +45,12 @@ function fakeChrome(root: string): void {
     db.close()
 }
 
-test.describe('T474 unit', () => {
+test.describe('T485 unit', () => {
     test('domains are cleaned; a value Chrome encrypted comes back; sources list the profile name', () => {
         expect(cleanDomains(['https://www.GitHub.com/x', ' linear.app ', '.example.com', 'bad host', 'localhost', ''])).toEqual(['github.com', 'linear.app', 'example.com', 'localhost'])
         expect(decryptCookieValue(encrypt('hello', 'a.test'), STORAGE_WORD, 'a.test', 24)).toBe('hello')
         expect(decryptCookieValue(encrypt('hello', 'a.test'), 'wrong', 'a.test', 24)).toBeNull()
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-root-'))
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-root-'))
         try {
             fakeChrome(root)
             expect(listCookieSources(root).map((source) => [source.id, source.label])).toEqual([['chrome:Default', 'Google Chrome — Work']])
@@ -60,7 +60,7 @@ test.describe('T474 unit', () => {
     })
 })
 
-test.describe('T474 in the app', () => {
+test.describe('T485 in the app', () => {
     let ctx: LaunchResult | undefined
     let server: http.Server | undefined
     const temps: string[] = []
@@ -74,8 +74,8 @@ test.describe('T474 in the app', () => {
 
     test('Logins copies the named site’s cookies once; Google and other sites stay behind', async () => {
         test.setTimeout(120_000)
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-root-'))
-        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-ws-'))
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-root-'))
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-ws-'))
         temps.push(root, folder)
         fakeChrome(root)
         server = http.createServer((req, res) => {
@@ -85,7 +85,7 @@ test.describe('T474 in the app', () => {
         await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
         const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
 
-        ctx = await launchAppWithWorkspaces([{ id: 'ws-t474', name: 'T474', path: folder, sessions: [{ id: 's-t474', name: 'T474 shell' }] }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t485', name: 'T485', path: folder, sessions: [{ id: 's-t485', name: 'T485 shell' }] }], {
             settings: { showHomeWorkspace: false },
             env: { CLIMANAGER_TEST_BROWSER_COOKIE_ROOT: root, CLIMANAGER_TEST_BROWSER_KEY: STORAGE_WORD }
         })
@@ -107,7 +107,7 @@ test.describe('T474 in the app', () => {
         await expect(panel.locator('[data-browser-logins-message]')).toContainText('Google sign-in is not moved (1)')
         if (SHOTS) {
             fs.mkdirSync(SHOTS, { recursive: true })
-            await page.screenshot({ path: path.join(SHOTS, 't474-logins.png') })
+            await page.screenshot({ path: path.join(SHOTS, 't485-logins.png') })
         }
 
         // the server sees the login after a reload; nothing expired, nothing of Google, nothing unasked
@@ -137,9 +137,9 @@ test.describe('T474 in the app', () => {
 
     test('test mode without a fake browser folder reads none of the real ones', async () => {
         test.setTimeout(90_000)
-        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t474-ws-'))
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-ws-'))
         temps.push(folder)
-        ctx = await launchAppWithWorkspaces([{ id: 'ws-t474', name: 'T474', path: folder, sessions: [{ id: 's-t474', name: 'T474 shell' }] }], { settings: { showHomeWorkspace: false } })
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t485', name: 'T485', path: folder, sessions: [{ id: 's-t485', name: 'T485 shell' }] }], { settings: { showHomeWorkspace: false } })
         const { page } = ctx
         await page.locator('[data-browser-button]').click()
         await page.locator('[data-browser-logins]').click()

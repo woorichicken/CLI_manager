@@ -170,7 +170,7 @@ in Settings.
 The Browser tab (decision [0026](../decisions/0026-browser-tab-in-its-own-partition.md)) holds real web pages in their own
 partition. Any session uses any tab, one at a time, through the REST verbs below or — as Orca does — the tab's own CDP endpoint
 with agent-browser or Playwright. Code: `src/main/browser/` (`cdp/` is the proxy) · `ControlApiService.*Browser*` · renderer
-`components/Browser/`. Tests: `t473-browser-tab.spec.ts`, `t474-browser-login-import.spec.ts`, `t476-browser-cdp.spec.ts`.
+`components/Browser/`. Tests: `t484-browser-tab.spec.ts`, `t485-browser-login-import.spec.ts`, `t487-browser-cdp.spec.ts`.
 
 ```sh
 EP=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" \

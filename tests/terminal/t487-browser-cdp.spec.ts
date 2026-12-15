@@ -12,13 +12,13 @@ import { BrowserService } from '../../src/main/browser/BrowserService'
 import type { BrowserHolder } from '../../src/shared/browser'
 
 /**
- * T476 — a Browser tab's own CDP endpoint (decision 0026, Orca's per-tab proxy). The holder gets ws://127.0.0.1:<port>/<token>;
+ * T487 — a Browser tab's own CDP endpoint (decision 0026, Orca's per-tab proxy). The holder gets ws://127.0.0.1:<port>/<token>;
  * a raw CDP client drives the tab through it, a web page's request (Origin) and a wrong token are turned away, another
  * session waits (409 tab_in_use), and releasing ends the token and the connection. With agent-browser on PATH the same
- * endpoint is driven by it (Orca's `AGENT_BROWSER_CDP`). `T476_SHOTS=<dir>` keeps a capture of the in-use badge.
+ * endpoint is driven by it (Orca's `AGENT_BROWSER_CDP`). `T487_SHOTS=<dir>` keeps a capture of the in-use badge.
  */
 
-const SHOTS = process.env.T476_SHOTS
+const SHOTS = process.env.T487_SHOTS
 
 const PAGE = `<!doctype html><html><head><title>CDP page</title></head><body style="margin:0;font:16px sans-serif">
 <input id="name" placeholder="Your name"> <button id="add" onclick="document.getElementById('out').textContent='Hi ' + document.getElementById('name').value">Add</button>
@@ -39,7 +39,7 @@ async function controlApi(home: string, caller?: string): Promise<(method: strin
     await expect.poll(() => fs.existsSync(file), { timeout: 15_000 }).toBe(true)
     const discovery = JSON.parse(fs.readFileSync(file, 'utf-8')) as { url: string; token: string }
     return async (method, route, body) => {
-        const headers: Record<string, string> = { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't476' }
+        const headers: Record<string, string> = { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't487' }
         if (caller) headers['X-Caller-Session'] = caller
         const res = await fetch(discovery.url + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
         const text = await res.text()
@@ -132,7 +132,7 @@ function unitService(dir: string): { service: BrowserService; host: object } {
     return { service, host }
 }
 
-test.describe('T476 unit — the hold across a wait', () => {
+test.describe('T487 unit — the hold across a wait', () => {
     const created: http.Server[] = []
     const realCreateServer = http.createServer
     let onCreate: (() => void) | null = null
@@ -150,7 +150,7 @@ test.describe('T476 unit — the hold across a wait', () => {
         ;(http as any).createServer = realCreateServer
         for (const server of created.splice(0)) server.close()
     })
-    const tempDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t476-unit-'))
+    const tempDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t487-unit-'))
     const listening = async (): Promise<number> => {
         await new Promise((resolve) => setTimeout(resolve, 50))
         return created.filter((server) => server.listening).length
@@ -212,7 +212,7 @@ test.describe('T476 unit — the hold across a wait', () => {
     })
 })
 
-test.describe('T476 Browser tab CDP', () => {
+test.describe('T487 Browser tab CDP', () => {
     let ctx: LaunchResult | undefined
     let server: { url: string; close: () => Promise<void> } | undefined
     const temps: string[] = []
@@ -232,19 +232,19 @@ test.describe('T476 Browser tab CDP', () => {
     test('the holder drives the tab over its own endpoint; strangers and other sessions are turned away; release ends it', async () => {
         test.setTimeout(150_000)
         server = await startServer()
-        const apiHome = temp('climanager-t476-api-')
-        const folder = temp('climanager-t476-ws-')
+        const apiHome = temp('climanager-t487-api-')
+        const folder = temp('climanager-t487-ws-')
         ctx = await launchAppWithWorkspaces([{
-            id: 'ws-t476', name: 'T476 project', path: folder,
-            sessions: [{ id: 's-t476-agent', name: 'T476 agent' }, { id: 's-t476-other', name: 'T476 other' }]
+            id: 'ws-t487', name: 'T487 project', path: folder,
+            sessions: [{ id: 's-t487-agent', name: 'T487 agent' }, { id: 's-t487-other', name: 'T487 other' }]
         }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: apiHome, CLIMANAGER_TEST_BROWSER_CLAIM_MS: '1500' }
         })
         const { page } = ctx
         await page.setViewportSize({ width: 1280, height: 860 })
-        const agent = await controlApi(apiHome, 's-t476-agent')
-        const other = await controlApi(apiHome, 's-t476-other')
+        const agent = await controlApi(apiHome, 's-t487-agent')
+        const other = await controlApi(apiHome, 's-t487-other')
 
         const opened = await agent('POST', '/v1/browser/tabs', { url: server.url })
         const tabId = opened.json.id as string
@@ -290,13 +290,13 @@ test.describe('T476 Browser tab CDP', () => {
         expect(cookieNames).not.toContain('other476')
 
         // the person sees who is using it, over CDP
-        await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T476 agent', cdp: true })
+        await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T487 agent', cdp: true })
         await page.locator('[data-page-tab="app:browser"]').click()
-        await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveAttribute('data-in-use', 'T476 agent')
-        await shot(page, 't476-in-use')
+        await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveAttribute('data-in-use', 'T487 agent')
+        await shot(page, 't487-in-use')
         // with the idle limit at 1.5 s, a connected client keeps the hold
         await page.waitForTimeout(3_500)
-        expect((await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse).toMatchObject({ by: 'T476 agent', cdp: true })
+        expect((await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse).toMatchObject({ by: 'T487 agent', cdp: true })
 
         // another session waits, and an idle timer does not take it from a connected client
         const refused = await other('POST', `/v1/browser/tabs/${tabId}/cdp`)
@@ -329,7 +329,7 @@ test.describe('T476 Browser tab CDP', () => {
         const third = await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)
         const thirdClient = await CdpClient.open(third.json.endpoint)
         await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse?.cdp, { timeout: 5_000 }).toBe(true)
-        expect((await other('DELETE', '/v1/sessions/s-t476-agent')).status).toBe(200)
+        expect((await other('DELETE', '/v1/sessions/s-t487-agent')).status).toBe(200)
         await dropped(thirdClient, 'its session closed')
         await expect.poll(async () => (await other('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toBeNull()
         await expect(CdpClient.open(third.json.endpoint)).rejects.toThrow('HTTP 404')
@@ -358,18 +358,18 @@ test.describe('T476 Browser tab CDP', () => {
         test.skip(!binary, 'agent-browser is not on PATH')
         test.setTimeout(150_000)
         server = await startServer()
-        const apiHome = temp('climanager-t476-api-')
-        const folder = temp('climanager-t476-ws-')
-        ctx = await launchAppWithWorkspaces([{ id: 'ws-t476', name: 'T476 project', path: folder, sessions: [{ id: 's-t476-agent', name: 'T476 agent' }] }], {
+        const apiHome = temp('climanager-t487-api-')
+        const folder = temp('climanager-t487-ws-')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-t487', name: 'T487 project', path: folder, sessions: [{ id: 's-t487-agent', name: 'T487 agent' }] }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: apiHome }
         })
-        const agent = await controlApi(apiHome, 's-t476-agent')
+        const agent = await controlApi(apiHome, 's-t487-agent')
         const tabId = (await agent('POST', '/v1/browser/tabs', { url: server.url })).json.id as string
         const { endpoint } = (await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)).json as { endpoint: string }
-        const name = `t476-${process.pid}-${Date.now()}`
+        const name = `t487-${process.pid}-${Date.now()}`
         // agent-browser keeps its state under HOME; a socket path there must stay under 104 bytes
-        const home = fs.mkdtempSync('/tmp/t476-')
+        const home = fs.mkdtempSync('/tmp/t487-')
         temps.push(home)
         const run = (...args: string[]): { status: number | null; out: string } => {
             const result = spawnSync(binary!, ['--session', name, ...args], { encoding: 'utf-8', timeout: 60_000, env: { ...process.env, HOME: home, AGENT_BROWSER_CDP: endpoint } })

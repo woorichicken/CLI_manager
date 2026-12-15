@@ -20,7 +20,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 ## Open
 
 ### T149 「tab shortcuts」가 긴 묶음 실행에서만 한 번 실패 — 사이드바로 연 s-2 의 ⌘⇧P
-- Discovered: 2026-12-15 Browser 탭 회귀 묶음(T473·T474·T475·T15·T207·T235·T272·T237·T300·T149·T219·T74, 38건)에서 35 통과 · 1 실패.
+- Discovered: 2026-12-15 Browser 탭 회귀 묶음(T484·T485·T486·T15·T207·T235·T272·T237·T300·T149·T219·T74, 38건)에서 35 통과 · 1 실패.
 - Evidence: `t149-session-tabs.spec.ts:615` — 사이드바로 s-2·s-3 을 연 뒤 ⌘⇧P 로 고정, 기대 `['s-1','s-2','s-3']` 인데 s-2 가 빠짐(임시 탭이 s-3 으로 갈아 끼워진 듯). 같은 빌드에서 단독·3회 반복은 통과, origin/main 빌드(`CLIMANAGER_TEST_APP_ROOT`)도 단독 통과. 로그 `/tmp/inapp-1215-regress.log`.
 - Why deferred: 이 브랜치가 건드린 길(탭 줄의 앱 탭 `add`)과 겹치지 않고 단독으로는 재현이 안 된다.
 - Trigger: 이 시험이 묶음에서 다시 실패할 때.
@@ -33,7 +33,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Why deferred: 1차는 「앱 안에서 보고·에이전트가 쓰고·세션에 넘긴다」만. 링크를 가로채면 지금 습관(⌘-클릭 = 바깥 브라우저)이 바뀐다 — 사람이 정할 것.
 - Trigger: 사람이 Browser 탭을 써 보고 링크를 앱 안으로 열고 싶다고 할 때 · 다운로드가 필요한 사이트를 열 때 · 재시작 뒤 탭이 사라져 불편하다는 말이 나올 때.
 - Orca 에서 아직 안 옮긴 것(12-15 CDP 2회차): 스크린캐스트(폰·원격 보기) · 에이전트 포인터 표시 · 다른 사이트 iframe 입력 길 · 사람 입력 보호(에이전트가 치는 동안 사람 키 막기) · 페이지 명령 줄 세우기(한 페이지 명령을 하나씩) — 근거 `~/Downloads/opensource/orca/src/main/browser/cdp/`.
-- 독립 리뷰(12-15, CLI Manager 별도 세션 둘)가 남긴 것 — 고친 것은 커밋에, 아래는 아직: 시험이 없는 약속(탭 20개 `too_many_tabs` · `stale_ref` · `bad_url` 코드 · `press`·`activate` · `/json/list` · MCP `browser_*` 도구 · 에이전트 탭의 팝업 → 탭 · 15초 붙기 대기 · 잡힌 탭이 뒤에서 opacity 0 으로 그려짐 · 날 CDP 로 친 글자(`Input.insertText`)) · 하위 프레임 이동은 `will-navigate` 가 안 본다(`will-frame-navigate` 없음 — Chromium 이 file:·앱 스킴은 막음) · T475 의 ssh ControlPath 가 실제 앱과 같은 `/tmp/climanager-ssh-<uid>`(가짜 ssh 라 무해) · T474 「실제 Chrome 안 읽음」은 Chrome 이 깔린 맥에서만 뜻이 있다.
+- 독립 리뷰(12-15, CLI Manager 별도 세션 둘)가 남긴 것 — 고친 것은 커밋에, 아래는 아직: 시험이 없는 약속(탭 20개 `too_many_tabs` · `stale_ref` · `bad_url` 코드 · `press`·`activate` · `/json/list` · MCP `browser_*` 도구 · 에이전트 탭의 팝업 → 탭 · 15초 붙기 대기 · 잡힌 탭이 뒤에서 opacity 0 으로 그려짐 · 날 CDP 로 친 글자(`Input.insertText`)) · 하위 프레임 이동은 `will-navigate` 가 안 본다(`will-frame-navigate` 없음 — Chromium 이 file:·앱 스킴은 막음) · T486 의 ssh ControlPath 가 실제 앱과 같은 `/tmp/climanager-ssh-<uid>`(가짜 ssh 라 무해) · T485 「실제 Chrome 안 읽음」은 Chrome 이 깔린 맥에서만 뜻이 있다.
 - Fix direction: 링크 — 설정 「Open web links in the Browser tab」(기본 끔) · 다운로드 — `will-download` 로 `~/Downloads` 에 저장하고 탭 줄에 알림 · 탭 저장 — 주소·연 쪽·세션·태그만(쿠키는 이미 파티션) · 태그 — 탭 우클릭 「Edit Tags…」(세션 태그 창 재사용) · 폰 원격 파일 — 0010 의 보기 전용 규칙 뒤에서 `fetchRemoteFile`.
 - Owner: 없음
 
@@ -755,7 +755,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
   - 끝 조건: 925KB 보고서가 A·B 둘 다에서 그려짐 · 문서 안 스크립트가 앱 IPC·네트워크에 닿지 않음(폰 T102 탐침과 같은 판정을 Mac 에서) · B 칸 옆 세션에 바로 입력 가능 · Esc/닫기 뒤 포커스가 Chat 으로.
   - 시험: E2E — chat-mock 답에 `.html` 경로 → 클릭 → 창 iframe 이 그려짐(`shell.openPath` 0번, main 에서 가로챔) · Source 전환 · `:줄` 은 Source · Side by side → 분할 칸 2개(세션 + 문서) · 4칸이면 버튼 꺼짐 · 탐침 페이지의 fetch·beacon·폼이 main `webRequest` 에 안 잡힘 · Browser 버튼은 지금처럼 `shell.openPath`. 1280 캡처.
 - Update 2026-11-16: A·B 구현(`feat/html-preview-1116` — 결정 [0013](decisions/0013-mac-documents-on-a-custom-scheme.md), T146 유닛·T147 앱). 남은 것: (b) 진짜 브라우저 탭, 문서 칸 저장 여부(써 보고 정함), Source 의 500KB 한도(큰 문서는 「File too large」), 문서 칸 끌어 옮기기·⌘W 로 닫기는 없음.
-- Update 2026-12-15: (b) 진짜 브라우저 탭을 만들었다(`feat/inapp-browser-1215`, 결정 [0026](decisions/0026-browser-tab-in-its-own-partition.md) proposed, T473·T474·T475) — 앱 탭 `app:browser`·자기 파티션의 webview·에이전트는 자기 탭만(`/v1/browser`)·Pick → 세션 입력칸·Chromium 로그인 복사·원격 Chat 파일 링크. 사람 확인 전(기획 권장안으로 진행, 21시 이후 확인). 남은 것은 아래 「Browser 탭 다음 조각」.
+- Update 2026-12-15: (b) 진짜 브라우저 탭을 만들었다(`feat/inapp-browser-1215`, 결정 [0026](decisions/0026-browser-tab-in-its-own-partition.md) proposed, T484·T485·T486) — 앱 탭 `app:browser`·자기 파티션의 webview·에이전트는 자기 탭만(`/v1/browser`)·Pick → 세션 입력칸·Chromium 로그인 복사·원격 Chat 파일 링크. 사람 확인 전(기획 권장안으로 진행, 21시 이후 확인). 남은 것은 아래 「Browser 탭 다음 조각」.
 - Update 2026-11-17: 세션 탭 줄(`feat/session-tabs-1117`, T149 유닛·앱). 사람이 정한 것: ① 화면 맨 위(메인 칸 첫 줄, 사이드바 머리와 같은 높이) ② ⌘W 는 지금처럼 세션 종료 + 탭도 닫히고 옆 탭(오른쪽, 없으면 왼쪽)으로 ③ ⌘> ⌘<(⌘⇧. ⌘⇧,)로 탭 이동, 끝에서 돌아 감 ④ 재시작하면 탭·보던 탭 그대로. 사이드바와 별개 — 화면에 뜬 세션(분할 칸 포함)이 지금 탭 오른쪽에 탭으로 열리고, 탭 ×·가운데 클릭은 탭만 닫는다(세션·사이드바는 그대로). 끌어서 순서 바꿈. Settings › General 「Show Session Tabs」(기본 켬). 저장 키 `sessionTabs`(`{ ids, activeId }`). 문서 칸(`doc:`)은 탭이 아니다. 남은 것: 문서도 탭으로 둘지, 탭을 끌어 분할 칸으로, 탭 메뉴의 Rename·Pin·Copy(사이드바 메뉴에 있음 — 복사 알림이 사이드바 안에만 있어 이번엔 뺐다).
 - Update 2026-11-17 리뷰 1회차(T-1 코멘트 「설정 등 부분보다 내려가야」·「여러 개면 작아지는 부분」·「우클릭 & 어디까지」): ① 탭 줄을 헤더(경로·설정 버튼 줄) **아래**로 옮겼다 — 헤더는 예전처럼 사이드바 머리와 같은 줄, 탭 줄은 창 끌기 영역이 아니다. ② 탭이 많으면 VS Code 「shrink」처럼 이름 폭(최대 200px)에서 80px 까지 줄고, 그래도 넘치면 가로 스크롤(보던 탭은 보이게). ③ 우클릭 메뉴: Close Tab · Close Other Tabs · Close Tabs to the Right · Close All Tabs · Open Side by Side · End Session(⌘W 와 같은 착지, 프로세스가 돌면 묻는다).
 - Decided 2026-11-17(사람, PR #152 머지 승인 때): 문서 칸은 재시작 뒤 **남기지 않는다** — 기본값(메모리만, `useDocPanes`) 그대로. 재시작 뒤 다시 여는 일이 불편하다는 말이 나오면 다시 정한다.
