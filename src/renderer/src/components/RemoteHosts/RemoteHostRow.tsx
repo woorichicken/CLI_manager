@@ -158,6 +158,15 @@ export function RemoteHostRow({ host }: { host: RemoteHost }) {
                             Sessions run in CLI Manager there
                         </p>
                     )}
+                    {host.runsCliManager && host.enabled && (
+                        <p
+                            className="text-[11px] text-gray-500 truncate"
+                            data-testid="remote-host-row-host-sessions"
+                            title="Sessions that Mac opens itself are listed here, in a folder with its name — only while «Keep Sessions Across Restarts» (Settings › Terminal) is on there. Closing one here lets go of it; it is ended on that Mac."
+                        >
+                            Its own sessions show here while «Keep Sessions Across Restarts» is on there
+                        </p>
+                    )}
                     {host.claudeAccount && (
                         <p className="text-[11px] text-gray-500 truncate" data-testid="remote-host-row-account">
                             Claude: {host.claudeAccount.mode === 'aswap' ? 'follows aswap' : host.claudeAccount.name}

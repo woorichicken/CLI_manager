@@ -246,7 +246,7 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
         await until(hostOut, '40 120')
     })
 
-    test('a client on another Mac reaches only other Macs\' ptys and cannot end the daemon', async () => {
+    test('a client on another Mac sees this Mac\'s own ptys but cannot end them nor the daemon', async () => {
         const userData = tempDir('ud')
         const host = await hostApp(userData)
         const own = await host.spawn({ id: 'own-2', file: '/bin/sh', args: [], cwd: os.tmpdir(), cols: 80, rows: 24, env: { PATH: '/usr/bin:/bin' } })
@@ -256,8 +256,10 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
         })
         const remote = remoteMac(userData, tempDir('home'))
         await spawnRemote(remote, 'remote-4')
-        expect((await remote.list())?.map((t) => t.id)).toEqual(['remote-4'])
-        expect(await remote.attach('own-2')).toBeNull()
+        // slice 3b (the person 2026-12-15): listed, marked as this Mac's — reading and typing are T480's
+        const listed = await remote.list()
+        expect(listed?.map((t) => t.id).sort()).toEqual(['own-2', 'remote-4'])
+        expect(listed?.find((t) => t.id === 'own-2')?.hostOwn).toBe(true)
         remote.send({ t: 'kill', id: 'own-2' })
         await remote.shutdown()
         await sleep(600)
@@ -272,7 +274,7 @@ test.describe('T420 a remote Mac drives this Mac\'s daemon through the bridge', 
         const log = fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')
         expect(log).toMatch(/another Mac connected \(1 connected\)/)
         expect(log).toMatch(/spawn remote-4 pid \d+ 90x24 from MacBook/)
-        expect(log).toContain("another Mac's attach on own-2 refused: a session of this Mac")
+        expect(log).toContain("another Mac's kill on own-2 refused: a session of this Mac")
         expect(log).toContain('another Mac asked to shut the daemon down: refused')
         remote.disconnect()
         await expect.poll(() => fs.readFileSync(ptyDaemonPaths(userData).log, 'utf8')).toMatch(/another Mac disconnected \(0 connected\)/)

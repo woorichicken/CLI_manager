@@ -25,8 +25,15 @@ export const PTY_DAEMON_PROTOCOL = 3
 /**
  * Meanings added without a protocol bump (a daemon of the same protocol outlives an app update, so a client asks for them
  * instead of assuming): `meta` on spawn and list, and `shutdown { keepForeign }` (decision 0024). Sent in the hello.
+ * `host-sessions` (0024 slice 3b): another Mac lists, reads and types into the host's own ptys (`hostOwn` in its list).
  */
-export const PTY_DAEMON_FEATURES = ['meta', 'foreign'] as const
+export const PTY_DAEMON_FEATURES = ['meta', 'foreign', 'host-sessions'] as const
+
+/**
+ * What a daemon needs for another Mac to open sessions in it at all — the bridge refuses one without these. Later
+ * features are asked for by the client: a host still running the daemon of an earlier update keeps working.
+ */
+export const PTY_DAEMON_REMOTE_FEATURES = ['meta', 'foreign'] as const
 
 /**
  * Where a pty came from, carried by the daemon so every app that lists it can name it (decision 0024). `from` is set
@@ -102,6 +109,8 @@ export interface PtyDaemonTerminalInfo {
     gen: string
     /** Feature `meta`: where it came from. Absent for the host's own ptys and from older daemons. */
     meta?: PtyDaemonSessionMeta
+    /** Feature `host-sessions`, in a list for another Mac only: the host's own pty — that Mac may read and type, not end it. */
+    hostOwn?: true
 }
 
 export type ClientMessage =
