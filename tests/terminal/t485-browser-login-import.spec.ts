@@ -101,9 +101,9 @@ test.describe('T485 in the app', () => {
         const panel = page.locator('[data-browser-logins-panel]')
         await expect(panel.locator('[data-browser-logins-source] option')).toHaveText(['Google Chrome — Work'])
         await expect(panel.locator('[data-browser-logins-domains]')).toHaveValue('127.0.0.1')
-        await panel.locator('[data-browser-logins-domains]').fill('127.0.0.1, google.com')
+        await panel.locator('[data-browser-logins-domains]').fill('127.0.0.1, google.com, nothing.example')
         await panel.locator('[data-browser-logins-import]').click()
-        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1. Google', { timeout: 10_000 })
+        await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1. None for nothing.example. Google', { timeout: 10_000 })
         await expect(panel.locator('[data-browser-logins-message]')).toContainText('Google sign-in is not moved (1)')
         if (SHOTS) {
             fs.mkdirSync(SHOTS, { recursive: true })

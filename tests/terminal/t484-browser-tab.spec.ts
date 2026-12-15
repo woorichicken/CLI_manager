@@ -251,6 +251,9 @@ test.describe('T484 in-app Browser tab', () => {
         try {
             await tabChips(page).last().click({ button: 'right' })
             await expect(page.locator('[data-browser-tab-menu] [role="menuitem"]')).toHaveText(['Rename…', 'Copy address', 'Reload', 'Close tab'])
+            await expect(page.locator('[data-browser-tab-menu] [role="menuitem"]').first()).toBeFocused()
+            await page.keyboard.press('ArrowUp')
+            await expect(page.locator('[data-browser-tab-menu] [role="menuitem"]').last()).toBeFocused()
             await page.locator('[data-browser-tab-menu] [role="menuitem"]', { hasText: 'Copy address' }).click()
             await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(server.url + 'second')
         } finally {
@@ -321,6 +324,9 @@ test.describe('T484 in-app Browser tab', () => {
         await expect(page.locator('[data-browser-in-use-strip]')).toContainText('T484 agent is using this tab')
         await expect(page.locator('[data-browser-address]')).toHaveAttribute('readonly', '')
         await expect(page.locator('[data-browser-address]')).toHaveValue(server.url)
+        await expect(page.locator('[data-browser-pick]')).toBeDisabled()
+        await expect(page.locator('[data-browser-session]')).toBeDisabled()
+        const heldBox = await page.locator(`[data-browser-webview="${tabId}"]`).boundingBox()
 
         // an agent names its tab in the person's row; another session cannot rename a tab it does not hold
         const named = await agent('POST', `/v1/browser/tabs/${tabId}/name`, { name: 'QA  login\n page' })
@@ -359,6 +365,8 @@ test.describe('T484 in-app Browser tab', () => {
         await page.locator('[data-browser-take-back]').click()
         await expect(chip).not.toHaveAttribute('data-in-use', /.+/, { timeout: 1_000 })
         await expect(page.locator('[data-browser-in-use-strip]')).toHaveCount(0)
+        // the strip lay over the page: the page kept its size, so an agent's coordinates did not move
+        expect(await page.locator(`[data-browser-webview="${tabId}"]`).boundingBox()).toEqual(heldBox)
 
         // an idle holder (no CDP client) lets go by itself (1.5 s in this test, 60 s in the app)
         await expect.poll(async () => (await other('GET', `/v1/browser/tabs/${tabId}/snapshot`)).status, { timeout: 10_000 }).toBe(200)

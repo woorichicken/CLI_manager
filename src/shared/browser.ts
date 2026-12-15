@@ -174,6 +174,8 @@ export interface BrowserCookieSource {
 export interface BrowserCookieImport {
     imported: number
     domains: string[]
+    /** The asked-for sites that got at least one cookie. */
+    movedDomains: string[]
     skippedGoogle: number
     failed: number
 }

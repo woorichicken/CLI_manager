@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, Columns3, Globe, Monitor, Puzzle, Repeat, Share2, X, type LucideIcon } from 'lucide-react'
 import { BOARD_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
@@ -173,6 +173,19 @@ function BrowserPageTab({ id, title, browser, active, onSelect, onClose, onDragS
 }
 
 function BrowserTabMenu({ at, items, onClose }: { at: { x: number; y: number }; items: Array<{ label: string; run: () => void }>; onClose: () => void }): React.ReactElement {
+    const list = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
+    }, [])
+    const moveFocus = (event: React.KeyboardEvent): void => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
+        event.preventDefault()
+        const buttons = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])
+        const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+            : (at + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+        buttons[next]?.focus()
+    }
     useEffect(() => {
         const close = (): void => onClose()
         const escape = (event: KeyboardEvent): void => {
@@ -192,10 +205,12 @@ function BrowserTabMenu({ at, items, onClose }: { at: { x: number; y: number }; 
     }, [onClose])
     return createPortal(
         <div
+            ref={list}
             role="menu"
             data-browser-tab-menu
             className="fixed z-[200] min-w-[180px] rounded-md border border-white/15 bg-[#1b1d24] shadow-2xl py-1 text-xs text-gray-200"
-            style={{ left: Math.min(at.x, window.innerWidth - 200), top: at.y }}
+            style={{ left: Math.min(at.x, window.innerWidth - 200), top: Math.min(at.y, window.innerHeight - (items.length * 28 + 12)) }}
+            onKeyDown={moveFocus}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
@@ -206,7 +221,7 @@ function BrowserTabMenu({ at, items, onClose }: { at: { x: number; y: number }; 
                     key={item.label}
                     type="button"
                     role="menuitem"
-                    className="w-full text-left px-3 py-1.5 hover:bg-white/10"
+                    className="w-full text-left px-3 py-1.5 hover:bg-white/10 focus:bg-white/10 outline-none"
                     onClick={() => {
                         onClose()
                         item.run()

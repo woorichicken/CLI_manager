@@ -110,15 +110,18 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
         const password = await cookieKey(source.browser.keychainService, source.browser.keychainAccount)
         const read = readChromiumCookies(source.cookiesPath, password, domains)
         let imported = 0
+        const hosts = new Set<string>()
         for (const cookie of read.cookies) {
             try {
                 await browserSession.cookies.set(cookie)
                 imported++
+                hosts.add((cookie.domain ?? new URL(cookie.url).hostname).replace(/^\./, ''))
             } catch {
                 read.undecryptable++
             }
         }
-        return { imported, domains, skippedGoogle: read.skippedGoogle, failed: read.undecryptable }
+        const movedDomains = domains.filter((domain) => [...hosts].some((host) => host === domain || host.endsWith(`.${domain}`)))
+        return { imported, domains, movedDomains, skippedGoogle: read.skippedGoogle, failed: read.undecryptable }
     })
     handle('browser-clear-cookies', async () => {
         await browserSession.clearStorageData()

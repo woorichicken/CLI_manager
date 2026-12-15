@@ -65,8 +65,9 @@ export function LoginImport({ currentUrl, onReload }: { currentUrl?: string; onR
             return
         }
         const { imported, skippedGoogle, failed } = result.ok
-        const moved = result.ok.domains.filter((domain) => !/(^|\.)google\.com$/i.test(domain))
-        const notes = [imported ? `Imported ${imported} cookie${imported === 1 ? '' : 's'} for ${moved.join(', ')}.` : `No cookies found for ${moved.join(', ') || 'those sites'}.`]
+        const missing = result.ok.domains.filter((domain) => !result.ok!.movedDomains.includes(domain) && !/(^|\.)google\.com$/i.test(domain))
+        const notes = [imported ? `Imported ${imported} cookie${imported === 1 ? '' : 's'} for ${result.ok.movedDomains.join(', ')}.` : 'No cookies were found for those sites.']
+        if (imported && missing.length) notes.push(`None for ${missing.join(', ')}.`)
         if (skippedGoogle) notes.push(`Google sign-in is not moved (${skippedGoogle}) — sign in to Google in the tab.`)
         if (failed) notes.push(`${failed} could not be read.`)
         setImportedSome(imported > 0)

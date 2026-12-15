@@ -92,7 +92,7 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
             <BrowserToolbar active={active} tab={activeTab} picking={picking} sessions={sessions} onPick={startPick} onCancelPick={cancelPick} onNewTab={onNewTab} />
-            <div className="relative flex-1 min-h-0" data-browser-viewport>
+            <div className="relative flex-1 min-h-0 mb-4 rounded-b-md overflow-hidden" data-browser-viewport>
                 {state.tabs.map((tab) => (
                     <BrowserWebview key={tab.id} tab={tab} visible={active && tab.id === shownId} retained={tab.inUse !== null} />
                 ))}
@@ -128,7 +128,6 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
     onCancelPick: () => void
     onNewTab: () => void
 }) {
-    // what the person is typing; null shows the tab's own address (an agent's navigation shows at once)
     const [draft, setDraft] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const field = useRef<HTMLInputElement>(null)
@@ -139,25 +138,28 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
     }, [tab?.id])
     useEffect(() => {
         if (!active || !blank) return
-        // after the page's own focus (usePageTabFocus focuses the page when it comes to the front)
         const timer = window.setTimeout(() => field.current?.focus(), 0)
         return () => window.clearTimeout(timer)
     }, [active, blank, tab?.id])
 
+    const heldBy = tab?.inUse ?? null
+    useEffect(() => {
+        if (heldBy) setDraft(null)
+    }, [heldBy])
     const go = async (): Promise<void> => {
+        if (heldBy) return
         const typed = draft ?? ''
         const result = tab ? await window.api.browser.navigate(tab.id, typed) : await window.api.browser.open(typed)
         setError(result.error ?? null)
         if (!result.error) setDraft(null)
     }
-    const heldBy = tab?.inUse ?? null
     const busyWhy = heldBy ? `${heldBy.label} is using this tab — take it back first` : undefined
     const meta = tab && (tab.openedBy.kind !== 'person' || tab.tags.length > 0)
         ? [`by ${openerLabel(tab.openedBy)}`, ...tab.tags.map((tag) => `#${tag}`)].join(' · ')
         : ''
     const button = 'h-7 w-7 flex items-center justify-center rounded hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent shrink-0'
     return (
-        <div className="shrink-0 border-b border-white/10" data-browser-toolbar>
+        <div className="relative shrink-0 border-b border-white/10" data-browser-toolbar>
             <div className="flex items-center gap-1.5 px-3.5 h-10">
                 <button type="button" className={button} title={busyWhy ?? 'Back'} aria-label="Back" disabled={!tab?.canGoBack || Boolean(heldBy)} onClick={() => tab && void window.api.browser.history(tab.id, 'back')}>
                     <ArrowLeft size={14} className="text-gray-300" />
@@ -204,10 +206,10 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                 </form>
                 {meta && <span className="hidden lg:inline text-[11px] text-gray-400 truncate max-w-[160px] shrink-0" data-browser-tab-meta title={meta}>{meta}</span>}
                 <label className="flex items-center gap-1 shrink-0 text-[11px] text-gray-400" title="Picks from this tab go to this session first, and its agent may drive the tab">
-                    <span className="hidden min-[1100px]:inline shrink-0">For</span>
+                    <span className="shrink-0">For</span>
                     <select
                         data-browser-session
-                        disabled={!tab}
+                        disabled={!tab || Boolean(heldBy)}
                         value={tab?.sessionId ?? ''}
                         onChange={(event) => tab && void window.api.browser.assign(tab.id, event.target.value || null)}
                         className="h-7 w-[112px] min-[1100px]:w-[140px] rounded bg-black/30 border border-white/10 text-xs text-gray-300 px-1"
@@ -223,10 +225,10 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                 <button
                     type="button"
                     data-browser-pick
-                    disabled={!tab || !tab.url.startsWith('http')}
+                    disabled={!tab || !tab.url.startsWith('http') || (Boolean(heldBy) && !picking)}
                     onClick={picking ? onCancelPick : onPick}
                     className={`h-7 px-2 flex items-center gap-1 rounded text-xs shrink-0 disabled:opacity-40 ${picking ? 'bg-amber-500/30 text-amber-200' : 'hover:bg-white/10 text-gray-300'}`}
-                    title={!tab || !tab.url.startsWith('http') ? 'Open a web page first' : 'Point at an element: copy it, or put it in a session\'s input box'}
+                    title={!tab || !tab.url.startsWith('http') ? 'Open a web page first' : busyWhy ?? 'Point at an element: copy it, or put it in a session\'s input box'}
                     aria-label={picking ? 'Cancel pick' : 'Pick an element'}
                 >
                     <Crosshair size={13} />
@@ -236,9 +238,11 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                     <Plus size={14} className="text-gray-300" />
                 </button>
             </div>
-            {error && <p className="px-3.5 pb-1.5 -mt-1 text-[11px] text-red-300" data-browser-address-error>{error}</p>}
+            {error && !heldBy && (
+                <p className="absolute left-3.5 top-full mt-1 z-20 max-w-[min(560px,calc(100%-28px))] px-2 py-1 rounded bg-[#1b1d24] border border-red-500/40 text-[11px] text-red-300 shadow-lg" data-browser-address-error>{error}</p>
+            )}
             {heldBy && tab && (
-                <div className="flex items-center gap-2 px-3.5 h-8 bg-amber-500/10 border-t border-amber-500/20 text-xs text-amber-200" data-browser-in-use-strip>
+                <div className="absolute left-0 right-0 top-full z-20 flex items-center gap-2 px-3.5 h-8 bg-[#2a2214]/95 border-b border-amber-500/30 text-xs text-amber-200 shadow-md" data-browser-in-use-strip>
                     <Bot size={13} className="shrink-0" />
                     <span className="truncate">
                         <b className="font-medium">{heldBy.label}</b> is using this tab{heldBy.cdp ? ' over CDP' : ''} — other sessions wait.
@@ -253,7 +257,7 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                     </button>
                 </div>
             )}
-            <div className={`h-0.5 ${tab?.loading ? 'bg-blue-400/70 animate-pulse' : 'bg-transparent'}`} data-browser-loading={tab?.loading ? 'true' : undefined} aria-hidden />
+            <div className={`h-0.5 ${tab?.loading ? 'bg-blue-400/70' : 'bg-transparent'}`} data-browser-loading={tab?.loading ? 'true' : undefined} aria-hidden />
         </div>
     )
 }
