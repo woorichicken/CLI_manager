@@ -5,7 +5,7 @@ import { electronAPI } from '@electron-toolkit/preload'
 import type { BrowserState, BrowserWindowApi } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
@@ -527,6 +527,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
+    fetchRemoteChatFile: (sessionId: string, path: string): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),
     discardQueuedChat: (sessionId: string, id: string): Promise<boolean> => ipcRenderer.invoke('chat-discard-queued', sessionId, id),
     sendQueuedChatNow: (sessionId: string, id: string): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send-queued-now', sessionId, id),

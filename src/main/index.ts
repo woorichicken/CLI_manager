@@ -91,6 +91,7 @@ import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
 import { setupBrowser } from './browser/browserSetup'
+import { RemoteFiles } from './RemoteFiles'
 import type { BrowserService } from './browser/BrowserService'
 import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
@@ -821,6 +822,7 @@ const controlApiService = new ControlApiService({
     },
     onSessionForgotten: (sessionId) => {
         browserService?.forgetSession(sessionId)
+        remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
@@ -1047,6 +1049,17 @@ const agyConversationExists = (id: string): boolean =>
     /^[0-9a-f-]{36}$/i.test(id) && existsSync(path.join(agyHome(), 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'))
 /** OpenCode's store, as OpenCode resolves it from the app's environment (OPENCODE_DB · XDG_DATA_HOME). */
 const opencodeStore = (): string | null => opencodeDatabasePath(process.env, os.homedir())
+const remoteFiles = new RemoteFiles({
+    dir: path.join(app.getPath('userData'), 'remote-files'),
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    session: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        return remote ? { host: remote.host, ...(remote.cwd ? { cwd: remote.cwd } : {}) } : null
+    },
+    mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
+})
+
 const conversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -4805,6 +4818,12 @@ app.whenReady().then(async () => {
         conversationService.unsubscribe(sessionId)
     })
     // the view switch carries what was being written (4b9cb0c2)
+    // a remote session's chat opens a file it names: copied from the host first (decision 0025)
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
+        typeof sessionId === 'string' && typeof filePath === 'string'
+            ? remoteFiles.fetch(sessionId, filePath)
+            : { status: 'refused', reason: 'bad_path', message: 'No path.' }
+    )
     ipcMain.handle('chat-draft-to-terminal', (_e, sessionId: unknown, text: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
             ? conversationService.placeDraftInTerminal(sessionId, text)

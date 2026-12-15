@@ -643,6 +643,11 @@ export interface ChatTransport {
      * `mode` is how the click asked for it (⌘-click: outside the app, ⌥-click: beside the session); a phone ignores it.
      */
     openFile(sessionId: string, path: string, line?: number, mode?: ChatOpenMode): void
+    /**
+     * A remote session's chat (decision 0025 · 0018): copies a file the conversation names from the host to this Mac, to
+     * be shown with openFile. Absent (a phone): a remote chat's paths stay words.
+     */
+    fetchRemoteFile?(sessionId: string, path: string): Promise<RemoteFileResult>
     /** Opens a web address outside the app. */
     openLink(url: string): void
     /**
@@ -735,3 +740,7 @@ export interface AgentConversationFailure {
         linkedTo?: AgentConversationLink
     }
 }
+
+export type RemoteFileResult =
+    | { status: 'ok'; path: string; hostPath: string; host: string }
+    | { status: 'refused'; reason: 'not_remote' | 'bad_path' | 'not_mentioned' | 'protected' | 'missing' | 'not_file' | 'too_large' | 'unreachable'; message: string }

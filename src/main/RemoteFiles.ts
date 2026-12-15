@@ -1,0 +1,153 @@
+import { spawn } from 'child_process'
+import { createHash, randomBytes } from 'crypto'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { basename, join } from 'path'
+import { shQuote } from '../shared/remoteSession'
+import type { RemoteFileResult } from '../shared/conversation'
+import { isProtectedPath } from './phone/phoneFileAccess'
+import { remoteSyncCommand } from './RemoteTranscripts'
+import { resolveChatPath } from '../renderer/src/components/ChatView/chatLib'
+
+/** As the Mac's document frame (0013): a report up to 64 MB. */
+export const REMOTE_FILE_MAX_BYTES = 64 * 1024 * 1024
+const PROBE_TIMEOUT_MS = 15_000
+const COPY_TIMEOUT_MS = 120_000
+const MAX_PATH = 4096
+
+export interface RemoteFileSession {
+    host: string
+    cwd?: string
+}
+
+export interface RemoteFilesDeps {
+    /** userData/remote-files: one 0700 folder per session, 0600 copies. */
+    dir: string
+    controlDir: string
+    sshBinary?: string
+    session: (sessionId: string) => RemoteFileSession | null
+    /** The paths this remote session's chat shows, resolved against its host folder with `~` kept. */
+    mentioned: (sessionId: string, cwd: string | undefined) => Promise<ReadonlySet<string>>
+}
+
+/**
+ * How a path in a remote chat is written down: against the host folder, `~` left for the host to expand. The chat's
+ * resolver writes a `~/proj` folder as `/~/proj/…` (it knows absolute folders only): read back as `~/proj/…`.
+ */
+export function remoteChatPath(raw: string, cwd: string | undefined): string {
+    return tidyHostPath(resolveChatPath(raw, cwd, '~'))
+}
+
+export function tidyHostPath(path: string): string {
+    return path === '/~' || path.startsWith('/~/') ? path.slice(1) : path
+}
+
+/**
+ * A file a remote session's chat names, copied to this Mac to be shown in the app (decision 0025 · 0018's backlog).
+ * The phone's rule (0010) on the host: only a path the conversation names, never one on the protected list (judged on
+ * the host's real path and home), a plain file up to 64 MB. Over the kept ssh connection the transcripts already use.
+ */
+export class RemoteFiles {
+    constructor(private readonly deps: RemoteFilesDeps) {}
+
+    async fetch(sessionId: string, raw: string): Promise<RemoteFileResult> {
+        const session = this.deps.session(sessionId)
+        if (!session) return refuse('not_remote', 'This is not a session on another machine.')
+        if (!raw || raw.length > MAX_PATH || /[\u0000-\u001f\u007f]/.test(raw)) return refuse('bad_path', 'That is not a path the app can ask for.')
+        const path = remoteChatPath(raw, session.cwd)
+        const named = new Set([...(await this.deps.mentioned(sessionId, session.cwd))].map(tidyHostPath))
+        if (!named.has(path)) return refuse('not_mentioned', 'Only files this conversation names can be opened from the host.')
+
+        const sentinel = `CLIM-RF-${randomBytes(6).toString('hex')}`
+        const probe = await this.ssh(session.host, probeScript(path, sentinel), 64 * 1024, PROBE_TIMEOUT_MS)
+        if (!probe) return refuse('unreachable', `Could not reach ${session.host}.`)
+        const lines = afterSentinel(probe, sentinel)?.toString('utf-8').split('\n') ?? []
+        if (lines[0] === 'missing') return refuse('missing', `${raw} is not on ${session.host}.`)
+        if (lines[0] === 'notfile') return refuse('not_file', `${raw} is not a file.`)
+        if (lines[0] !== 'ok' || lines.length < 5) return refuse('unreachable', `${session.host} gave no answer about ${raw}.`)
+        const [, home, realHome, real, sizeText] = lines
+        const size = Number(sizeText)
+        const homes = [home, realHome].filter(Boolean)
+        if (isProtectedPath(real, homes) || isProtectedPath(path.replace(/^~(?=\/)/, home || '~'), homes)) {
+            return refuse('protected', `${raw} is on the protected list (keys, credentials, the shell's secrets) and stays on ${session.host}.`)
+        }
+        if (!Number.isFinite(size) || size > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
+
+        const copy = await this.ssh(session.host, `printf '%s\\n' ${shQuote(sentinel)}; exec cat -- ${shQuote(real)}`, REMOTE_FILE_MAX_BYTES + 64 * 1024, COPY_TIMEOUT_MS)
+        const bytes = copy && afterSentinel(copy, sentinel)
+        if (!bytes) return refuse('unreachable', `The copy from ${session.host} did not finish.`)
+        if (bytes.length > REMOTE_FILE_MAX_BYTES) return refuse('too_large', `${raw} is larger than 64 MB.`)
+
+        const folder = join(this.deps.dir, sessionId, createHash('sha256').update(real).digest('hex').slice(0, 12))
+        mkdirSync(folder, { recursive: true, mode: 0o700 })
+        const local = join(folder, basename(real) || 'file')
+        writeFileSync(local, bytes, { mode: 0o600 })
+        chmodSync(local, 0o600)
+        return { status: 'ok', path: local, hostPath: real, host: session.host }
+    }
+
+    /** A closed session's copies go with it. */
+    forget(sessionId: string): void {
+        if (!/^[A-Za-z0-9-]+$/.test(sessionId)) return
+        rmSync(join(this.deps.dir, sessionId), { recursive: true, force: true })
+    }
+
+    private ssh(host: string, script: string, maxBytes: number, timeoutMs: number): Promise<Buffer | null> {
+        mkdirSync(this.deps.controlDir, { recursive: true, mode: 0o700 })
+        return new Promise((resolve) => {
+            const chunks: Buffer[] = []
+            let size = 0
+            const child = spawn(this.deps.sshBinary ?? 'ssh', [
+                '-o', 'BatchMode=yes',
+                '-o', 'ConnectTimeout=5',
+                '-o', 'ControlMaster=auto',
+                '-o', `ControlPath=${join(this.deps.controlDir, '%C')}`,
+                '-o', 'ControlPersist=120',
+                host,
+                remoteSyncCommand(script)
+            ], { stdio: ['ignore', 'pipe', 'ignore'] })
+            const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+            child.stdout.on('data', (chunk: Buffer) => {
+                size += chunk.length
+                if (size > maxBytes) {
+                    child.kill('SIGKILL')
+                    return
+                }
+                chunks.push(chunk)
+            })
+            child.on('error', () => {
+                clearTimeout(timer)
+                resolve(null)
+            })
+            child.on('close', (code) => {
+                clearTimeout(timer)
+                resolve(code === 0 && size <= maxBytes ? Buffer.concat(chunks) : null)
+            })
+        })
+    }
+}
+
+function refuse(reason: Extract<RemoteFileResult, { status: 'refused' }>['reason'], message: string): RemoteFileResult {
+    return { status: 'refused', reason, message }
+}
+
+/** What the login profile printed comes before the sentinel line; the answer is after it. */
+function afterSentinel(output: Buffer, sentinel: string): Buffer | null {
+    const marker = Buffer.from(`${sentinel}\n`)
+    const at = output.indexOf(marker)
+    return at < 0 ? null : output.subarray(at + marker.length)
+}
+
+/** Expands `~` on the host, follows links to the real file, answers its home, real path and size. */
+function probeScript(path: string, sentinel: string): string {
+    return [
+        `printf '%s\\n' ${shQuote(sentinel)}`,
+        `p=${shQuote(path)}`,
+        'case "$p" in "~/"*) p="$HOME/${p#??}" ;; esac',
+        'if [ ! -e "$p" ]; then echo missing; exit 0; fi',
+        'r=$(realpath -- "$p" 2>/dev/null || readlink -f -- "$p" 2>/dev/null || printf %s "$p")',
+        'if [ ! -f "$r" ]; then echo notfile; exit 0; fi',
+        's=$(wc -c < "$r" | tr -d " ")',
+        'h=$(realpath -- "$HOME" 2>/dev/null || printf %s "$HOME")',
+        `printf 'ok\\n%s\\n%s\\n%s\\n%s\\n' "$HOME" "$h" "$r" "$s"`
+    ].join('\n')
+}
