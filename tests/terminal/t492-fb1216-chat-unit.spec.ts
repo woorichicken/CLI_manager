@@ -61,6 +61,14 @@ test.describe('T492 4611b9d2 Claude Code 2.1.348 questions are cards', () => {
         expect(answerSteps(menu, { signature: menu.signature, optionIndex: 0 })).toEqual([{ key: KEYS.enter }])
     })
 
+    test('the review with a long typed answer wrapped onto the next row: still the review, the row joined to its answer', () => {
+        const lines = screen('claude-2.1.348-ask-two-tabs-review.txt').flatMap((line) =>
+            line.startsWith('  직접 수정:') ? ['  직접 수정:  파일은 그대로 두고, 바꿀 곳과 이유를 줄마다', '              적어서 보여 주세요'] : [line])
+        const menu = readPrompt(lines, 'claude')!
+        expect(menu.kind).toBe('review')
+        expect(menu.context).toEqual(['회신 방향 → 요약 위주로 짧게 (추천)', '직접 수정 → 파일은 그대로 두고, 바꿀 곳과 이유를 줄마다 적어서 보여 주세요'])
+    })
+
     test('answered (something under it), or the agent writing a bar-like line: no card', () => {
         const lines = screen('claude-2.1.348-ask-two-tabs-review.txt')
         expect(readPrompt([...lines, '', "⏺ User answered Claude's questions:"], 'claude')).toBeNull()
@@ -80,7 +88,7 @@ test.describe('T492 4611b9d2 Claude Code 2.1.348 questions are cards', () => {
         expect(readPrompt(screen('claude-2.1.348-ask-single-answered.txt'), 'claude')).toBeNull()
     })
 
-    test('a multiple choice: tick boxes and the Submit row, Enter ticks (recorded)', () => {
+    test('a multiple choice: tick boxes and the Submit row — Enter ticks (recorded), Enter on Submit goes on (as 2.1.319)', () => {
         const menu = readPrompt(screen('claude-2.1.348-ask-multi.txt'), 'claude')!
         expect(menu.question).toBe('어떤 과일을 살까요?')
         expect(menu.multi).toBe(true)

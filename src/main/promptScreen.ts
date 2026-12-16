@@ -447,7 +447,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     const askBarAt = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n')
         ? findLast(above, (line) => TAB_BAR_ASK.test(line.trim()))
         : -1
-    const askReviewAt = askBarAt >= 0 && above.slice(askBarAt + 1).every((line) => ASK_REVIEW_ANSWER.test(line.trim())) ? askBarAt : -1
+    // a long answer wraps onto the rows under it: the first row under the bar names a question, the rest may continue it
+    const askReviewAt = askBarAt >= 0 && askBarAt < above.length - 1 && ASK_REVIEW_ANSWER.test(above[askBarAt + 1].trim()) ? askBarAt : -1
     const questionAt = (() => {
         if (headingAt >= 0) return headingAt
         if (askReviewAt >= 0) return above.length - 1

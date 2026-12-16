@@ -1,8 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.348
-▝▜██████▀  Haiku 5.5 · Claude Ultra
- ▝▝   ▝▝   /tmp/askdir
-
-
 ❯ Use the AskUserQuestion tool right now to ask me exactly one question (header "색깔", question "어떤 색이 좋아요?")
   with 2 options, each with a short description. Do nothing else.
 
@@ -17,23 +12,3 @@
   ❯ 3. 보라색
 
   ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

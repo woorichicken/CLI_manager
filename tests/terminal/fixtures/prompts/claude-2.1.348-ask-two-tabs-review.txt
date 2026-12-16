@@ -1,8 +1,3 @@
- ▐▛███▛█   Claude Code v2.1.348
-▝▜██████▀  Haiku 5.5 · Claude Ultra
- ▝▝   ▝▝   /tmp/askdir
-
-
 ❯ Use the AskUserQuestion tool right now to ask me two questions in one call (header "회신 방향" with 2 options, header
   "직접 수정" with 2 options, each option with a short description). The first question text must be long, about 3
   lines. Do nothing else.
@@ -17,23 +12,3 @@
     2. Cancel
 
   ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
