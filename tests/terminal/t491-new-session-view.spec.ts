@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 import { closeApp, launchAppWithWorkspaces, REPO_ROOT, resizeMainWindow, type LaunchResult } from './helpers'
 import type { TerminalSession, TerminalTemplate, Workspace } from '../../src/shared/types'
+import { OPEN_IN_CHAT_CHECKS_MS } from '../../src/renderer/src/hooks/useSessionViewMode'
 
 /**
  * T491 — new agent sessions open on Chat by default (2026-12-16), the terminal is the fallback and a choice.
@@ -130,13 +131,20 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
         await page.screenshot({ path: path.join(process.env.T491_SHOTS, `${name}-${LABEL}.png`) })
     }
 
+    // the header toggle shows the session on screen: put this one there first (a new session may not be in front yet —
+    // the mac mini ran past the trust session's Chat, 2026-12-16)
+    const shows = async (id: string, mode: 'chat' | 'terminal'): Promise<void> => {
+        await row(page, id).click()
+        await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', mode, { timeout: 60_000 })
+    }
+
     // --- the session that existed keeps its terminal ---------------------------------------------
     await row(page, OLD.id).click()
     await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal')
 
     // --- a template on Default, nothing saved: Chat ----------------------------------------------
     const plain = await fromMenu(DEFAULT_TPL)
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
+    await shows(plain.id, 'chat')
     await expect(chat.getByTestId('chat-composer')).toBeVisible({ timeout: 30_000 })
     await expect.poll(() => sessionsOf(userDataDir).find((s) => s.id === plain.id)?.openInChat).toBeUndefined()
     await shot('default-chat')
@@ -144,13 +152,13 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     // --- Codex: Chat once main sees it waiting for its first message, and the start-up checks leave it there ---
     const codex = await fromMenu(CODEX_TPL)
     await expect.poll(() => storedView(page, codex.id)).toBe('chat')
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
+    await shows(codex.id, 'chat')
     await expect(chat.getByTestId('chat-composer')).toBeVisible({ timeout: 30_000 })
 
     // --- a template on Terminal, and a shell template: the terminal -------------------------------
     const term = await fromMenu(TERMINAL_TPL)
     expect(term.openInChat).toBeUndefined()
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal', { timeout: 60_000 })
+    await shows(term.id, 'terminal')
     const shell = await fromMenu(SHELL_TPL)
     expect(shell.openInChat).toBeUndefined()
     await page.waitForTimeout(800)
@@ -171,8 +179,7 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     const apiId = ((await opened.json()) as { session: { id: string } }).session.id
     known.add(apiId)
     await expect.poll(() => sessionsOf(userDataDir).some((s) => s.id === apiId)).toBe(true)
-    await row(page, apiId).click()
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
+    await shows(apiId, 'chat')
 
     // --- a startup question shows as a card in the Chat ---------------------------------------------
     const trusting = await api('/v1/sessions', 'POST', { path: box.project, command: 'claude --trust', name: 'T491Trust' })
@@ -180,16 +187,19 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     const trustId = ((await trusting.json()) as { session: { id: string } }).session.id
     known.add(trustId)
     await expect.poll(() => sessionsOf(userDataDir).some((s) => s.id === trustId)).toBe(true)
-    await row(page, trustId).click()
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
+    await shows(trustId, 'chat')
     await expect(chat.getByTestId('chat-prompt-card')).toBeVisible({ timeout: 30_000 })
     await shot('startup-question')
 
     // --- an agent that never starts goes back to its terminal ----------------------------------------
     const dead = await fromMenu(DEAD_TPL)
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
-    await expect.poll(() => storedView(page, dead.id), { timeout: 45_000 }).toBe('terminal')
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal')
+    // first on Chat (the flag applied — before that the stored view reads «terminal» by default), then the checks
+    await expect.poll(() => storedView(page, dead.id), { timeout: 30_000 }).toBe('chat')
+    const onChatAt = Date.now()
+    await shows(dead.id, 'chat')
+    await expect.poll(() => storedView(page, dead.id), { timeout: OPEN_IN_CHAT_CHECKS_MS[1] + 25_000 }).toBe('terminal')
+    expect(Date.now() - onChatAt, 'went back after the second check, not at once').toBeGreaterThan(OPEN_IN_CHAT_CHECKS_MS[0])
+    await shows(dead.id, 'terminal')
     // a live agent's session was not touched by the same checks
     expect(await storedView(page, plain.id)).toBe('chat')
     expect(await storedView(page, codex.id)).toBe('chat')
@@ -205,7 +215,7 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     await expect.poll(() => readConfig(userDataDir).settings.newSessionView).toBe('terminal')
     const afterSetting = await fromMenu(DEFAULT_TPL)
     expect(afterSetting.openInChat).toBeUndefined()
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal', { timeout: 60_000 })
+    await shows(afterSetting.id, 'terminal')
 
     // --- the Control API reads and changes the same setting ----------------------------------------
     const read = (await (await api('/v1/settings', 'GET')).json()) as { settings: Record<string, unknown>; keys: Record<string, { access: string }> }
@@ -214,6 +224,6 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     expect((await api('/v1/settings', 'PATCH', { newSessionView: 'gui' })).status).toBe(400)
     expect((await api('/v1/settings', 'PATCH', { newSessionView: 'chat' })).status).toBe(200)
     await expect.poll(() => readConfig(userDataDir).settings.newSessionView).toBe('chat')
-    await fromMenu(DEFAULT_TPL)
-    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
+    const backToChat = await fromMenu(DEFAULT_TPL)
+    await shows(backToChat.id, 'chat')
 })
