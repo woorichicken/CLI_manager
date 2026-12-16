@@ -46,6 +46,11 @@ export interface RemoteTarget {
      * (decision 0024), not in tmux. Decided once when the session is made, from the host entry; unset = tmux (0018).
      */
     via?: 'daemon'
+    /**
+     * With `via: 'daemon'`: the host's own session — its app opened it — shown here from the host's daemon (0024 slice 3b).
+     * This Mac reads and types into it; closing it here, or quitting, only lets go of it. It is ended on the host.
+     */
+    hostOwned?: true
 }
 
 /** Why a session that should follow agent-swap started without an account — the app's side; the host's is a line in the pane. */
@@ -276,6 +281,7 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
     const account = normalizeClaudeAccount(raw.claudeAccount)
     if (account) target.claudeAccount = account
     if (raw.via === 'daemon') target.via = 'daemon'
+    if (target.via === 'daemon' && raw.hostOwned === true) target.hostOwned = true
     if (raw.tmux !== undefined && raw.tmux !== null) {
         const tmux = raw.tmux as Record<string, unknown>
         if (typeof tmux !== 'object' || (tmux.socket !== 'climanager' && tmux.socket !== 'default') || !isValidTmuxName(tmux.name)) return null
@@ -285,6 +291,7 @@ export function normalizeRemoteTarget(value: unknown): RemoteTarget | null {
         delete target.command
         delete target.claudeAccount
         delete target.via
+        delete target.hostOwned
     }
     return target
 }

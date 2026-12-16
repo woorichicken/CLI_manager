@@ -20,6 +20,7 @@ import { TerminalManager } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
+import { HostSessions, hostSessionsHosts } from './HostSessions'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -661,17 +662,23 @@ const remoteSessions = new RemoteSessions({
 // Remote sessions in another Mac's CLI Manager (decision 0024): one client per host, over `ssh <host> <bridge>`. Tests
 // run the bridge through `sh -c` (CLIMANAGER_TEST_REMOTE_BRIDGE, test mode only), as the fake ssh runs a command.
 const remoteDaemonBridge = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_REMOTE_BRIDGE : undefined
+/** The session that opened this one, carried with its pty (decision 0024 — relations are read-only on the other Mac). */
+function openedByMeta(id: string): { openedBy?: { id: string; name?: string } } {
+    const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
+    if (!opener) return {}
+    const openerName = sessionById(opener.from)?.name
+    return { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } }
+}
 terminalManager.setRemoteDaemons({
     route: (id) => {
         const session = sessionById(id)
         if (session?.remote?.via !== 'daemon') return null
-        const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
-        const openerName = opener ? sessionById(opener.from)?.name : undefined
         return {
             target: session.remote.host,
             ...(session.remote.cwd ? { cwd: session.remote.cwd } : {}),
             ...(session.remote.claudeAccount ? { claudeAccount: session.remote.claudeAccount } : {}),
-            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...(opener ? { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } } : {}) }
+            ...(session.remote.hostOwned ? { attachOnly: true as const } : {}),
+            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...openedByMeta(id) }
         }
     },
     client: (target) =>
@@ -680,6 +687,11 @@ terminalManager.setRemoteDaemons({
         })
 })
 terminalManager.onRemoteConnection = (id, connected) => remoteSessions.noteDaemonConnection(id, connected)
+// This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
+terminalManager.setLocalSessionMeta((id) => {
+    const session = sessionById(id)
+    return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+})
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
@@ -821,6 +833,7 @@ const controlApiService = new ControlApiService({
     onSessionForgotten: (sessionId) => {
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
+        hostSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
@@ -870,6 +883,33 @@ const foreignSessions = new ForeignSessions({
     }
 })
 terminalManager.setForeignSessions((id) => Boolean(sessionById(id)?.fromOtherMac))
+// The other way (0024 slice 3b): the own sessions of each Remote host that runs CLI Manager, read from its daemon and
+// shown here under the same id, in a session folder named after the host. Closing one here lets go of it.
+const hostSessions = new HostSessions({
+    store,
+    hosts: () => hostSessionsHosts(remoteHostStore.list()),
+    list: (target) => terminalManager.listRemoteDaemon(target),
+    pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
+    open: async (info, host) => {
+        const input = {
+            path: os.homedir(),
+            name: info.meta?.name || `Session on ${host.name}`,
+            focus: false,
+            aiMark: false,
+            fixedId: info.id,
+            hostSession: { host: host.target, hostId: host.hostId, via: 'daemon' as const, hostOwned: true as const },
+            client: 'other-macs'
+        }
+        // two session folders with the host's name: shown outside a folder rather than not at all
+        await controlApiService.openSession({ ...input, sessionFolder: host.name }).catch((error) => {
+            if ((error as { code?: string })?.code !== 'ambiguous_folder') throw error
+            return controlApiService.openSession(input)
+        })
+    },
+    close: (sessionId) => {
+        controlApiService.closeSession(sessionId)
+    }
+})
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
@@ -4933,6 +4973,7 @@ app.whenReady().then(async () => {
         if (state.error) console.error('[control-api]', state.error)
     })
     foreignSessions.apply()
+    hostSessions.start()
 
     phone = setupPhone({
         store,
@@ -5062,6 +5103,7 @@ app.on('window-all-closed', () => {
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
     foreignSessions.stop()
+    hostSessions.stop()
     cronService.stop()
     void controlApiServer.stop()
     void phone?.server.stop()

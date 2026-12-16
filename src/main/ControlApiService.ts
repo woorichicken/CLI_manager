@@ -348,6 +348,8 @@ export interface OpenSessionInput {
     aiMark?: boolean
     /** Internal: another Mac opened it (decision 0024). */
     fromOtherMac?: TerminalSession['fromOtherMac']
+    /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
+    hostSession?: RemoteTarget
 }
 
 export interface OpenSessionResult {
@@ -755,8 +757,9 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_request', 'tags must be an array of strings.')
         }
         const command = this.resolveCommand(input.template, input.command)
-        let remote: RemoteTarget | undefined
-        if (input.host !== undefined) {
+        let remote: RemoteTarget | undefined = input.hostSession ? normalizeRemoteTarget(input.hostSession) ?? undefined : undefined
+        if (input.hostSession && !remote) throw new ControlApiError(400, 'bad_remote', 'hostSession is not a remote target.')
+        if (input.host !== undefined && !remote) {
             let host: unknown = input.host
             let hostId: string | undefined
             let cwd: unknown = input.remoteCwd

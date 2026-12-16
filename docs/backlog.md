@@ -78,6 +78,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Trigger: ③b 는 사람이 아래 「호스트 앱이 연 세션이 다른 맥에 안 보임」의 길을 고를 때. 폰 실기는 맥북을 끌 일이 있을 때.
 
 ### 호스트 앱이 연 세션이 다른 맥에 안 보임 — 0024 ③b 를 「맥북이 맥미니 자기 세션 읽기」로도 (결정 고침 필요)
+- 상태: PR #370 — 머지 대기(사람). 12-15 사람이 (다) ③b 를 골랐다.
 - Discovered: 2026-12-15 맥북↔맥미니 실사용(팀장 a34daa55 전달 · 사람 「싱크되는 거 아니었어?」).
 - Evidence(전달): 맥북이 맥미니 데몬에 연 세션 497c586e 가 하위 세션 08b70b91·71e4dd9f 를 열었는데 맥미니 앱 목록에만 있다. 「감량 L1~L7」 7개도 같다. 「Sessions from other Macs」는 한 방향(호스트가 **다른 맥이 연** pty 를 받아 보이기)뿐이다.
 - Evidence(코드, 직접 확인):
@@ -89,6 +90,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Trigger: 사람이 아래 「원격 데몬 세션 안의 clim 이 호스트 API 에 붙음」의 길을 고를 때(둘은 같은 결정).
 
 ### 원격 데몬 세션 안의 `clim` 이 호스트 API 에 붙음 — 고르는 길 셋 (결정 문서 후보)
+- 상태: PR #370 — 머지 대기(사람). 12-15 사람이 (다) ③b 를 골랐다.
 - Discovered: 2026-12-15 위 항목의 원인(팀장 a34daa55 지시 2번).
 - Evidence(코드, 직접 확인):
   1. 브리지는 상대 맥 env 중 `TERM`·`LANG`·`LC_*`·`CLIMANAGER_SESSION_ID` 만 넘긴다(`src/main/ptyDaemon/ptyDaemonBridge.ts:32` `CLIENT_ENV_KEYS`). 그래서 호스트 pty 안의 `clim` 은 호스트의 발견 파일(`~/.climanager/control-api.json`)로 **호스트 앱** API 를 부르고, `X-Caller-Session` 은 맥북 세션 id — 호스트가 3a 로 같은 id 를 「From other Macs」에 들고 있어 그 밑 자식으로 호스트에 열린다.
