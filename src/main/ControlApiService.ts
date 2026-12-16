@@ -441,6 +441,8 @@ export function localDateKey(date = new Date()): string {
 
 export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
+    /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
+    aliasesReady?: () => Promise<void>
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -790,6 +792,7 @@ export class ControlApiService {
         } else if (input.remoteCwd !== undefined) {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
+        if (command && !remote) await this.deps.aliasesReady?.().catch(() => undefined)
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
         if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)

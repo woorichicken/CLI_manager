@@ -179,9 +179,10 @@ function App() {
     // a new agent session starts on Chat (once) — and goes back to its terminal if the agent never started
     useEffect(() => {
         if (workspaces.length === 0) return
+        const mainWindow = new URLSearchParams(window.location.search).get('mode') !== 'fullscreen'
         for (const id of applyOpenInChat(workspaces.flatMap(workspace => workspace.sessions ?? []))) {
             void window.api.clearOpenInChat(id)
-            watchOpenInChatStart(id, () => window.api.sessionShellInFront(id))
+            if (mainWindow) watchOpenInChatStart(id, () => window.api.sessionShellInFront(id))
         }
     }, [workspaces])
 

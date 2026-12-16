@@ -792,6 +792,7 @@ let pluginManager: PluginManager | null = null
 
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    aliasesReady: () => ensureShellAliases(),
     store,
     terminals: terminalManager,
     mirror: terminalMirror,

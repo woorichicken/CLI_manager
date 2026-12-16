@@ -43,13 +43,13 @@ export function getSessionViewMode(sessionId: string): SessionViewMode {
 export function setSessionViewMode(sessionId: string, mode: SessionViewMode): void {
     // going back to the chat (by any way) ends a peek
     if (mode === 'chat') setSessionPeek(sessionId, null)
+    choices.set(sessionId, (choices.get(sessionId) ?? 0) + 1)
     if (getSessionViewMode(sessionId) === mode) return
     const next = { ...modes }
     // Terminal is the default: only Chat is stored, so closed sessions leave little behind.
     if (mode === 'chat') next[sessionId] = 'chat'
     else delete next[sessionId]
     modes = next
-    choices.set(sessionId, (choices.get(sessionId) ?? 0) + 1)
     save()
     for (const listener of listeners) listener()
 }
@@ -86,7 +86,8 @@ export const OPEN_IN_CHAT_CHECKS_MS = [10_000, 20_000] as const
 /**
  * Terminal fallback for a session opened on Chat whose agent never started (not installed, a typo in the template,
  * it quit at once): the shell is in front at both checks, so the Chat has nothing to talk to — it goes back to the
- * terminal. An agent in front at a check ends the watch; so does the person choosing a view in the meantime.
+ * terminal. An agent in front at a check ends the watch; so does the person choosing a view in the meantime (pressing
+ * Chat while on Chat counts). Run by the main window only, so a grid window does not watch the same session twice.
  */
 export function watchOpenInChatStart(
     sessionId: string,
@@ -94,7 +95,8 @@ export function watchOpenInChatStart(
     schedule: (run: () => void, ms: number) => unknown = setTimeout
 ): void {
     const choiceAtStart = choices.get(sessionId) ?? 0
-    const untouched = (): boolean => (choices.get(sessionId) ?? 0) === choiceAtStart && getSessionViewMode(sessionId) === 'chat'
+    // another window (the grid) keeps its own copy of the modes: what it saved since is read back from storage
+    const untouched = (): boolean => (choices.get(sessionId) ?? 0) === choiceAtStart && getSessionViewMode(sessionId) === 'chat' && load()[sessionId] === 'chat'
     const check = (index: number): void => {
         schedule(() => {
             if (!untouched()) return
