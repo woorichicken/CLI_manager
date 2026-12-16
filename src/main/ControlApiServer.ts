@@ -140,7 +140,7 @@ export class ControlApiServer {
     }
 
     async stop(): Promise<void> {
-        this.options.service.clearOrchestrators()
+        this.options.service.clearOpenedBy()
         this.removeOwnDiscovery()
         const server = this.server
         this.server = null
@@ -272,7 +272,6 @@ export class ControlApiServer {
             const url = new URL(req.url ?? '/', `http://${HOST}`)
             const method = req.method ?? 'GET'
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
-            if (caller) this.options.service.noteCaller(caller)
 
             if (url.pathname === '/mcp') {
                 if (method !== 'POST') return send(405, undefined, { Allow: 'POST' })

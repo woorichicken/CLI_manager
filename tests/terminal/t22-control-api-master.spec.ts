@@ -10,11 +10,10 @@ import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
  * An agent running in session A opens session B through the Control API and
  * says who it is with X-Caller-Session, taking the value from the
  * CLIMANAGER_SESSION_ID variable its terminal was started with. B records
- * openedBy = A and the API's deprecated `orchestrator` field counts A's opened
- * sessions — but the sidebar no longer draws A apart: no rose row, no crown
- * (decision 0020). A request without the header, or with an id that is
- * malformed or names no session, changes nothing. When A's shell exits, the
- * `orchestrator` field goes back to null.
+ * openedBy = A, the deprecated `orchestrator` field is gone (decision 0020),
+ * and the sidebar does not draw A apart: no rose row, no crown. A request
+ * without the header, or with an id that is malformed or names no session,
+ * changes nothing.
  *
  * Judged at the ends: the variable from what the shell printed, the marks from
  * the API and the sidebar DOM.
@@ -30,8 +29,8 @@ interface Discovery {
 
 interface ApiSession {
     id: string
+    state: string
     aiControlled: boolean
-    orchestrator: { since: string; lastSeen: string; client: string; openedCount: number } | null
     openedBy: string | null
 }
 
@@ -105,18 +104,18 @@ test.describe('T22 Control API master session', () => {
             expect(r.status, `${bogus}: ${JSON.stringify(r.json)}`).toBe(200)
             expect(r.json.session.openedBy).toBeNull()
         }
-        expect((await api<ApiSession>('GET', `/v1/sessions/${MASTER_ID}`)).json.orchestrator).toBeNull()
+        expect('orchestrator' in (await api<ApiSession>('GET', `/v1/sessions/${MASTER_ID}`)).json).toBe(false)
         await expect(masterRow).toHaveAttribute('data-session-role', 'ai')
 
-        // --- With the real id: A becomes master, B records who opened it ----
+        // --- With the real id: B records who opened it; no orchestrator field -
         const opened = await api<{ session: ApiSession }>('POST', '/v1/sessions', { path: folder, name: 'T22CHILD' }, sid)
         expect(opened.status, JSON.stringify(opened.json)).toBe(200)
         const childId = opened.json.session.id
         expect(opened.json.session.openedBy).toBe(MASTER_ID)
+        expect('orchestrator' in opened.json.session).toBe(false)
 
         const master = (await api<ApiSession>('GET', `/v1/sessions/${MASTER_ID}`)).json
-        expect(master.orchestrator?.openedCount).toBe(1)
-        expect(master.orchestrator?.client).toBe('t22')
+        expect('orchestrator' in master).toBe(false)
 
         // decision 0020: opening is not managing — the row stays an AI row, without a crown
         await page.locator(`[data-session-item="${childId}"]`).first().waitFor({ timeout: 5_000 })
@@ -149,18 +148,22 @@ test.describe('T22 Control API master session', () => {
         expect(JSON.parse(mcpOpened.result.content[0].text).session.openedBy).toBe(MASTER_ID)
         const mcpList = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_sessions', arguments: { scope: 'all' } } })
         const listed = JSON.parse(mcpList.result.content[0].text) as ApiSession[]
-        expect(listed.find((s) => s.id === MASTER_ID)?.orchestrator?.openedCount).toBe(2)
+        const listedMaster = listed.find((s) => s.id === MASTER_ID)
+        expect(listedMaster).toBeTruthy()
+        expect('orchestrator' in listedMaster!).toBe(false)
         expect(listed.find((s) => s.id === childId)?.openedBy).toBe(MASTER_ID)
+        expect(listed.filter((s) => s.openedBy === MASTER_ID)).toHaveLength(2)
         const restList = (await api<ApiSession[]>('GET', '/v1/sessions?scope=all')).json
         expect(restList.filter((s) => s.openedBy === MASTER_ID)).toHaveLength(2)
         await expect(page.locator('[data-master-icon]')).toHaveCount(0)
 
-        // --- A's shell exits: the mark goes away ---------------------------
+        // --- A's shell exits: session exits cleanly without a master mark ---
         await api('POST', `/v1/sessions/${MASTER_ID}/input`, { text: 'exit' })
         await expect.poll(
-            async () => (await api<ApiSession>('GET', `/v1/sessions/${MASTER_ID}`)).json.orchestrator,
+            async () => (await api<ApiSession>('GET', `/v1/sessions/${MASTER_ID}`)).json.state,
             { timeout: 15_000 }
-        ).toBeNull()
+        ).toBe('exited')
+        expect('orchestrator' in (await api<ApiSession>('GET', `/v1/sessions/${MASTER_ID}`)).json).toBe(false)
         await expect(masterRow).toHaveAttribute('data-session-role', 'ai', { timeout: 5_000 })
         await expect(masterRow).not.toHaveClass(/rose/)
         await expect(masterRow.locator('[data-master-icon]')).toHaveCount(0)
