@@ -339,6 +339,24 @@ export interface UserSettings {
     phone?: PhoneSettings
 }
 
+/** Main → windows when the Control API changed settings (`PATCH /v1/settings`): the keys changed and the settings as saved. */
+export const SETTINGS_CHANGED_CHANNEL = 'settings-changed'
+export interface SettingsChangedEvent {
+    changed: (keyof UserSettings)[]
+    settings: UserSettings
+}
+
+/** A window's copy of the settings with the keys the API changed taken from what was saved; its other keys stay. */
+export function withChangedSettings(copy: UserSettings, saved: UserSettings, changed: readonly (keyof UserSettings)[]): UserSettings {
+    const next = { ...copy } as unknown as Record<string, unknown>
+    const source = (saved ?? {}) as unknown as Record<string, unknown>
+    for (const key of changed) {
+        if (source[key] === undefined) delete next[key]
+        else next[key] = source[key]
+    }
+    return next as unknown as UserSettings
+}
+
 // Hooks settings for AI tool session monitoring
 // claude-squad 방식: 화면 변경 = Running, 변경 없음 = Ready
 export interface HooksSettings {

@@ -12,7 +12,7 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS } from '../../shared/types'
+import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
@@ -2107,19 +2107,24 @@ function App() {
     }
 
     const handleSaveSettings = async (newSettings: UserSettings) => {
+        const previous = settings
+        setSettings(newSettings)
+        await window.api.saveSettings(newSettings)
+        await afterSettingsChanged(previous, newSettings)
+    }
+
+    /** What the window does after Settings › Save, or after the Control API changed the settings. */
+    const afterSettingsChanged = async (previous: UserSettings, newSettings: UserSettings) => {
         // Compare using default values for proper comparison
-        const oldShowHome = settings.showHomeWorkspace ?? true
+        const oldShowHome = previous.showHomeWorkspace ?? true
         const newShowHome = newSettings.showHomeWorkspace ?? true
-        const oldHomePath = settings.homeWorkspacePath ?? ''
+        const oldHomePath = previous.homeWorkspacePath ?? ''
         const newHomePath = newSettings.homeWorkspacePath ?? ''
 
         const homeSettingsChanged = oldShowHome !== newShowHome || oldHomePath !== newHomePath
 
-        const worktreesNowHidden = (settings.showWorktrees ?? true) && !(newSettings.showWorktrees ?? true)
-        const playgroundNowHidden = (settings.showPlayground ?? true) && !(newSettings.showPlayground ?? true)
-
-        setSettings(newSettings)
-        await window.api.saveSettings(newSettings)
+        const worktreesNowHidden = (previous.showWorktrees ?? true) && !(newSettings.showWorktrees ?? true)
+        const playgroundNowHidden = (previous.showPlayground ?? true) && !(newSettings.showPlayground ?? true)
 
         // Hiding worktrees removes their sidebar entry, so an active worktree
         // session would leave a terminal on screen with nothing selected in the
@@ -2147,6 +2152,22 @@ function App() {
             await refreshWorkspacesFromStore()
         }
     }
+
+    // The Control API changed some settings (PATCH /v1/settings): this window saves its copy back whole, so the
+    // changed keys are taken in — otherwise its next save would put the old values back.
+    const settingsRef = useRef(settings)
+    settingsRef.current = settings
+    const afterSettingsChangedRef = useRef(afterSettingsChanged)
+    afterSettingsChangedRef.current = afterSettingsChanged
+    useEffect(() => {
+        return window.api.onSettingsChanged?.(({ changed, settings: saved }) => {
+            const previous = settingsRef.current
+            const next = withChangedSettings(previous, saved, changed)
+            settingsRef.current = next
+            setSettings(next)
+            void afterSettingsChangedRef.current(previous, next)
+        })
+    }, [])
 
     const handleOpenSettings = (category: 'general' | 'port-monitoring' | RequestableSettingsTab) => {
         setSettingsCategory(category)

@@ -3,7 +3,7 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, withChangedSettings } from '../../../shared/types'
 import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
@@ -237,14 +237,33 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     }
 
     const handleSave = async () => {
-        await window.api.saveSettings(settings)
+        // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
+        const saved = { ...settings, loopDetection: loopConfig }
+        await window.api.saveSettings(saved)
         await window.api.saveTemplates(templates)
         await window.api.setLoopConfig(loopConfig).catch(() => {
             // Ignore errors saving loop config
         })
-        onSave?.(settings)
+        onSave?.(saved)
         onClose()
     }
+
+    // The Control API changed settings while this window is open: take in those keys, keep the person's other edits.
+    useEffect(() => {
+        if (!isOpen) return
+        return window.api.onSettingsChanged?.(({ changed, settings: saved }) => {
+            setSettings(prev => withChangedSettings(prev, saved, changed))
+            if (loadedRef.current.settings) {
+                const loaded = JSON.parse(loadedRef.current.settings) as UserSettings
+                loadedRef.current.settings = comparableSettings(withChangedSettings(loaded, saved, changed))
+            }
+            if (changed.includes('loopDetection')) {
+                const loop = { ...DEFAULT_LOOP_DETECTION, ...(saved.loopDetection ?? {}) }
+                setLoopConfig(loop)
+                loadedRef.current.loop = JSON.stringify(loop)
+            }
+        })
+    }, [isOpen])
 
     const handleAddTemplate = async () => {
         const newTemplate: TerminalTemplate = {
