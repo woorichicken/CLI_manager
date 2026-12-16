@@ -167,11 +167,10 @@ test.describe('T279 remote Claude account', () => {
         const workId = stored(userDataDir).remoteHosts[1].id as string
         expect(stored(userDataDir).remoteHosts[1].claudeAccount).toEqual({ mode: 'fixed', name: 'work' })
 
-        // Check: the tokens by name, each one's login — no value, no email
+        // Check: the screen shows connection lines only (2026-12-15) — the tokens' logins are in the API's check below
         await row.getByTestId('remote-host-check').click()
-        const tokenLine = row.locator('[data-line="tokens"]')
-        await expect(tokenLine).toContainText('personal ✗ not logged in · work ✓', { timeout: 20_000 })
-        await expect(tokenLine).toHaveAttribute('data-tone', 'warn')
+        await expect(row.getByTestId('remote-host-check-result')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 })
+        await expect(row.locator('[data-line="tokens"]')).toHaveCount(0)
         await shot(page, 'after-check')
         const bodyText = await page.locator('body').innerText()
         for (const value of Object.values(tokens)) expect(bodyText).not.toContain(value)

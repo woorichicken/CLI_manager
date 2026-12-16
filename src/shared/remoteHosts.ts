@@ -31,6 +31,8 @@ export interface RemoteHost {
     /**
      * New sessions run in CLI Manager on that host (its terminal daemon, decision 0024 — Preview) instead of tmux.
      * The host needs CLI Manager with «Sessions from other Macs» on. Sessions already open keep where they run.
+     * `false`: the person (or the API) turned it off. Unset: nobody chose yet — a Check that finds CLI Manager
+     * ready on the host turns it on (`cliManagerReadyToTurnOn`).
      */
     runsCliManager?: boolean
 }
@@ -132,8 +134,11 @@ export function checkRemoteHostInput(
     const enabled = typeof input.enabled === 'boolean' ? input.enabled : current ? current.enabled : true
     const claudeAccount = input.claudeAccount === undefined && current ? current.claudeAccount : readRemoteHostClaudeAccount(input.claudeAccount)
     if (claudeAccount === 'bad') return { ok: false, error: 'bad_account' }
-    const runsCliManager = typeof input.runsCliManager === 'boolean' ? input.runsCliManager : Boolean(current?.runsCliManager)
-    return { ok: true, fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(runsCliManager ? { runsCliManager } : {}) } }
+    const runsCliManager = typeof input.runsCliManager === 'boolean' ? input.runsCliManager : current?.runsCliManager
+    return {
+        ok: true,
+        fields: { name, target, enabled, ...(defaultCwd ? { defaultCwd } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(runsCliManager !== undefined ? { runsCliManager } : {}) }
+    }
 }
 
 /** Reads the stored list defensively: entries that are not whole are dropped (config.json can be edited by hand). */
@@ -160,7 +165,7 @@ export function readRemoteHosts(value: unknown): RemoteHost[] {
             createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
             ...(typeof entry.updatedAt === 'number' ? { updatedAt: entry.updatedAt } : {}),
             ...(entry.addedBy === 'api' ? { addedBy: 'api' as const } : {}),
-            ...(entry.runsCliManager === true ? { runsCliManager: true } : {})
+            ...(typeof entry.runsCliManager === 'boolean' ? { runsCliManager: entry.runsCliManager } : {})
         })
         if (hosts.length >= MAX_REMOTE_HOSTS) break
     }
@@ -215,6 +220,8 @@ export interface RemoteHostCheckResult {
      * from `claude auth status` run with that token; its value never leaves the host. Unset when the host has none.
      */
     claudeTokens?: { name: string; loggedIn: boolean | null }[]
+    /** this Check turned the entry's «Open new sessions in CLI Manager» on: nobody had chosen, and the host was ready */
+    turnedOnCliManager?: true
     /** how long the check took, ms */
     tookMs: number
 }
@@ -253,3 +260,12 @@ export function resolveNewSessionHost(
 
 /** What Settings gets back from an add or an edit: the saved entry, or a line saying why not. */
 export type RemoteHostSaveResult = { ok: true; host: RemoteHost } | { ok: false; error: RemoteHostInputError | 'not_found'; message: string }
+
+/**
+ * Whether a Check's answer turns an entry's «Open new sessions in CLI Manager» on: only an entry nobody has chosen for
+ * (a person's or the API's `false` stays), and only when the host's bridge answered a session hello (`ok`) — a session
+ * opened in CLI Manager has no tmux to fall back on. The switch is never turned off by a Check.
+ */
+export function cliManagerReadyToTurnOn(entry: Pick<RemoteHost, 'runsCliManager'>, result: RemoteHostCheckResult): boolean {
+    return entry.runsCliManager === undefined && result.connected && result.cliManagerSessions === 'ok'
+}

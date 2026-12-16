@@ -101,7 +101,7 @@ import { remoteTmuxSessionFor } from '../shared/remoteSession'
 import { normalizeRemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
-import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
+import { checkHostEntry, RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
@@ -2346,8 +2346,7 @@ app.whenReady().then(async () => {
         const entry = typeof id === 'string' ? remoteHostStore.list().find((host) => host.id === id) : undefined
         if (!entry) return { connected: false, error: 'That host is no longer in the list.', tookMs: 0 }
         // a host that is off can still be checked: Check is how the person sees whether to turn it back on
-        const destination = remoteHostDestination(entry.target)
-        return destination ? checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }) : { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+        return checkHostEntry(entry, remoteHostStore, (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }))
     })
     ipcMain.handle('get-remote-session-states', () => remoteSessions.infos())
     // ④: the person's «Retry now» on a dropped remote session

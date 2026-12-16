@@ -31,9 +31,7 @@ export function SessionsFromOtherMacsSetting() {
                 <div>
                     <h3 className="text-sm font-semibold text-white">Sessions from other Macs</h3>
                     <p className="text-xs text-gray-400 mt-1">
-                        Other Macs whose Remote hosts entry for this Mac says «Open new sessions in CLI Manager» run their sessions here. They keep
-                        running when that Mac is off, and show here in «From other Macs» — this Mac&apos;s phone and Control API reach them. Keep CLI
-                        Manager open on this Mac. Closing one here leaves it running for the other Mac.
+                        Turn on to run other Macs&apos; sessions here, in «From other Macs». They keep running when that Mac is off. Keep CLI Manager open.
                     </p>
                 </div>
                 <button

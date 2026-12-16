@@ -394,7 +394,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'check_host',
         description:
-            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, the setup tokens there by name with whether each logs in (values never leave the host), and CLI Manager there: its version and whether a session from this Mac would start in it (cliManagerSessions ok, or no-daemon — not running or «Sessions from other Macs» off there — daemon-too-old, refused, no-answer, unknown). Takes up to about 25 seconds.",
+            "Check one host from Settings › Remote hosts over ssh (no password prompt): whether it connects, tmux / claude / codex versions there, whether Claude is logged in on it, the setup tokens there by name with whether each logs in (values never leave the host), and CLI Manager there: its version and whether a session from this Mac would start in it (cliManagerSessions ok, or no-daemon — not running or «Sessions from other Macs» off there — daemon-too-old, refused, no-answer, unknown). When that is ok and nobody chose the entry's runs_cli_manager, the check turns it on (turnedOnCliManager) — a host the person or the API turned off stays off. Takes up to about 25 seconds.",
         inputSchema: {
             type: 'object',
             properties: { host: { type: 'string', description: "The host's id or name (or its target)." } },

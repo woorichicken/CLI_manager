@@ -29,6 +29,12 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **`clim hosts onboard` no longer needs `--fix` for «Open new sessions in CLI Manager»** (decision 0024, 2026-12-15, branch `feat/host-auto-cli-manager-1215`)
+  - **Waits for**: the release whose `POST /v1/hosts/:host/check` answer can carry `check.turnedOnCliManager`.
+  - **Do**: in the skills repo, `climanager-session/scripts/hosts-onboard.mjs` — say in its output that the check itself turned the
+    switch on (read `turnedOnCliManager`), keep `--fix` for hosts the person turned off, and update the help text and its test.
+  - **Not before**: an older app never turns it on, so `--fix` is still the only way there.
+
 - **Teach `clim` the settings API** (branch `feat/settings-api-1216`, rule 2026-12-16)
   - **Waits for**: the release that carries `GET /v1/settings` (answers 200 with `keys`; an older app answers 404 `no_route`).
   - **Do**: in the skills repo `climanager-session/scripts/clim.mjs`, add `clim settings` (GET) and `clim settings set <key>=<json> …` (PATCH), with the minimum app version in its help; mention it in that SKILL.md where `other-macs` and `claude-account` are. Sync the public copy the way that skill says.

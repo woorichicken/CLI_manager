@@ -53,6 +53,26 @@ test('T422 Settings › Remote hosts: «Sessions from other Macs» and «Open ne
         await shot('switched-on')
         await toggle.click()
         await expect.poll(() => readConfig(userDataDir).sessionsFromOtherMacs?.enabled).toBe(false)
+
+        // «Copy for agent»: a Control API prompt on the clipboard, no token in it
+        const previous = await ctx.app.evaluate(({ clipboard }) => clipboard.readText())
+        try {
+            await page.getByTestId('remote-hosts-copy-for-agent').click()
+            await expect(page.getByTestId('remote-hosts-copy-for-agent')).toHaveText('Copied')
+            const copied = await ctx.app.evaluate(({ clipboard }) => clipboard.readText())
+            for (const route of ['/v1/sessions-from-other-macs', '/v1/hosts', '/check', 'control-api.json']) expect(copied).toContain(route)
+            expect(copied).not.toMatch(/Bearer|"token"/)
+        } finally {
+            await ctx.app.evaluate(({ clipboard }, text) => clipboard.writeText(text), previous)
+        }
+
+        // New session on a host that runs CLI Manager says so — not «inside tmux»
+        await page.locator('.w-\\[800px\\] button', { hasText: 'Cancel' }).last().click()
+        await page.getByTestId('all-sessions-new-session').click()
+        await page.locator('[data-new-session-host]').selectOption('h-mini')
+        await expect(page.locator('[data-new-session-dialog]')).toContainText('Runs in CLI Manager on Mac mini, reached over ssh')
+        await expect(page.locator('[data-new-session-dialog]')).not.toContainText('inside tmux')
+        await shot('new-session-hint')
     } finally {
         if (ctx) {
             const pidFile = path.join(ctx.userDataDir, 'pty-daemon', 'daemon.pid')

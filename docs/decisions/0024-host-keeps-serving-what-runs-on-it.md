@@ -144,6 +144,25 @@ Every switch this needs is in the Control API, so `clim` sets it up without Sett
 (`GET|POST /v1/sessions-from-other-macs` · MCP `sessions_from_other_macs`) and the Check above. The API still edits only
 the hosts it added (0021): a person's own entry is changed in Settings, or the API adds its own entry for that Mac.
 
+### The Check turns «Open new sessions in CLI Manager» on (2026-12-15)
+
+The person: «connection and sign-in are different themes — sign-in is each person's, the connection should just work».
+Decision 4 already says a host with CLI Manager runs these sessions; a switch the person had to find in the entry's form
+left a ready host on tmux. So the entry's `runsCliManager` has three states: `true` · `false` (the person or the API
+turned it off) · unset (nobody chose). A Check — Settings' or `POST /v1/hosts/:host/check` — whose bridge probe answers
+`ok` turns an unset entry on, says so in its result (`turnedOnCliManager`, a line under the Check) and on the row.
+
+- Only `ok`: a session opened in CLI Manager has no tmux to fall back on, so `no-daemon`, an older version or no app leave it.
+- Never off: a later Check that finds the host not ready does not touch it (sessions already open keep where they run).
+- `false` stays: the form sends the box only when the person changed it, so an untouched form keeps «nobody chose»;
+  unticking stores `false`, and no Check turns it back on. An edit made while the Check ran wins (target or choice).
+- Entries saved before this have no `false` (it was not kept), so an entry once turned off reads as unset and the next
+  ready Check turns it on — the switch was Preview and a few days old.
+- Sign-in stays out of this: the person signs each agent in on the host (0021's token files are still there for those
+  who want them).
+
+T492 (unit) · T277 (Settings: the Check turns it on, the person turns it off, the next Check leaves it off).
+
 ### Slice 4 — the phone tries Macs in order (2026-12-13)
 
 When the MacBook is off or its CLI Manager is closed, the phone moves to the next Mac (for example `https://macmini-1.taile83671.ts.net/`).

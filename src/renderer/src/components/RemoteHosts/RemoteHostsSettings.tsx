@@ -4,6 +4,7 @@ import type { RemoteHost } from '../../../../shared/remoteHosts'
 import { RemoteHostForm } from './RemoteHostForm'
 import { RemoteHostRow } from './RemoteHostRow'
 import { SessionsFromOtherMacsSetting } from './SessionsFromOtherMacsSetting'
+import { CopyHostSetupForAgent } from './CopyHostSetupForAgent'
 
 /** The list as main has it, kept current by `remote-hosts-changed` (any window, the Control API's checks do not change it). */
 export function useRemoteHosts(): RemoteHost[] | null {
@@ -39,13 +40,15 @@ export function RemoteHostsSettings() {
     return (
         <div data-testid="remote-hosts-settings">
             <div className="mb-6 pb-6 border-b border-white/10">
-                <h3 className="text-sm font-semibold text-white mb-1">Remote hosts</h3>
-                <p className="text-xs text-gray-400">
-                    Machines a new session can run on over ssh (New session › Where). The session runs inside tmux there — or in CLI Manager
-                    there, when its entry says so — so it survives a dropped connection. Turning a host off or deleting it only stops new
-                    sessions — sessions already open on it keep running.
-                    Changes here are saved at once.
-                </p>
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <h3 className="text-sm font-semibold text-white mb-1">Remote hosts</h3>
+                        <p className="text-xs text-gray-400">
+                            Other machines New session can open on, over ssh. Turning a host off or deleting it leaves open sessions running.
+                        </p>
+                    </div>
+                    <CopyHostSetupForAgent />
+                </div>
             </div>
 
             <div className="mb-6 pb-6 border-b border-white/10 space-y-2">
@@ -85,11 +88,9 @@ export function RemoteHostsSettings() {
             <div className="mb-6 pb-6 border-b border-white/10 space-y-2" data-testid="remote-hosts-account-help">
                 <h3 className="text-sm font-semibold text-white">Claude account</h3>
                 <p className="text-xs text-gray-400">
-                    Over ssh a Mac's keychain is locked, so Claude there logs in with a setup token. Make one with{' '}
-                    <code className="font-mono text-gray-300">claude setup-token</code> and save it on the host as{' '}
-                    <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the
-                    name is the account agent-swap on this Mac has active — the host needs no aswap. The token stays on the host — the app keeps only the name. An account applies to sessions
-                    started after it is set; open sessions keep theirs.
+                    Over ssh, Claude on a Mac needs a setup token: save <code className="font-mono text-gray-300">claude setup-token</code> output on the host as{' '}
+                    <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the name is the account
+                    agent-swap on this Mac has active — the host needs no aswap. The app keeps only the name; a change applies to new sessions.
                 </p>
             </div>
 

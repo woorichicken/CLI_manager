@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { checkRemoteHostInput, readRemoteHosts, type RemoteHost, type RemoteHostInput, type RemoteHostInputError } from '../shared/remoteHosts'
+import { checkRemoteHostInput, cliManagerReadyToTurnOn, readRemoteHosts, remoteHostDestination, type RemoteHost, type RemoteHostCheckResult, type RemoteHostInput, type RemoteHostInputError } from '../shared/remoteHosts'
 
 export const REMOTE_HOSTS_KEY = 'remoteHosts'
 /** Main → every window when the list changes, so Settings and an open New session dialog follow it. */
@@ -56,6 +56,18 @@ export class RemoteHostStore {
         return { ok: true, host }
     }
 
+    /**
+     * A ready Check's «Open new sessions in CLI Manager» (decision 0024, 2026-12-15): on only while nobody has chosen
+     * and the entry still points where the Check went — an edit during the Check wins.
+     */
+    turnOnCliManager(id: string, checkedDestination: string, now = Date.now()): boolean {
+        const hosts = this.list()
+        const current = hosts.find((host) => host.id === id)
+        if (!current || current.runsCliManager !== undefined || remoteHostDestination(current.target) !== checkedDestination) return false
+        this.write(hosts.map((entry) => (entry.id === id ? { ...entry, runsCliManager: true, updatedAt: now } : entry)))
+        return true
+    }
+
     remove(id: string): boolean {
         const hosts = this.list()
         const next = hosts.filter((host) => host.id !== id)
@@ -68,4 +80,20 @@ export class RemoteHostStore {
         this.store.set(REMOTE_HOSTS_KEY, hosts)
         this.onChange?.(hosts)
     }
+}
+
+/**
+ * Runs a Check for an entry and applies what it may change: a ready host turns «Open new sessions in CLI Manager» on
+ * when nobody chose (decision 0024, 2026-12-15). Settings' Check and the Control API's check both come through here.
+ */
+export async function checkHostEntry(
+    entry: RemoteHost,
+    store: Pick<RemoteHostStore, 'turnOnCliManager'> | undefined,
+    run: (destination: string) => Promise<RemoteHostCheckResult>
+): Promise<RemoteHostCheckResult> {
+    const destination = remoteHostDestination(entry.target)
+    if (!destination) return { connected: false, error: 'Not a valid ssh destination.', tookMs: 0 }
+    const result = await run(destination)
+    if (store && cliManagerReadyToTurnOn(entry, result) && store.turnOnCliManager(entry.id, destination)) return { ...result, turnedOnCliManager: true }
+    return result
 }
