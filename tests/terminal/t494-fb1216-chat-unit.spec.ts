@@ -5,7 +5,7 @@ import { answerSteps, readPrompt, KEYS } from '../../src/main/promptScreen'
 import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscript'
 
 /**
- * T492 — fb-1216, the parts without an app.
+ * T494 — fb-1216, the parts without an app.
  *
  * 4611b9d2 «질문이 GUI 에서 렌더링이 안됨»: Claude Code 2.1.348 draws AskUserQuestion with a new tab bar — «Ask  회신 방향 ✔
  * 직접 수정  Submit», no arrows or tick boxes — a lowercase key hint, «Type something else», and a review with no heading:
@@ -20,7 +20,7 @@ import { parseClaudeTranscript } from '../../src/main/transcript/claudeTranscrip
 const PROMPTS = path.join(__dirname, 'fixtures/prompts')
 const screen = (name: string): string[] => fs.readFileSync(path.join(PROMPTS, name), 'utf8').replace(/\s+$/, '').split('\n')
 
-test.describe('T492 4611b9d2 Claude Code 2.1.348 questions are cards', () => {
+test.describe('T494 4611b9d2 Claude Code 2.1.348 questions are cards', () => {
     test('the first tab: the whole question, its options, a typed answer, the tabs', () => {
         const menu = readPrompt(screen('claude-2.1.348-ask-two-tabs-q1.txt'), 'claude')!
         expect(menu).not.toBeNull()
@@ -106,7 +106,7 @@ test.describe('T492 4611b9d2 Claude Code 2.1.348 questions are cards', () => {
     })
 })
 
-test.describe('T492 09f06926 · 956b3abb a turn that ended on an API error is marked', () => {
+test.describe('T494 09f06926 · 956b3abb a turn that ended on an API error is marked', () => {
     const at = (s: number): string => new Date(Date.UTC(2026, 11, 13, 3, 0, s)).toISOString()
     const line = (record: object): string => JSON.stringify(record)
     test('the error record is an error text, the answers around it are not', () => {

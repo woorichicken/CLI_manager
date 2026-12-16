@@ -5,7 +5,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText } from './helpers'
 
 /**
- * T493 — fb-1216 in the app.
+ * T495 — fb-1216 in the app.
  *
  * 4611b9d2 «질문이 GUI 에서 렌더링이 안됨»: a session whose terminal shows a real Claude Code 2.1.348 two-question screen
  * (fixtures/prompts/claude-2.1.348-ask-two-tabs-q1.txt, shown by an executable named «claude») — the Chat's card names
@@ -16,22 +16,22 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  * Mac's is, and plain on one without.
  *
  * Checks are soft so an old build (CLIMANAGER_TEST_APP_ROOT) runs to the end for its «before» captures:
- * T493_SHOTS=<dir> + T493_LABEL.
+ * T495_SHOTS=<dir> + T495_LABEL.
  */
 
-const LABEL = process.env.T493_LABEL ?? 'after'
-const OWNER = 'owner-t493@example.com'
+const LABEL = process.env.T495_LABEL ?? 'after'
+const OWNER = 'owner-t495@example.com'
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const SHOW = path.join(REPO_ROOT, 'tests/terminal/fixtures/show-screen.cjs')
 const PROMPTS = path.join(REPO_ROOT, 'tests/terminal/fixtures/prompts')
 const TRANSCRIPTS = path.join(REPO_ROOT, 'tests/terminal/fixtures/transcripts')
-const ASK_ID = 't493-ask-0000-4000-8000-000000000001'
-const ERR_ID = 't493-err-0000-4000-8000-000000000002'
+const ASK_ID = 't495-ask-0000-4000-8000-000000000001'
+const ERR_ID = 't495-err-0000-4000-8000-000000000002'
 const ENOTFOUND = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
 const QUESTION = '지금 이 요청에 어떤 방향으로 답하면 좋을지 정해 주세요. 현재 작업 폴더에는 git 저장소가 없고, 앞선 대화에서 확인된 대상 파일도 없습니다. 그래서 회신 내용을 임의로 정하기보다, 원하시는 방향을 먼저 골라 주시면 그에 맞춰 진행하겠습니다.'
 const YELLOW = 'rgb(250, 204, 21)'
 const slug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
-const conversation = (n: number): string => `00000000-0000-4000-8000-0000000c493${n}`
+const conversation = (n: number): string => `00000000-0000-4000-8000-0000000c495${n}`
 const chat = (page: Page) => page.locator(`[data-testid="chat-view"][data-session-id]:visible`)
 
 let result: LaunchResult | null = null
@@ -43,7 +43,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T493_SHOTS
+    const dir = process.env.T495_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(500)
@@ -59,7 +59,7 @@ async function openPhone(app: ElectronApplication, url: string): Promise<{ phone
         })
         const win = new BrowserWindow({ width: 390, height: 844, useContentSize: true, show: false, webPreferences: { partition: o.partition, backgroundThrottling: false } })
         void win.loadURL(o.url)
-    }, { url, partition: 't493-phone', owner: OWNER })
+    }, { url, partition: 't495-phone', owner: OWNER })
     const phone = await opened
     await phone.waitForLoadState('domcontentloaded')
     const cdp = await phone.context().newCDPSession(phone)
@@ -79,9 +79,9 @@ async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void>
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
 }
 
-test('T493 a 2.1.348 question is a card, an API error is red, the phone memo button shows a memo', async () => {
+test('T495 a 2.1.348 question is a card, an API error is red, the phone memo button shows a memo', async () => {
     test.setTimeout(180_000)
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t493-'))
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t495-'))
     tempDirs.push(home)
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
@@ -108,12 +108,12 @@ test('T493 a 2.1.348 question is a card, an API error is red, the phone memo but
     fs.writeFileSync(statusFile, JSON.stringify({ BackendState: 'Running', Self: { UserID: 42, DNSName: 'mac.tail1234.ts.net.', TailscaleIPs: ['100.100.1.1'] }, User: { '42': { LoginName: OWNER } } }))
     result = await launchAppWithWorkspaces(
         [{
-            id: 'ws-t493',
-            name: 'T493 project',
+            id: 'ws-t495',
+            name: 'T495 project',
             path: project,
             sessions: [
-                { id: ASK_ID, name: 'T493 Ask', cliSessionId: conversation(1), cliToolName: 'claude', cliCommand: `'${claude}'` },
-                { id: ERR_ID, name: 'T493 Error', cliSessionId: conversation(2), cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${errFile} --continue`, memo: 'Ask about the lane later' }
+                { id: ASK_ID, name: 'T495 Ask', cliSessionId: conversation(1), cliToolName: 'claude', cliCommand: `'${claude}'` },
+                { id: ERR_ID, name: 'T495 Error', cliSessionId: conversation(2), cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${errFile} --continue`, memo: 'Ask about the lane later' }
             ]
         }],
         {
@@ -125,7 +125,7 @@ test('T493 a 2.1.348 question is a card, an API error is red, the phone memo but
     await resizeMainWindow(app, 1600, 900)
 
     // --- 4611b9d2: the 2.1.348 question is a card naming the question, with its tabs ---------------------------
-    await page.getByText('T493 Ask', { exact: true }).first().click()
+    await page.getByText('T495 Ask', { exact: true }).first().click()
     await waitForBufferText(page, ASK_ID, 'to navigate', 20_000)
     await page.getByTestId('view-toggle-chat').click()
     const card = chat(page).getByTestId('chat-prompt-card')
@@ -136,7 +136,7 @@ test('T493 a 2.1.348 question is a card, an API error is red, the phone memo but
     await expect.soft(card.getByTestId('chat-prompt-option')).toHaveCount(2)
 
     // --- 956b3abb · 09f06926: the API error is the red «Turn failed» notice -------------------------------------
-    await page.getByText('T493 Error', { exact: true }).first().click()
+    await page.getByText('T495 Error', { exact: true }).first().click()
     await expect.poll(async () => (await termText(page, ERR_ID)).includes('Claude Code (mock)'), { timeout: 30_000 }).toBe(true)
     await page.getByTestId('view-toggle-chat').click()
     await expect(chat(page).getByText(ENOTFOUND)).toBeVisible({ timeout: 15_000 })
