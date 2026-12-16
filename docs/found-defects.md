@@ -23,6 +23,18 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 설정 API — 열린 Settings 창의 Save 와 같은 순간에 온 PATCH 는 되돌려질 수 있다
+- Date: 2026-12-16
+- Where: `src/renderer/src/components/Settings.tsx` `handleSave` → IPC `save-settings`(설정을 통째로 씀). PATCH 쪽은 `src/main/index.ts` `commitSettings`.
+- What: 창은 `settings-changed` 로 바뀐 키를 합치지만(T489), 창이 저장할 객체를 만든 뒤 main 이 그것을 쓰기 전 몇 ms 안에 PATCH 가 커밋되면 그 키는 창의 옛 값으로 덮인다. 고치려면 창도 키 단위로 저장해야 한다(지금은 통째로).
+- Surfaced by: PR #373 Codex 리뷰 1(경쟁을 ref 로 좁혔고 이 구간만 남음) — 사람 결정 대기.
+
+### ❓ 설정 API — Keep Sessions Across Restarts 를 켜도 단일 인스턴스 잠금 실패는 200 이다
+- Date: 2026-12-16
+- Where: `src/main/index.ts` `commitSettings` → `claimSingleInstance`.
+- What: 같은 userData 로 앱이 이미 둘 떠 있어 잠금을 못 얻어도 PATCH 는 200 이다. Settings › Save 도 같다(그대로 맞췄다). 실패를 답에 실을지는 안 정했다.
+- Surfaced by: PR #373 자체 검토.
+
 ### 🐛 터미널 데몬 — 「Waiting for the terminal host」 띠가 세션 오른쪽 위 메모 버튼을 덮는다
 - Date: 2026-12-07
 - Where: `src/renderer/src/components/HostWaitingNotice.tsx`(`absolute inset-x-0 top-0 z-10 m-3` — 터미널 칸 위쪽 전체 폭).
