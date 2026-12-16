@@ -3,7 +3,7 @@ description: When changing how an external AI drives sessions (Control API), or 
 authority: Rationale for the AI Control API's transport, access rule, and busy/idle detection
 status: active
 owner: maintainer
-last-reviewed: 2026-12-15
+last-reviewed: 2026-12-16
 ---
 
 # 0005. An AI drives sessions through an opt-in local HTTP API
@@ -50,6 +50,10 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
   and the screen must then be quiet for 2s. Silence alone was measured wrong: this machine's zsh
   profile took over 2s to print a prompt, and a silence-only check typed the prompt ahead into the
   shell.
+- **Settings are reachable too** *(2026-12-16, person's rule)*. What a person can change in Settings the API can
+  read and change (`GET`/`PATCH /v1/settings`), except what lets the API widen its own reach: switching itself off or
+  moving its port, the phone server (0009), the agent hook install (0002). One table (`main/settingsApi.ts`) names each
+  key's access and reason — [`../architecture/control-api.md`](../architecture/control-api.md#settings).
 - **MCP is hand-rolled** (four methods). The official SDK would add an Express stack to the main
   bundle for them. Claude Code 2.1.278's HTTP MCP client was verified against it end to end.
 

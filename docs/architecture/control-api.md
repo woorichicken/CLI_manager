@@ -182,6 +182,34 @@ the login shell. The app stores the name only (`localClaudeAccount` in `config.j
   hands back (`existed: true`), keep what they started with. Remote sessions use their host entry's account.
 - MCP `claude_account_on_this_mac` (`account`: `none` or a name; none to read).
 
+## Settings
+
+Rule (person, 2026-12-16): what a person can change in Settings, the API can read and change too — a PR that adds a
+setting adds its row in the same change. One table, `src/main/settingsApi.ts` (`SETTING_RULES`), holds every top-level
+key of `UserSettings` with `open`, `locked` or `read-only` and, when closed, the reason; its type makes a new key a type
+error until it has a row, and T488 counts the rows against the interface.
+
+- `GET /v1/settings` → `{ settings, keys, elsewhere }`: `settings` has every key's saved value (null: the app's default
+  applies); `keys[key]` is `{ access, reason?, lockedFields? }`; `elsewhere` points at settings with routes of their own
+  (`/v1/hosts`, `/v1/sessions-from-other-macs`, `/v1/claude-account`) and carries their values from the same functions.
+  `UserSettings` holds no secret — the API token is not in it.
+- `PATCH /v1/settings` (or `POST`) with the keys to change. All or nothing: an unknown key (`400 unknown_setting`), a key
+  with its own route (`400 other_route`, with `path`), a locked or read-only key (`403 setting_locked`, with `key` and
+  `reason`) or a bad value (`400 bad_setting`, with `key`) refuses the whole patch and nothing is written. An object
+  setting is merged one level deep (`{ "portFilter": { "enabled": false } }` keeps the range); `null` removes an optional
+  key so its default applies again. Answers the `GET` shape plus `changed` (keys whose saved value changed).
+- Saved and applied by the same step as Settings › Save (`commitSettings` in `main/index.ts`: status poller, «Keep
+  Sessions Across Restarts» — the next new pty goes to the terminal daemon —, single-instance lock); loop detection goes
+  through `LoopManager.setConfig`. Main then sends `settings-changed` `{ changed, settings }`: the main window and an open
+  Settings window take in those keys (`withChangedSettings`), so their next whole save keeps them. Saves made in a window
+  are not echoed back.
+- Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
+  (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
+  move itself; `aiFolderName` is open), `keyboard` and `chat` (not opened yet; `chat` holds the dictation log, 0012).
+  Read-only: `github` (filled from git config by «Check Git Config»), `theme` (only Dark exists), `fontFamily`,
+  `notifications`, `portActionLogs`, `hasCompletedOnboarding`. The live list is `GET /v1/settings` `keys`.
+- MCP `get_settings` and `update_settings` (`settings`: the keys to change).
+
 ## Inbox
 
 A session that needs the user's hands — sign in somewhere (often a browser login an agent cannot do),
@@ -439,6 +467,8 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
+| GET | `/v1/settings` | | `{ settings, keys, elsewhere }` — every Settings value and whether the API may change it ([section](#settings)) |
+| PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
 | GET | `/v1/claude-account` | | `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — the Claude account new local sessions start with ([section](#claude-account-on-this-mac)) |
 | POST | `/v1/claude-account` | `{ mode: 'none' }` or `{ mode: 'fixed', name }` | the same — new local ptys read `~/.config/climanager-tokens/token-<name>`; open ones keep theirs. `400 bad_account` |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
@@ -524,7 +554,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers

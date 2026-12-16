@@ -19,13 +19,17 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
-### 설정은 Control API 로 읽고 바꿀 수 있어야 한다 (사람 규칙 2026-12-16)
-- Discovered: 2026-12-16 팀장 a34daa55 — 사람 「세팅 관련 설정 관련해서 API 로 접근 가능해야해」. 바로 전날 맥미니 Control API 를 켤 때, 그리고 맥미니 「Keep Sessions Across Restarts」(0024 ③b 의 조건)를 켜야 할 때 API 길이 없어 화면 자동화(agent-desktop)로 Settings 를 눌러야 했다.
-- Evidence(12-16, main 5d39beb4): `UserSettings`(`src/shared/types.ts:186`) 최상위 키 46개 중 API 로 닿는 것은 셋 — `/v1/claude-account`(#371) · `/v1/hosts`(0021) · `/v1/sessions-from-other-macs`(0024). 나머지 43개(theme·keyboard·keepSessionsAcrossRestarts·chat·phone·hooks·agentHooks·statusCommand·showSessionStatus …)는 `ControlApiServer.ts` 에 경로가 없다. `/v1/settings` 없음.
-- Rule: 사람이 Settings 에서 바꿀 수 있는 것은 Control API(REST·MCP)로도 읽고 바꿀 수 있어야 한다. 새 설정을 더하는 PR 은 API 길도 같이 낸다.
-- Fix direction: `GET /v1/settings`(값 전부, 비밀값은 뺌) · `PATCH /v1/settings`(바꿀 키만, Settings 의 Save 와 같은 검사·같은 적용 함수 — 렌더러에 `settings-changed` 알림) · MCP `get_settings`·`update_settings`. 키마다 표 한 곳(`settingsApi.ts` — 허용·검사·적용)을 두고, `UserSettings` 의 모든 키가 그 표에 「허용」 또는 「막음 + 이유」로 있는지 시험이 센다(새 키를 넣고 표를 안 고치면 실패 — 규칙을 글이 아니라 시험으로). 막음 후보(사람이 정함): `controlApi.enabled`·`port`(API 가 자기를 끄거나 옮김) · `phone.enabled`(밖으로 듣는 서버를 켬 — 0009) · `agentHooks`(사람 설정 파일을 고침 — 0002) · `feedbackEmail`.
-- 될 때: 이 규칙을 루트 AGENTS.md 「AI Control API Invariants」로 옮긴다(지금 옮기면 거짓 문서).
-- Trigger: 지금 — 사람이 직접 낸 규칙. 막음 목록만 사람이 정한다.
+### 설정 API(`/v1/settings`)에서 아직 막아 둔 키 — 하나씩 열지 정한다
+- Discovered: 2026-12-16 — 사람 규칙 「Settings 에서 바꿀 수 있는 것은 API 로도」(팀장 a34daa55)를 `feat/settings-api-1216` 이 지었다: `GET`/`PATCH /v1/settings`·MCP `get_settings`·`update_settings`, 키 표 `src/main/settingsApi.ts`(T488·T489). 연결 쪽(Keep Sessions Across Restarts·포트 넷·Git 둘·Loop·상태 명령 둘)과 표시 설정 대부분·`feedbackEmail` 은 열렸다. 규칙은 루트 AGENTS.md 「AI Control API Invariants」 8 로 옮겼다.
+- 남은 줄(지금 `locked`, 이유는 `GET /v1/settings` `keys`):
+  - `agentHooks` — 사람 설정 파일(`~/.claude/settings.json`·`~/.codex/config.toml`)을 고친다(0002). 사람: 「일단 백로그」(12-16). 열려면 설치 결과(`HookInstallState`)를 답에 싣고 실패를 숨기지 않을 것.
+  - `hooks`(Session Monitoring 화면 추측) — 사람이 훅과 같이 백로그로 둠(12-16). 파일은 안 고친다 — 여는 비용은 객체 검사 하나.
+  - `phone` — 밖으로 듣는 서버를 켠다(0009). 사람: 「일단 백로그」. 열려면 0009 를 먼저 고친다.
+  - `controlApi.enabled`·`controlApi.port` — API 가 자기를 끄거나 옮긴다. 열 계획 없음(`aiFolderName` 은 열림).
+  - `keyboard` — 단축키 바인딩 검사(`KeyBinding` 모양·겹침·`effectiveShortcuts` 규칙)를 아직 안 썼다.
+  - `chat` — 받아쓰기 기록(`dictationLog`·`dictationLogAudio` — 마이크 글·소리를 남김, 0012)이 들어 있어 사람이 정할 것. 나머지 하위 키는 검사만 쓰면 된다.
+- 읽기만(사람이 Settings 에서 고르는 값이 아님): `github`(git config 확인 결과) · `theme`(Dark 뿐) · `fontFamily` · `notifications` · `portActionLogs` · `hasCompletedOnboarding`.
+- Trigger: 위 키를 API 로 바꿔야 하는 일이 생길 때(맥미니를 화면 없이 설정할 때 등), 또는 사람이 막음 목록을 바꿀 때.
 
 ### 실행 중인 세션을 다른 맥으로 옮기기·되가져오기 (세션 우클릭 「Move to <host>…」/「Bring back to this Mac」)
 - Discovered: 2026-12-13 night-1213 이어받기 — 사람 요청 「작업 중 빠르게 맥미니로 보내고 가져올 수 있어야 한다」. 앱보다 먼저 개인 스킬 `mac-handoff`(스킬 저장소 `mac-handoff/scripts/handoff.mjs`)로 만들었고, 사람이 그걸 써 본 뒤 앱에 넣을지 정하기로 함(12-14).
