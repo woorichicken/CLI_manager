@@ -80,7 +80,7 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | Relations (Tree · Map · Related) across Macs | **Carried as origin, read-only:** `meta { from, openedBy { id, name } }` rides with the pty; the other Mac shows B under «MacBook › A»; relations are edited only on the Mac that holds them |
 | What goes in the release before the mini updates | **Slices 1–3, marked Preview (0022)**; the phone order (4) in the next release |
 | The tmux-adopter slice on the branch | **Reverted**; the «From other Macs» folder and close rules are rewritten for the daemon in slice 3 |
-| 2026-12-15: a session running on the Mini opened sessions there; the MacBook did not list them («싱크되는 거 아니었어?») | **Slice 3b now, this direction too** («1번 등 가능한 부분 진행» — backlog «원격 데몬 세션 안의 clim», way (다)): each app reads the daemon of each Remote host that runs CLI Manager and shows that Mac's own sessions; a `clim` inside such a session keeps opening its children on the host |
+| 2026-12-15: a session running on the Mini opened sessions there; the MacBook did not list them («싱크되는 거 아니었어?») | **Slice 3b now, this direction too** («1번 등 가능한 부분 진행» — way (다) of three — (가) a reverse tunnel with the MacBook token in the Mini pty env was rejected: the token would cross Macs and the session would fail when the MacBook is off; PR #370): each app reads the daemon of each Remote host that runs CLI Manager and shows that Mac's own sessions; a `clim` inside such a session keeps opening its children on the host |
 
 ### What 0018's tmux launcher carried, on the daemon path
 
