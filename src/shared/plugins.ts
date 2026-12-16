@@ -23,6 +23,8 @@ export const PLUGIN_FEEDBACK_MESSAGE = 'clim-plugin-feedback'
 /** Kept log lines per plugin and max characters per line (shared by PluginServer and panel errors). */
 export const PLUGIN_LOG_LINES = 200
 export const PLUGIN_LOG_LINE_MAX = 500
+/** Max raw panel log text accepted before stripping URLs or forwarding over IPC (guards against huge raw postMessage payloads). */
+export const PLUGIN_PANEL_LOG_INPUT_MAX = 1_000
 
 /** The GitHub field's refusal — the install's and the field's preview line say the same thing. */
 export const PLUGIN_GITHUB_SPEC_HINT = 'Paste a github.com link, or write owner/repo or owner/repo@commit'
