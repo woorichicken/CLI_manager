@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### T408 QA-05 — 데몬 셸의 첫 입력을 10초 안에 못 보는 회차가 있다
+- Discovered: 2026-12-16 api-restart-1216(PR #381) 회귀 실행.
+- Evidence: `pnpm exec playwright test tests/terminal/t408-pty-daemon-revert.spec.ts tests/terminal/t421-*.spec.ts --workers=1` 첫 회차에서 T408 이 75행 `expect.poll(() => fs.existsSync(pidFile) && fs.existsSync(tick), { timeout: 10_000 })` 로 실패(Received false) — 터미널 호스트를 건드리기 **전**, `activateSession` 뒤 데몬 셸에 친 첫 `echo $$ > pid; (… date > tick …) &` 가 10초 안에 파일을 못 남겼다. 같은 스펙만 다시 2회는 2/2 통과(9.2s · 8.3s). 그 PR 의 변경(`writeInput` host-lost 분기)은 이 단계에서 타지 않는다. 그때 다른 세션들이 함께 돌았다(load 약 7~10).
+- Why deferred: 한 번뿐이고 재현이 안 됐다. 원인이 셸이 늦게 뜬 것인지(키가 셸 프롬프트 전에 감) 시험의 대기인지 아직 모른다.
+- Trigger: 같은 75행 실패가 한 번 더 — pre-push·CI·회귀 어디서든.
+- Fix direction: `writeToTerminal` 전에 데몬 셸 프롬프트(또는 `termText` 에 첫 출력)를 기다리게 하고, 실패하면 그 터미널의 `termText` 를 남긴다. T405 7 도 같은 모양이다.
+- Owner: 없음
+
 ### 설정 API(`/v1/settings`)에서 아직 막아 둔 키 — 하나씩 열지 정한다
 - Discovered: 2026-12-16 — 사람 규칙 「Settings 에서 바꿀 수 있는 것은 API 로도」(팀장 a34daa55)를 `feat/settings-api-1216` 이 지었다: `GET`/`PATCH /v1/settings`·MCP `get_settings`·`update_settings`, 키 표 `src/main/settingsApi.ts`(T488·T489). 연결 쪽(Keep Sessions Across Restarts·포트 넷·Git 둘·Loop·상태 명령 둘)과 표시 설정 대부분·`feedbackEmail` 은 열렸다. 규칙은 루트 AGENTS.md 「AI Control API Invariants」 8 로 옮겼다.
 - 남은 줄(지금 `locked`, 이유는 `GET /v1/settings` `keys`):
