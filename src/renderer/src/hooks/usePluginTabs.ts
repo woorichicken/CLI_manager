@@ -26,6 +26,8 @@ export const MONITOR_TAB_ID = 'app:monitor'
 export const PLUGINS_TAB_ID = 'app:plugins'
 /** The Loop Dashboard as a tab (fb-1204 6a5d4ff2) — it was a window of its own (`?mode=loop`). */
 export const LOOP_TAB_ID = 'app:loop'
+/** Session notices (decision 0025): post one, and see which sessions have it. */
+export const NOTICES_TAB_ID = 'app:notices'
 
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }

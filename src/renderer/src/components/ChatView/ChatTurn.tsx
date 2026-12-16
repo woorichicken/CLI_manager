@@ -161,7 +161,7 @@ export const ChatTurn = memo(function ChatTurn({
  * these. The client name says it when no session did (an AI outside CLI Manager, Autocron).
  */
 function ApiMark({ via }: { via: NonNullable<ConversationTurn['via']> }) {
-    const who = via.from ? `From ${via.from}` : via.client === 'autocron' ? 'From Autocron' : 'Sent through the Control API'
+    const who = via.from ? `From ${via.from}` : via.client === 'autocron' ? 'From Autocron' : via.client === 'notice' ? 'Session notice' : 'Sent through the Control API'
     return (
         <div className="chat-api-mark" data-testid="chat-api-mark" title={via.client ? `${who} · ${via.client}` : who}>
             <Bot size={11} aria-hidden="true" /> {who}

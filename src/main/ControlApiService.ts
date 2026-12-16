@@ -48,6 +48,18 @@ import { TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
+import {
+    checkNoticeTarget,
+    checkNoticeText,
+    checkNoticeUntil,
+    noticeActive,
+    noticeLine,
+    targetMatches,
+    viewNotice,
+    type NoticeSessionInfo,
+    type NoticeStore
+} from './NoticeStore'
+import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 import { hookSaysRunning } from './hookRunning'
@@ -390,6 +402,22 @@ export interface NotifyInboxInput {
     caller?: string
 }
 
+/** A session notice as the API reads it (decision 0025): times as ISO strings, the line typed into sessions. */
+export interface ApiNotice extends Omit<NoticeView, 'createdAt' | 'updatedAt' | 'releasedAt' | 'sessions'> {
+    line: string
+    createdAt: string
+    updatedAt: string
+    releasedAt: string | null
+    sessions: ApiNoticeSession[]
+}
+
+export interface ApiNoticeSession extends Omit<NoticeSessionView, 'at' | 'sentAt' | 'readAt' | 'release'> {
+    at: string | null
+    sentAt: string | null
+    readAt: string | null
+    release: { state: 'sent' | 'left' | 'pending'; at: string; reason?: string } | null
+}
+
 export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' | 'readAt'> {
     sessionName: string
     workspaceName: string
@@ -452,6 +480,9 @@ export interface ControlApiDeps {
     sessionFolders: SessionFolders
     inbox: InboxStore
     checklists: ChecklistStore
+    /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
+    notices?: NoticeStore
+    noticeSessions?: () => NoticeSessionInfo[]
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
@@ -1582,6 +1613,149 @@ export class ControlApiService {
         const destination = remoteHostDestination(entry.target)
         if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
         return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
+    }
+
+    listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
+        const store = this.noticeStore()
+        const sessions = this.noticeSessionList()
+        if (options.session === undefined) return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+        const session = sessions.find((s) => s.id === options.session)
+        if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${options.session}. It may have been closed.`)
+        const now = new Date()
+        const mine = store.list().filter((n) => noticeActive(n, now) && targetMatches(n.target, session))
+        store.noteRead(mine.map((n) => n.id), session.id)
+        return {
+            notices: mine.map((n) => {
+                const notice = this.describeNotice(n.id, sessions)!
+                return { ...notice, sessions: notice.sessions.filter((row) => row.sessionId === session.id) }
+            })
+        }
+    }
+
+    getNotice(id: string): ApiNotice {
+        return this.describeNotice(this.requireNotice(id))!
+    }
+
+    createNotice(body: Record<string, unknown>, client: string, caller?: string): { notice: ApiNotice } {
+        const store = this.noticeStore()
+        const text = checkNoticeText(body.text)
+        if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
+        const until = checkNoticeUntil({ until: body.until, days: body.days, untilReleased: body.untilReleased }, { required: true })
+        if (!until.ok) throw new ControlApiError(400, 'bad_request', until.message)
+        const target = this.checkTarget(body.to ?? body.target)
+        const notice = store.create({
+            text: text.text,
+            target,
+            until: until.until ?? null,
+            client,
+            ...(caller && this.hasSession(caller) ? { createdBy: caller } : {})
+        })
+        if (!notice) throw new ControlApiError(409, 'too_many', 'Too many notices. Remove ended ones first.')
+        return { notice: this.describeNotice(notice.id)! }
+    }
+
+    updateNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+        const store = this.noticeStore()
+        const notice = store.get(this.requireNotice(id))!
+        if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
+        const patch: { text?: string; target?: NoticeTarget; until?: string | null } = {}
+        if (body.text !== undefined) {
+            const text = checkNoticeText(body.text)
+            if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
+            patch.text = text.text
+        }
+        const until = checkNoticeUntil({ until: body.until, days: body.days, untilReleased: body.untilReleased }, { required: false })
+        if (!until.ok) throw new ControlApiError(400, 'bad_request', until.message)
+        if (until.until !== undefined) patch.until = until.until
+        if (body.to !== undefined || body.target !== undefined) patch.target = this.checkTarget(body.to ?? body.target)
+        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
+        store.update(notice.id, patch)
+        return { notice: this.describeNotice(notice.id)! }
+    }
+
+    releaseNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+        const store = this.noticeStore()
+        const noticeId = this.requireNotice(id)
+        const refs = body.sessions === undefined || body.sessions === null ? [] : body.sessions
+        if (!Array.isArray(refs) || refs.some((r) => typeof r !== 'string')) throw new ControlApiError(400, 'bad_request', 'sessions must be a list of session ids')
+        if (body.text !== undefined && body.text !== null && typeof body.text !== 'string') throw new ControlApiError(400, 'bad_request', 'text must be a string')
+        const releaseText = typeof body.text === 'string' && body.text.trim() ? checkNoticeText(body.text) : null
+        if (releaseText && !releaseText.ok) throw new ControlApiError(400, 'bad_request', releaseText.message)
+        const to: string[] = []
+        for (const ref of refs as string[]) {
+            const sessionId = this.resolveSessionRef(ref)
+            if (!sessionId) throw new ControlApiError(404, 'not_found', `No session "${ref}".`)
+            if (!to.includes(sessionId)) to.push(sessionId)
+        }
+        const result = store.release(noticeId, { to, ...(releaseText?.ok ? { text: releaseText.text } : {}) })
+        if (result === 'already') throw new ControlApiError(409, 'released', 'This notice was already released.')
+        return { notice: this.describeNotice(noticeId)! }
+    }
+
+    removeNotice(id: string): { removed: true } {
+        this.noticeStore().remove(this.requireNotice(id))
+        return { removed: true }
+    }
+
+    private noticeStore(): NoticeStore {
+        if (!this.deps.notices) throw new ControlApiError(404, 'not_found', 'Session notices are not available in this build.')
+        return this.deps.notices
+    }
+
+    private requireNotice(id: string): string {
+        if (!this.noticeStore().get(id)) throw new ControlApiError(404, 'notice_not_found', `No notice with id ${id}.`)
+        return id
+    }
+
+    private checkTarget(value: unknown): NoticeTarget {
+        const checked = checkNoticeTarget(value, {
+            session: (ref) => this.resolveSessionRef(ref),
+            folder: (ref) => {
+                const found = this.deps.sessionFolders.resolve(ref)
+                if (found === 'ambiguous') throw this.ambiguousFolder(ref)
+                return found ? found.id : null
+            }
+        })
+        if (!checked.ok) throw new ControlApiError(400, 'bad_target', checked.message)
+        return checked.target
+    }
+
+    /** A session's id, or a prefix of it of 8 characters or more that names one session (what a session link shows). */
+    private resolveSessionRef(ref: string): string | null {
+        const ids = [...this.sessionIds()]
+        if (ids.includes(ref)) return ref
+        if (ref.length < 8) return null
+        const matches = ids.filter((id) => id.startsWith(ref))
+        return matches.length === 1 ? matches[0] : null
+    }
+
+    private noticeSessionList(): NoticeSessionInfo[] {
+        return this.deps.noticeSessions?.() ?? []
+    }
+
+    private describeNotice(id: string, sessions = this.noticeSessionList()): ApiNotice | null {
+        const notice = this.noticeStore().get(id)
+        if (!notice) return null
+        const names = this.nameIndex()
+        const view = viewNotice(notice, sessions, {
+            folder: (folderId) => this.deps.sessionFolders.list().find((f) => f.id === folderId)?.name,
+            session: (sessionId) => names.sessions.get(sessionId)
+        })
+        const iso = (at: number | undefined | null): string | null => (typeof at === 'number' ? new Date(at).toISOString() : null)
+        return {
+            ...view,
+            line: noticeLine(notice),
+            createdAt: iso(view.createdAt)!,
+            updatedAt: iso(view.updatedAt)!,
+            releasedAt: iso(view.releasedAt),
+            sessions: view.sessions.map(({ at, sentAt, readAt, release, ...row }) => ({
+                ...row,
+                at: iso(at),
+                sentAt: iso(sentAt),
+                readAt: iso(readAt),
+                release: release ? { ...release, at: iso(release.at)! } : null
+            }))
+        }
     }
 
     listInbox(options: { unreadOnly?: boolean } = {}): { unreadCount: number; requests: ApiInboxRequest[] } {

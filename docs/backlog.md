@@ -451,6 +451,22 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: ☰ 서랍에 Threads 줄 → 대화 위 패널(Board·Dock 과 같은 틀), 데이터는 main `chat-threads-all`(`allChatThreads` + 인용)을 폰 라우트로. 줄을 누르면 칩과 같은 길(`onOpenThreadSession` — 그 스레드 Chat 으로 push).
 - Owner: 없음
 
+### 폰 ↔ Mac 격차 — 세션 공지 보기(결정 0025)
+- Discovered: 2026-12-16 세션 공지(`feat/session-notices-1216`).
+- Evidence: Mac 은 헤더 확성기 → Notices 탭(`components/Notices/`)에서 공지와 세션마다 보냄·대기·읽음을 본다. 폰(`phone.html`)에는 공지 목록도 만들기도 없다 — 폰 Chat 에는 친 줄이 「Session notice」 표지로 보일 뿐.
+- Why deferred: PLAN(clim-notice-1216 §2)이 폰을 이번 범위 밖으로 정했다.
+- Trigger: 밖에서 폰으로 공지를 올리거나 확인하고 싶다는 말이 나올 때.
+- Fix direction: 읽기는 폰 서버에 `GET /api/phone/notices`(Mac `noticeViews()` 그대로, 보기 전용도 읽음), 만들기·해제는 drive 기기만(0009 고침 필요 — 폰이 세션에 글을 치게 하는 길이다).
+- Owner: 없음
+
+### 세션 공지를 매 턴 훅으로 붙이기(결정 0025 의 뒤집기 조건)
+- Discovered: 2026-12-16 세션 공지 대화(785305ac) — 사람 결정 「훅은 백로그」.
+- Evidence: 공지는 쉴 때 한 번 친다. `/clear`·압축 뒤 에이전트가 잊을 수 있고, 「읽음」은 에이전트가 `clim notices` 를 불렀을 때만 찍힌다. UserPromptSubmit 훅으로 매 턴 붙이는 길은 Claude 만 실측됐다(Codex·agy 는 바이너리 문자열만).
+- Why deferred: 사람 결정(PLAN §1 「보류」).
+- Trigger: 공지를 잊은 세션 제보, 또는 Codex·agy 훅이 실측될 때.
+- Fix direction: Claude → Codex → agy 순. 훅 스크립트는 앱 불변식(파일 스풀·`exit 0`·출력 없음)과 따로 둔 스크립트가 `~/.climanager` 의 공지 사본을 읽어 내보낸다 — 앱이 공지가 바뀔 때 그 사본을 쓴다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
 - Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
 - Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).

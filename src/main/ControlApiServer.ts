@@ -534,6 +534,23 @@ export class ControlApiServer {
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })
             }),
             route('POST', '/v1/inbox/:id/read', ({ params }) => service.readInbox(params.id)),
+            route('GET', '/v1/notices', ({ query, caller }) => {
+                const mine = query.get('mine')
+                const session = query.get('session') ?? undefined
+                if (mine === '1' || mine === 'true') {
+                    if (!caller) {
+                        throw new ControlApiError(400, 'session_required', 'mine=1 reads the notices of the session that calls: send X-Caller-Session (the CLIMANAGER_SESSION_ID of your terminal), or pass session=<id>.')
+                    }
+                    return service.listNotices({ session: caller })
+                }
+                return service.listNotices(session !== undefined ? { session } : {})
+            }),
+            route('POST', '/v1/notices', ({ body, client, caller }) => created(service.createNotice(body, client, caller))),
+            route('GET', '/v1/notices/:notice', ({ params }) => ({ notice: service.getNotice(params.notice) })),
+            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
+            route('POST', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
+            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.releaseNotice(params.notice, body)),
+            route('DELETE', '/v1/notices/:notice', ({ params }) => service.removeNotice(params.notice)),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

@@ -16,7 +16,7 @@ import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, Termina
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
-import { PanelLeft, Search, LayoutGrid, MessageSquare, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
+import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
 import { SessionViewToggle } from './components/SessionViewToggle'
@@ -39,6 +39,7 @@ import { noteApiShownSession, returnFocusToSession, setActiveSplitSession, track
 import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
+import { NoticesPage } from './components/Notices/NoticesPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { FirstRun, type WizardResult } from './components/Onboarding'
@@ -73,7 +74,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BoardPage } from './components/Board/BoardPage'
 import { PageSessionMenuHost } from './components/PageSessionMenu'
 import { requestGoToFolder } from './utils/goToFolderRequest'
@@ -2488,6 +2489,16 @@ function App() {
                                     <Repeat size={16} className="text-gray-400" />
                                 </button>
                                 )}
+                                {showHeaderButton('notices') && (
+                                <button
+                                    onClick={() => pluginTabs.activeId === NOTICES_TAB_ID ? pluginTabs.hide() : pluginTabs.open(NOTICES_TAB_ID, 'Notices')}
+                                    className={`h-7 w-7 flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === NOTICES_TAB_ID ? 'bg-white/10' : ''}`}
+                                    title="Notices"
+                                    data-notices-button
+                                >
+                                    <Megaphone size={16} className="text-gray-400" />
+                                </button>
+                                )}
                                 {showHeaderButton('systemMonitor') && (
                                 <button
                                     // a tab now (fb-1203 b5891d5d): opens it, or sends it back when it is in front
@@ -2642,6 +2653,18 @@ function App() {
                             <SystemMonitorPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === NOTICES_TAB_ID ? (
+                            <NoticesPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={sortedWorkspaces}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
                             />

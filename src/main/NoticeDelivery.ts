@@ -1,0 +1,174 @@
+import type { Notice, NoticeWaitReason } from '../shared/types'
+import type { NoticeAttempt } from './ConversationService'
+import { noticeActive, noticeLine, releaseLine, targetMatches, type NoticeSessionInfo, type NoticeStore } from './NoticeStore'
+
+/** How often the delivery looks again while something is still to type. */
+export const NOTICE_TICK_MS = 3000
+/**
+ * Quiet the screen must be before a line is typed — the first-prompt rule (AI Control API invariant 4: two seconds
+ * quiet), so a line never lands while the agent is still drawing.
+ */
+export const NOTICE_QUIET_MS = 2000
+
+export interface NoticeDeliveryDeps {
+    store: NoticeStore
+    sessions(): NoticeSessionInfo[]
+    /** ConversationService.deliverNotice */
+    attempt(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt>
+    /** A line went into a session (the Chat marks it as a notice). */
+    onTyped?(sessionId: string, text: string, at: number): void
+    tickMs?: number
+    quietMs?: number
+    now?: () => Date
+}
+
+interface Job {
+    notice: Notice
+    sessionId: string
+    kind: 'notice' | 'release'
+}
+
+/**
+ * Types session notices (decision 0025): each active notice once into each target agent session, and a released
+ * notice's line into the sessions the person chose. Runs on its own timer only while something is still to type —
+ * a session that is working, asking or holding a draft is tried again on the next tick. One line per session per tick.
+ */
+export class NoticeDelivery {
+    private timer: NodeJS.Timeout | null = null
+    private running = false
+    private stopped = false
+
+    constructor(private readonly deps: NoticeDeliveryDeps) {}
+
+    /**
+     * A notice changed: look now, and keep looking while one is in effect or a release line waits. While a notice
+     * lasts the timer runs even with nothing to type — a session opened later, or one whose agent starts later,
+     * is a target too, and no event says so. A pass with nothing to type reads the store and nothing else.
+     */
+    poke(): void {
+        if (this.stopped) return
+        if (!this.live()) {
+            this.clearTimer()
+            return
+        }
+        this.clearTimer()
+        this.schedule(0)
+    }
+
+    stop(): void {
+        this.stopped = true
+        this.clearTimer()
+    }
+
+    /** One pass; exposed for tests. Returns how many lines went in. */
+    async tick(): Promise<number> {
+        if (this.running) return 0
+        this.running = true
+        let typed = 0
+        try {
+            const bySession = new Map<string, Job>()
+            for (const job of this.jobs()) if (!bySession.has(job.sessionId)) bySession.set(job.sessionId, job)
+            const results = await Promise.all([...bySession.values()].map((job) => this.run(job)))
+            typed = results.filter(Boolean).length
+        } finally {
+            this.running = false
+        }
+        return typed
+    }
+
+    /** What is still to type: active notices × target agent sessions not reached yet, then release lines. */
+    jobs(): Job[] {
+        const now = this.now()
+        const sessions = this.deps.sessions()
+        const jobs: Job[] = []
+        for (const notice of this.deps.store.list().slice().reverse()) {
+            if (noticeActive(notice, now)) {
+                for (const session of sessions) {
+                    if (!session.agent || !targetMatches(notice.target, session)) continue
+                    const record = notice.sessions[session.id]
+                    if (record?.sentAt !== undefined || record?.leftAt !== undefined) continue
+                    jobs.push({ notice, sessionId: session.id, kind: 'notice' })
+                }
+            }
+            if (notice.releasedAt !== undefined) {
+                for (const sessionId of notice.releaseTo ?? []) {
+                    const release = notice.sessions[sessionId]?.release
+                    if (!release || release.sentAt !== undefined || release.leftAt !== undefined) continue
+                    if (!sessions.some((s) => s.id === sessionId && s.agent)) continue
+                    jobs.push({ notice, sessionId, kind: 'release' })
+                }
+            }
+        }
+        return jobs
+    }
+
+    /** A notice in effect, or a release line not typed yet. */
+    private live(): boolean {
+        const now = this.now()
+        return this.deps.store.list().some((notice) =>
+            noticeActive(notice, now) ||
+            (notice.releaseTo ?? []).some((id) => {
+                const release = notice.sessions[id]?.release
+                return release !== undefined && release.sentAt === undefined && release.leftAt === undefined
+            })
+        )
+    }
+
+    private async run(job: Job): Promise<boolean> {
+        const { store } = this.deps
+        const fresh = store.get(job.notice.id)
+        if (!fresh) return false
+        if (job.kind === 'notice' && !noticeActive(fresh, this.now())) return false
+        const line = job.kind === 'notice' ? noticeLine(fresh) : releaseLine(fresh)
+        let result: NoticeAttempt
+        try {
+            result = await this.deps.attempt(job.sessionId, line, this.deps.quietMs ?? NOTICE_QUIET_MS)
+        } catch (error) {
+            console.warn('[notices] delivery failed', job.sessionId, error)
+            result = { status: 'waiting', reason: 'failed' }
+        }
+        const at = Date.now()
+        if (result.status === 'gone') return false
+        if (result.status === 'waiting') {
+            this.wait(job, result.reason, at)
+            return false
+        }
+        if (result.status === 'sent') {
+            if (job.kind === 'notice') store.noteSent(job.notice.id, job.sessionId, at)
+            else store.noteReleaseSent(job.notice.id, job.sessionId, at)
+        } else if (job.kind === 'notice') {
+            store.noteLeft(job.notice.id, job.sessionId, at)
+        } else {
+            store.noteReleaseLeft(job.notice.id, job.sessionId, at)
+        }
+        this.deps.onTyped?.(job.sessionId, line, at)
+        return true
+    }
+
+    private wait(job: Job, reason: NoticeWaitReason, at: number): void {
+        if (job.kind === 'notice') this.deps.store.noteWaiting(job.notice.id, job.sessionId, reason, at)
+        else this.deps.store.noteReleaseWaiting(job.notice.id, job.sessionId, reason, at)
+    }
+
+    private schedule(delay: number): void {
+        this.timer = setTimeout(async () => {
+            this.timer = null
+            try {
+                await this.tick()
+            } catch (error) {
+                console.error('[notices] tick failed', error)
+            }
+            if (!this.stopped && !this.timer && this.live()) this.schedule(this.deps.tickMs ?? NOTICE_TICK_MS)
+        }, delay)
+        this.timer.unref?.()
+    }
+
+    private clearTimer(): void {
+        if (this.timer) clearTimeout(this.timer)
+        this.timer = null
+    }
+
+    private now(): Date {
+        return this.deps.now?.() ?? new Date()
+    }
+}

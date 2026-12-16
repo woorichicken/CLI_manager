@@ -55,6 +55,8 @@ import { SessionFolders } from './SessionFolders'
 import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
+import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
+import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
@@ -71,14 +73,14 @@ import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
 import type { ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
-import { MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
+import { chatAgentOf, MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { FeedbackRelayRequest } from '../shared/types'
+import type { FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
@@ -626,6 +628,41 @@ const inbox = new InboxStore(store, (requests) => {
 
 const checklists = new ChecklistStore(store, (all) => broadcast(CHECKLISTS_CHANNEL, all))
 
+// Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
+// agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
+let noticeDelivery: NoticeDelivery | null = null
+const notices = new NoticeStore(store, () => {
+    broadcast(NOTICES_CHANNEL, null)
+    noticeDelivery?.poke()
+})
+/** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */
+function noticeSessionInfos(): NoticeSessionInfo[] {
+    return ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) =>
+        (workspace.sessions ?? []).map((session): NoticeSessionInfo => {
+            const tool = session.remote
+                ? session.remote.conversation?.agent
+                : session.cliToolName ?? (codexAwaitingFirstMessage.has(session.id) ? 'codex' : undefined)
+            return {
+                id: session.id,
+                name: session.name,
+                workspaceName: workspace.name,
+                ...(session.sessionFolderId ? { folderId: session.sessionFolderId } : {}),
+                ...(session.tags?.length ? { tags: session.tags } : {}),
+                ...(session.role ? { role: session.role } : {}),
+                agent: chatAgentOf(tool) !== null
+            }
+        })
+    )
+}
+function noticeViews(): NoticeView[] {
+    const sessions = noticeSessionInfos()
+    const folders = sessionFolders.list()
+    return notices.list().map((notice) => viewNotice(notice, sessions, {
+        folder: (id) => folders.find((f) => f.id === id)?.name,
+        session: sessionNameOf
+    }))
+}
+
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
 const sessionNameOf = (id: string): string | undefined =>
@@ -802,6 +839,8 @@ const controlApiService = new ControlApiService({
     sessionFolders,
     inbox,
     checklists,
+    notices,
+    noticeSessions: noticeSessionInfos,
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
@@ -860,6 +899,7 @@ const controlApiService = new ControlApiService({
         recentSessions.forget(sessionId)
         sessionTabs.forget(sessionId)
         inbox.forget(sessionId)
+        notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
         stopCodexCapture(sessionId)
@@ -1146,6 +1186,19 @@ const conversationService = new ConversationService({
         broadcast('conversation-changed', { sessionId, revision })
         phoneConversationListeners.emit(sessionId, revision)
     }
+})
+noticeDelivery = new NoticeDelivery({
+    store: notices,
+    sessions: noticeSessionInfos,
+    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    // the Chat shows the line as a notice, not as something the person typed there
+    onTyped: (sessionId, text, at) => {
+        apiInputs.note(sessionId, text, { client: 'notice' }, at)
+        conversationService.marksChanged(sessionId)
+    },
+    ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) > 0
+        ? { tickMs: Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) }
+        : {})
 })
 
 // First-run checklist: its own store key, not `settings` (the welcome screen and Settings write that back whole)
@@ -4586,6 +4639,26 @@ app.whenReady().then(async () => {
         inbox.markAllRead()
     })
     ipcMain.handle('clear-inbox-read', (): number => inbox.clearRead())
+    // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
+    ipcMain.handle('get-notices', (): NoticeView[] => noticeViews())
+    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
+        try {
+            work()
+            return { ok: true }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    }
+    const noticeBody = (draft: unknown): Record<string, unknown> => {
+        const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
+        return { text: d.text, to: d.target, ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+    }
+    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
+    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) =>
+        noticeCall(() => controlApiService.updateNotice(String(id), noticeBody(draft))))
+    ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
+        noticeCall(() => controlApiService.releaseNotice(String(id), { sessions, text })))
+    ipcMain.handle('remove-notice', (_e, id: unknown) => noticeCall(() => controlApiService.removeNotice(String(id))))
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.
     ipcMain.handle('get-checklists', () => checklists.list())
@@ -4988,6 +5061,8 @@ app.whenReady().then(async () => {
     recentSessions.prune(existingSessionIds)
     sessionTabs.prune(existingSessionIds)
     inbox.prune(existingSessionIds)
+    notices.prune(existingSessionIds)
+    noticeDelivery?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(inbox.unreadCount())
@@ -5128,6 +5203,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    noticeDelivery?.stop()
     foreignSessions.stop()
     hostSessions.stop()
     cronService.stop()

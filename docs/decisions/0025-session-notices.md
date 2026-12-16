@@ -1,0 +1,54 @@
+---
+description: When changing how a session notice reaches sessions (what is typed, when, into which sessions), what counts as «read», what a release sends, or when tempted to add a hook that prepends notices to every turn
+authority: Rationale for session notices — pushed once into resting agent sessions, never into shells, read recorded by the API, hooks deferred
+status: active
+owner: maintainer
+last-reviewed: 2026-12-16
+---
+
+# 0025. A session notice is pushed once into each resting agent session; reading is what the API records
+
+## Context
+
+The person wants to tell their sessions something for a while — 「오늘은 클로드 work 계정을 써야 한다」 — every
+session or some of them, for today, N days or until they say otherwise (2026-12-16, talk session 785305ac). Nothing
+did this: `clim open --prompt` adds the session policy to a **new** session's first prompt only, the inbox goes the
+other way (session → person), and a checklist is a plan, not a message. A session that is already running never hears
+anything unless someone types into it.
+
+Three shapes were weighed: (a) the app keeps the notice and pushes it, (b) a file plus an agent hook that prepends it
+to every turn, (c) both. The person chose (a) with the decisions in the table below; (b) stays in the backlog.
+
+## Decision
+
+| | |
+|---|---|
+| Source of truth | The app (`NoticeStore`, config.json `notices`): text · target · how long (today / N days / a date / until released) |
+| Target | All sessions · chosen sessions · session folders · tags · roles; a session in any list is a target |
+| Push | Typed **once** into each target agent session, **only while it rests**: its input is drawn, nothing is typed in it, no question is open, it is not working, its screen has been quiet 2 s (the first-prompt rule, Control API invariant 4), nothing of the Chat's own is being typed or queued. Otherwise the reason is recorded and the next tick (3 s) tries again. Typed through the Chat's own send (`ConversationService.deliverNotice` → `ControlApiService.typeForChat`: same lane, same refusals); never the Chat queue — a queued message that does not go is never typed again, and a notice must be |
+| Never | A shell session (no agent: `chatAgentOf(cliToolName)` is null) — the line would run as a command. Listed as skipped. A session whose agent left (shell in front) waits with `no_agent` |
+| Line | `[Notice · until MM-DD]` / `[Notice · until released]` + the person's text + `(No reply needed — keep doing what you were doing.)`. The words are one constant (`NOTICE_WORDS`), English like the rest of the app |
+| New sessions | A session opened while the notice lasts gets it once its agent rests — the delivery's timer runs while any notice is in effect, because no event says «a session became a target» |
+| End | When its last day passes nothing more is pushed (a session still waiting does not get it). Nothing is sent on its own when it ends |
+| Release | Ends it now. The person may pick sessions that get one `[Notice released] …` line (their text, or «This notice no longer applies: <text>»), typed the same careful way. None picked → nothing typed |
+| Once | Each session's record (`sentAt` / `leftAt` / `pending` / `readAt` / `release`) is stored, so a restart never types a line twice. A line typed but not submitted (`leftAt`) is not typed again either — it is in the input box for the person, and typing it again would put it there twice |
+| Read | A session reads its notices with `GET /v1/notices?mine=1` (`X-Caller-Session`) or `?session=<id>`, and that read is recorded (first time kept). The plain list records nothing even when a caller header is sent — `clim` sends the header from every app terminal, and a lead listing notices must not mark itself read. «Sent» says the line went in; only «Read» says the agent asked |
+| Chat | The typed line is marked like an API message (`ApiInputLog`, client `notice`) — Chat shows «Session notice» over it and fades it with its answer |
+
+## Consequences
+
+- An agent that is never idle (a loop, a 3-hour run) gets the notice late. The list shows why («agent is working»).
+- Typing costs one `ps` per waiting agent session per tick only when its screen already looks ready; everything else is
+  screen reads the mirror already holds.
+- A notice does not survive the session being cleared (`/clear`) or compacted: the agent may forget it. `clim notices`
+  (and MCP `list_notices mine`) is how an agent reads it again — the session policy asks for it at start and after a
+  compaction. That gap is what the deferred hook would close.
+- The phone shows nothing of notices yet (backlog).
+
+## What would reverse it
+
+- **Hooks**: if per-turn injection (`UserPromptSubmit`) is confirmed for Codex and agy as it is for Claude, prepending
+  active notices to every turn would make «read» certain and survive `/clear` — then pushing becomes the fallback for
+  agents without hooks, not the main path. Order to examine: Claude → Codex → agy.
+- If notices are wanted in shells (e.g. as a banner `echo`), that is a different line with its own quoting rules — not
+  this one typed as a command.

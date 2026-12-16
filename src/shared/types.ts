@@ -1412,6 +1412,118 @@ export interface InboxRequest {
 }
 
 /**
+ * Who a session notice goes to (decision 0025). Every list given is matched; a session in any of them is a target.
+ * `all` reaches every session. Shell sessions (no agent in front) are never typed into, whatever the target says.
+ */
+export interface NoticeTarget {
+    all?: true
+    sessionIds?: string[]
+    folderIds?: string[]
+    tags?: string[]
+    roles?: SessionWorkRole[]
+}
+
+/** Why a notice is not in a session yet; the delivery tries again on its next tick. */
+export type NoticeWaitReason =
+    | 'working'
+    | 'awaiting_input'
+    | 'input_busy'
+    | 'starting'
+    | 'no_agent'
+    | 'not_running'
+    | 'exited'
+    | 'remote_disconnected'
+    | 'failed'
+
+/** One push of a notice (or of its release line) into one session. */
+export interface NoticePush {
+    /** Epoch ms the line was submitted. Never typed again after this. */
+    sentAt?: number
+    /** Epoch ms the line was typed but Enter did not take: left in the input box for the person, never typed again. */
+    leftAt?: number
+    /** Not typed yet, and why. Cleared once it goes. */
+    pending?: { reason: NoticeWaitReason; since: number }
+}
+
+export interface NoticeSessionRecord extends NoticePush {
+    /** First time the session read its notices through the Control API (GET /v1/notices?mine=1). */
+    readAt?: number
+    /** The release line, for a session the person chose when releasing. */
+    release?: NoticePush
+}
+
+/** A notice typed once into each target session while it lasts (decision 0025). Kept by main (NoticeStore). */
+export interface Notice {
+    id: string
+    /** What the person wrote, as written (one or more lines). */
+    text: string
+    target: NoticeTarget
+    /** Last day it is pushed, YYYY-MM-DD in this Mac's time zone (inclusive); null: until released. */
+    until: string | null
+    createdAt: number
+    updatedAt: number
+    /** X-Client-Name of the API caller, or "app". */
+    client: string
+    /** The API caller's session (X-Caller-Session), when one called. */
+    createdBy?: string
+    releasedAt?: number
+    /** What the release line says after its prefix; absent: the notice's own text. */
+    releaseText?: string
+    /** Sessions the person chose to get the release line. */
+    releaseTo?: string[]
+    /** Per target session: pushed, waiting, read. A closed session's record goes with it. */
+    sessions: Record<string, NoticeSessionRecord>
+}
+
+/** What a notice's list shows for one session. */
+export type NoticeSessionState = 'read' | 'sent' | 'left' | 'pending' | 'skipped'
+
+export interface NoticeSessionView {
+    sessionId: string
+    name: string
+    workspaceName: string
+    state: NoticeSessionState
+    /** sent / left / read: when; pending: since when */
+    at?: number
+    sentAt?: number
+    readAt?: number
+    /** pending: why; skipped: why it is not typed there (a shell) */
+    reason?: NoticeWaitReason | 'shell'
+    release?: { state: 'sent' | 'left' | 'pending'; at: number; reason?: NoticeWaitReason }
+}
+
+/** A notice as the Notices tab and the Control API read it: its status and every target session's state. */
+export interface NoticeView {
+    id: string
+    text: string
+    target: NoticeTarget
+    /** One line naming the target: "All sessions", "2 sessions · tag batch-1". */
+    targetLabel: string
+    until: string | null
+    /** The prefix typed before the text: "[Notice · until 12-18]". */
+    prefix: string
+    status: 'active' | 'expired' | 'released'
+    createdAt: number
+    updatedAt: number
+    client: string
+    createdBy: string | null
+    createdByName: string | null
+    releasedAt: number | null
+    releaseText: string | null
+    sessions: NoticeSessionView[]
+}
+
+/** What a Notices tab edit answers: done, or the same message the Control API would refuse with. */
+export type NoticeCallResult = { ok: true } | { ok: false; message: string }
+
+/** What the Notices tab sends to create or edit a notice. `until`: a date, or null for until released. */
+export interface NoticeDraft {
+    text: string
+    target: NoticeTarget
+    until: string | null
+}
+
+/**
  * A titled list of items with an optional deadline, usually for one project — shown in
  * the main header and paged with ‹ ›. It belongs to no session: a lead (or the user) makes
  * it, hands the work to sessions directly, and whoever finishes an item checks it, from
@@ -1562,7 +1674,8 @@ export const HEADER_BUTTONS = [
     { id: 'reviewDiff', label: 'Review Diff' },
     { id: 'loop', label: 'Loop Dashboard' },
     { id: 'plugins', label: 'Plugin panels' },
-    { id: 'systemMonitor', label: 'System Monitor' }
+    { id: 'systemMonitor', label: 'System Monitor' },
+    { id: 'notices', label: 'Notices' }
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']
 
