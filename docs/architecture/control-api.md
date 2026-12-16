@@ -203,7 +203,8 @@ error until it has a row, and T488 counts the rows against the interface.
   Sessions Across Restarts» — the next new pty goes to the terminal daemon —, single-instance lock); loop detection goes
   through `LoopManager.setConfig`. Main then sends `settings-changed` `{ changed, settings }`: the main window and an open
   Settings window take in those keys (`withChangedSettings`), so their next whole save keeps them; the open Settings
-  window merges an object setting field by field against what it loaded, so an unsaved edit to another field stays.
+  window merges an object setting field by field against its value before the change (`previous`, defaults filled in),
+  so an unsaved edit to another field stays.
   Left: an API change that lands between the dialog's two saves of one Save (milliseconds) can still be undone by it. Saves made in a window
   are not echoed back.
 - Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
