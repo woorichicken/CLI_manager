@@ -25,3 +25,12 @@ export function fileExtension(path: string): string {
     const dot = name.lastIndexOf('.')
     return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
+
+/** Pictures the app's preview cannot draw and rich text: no text worth reading in a code editor either. */
+const OWN_APP_EXTRA: ReadonlySet<string> = new Set(['avif', 'heic', 'heif', 'tif', 'tiff', 'rtf'])
+
+/** A terminal file link ⌘-clicked without a line: these go to the Mac's own app, everything else to the code editor. */
+export function opensInOwnApp(path: string): boolean {
+    const extension = fileExtension(path)
+    return IMAGE_EXTENSIONS.includes(extension) || SYSTEM_TYPES.has(extension) || OWN_APP_EXTRA.has(extension)
+}

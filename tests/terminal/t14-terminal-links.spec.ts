@@ -147,4 +147,74 @@ test.describe('T14 terminal links', () => {
         await expect.poll(() => fs.existsSync(editorLog), { timeout: 10_000 }).toBe(true)
         expect(fs.readFileSync(editorLog, 'utf-8')).toContain(path.join(REPO_ROOT, 'src/main/index.ts'))
     })
+
+    async function useFakeEditor(page: import('@playwright/test').Page): Promise<void> {
+        await page.evaluate(async (editorPath) => {
+            const api = (window as unknown as {
+                api: {
+                    getSettings: () => Promise<Record<string, unknown>>
+                    saveSettings: (s: Record<string, unknown>) => Promise<unknown>
+                }
+            }).api
+            const current = await api.getSettings()
+            await api.saveSettings({ ...current, defaultEditor: 'custom', customEditorPath: editorPath })
+        }, fakeEditor)
+    }
+
+    async function recordOpenPath(app: import('@playwright/test').ElectronApplication): Promise<void> {
+        await app.evaluate(({ shell }) => {
+            const opened: string[] = []
+            ;(globalThis as unknown as { __openedPaths: string[] }).__openedPaths = opened
+            shell.openPath = async (target: string) => { opened.push(target); return '' }
+        })
+    }
+
+    const openedPaths = (app: import('@playwright/test').ElectronApplication) =>
+        app.evaluate(() => (globalThis as unknown as { __openedPaths: string[] }).__openedPaths)
+
+    test('a Korean absolute image path (.jpg) opens in the default app on ⌘-click, not the editor', async () => {
+        ctx = await launchAppWithSessions([{ id: 'sess-t14c', name: 'T14SESSC' }])
+        const { app, page } = ctx
+        await useFakeEditor(page)
+        await recordOpenPath(app)
+
+        const koreanJpg = path.join(tempDir, '1-비교표-시안.jpg')
+        fs.writeFileSync(koreanJpg, Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+
+        await activateSession(page, 'T14SESSC')
+        await writeToTerminal(page, 'sess-t14c', `printf '보낼 사진: ${koreanJpg}\\n'\n`)
+        await expect.poll(() => termText(page, 'sess-t14c'), { timeout: 20_000 }).toContain('1-비교표-시안.jpg')
+
+        await clickText(page, '1-비교표-시안.jpg')
+        expect(await openedPaths(app), 'a plain click must not open anything').toEqual([])
+
+        await clickText(page, '1-비교표-시안.jpg', ['Meta'])
+        await expect.poll(() => openedPaths(app), { timeout: 10_000 }).toEqual([koreanJpg])
+        expect(fs.existsSync(editorLog), 'a picture must not go to the code editor').toBe(false)
+    })
+
+    test('a .pdf path opens in the default app on ⌘-click; with a line number it stays in the editor', async () => {
+        ctx = await launchAppWithSessions([{ id: 'sess-t14d', name: 'T14SESSD' }])
+        const { app, page } = ctx
+        await useFakeEditor(page)
+        await recordOpenPath(app)
+
+        const pdf = path.join(tempDir, 't14-보고서.pdf')
+        fs.writeFileSync(pdf, '%PDF-1.4\n%%EOF\n')
+
+        await activateSession(page, 'T14SESSD')
+        await writeToTerminal(page, 'sess-t14d', `printf 'saved ${pdf}\\n'\n`)
+        await expect.poll(() => termText(page, 'sess-t14d'), { timeout: 20_000 }).toContain('t14-보고서.pdf')
+
+        await clickText(page, 't14-보고서.pdf', ['Meta'])
+        await expect.poll(() => openedPaths(app), { timeout: 10_000 }).toEqual([pdf])
+        expect(fs.existsSync(editorLog), 'a PDF must not go to the code editor').toBe(false)
+
+        await writeToTerminal(page, 'sess-t14d', `clear; printf 'page ${pdf}:3\\n'\n`)
+        await expect.poll(() => termText(page, 'sess-t14d'), { timeout: 20_000 }).toContain('t14-보고서.pdf:3')
+        await clickText(page, 't14-보고서.pdf:3', ['Meta'])
+        await expect.poll(() => fs.existsSync(editorLog), { timeout: 10_000 }).toBe(true)
+        expect(fs.readFileSync(editorLog, 'utf-8')).toContain(`${pdf}:3`)
+        expect(await openedPaths(app)).toEqual([pdf])
+    })
 })
