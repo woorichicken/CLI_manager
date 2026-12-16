@@ -1,4 +1,5 @@
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
+import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
     REMOTE_HOST_ERROR_TEXT,
@@ -463,6 +464,8 @@ export interface ControlApiDeps {
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
     sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
+    /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
+    localClaudeAccount?: { view(): LocalClaudeAccountView; set(input: unknown): { ok: true; view: LocalClaudeAccountView } | { ok: false } }
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     loops?: () => LoopState
     usage?: () => UsageSnapshot
@@ -1494,6 +1497,22 @@ export class ControlApiService {
         const enabled = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).enabled : undefined
         if (typeof enabled !== 'boolean') throw new ControlApiError(400, 'bad_request', 'Send { "enabled": true } or { "enabled": false }.')
         return { enabled: this.otherMacsSwitch().set(enabled).enabled }
+    }
+
+    /** `GET /v1/claude-account`: the account new local sessions start with — its name and whether its file is there. */
+    localClaudeAccount(): LocalClaudeAccountView {
+        return this.localAccountSetting().view()
+    }
+
+    setLocalClaudeAccount(body: unknown): LocalClaudeAccountView {
+        const result = this.localAccountSetting().set(body)
+        if (!result.ok) throw new ControlApiError(400, 'bad_account', 'Send { "mode": "none" } or { "mode": "fixed", "name": "<name>" } — a name is letters, digits, - and _ (at most 64).')
+        return result.view
+    }
+
+    private localAccountSetting(): NonNullable<ControlApiDeps['localClaudeAccount']> {
+        if (!this.deps.localClaudeAccount) throw new ControlApiError(503, 'unavailable', '«Claude account on this Mac» is not available in this build.')
+        return this.deps.localClaudeAccount
     }
 
     private otherMacsSwitch(): NonNullable<ControlApiDeps['sessionsFromOtherMacs']> {

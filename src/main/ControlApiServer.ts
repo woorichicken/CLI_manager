@@ -524,6 +524,8 @@ export class ControlApiServer {
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
+            route('GET', '/v1/claude-account', () => service.localClaudeAccount()),
+            route('POST', '/v1/claude-account', ({ body }) => service.setLocalClaudeAccount(body)),
             route('GET', '/v1/inbox', ({ query }) => {
                 const unread = query.get('unread')
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })

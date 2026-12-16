@@ -11,6 +11,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
+import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
@@ -1382,6 +1383,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'agents' && (
                                 <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
+                            {activeCategory === 'agents' && <LocalClaudeAccountSetting />}
                             {activeCategory === 'agents' && (
                                 <AgentIntegrationSettings
                                     hooks={settings.agentHooks}

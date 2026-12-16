@@ -14,6 +14,7 @@ import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyD
 import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
 import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
+import { localClaudeAccountShell } from '../shared/localClaudeAccount'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -243,6 +244,7 @@ export class TerminalManager {
     private localMeta: ((id: string) => PtyDaemonSessionMeta | undefined) | null = null
     /** Sessions another Mac opened in this Mac's daemon (decision 0024): shown here from the daemon, never started here. */
     private foreignRoute: ((id: string) => boolean) | null = null
+    private localClaudeAccount: ((id: string) => string | null) | null = null
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). */
     onRemoteConnection?: (id: string, connected: boolean) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
@@ -489,6 +491,10 @@ export class TerminalManager {
     /** Sessions shown from this Mac's daemon that another Mac opened there (decision 0024). */
     setForeignSessions(isForeign: (id: string) => boolean): void {
         this.foreignRoute = isForeign
+    }
+
+    setLocalClaudeAccount(accountFor: (id: string) => string | null): void {
+        this.localClaudeAccount = accountFor
     }
 
     /**
@@ -1551,10 +1557,11 @@ export class TerminalManager {
         // when app is launched from Finder/Spotlight (which doesn't inherit shell PATH)
         // Windows shells (PowerShell, cmd) don't use --login flag
         const shellArgs = os.platform() === 'win32' ? [] : ['--login']
+        const withAccount = os.platform() === 'win32' ? null : localClaudeAccountShell(this.localClaudeAccount?.(id) ?? null, shell, shellArgs)
 
         return {
-            file: shell,
-            args: shellArgs,
+            file: withAccount?.file ?? shell,
+            args: withAccount?.args ?? shellArgs,
             env: {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',
