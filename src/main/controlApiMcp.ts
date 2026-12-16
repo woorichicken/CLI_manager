@@ -747,6 +747,7 @@ async function callTool(
             const stuck = submitted === false ? { submitted: false, note: 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.' } : {}
             if (waitMs === 0) return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
             if (submitted === false) return `${stuck.note}\n\n${formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))}`
+            if (session.restarted) return `restarted: a new shell started in this session.\n\n${formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))}`
             return formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))
         }
         case 'wait_for_idle':

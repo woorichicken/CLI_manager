@@ -408,9 +408,10 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 `hostLost: true` — the session is `exited` because the terminal host (decision 0023) stopped and took its shell,
 not because the program ended; its terminal says «Press Enter to start a new shell here». Enter from the API
 (`keys:["enter"]`) does what Enter in the view does (`TerminalManager.startNewShell`): a new shell under the
-session's history — in the restarted host when the switch is on — and the input answer carries `restarted: true`.
-Also `true` for a remote session that never reached its host, where Enter tries the host again. Chat does not
-restart a shell. `false` otherwise, including a shell ended with `exit` (2026-12-16, T492 · T493).
+session's history — in the restarted host when the switch is on — and the input answer carries `restarted: true`
+(MCP `send_input` with `wait_seconds` puts a `restarted:` line above the screen). Chat does not restart a shell.
+`false` otherwise, including a shell ended with `exit` and a remote session that never reached its host (Enter in
+the view retries that host; the API does not) (2026-12-16, T492 · T493).
 
 `awaitingInput: true` — the bottom 15 lines of the screen show a question (permission prompt,
 folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. Answer with keys.

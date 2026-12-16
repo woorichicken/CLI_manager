@@ -1068,6 +1068,10 @@ export class TerminalManager {
         await this.daemon?.shutdown({ keepForeign: true })
     }
 
+    isHostLost(id: string): boolean {
+        return this.hostLost.has(id)
+    }
+
     awaitsNewShell(id: string): boolean {
         return this.hostLost.has(id) || (this.remoteFailed.has(id) && !this.terminals.has(id))
     }

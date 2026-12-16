@@ -48,7 +48,7 @@ function make(options: { startSucceeds?: boolean } = {}) {
     const terminals = Object.assign(new EventEmitter(), {
         events: new EventEmitter(),
         hasTerminal: () => true,
-        awaitsNewShell: (id: string) => lost.has(id),
+        isHostLost: (id: string) => lost.has(id),
         startNewShell: async (id: string) => {
             starts.push(id)
             if (options.startSucceeds === false) return false
@@ -62,7 +62,7 @@ function make(options: { startSucceeds?: boolean } = {}) {
         }
     })
     const mirror = new Proxy(
-        { lastOutputAt: () => 0, hasExited: (id: string) => exited.has(id), flush: async () => undefined, inputBox: () => null },
+        { lastOutputAt: () => 0, hasExited: (id: string) => exited.has(id), flush: async () => undefined, inputBox: () => null, screen: () => [] as string[], tail: () => [] as string[], size: () => ({ cols: 80, rows: 24 }) },
         { get: (target, key) => (key in target ? (target as Record<string | symbol, unknown>)[key] : () => false) }
     )
     const quiet = new Proxy({}, { get: () => () => false })
@@ -196,5 +196,10 @@ test.describe('T492 Control API Enter in a host-lost session', () => {
         const sent = await mcp('send_input', { session_id: LOST, keys: ['enter'] })
         expect(sent.isError, sent.text).toBe(false)
         expect(JSON.parse(sent.text).session.restarted).toBe(true)
+        const { service: other } = make()
+        const outOther = (await handleMcpBody(other, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'send_input', arguments: { session_id: LOST, keys: ['enter'], wait_seconds: 1 } } }), 't492', 't492', new AbortController().signal)) as {
+            result?: { isError?: boolean; content?: Array<{ text: string }> }
+        }
+        expect(outOther?.result?.content?.[0]?.text ?? '', 'wait_seconds keeps the restart visible').toMatch(/^restarted: /)
     })
 })

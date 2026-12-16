@@ -1013,7 +1013,7 @@ export class ControlApiService {
 
     private async startNewShellOnEnter(sessionId: string, input: SendInputInput): Promise<boolean> {
         this.requireSession(sessionId)
-        if (!this.deps.terminals.awaitsNewShell(sessionId)) return false
+        if (!this.deps.terminals.isHostLost(sessionId)) return false
         const keys = (input.keys ?? []).map((key) => resolveKey(key))
         if (input.text === undefined && keys.length === 0) return false
         const text = input.text ?? ''
@@ -2140,7 +2140,7 @@ export class ControlApiService {
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
             tags: session.tags ?? [],
-            hostLost: this.deps.terminals.awaitsNewShell(session.id)
+            hostLost: this.deps.terminals.isHostLost(session.id)
         }
     }
 

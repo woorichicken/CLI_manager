@@ -75,7 +75,7 @@ function make(options: { loops?: boolean; usage?: UsageSnapshot | null; read?: (
     const quiet = new Proxy({}, { get: () => () => false })
     const deps = {
         store,
-        terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: (id: string) => id === 'term-live' || id === SESSION, awaitsNewShell: () => false }),
+        terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: (id: string) => id === 'term-live' || id === SESSION, isHostLost: () => false }),
         mirror: new Proxy({ lastOutputAt: () => 0 }, { get: (target, key) => (key in target ? (target as Record<string | symbol, unknown>)[key] : () => false) }),
         broadcast: () => {},
         hookStatus: () => null,
