@@ -469,7 +469,7 @@ export interface ControlApiDeps {
     localClaudeAccount?: { view(): LocalClaudeAccountView; set(input: unknown): { ok: true; view: LocalClaudeAccountView } | { ok: false } }
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
     /** The saved UserSettings and the same apply step as Settings › Save (rule 2026-12-16). */
-    settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[]): void }
+    settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[], previous: Partial<UserSettings>): void }
     loops?: () => LoopState
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
@@ -1513,7 +1513,7 @@ export class ControlApiService {
         const store = this.settingsStore()
         const result = applySettingsPatch(store.get(), body)
         if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
-        if (result.changed.length > 0) store.commit(result.next, result.changed)
+        if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
         return { ...this.getSettings(), changed: result.changed }
     }
 

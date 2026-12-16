@@ -187,6 +187,18 @@ test.describe('T488 settings API — a patch', () => {
         expect(result.ok && result.next.portFilter).toEqual({ enabled: true, minPort: 3000, maxPort: 5000 })
         expect(applySettingsPatch(undefined, { loopDetection: { stoppedIdleMs: 0 } }), 'Settings asks for 10 s at least').toMatchObject({ ok: false, code: 'bad_setting' })
         expect(applySettingsPatch(undefined, { loopDetection: { stoppedIdleMs: 10_000 } }).ok).toBe(true)
+        expect(applySettingsPatch(undefined, { portFilter: null }), 'no portFilter shows every port; the default filters').toMatchObject({ ok: false, code: 'bad_setting' })
+        expect(applySettingsPatch(undefined, { portFilter: { ['__proto__']: 1 } }), 'a field named like a prototype key').toMatchObject({ ok: false, status: 400, code: 'bad_setting' })
+        expect(applySettingsPatch(undefined, JSON.parse('{"portFilter":{"__proto__":1}}'))).toMatchObject({ ok: false, status: 400 })
+        expect(applySettingsPatch(undefined, { portFilter: { toString: 1 } })).toMatchObject({ ok: false, status: 400, code: 'bad_setting' })
+    })
+
+    test('a patch says what each changed key was before it, object settings with their defaults', () => {
+        const result = applySettingsPatch(undefined, { portFilter: { enabled: false }, portMonitorEnabled: false })
+        expect(result.ok && result.previous).toEqual({ portFilter: { enabled: true, minPort: 3000, maxPort: 9000 }, portMonitorEnabled: undefined })
+        // nothing saved before: the window's edited minPort is not a field the API changed
+        const edited = { portFilter: { enabled: true, minPort: 4000, maxPort: 9000 } } as UserSettings
+        if (result.ok) expect(withChangedSettings(edited, result.next, result.changed, result.previous).portFilter).toEqual({ enabled: false, minPort: 4000, maxPort: 9000 })
     })
 
     test('an open Settings window keeps an unsaved edit to another field of the same object (review)', () => {

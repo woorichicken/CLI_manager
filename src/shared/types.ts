@@ -344,14 +344,16 @@ export const SETTINGS_CHANGED_CHANNEL = 'settings-changed'
 export interface SettingsChangedEvent {
     changed: (keyof UserSettings)[]
     settings: UserSettings
+    /** The changed keys before the change, object settings with their defaults filled in. */
+    previous?: Partial<UserSettings>
 }
 
 /**
  * A window's copy of the settings with the keys the API changed taken from what was saved; its other keys stay. Given
- * what the window loaded (`baseline`), an object setting is merged field by field: a field the API changed comes from
- * what was saved, a field it left alone keeps the window's unsaved edit.
+ * the values before the change (`baseline`), an object setting is merged field by field: a field the API changed comes
+ * from what was saved, a field it left alone keeps the window's unsaved edit.
  */
-export function withChangedSettings(copy: UserSettings, saved: UserSettings, changed: readonly (keyof UserSettings)[], baseline?: UserSettings): UserSettings {
+export function withChangedSettings(copy: UserSettings, saved: UserSettings, changed: readonly (keyof UserSettings)[], baseline?: Partial<UserSettings>): UserSettings {
     const next = { ...copy } as unknown as Record<string, unknown>
     const source = (saved ?? {}) as unknown as Record<string, unknown>
     const loaded = (baseline ?? {}) as unknown as Record<string, unknown>

@@ -86,7 +86,7 @@ test.describe('T489 settings API in the app', () => {
         const dir = temp('climanger-t489-keep-')
         const manager = path.join(dir, 'manager')
         ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T489', path: dir, sessions: [{ id: 's-before', name: 'before' }] }], {
-            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 }, portFilter: { enabled: true, minPort: 3000, maxPort: 9000 } },
             // the switch starts off even when the suite runs with every pty in the daemon
             env: { CLIMANAGER_HOME: manager, CODEX_HOME: path.join(dir, 'codex'), CLIMANAGER_TEST_PTY_DAEMON: '0' }
         })
@@ -107,6 +107,9 @@ test.describe('T489 settings API in the app', () => {
         await modal.getByTestId('settings-category-sidebar').click()
         const fontSize = modal.locator('input[type="number"][min="10"][max="18"]')
         await fontSize.fill('16')
+        await modal.getByTestId('settings-category-port-monitoring').click()
+        const minPort = modal.locator('input[type="number"][min="1"][max="65535"]').first()
+        await minPort.fill('4000')
         await modal.getByTestId('settings-category-terminal').click()
         const toggle = modal.locator('[data-setting="keep-sessions-across-restarts"]').getByRole('switch', { name: 'Keep Sessions Across Restarts' })
         await expect(toggle).toHaveAttribute('aria-checked', 'false')
@@ -122,9 +125,9 @@ test.describe('T489 settings API in the app', () => {
         expect(savedSettings(userDataDir).keepSessionsAcrossRestarts, 'a refused patch writes nothing').not.toBe(true)
         expect(savedSettings(userDataDir).agentHooks).toEqual(hooksBefore)
 
-        const patched = await api('PATCH', '/v1/settings', { keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status' })
+        const patched = await api('PATCH', '/v1/settings', { keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status', portFilter: { enabled: false } })
         expect(patched.status, JSON.stringify(patched.json)).toBe(200)
-        expect([...patched.json.changed].sort()).toEqual(['keepSessionsAcrossRestarts', 'statusCommand'])
+        expect([...patched.json.changed].sort()).toEqual(['keepSessionsAcrossRestarts', 'portFilter', 'statusCommand'])
         expect(savedSettings(userDataDir)).toMatchObject({ keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status' })
         await expect(toggle, 'the open Settings window follows without reopening').toHaveAttribute('aria-checked', 'true')
         await shot(page, 'settings-after-patch')
@@ -135,6 +138,7 @@ test.describe('T489 settings API in the app', () => {
         await expect(modal).toHaveCount(0)
         await page.waitForTimeout(500)
         expect(savedSettings(userDataDir), 'Save in the window opened before the PATCH keeps it').toMatchObject({ keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status', fontSize: 16 })
+        expect(savedSettings(userDataDir).portFilter, 'the API\'s field and the person\'s unsaved field of one object both stay').toEqual({ enabled: false, minPort: 4000, maxPort: 9000 })
 
         const before = path.join(dir, 'pid-before')
         const after = path.join(dir, 'pid-after')

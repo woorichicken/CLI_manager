@@ -823,11 +823,13 @@ const controlApiService = new ControlApiService({
     remoteClaudeAccount: remoteClaudeAccountFor,
     settings: {
         get: () => store.get('settings') as UserSettings | undefined,
-        commit: (next, changed) => {
+        commit: (next, changed, previous) => {
             commitSettings(next)
             if (changed.includes('loopDetection')) loopManager.setConfig({ ...DEFAULT_LOOP_DETECTION, ...(next.loopDetection ?? {}) })
+            // Settings › Agents hands alerts to the tracker at once (set-usage-alerts), not on Save
+            if (changed.includes('usageAlerts')) usageTracker.setAlertSettings(getUsageAlertSettings())
             // window-made saves are not echoed back; this one is, so the windows' copies of the settings follow it
-            broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings') })
+            broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
         }
     },
     noteApiInput: (sessionId, text, origin, at) => {
@@ -1355,7 +1357,6 @@ function commitSettings(settings: UserSettings): void {
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
-    usageTracker.setAlertSettings(getUsageAlertSettings())
 }
 
 const getControlApiSettings = (): ControlApiSettings => {

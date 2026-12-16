@@ -104,7 +104,7 @@ function object(fields: Record<string, Check>, defaults: Record<string, unknown>
         if (!isRecord(value)) return bad('must be an object')
         const merged: Record<string, unknown> = { ...defaults, ...(isRecord(current) ? current : {}) }
         for (const [field, fieldValue] of Object.entries(value)) {
-            const check = fields[field]
+            const check = Object.prototype.hasOwnProperty.call(fields, field) ? fields[field] : undefined
             if (!check) return bad(`has no field "${field}" (fields: ${Object.keys(fields).join(', ')})`)
             if (fieldValue === null) {
                 if (field in defaults) merged[field] = defaults[field]
@@ -182,6 +182,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     statusActionCommand: { access: 'open', check: text() },
     portFilter: {
         access: 'open',
+        required: true,
         check: object({ enabled: boolean, minPort: port, maxPort: port }, { enabled: true, minPort: 3000, maxPort: 9000 }, (merged) =>
             (merged.minPort as number) > (merged.maxPort as number) ? 'minPort must not be above maxPort' : null
         )
@@ -296,7 +297,7 @@ export function settingValues(settings: UserSettings | undefined): Record<string
 }
 
 export type SettingsPatchResult =
-    | { ok: true; next: UserSettings; changed: (keyof UserSettings)[] }
+    | { ok: true; next: UserSettings; changed: (keyof UserSettings)[]; previous: Partial<UserSettings> }
     | { ok: false; status: number; code: string; message: string; details: Record<string, unknown> }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -349,7 +350,19 @@ export function applySettingsPatch(current: UserSettings | undefined, patch: unk
         else next[key] = result.value
     }
     const changed = SETTING_KEYS.filter((key) => !sameValue(saved[key], next[key]))
-    return { ok: true, next: next as unknown as UserSettings, changed }
+    const previous: Record<string, unknown> = {}
+    for (const key of changed) previous[key] = effectiveValue(key, saved[key])
+    return { ok: true, next: next as unknown as UserSettings, changed, previous: previous as Partial<UserSettings> }
+}
+
+/** An object setting as the app reads it — its defaults under what is saved — so a window can tell which fields a patch changed. */
+function effectiveValue(key: keyof UserSettings, value: unknown): unknown {
+    const rule = SETTING_RULES[key]
+    if (rule.access === 'open' && (value === undefined || isRecord(value))) {
+        const filled = rule.check({}, value)
+        if (filled.ok && isRecord(filled.value)) return filled.value
+    }
+    return value
 }
 
 function refuse(status: number, code: string, message: string, details: Record<string, unknown>): SettingsPatchResult {

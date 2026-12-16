@@ -256,9 +256,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     // The Control API changed settings while this window is open: take in what it changed, keep the person's other edits.
     useEffect(() => {
         if (!isOpen) return
-        return window.api.onSettingsChanged?.(({ changed, settings: saved }) => {
+        return window.api.onSettingsChanged?.(({ changed, settings: saved, previous }) => {
             const loaded = loadedRef.current.settings ? (JSON.parse(loadedRef.current.settings) as UserSettings) : undefined
-            const next = withChangedSettings(settingsNowRef.current, saved, changed, loaded)
+            const next = withChangedSettings(settingsNowRef.current, saved, changed, previous ?? {})
             settingsNowRef.current = next
             setSettings(next)
             if (loaded) loadedRef.current.settings = comparableSettings(withChangedSettings(loaded, saved, changed))
@@ -267,8 +267,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             if (changed.includes('customEditorPath')) setCustomEditorPath(next.customEditorPath ?? '')
             if (changed.includes('loopDetection')) {
                 const savedLoop = { ...DEFAULT_LOOP_DETECTION, ...(saved.loopDetection ?? {}) }
-                const loadedLoop: unknown = loadedRef.current.loop ? JSON.parse(loadedRef.current.loop) : undefined
-                const loop = mergeChangedFields(loopNowRef.current, savedLoop, loadedLoop)
+                const loop = mergeChangedFields(loopNowRef.current, savedLoop, previous?.loopDetection)
                 loopNowRef.current = loop
                 setLoopConfig(loop)
                 loadedRef.current.loop = JSON.stringify(savedLoop)
