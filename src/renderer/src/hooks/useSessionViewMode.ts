@@ -26,6 +26,7 @@ function load(): Record<string, SessionViewMode> {
 
 let modes = load()
 const listeners = new Set<() => void>()
+const choices = new Map<string, number>()
 
 function save(): void {
     try {
@@ -48,6 +49,7 @@ export function setSessionViewMode(sessionId: string, mode: SessionViewMode): vo
     if (mode === 'chat') next[sessionId] = 'chat'
     else delete next[sessionId]
     modes = next
+    choices.set(sessionId, (choices.get(sessionId) ?? 0) + 1)
     save()
     for (const listener of listeners) listener()
 }
@@ -62,11 +64,10 @@ export function useSessionViewMode(sessionId: string | undefined): SessionViewMo
 }
 
 /**
- * Sessions created from a template that opens in Chat (`TerminalSession.openInChat`) are switched to Chat
- * the first time they are seen, once (fbe10f54). Returns the ids switched now: the caller tells main, which
- * deletes the flag from the stored session — so after that nothing can switch it again, not a restart and
- * not an empty localStorage. `handled` only covers the moment before main's answer (the flag is still in
- * the renderer's copy of the workspaces), so a Terminal choice made at once is not undone.
+ * A new session flagged `TerminalSession.openInChat` (main decides: the template's «Open in», else Settings › Chat «Open
+ * new sessions in») is switched to Chat the first time it is seen, once. Returns the ids switched now: the caller tells
+ * main, which deletes the flag, so a restart or an empty localStorage cannot switch it again. `openInHandled` covers the
+ * moment before main's answer, so a Terminal choice made at once is not undone.
  */
 const openInHandled = new Set<string>()
 
@@ -77,6 +78,34 @@ export function applyOpenInChat(sessions: Array<{ id: string; openInChat?: boole
         setSessionViewMode(id, 'chat')
     }
     return fresh
+}
+
+/** When a session switched by `applyOpenInChat` is checked for an agent in front of its shell. */
+export const OPEN_IN_CHAT_CHECKS_MS = [10_000, 20_000] as const
+
+/**
+ * Terminal fallback for a session opened on Chat whose agent never started (not installed, a typo in the template,
+ * it quit at once): the shell is in front at both checks, so the Chat has nothing to talk to — it goes back to the
+ * terminal. An agent in front at a check ends the watch; so does the person choosing a view in the meantime.
+ */
+export function watchOpenInChatStart(
+    sessionId: string,
+    shellInFront: () => Promise<boolean>,
+    schedule: (run: () => void, ms: number) => unknown = setTimeout
+): void {
+    const choiceAtStart = choices.get(sessionId) ?? 0
+    const untouched = (): boolean => (choices.get(sessionId) ?? 0) === choiceAtStart && getSessionViewMode(sessionId) === 'chat'
+    const check = (index: number): void => {
+        schedule(() => {
+            if (!untouched()) return
+            void shellInFront().then((shell) => {
+                if (!shell || !untouched()) return
+                if (index + 1 < OPEN_IN_CHAT_CHECKS_MS.length) check(index + 1)
+                else setSessionViewMode(sessionId, 'terminal')
+            }, () => undefined)
+        }, OPEN_IN_CHAT_CHECKS_MS[index] - (index > 0 ? OPEN_IN_CHAT_CHECKS_MS[index - 1] : 0))
+    }
+    check(0)
 }
 
 /*

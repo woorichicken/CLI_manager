@@ -64,6 +64,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'terminal', title: 'App Links in Terminal', keywords: 'app link links scheme url obsidian' },
     { category: 'terminal', title: 'Keep Sessions Across Restarts', keywords: 'daemon update restart keep sessions alive background process persist' },
     { category: 'chat', title: 'Chat view', keywords: 'chat' },
+    { category: 'chat', title: 'Open new sessions in', keywords: 'default view new session open start terminal gui' },
     { category: 'chat', title: 'Enter sends', keywords: 'enter send return key newline' },
     { category: 'chat', title: 'Collapse work', keywords: 'collapse fold tools work' },
     { category: 'chat', title: 'Messages from other sessions', keywords: 'other session api control autocron dim hide from mine' },

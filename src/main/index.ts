@@ -29,7 +29,7 @@ import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { decideAgentCommand, templateOpensInChat } from '../shared/agentCommand'
+import { decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -2606,9 +2606,14 @@ app.whenReady().then(async () => {
             type,
             ...(remote ? { remote } : { initialCommand }),
             ...(knownTemplateId ? { templateId: knownTemplateId } : {}),
-            // a template that opens in Chat: the renderer switches this new session once (fbe10f54) — not a
-            // remote one yet: its conversation is on the host, and Chat reads this Mac's files
-            ...(!remote && templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
+            // the renderer switches this new session to Chat once (fbe10f54)
+            ...(newSessionOpensInChat({
+                command: initialCommand,
+                templateOpenIn: templates.find(t => t.id === knownTemplateId)?.openIn,
+                appView: (store.get('settings') as UserSettings | undefined)?.newSessionView,
+                remote: Boolean(remote),
+                resolveAlias: (name) => cliSessionTracker.resolveAlias(name)
+            }) ? { openInChat: true } : {})
         }
 
         workspace.sessions.push(newSession)
@@ -2634,6 +2639,10 @@ app.whenReady().then(async () => {
         if (cleared) store.set('workspaces', workspaces)
         return cleared
     })
+
+    // A session opened on Chat whose agent never started goes back to its terminal: only the shell is in front.
+    ipcMain.handle('session-shell-in-front', async (_, sessionId: string): Promise<boolean> =>
+        (await terminalManager.foregroundAgent(sessionId).catch(() => null))?.kind === 'shell')
 
     // Create worktree as a separate workspace
     ipcMain.handle('add-worktree-workspace', async (_, parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => {

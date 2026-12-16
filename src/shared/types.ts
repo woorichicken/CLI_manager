@@ -118,10 +118,11 @@ export interface TerminalTemplate {
      */
     logo?: string
     /**
-     * How a session opened from this template first shows: its terminal (default, also when unset —
-     * templates stored before this existed) or the Chat view. Applies to sessions created afterwards only.
+     * How a session opened from this template first shows. Unset: as Settings › Chat «Open new sessions in» says
+     * (Chat unless the person changed it) — templates stored before 2026-12-16 with no value follow it too.
+     * Applies to sessions created afterwards only, and only when the command starts Claude Code or Codex.
      */
-    openIn?: 'terminal' | 'chat'
+    openIn?: NewSessionView
 }
 
 export interface Workspace {
@@ -183,6 +184,12 @@ export interface AppConfig {
     gettingStarted?: unknown   // First-run "Getting started" card (see shared/gettingStarted.ts); read through readGettingStartedState
 }
 
+/** The view a new agent session starts on (Settings › Chat «Open new sessions in», a template's «Open in»). */
+export type NewSessionView = 'terminal' | 'chat'
+
+/** Settings › Chat «Open new sessions in» when nothing is saved. */
+export const DEFAULT_NEW_SESSION_VIEW: NewSessionView = 'chat'
+
 export interface UserSettings {
     theme: 'dark' | 'light'
     fontSize: number  // UI 요소(사이드바 파일/폴더명 등)에만 적용
@@ -209,6 +216,11 @@ export interface UserSettings {
      * by the terminal daemon instead of the app, so updating or quitting the app does not end them.
      */
     keepSessionsAcrossRestarts?: boolean
+    /**
+     * Settings › Chat «Open new sessions in» (2026-12-16): the view a new Claude Code or Codex session starts on.
+     * Unset: Chat. A template's own «Open in» wins over it; sessions that already exist keep the view they had.
+     */
+    newSessionView?: NewSessionView
     /**
      * Command the System Monitor runs when it opens, to show the machine's work queues and locks
      * (Status panel). It must print a StatusReport (version 1) as JSON; a non-zero exit is fine if
