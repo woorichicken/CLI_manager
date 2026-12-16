@@ -231,3 +231,11 @@ export function decideAgentCommand(command: string | undefined, agent: Conversat
 export function normalizeAgentCommand(command: string | undefined, agent: ConversationAgent, resolveAlias?: AliasResolver): string {
     return decideAgentCommand(command, agent, resolveAlias).inputCommand
 }
+
+/**
+ * The stored OpenCode start command, when it is `opencode` and plain flags.
+ * Anything else (it is typed into the shell on restart) falls back to plain `opencode`.
+ */
+export function opencodeStartCommand(stored: string | undefined): string {
+    return stored && /^opencode(?: [A-Za-z0-9_.:=/@+,-]+)*$/.test(stored.trim()) ? stored.trim() : 'opencode'
+}
