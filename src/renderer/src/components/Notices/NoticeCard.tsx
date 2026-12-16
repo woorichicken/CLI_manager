@@ -70,7 +70,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                     </p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                    {notice.status !== 'released' && (
+                    {active && (
                         <button
                             type="button"
                             data-notice-release-open
@@ -95,7 +95,7 @@ export function NoticeCard({ notice, onShowSession, onRelease, onRemove }: Notic
                 </div>
             </header>
 
-            {releasing && (
+            {active && releasing && (
                 <div data-notice-release className="mx-3 mt-2 rounded border border-white/10 bg-black/20 p-2 space-y-2">
                     <p className="text-xs text-gray-300">
                         Releasing ends it now. Pick the sessions that should be told — none is fine; then nothing is typed anywhere.

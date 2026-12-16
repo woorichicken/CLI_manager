@@ -227,6 +227,13 @@ test('T493 after a restart: a session already reached is not typed again, a new 
     const call = await api(box.home)
     const list = (await call('GET', '/v1/notices')).json.notices as Array<{ id: string; status: string }>
     expect(list.map((n) => [n.id, n.status])).toEqual([['n-live', 'active'], ['n-ended', 'expired']])
+
+    // an ended card offers no Release (the API still answers for it); a live one does
+    await page.locator('[data-notices-button]').click()
+    const tab = page.locator('[data-notices-page][data-active="true"]')
+    await expect(tab.locator('[data-notice="n-ended"]')).toHaveAttribute('data-notice-status', 'expired')
+    await expect(tab.locator('[data-notice="n-ended"] [data-notice-release-open]')).toHaveCount(0)
+    await expect(tab.locator('[data-notice="n-live"] [data-notice-release-open]')).toHaveCount(1)
 })
 
 test('T493 the Notices tab: header button, the session table, a notice posted from the form, Delete', async () => {
