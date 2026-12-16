@@ -76,3 +76,4 @@ last-reviewed: 2026-12-06
 - `clim` 은 기본으로 `~/.climanager/control-api.json`(실사용 앱)을 본다. 격리 앱을 몰 때는 **명령마다** `CLIMANAGER_HOME=<격리 폴더>` 를 앞에 붙이고 `export` 하지 않는다
 - 앱 터미널 안에서 `clim send` 를 부르면 「[세션 A → 세션 B] · 」 봉투 머리가 붙는다 — 셸 세션에는 `zsh: bad pattern` 이 된다. 셸을 몰 때는 `--no-envelope` + `env -u CLIMANAGER_SESSION_ID`
 - 시험 모드(`CLIMANGER_TEST_USERDATA`)에서는 `CLIMANAGER_HOME` 격리가 없으면 서버가 시작을 거부한다(불변식 6) — 실사용 토큰 보호
+- 세션 응답(`describe`)이 `deps.terminals`·`deps.mirror` 의 새 메서드를 부르면, 그 메서드가 없는 가짜로 `ControlApiService` 를 만든 유닛이 `is not a function` 으로 깨진다(2026-12-16 `hostLost` — T213). 가짜는 `grep -ln 'new ControlApiService' tests/terminal` 로 찾아 같은 PR 에서 고친다
