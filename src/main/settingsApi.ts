@@ -325,6 +325,9 @@ export function applySettingsPatch(current: UserSettings | undefined, patch: unk
             return refuse(403, 'setting_locked', `"${key}" can't be changed through the API: ${rule.reason}`, { key, reason: rule.reason })
         }
         if (value === null) {
+            if (rule.lockedFields) {
+                return refuse(403, 'setting_locked', `"${key}" can't be removed through the API: its defaults would change ${Object.keys(rule.lockedFields).join(' and ')}.`, { key, reason: 'Removing it would reset its locked fields.' })
+            }
             if (rule.required) return refuse(400, 'bad_setting', `"${key}" can't be removed — send a value.`, { key })
             delete next[key]
             continue

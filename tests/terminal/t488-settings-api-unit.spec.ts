@@ -168,6 +168,9 @@ test.describe('T488 settings API — a patch', () => {
         }
         expect(applySettingsPatch(undefined, { controlApi: { enabled: false } })).toMatchObject({ ok: false, status: 403, details: { key: 'controlApi.enabled' } })
         expect(applySettingsPatch(undefined, { controlApi: { port: 1234 } })).toMatchObject({ ok: false, status: 403, details: { key: 'controlApi.port' } })
+        const off = { controlApi: { enabled: false, port: 47821, aiFolderName: 'AI Work' } } as UserSettings
+        expect(applySettingsPatch(off, { controlApi: null }), 'null would bring back the default: on').toMatchObject({ ok: false, status: 403, code: 'setting_locked' })
+        expect(applySettingsPatch(off, { controlApi: { enabled: null } })).toMatchObject({ ok: false, status: 403, details: { key: 'controlApi.enabled' } })
         const folder = applySettingsPatch({ controlApi: { enabled: true, port: 47821, aiFolderName: 'AI Work' } } as UserSettings, { controlApi: { aiFolderName: 'Agents', enabled: true, port: 47821 } })
         expect(folder.ok && folder.next.controlApi).toEqual({ ...DEFAULT_CONTROL_API, aiFolderName: 'Agents' })
     })
