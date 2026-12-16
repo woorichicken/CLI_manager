@@ -19,6 +19,21 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### Chat 질문 카드 — 질문이 8줄을 넘으면 키 안내가 질문 자리에 온다
+- Discovered: 2026-12-16 fb-1216(PR #384) — 2.1.348 질문 화면을 읽게 고치며 본 `promptScreen.ts` `claudeQuestionRows`.
+- Evidence: 머리(탭줄·`Ask · …`) 아래 질문 줄이 `QUESTION_WRAP_ROWS * 2`(8)를 넘으면 -1 을 돌려, 4611b9d2 와 같은 증상(카드 질문 = 키 안내)이 된다. 좁은 칸이나 긴 질문에서 난다. 실제로 본 적은 없다.
+- Why deferred: 제보의 화면은 3줄이었다.
+- Trigger: 긴 질문의 카드가 키 안내를 질문으로 보이는 제보 한 건.
+- Fix direction: 머리와 첫 보기 사이 줄 수 상한을 화면 높이에서 정하거나, 상한을 넘으면 마지막 8줄 + 「…」로. 실제 긴 질문 화면을 녹화해 시험(T494 옆)으로.
+- Owner: 없음
+
+### `record-claude.cjs` 로 메뉴를 한 키씩 밟을 수 없다
+- Discovered: 2026-12-16 fb-1216 — 2.1.348 질문 화면을 녹화하려다 단계마다 Enter 가 두 번 가서(프롬프트 칸이 붙여넣기로 먹는 경우 대비) 질문이 바로 넘어갔다. 세션 스크래치패드에 따로 짠 node-pty 드라이버로 찍었다.
+- Why deferred: 이번엔 한 번 쓰고 버리는 드라이버로 충분했다. 다음 판 화면 녹화가 또 필요하면 같은 걸 다시 짠다.
+- Trigger: Claude Code 판이 바뀌어 질문·권한 화면을 다시 녹화할 일.
+- Fix direction: `record-claude.cjs` 에 `--keys "mark:q1;key:down;text:…;key:enter;mark:after"` 같은 단계와 표식마다 화면 덤프(`@xterm/headless`)를 더한다. `docs/integrations/AGENTS.md` 「question screens change between versions」가 가리킨다.
+- Owner: 없음
+
 ### T408 QA-05 — 데몬 셸의 첫 입력을 10초 안에 못 보는 회차가 있다
 - Discovered: 2026-12-16 api-restart-1216(PR #381) 회귀 실행.
 - Evidence: `pnpm exec playwright test tests/terminal/t408-pty-daemon-revert.spec.ts tests/terminal/t421-*.spec.ts --workers=1` 첫 회차에서 T408 이 75행 `expect.poll(() => fs.existsSync(pidFile) && fs.existsSync(tick), { timeout: 10_000 })` 로 실패(Received false) — 터미널 호스트를 건드리기 **전**, `activateSession` 뒤 데몬 셸에 친 첫 `echo $$ > pid; (… date > tick …) &` 가 10초 안에 파일을 못 남겼다. 같은 스펙만 다시 2회는 2/2 통과(9.2s · 8.3s). 그 PR 의 변경(`writeInput` host-lost 분기)은 이 단계에서 타지 않는다. 그때 다른 세션들이 함께 돌았다(load 약 7~10).
