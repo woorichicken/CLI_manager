@@ -35,7 +35,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Discovered: 2026-12-13 night-1213 이어받기 — 사람 요청 「작업 중 빠르게 맥미니로 보내고 가져올 수 있어야 한다」. 앱보다 먼저 개인 스킬 `mac-handoff`(스킬 저장소 `mac-handoff/scripts/handoff.mjs`)로 만들었고, 사람이 그걸 써 본 뒤 앱에 넣을지 정하기로 함(12-14).
 - Evidence: 스킬 실측 17건 — 워크트리+미커밋(스테이지·삭제·미추적·바이너리·한글 경로) git 스냅샷 + 번들 + 대화 jsonl 홈 경로 고쳐 쓰기 → 맥미니 `claude --resume` 이 같은 id 로 이어 씀, 되가져온 맥북 resume 이 양쪽 턴을 다 앎. 받는 쪽 더러움·갈라짐·대화 충돌은 아무것도 안 바꾸고 거부. 결과표는 스킬 `mac-handoff/references/test-results.md`.
 - Design: 초안 결정 0025 — PR #364(브랜치 `docs/0025-move-session-between-macs-n1213`, 닫힘 · 머지 안 함). 단계: 유휴 확인 → 스냅샷 → 번들(받는 쪽이 가진 커밋 제외) → 경로 매핑 → 대화 복사 → 0024 로 그 맥에 resume 세션 → 원래 세션 닫기.
-- 함께 본 것(12-14 실측): 맥미니 Claude 는 키체인 로그인이 비어 있고 셋업 토큰(`~/.config/climanager-tokens/token-*`, 0021)으로 돈다. 그때는 `ControlApiService` 가 `via !== 'daemon'` 일 때만 토큰을 넣어 0024 데몬 세션의 `claude` 가 「Login expired」였다 — v1.51 PR #365(T471·T472)부터 데몬 세션도 호스트 항목의 계정으로 뜬다. 옮기기를 앱에 넣을 때는 그 길(`remoteDaemonAccountShell`)을 쓰면 된다(스킬은 토큰 파일을 명령 앞에 붙여 우회). 호스트 앱이 **스스로 연** 세션에는 여전히 토큰이 안 들어간다 — 아래 「호스트 앱이 연 로컬 세션의 Claude 계정」.
+- 함께 본 것(12-14 실측): 맥미니 Claude 는 키체인 로그인이 비어 있고 셋업 토큰(`~/.config/climanager-tokens/token-*`, 0021)으로 돈다. 그때는 `ControlApiService` 가 `via !== 'daemon'` 일 때만 토큰을 넣어 0024 데몬 세션의 `claude` 가 「Login expired」였다 — v1.51 PR #365(T471·T472)부터 데몬 세션도 호스트 항목의 계정으로 뜬다. 옮기기를 앱에 넣을 때는 그 길(`remoteDaemonAccountShell`)을 쓰면 된다(스킬은 토큰 파일을 명령 앞에 붙여 우회). 호스트 앱이 **스스로 연** 세션은 v1.52.0(PR #371)부터 Settings › Agents 「Claude account on this Mac」으로 토큰을 읽는다.
 - Trigger: 사람이 스킬을 써 보고 「앱에 넣자」고 할 때, 또는 스킬을 주 2회 넘게 쓰게 될 때.
 
 ### 문서 칸(`climanager-doc:`)에서도 앱 단축키 — 플러그인 프레임과 같은 규칙으로
@@ -85,43 +85,10 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Why: 12-08 사람 결정 「맥미니에도 CLI manager 를 설치하고 … 둘다 데몬에서 관리」 · 「평소엔 맥북이고 맥미니인데, 이 순서는 설정에서」 · 12-09 「맥끼리 서로 다리 · 관계는 출처로 읽기만 · 조각 1~3 Preview 로 릴리즈」.
 - 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기. v1.51: 원격 데몬 세션의 Claude 계정(PR #365, T471·T472) · ④ 폰 맥 순서 + 오프라인 페이지(PR #366, T469·T470).
 - ⑤ 실기(12-14~15, 팀장 a34daa55 전달): 맥미니 1.51 업데이트 · 맥북이 연 데몬 세션이 맥미니에서 살아남음 · 계정 토큰 해시 일치까지 됨. 남은 것은 폰 실기 전환(맥북 끄고 폰이 맥미니로 넘어가는지)뿐.
-- 남음: ③b(아래 두 항목 — 실사용에서 첫 결함으로 나옴, 결정 고침 필요) · 관계 읽기만 그리기(`openedBy` 는 실림) · 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게 · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환.
+- 됨(v1.52.0, 12-16): ③b(PR #370, T480·T481 — 각 맥이 `runsCliManager` 호스트의 자기 세션을 「<호스트>」 폴더에 읽기·입력, 끝내기·크기·shutdown 은 그 맥만 · 0024 보안 경계 절) · 이 맥 로컬 세션의 Claude 계정(PR #371, T482·T483 — Settings › Agents · `/v1/claude-account`) · aswap 문구 「on this Mac」(PR #368). `clim` 은 (다) 그대로 호스트 API 에 붙는다(12-15 사람 결정).
+- 남음: 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게(③b 는 resize 를 안 보내 크기가 어긋날 수 있다 — 실기 뒤 판단) · 이름 바꾸기 따라가기 · 관계 읽기만 그리기(`openedBy` 는 실림) · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환 · `clim` 스킬에 `/v1/claude-account` 명령 · 사람 질문(③b 입력 허용 유지 · 폴더 이름 · #371 계정이 다시 뜬 옛 세션 셸에도 붙음 · 로컬 aswap 모드를 둘지).
 - 같이 본 것(12-15): 「Follow aswap」을 호스트의 aswap 으로 읽을 수 있는 문구 둘(행 「Claude: follows aswap」·Remote hosts 도움말) — 제품 PR #368(`fix/aswap-wording-n1215`, 머지 대기 — 사람)로 「on this Mac」을 붙였다. 앱은 원래 **이 맥**의 aswap 을 읽는다(`remoteClaudeAccount.ts`); 맥미니엔 aswap 이 없다(12-15 실측 `command not found`, 팀장 전달) — 맥미니 항목은 「Mac mini · solhun」(One account)으로 새로 만들어 씀.
-- Trigger: ③b 는 사람이 아래 「호스트 앱이 연 세션이 다른 맥에 안 보임」의 길을 고를 때. 폰 실기는 맥북을 끌 일이 있을 때.
-
-### 호스트 앱이 연 세션이 다른 맥에 안 보임 — 0024 ③b 를 「맥북이 맥미니 자기 세션 읽기」로도 (결정 고침 필요)
-- 상태: PR #370 머지(12-16, 4d9255d0) — 릴리즈 대기. 12-15 사람이 (다) ③b 를 골랐다. 쓰려면 두 맥 새 판 + 호스트(맥미니)의 「Keep Sessions Across Restarts」 켬.
-- Discovered: 2026-12-15 맥북↔맥미니 실사용(팀장 a34daa55 전달 · 사람 「싱크되는 거 아니었어?」).
-- Evidence(전달): 맥북이 맥미니 데몬에 연 세션 497c586e 가 하위 세션 08b70b91·71e4dd9f 를 열었는데 맥미니 앱 목록에만 있다. 「감량 L1~L7」 7개도 같다. 「Sessions from other Macs」는 한 방향(호스트가 **다른 맥이 연** pty 를 받아 보이기)뿐이다.
-- Evidence(코드, 직접 확인):
-  1. `src/main/ptyDaemon/ptyDaemonEntry.ts:604` — 원격 손님(브리지가 붙인 `peer: 'remote'`)의 `list` 는 `meta.from` 이 있는 pty 만 돌려준다. 호스트 자기 pty 는 원격에 안 보이게 **일부러** 막혀 있고 T420 이 그것을 고정한다(attach·kill·shutdown 도 거절).
-  2. 호스트 앱이 스스로 띄운 pty 에는 `meta` 가 없다(`TerminalManager.ts:561` — meta 는 원격 경로에서만). 이름·연 세션을 실으려면 로컬 spawn 에도 meta 가 필요하다.
-  3. 맥미니의 「Keep Sessions Across Restarts」(0023)가 꺼져 있으면 맥미니 자기 세션은 앱 프로세스에 있어 데몬 규칙을 풀어도 안 보인다 — 0024 「Decided with the person」 첫 행이 이미 그 조건(「sshd 와 데몬 스위치」)을 적었다.
-  4. 0024 Slices 표의 3b 는 「Mini 가 MacBook 자기 세션을 본다」 방향만 적었다. 오늘 결함은 반대 방향이라 표를 고쳐야 한다.
-- Fix direction(추천): 0024 고침 — 각 앱이 Remote hosts 중 「runsCliManager」 호스트의 데몬 목록을 브리지로 읽어 「<호스트> › …」 묶음으로 보이기(읽기·입력은 되고 끝내기는 그 맥에서만 — 0024 사람 결정 「관계는 출처로 읽기만」). 데몬 쪽은 원격 손님에게 호스트 pty 를 **읽기 전용 목록**으로 열고(지금의 `meta.from` 필터를 바꿈), 로컬 spawn 에 `meta { name, openedBy }` 를 싣는다. 호스트 데몬 스위치가 꺼져 있으면 「<호스트>: 세션이 앱 안에 있어 안 보임」 한 줄.
-- Trigger: 사람이 아래 「원격 데몬 세션 안의 clim 이 호스트 API 에 붙음」의 길을 고를 때(둘은 같은 결정).
-
-### 원격 데몬 세션 안의 `clim` 이 호스트 API 에 붙음 — 고르는 길 셋 (결정 문서 후보)
-- 상태: PR #370 머지(12-16, 4d9255d0) — 릴리즈 대기. 12-15 사람이 (다) ③b 를 골랐다. 쓰려면 두 맥 새 판 + 호스트(맥미니)의 「Keep Sessions Across Restarts」 켬.
-- Discovered: 2026-12-15 위 항목의 원인(팀장 a34daa55 지시 2번).
-- Evidence(코드, 직접 확인):
-  1. 브리지는 상대 맥 env 중 `TERM`·`LANG`·`LC_*`·`CLIMANAGER_SESSION_ID` 만 넘긴다(`src/main/ptyDaemon/ptyDaemonBridge.ts:32` `CLIENT_ENV_KEYS`). 그래서 호스트 pty 안의 `clim` 은 호스트의 발견 파일(`~/.climanager/control-api.json`)로 **호스트 앱** API 를 부르고, `X-Caller-Session` 은 맥북 세션 id — 호스트가 3a 로 같은 id 를 「From other Macs」에 들고 있어 그 밑 자식으로 호스트에 열린다.
-  2. Control API 는 127.0.0.1 에만 뜬다(결정 0005). 맥미니에서 맥북 API 에 닿으려면 ssh 역방향 포워드가 있어야 한다.
-  3. 열린 PR #322(`feat/remote-control-api-1206`, 12-06, 머지 안 됨 · 시험 번호 T372·T373 이 main 과 겹침)가 tmux 원격 세션(0018)용으로 그 터널을 만든다 — 호스트의 `control-api.json` 을 쓰되 `remoteFrom` 표가 없는 파일(호스트 자기 앱 것)은 안 건드린다. 그래서 CLI Manager 가 도는 호스트(0024)에선 그 파일 길이 안 통하고, 세션 env 로 넘겨야 한다.
-- 고르는 길:
-  | 길 | 하는 일 | 비용 |
-  | --- | --- | --- |
-  | (가) 맥북 API 로 터널 + 열 때 env | 브리지 ssh 에 `-R` 포워드, spawn env 에 `CLIM_URL`·`CLIM_TOKEN`(`clim.mjs:527` 이 이미 읽음) | 맥북 토큰이 맥미니 pty env 로 건너감(0005 고침, #322 와 같은 신뢰 경계) · 맥북이 꺼지면 그 세션의 `clim` 이 실패 — 0024 의 목적(맥북 없이도 돈다)과 부딪힘 · 자식은 맥북에 열려 폴더가 맥미니 경로면 안 맞음 |
-  | (나) env 만 넘기기 | (가)에서 터널 없이 `CLIM_URL` 만 | 127.0.0.1 이라 맥미니에서 안 닿음 — 터널 없이는 (가)와 같은 길 |
-  | (다) ③b 로 보이기만 | `clim` 은 지금처럼 호스트 API, 자식은 호스트에 남고 맥북이 호스트 데몬을 읽어 보인다(위 항목) | 호스트 데몬 스위치 필요 · 관계 편집은 그 맥에서만 |
-- 추천: (다). 맥미니가 혼자서도 일을 끝내고(0024 의 목적), 토큰이 맥을 넘지 않는다. (가)는 「자식은 늘 맥북 목록에」가 꼭 필요할 때만.
-- Trigger: 사람이 고를 때 — 고르면 0024 에 「Decided with the person」 한 줄과 Slices 3b 를 고친다(초안 결정 0025 가 머지 없이 닫힌 전례가 있어 새 결정 문서는 만들지 않음).
-
-### 호스트 앱이 연 로컬 세션의 Claude 계정 — 키체인이 빈 맥에서 셋업 토큰이 안 들어감
-- Discovered: 2026-12-15 맥미니 실사용(팀장 a34daa55 전달).
-- Evidence: 맥미니 키체인엔 Claude 로그인이 없어(12-14 실측, 위 「옮기기」 항목) 셋업 토큰이 있어야 한다. 셋업 토큰은 원격 경로에만 들어간다 — `src/shared/remoteSession.ts:319`(tmux 런처)·`remoteDaemonAccountShell`(데몬 세션, `TerminalManager.ts:560`). 맥미니 앱이 스스로 연 세션(사이드바·맥미니 Control API — 위 497c586e 의 자식들 포함)에는 `CLAUDE_CODE_OAUTH_TOKEN` 을 넣는 길이 없다(`grep CLAUDE_CODE_OAUTH_TOKEN src/main` 은 원격 경로·Check 뿐).
-- Fix direction: Settings › Agents(또는 Terminal)에 「이 맥의 Claude 계정」 — 없음(키체인) · 이름 하나(`~/.config/climanager-tokens/token-<이름>`, 0021 과 같은 파일·같은 `remoteClaudeAccountLines` 를 로컬 셸에) · aswap. 새 세션에만, 값은 앱이 안 들고 셸이 읽음.
-- Trigger: 맥미니에서 연 세션이 「Login expired」·`/login` 을 띄운다는 제보, 또는 위 ③b 를 고를 때(맥미니 자식 세션이 로그인돼 있어야 의미가 있다).
+- Trigger: 실기에서 크기·이름 어긋남이 보일 때. 폰 실기는 맥북을 끌 일이 있을 때.
 
 ### Autocron 을 다른 기계(맥미니)에서 돌리기 — 맥북이 꺼져 있어도 같은 목록으로
 - Discovered: 2026-12-09 brand 세션의 사람 요청(「맥미니든 맥북이든 Anthropic 클라우드와 별개로 예약하고, CLI Manager(Autocron · `clim cron`)에서 관리·실행하고 싶다 — 맥미니가 직접 돌리되 지금 cron 목록을 공유」).
@@ -320,9 +287,11 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: T267 에 ①② · T268 에 ③.
 - Owner: 없음
 
-### CI push 판이 러너를 못 받아 15분 뒤 failure — 같은 커밋 pull_request 판은 통과
+### CI — push 판이든 pull_request 판이든 한쪽이 러너를 못 받아 15분 뒤 끝난다(단계 0개)
 - Discovered: 2026-12-03 #260·#261 머지 전 CI 확인.
 - Evidence: #260 a5d596a push 판 47114480024 failure(13:19→13:34) · PR 판 47114493490 success(4분). #261 push 판 47117946444 failure(13:39→13:54, job `verify` 단계 0개 cancelled) · PR 판 47117961170 success. 같은 커밋인데 push 판만 러너를 못 받고 시간 초과.
+- Evidence(11-14, 옛 따로 된 항목): PR 판 쪽 — #127 두 번·#128 한 번, 단계 0개·`runner_name` 빈 값으로 15분 뒤 cancelled(`actions/jobs/132014364211`·`…/132023831866`), 같은 커밋 push 판은 통과.
+- Evidence(12-16, n1215): 양쪽 다 — #370 push 판 49579449405 두 번 cancelled(단계 0개) · 같은 커밋 PR 판 통과(3분 20초). #371 은 거꾸로 PR 판 49580777838 두 번 cancelled · push 판 통과. 머지 판단은 「그 커밋에 초록 하나」로 했다. `concurrency: ci-${{ github.ref }}` 는 push·PR 의 ref 가 달라 서로 안 끊는다.
 - Why deferred: 이 회차는 제보 고침 — CI 설정은 범위 밖, 머지 판단은 PR 판으로 했다.
 - Trigger: push 판 failure 로 main 이 빨간색이 될 때 · 러너 대기 시간이 또 15분을 채울 때.
 - Fix direction: 브랜치 push 와 PR 이 같은 커밋을 두 번 돌리지 않게(`push` 는 main 만, 브랜치는 `pull_request`) 또는 `concurrency` 로 같은 커밋 하나만 — macOS 러너 동시 한도부터 확인.
@@ -838,14 +807,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - 제안: 데스크톱 `TerminalView` 도 같은 Viewport 를 쓴다. 줌(Cmd+±)·글꼴 설정 변경처럼 버퍼 resize 없이 셀 크기만 바뀌는 경로가 있는지 보고, 있으면 같은 `keepViewportInSync` 를 연결(공용 모듈로 옮김 — 컨펌 대상).
 - Why deferred: 이번 제보 범위 밖이고 데스크톱에서 재현을 아직 못 했다.
 - Trigger: 데스크톱에서 「줌 뒤 스크롤이 안 된다」 제보, 또는 xterm 업그레이드 때.
-- Owner: Maintainer
-
-### CI — pull_request 실행이 러너를 못 받고 15분 만에 취소된다
-- Discovered: 2026-11-14 fb-1114. PR #127 두 번·#128 한 번, 단계 0개 실행·`runner_name` 빈 값으로 15분 뒤 cancelled(timeout-minutes 25 보다 짧다). 같은 커밋의 push 실행은 통과. rerun 으로 넘어갔다.
-- Evidence: `gh api repos/woorichicken/CLI_manager/actions/jobs/132014364211` · `…/132023831866` — started 16:27:47Z → completed 16:42:48Z, steps [].
-- 제안: 다시 나면 `concurrency` 그룹(`ci-${{ github.ref }}` — push 와 pull_request 의 ref 가 달라 서로 안 끊는다)과 macOS 러너 대기 제한을 본다. push·PR 이 같은 커밋을 두 번 도는 것 자체를 줄이는 안도.
-- Why deferred: 재실행으로 풀렸고 원인이 GitHub 쪽 러너 대기일 수 있다.
-- Trigger: 같은 취소가 한 주에 두 번 더.
 - Owner: Maintainer
 
 ### `scripts/release.cjs --check` — main CI 가 빨간 채로 릴리즈해도 아무도 모른다
