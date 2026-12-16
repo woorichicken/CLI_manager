@@ -60,10 +60,20 @@ const BOX_BORDER = /[│┃╭╮╰╯┌┐└┘]/g
 /** Checkbox marks of a multiple-choice question. */
 const CHECKBOX = /^(\[[ x✔✓]\]|[☐☑☒◯◉●○])\s/i
 
-const CUSTOM_OPTION = /^Type something\.?$/i
+/** «Type something.» (up to 2.1.336), «Type something else» (2.1.348) */
+const CUSTOM_OPTION = /^Type something(?: else)?\.?$/i
 
 /** Claude's question tabs over the question: `←  ☐ Color  ☒ Fruits  ✔ Submit  →` (cut off by a narrow pane: no →) */
 const TAB_BAR = /^←\s+[☐☒☑✔]/
+
+/**
+ * Claude Code 2.1.348's question tabs (fb-1216 4611b9d2, recorded 2026-12-16): a title «Ask», the questions, «Submit» —
+ * no arrows, no tick boxes; an answered question carries a ✔ after its name, the current one is drawn inverted only.
+ */
+const TAB_BAR_ASK = /^Ask\s{2,}\S.*\s{2,}Submit$/
+/** 2.1.348's review lists each answer as «Header:  answer» under that bar */
+const ASK_REVIEW_ANSWER = /^(.+?):\s{2,}(.+)$/
+const isTabBar = (line: string): boolean => TAB_BAR.test(line) || TAB_BAR_ASK.test(line)
 
 /** One question's header over it: ` ☐ Color ` (2.1.312, 2.1.322) — several questions draw TAB_BAR instead */
 const QUESTION_HEADER = /^[☐☒☑✔]\s+\S/
@@ -431,8 +441,14 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         : -1
     // marked by the heading alone: that review, Submit answers and Cancel, or nothing
     if (!marked && headingAt < 0) return null
+    // 2.1.348's review: no heading and no question — the tab bar over «Header:  answer» lines, then Submit answers · Cancel
+    const askBarAt = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n')
+        ? findLast(above, (line) => TAB_BAR_ASK.test(line.trim()))
+        : -1
+    const askReviewAt = askBarAt >= 0 && above.slice(askBarAt + 1).every((line) => ASK_REVIEW_ANSWER.test(line.trim())) ? askBarAt : -1
     const questionAt = (() => {
         if (headingAt >= 0) return headingAt
+        if (askReviewAt >= 0) return above.length - 1
         if (codexAt >= 0) return codexAt
         if (asked >= 0) return above.length - 1
         for (let row = above.length - 1; row >= 0; row--) if (/[?？]\s*$/.test(above[row].trim())) return row
@@ -458,7 +474,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         }
     }
     // the card asks what the old review asked: the heading is a title, not a question
-    if (headingAt >= 0) questionLine = 'Ready to submit your answers?'
+    if (headingAt >= 0 || askReviewAt >= 0) questionLine = 'Ready to submit your answers?'
     const question = questionLine.length > QUESTION_MAX ? `${questionLine.slice(0, QUESTION_MAX - 1)}…` : questionLine
     const review = !confirm && REVIEW_QUESTION.test(questionLine)
     const plan = !confirm && agent === 'claude' && PLAN_QUESTION.test(questionLine)
@@ -478,14 +494,14 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
         : confirm
         ? confirm.context
         : review
-          ? reviewAnswers(above, headingAt >= 0 ? above.length : questionAt)
+          ? reviewAnswers(above, headingAt >= 0 || askReviewAt >= 0 ? above.length : questionAt)
           : plan
             ? planLines(above, questionStart)
             : codexAt >= 0
               ? above.slice(codexAt + 1).map((line) => line.trim()).filter(Boolean).slice(0, CONTEXT_MAX_LINES)
               : (questionAt > 0 && edgeFound ? above.slice(top + 1, questionStart) : [])
                     .map((line) => line.trim())
-                    .filter((line) => line && !SEPARATOR.test(line) && !/^Tip:/i.test(line) && !TAB_BAR.test(line))
+                    .filter((line) => line && !SEPARATOR.test(line) && !/^Tip:/i.test(line) && !isTabBar(line))
                     .slice(-CONTEXT_MAX_LINES)
     if (plan) for (const option of options) if (PLAN_CUSTOM.test(option.label)) option.custom = true
 
@@ -585,7 +601,7 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
  * Not the review of the answers nor a plan approval: their question is a row of its own under more rows.
  */
 function claudeQuestionRows(above: string[]): number {
-    const header = findLast(above, (line) => TAB_BAR.test(line.trim()) || QUESTION_HEADER.test(line.trim()))
+    const header = findLast(above, (line) => isTabBar(line.trim()) || QUESTION_HEADER.test(line.trim()))
     if (header < 0 || header === above.length - 1) return -1
     const block = above.slice(header + 1).map((line) => line.trim())
     if (block.length > QUESTION_WRAP_ROWS * 2 || block.some((line) => REVIEW_QUESTION.test(line) || PLAN_QUESTION.test(line))) return -1
@@ -634,6 +650,10 @@ function readSteps(above: string[], questionAt: number): PromptStep[] | undefine
     for (let row = (questionAt >= 0 ? questionAt : above.length) - 1; row >= 0; row--) {
         const line = above[row].trim()
         if (INPUT_BOX_RULE.test(line)) return undefined
+        if (TAB_BAR_ASK.test(line)) {
+            const named = line.split(/\s{2,}/).slice(1)
+            return named.map((tab, at) => (at === named.length - 1 ? { label: tab, answered: false, submit: true as const } : { label: tab.replace(/\s*✔$/, ''), answered: /✔$/.test(tab) }))
+        }
         if (!TAB_BAR.test(line)) continue
         const tabs = line.replace(/^←\s*/, '').replace(/\s*→\s*$/, '').split(/\s{2,}/).filter(Boolean)
         return tabs.map((tab) => {
@@ -651,10 +671,16 @@ function readSteps(above: string[], questionAt: number): PromptStep[] | undefine
  */
 function reviewAnswers(above: string[], questionAt: number): string[] {
     let top = questionAt - 1
-    while (top >= 0 && !TAB_BAR.test(above[top].trim()) && !INPUT_BOX_RULE.test(above[top].trim())) top--
+    while (top >= 0 && !isTabBar(above[top].trim()) && !INPUT_BOX_RULE.test(above[top].trim())) top--
+    const askBar = top >= 0 && TAB_BAR_ASK.test(above[top].trim())
     const items: string[] = []
     for (const raw of above.slice(top + 1, questionAt)) {
         const line = raw.trim()
+        const pair = askBar ? ASK_REVIEW_ANSWER.exec(line) : null
+        if (pair) {
+            items.push(`${pair[1]} → ${pair[2]}`)
+            continue
+        }
         if (/^●\s+/.test(line)) items.push(line.replace(/^●\s+/, ''))
         else if (/^→\s+/.test(line) && items.length > 0) items[items.length - 1] += ` → ${line.replace(/^→\s+/, '')}`
         else if (items.length > 0 && line) items[items.length - 1] += ` ${line}`

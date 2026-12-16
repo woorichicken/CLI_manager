@@ -716,3 +716,9 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 /* a turn shown from elsewhere (Mine, a thread's reply), lit a moment */
 .chat-turn-found { animation: chat-turn-found 1.6s ease-out; border-radius: 10px; }
 @keyframes chat-turn-found { 0%, 40% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.85); } 100% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0); } }
+
+/* fb-1216 09f06926 · 956b3abb: a turn that ended on an API error reads as an error, red like the sidebar dot */
+.chat-api-error { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 8px; background: rgba(239, 68, 68, 0.1); color: rgb(252, 165, 165); }
+.chat-api-error > svg { flex: none; margin-top: 3px; color: rgb(239, 68, 68); }
+.chat-api-error > :not(svg) { min-width: 0; flex: 1; }
+.chat-api-error p { margin: 0; color: inherit; }

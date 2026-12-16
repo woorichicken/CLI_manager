@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from 'react'
-import { Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
+import { AlertTriangle, Bot, Check, Copy, FileText, GitFork, Hammer, Link2 } from 'lucide-react'
 import type { ChatAgent, ChatThread, ConversationTurn } from '../../../../shared/conversation'
 import { Markdown } from './markdown/Markdown'
 import { UserParts } from './TurnParts'
@@ -88,9 +88,16 @@ export const ChatTurn = memo(function ChatTurn({
                 if (segment.kind === 'answer') {
                     return (
                         <div key={`a-${segment.start}`} data-testid="chat-answer">
-                            {segment.parts.map((part, partIndex) => (
-                                <Markdown key={partIndex}>{part.text}</Markdown>
-                            ))}
+                            {segment.parts.map((part, partIndex) =>
+                                part.error ? (
+                                    <div key={partIndex} className="chat-api-error" data-chat-api-error role="alert">
+                                        <AlertTriangle size={14} aria-hidden="true" />
+                                        <Markdown>{part.text}</Markdown>
+                                    </div>
+                                ) : (
+                                    <Markdown key={partIndex}>{part.text}</Markdown>
+                                )
+                            )}
                         </div>
                     )
                 }

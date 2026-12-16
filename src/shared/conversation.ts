@@ -62,7 +62,8 @@ export type ToolPart = {
 }
 
 export type ConversationPart =
-    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer' }
+    /** `error`: what the agent printed when its turn ended on an API error (Claude `isApiErrorMessage`), not an answer */
+    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer'; error?: true }
     /** the agent's reasoning; folded, shown on request */
     | { kind: 'thinking'; text: string }
     | { kind: 'skill'; skill: SkillActivity }
