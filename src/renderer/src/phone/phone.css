@@ -749,17 +749,17 @@ body.phone-body #root {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.phone-session-strip {
+.phone-session-offline {
+    flex-shrink: 0;
+}
+.phone-session-refreshing {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
     /* over the chat (45), the memo (46) and the rename bar (47); under the file panel (65) */
     z-index: 48;
-    backdrop-filter: blur(6px);
-    background: rgba(32, 26, 10, 0.92);
-}
-.phone-refreshing.phone-session-strip {
+    pointer-events: none;
     background: rgba(12, 22, 40, 0.92);
 }
 .phone-header-state-waiting { color: #fbbf24; }

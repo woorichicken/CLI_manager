@@ -215,8 +215,17 @@ export function SessionScreen({
                 )}
             </header>
             {fallbackBanner}
+            {offline && !fallbackBanner && (
+                <div className="phone-offline phone-session-offline" role="status" data-testid="phone-header-offline">
+                    Reconnecting to the Mac…
+                </div>
+            )}
             <div className="phone-session-body">
-                <ConnectionStrip offline={offline} refreshing={refreshing} fallback={fallbackBanner !== null} />
+                {!offline && refreshing && (
+                    <div className="phone-refreshing phone-session-refreshing" role="status" data-testid="phone-header-refreshing">
+                        <span className="phone-spinner" aria-hidden="true" /> Refreshing…
+                    </div>
+                )}
                 {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={() => setMemoOpen(false)} />}
                 {renaming && (
                     <PhoneRenameBar
@@ -326,22 +335,4 @@ export function HeaderStatusLine({ session }: { session: PhoneSession }) {
             {session.host && <PhoneHostTag host={session.host} state={session.hostState} />}
         </span>
     )
-}
-
-function ConnectionStrip({ offline, refreshing, fallback }: { offline: boolean; refreshing: boolean; fallback: boolean }) {
-    if (offline && !fallback) {
-        return (
-            <div className="phone-offline phone-session-strip" role="status" data-testid="phone-header-offline">
-                Reconnecting to the Mac…
-            </div>
-        )
-    }
-    if (!offline && refreshing) {
-        return (
-            <div className="phone-refreshing phone-session-strip" role="status" data-testid="phone-header-refreshing">
-                <span className="phone-spinner" aria-hidden="true" /> Refreshing…
-            </div>
-        )
-    }
-    return null
 }

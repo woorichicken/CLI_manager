@@ -19,14 +19,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
-### T92 「Refreshing…」 가 10초 안에 안 사라진다 — origin/main 에서도
-- Discovered: 2026-12-17 mobile-ux-1217 회귀 실행.
-- Evidence: `npx playwright test tests/terminal/t92-phone-r2.spec.ts -g "after a while away" --workers=1` 이 262행 `phone-header-refreshing` toHaveCount(0) 10초에서 실패(Received 1). 이 PR 빌드 2회·origin/main 빌드(`CLIMANAGER_TEST_APP_ROOT`) 1회 모두 같은 줄. 부하 약 8.
-- Why deferred: 이 변경 전부터 실패한다. 시험이 `WebSocket` 을 바꿔 끼우고 `visibilityState` 를 덮어 쓴 뒤 `getMe`·`readList` 가 끝나지 않는지, 화면 쪽인지 아직 모른다.
-- Trigger: 지금 — 폰 「Refreshing…」을 만질 때 먼저.
-- Fix direction: 실패 때 `PhoneApp` 의 `readList` 가 끝났는지(네트워크 기록)를 남겨 시험·제품 중 어느 쪽인지 가른다.
-- Owner: 없음
-
 ### 폰 — 다른 세션 알림(droplet)이 Chat 첫 줄을 6초 덮는다
 - Discovered: 2026-12-17 mobile-ux-1217 — T498 캡처 `before-02-chat-bottom`·`-03-chat-top`·`-15-offline`.
 - Evidence: `phone-droplet` 이 머리 바로 아래 위에 떠(오버레이) 대화 맨 위 말풍선·끊김 띠를 `DROPLET_HOLD_MS`(6초) 동안 가린다. 누르면 그 세션으로, ✕ 로 닫힌다.

@@ -12,7 +12,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  *     phone; a tap answers on the Mac (chat-mock prints `CHOSE: 파랑`) and the row stops waiting. A permission question
  *     gets no choices: the card shows the command it allows.
  *  2. The session header says the state in words on its own line, and «Reconnecting to the Mac…» stays in sight with
- *     a long name — a strip under the header, as the list says it: before, it was appended to the name and cut off
+ *     a long name — a strip between the header and the chat, as the list says it: before, it was appended to the name and cut off
  *     (68 of 166 px shown — the capture's measure).
  *  3. Terminal → Chat on a question screen says nothing: before, «There is text you were writing in the terminal
  *     (more than one line)» came up, the menu read as a draft.
@@ -189,8 +189,11 @@ test('T497 app: the header says the state in words, and «Reconnecting» stays i
     await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     const mark = phone.getByTestId('phone-header-offline')
     await expect(mark).toBeVisible({ timeout: 15_000 })
-    // the strip lies over the chat: the chat neither moves nor shrinks when it comes and goes
-    expect(await scrollBox()).toEqual(beforeOffline)
+    // the strip sits above the chat, not over it: the chat box starts under it (the find bar, the rename bar stay reachable)
+    const shifted = await scrollBox()
+    const stripBottom = await mark.evaluate((el) => el.getBoundingClientRect().bottom)
+    expect(shifted.top).toBeGreaterThanOrEqual(stripBottom - 1)
+    expect(shifted.top).toBeGreaterThan(beforeOffline.top)
     await shot(phone, 'header-offline')
     await expect(mark).toHaveText('Reconnecting to the Mac…')
     // in sight: the whole width under the header, its words not cut off (before: appended to the cut-off name)
@@ -200,7 +203,7 @@ test('T497 app: the header says the state in words, and «Reconnecting» stays i
         const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
         return { full: el.scrollWidth <= el.clientWidth + 1, under: box.top >= header.bottom - 1, wide: box.width >= 380, onTop: hit !== null && el.contains(hit) }
     })
-    // onTop: drawn over the chat (toBeVisible passes for an element under another)
+    // onTop: not under anything (toBeVisible passes for an element under another)
     expect(fits).toEqual({ full: true, under: true, wide: true, onTop: true })
     await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     await expect(mark).toHaveCount(0, { timeout: 20_000 })

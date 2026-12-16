@@ -341,7 +341,7 @@ export function PhoneApp() {
                     if (!stopped) setOffline(true)
                 })
                 // long enough to be seen, not a flicker
-                .finally(() => window.setTimeout(() => !stopped && setRefreshing(false), Math.max(0, REFRESH_MIN_MS - (Date.now() - shown))))
+                .finally(() => window.setTimeout(() => setRefreshing(false), Math.max(0, REFRESH_MIN_MS - (Date.now() - shown))))
         }
         document.addEventListener('visibilitychange', visibility)
         window.addEventListener('pageshow', visibility)
