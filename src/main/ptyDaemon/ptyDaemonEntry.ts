@@ -353,7 +353,8 @@ function takeOne(h: Hosted, client: net.Socket, d: Delivery): boolean {
     if (d.exit) {
         const { exitCode, signal } = d.exit
         send(client, { t: 'exit', id: h.id, gen: h.gen, exitCode, ...(signal ? { signal } : {}) })
-        h.exitHeard = true
+        // Another Mac hearing this Mac's own pty end does not drop it: this Mac's app has not heard it.
+        if (!remoteClients.has(client) || h.meta?.from) h.exitHeard = true
         unsubscribe(h, client)
         return true
     }
@@ -561,8 +562,10 @@ function dispose(h: Hosted): void {
 }
 
 /**
- * A client on another Mac (decision 0024) reaches only other Macs' ptys — this Mac's own sessions are not its to read,
- * type into or end — and may not end the daemon. Its spawns are always another Mac's (`from` set).
+ * A client on another Mac (decision 0024) reads and types into every pty here — another Mac's, and this Mac's own
+ * (slice 3b, the person 2026-12-15: anyone who can ssh in as this user could already type into a shell). It may end,
+ * resize or clear only another Mac's ptys, never this Mac's own, nor take an own pty's id, nor end the daemon: ending a
+ * session of this Mac is this Mac's to do. Its spawns are always another Mac's (`from` set).
  */
 function allowedForRemote(client: net.Socket, m: ClientMessage): boolean {
     if (!remoteClients.has(client)) return true
@@ -571,13 +574,37 @@ function allowedForRemote(client: net.Socket, m: ClientMessage): boolean {
         send(client, { t: 'reply', rid: m.rid, ok: false, error: 'not_allowed' })
         return false
     }
-    if (m.t === 'spawn' || m.t === 'list' || m.t === 'hello') return true
+    if (m.t === 'list' || m.t === 'hello') return true
     const h = hosted.get(m.id)
     if (!h || h.meta?.from) return true
-    log(`another Mac's ${m.t} on ${m.id} refused: a session of this Mac`)
-    if (m.t === 'attach') send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
-    else if (m.t === 'input' || m.t === 'resize' || m.t === 'clear') gone(client, m.id, m.gen)
-    return false
+    switch (m.t) {
+        case 'input':
+        case 'attached':
+        case 'detach':
+            return true
+        case 'attach':
+            if (!h.exited) return true
+            // An ended pty of this Mac is its last screen, kept for this Mac's app; hearing its exit would drop it.
+            send(client, { t: 'reply', rid: m.rid, ok: false, error: 'unknown_terminal' })
+            return false
+        case 'spawn':
+            log(`another Mac's spawn of ${m.id} refused: the id of a session of this Mac`)
+            send(client, { t: 'reply', rid: m.rid, ok: false, error: 'not_allowed' })
+            return false
+        case 'resize':
+            log(`another Mac's resize on ${m.id} refused: a session of this Mac`)
+            // The size it has: the other Mac's view learns it, and the pty is not read as ended (an `exit` would be).
+            send(client, { t: 'size', id: h.id, gen: h.gen, cols: h.cols, rows: h.rows })
+            return false
+        default:
+            log(`another Mac's ${m.t} on ${m.id} refused: a session of this Mac`)
+            return false
+    }
+}
+
+function listFor(client: net.Socket): PtyDaemonTerminalInfo[] {
+    if (!remoteClients.has(client)) return [...hosted.values()].map(info)
+    return [...hosted.values()].map((h) => (h.meta?.from ? info(h) : { ...info(h), hostOwn: true as const }))
 }
 
 function handle(client: net.Socket, m: ClientMessage): void {
@@ -601,7 +628,7 @@ function handle(client: net.Socket, m: ClientMessage): void {
             return
         }
         case 'list':
-            send(client, { t: 'reply', rid: m.rid, ok: true, terminals: [...hosted.values()].filter((h) => !remoteClients.has(client) || h.meta?.from).map(info) })
+            send(client, { t: 'reply', rid: m.rid, ok: true, terminals: listFor(client) })
             return
         case 'attach': {
             const h = hosted.get(m.id)

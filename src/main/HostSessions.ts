@@ -1,0 +1,166 @@
+import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
+import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
+import type { TerminalSession, Workspace } from '../shared/types'
+
+export const HOST_SESSIONS_POLL_MS = 10_000
+/** Dismissed ids kept at most per host — older ones go first (their ptys ended long ago). */
+const MAX_DISMISSED = 200
+const ID = /^[A-Za-z0-9-]{1,64}$/
+
+/** A Remote hosts entry whose daemon is read: on, «Open new sessions in CLI Manager», an ssh destination. */
+export interface HostSessionsHost {
+    /** The ssh destination (what `remote.host` stores). */
+    target: string
+    hostId: string
+    /** The entry's name: the session folder its sessions are shown in. */
+    name: string
+}
+
+/** Ids the person closed here, per host destination: not shown again while their pty runs there. */
+export interface HostSessionsSettings {
+    dismissed: Record<string, string[]>
+}
+
+export function readHostSessionsSettings(value: unknown): HostSessionsSettings {
+    const raw = value && typeof value === 'object' ? ((value as Record<string, unknown>).dismissed as unknown) : undefined
+    const dismissed: Record<string, string[]> = {}
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [host, ids] of Object.entries(raw as Record<string, unknown>)) {
+            if (!Array.isArray(ids)) continue
+            const kept = ids.filter((id): id is string => typeof id === 'string' && ID.test(id)).slice(-MAX_DISMISSED)
+            if (kept.length) dismissed[host] = kept
+        }
+    }
+    return { dismissed }
+}
+
+export function hostSessionsHosts(entries: RemoteHost[]): HostSessionsHost[] {
+    const seen = new Set<string>()
+    const hosts: HostSessionsHost[] = []
+    for (const entry of entries) {
+        if (!entry.enabled || !entry.runsCliManager) continue
+        const target = remoteHostDestination(entry.target)
+        if (!target || seen.has(target)) continue
+        seen.add(target)
+        hosts.push({ target, hostId: entry.id, name: entry.name })
+    }
+    return hosts
+}
+
+/**
+ * One look at a host's daemon: which of the host's own ptys to show (running, not a session here, not dismissed), which
+ * shown sessions of that host to close (their pty is gone), and which dismissals to forget (their pty is gone too).
+ */
+export function planHostSessions(input: {
+    target: string
+    live: PtyDaemonTerminalInfo[]
+    sessions: TerminalSession[]
+    dismissed: string[]
+}): { adopt: PtyDaemonTerminalInfo[]; drop: string[]; forget: string[] } {
+    const running = new Map(input.live.filter((t) => t.hostOwn && !t.meta?.from && !t.exited && ID.test(t.id)).map((t) => [t.id, t]))
+    const here = new Set(input.sessions.map((s) => s.id))
+    const dismissed = new Set(input.dismissed)
+    return {
+        adopt: [...running.values()].filter((t) => !here.has(t.id) && !dismissed.has(t.id)),
+        drop: input.sessions.filter((s) => s.remote?.hostOwned && s.remote.host === input.target && !running.has(s.id)).map((s) => s.id),
+        forget: input.dismissed.filter((id) => !running.has(id))
+    }
+}
+
+export interface HostSessionsDeps {
+    store: { get(key: string): unknown; set(key: string, value: unknown): void }
+    hosts(): HostSessionsHost[]
+    /**
+     * The host's daemon's ptys, or null when it does not answer or cannot show the host's own sessions (a daemon from
+     * before the `host-sessions` feature) — then nothing is shown or closed for that host.
+     */
+    list(target: string): Promise<PtyDaemonTerminalInfo[] | null>
+    open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
+    close(sessionId: string): void
+    pollMs?: number
+}
+
+/**
+ * Shows, as sessions of this app, the sessions another Mac's own app opened in its daemon (decision 0024, slice 3b) —
+ * for each Remote hosts entry that runs CLI Manager. This app reads and types into them; it closes only what it showed,
+ * and closing one lets go of it: the session runs on, and is ended on its own Mac.
+ */
+export class HostSessions {
+    private timer: ReturnType<typeof setInterval> | null = null
+    private ticking = false
+    private readonly dropping = new Set<string>()
+
+    constructor(private readonly deps: HostSessionsDeps) {}
+
+    settings(): HostSessionsSettings {
+        return readHostSessionsSettings(this.deps.store.get('hostSessions'))
+    }
+
+    start(): void {
+        if (this.timer) return
+        this.timer = setInterval(() => void this.tick(), this.deps.pollMs ?? HOST_SESSIONS_POLL_MS)
+        void this.tick()
+    }
+
+    stop(): void {
+        if (this.timer) clearInterval(this.timer)
+        this.timer = null
+    }
+
+    /** A session is being ended: one shown here that this class is not closing was closed by the person — not shown again. */
+    noteForgotten(session: TerminalSession | undefined): void {
+        const host = session?.remote?.hostOwned ? session.remote.host : undefined
+        if (!session || !host || this.dropping.has(session.id)) return
+        const current = this.settings()
+        const ids = current.dismissed[host] ?? []
+        if (ids.includes(session.id)) return
+        this.save({ dismissed: { ...current.dismissed, [host]: [...ids, session.id].slice(-MAX_DISMISSED) } })
+    }
+
+    async tick(): Promise<void> {
+        if (this.ticking) return
+        this.ticking = true
+        try {
+            for (const host of this.deps.hosts()) {
+                const live = await this.deps.list(host.target).catch(() => null)
+                if (live === null) continue
+                const settings = this.settings()
+                const dismissed = settings.dismissed[host.target] ?? []
+                const plan = planHostSessions({ target: host.target, live, sessions: this.sessions(), dismissed })
+                if (plan.forget.length) {
+                    const left = dismissed.filter((id) => !plan.forget.includes(id))
+                    const next = { ...settings.dismissed }
+                    if (left.length) next[host.target] = left
+                    else delete next[host.target]
+                    this.save({ dismissed: next })
+                }
+                for (const id of plan.drop) {
+                    this.dropping.add(id)
+                    try {
+                        this.deps.close(id)
+                    } catch (error) {
+                        console.warn('[host-sessions] could not close', id, error)
+                    } finally {
+                        this.dropping.delete(id)
+                    }
+                }
+                for (const info of plan.adopt) {
+                    await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
+                }
+            }
+        } catch (error) {
+            console.warn('[host-sessions] look-around failed:', error)
+        } finally {
+            this.ticking = false
+        }
+    }
+
+    private save(next: HostSessionsSettings): void {
+        this.deps.store.set('hostSessions', next)
+    }
+
+    private sessions(): TerminalSession[] {
+        const workspaces = this.deps.store.get('workspaces')
+        return Array.isArray(workspaces) ? (workspaces as Workspace[]).flatMap((workspace) => workspace.sessions ?? []) : []
+    }
+}

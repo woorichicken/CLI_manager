@@ -3,7 +3,7 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts } from '../../../shared/types'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings } from '../../../shared/types'
 import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
@@ -11,6 +11,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
+import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
@@ -235,15 +236,44 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         window.api.installUpdate()
     }
 
+    // what the window holds right now, also between the awaits of Save — an API change can land while it saves
+    const settingsNowRef = useRef(settings)
+    settingsNowRef.current = settings
+    const loopNowRef = useRef(loopConfig)
+    loopNowRef.current = loopConfig
+
     const handleSave = async () => {
-        await window.api.saveSettings(settings)
+        // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
+        await window.api.saveSettings({ ...settings, loopDetection: loopConfig })
         await window.api.saveTemplates(templates)
-        await window.api.setLoopConfig(loopConfig).catch(() => {
+        await window.api.setLoopConfig(loopNowRef.current).catch(() => {
             // Ignore errors saving loop config
         })
-        onSave?.(settings)
+        onSave?.({ ...settingsNowRef.current, loopDetection: loopNowRef.current })
         onClose()
     }
+
+    // The Control API changed settings while this window is open: take in what it changed, keep the person's other edits.
+    useEffect(() => {
+        if (!isOpen) return
+        return window.api.onSettingsChanged?.(({ changed, settings: saved, previous }) => {
+            const loaded = loadedRef.current.settings ? (JSON.parse(loadedRef.current.settings) as UserSettings) : undefined
+            const next = withChangedSettings(settingsNowRef.current, saved, changed, previous ?? {})
+            settingsNowRef.current = next
+            setSettings(next)
+            if (loaded) loadedRef.current.settings = comparableSettings(withChangedSettings(loaded, saved, changed))
+            if (changed.includes('defaultShell')) setIsCustomShell(!standardShells.includes(next.defaultShell))
+            if (changed.includes('defaultEditor')) setIsCustomEditor(next.defaultEditor === 'custom')
+            if (changed.includes('customEditorPath')) setCustomEditorPath(next.customEditorPath ?? '')
+            if (changed.includes('loopDetection')) {
+                const savedLoop = { ...DEFAULT_LOOP_DETECTION, ...(saved.loopDetection ?? {}) }
+                const loop = mergeChangedFields(loopNowRef.current, savedLoop, previous?.loopDetection)
+                loopNowRef.current = loop
+                setLoopConfig(loop)
+                loadedRef.current.loop = JSON.stringify(savedLoop)
+            }
+        })
+    }, [isOpen])
 
     const handleAddTemplate = async () => {
         const newTemplate: TerminalTemplate = {
@@ -1382,6 +1412,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'agents' && (
                                 <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
+                            {activeCategory === 'agents' && <LocalClaudeAccountSetting />}
                             {activeCategory === 'agents' && (
                                 <AgentIntegrationSettings
                                     hooks={settings.agentHooks}
@@ -2346,30 +2377,32 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
 
                             <div>
                                 <label className="block text-xs text-gray-400 mb-1">Open in</label>
-                                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Open in" data-testid="template-open-in">
-                                    {(['terminal', 'chat'] as const).map(view => (
-                                        <button
-                                            key={view}
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={(editingTemplate.openIn ?? 'terminal') === view}
-                                            data-testid={`template-open-in-${view}`}
-                                            onClick={() => {
-                                                // Terminal is the default: only Chat is stored, so older templates save as before.
-                                                const { openIn: _dropped, ...rest } = editingTemplate
-                                                setEditingTemplate(view === 'chat' ? { ...rest, openIn: 'chat' } : rest)
-                                            }}
-                                            className={`px-3 py-2 rounded border text-sm transition-colors ${(editingTemplate.openIn ?? 'terminal') === view
-                                                    ? 'border-blue-500 bg-blue-500/20 text-blue-300'
-                                                    : 'border-white/10 bg-black/30 text-gray-400 hover:border-white/20'
-                                                }`}
-                                        >
-                                            {view === 'chat' ? 'Chat' : 'Terminal'}
-                                        </button>
-                                    ))}
+                                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Open in" data-testid="template-open-in">
+                                    {(['default', 'chat', 'terminal'] as const).map(view => {
+                                        const checked = (editingTemplate.openIn ?? 'default') === view
+                                        return (
+                                            <button
+                                                key={view}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={checked}
+                                                data-testid={`template-open-in-${view}`}
+                                                onClick={() => {
+                                                    const { openIn: _dropped, ...rest } = editingTemplate
+                                                    setEditingTemplate(view === 'default' ? rest : { ...rest, openIn: view })
+                                                }}
+                                                className={`px-3 py-2 rounded border text-sm transition-colors ${checked
+                                                        ? 'border-blue-500 bg-blue-500/20 text-blue-300'
+                                                        : 'border-white/10 bg-black/30 text-gray-400 hover:border-white/20'
+                                                    }`}
+                                            >
+                                                {view === 'default' ? 'Default' : view === 'chat' ? 'Chat' : 'Terminal'}
+                                            </button>
+                                        )
+                                    })}
                                 </div>
                                 <p className="text-xs text-gray-500 mt-1">
-                                    How a new session from this template first shows. Sessions that already exist keep their view. Applies to templates that start Claude Code or Codex.
+                                    How a new session from this template first shows. Default follows Settings › Chat «Open new sessions in». Sessions that already exist keep their view. Applies to templates that start Claude Code or Codex.
                                 </p>
                             </div>
 

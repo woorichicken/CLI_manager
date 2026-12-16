@@ -3,7 +3,7 @@ description: When changing what `/v1/queues` may run, the Status panel's action 
 authority: Rationale for queue actions through the Control API — only an action the status report offers on a row right now, names as arguments
 status: active
 owner: maintainer
-last-reviewed: 2026-11-23
+last-reviewed: 2026-12-16
 ---
 
 # 0014. A queue action runs only what the report offers, with the names as arguments
@@ -36,6 +36,9 @@ runner) and the app ships to people whose queues it has never heard of. Two easy
   `409 action_in_progress`. Calls for different rows are not serialized — the action command must tolerate that.
 - **Names are arguments, never text.** The shell gets `<actionCommand> "$@"` with the three names as positional
   parameters.
+- **Who sets the commands** *(2026-12-16)*. Both are set in Settings and, since the settings rule of that day, by
+  `PATCH /v1/settings` too (0005) — a caller holding the token could already run anything in a shell, so the action
+  command stops being the person's alone without widening what that caller can do. The rules above are unchanged.
 - **The panel only reads.** It badges each queue `Read only` or `Manage · <labels>` and each row with what it
   offers. Buttons in the app would be a second way to act; they wait until the API path has been used.
 

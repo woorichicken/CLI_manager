@@ -38,6 +38,18 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: 앱 탭 `app:android` 하나 · adb 는 사람 PATH 의 것(로그인 셸) · scrcpy-server 는 받은 판 고정 · 그림은 WebCodecs · 에이전트는 Browser 와 같은 소유 규칙(자기가 연 기기 칸만) · Pick 은 Browser 의 시트 재사용. 결정 기록 먼저.
 - Owner: 없음
 
+### 설정 API(`/v1/settings`)에서 아직 막아 둔 키 — 하나씩 열지 정한다
+- Discovered: 2026-12-16 — 사람 규칙 「Settings 에서 바꿀 수 있는 것은 API 로도」(팀장 a34daa55)를 `feat/settings-api-1216` 이 지었다: `GET`/`PATCH /v1/settings`·MCP `get_settings`·`update_settings`, 키 표 `src/main/settingsApi.ts`(T488·T489). 연결 쪽(Keep Sessions Across Restarts·포트 넷·Git 둘·Loop·상태 명령 둘)과 표시 설정 대부분·`feedbackEmail` 은 열렸다. 규칙은 루트 AGENTS.md 「AI Control API Invariants」 8 로 옮겼다.
+- 남은 줄(지금 `locked`, 이유는 `GET /v1/settings` `keys`):
+  - `agentHooks` — 사람 설정 파일(`~/.claude/settings.json`·`~/.codex/config.toml`)을 고친다(0002). 사람: 「일단 백로그」(12-16). 열려면 설치 결과(`HookInstallState`)를 답에 싣고 실패를 숨기지 않을 것.
+  - `hooks`(Session Monitoring 화면 추측) — 사람이 훅과 같이 백로그로 둠(12-16). 파일은 안 고친다 — 여는 비용은 객체 검사 하나.
+  - `phone` — 밖으로 듣는 서버를 켠다(0009). 사람: 「일단 백로그」. 열려면 0009 를 먼저 고친다.
+  - `controlApi.enabled`·`controlApi.port` — API 가 자기를 끄거나 옮긴다. 열 계획 없음(`aiFolderName` 은 열림).
+  - `keyboard` — 단축키 바인딩 검사(`KeyBinding` 모양·겹침·`effectiveShortcuts` 규칙)를 아직 안 썼다.
+  - `chat` — 받아쓰기 기록(`dictationLog`·`dictationLogAudio` — 마이크 글·소리를 남김, 0012)이 들어 있어 사람이 정할 것. 나머지 하위 키는 검사만 쓰면 된다.
+- 읽기만(사람이 Settings 에서 고르는 값이 아님): `github`(git config 확인 결과) · `theme`(Dark 뿐) · `fontFamily` · `notifications` · `portActionLogs` · `hasCompletedOnboarding`.
+- Trigger: 위 키를 API 로 바꿔야 하는 일이 생길 때(맥미니를 화면 없이 설정할 때 등), 또는 사람이 막음 목록을 바꿀 때.
+
 ### 실행 중인 세션을 다른 맥으로 옮기기·되가져오기 (세션 우클릭 「Move to <host>…」/「Bring back to this Mac」)
 - Discovered: 2026-12-13 night-1213 이어받기 — 사람 요청 「작업 중 빠르게 맥미니로 보내고 가져올 수 있어야 한다」. 앱보다 먼저 개인 스킬 `mac-handoff`(스킬 저장소 `mac-handoff/scripts/handoff.mjs`)로 만들었고, 사람이 그걸 써 본 뒤 앱에 넣을지 정하기로 함(12-14).
 - Evidence: 스킬 실측 17건 — 워크트리+미커밋(스테이지·삭제·미추적·바이너리·한글 경로) git 스냅샷 + 번들 + 대화 jsonl 홈 경로 고쳐 쓰기 → 맥미니 `claude --resume` 이 같은 id 로 이어 씀, 되가져온 맥북 resume 이 양쪽 턴을 다 앎. 받는 쪽 더러움·갈라짐·대화 충돌은 아무것도 안 바꾸고 거부. 결과표는 스킬 `mac-handoff/references/test-results.md`.
@@ -97,6 +109,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Trigger: ③b 는 사람이 아래 「호스트 앱이 연 세션이 다른 맥에 안 보임」의 길을 고를 때. 폰 실기는 맥북을 끌 일이 있을 때.
 
 ### 호스트 앱이 연 세션이 다른 맥에 안 보임 — 0024 ③b 를 「맥북이 맥미니 자기 세션 읽기」로도 (결정 고침 필요)
+- 상태: PR #370 머지(12-16, 4d9255d0) — 릴리즈 대기. 12-15 사람이 (다) ③b 를 골랐다. 쓰려면 두 맥 새 판 + 호스트(맥미니)의 「Keep Sessions Across Restarts」 켬.
 - Discovered: 2026-12-15 맥북↔맥미니 실사용(팀장 a34daa55 전달 · 사람 「싱크되는 거 아니었어?」).
 - Evidence(전달): 맥북이 맥미니 데몬에 연 세션 497c586e 가 하위 세션 08b70b91·71e4dd9f 를 열었는데 맥미니 앱 목록에만 있다. 「감량 L1~L7」 7개도 같다. 「Sessions from other Macs」는 한 방향(호스트가 **다른 맥이 연** pty 를 받아 보이기)뿐이다.
 - Evidence(코드, 직접 확인):
@@ -108,6 +121,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Trigger: 사람이 아래 「원격 데몬 세션 안의 clim 이 호스트 API 에 붙음」의 길을 고를 때(둘은 같은 결정).
 
 ### 원격 데몬 세션 안의 `clim` 이 호스트 API 에 붙음 — 고르는 길 셋 (결정 문서 후보)
+- 상태: PR #370 머지(12-16, 4d9255d0) — 릴리즈 대기. 12-15 사람이 (다) ③b 를 골랐다. 쓰려면 두 맥 새 판 + 호스트(맥미니)의 「Keep Sessions Across Restarts」 켬.
 - Discovered: 2026-12-15 위 항목의 원인(팀장 a34daa55 지시 2번).
 - Evidence(코드, 직접 확인):
   1. 브리지는 상대 맥 env 중 `TERM`·`LANG`·`LC_*`·`CLIMANAGER_SESSION_ID` 만 넘긴다(`src/main/ptyDaemon/ptyDaemonBridge.ts:32` `CLIENT_ENV_KEYS`). 그래서 호스트 pty 안의 `clim` 은 호스트의 발견 파일(`~/.climanager/control-api.json`)로 **호스트 앱** API 를 부르고, `X-Caller-Session` 은 맥북 세션 id — 호스트가 3a 로 같은 id 를 「From other Macs」에 들고 있어 그 밑 자식으로 호스트에 열린다.

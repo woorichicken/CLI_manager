@@ -1,4 +1,4 @@
-import type { UserSettings } from '../../../shared/types'
+import { DEFAULT_NEW_SESSION_VIEW, type UserSettings } from '../../../shared/types'
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { QuickReplyEditor } from './QuickReplyEditor'
 import { DictationLogSettings } from './DictationLogSettings'
@@ -18,6 +18,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
     const foldWork = chat.foldWork !== false
     const otherSessions = chat.otherSessionMessages === 'hide' ? 'hide' : 'dim'
     const replies = chat.quickReplies ?? DEFAULT_QUICK_REPLIES
+    const newSessionView = settings.newSessionView ?? DEFAULT_NEW_SESSION_VIEW
 
     const update = (patch: Partial<NonNullable<UserSettings['chat']>>): void => setSettings((prev) => ({ ...prev, chat: { ...prev.chat, ...patch } }))
 
@@ -41,6 +42,27 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
             <h3 className="text-sm font-semibold text-white mb-1">Chat view</h3>
             <p className="text-xs text-gray-400 mb-3">The Terminal / Chat switch in a Claude Code or Codex session&apos;s header.</p>
             <div className="space-y-3">
+                <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3" data-testid="chat-setting-new-session-view">
+                    <div>
+                        <p className="text-sm text-white">Open new sessions in</p>
+                        <p className="text-xs text-gray-400 mt-0.5">The view a new Claude Code or Codex session starts on. A template&apos;s own «Open in» wins. A session whose agent does not start goes back to its terminal; shells, other programs, Antigravity, OpenCode and remote sessions always start on the terminal. Sessions that already exist keep their view.</p>
+                    </div>
+                    <div className="flex shrink-0 rounded-md border border-white/15 overflow-hidden" role="radiogroup" aria-label="Open new sessions in">
+                        {(['chat', 'terminal'] as const).map((value) => (
+                            <button
+                                key={value}
+                                type="button"
+                                role="radio"
+                                aria-checked={newSessionView === value}
+                                data-testid={`chat-setting-new-session-view-${value}`}
+                                onClick={() => setSettings((prev) => ({ ...prev, newSessionView: value }))}
+                                className={`px-3 py-1 text-xs ${newSessionView === value ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-white/10'}`}
+                            >
+                                {value === 'chat' ? 'Chat' : 'Terminal'}
+                            </button>
+                        ))}
+                    </div>
+                </div>
                 <div className="p-4 bg-black/20 border border-white/10 rounded-lg flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm text-white">Enter sends</p>

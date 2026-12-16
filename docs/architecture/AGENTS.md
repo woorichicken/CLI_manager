@@ -328,7 +328,7 @@ User Action (Renderer)
           cliCommand?: string,        // What started it (`cldy`) — resume repeats this, not `claude`
           sessionFolderId?: string,   // All sessions view folder it also sits in (SessionFolders); a missing folder = none
           templateId?: string,        // Template it was opened from — sidebar row shows that template's logo (after 1.33.0; sessions opened before have none)
-          openInChat?: boolean,       // Created from a template with openIn 'chat' — App switches it to Chat once (hooks/useSessionViewMode applyOpenInChat) and main deletes the flag (clear-open-in-chat); only templates whose command is Claude Code/Codex set it
+          openInChat?: boolean,       // A new session that starts on Chat (shared/agentCommand newSessionOpensInChat: the template's openIn, else settings.newSessionView — Chat when unset; only a local Claude Code/Codex command) — App switches it to Chat once (hooks/useSessionViewMode applyOpenInChat), main deletes the flag (clear-open-in-chat), and watchOpenInChatStart puts it back on the terminal if only the shell is in front at 10 s and 20 s (session-shell-in-front)
           aiControl?: { client: string, since: number }  // Mark: an AI works in this session (Control API)
         }
       ],
@@ -339,7 +339,7 @@ User Action (Renderer)
     }
   ],
   playgroundPath: string,
-  customTemplates: TerminalTemplate[],  // each may carry logo?: 32×32 PNG data URL (picked PNG/SVG shrunk in the renderer, utils/templateLogo.ts) and openIn?: 'terminal' | 'chat' (how new sessions first show; unset = terminal)
+  customTemplates: TerminalTemplate[],  // each may carry logo?: 32×32 PNG data URL (picked PNG/SVG shrunk in the renderer, utils/templateLogo.ts) and openIn?: 'terminal' | 'chat' (how new sessions first show; unset = settings.newSessionView, Chat when that is unset too)
   gettingStarted?: { startedAt, dismissed, done: { folder?, agent?, chat? } },  // first-run checklist (shared/gettingStarted.ts) — own key, not inside settings
   settings: UserSettings,           // settings.controlApi = { enabled, port }
   controlApiToken?: string,         // Kept outside settings so a stale save-settings cannot rotate it
@@ -383,6 +383,9 @@ User Action (Renderer)
 - `update-session-memo`: 세션 메모 저장
 - `toggle-pin-session`: 세션 고정(All sessions 맨 위) 켜기/끄기 — 새 값을 돌려준다
 - `get-session-folders` · `create-session-folder` · `rename-session-folder` · `remove-session-folder`(세션은 그대로) · `set-session-folders-expanded` · `move-session-to-session-folder`(`null` = 폴더에서 뺌) · `reorder-session-folders`(머리 줄 끌기 — 부른 순서, 창이 몰랐던 폴더는 뒤에 남음, fb-1204 d1e412b7): All sessions 세션 폴더(`SessionFolders`). 창이 바꾼 것은 방송하지 않고 렌더러가 제 사본을 고친다. Control API 가 바꾼 목록은 `session-folders`(main → renderer, 새 목록)로 알린다(`useSessionFolders` 가 구독)
+
+#### Settings
+- `get-settings` · `save-settings`(통째 저장 — main `commitSettings` 가 적용, phone 은 main 값 유지) · `settings-changed`(main → 창, Control API `PATCH /v1/settings` 뒤에만 — `{ changed, settings, previous }`. 메인 창·열린 Settings 가 바뀐 키만 받는다: 둘 다 설정을 통째로 다시 저장하므로 안 받으면 옛 값을 되돌린다. 창이 저장한 것은 방송하지 않는다)
 
 #### Git Operations
 - `git-list-branches`: 브랜치 목록 조회
