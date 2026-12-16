@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { homedir } from 'os'
-import { SKILL_NAME, skillInstallPathsFor, type AgentCli } from '../shared/gettingStarted'
+import { SKILL_NAME, skillInstallPathsFor, type AgentCli, type SkillInstallEnv } from '../shared/gettingStarted'
 import {
     finishOnboarding,
     markExistingUser,
@@ -83,6 +83,7 @@ function lastLine(text: string): string {
 export interface SkillInstallerDeps {
     shell: string
     home?: () => string
+    env?: () => SkillInstallEnv
     run?: InstallShell
     exists?: (path: string) => boolean
     /** test mode: `ok` writes the skill where the CLI would, `fail:<text>`, `no-npx`, `timeout`, `real` runs it (a fake HOME only); unset refuses */
@@ -113,7 +114,7 @@ export class SkillInstaller {
 
     installedPath(agent: AgentCli): string | null {
         const exists = this.deps.exists ?? existsSync
-        return skillInstallPathsFor(agent, this.home()).find((path) => exists(path)) ?? null
+        return skillInstallPathsFor(agent, this.home(), this.deps.env ? this.deps.env() : process.env).find((path) => exists(path)) ?? null
     }
 
     private home(): string {

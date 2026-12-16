@@ -12,16 +12,18 @@ interface AiStepProps {
     agent: AgentCli
     onTurnOnControlApi: () => Promise<void>
     controlApiError: string | null
+    onControlApiRunning?: () => void
     onBack: () => void
     onNext: () => void
     onBusyChange: (busy: boolean) => void
 }
 
-export function AiStep({ agent, onTurnOnControlApi, controlApiError, onBack, onNext, onBusyChange }: AiStepProps) {
+export function AiStep({ agent, onTurnOnControlApi, controlApiError, onControlApiRunning, onBack, onNext, onBusyChange }: AiStepProps) {
     const { command, apiOn, skillPath, installing, failure, copied, install, copy, refresh } = useSkillInstall(agent)
     const [turningOn, setTurningOn] = useState(false)
 
     useEffect(() => { onBusyChange(installing) }, [installing, onBusyChange])
+    useEffect(() => { if (apiOn) onControlApiRunning?.() }, [apiOn, onControlApiRunning])
 
     const turnOn = async (): Promise<void> => {
         setTurningOn(true)
