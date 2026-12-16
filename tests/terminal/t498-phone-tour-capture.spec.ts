@@ -287,7 +287,8 @@ test('T498 capture: the phone page, flow by flow (390 touch)', async () => {
         markInSight: await offlineMark.count() ? await offlineMark.evaluate((el) => {
             const box = el.getBoundingClientRect()
             const clip = (el.closest('[data-testid="phone-session-title"]') ?? el).getBoundingClientRect()
-            return box.left < clip.right - 4 && el.scrollWidth <= el.clientWidth + 1 && box.right <= window.innerWidth
+            const hit = document.elementFromPoint(box.left + Math.min(box.width, clip.width) / 2, box.top + box.height / 2)
+            return box.left < clip.right - 4 && el.scrollWidth <= el.clientWidth + 1 && box.right <= window.innerWidth && hit !== null && el.contains(hit)
         }) : null
     }
     await shot(phone, '15-offline')

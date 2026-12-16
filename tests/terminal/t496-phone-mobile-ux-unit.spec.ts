@@ -15,7 +15,9 @@ import type { PromptMenu, PromptOption } from '../../src/shared/conversation'
  *    in the terminal (more than one line)» after switching back to Chat on Claude Code 2.1.312's AskUserQuestion
  *    menu: the menu's rows were read as a draft in the input box. A question on screen is not a draft
  *    (the switch the other way already refuses it: placeDraftInTerminal → refused, awaiting_input).
- * 2. The choices a waiting row offers (rowAnswer.ts): what the Chat card answers with one tap, at most four.
+ * 2. The choices a waiting row offers (rowAnswer.ts): a question's choices the Chat card answers with one tap, at most four.
+ *    A permission (and a plan, a trust, a menu) stays with the card, which shows the command being allowed: one tap in a
+ *    scrolling list must not allow a command unseen, or switch on auto mode.
  */
 
 const COLS = 120
@@ -92,11 +94,11 @@ test.describe('T496 the choices under a waiting row', () => {
         expect(choices.map(rowAnswerText)).toEqual(['1. 빨강', '2. 파랑', '4. Chat about this'])
     })
 
-    test('a permission question and Codex’s No (esc) are offered too', () => {
-        const permission = menu([option(0, 'Yes'), option(1, "Yes, and don't ask again"), option(2, 'No, and tell Claude what to do differently')], { kind: 'permission' })
-        expect(rowAnswerChoices(permission)).toHaveLength(3)
+    test('a permission, a plan, a folder trust or another menu is left to the card: it shows what is being allowed', () => {
+        const plain = [option(0, 'Yes'), option(1, "Yes, and don't ask again"), option(2, 'No')]
+        for (const kind of ['permission', 'plan', 'trust', 'menu', 'review'] as const) expect(rowAnswerChoices(menu(plain, { kind })), kind).toEqual([])
         const codex = menu([option(0, 'Yes, proceed'), option(1, 'No, and tell Codex what to do differently (esc)', { escape: true })], { agent: 'codex', kind: 'permission' })
-        expect(rowAnswerChoices(codex)).toHaveLength(2)
+        expect(rowAnswerChoices(codex)).toEqual([])
     })
 
     test('an unnumbered option says its label only', () => {
@@ -108,7 +110,6 @@ test.describe('T496 the choices under a waiting row', () => {
         expect(rowAnswerChoices(null)).toEqual([])
         expect(rowAnswerChoices(menu(plain, { answerable: false }))).toEqual([])
         expect(rowAnswerChoices(menu(plain, { multi: true }))).toEqual([])
-        expect(rowAnswerChoices(menu(plain, { kind: 'review' }))).toEqual([])
         expect(rowAnswerChoices(menu(plain, { steps: [{ label: 'Color', answered: false }, { label: 'Fruits', answered: false }] }))).toEqual([])
         expect(rowAnswerChoices(menu([option(0, 'Type something.', { custom: true })]))).toEqual([])
         const many = Array.from({ length: ROW_ANSWER_MAX + 1 }, (_, i) => option(i, `o${i}`))

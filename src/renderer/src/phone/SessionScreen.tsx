@@ -215,8 +215,8 @@ export function SessionScreen({
                 )}
             </header>
             {fallbackBanner}
-            <ConnectionStrip offline={offline} refreshing={refreshing} fallback={fallbackBanner !== null} />
             <div className="phone-session-body">
+                <ConnectionStrip offline={offline} refreshing={refreshing} fallback={fallbackBanner !== null} />
                 {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={() => setMemoOpen(false)} />}
                 {renaming && (
                     <PhoneRenameBar

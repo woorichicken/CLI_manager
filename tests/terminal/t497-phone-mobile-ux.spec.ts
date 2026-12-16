@@ -9,8 +9,8 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  *
  *  1. A waiting row answers its question from the list: the Chat card's one-tap choices under the question
  *     (`1. 빨강 · 2. 파랑 · 4. Chat about this` — the typed row left to the card), each a finger's 44px, inside the
- *     phone; a tap answers on the Mac (chat-mock prints `CHOSE: 파랑`) and the row stops waiting. A permission
- *     question the same (`CHOSE: Yes`).
+ *     phone; a tap answers on the Mac (chat-mock prints `CHOSE: 파랑`) and the row stops waiting. A permission question
+ *     gets no choices: the card shows the command it allows.
  *  2. The session header says the state in words on its own line, and «Reconnecting to the Mac…» stays in sight with
  *     a long name — a strip under the header, as the list says it: before, it was appended to the name and cut off
  *     (68 of 166 px shown — the capture's measure).
@@ -155,18 +155,11 @@ test('T497 app: a waiting row answers its question from the list, in one tap', a
     await expect(phone.locator(row(QUESTION))).not.toHaveAttribute('data-state', 'waiting', { timeout: 15_000 })
     await expect(phone.locator(answers(QUESTION))).toHaveCount(0)
 
-    // the permission question: Yes from the list
-    const permission = phone.locator(`${answers(PERMISSION)} [data-testid="phone-row-answer"]`)
-    await expect(permission.first()).toHaveText(/^1\. Yes/, { timeout: 15_000 })
-    // a long choice («Yes, and always allow access to …») stays inside the phone: no chip past 390, no sideways scroll
-    for (const box of await permission.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))) {
-        expect(box.height).toBeGreaterThanOrEqual(44)
-        expect(box.right).toBeLessThanOrEqual(390)
-    }
+    // a permission question is the card's: it shows the command being allowed — no choices on its row
+    await expect(phone.locator(row(PERMISSION))).toHaveAttribute('data-state', 'waiting')
+    await expect(phone.locator(answers(PERMISSION))).toHaveCount(0)
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    expect(await phone.getByTestId('phone-session-list').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-    await tapAt(cdp, phone, permission.first())
-    await expect.poll(() => termText(page, PERMISSION), { timeout: 15_000 }).toContain('CHOSE: Yes')
+    expect(await termText(page, PERMISSION)).not.toContain('CHOSE:')
     // the phone stayed on its list: nothing opened
     await expect(phone.getByTestId('phone-session')).toHaveCount(0)
 })
@@ -187,19 +180,28 @@ test('T497 app: the header says the state in words, and «Reconnecting» stays i
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', LONG, { timeout: 10_000 })
     await expect(phone.getByTestId('phone-session-title')).toHaveText(LONG_NAME)
 
+    // the other session's alert lies over the top for its 6 s (backlog: «다른 세션 알림이 Chat 첫 줄을 6초 덮는다»)
+    if (await phone.getByTestId('phone-droplet-close').isVisible()) await tapAt(cdp, phone, phone.getByTestId('phone-droplet-close'))
+    await expect(phone.getByTestId('phone-droplet')).toHaveCount(0)
+    const scrollBox = async () => phone.getByTestId('chat-scroll').evaluate((el) => ({ top: el.getBoundingClientRect().top, height: el.clientHeight, scrollTop: el.scrollTop }))
+    const beforeOffline = await scrollBox()
     await cdp.send('Network.enable')
     await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     const mark = phone.getByTestId('phone-header-offline')
     await expect(mark).toBeVisible({ timeout: 15_000 })
+    // the strip lies over the chat: the chat neither moves nor shrinks when it comes and goes
+    expect(await scrollBox()).toEqual(beforeOffline)
     await shot(phone, 'header-offline')
     await expect(mark).toHaveText('Reconnecting to the Mac…')
     // in sight: the whole width under the header, its words not cut off (before: appended to the cut-off name)
     const fits = await mark.evaluate((el) => {
         const box = el.getBoundingClientRect()
         const header = document.querySelector('.phone-header')!.getBoundingClientRect()
-        return { full: el.scrollWidth <= el.clientWidth + 1, under: box.top >= header.bottom - 1, wide: box.width >= 380 }
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        return { full: el.scrollWidth <= el.clientWidth + 1, under: box.top >= header.bottom - 1, wide: box.width >= 380, onTop: hit !== null && el.contains(hit) }
     })
-    expect(fits).toEqual({ full: true, under: true, wide: true })
+    // onTop: drawn over the chat (toBeVisible passes for an element under another)
+    expect(fits).toEqual({ full: true, under: true, wide: true, onTop: true })
     await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     await expect(mark).toHaveCount(0, { timeout: 20_000 })
 })
