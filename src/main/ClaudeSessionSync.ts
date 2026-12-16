@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execFile, type ChildProcess, type ExecFileException } from 'child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import path from 'path'
 
@@ -20,6 +20,17 @@ import path from 'path'
 
 /** Cheap enough to run often: a directory listing and a stat per file. */
 const DEFAULT_INTERVAL_MS = 10_000
+/** ps must not hold a tick forever: time out so the latch releases and the next tick tries again. */
+export const EXEC_TIMEOUT_MS = 10_000
+/** Hard cap after `timeout` in case `ps` in uninterruptible sleep never emits `close` after SIGKILL. */
+export const EXEC_GRACE_MS = 1_000
+
+export type ClaudeExecFileFn = (
+    file: string,
+    args: readonly string[],
+    options: { maxBuffer?: number; timeout?: number; killSignal?: NodeJS.Signals | number },
+    callback: (error: ExecFileException | null, stdout: string, stderr: string) => void
+) => Pick<ChildProcess, 'kill' | 'stdout' | 'stderr'>
 
 /**
  * Claude started from the terminal's shell is its child or grandchild (a
@@ -63,6 +74,10 @@ export interface ClaudeSessionSyncDeps {
      */
     storedLinks?: () => ReadonlyMap<string, StoredLink>
     intervalMs?: number
+    /** timeout for `ps`; `EXEC_TIMEOUT_MS` by default */
+    execTimeoutMs?: number
+    /** override subprocess runner for tests; `child_process.execFile` by default */
+    exec?: ClaudeExecFileFn
 }
 
 export class ClaudeSessionSync {
@@ -123,7 +138,7 @@ export class ClaudeSessionSync {
         const unplaced = live.filter((entry) => !this.placements.has(placementKey(entry)))
         if (unplaced.length > 0) {
             // One process table per tick, and only when a new Claude process appeared.
-            const parents = await readParents()
+            const parents = await readParents(this.deps.execTimeoutMs ?? EXEC_TIMEOUT_MS, this.deps.exec ?? execFile)
             // `ps` failed: try again next tick rather than caching "not ours" for good.
             if (parents.size === 0) return
             for (const entry of unplaced) {
@@ -242,19 +257,37 @@ function place(pid: number, parents: Map<number, number>, ptyPids: Map<number, s
     return null
 }
 
-function readParents(): Promise<Map<number, number>> {
+function readParents(timeout = EXEC_TIMEOUT_MS, run: ClaudeExecFileFn = execFile): Promise<Map<number, number>> {
     return new Promise((resolve) => {
-        execFile('ps', ['-axo', 'pid=,ppid='], { maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+        let settled = false
+        let hardTimer: NodeJS.Timeout | undefined
+        const finish = (parents: Map<number, number>): void => {
+            if (settled) return
+            settled = true
+            if (hardTimer) clearTimeout(hardTimer)
+            resolve(parents)
+        }
+        const child = run('ps', ['-axo', 'pid=,ppid='], { maxBuffer: 8 * 1024 * 1024, timeout, killSignal: 'SIGKILL' }, (error, stdout) => {
+            if (settled) return
             const parents = new Map<number, number>()
             if (error) {
-                resolve(parents)
+                finish(parents)
                 return
             }
             for (const line of stdout.split('\n')) {
                 const [pid, ppid] = line.trim().split(/\s+/).map(Number)
                 if (pid > 0 && ppid >= 0) parents.set(pid, ppid)
             }
-            resolve(parents)
+            finish(parents)
         })
+        if (!settled) {
+            hardTimer = setTimeout(() => {
+                try { child?.kill?.('SIGKILL') } catch {}
+                child?.stdout?.destroy()
+                child?.stderr?.destroy()
+                finish(new Map())
+            }, timeout + EXEC_GRACE_MS)
+            hardTimer.unref?.()
+        }
     })
 }
