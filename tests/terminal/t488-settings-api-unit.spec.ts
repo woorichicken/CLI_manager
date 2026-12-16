@@ -7,7 +7,7 @@ import { ControlApiServer } from '../../src/main/ControlApiServer'
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { applySettingsPatch, SETTING_KEYS, SETTING_RULES, SETTINGS_ELSEWHERE } from '../../src/main/settingsApi'
-import { DEFAULT_CONTROL_API, withChangedSettings, type UserSettings } from '../../src/shared/types'
+import { DEFAULT_CONTROL_API, mergeChangedFields, withChangedSettings, type UserSettings } from '../../src/shared/types'
 
 /**
  * T488 — settings through the Control API (rule 2026-12-16): one table says what the API may change, every key of
@@ -180,6 +180,22 @@ test.describe('T488 settings API — a patch', () => {
         expect(applySettingsPatch(undefined, { sessionsFromOtherMacs: true })).toMatchObject({ ok: false, status: 400, code: 'other_route', details: { path: '/v1/sessions-from-other-macs' } })
         expect(applySettingsPatch(undefined, {})).toMatchObject({ ok: false, status: 400 })
         expect(applySettingsPatch(undefined, [true])).toMatchObject({ ok: false, status: 400 })
+    })
+
+    test('null on a field of an object setting brings that field\'s default back, never leaves it out (review)', () => {
+        const result = applySettingsPatch({ portFilter: { enabled: true, minPort: 4000, maxPort: 5000 } } as UserSettings, { portFilter: { minPort: null, enabled: null } })
+        expect(result.ok && result.next.portFilter).toEqual({ enabled: true, minPort: 3000, maxPort: 5000 })
+        expect(applySettingsPatch(undefined, { loopDetection: { stoppedIdleMs: 0 } }), 'Settings asks for 10 s at least').toMatchObject({ ok: false, code: 'bad_setting' })
+        expect(applySettingsPatch(undefined, { loopDetection: { stoppedIdleMs: 10_000 } }).ok).toBe(true)
+    })
+
+    test('an open Settings window keeps an unsaved edit to another field of the same object (review)', () => {
+        const loaded = { portFilter: { enabled: true, minPort: 3000, maxPort: 9000 }, fontSize: 14 } as UserSettings
+        const edited = { portFilter: { enabled: true, minPort: 4000, maxPort: 9000 }, fontSize: 16 } as UserSettings
+        const saved = { portFilter: { enabled: false, minPort: 3000, maxPort: 9000 }, fontSize: 14 } as UserSettings
+        expect(withChangedSettings(edited, saved, ['portFilter'], loaded)).toEqual({ portFilter: { enabled: false, minPort: 4000, maxPort: 9000 }, fontSize: 16 })
+        expect(withChangedSettings(edited, saved, ['portFilter']).portFilter, 'without a baseline (the App) the saved object wins').toEqual(saved.portFilter)
+        expect(mergeChangedFields({ countMode: 'settle', debounceMs: 5000 }, { countMode: 'start', debounceMs: 3000 }, { countMode: 'settle', debounceMs: 3000 })).toEqual({ countMode: 'start', debounceMs: 5000 })
     })
 
     test('a window copy takes the changed keys and keeps its others', () => {

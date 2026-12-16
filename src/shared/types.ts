@@ -346,15 +346,39 @@ export interface SettingsChangedEvent {
     settings: UserSettings
 }
 
-/** A window's copy of the settings with the keys the API changed taken from what was saved; its other keys stay. */
-export function withChangedSettings(copy: UserSettings, saved: UserSettings, changed: readonly (keyof UserSettings)[]): UserSettings {
+/**
+ * A window's copy of the settings with the keys the API changed taken from what was saved; its other keys stay. Given
+ * what the window loaded (`baseline`), an object setting is merged field by field: a field the API changed comes from
+ * what was saved, a field it left alone keeps the window's unsaved edit.
+ */
+export function withChangedSettings(copy: UserSettings, saved: UserSettings, changed: readonly (keyof UserSettings)[], baseline?: UserSettings): UserSettings {
     const next = { ...copy } as unknown as Record<string, unknown>
     const source = (saved ?? {}) as unknown as Record<string, unknown>
+    const loaded = (baseline ?? {}) as unknown as Record<string, unknown>
     for (const key of changed) {
-        if (source[key] === undefined) delete next[key]
-        else next[key] = source[key]
+        const value = source[key]
+        if (value === undefined) delete next[key]
+        else if (baseline && isPlainObject(value) && isPlainObject(next[key])) next[key] = mergeChangedFields(next[key] as Record<string, unknown>, value, loaded[key])
+        else next[key] = value
     }
     return next as unknown as UserSettings
+}
+
+/** `edited` with the fields where `saved` differs from what was loaded taken from `saved`. */
+export function mergeChangedFields<T extends object>(edited: T, saved: T, loaded: unknown): T {
+    const before = isPlainObject(loaded) ? loaded : {}
+    const out = { ...edited } as Record<string, unknown>
+    const after = saved as unknown as Record<string, unknown>
+    for (const field of new Set([...Object.keys(after), ...Object.keys(before)])) {
+        if (JSON.stringify(after[field]) === JSON.stringify(before[field])) continue
+        if (after[field] === undefined) delete out[field]
+        else out[field] = after[field]
+    }
+    return out as T
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 // Hooks settings for AI tool session monitoring

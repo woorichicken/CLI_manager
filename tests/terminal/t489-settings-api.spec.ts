@@ -103,6 +103,10 @@ test.describe('T489 settings API in the app', () => {
 
         await page.locator('button[title^="Settings"]').first().click()
         const modal = page.locator('.w-\\[800px\\]')
+        // an unsaved edit in the same window must survive the API change and its Save
+        await modal.getByTestId('settings-category-sidebar').click()
+        const fontSize = modal.locator('input[type="number"][min="10"][max="18"]')
+        await fontSize.fill('16')
         await modal.getByTestId('settings-category-terminal').click()
         const toggle = modal.locator('[data-setting="keep-sessions-across-restarts"]').getByRole('switch', { name: 'Keep Sessions Across Restarts' })
         await expect(toggle).toHaveAttribute('aria-checked', 'false')
@@ -124,11 +128,13 @@ test.describe('T489 settings API in the app', () => {
         expect(savedSettings(userDataDir)).toMatchObject({ keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status' })
         await expect(toggle, 'the open Settings window follows without reopening').toHaveAttribute('aria-checked', 'true')
         await shot(page, 'settings-after-patch')
+        await modal.getByTestId('settings-category-sidebar').click()
+        await expect(fontSize, 'the person\'s unsaved edit stays').toHaveValue('16')
 
         await page.getByRole('button', { name: 'Save', exact: true }).click()
         await expect(modal).toHaveCount(0)
         await page.waitForTimeout(500)
-        expect(savedSettings(userDataDir), 'Save in the window opened before the PATCH keeps it').toMatchObject({ keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status' })
+        expect(savedSettings(userDataDir), 'Save in the window opened before the PATCH keeps it').toMatchObject({ keepSessionsAcrossRestarts: true, statusCommand: 'echo t489-status', fontSize: 16 })
 
         const before = path.join(dir, 'pid-before')
         const after = path.join(dir, 'pid-after')

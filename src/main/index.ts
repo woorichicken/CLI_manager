@@ -1355,6 +1355,7 @@ function commitSettings(settings: UserSettings): void {
     applySessionStatusSetting(settings)
     terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
     if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
+    usageTracker.setAlertSettings(getUsageAlertSettings())
 }
 
 const getControlApiSettings = (): ControlApiSettings => {

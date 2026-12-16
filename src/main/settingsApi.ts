@@ -38,6 +38,7 @@ const SIDEBAR_FONT_MAX = 18
 const PREVIEW_LINES_MIN = 1
 const PREVIEW_LINES_MAX = 10
 const LOOP_MS_MAX = 24 * 60 * 60 * 1000
+const LOOP_STOPPED_MIN_MS = 10_000
 const MAX_PATTERN = 500
 const EDITORS: EditorType[] = ['vscode', 'cursor', 'antigravity', 'custom']
 const HEADER_BUTTON_IDS = new Set<string>(HEADER_BUTTONS.map((button) => button.id))
@@ -106,7 +107,8 @@ function object(fields: Record<string, Check>, defaults: Record<string, unknown>
             const check = fields[field]
             if (!check) return bad(`has no field "${field}" (fields: ${Object.keys(fields).join(', ')})`)
             if (fieldValue === null) {
-                delete merged[field]
+                if (field in defaults) merged[field] = defaults[field]
+                else delete merged[field]
                 continue
             }
             const result = check(fieldValue, merged[field])
@@ -241,7 +243,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
                 countMode: oneOf(['settle', 'start'] as const),
                 debounceMs: integer(0, LOOP_MS_MAX),
                 customPattern: regex,
-                stoppedIdleMs: integer(0, LOOP_MS_MAX)
+                stoppedIdleMs: integer(LOOP_STOPPED_MIN_MS, LOOP_MS_MAX)
             },
             { ...DEFAULT_LOOP_DETECTION }
         )

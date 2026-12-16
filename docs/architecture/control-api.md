@@ -197,11 +197,14 @@ error until it has a row, and T488 counts the rows against the interface.
   with its own route (`400 other_route`, with `path`), a locked or read-only key (`403 setting_locked`, with `key` and
   `reason`) or a bad value (`400 bad_setting`, with `key`) refuses the whole patch and nothing is written. An object
   setting is merged one level deep (`{ "portFilter": { "enabled": false } }` keeps the range); `null` removes an optional
-  key so its default applies again. Answers the `GET` shape plus `changed` (keys whose saved value changed).
+  key so its default applies again, and on a field of an object setting brings that field's default back. `null` on
+  `controlApi` is refused (its defaults would switch the API back on). Answers the `GET` shape plus `changed` (keys whose saved value changed).
 - Saved and applied by the same step as Settings › Save (`commitSettings` in `main/index.ts`: status poller, «Keep
   Sessions Across Restarts» — the next new pty goes to the terminal daemon —, single-instance lock); loop detection goes
   through `LoopManager.setConfig`. Main then sends `settings-changed` `{ changed, settings }`: the main window and an open
-  Settings window take in those keys (`withChangedSettings`), so their next whole save keeps them. Saves made in a window
+  Settings window take in those keys (`withChangedSettings`), so their next whole save keeps them; the open Settings
+  window merges an object setting field by field against what it loaded, so an unsaved edit to another field stays.
+  Left: an API change that lands between the dialog's two saves of one Save (milliseconds) can still be undone by it. Saves made in a window
   are not echoed back.
 - Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
   (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
