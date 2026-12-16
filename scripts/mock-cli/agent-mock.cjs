@@ -21,6 +21,8 @@
  *   --claude-trust   start with Claude Code's folder-trust dialog: unnumbered options, cursor on
  *                    "No, exit" (arrows move it), Enter on "No" prints EXITED and quits —
  *                    the way the real one behaves (checked against Claude Code 2.1.286)
+ *   --start-log F    append "<epoch ms> <the id after --resume, or pid>" to F when it starts (T431)
+ *   --ready-ms N     wait N ms before drawing the first prompt, like an agent loading its MCP servers
  * Always: ESC followed by a character within 500ms is read as Alt+character and
  * dropped, the way terminal programs parse it.
  *
@@ -37,6 +39,8 @@ let enterDropsLeft = Number(argValue('--drop-enters') ?? 0)
 const CODEX_TRUST = process.argv.includes('--codex-trust')
 const CLAUDE_TRUST = process.argv.includes('--claude-trust')
 let codexUpdating = process.argv.includes('--codex-update')
+const START_LOG = argValue('--start-log')
+const READY_MS = Number(argValue('--ready-ms') ?? 0)
 const CODEX_UPDATE_DIALOG =
     '  ✨  Update available! 0.155.1 -> 0.159.2\r\n› 1. Update now (runs `brew upgrade --cask codex`)\r\n  2. Skip\r\n  3. Skip until next version\r\n  Press enter to continue\r\n'
 const CODEX_UPDATE_LINES = 5
@@ -251,9 +255,15 @@ process.stdin.on('data', (data) => {
 })
 process.stdin.resume()
 
-out('\x1b[?2004h')
-out('agent-mock ready\r\n')
-if (codexUpdating) out(CODEX_UPDATE_DIALOG)
-else if (trusting) out(TRUST_DIALOG)
-else if (claudeTrusting) drawClaudeTrust(false)
-else prompt()
+if (START_LOG) require('fs').appendFileSync(START_LOG, `${Date.now()} ${argValue('--resume') ?? process.pid}\n`)
+
+function start() {
+    out('\x1b[?2004h')
+    out('agent-mock ready\r\n')
+    if (codexUpdating) out(CODEX_UPDATE_DIALOG)
+    else if (trusting) out(TRUST_DIALOG)
+    else if (claudeTrusting) drawClaudeTrust(false)
+    else prompt()
+}
+if (READY_MS > 0) setTimeout(start, READY_MS)
+else start()

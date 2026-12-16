@@ -452,6 +452,8 @@ export interface ControlApiDeps {
     forkConversation?: (sessionId: string, request: ChatForkRequest, aiClient: string) => Promise<ChatForkResult>
     noteApiInput?: (sessionId: string, text: string, origin: { caller?: string; client?: string }, at: number) => void
     remoteInputRefusal?: (sessionId: string) => string | null
+    /** A restored session still waiting for its turn to start after a restart: it is let go now, and this input is refused. */
+    restoreRefusal?: (sessionId: string) => string | null
     remoteHosts?: () => RemoteHost[]
     remoteHostStore?: {
         add(input: RemoteHostInput, now?: number, addedBy?: 'api'): RemoteHostResult
@@ -1061,6 +1063,8 @@ export class ControlApiService {
         }
         const remoteRefusal = this.deps.remoteInputRefusal?.(sessionId)
         if (remoteRefusal) throw new ControlApiError(409, 'remote_disconnected', remoteRefusal)
+        const restoreRefusal = this.deps.restoreRefusal?.(sessionId)
+        if (restoreRefusal) throw new ControlApiError(409, 'restoring', restoreRefusal)
 
         if (input.text !== undefined && !input.force) {
             await this.deps.mirror.flush(sessionId)
