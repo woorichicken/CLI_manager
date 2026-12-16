@@ -2,6 +2,7 @@ import type { UserSettings } from '../../../shared/types'
 import { DEFAULT_QUICK_REPLIES } from '../../../shared/conversation'
 import { QuickReplyEditor } from './QuickReplyEditor'
 import { DictationLogSettings } from './DictationLogSettings'
+import { DictationLanguageSetting } from './DictationLanguageSetting'
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item, index) => item === b[index])
 
@@ -119,6 +120,7 @@ export function ChatViewSettings({ settings, setSettings }: { settings: UserSett
                     update={update}
                     toggle={toggle}
                 />
+                <DictationLanguageSetting locale={chat.dictationLocale ?? ''} update={update} />
             </div>
         </div>
     )

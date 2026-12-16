@@ -19,11 +19,39 @@ const log = (line) => {
 }
 const emit = (object) => process.stdout.write(`${JSON.stringify(object)}\n`)
 const command = process.argv[2] || 'status'
-log(command)
+const localeAt = process.argv.indexOf('--locale')
+const localeArg = localeAt > 0 && process.argv[localeAt + 1] ? process.argv[localeAt + 1] : ''
+const effectiveLocale = localeArg || 'ko_KR'
+const unsupportedLocales = new Set(
+    (process.env.FAKE_DICTATION_UNSUPPORTED_LOCALES || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+)
+const isSupportedLocale = mode !== 'unsupported' && !unsupportedLocales.has(effectiveLocale)
+log(localeArg ? `${command} --locale ${localeArg}` : command)
+
+if (command === 'locales') {
+    const custom = process.env.FAKE_DICTATION_LOCALES
+    const locales = custom
+        ? JSON.parse(custom)
+        : [
+              { id: 'en_US', label: 'English (United States)' },
+              { id: 'ja_JP', label: 'Japanese (Japan)' },
+              { id: 'ko_KR', label: 'Korean (South Korea)' }
+          ]
+    emit({ type: 'locales', systemLocale: 'ko_KR', locales })
+    process.exit(0)
+}
 
 if (command === 'status') {
-    emit({ type: 'status', supported: true, onDevice: mode !== 'unsupported', locale: 'ko_KR', speech: 'authorized', mic: 'authorized' })
+    emit({ type: 'status', supported: true, onDevice: isSupportedLocale, locale: effectiveLocale, speech: 'authorized', mic: 'authorized' })
     process.exit(0)
+}
+
+if (!isSupportedLocale) {
+    emit({ type: 'error', code: 'unsupported', message: `This Mac cannot recognize speech on the device for ${effectiveLocale}.` })
+    process.exit(2)
 }
 
 if (mode === 'mic_denied') {
@@ -57,7 +85,7 @@ function silentWav() {
     return buffer
 }
 
-emit({ type: 'listening', locale: 'ko_KR' })
+emit({ type: 'listening', locale: effectiveLocale })
 let heard = 0
 /** in `pause` mode the recognizer's result restarts after this many words */
 const PAUSE_AFTER = 2

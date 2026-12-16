@@ -521,6 +521,8 @@ export interface ChatPreferences {
     dictationLog?: boolean
     /** With the log on, also keep each run's sound (7 days). Default off. */
     dictationLogAudio?: boolean
+    /** Language locale for Chat dictation (e.g. "en_US", "ko_KR"). Absent/empty: follow Mac language. */
+    dictationLocale?: string
     /**
      * Every work block starts folded, the running one too — only one that waits on the person opens
      * (fb 4c6ea086). Off: the running block opens, as in ovis by default. Default on.
