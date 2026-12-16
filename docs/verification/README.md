@@ -59,6 +59,7 @@ P3 는 유닛·스모크로 충분하다 — E2E 를 더 쓰지 않는다. P2 �
   「CI 초록」이 그 기능을 증명하지 않는다. 증명 칸 명령을 로컬에서 돌린다.
 - **새 시험이 고침을 잡는지(옛 코드에서 실패) 보이는 일은 커밋한 뒤에 한다.** 옛 코드는 `git worktree add <tmp> origin/main` 을 빌드해 `CLIMANAGER_TEST_APP_ROOT=<tmp>`(helpers 가 그 폴더의 `out/` 를 띄움)로, 고침 하나만 빼 보는 돌연변이는 커밋 뒤 고쳐 빌드·실행하고 `git checkout HEAD -- <파일>` 로 되돌린다.
   커밋 전에 `git checkout -- <파일>` 로 돌연변이를 지우면 그 파일의 안 커밋한 고침도 같이 지워진다(2026-12-16 settings-api — Settings.tsx 고침 둘을 다시 적용).
+  새 API 필드를 단언하는 시험은 옛 빌드에서 그 필드가 없어서 먼저 실패해, 고친 동작이 옛 빌드에서 틀렸는지는 안 보인다. 필드 단언을 뺀 임시 사본(`sed`, 끝나면 지움)으로 한 번 더 돌려 동작 실패를 본다(2026-12-16 #381 — 옛 빌드의 `409 exited`).
 - 알려진 빨간불·CI 제외: `t2`·`t3`(녹화 fixture 가 gitignore — `docs/found-defects.md`).
 - **릴리즈 사전 점검은 맥미니(Node 25 · 더 느림)에서 돈다** — 맥북 초록이 거기서도 초록이라는 뜻이 아니다(v1.52.0 에서 T490·T491 이 맥북 7/7 통과, 맥미니 실패).
   - Node 25 는 `--localstorage-file` 없이도 전역 `localStorage` 가 있고 `getItem` 이 없다. 유닛 시험의 대역은 「있나」가 아니라 `getItem` 이 함수인지로 판정한다 — `tests/terminal/fixtures/memory-local-storage.ts` 를 먼저 import 한다.
