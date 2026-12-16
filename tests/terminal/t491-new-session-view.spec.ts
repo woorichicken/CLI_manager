@@ -8,7 +8,7 @@ import type { TerminalSession, TerminalTemplate, Workspace } from '../../src/sha
 /**
  * T491 — new agent sessions open on Chat by default (2026-12-16), the terminal is the fallback and a choice.
  *
- *  - nothing saved: a template on Default (no «Open in») and a Control API `command: "claude"` open on Chat; a template
+ *  - nothing saved: a template on Default (no «Open in»), a Codex template and a Control API `command: "claude"` open on Chat; a template
  *    on Terminal, a shell template and a session that already existed stay on the terminal
  *  - a startup question (Claude's folder trust) shows as a card in the Chat
  *  - an agent that never starts (the stand-in quits at once) goes back to its terminal after the two checks
@@ -25,6 +25,7 @@ const LABEL = process.env.T491_LABEL ?? 'run'
 const DEFAULT_TPL: TerminalTemplate = { id: 'tpl-t491-default', name: 'T491Default', icon: 'terminal', description: '', command: 'claude' }
 const TERMINAL_TPL: TerminalTemplate = { id: 'tpl-t491-term', name: 'T491Term', icon: 'code', description: '', command: 'claude', openIn: 'terminal' }
 const DEAD_TPL: TerminalTemplate = { id: 'tpl-t491-dead', name: 'T491Dead', icon: 'bug', description: '', command: 'claude --die' }
+const CODEX_TPL: TerminalTemplate = { id: 'tpl-t491-codex', name: 'T491Codex', icon: 'code', description: '', command: 'codex' }
 const SHELL_TPL: TerminalTemplate = { id: 'tpl-t491-shell', name: 'T491Shell', icon: 'play', description: '', command: 'echo T491-SHELL' }
 const OLD = { id: 's-t491-old', name: 'T491OLD' }
 
@@ -50,6 +51,14 @@ function makeSandbox(): { root: string; home: string; claudeDir: string; bin: st
         `require(${JSON.stringify(CHAT_MOCK)})`
     ].join('\n'))
     fs.chmodSync(fake, 0o755)
+    // Codex writes no conversation before the first message: the Chat waits on main's «agent pending» (T413 R3)
+    const codex = path.join(bin, 'codex')
+    fs.writeFileSync(codex, [
+        `#!${process.execPath}`,
+        `process.argv = [process.argv[0], ${JSON.stringify(CHAT_MOCK)}, '--agent', 'codex', '--transcript', ${JSON.stringify(path.join(root, 'codex-out.jsonl'))}]`,
+        `require(${JSON.stringify(CHAT_MOCK)})`
+    ].join('\n'))
+    fs.chmodSync(codex, 0o755)
     return { root, home, claudeDir, bin, project }
 }
 
@@ -85,7 +94,7 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
             }
         ],
         {
-            customTemplates: [DEFAULT_TPL, TERMINAL_TPL, DEAD_TPL, SHELL_TPL],
+            customTemplates: [DEFAULT_TPL, TERMINAL_TPL, DEAD_TPL, SHELL_TPL, CODEX_TPL],
             // the helpers seed Terminal for the older tests: this one runs with nothing saved, the app's own default
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 }, newSessionView: undefined },
             env: {
@@ -132,6 +141,12 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     await expect.poll(() => sessionsOf(userDataDir).find((s) => s.id === plain.id)?.openInChat).toBeUndefined()
     await shot('default-chat')
 
+    // --- Codex: Chat once main sees it waiting for its first message, and the start-up checks leave it there ---
+    const codex = await fromMenu(CODEX_TPL)
+    await expect.poll(() => storedView(page, codex.id)).toBe('chat')
+    await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'chat', { timeout: 60_000 })
+    await expect(chat.getByTestId('chat-composer')).toBeVisible({ timeout: 30_000 })
+
     // --- a template on Terminal, and a shell template: the terminal -------------------------------
     const term = await fromMenu(TERMINAL_TPL)
     expect(term.openInChat).toBeUndefined()
@@ -177,6 +192,7 @@ test('T491 new agent sessions open on Chat by default — the terminal is the fa
     await expect(page.getByTestId('view-toggle')).toHaveAttribute('data-mode', 'terminal')
     // a live agent's session was not touched by the same checks
     expect(await storedView(page, plain.id)).toBe('chat')
+    expect(await storedView(page, codex.id)).toBe('chat')
 
     // --- the person's choice: Settings › Chat «Open new sessions in» → Terminal ----------------------
     await page.locator('button[title^="Settings"]').first().click()
