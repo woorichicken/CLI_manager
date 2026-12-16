@@ -408,6 +408,22 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } }
     },
     {
+        name: 'get_settings',
+        description:
+            "This Mac's CLI Manager settings (the Settings window): each key's saved value (null: the app's default applies), whether the API may change it (`keys[key].access` open · locked · read-only, with the reason), and the settings that have routes of their own (`elsewhere`: remote hosts, «Sessions from other Macs», the Claude account on this Mac). Holds no secret.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'update_settings',
+        description:
+            "Changes CLI Manager settings, like pressing Save in the Settings window: only the keys sent, all or nothing, applied at once and followed by the open windows. An object setting (portFilter, loopDetection, usageAlerts, controlApi …) is merged one level deep; null removes a key so its default applies again. A locked or read-only key refuses the whole change (setting_locked, with the reason); a bad value too (bad_setting). Call get_settings first for the keys.",
+        inputSchema: {
+            type: 'object',
+            properties: { settings: { type: 'object', description: 'Keys to change, e.g. { "portMonitorEnabled": false, "keepSessionsAcrossRestarts": true }.' } },
+            required: ['settings']
+        }
+    },
+    {
         name: 'claude_account_on_this_mac',
         description:
             "The Claude account new local sessions on this Mac start with (Settings › Agents «Claude account on this Mac») — for a Mac whose keychain has no Claude login. The shell of each new session reads ~/.config/climanager-tokens/token-<name> (a setup token from `claude setup-token`); the app keeps only the name. Without account it only reads the choice; account \"none\" sets none (this Mac's own login), any other value sets that name. Open sessions keep what they started with.",
@@ -851,6 +867,13 @@ async function callTool(
         case 'sessions_from_other_macs': {
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
+        }
+        case 'get_settings':
+            return JSON.stringify(service.getSettings(), null, 1)
+        case 'update_settings': {
+            const settings = args.settings
+            if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
+            return JSON.stringify(service.updateSettings(settings), null, 1)
         }
         case 'claude_account_on_this_mac': {
             const account = str(args, 'account')

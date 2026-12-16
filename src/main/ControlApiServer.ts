@@ -296,7 +296,7 @@ export class ControlApiServer {
                 }
 
                 let body: Record<string, unknown> = {}
-                if (method === 'POST') {
+                if (method === 'POST' || method === 'PATCH') {
                     const raw = await this.readBody(req)
                     if (raw.trim()) {
                         try {
@@ -524,6 +524,9 @@ export class ControlApiServer {
             route('POST', '/v1/hosts/:host/check', ({ params }) => service.checkRemoteHost(params.host)),
             route('GET', '/v1/sessions-from-other-macs', () => service.sessionsFromOtherMacs()),
             route('POST', '/v1/sessions-from-other-macs', ({ body }) => service.setSessionsFromOtherMacs(body)),
+            route('GET', '/v1/settings', () => service.getSettings()),
+            route('PATCH', '/v1/settings', ({ body }) => service.updateSettings(body)),
+            route('POST', '/v1/settings', ({ body }) => service.updateSettings(body)),
             route('GET', '/v1/claude-account', () => service.localClaudeAccount()),
             route('POST', '/v1/claude-account', ({ body }) => service.setLocalClaudeAccount(body)),
             route('GET', '/v1/inbox', ({ query }) => {

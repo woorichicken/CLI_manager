@@ -6,7 +6,7 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
 import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
@@ -821,6 +821,17 @@ const controlApiService = new ControlApiService({
     },
     localClaudeAccount,
     remoteClaudeAccount: remoteClaudeAccountFor,
+    settings: {
+        get: () => store.get('settings') as UserSettings | undefined,
+        commit: (next, changed, previous) => {
+            commitSettings(next)
+            if (changed.includes('loopDetection')) loopManager.setConfig({ ...DEFAULT_LOOP_DETECTION, ...(next.loopDetection ?? {}) })
+            // Settings › Agents hands alerts to the tracker at once (set-usage-alerts), not on Save
+            if (changed.includes('usageAlerts')) usageTracker.setAlertSettings(getUsageAlertSettings())
+            // window-made saves are not echoed back; this one is, so the windows' copies of the settings follow it
+            broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
+        }
+    },
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked
@@ -1338,6 +1349,14 @@ function applySessionStatusReasons(): void {
 function applySessionStatusSetting(settings: UserSettings | undefined): void {
     statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
     applySessionStatusReasons()
+}
+
+/** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
+function commitSettings(settings: UserSettings): void {
+    store.set('settings', settings)
+    applySessionStatusSetting(settings)
+    terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
+    if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -3028,10 +3047,7 @@ app.whenReady().then(async () => {
         // badge); a Settings window opened before that must not save its old value back.
         const savedPhone = (store.get('settings') as UserSettings | undefined)?.phone
         if (savedPhone) settings = { ...settings, phone: savedPhone }
-        store.set('settings', settings)
-        applySessionStatusSetting(settings)
-        terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
-        if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
+        commitSettings(settings)
         return true
     })
 

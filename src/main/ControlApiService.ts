@@ -51,6 +51,7 @@ import { checkInboxInput, InboxStore } from './InboxStore'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 import { hookSaysRunning } from './hookRunning'
+import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
 
 const DEFAULT_QUIET_MS = 1500
 
@@ -467,6 +468,8 @@ export interface ControlApiDeps {
     /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
     localClaudeAccount?: { view(): LocalClaudeAccountView; set(input: unknown): { ok: true; view: LocalClaudeAccountView } | { ok: false } }
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
+    /** The saved UserSettings and the same apply step as Settings › Save (rule 2026-12-16). */
+    settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[], previous: Partial<UserSettings>): void }
     loops?: () => LoopState
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
@@ -1499,6 +1502,43 @@ export class ControlApiService {
         return { enabled: this.otherMacsSwitch().set(enabled).enabled }
     }
 
+    /** `GET /v1/settings`: each setting's saved value (null: the default applies), whether the API may change it, and the settings with routes of their own. */
+    getSettings(): ApiSettingsView {
+        const store = this.settingsStore()
+        return { settings: settingValues(store.get()), keys: settingKeysView(), elsewhere: this.settingsElsewhere() }
+    }
+
+    /** `PATCH /v1/settings`: only the keys sent; all or nothing. Saved and applied as Settings › Save does, and the open windows follow. */
+    updateSettings(body: unknown): ApiSettingsView & { changed: string[] } {
+        const store = this.settingsStore()
+        const result = applySettingsPatch(store.get(), body)
+        if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
+        if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
+        return { ...this.getSettings(), changed: result.changed }
+    }
+
+    private settingsStore(): NonNullable<ControlApiDeps['settings']> {
+        if (!this.deps.settings) throw new ControlApiError(503, 'unavailable', 'Settings are not available in this build.')
+        return this.deps.settings
+    }
+
+    private settingsElsewhere(): ApiSettingElsewhere[] {
+        const valueOf: Record<string, () => unknown> = {
+            sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
+            claudeAccountOnThisMac: () => this.localClaudeAccount(),
+            remoteHosts: () => this.listRemoteHosts()
+        }
+        return SETTINGS_ELSEWHERE.map((entry) => {
+            let value: unknown = null
+            try {
+                value = valueOf[entry.name]?.() ?? null
+            } catch {
+                value = null
+            }
+            return { ...entry, value }
+        })
+    }
+
     /** `GET /v1/claude-account`: the account new local sessions start with — its name and whether its file is there. */
     localClaudeAccount(): LocalClaudeAccountView {
         return this.localAccountSetting().view()
@@ -2225,6 +2265,20 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         addedBy: host.addedBy === 'api' ? 'api' : 'user',
         runsCliManager: host.runsCliManager === true
     }
+}
+
+export interface ApiSettingElsewhere {
+    name: string
+    setting: string
+    path: string
+    mcp: string
+    value: unknown
+}
+
+export interface ApiSettingsView {
+    settings: Record<string, unknown>
+    keys: Record<string, SettingKeyView>
+    elsewhere: ApiSettingElsewhere[]
 }
 
 export interface ApiRemoteClaudeAccount {
