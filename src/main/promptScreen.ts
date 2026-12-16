@@ -74,6 +74,8 @@ const TAB_BAR_ASK = /^Ask\s{2,}\S.*\s{2,}Submit$/
 /** 2.1.348's review lists each answer as «Header:  answer» under that bar */
 const ASK_REVIEW_ANSWER = /^(.+?):\s{2,}(.+)$/
 const isTabBar = (line: string): boolean => TAB_BAR.test(line) || TAB_BAR_ASK.test(line)
+/** 2.1.348's header over one question: «Ask · 색깔» */
+const ASK_HEADER = /^Ask · \S/
 
 /** One question's header over it: ` ☐ Color ` (2.1.312, 2.1.322) — several questions draw TAB_BAR instead */
 const QUESTION_HEADER = /^[☐☒☑✔]\s+\S/
@@ -601,7 +603,7 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
  * Not the review of the answers nor a plan approval: their question is a row of its own under more rows.
  */
 function claudeQuestionRows(above: string[]): number {
-    const header = findLast(above, (line) => isTabBar(line.trim()) || QUESTION_HEADER.test(line.trim()))
+    const header = findLast(above, (line) => isTabBar(line.trim()) || QUESTION_HEADER.test(line.trim()) || ASK_HEADER.test(line.trim()))
     if (header < 0 || header === above.length - 1) return -1
     const block = above.slice(header + 1).map((line) => line.trim())
     if (block.length > QUESTION_WRAP_ROWS * 2 || block.some((line) => REVIEW_QUESTION.test(line) || PLAN_QUESTION.test(line))) return -1

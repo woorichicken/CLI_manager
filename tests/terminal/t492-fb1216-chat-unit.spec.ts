@@ -68,6 +68,29 @@ test.describe('T492 4611b9d2 Claude Code 2.1.348 questions are cards', () => {
         expect(readPrompt(['⏺ Ask  them both   Submit', '', '  1. Submit answers', '  2. Cancel', '', '─'.repeat(40), '❯ ', '─'.repeat(40)], 'claude')).toBeNull()
     })
 
+    test('one question: «Ask · 색깔» over it, no tabs; the typed answer goes down to its row, types, Enter (recorded)', () => {
+        const menu = readPrompt(screen('claude-2.1.348-ask-single.txt'), 'claude')!
+        expect(menu.kind).toBe('question')
+        expect(menu.question).toBe('어떤 색이 좋아요?')
+        expect(menu.steps).toBeUndefined()
+        expect(menu.options.map((option) => [option.label, option.custom ?? false])).toEqual([['빨강', false], ['파랑', false], ['Type something else', true]])
+        // recorded: ↓ ↓ on «Type something else», the words typed into its row, Enter → «어떤 색이 좋아요? → 보라색»
+        expect(answerSteps(menu, { signature: menu.signature, customText: '보라색' })).toEqual([{ key: KEYS.down }, { key: KEYS.down }, { text: '보라색' }, { key: KEYS.enter }])
+        expect(readPrompt(screen('claude-2.1.348-ask-single-typed.txt'), 'claude')?.options.at(-1)?.label).toBe('보라색')
+        expect(readPrompt(screen('claude-2.1.348-ask-single-answered.txt'), 'claude')).toBeNull()
+    })
+
+    test('a multiple choice: tick boxes and the Submit row, Enter ticks (recorded)', () => {
+        const menu = readPrompt(screen('claude-2.1.348-ask-multi.txt'), 'claude')!
+        expect(menu.question).toBe('어떤 과일을 살까요?')
+        expect(menu.multi).toBe(true)
+        expect(menu.options.map((option) => [option.label, option.checked])).toEqual([['사과', false], ['바나나', false], ['딸기', false], ['Type something else', false]])
+        expect(menu.submitRow).toEqual({ label: 'Submit', selected: false, after: 3 })
+        expect(menu.answerable).toBe(true)
+        expect(answerSteps(menu, { signature: menu.signature, optionIndices: [0] })).toEqual([{ key: KEYS.enter }, { key: KEYS.down }, { key: KEYS.down }, { key: KEYS.down }, { key: KEYS.down }, { key: KEYS.enter }])
+        expect(readPrompt(screen('claude-2.1.348-ask-multi-ticked.txt'), 'claude')!.options.map((option) => option.checked)).toEqual([true, false, false, false])
+    })
+
     test('the 2.1.336 screens read as before', () => {
         const first = readPrompt(screen('claude-2.1.336-ask-two-tabs-q1.txt'), 'claude')!
         expect(first.steps?.map((step) => step.label)).toEqual(['이름표 모양', '붙일 범위', 'Submit'])

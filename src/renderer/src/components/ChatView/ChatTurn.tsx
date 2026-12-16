@@ -90,8 +90,11 @@ export const ChatTurn = memo(function ChatTurn({
                         <div key={`a-${segment.start}`} data-testid="chat-answer">
                             {segment.parts.map((part, partIndex) =>
                                 part.error ? (
-                                    <div key={partIndex} className="chat-api-error" data-chat-api-error role="alert">
-                                        <AlertTriangle size={14} aria-hidden="true" />
+                                    // the look of Codex's «Turn failed» notice (TurnParts): the same failure, the same mark
+                                    <div key={partIndex} className="chat-notice is-error" data-testid="chat-api-error" data-chat-api-error role={last ? 'alert' : 'note'}>
+                                        <span className="chat-notice-source">
+                                            <AlertTriangle size={11} aria-hidden="true" /> Turn failed
+                                        </span>
                                         <Markdown>{part.text}</Markdown>
                                     </div>
                                 ) : (
