@@ -1427,7 +1427,9 @@ export class ConversationService {
         if (agentOf(this.deps.session(sessionId)) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
         await this.deps.mirror.flush(sessionId)
-        const box = this.deps.mirror.inputBox(sessionId)
+        const mirror = this.deps.mirror
+        if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
+        const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:

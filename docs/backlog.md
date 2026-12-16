@@ -19,6 +19,22 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 폰 — 다른 세션 알림(droplet)이 Chat 첫 줄을 6초 덮는다
+- Discovered: 2026-12-17 mobile-ux-1217 — T498 캡처 `before-02-chat-bottom`·`-03-chat-top`·`-15-offline`.
+- Evidence: `phone-droplet` 이 머리 바로 아래 위에 떠(오버레이) 대화 맨 위 말풍선·끊김 띠를 `DROPLET_HOLD_MS`(6초) 동안 가린다. 누르면 그 세션으로, ✕ 로 닫힌다.
+- Why deferred: 6초 뒤 사라지고 ✕ 가 있다. 이번 범위(답하기·끊김 표시)와 다른 자리 문제.
+- Trigger: 「알림이 글을 가린다」 제보 한 건, 또는 끊김 띠가 알림에 가려 놓친 일.
+- Fix direction: 알림을 머리 아래 흐름에 넣어(내용을 밀어 내림) 덮지 않거나, 끊김 띠가 있을 때는 알림을 그 아래에 둔다. 390 캡처로 전후.
+- Owner: 없음
+
+### 폰 — Terminal 보기가 Mac 크기로 줄어 위쪽이 비고 글자가 작다
+- Discovered: 2026-12-17 mobile-ux-1217 — T498 `before-10-terminal`(103×41)·`-11-shell`(112×41).
+- Evidence: 폭 맞춤이라 글자가 약 7px, 41줄 중 쓴 줄은 아래 몇 줄인데 위 2/3 가 빈 칸으로 남는다. 결정 0009 가 폰의 터미널 크기 바꾸기를 막아 다시 그릴 수 없다.
+- Why deferred: 크기는 결정 0009 몫. 읽기는 Chat 과 `phone-terminal-fit`(가로 밀기)·확대로 한다.
+- Trigger: 폰 Terminal 을 읽기 어렵다는 제보, 또는 0009 를 다시 볼 때.
+- Fix direction: 빈 위쪽을 접고(마지막 내용 줄까지만 높이) 셸 세션은 확대 모드를 기본으로. 크기 자체는 결정부터.
+- Owner: 없음
+
 ### Chat 질문 카드 — 질문이 8줄을 넘으면 키 안내가 질문 자리에 온다
 - Discovered: 2026-12-16 fb-1216(PR #384) — 2.1.348 질문 화면을 읽게 고치며 본 `promptScreen.ts` `claudeQuestionRows`.
 - Evidence: 머리(탭줄·`Ask · …`) 아래 질문 줄이 `QUESTION_WRAP_ROWS * 2`(8)를 넘으면 -1 을 돌려, 4611b9d2 와 같은 증상(카드 질문 = 키 안내)이 된다. 좁은 칸이나 긴 질문에서 난다. 실제로 본 적은 없다.

@@ -160,30 +160,17 @@ export function SessionScreen({
                     </button>
                 )}
                 <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" />
-                <span className="phone-header-title" data-testid="phone-session-title">
-                    {role === 'drive' ? (
-                        <button type="button" className="phone-title-button" title="Rename this session" data-testid="phone-session-rename" onClick={() => setRenaming(true)}>
-                            {shownName}
-                        </button>
-                    ) : (
-                        shownName
-                    )}
-                    {session.host && (
-                        <>
-                            {' '}
-                            <PhoneHostTag host={session.host} state={session.hostState} />
-                        </>
-                    )}
-                    {offline && (
-                        <span className="phone-header-offline" data-testid="phone-header-offline">
-                            {' '}· Reconnecting…
-                        </span>
-                    )}
-                    {!offline && refreshing && (
-                        <span className="phone-header-refreshing" data-testid="phone-header-refreshing">
-                            {' '}<span className="phone-spinner" aria-hidden="true" /> Refreshing…
-                        </span>
-                    )}
+                <span className="phone-header-title">
+                    <span className="phone-header-name" data-testid="phone-session-title">
+                        {role === 'drive' ? (
+                            <button type="button" className="phone-title-button" title="Rename this session" data-testid="phone-session-rename" onClick={() => setRenaming(true)}>
+                                {shownName}
+                            </button>
+                        ) : (
+                            shownName
+                        )}
+                    </span>
+                    <HeaderStatusLine session={session} />
                 </span>
                 {/* a device that may type gets it always, so an empty session's first memo can be written here */}
                 {(role === 'drive' || session.memoPages !== undefined) && (
@@ -228,6 +215,7 @@ export function SessionScreen({
                 )}
             </header>
             {fallbackBanner}
+            <ConnectionStrip offline={offline} refreshing={refreshing} fallback={fallbackBanner !== null} />
             <div className="phone-session-body">
                 {memoOpen && <PhoneMemoPanel sessionId={session.id} name={shownName} canWrite={role === 'drive'} onClose={() => setMemoOpen(false)} />}
                 {renaming && (
@@ -318,4 +306,42 @@ export function SessionScreen({
             )}
         </div>
     )
+}
+
+const HEADER_STATE_WORDS: Partial<Record<PhoneSessionState, string>> = {
+    waiting: 'Needs you',
+    working: 'Working…',
+    done: 'Finished',
+    error: 'Turn failed',
+    stopped: 'Not running',
+    exited: 'Exited'
+}
+
+export function HeaderStatusLine({ session }: { session: PhoneSession }) {
+    const words = HEADER_STATE_WORDS[session.state]
+    if (!words && !session.host) return null
+    return (
+        <span className="phone-header-sub" data-testid="phone-header-status" data-state={session.state}>
+            {words && <span className={`phone-header-state phone-header-state-${session.state}`}>{words}</span>}
+            {session.host && <PhoneHostTag host={session.host} state={session.hostState} />}
+        </span>
+    )
+}
+
+function ConnectionStrip({ offline, refreshing, fallback }: { offline: boolean; refreshing: boolean; fallback: boolean }) {
+    if (offline && !fallback) {
+        return (
+            <div className="phone-offline phone-session-strip" role="status" data-testid="phone-header-offline">
+                Reconnecting to the Mac…
+            </div>
+        )
+    }
+    if (!offline && refreshing) {
+        return (
+            <div className="phone-refreshing phone-session-strip" role="status" data-testid="phone-header-refreshing">
+                <span className="phone-spinner" aria-hidden="true" /> Refreshing…
+            </div>
+        )
+    }
+    return null
 }
