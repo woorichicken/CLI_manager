@@ -13,7 +13,7 @@ import {
 } from '../shared/remoteHosts'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
-import { templateOpensInChat } from '../shared/agentCommand'
+import { newSessionOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import type { LoopTypeResult } from './CronService'
@@ -441,6 +441,8 @@ export function localDateKey(date = new Date()): string {
 
 export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
+    /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
+    aliasesReady?: () => Promise<void>
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -790,6 +792,7 @@ export class ControlApiService {
         } else if (input.remoteCwd !== undefined) {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
+        if (command && !remote) await this.deps.aliasesReady?.().catch(() => undefined)
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
         if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
@@ -836,7 +839,7 @@ export class ControlApiService {
             type: 'regular',
             ...(remote ? { remote } : command ? { initialCommand: command } : {}),
             ...(template ? { templateId: template.id } : {}),
-            ...(!remote && template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
+            ...(this.opensInChat(command, template?.openIn, Boolean(remote)) ? { openInChat: true } : {}),
             ...(input.aiMark === false ? {} : { aiControl: { client: input.client, since: Date.now() } }),
             ...(input.fromOtherMac ? { fromOtherMac: input.fromOtherMac } : {}),
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
@@ -934,7 +937,8 @@ export class ControlApiService {
             cliToolName: input.agent,
             cliCommand: input.cliCommand,
             ...(parent.sessionFolderId ? { sessionFolderId: parent.sessionFolderId } : {}),
-            ...(parent.templateId ? { templateId: parent.templateId } : {})
+            ...(parent.templateId ? { templateId: parent.templateId } : {}),
+            ...(this.opensInChat(input.command, parent.templateId ? this.findTemplate(parent.templateId)?.openIn : undefined, false) ? { openInChat: true } : {})
         }
         this.deps.mirror.attach(session.id)
         const workspaces = this.workspaces()
@@ -2017,6 +2021,11 @@ export class ControlApiService {
         const templates = (this.deps.store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
         const needle = nameOrId.trim().toLowerCase()
         return templates.find((t) => t.id === nameOrId) ?? templates.find((t) => t.name.trim().toLowerCase() === needle)
+    }
+
+    private opensInChat(command: string | undefined, templateOpenIn: string | undefined, remote: boolean): boolean {
+        const appView = (this.deps.store.get('settings') as UserSettings | undefined)?.newSessionView
+        return newSessionOpensInChat({ command, templateOpenIn, appView, remote, resolveAlias: this.deps.resolveAlias })
     }
 
     private resolveCommand(template?: string, command?: string): string | undefined {

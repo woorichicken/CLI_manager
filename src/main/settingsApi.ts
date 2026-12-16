@@ -178,6 +178,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     terminalFileLinks: { access: 'open', check: boolean },
     terminalLinkSchemes: { access: 'open', check: linkSchemes },
     keepSessionsAcrossRestarts: { access: 'open', check: boolean },
+    newSessionView: { access: 'open', check: oneOf(['chat', 'terminal'] as const) },
     statusCommand: { access: 'open', check: text() },
     statusActionCommand: { access: 'open', check: text() },
     portFilter: {

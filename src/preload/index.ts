@@ -445,6 +445,7 @@ const api = {
         return () => ipcRenderer.removeListener('session-relations', listener)
     },
     clearOpenInChat: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('clear-open-in-chat', sessionId),
+    sessionShellInFront: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('session-shell-in-front', sessionId),
     addSessionRelation: (from: string, to: string): Promise<boolean> => ipcRenderer.invoke('add-session-relation', from, to),
     removeSessionRelation: (a: string, b: string): Promise<boolean> => ipcRenderer.invoke('remove-session-relation', a, b),
     getSessionFolders: (): Promise<SessionFolder[]> => ipcRenderer.invoke('get-session-folders'),

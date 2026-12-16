@@ -25,7 +25,7 @@ import { RemoteConnectionBar } from './components/RemoteConnectionBar'
 import { ChatFilePreview } from './components/ChatFilePreview'
 import { isAgentSession, setAgentPending, useAgentPendingVersion } from './utils/agentSession'
 import { startRemoteSessionStates } from './hooks/useRemoteSessionStates'
-import { applyOpenInChat, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
+import { applyOpenInChat, watchOpenInChatStart, getSessionViewMode, setSessionPeek, setSessionViewMode } from './hooks/useSessionViewMode'
 import { sendChatCommand } from './components/ChatView/chatContext'
 import { HandoffNoticeToast } from './components/ChatView/HandoffNoticeToast'
 import { showHandoffNotice } from './components/ChatView/draftHandoff'
@@ -176,10 +176,14 @@ function App() {
     const sessionRelations = useSessionRelations()
     // the Chat composer's `@` menu names sessions: it reads this list from a module store, not through props
     useEffect(() => setSessionCatalog({ workspaces, relations: sessionRelations }), [workspaces, sessionRelations])
-    // a session made from a template that opens in Chat starts on Chat (once)
+    // a new agent session starts on Chat (once) — and goes back to its terminal if the agent never started
     useEffect(() => {
         if (workspaces.length === 0) return
-        for (const id of applyOpenInChat(workspaces.flatMap(workspace => workspace.sessions ?? []))) void window.api.clearOpenInChat(id)
+        const mainWindow = new URLSearchParams(window.location.search).get('mode') !== 'fullscreen'
+        for (const id of applyOpenInChat(workspaces.flatMap(workspace => workspace.sessions ?? []))) {
+            void window.api.clearOpenInChat(id)
+            if (mainWindow) watchOpenInChatStart(id, () => window.api.sessionShellInFront(id))
+        }
     }, [workspaces])
 
     // The session the user is looking at: the focused split pane, else the active tab. One place reports it
