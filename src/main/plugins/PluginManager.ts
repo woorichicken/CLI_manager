@@ -66,6 +66,8 @@ export interface PluginManagerOptions {
     dataRoot: string
     feedbackRoot?: string
     onChange: () => void
+    /** fired after a successful restart so open panel frames reload too (tab, split pane, API) */
+    onRestart?: (id: string) => void
     spawner?: Spawner
     now?: () => number
 }
@@ -191,11 +193,14 @@ export class PluginManager {
         if (!record) return { status: 'refused', message: 'No such plugin' }
         this.stopPlugin(id)
         this.live.delete(id)
-        if (this.stored.enabled && record.enabled) await this.startPlugin(record)
+        const shouldStart = this.stored.enabled && record.enabled
+        if (shouldStart) await this.startPlugin(record)
         this.options.onChange()
         // a start that left it broken or incompatible is not a restart: the header button shows why (fb-1201 r3)
         const problem = this.live.get(id)?.problem
-        return problem ? { status: 'refused', message: problem.reason } : { status: 'ok' }
+        if (problem) return { status: 'refused', message: problem.reason }
+        if (shouldStart) this.options.onRestart?.(id)
+        return { status: 'ok' }
     }
 
     previewFolder(folder: unknown): Promise<PluginPreviewResult> {

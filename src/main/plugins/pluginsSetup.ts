@@ -31,12 +31,16 @@ export function setupPlugins(store: PluginStore, sessionLookup: (id: string) => 
     const broadcast = (): void => {
         for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('plugins-changed')
     }
+    const broadcastRestart = (pluginId: string): void => {
+        for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('plugin-restarted', pluginId)
+    }
     const manager = new PluginManager({
         store,
         installer,
         appVersion: app.getVersion(),
         dataRoot: path.join(userData, 'plugin-data'),
-        onChange: broadcast
+        onChange: broadcast,
+        onRestart: broadcastRestart
     })
 
     protocol.handle(PLUGIN_SCHEME, (request) => servePluginPanel(request.url, request.method, manager.panelTokens))

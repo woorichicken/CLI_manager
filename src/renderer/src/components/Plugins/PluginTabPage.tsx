@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { Columns2, Puzzle, RefreshCcwDot, RotateCw, X } from 'lucide-react'
 import { PluginPanelView } from './PluginPanelView'
@@ -23,6 +23,11 @@ interface PluginTabPageProps {
  */
 export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlockedReason, onClose }: PluginTabPageProps) {
     const [reloadKey, setReloadKey] = useState(0)
+    useEffect(() => {
+        return window.api.onPluginRestarted((restartedId) => {
+            if (restartedId === pluginId) setReloadKey((value) => value + 1)
+        })
+    }, [pluginId])
     /** «Restart» (fb-1201 1b25118b): the plugin's server stopped and started again, then the page reloaded — what a
      *  plugin author needs after editing a folder plugin. Reload alone only loads the page again. */
     const [restart, setRestart] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
@@ -32,7 +37,6 @@ export function PluginTabPage({ pluginId, title, active, onOpenBeside, besideBlo
             .restartPlugin(pluginId)
             .then((result) => {
                 setRestart({ busy: false, error: result.status === 'ok' ? null : result.message })
-                if (result.status === 'ok') setReloadKey((value) => value + 1)
             })
             .catch((error: unknown) => setRestart({ busy: false, error: error instanceof Error ? error.message : 'Restart failed' }))
     }

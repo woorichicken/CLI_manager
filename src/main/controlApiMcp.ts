@@ -238,6 +238,17 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'restart_plugin',
+        description: "Restart an installed plugin's server process so edits to a folder plugin take effect (same as Restart in Settings › Plugins or the plugin tab header). Refuses when the global Plugins switch or the plugin's own switch is off — only the person turns plugins on or off. Returns only id, state and reason.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plugin_id: { type: 'string', description: 'Plugin id from list_plugins.' }
+            },
+            required: ['plugin_id']
+        }
+    },
+    {
         name: 'plugin_feedback_list',
         description: "List the feedback a person left on a plugin's panel (picked spot: selector and text, their words, the plugin's log at that time, its version, and a picture path on this Mac), newest first. Statuses: open, working, done. Process: list → fix the plugin → restart it → plugin_feedback_done with a note.",
         inputSchema: {
@@ -752,6 +763,8 @@ async function callTool(
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':
             return JSON.stringify(await service.getPluginLog(str(args, 'plugin_id', true)!, { lines: num(args, 'lines') }), null, 1)
+        case 'restart_plugin':
+            return JSON.stringify(await service.restartPlugin(str(args, 'plugin_id', true)!), null, 1)
         case 'plugin_feedback_list':
             return JSON.stringify(await service.listPluginFeedback(str(args, 'plugin_id', true)!, { open: args.open_only === true }), null, 1)
         case 'plugin_feedback_working':
