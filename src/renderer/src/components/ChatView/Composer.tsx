@@ -189,6 +189,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     attachmentsRef.current = attachments
     const textRef = useRef(text)
     textRef.current = text
+    // Set when another box for the same session (e.g. Board/Map panel) cleared this draft via hearDraft,
+    // so the effect below does not misreport that send as `edited-away` (#262 review, N2).
+    const clearedByExternalDraft = useRef(false)
 
     useEffect(() => {
         setText(readDraft(sessionId))
@@ -214,6 +217,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // The caret goes to the end and no `/`·`@` menu opens from text this box did not type: a hidden box with an old
     // caret would read the other box's keys as a command and ask main for its list at every key (#262 review 2, N1).
     const [hearDraft] = useState(() => (next: string) => {
+        clearedByExternalDraft.current = next.trim() === ''
         setText(next)
         setCaret(next.length)
         setMenuDismissed(true)
@@ -264,7 +268,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // dictated words wiped out of the box without sending — the dictation log's `edited-away`
     const boxEmptied = dictation.boxEmptied
     useEffect(() => {
-        if (text.trim() === '') boxEmptied()
+        if (text.trim() === '') {
+            if (clearedByExternalDraft.current) {
+                clearedByExternalDraft.current = false
+                return
+            }
+            boxEmptied()
+        } else {
+            clearedByExternalDraft.current = false
+        }
     }, [text, boxEmptied])
 
     // ---- attachments -----------------------------------------------------------------------
