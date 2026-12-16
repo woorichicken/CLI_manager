@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Teach `clim` to start a host-lost session again** (branch `fix/api-restart-host-lost-1216`, 2026-12-16)
+  - **Waits for**: the release after 1.52.0 that carries `hostLost` on `GET /v1/sessions/:id` (an older app has no such field and answers `keys:["enter"]` with 409 `exited`).
+  - **Do**: in the skills repo `climanager-session/scripts/clim.mjs`, when a session is `exited` with `hostLost: true`, offer `clim send <id> --keys enter` (or a `clim restart <id>`) instead of «close it and open a new one», and read `restarted: true` from the answer; mark the app version needed in its help and in that SKILL.md where exited sessions are described. HQ: drop the screen-click (cliclick) fallback for host-lost sessions.
+  - **Not before**: an older app refuses with 409 `exited`, and has no `hostLost` to tell the two kinds of exited apart.
+
 - **Teach `clim` the settings API** (branch `feat/settings-api-1216`, rule 2026-12-16)
   - **Waits for**: the release that carries `GET /v1/settings` (answers 200 with `keys`; an older app answers 404 `no_route`).
   - **Do**: in the skills repo `climanager-session/scripts/clim.mjs`, add `clim settings` (GET) and `clim settings set <key>=<json> …` (PATCH), with the minimum app version in its help; mention it in that SKILL.md where `other-macs` and `claude-account` are. Sync the public copy the way that skill says.

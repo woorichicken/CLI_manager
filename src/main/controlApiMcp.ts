@@ -145,7 +145,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'send_input',
         description:
-            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys.',
+            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys. A session with hostLost true lost its shell when the terminal host stopped: keys ["enter"] alone starts a new shell there under its history (the session comes back with restarted: true).',
         inputSchema: {
             type: 'object',
             properties: {
@@ -747,6 +747,7 @@ async function callTool(
             const stuck = submitted === false ? { submitted: false, note: 'The text is still in the input box (not submitted). Do not send it again: press Enter with keys ["enter"], or clear it.' } : {}
             if (waitMs === 0) return JSON.stringify({ sent: true, ...stuck, session: shown }, null, 1)
             if (submitted === false) return `${stuck.note}\n\n${formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))}`
+            if (session.restarted) return `restarted: a new shell started in this session.\n\n${formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))}`
             return formatScreen(await service.waitForIdle(sessionId, { timeoutMs: waitMs, signal, client, caller }))
         }
         case 'wait_for_idle':

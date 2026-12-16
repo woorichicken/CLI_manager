@@ -405,6 +405,14 @@ Coverage: T25 locator/tracker, T103 synthetic service tests, T104 app/store/REST
 | `idle` | None of the above |
 | `exited` | The pty is gone |
 
+`hostLost: true` — the session is `exited` because the terminal host (decision 0023) stopped and took its shell,
+not because the program ended; its terminal says «Press Enter to start a new shell here». Enter from the API
+(`keys:["enter"]`) does what Enter in the view does (`TerminalManager.startNewShell`): a new shell under the
+session's history — in the restarted host when the switch is on — and the input answer carries `restarted: true`
+(MCP `send_input` with `wait_seconds` puts a `restarted:` line above the screen). Chat does not restart a shell.
+`false` otherwise, including a shell ended with `exit` and a remote session that never reached its host (Enter in
+the view retries that host; the API does not) (2026-12-16, T492 · T493).
+
 `awaitingInput: true` — the bottom 15 lines of the screen show a question (permission prompt,
 folder-trust dialog, "Enter to confirm · Esc to cancel"), or a hook reported one. Answer with keys.
 
@@ -485,7 +493,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | GET | `/v1/plugins/:id/feedback` | `?open=1` (only the ones not done: `open` and `working`) | `{ id, name, enabled, total, items: [{ id, status, text, target: { selector, text }, capturePath, log[], version: { version, source }, createdAt, updatedAt, working: { by, at } \| null, done: { by, note, at } \| null }] }` — panel feedback the person left on this Mac (decision 0016, amended 2026-12-06), newest first. `text`, `target.text` and `done.note` pass through `maskSecrets`; `log` is the plugin's last 20 lines when it was saved (masked); `capturePath` is the spot's PNG on this Mac or null. `enabled` is whether the plugin's feedback button is on. `400 bad_request` (`open` not 1/0/true/false), `404 plugin_not_found`, `503 unavailable` |
 | POST | `/v1/plugins/:id/feedback/:fid/working` | | the item — `open`/`working` → `working`, `working.by` = the `X-Caller-Session`'s session name, else the client name. `404 plugin_not_found` · `404 feedback_not_found` · `409 feedback_done` (the person reopens a done one) |
 | POST | `/v1/plugins/:id/feedback/:fid/done` | `note` (what you changed, 1,000 chars) | the item — `done`, `done: { by, note, at }`; the person's list shows the note and a Reopen. `400 bad_request` (no `note`) · `404` as above · `409 feedback_done` |
-| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force` | session; `submitted: false` when the text is still in the agent's input box after Enter (see below) |
+| POST | `/v1/sessions/:id/input` | `text`, `submit` (default true), `keys[]`, `force` | session; `submitted: false` when the text is still in the agent's input box after Enter (see below). A `hostLost` session (see [Session state](#session-state)): Enter alone (`keys:["enter"]`, or text that is only a newline) starts a new shell there and answers the session with `restarted: true`; anything else is `409 host_lost` and nothing is typed; `409 restart_failed` when no shell started. A shell that ended on its own (`exit`) stays `409 exited` — Enter in the view does not restart it either |
 | POST | `/v1/sessions/:id/wait` | `timeoutMs` (≤600000), `quietMs`, `lines` | output + `{ timedOut, waitedMs, sleptMs }` — time the machine slept is not counted against `timeoutMs` |
 | POST | `/v1/sessions/:id/focus` | | session (the app switches to it; the window is never raised) |
 | POST | `/v1/sessions/:id/rename` | `name` (trimmed, ≤80 chars) | session — renames it in the sidebar; does not set the AI mark |
