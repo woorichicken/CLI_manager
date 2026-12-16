@@ -89,7 +89,8 @@ export function RemoteHostsSettings() {
                 <h3 className="text-sm font-semibold text-white">Claude account</h3>
                 <p className="text-xs text-gray-400">
                     Over ssh, Claude on a Mac needs a setup token: save <code className="font-mono text-gray-300">claude setup-token</code> output on the host as{' '}
-                    <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). The app keeps only the name.
+                    <code className="font-mono text-gray-300">~/.config/climanager-tokens/token-&lt;name&gt;</code> (mode 600). With «Follow aswap» the name is the account
+                    agent-swap on this Mac has active — the host needs no aswap. The app keeps only the name; a change applies to new sessions.
                 </p>
             </div>
 

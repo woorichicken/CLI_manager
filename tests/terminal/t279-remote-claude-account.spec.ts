@@ -142,6 +142,7 @@ test.describe('T279 remote Claude account', () => {
 
         // Settings: the help, then «Follow aswap» on Mini
         await expect(page.getByTestId('remote-hosts-account-help')).toContainText('claude setup-token')
+        await expect(page.getByTestId('remote-hosts-account-help')).toContainText('agent-swap on this Mac')
         await row.getByTestId('remote-host-edit').click()
         await expect(page.getByTestId('remote-host-account')).toHaveValue('none')
         await page.getByTestId('remote-host-account').selectOption('aswap')
@@ -149,7 +150,7 @@ test.describe('T279 remote Claude account', () => {
         await shot(page, 'after-form-aswap')
         await page.getByTestId('remote-host-save').click()
         await expect(page.getByTestId('remote-host-form')).toHaveCount(0)
-        await expect(row.getByTestId('remote-host-row-account')).toHaveText('Claude: follows aswap')
+        await expect(row.getByTestId('remote-host-row-account')).toHaveText('Claude: follows aswap on this Mac')
         expect(stored(userDataDir).remoteHosts[0].claudeAccount).toEqual({ mode: 'aswap' })
 
         // a second host on one account: a bad name cannot be saved

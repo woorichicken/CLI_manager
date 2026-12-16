@@ -21,7 +21,7 @@ import { checkSocketFolder } from './socketFolder'
 import {
     type ClientMessage,
     type DaemonMessage,
-    PTY_DAEMON_FEATURES,
+    PTY_DAEMON_REMOTE_FEATURES,
     PTY_DAEMON_MAX_LINE_BYTES,
     PTY_DAEMON_PROTOCOL,
     cleanSessionMeta,
@@ -135,7 +135,7 @@ function main(): void {
         } catch { /* not a hello */ }
         if (!hello || hello.t !== 'hello' || !hello.ok) return refuse(hello && hello.t === 'hello' ? hello.error ?? 'refused' : 'refused')
         const features = hello.features ?? []
-        if (!PTY_DAEMON_FEATURES.every((f) => features.includes(f))) return refuse('daemon-too-old')
+        if (!PTY_DAEMON_REMOTE_FEATURES.every((f) => features.includes(f))) return refuse('daemon-too-old')
         greeted = true
         if (probing) {
             note('probe ok')

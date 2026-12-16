@@ -5,7 +5,7 @@ import { checkHostEntry, REMOTE_HOSTS_KEY, RemoteHostStore } from '../../src/mai
 import { checkRemoteHostInput, cliManagerReadyToTurnOn, readRemoteHosts, type RemoteHostCheckResult } from '../../src/shared/remoteHosts'
 
 /**
- * T473 — a Check that finds CLI Manager ready on a host turns its «Open new sessions in CLI Manager» on, when nobody
+ * T492 — a Check that finds CLI Manager ready on a host turns its «Open new sessions in CLI Manager» on, when nobody
  * chose (decision 0024, amended 2026-12-15). `false` (the person or the API turned it off) stays; a Check never turns
  * it off; an edit made while the Check ran wins. Electron-free.
  */
@@ -17,7 +17,7 @@ function keyStore(): { data: Record<string, unknown>; store: { get(key: string):
     return { data, store: { get: (key) => data[key], set: (key, value) => void (data[key] = value) } }
 }
 
-test.describe('T473 Check turns «Open new sessions in CLI Manager» on', () => {
+test.describe('T492 Check turns «Open new sessions in CLI Manager» on', () => {
     test('only an undecided entry, only when the bridge answered ok', () => {
         expect(cliManagerReadyToTurnOn({}, ready)).toBe(true)
         expect(cliManagerReadyToTurnOn({ runsCliManager: false }, ready)).toBe(false)

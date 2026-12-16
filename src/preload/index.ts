@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
-import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
+import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
@@ -34,6 +35,15 @@ const api = {
         const handler = (_: unknown, enabled: boolean): void => callback(enabled === true)
         ipcRenderer.on('sessions-from-other-macs-changed', handler)
         return () => ipcRenderer.removeListener('sessions-from-other-macs-changed', handler)
+    },
+    // Settings › Agents «Claude account on this Mac» (decision 0021): a name only, saved through these calls.
+    getLocalClaudeAccount: (): Promise<LocalClaudeAccountView> => ipcRenderer.invoke('local-claude-account-get'),
+    setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }): Promise<{ ok: true; view: LocalClaudeAccountView } | { ok: false }> =>
+        ipcRenderer.invoke('local-claude-account-set', input),
+    onLocalClaudeAccountChanged: (callback: (view: LocalClaudeAccountView) => void): (() => void) => {
+        const handler = (_: unknown, view: LocalClaudeAccountView): void => callback(view)
+        ipcRenderer.on('local-claude-account-changed', handler)
+        return () => ipcRenderer.removeListener('local-claude-account-changed', handler)
     },
     addRemoteHost: (input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-add', input),
     updateRemoteHost: (id: string, input: RemoteHostInput): Promise<RemoteHostSaveResult> => ipcRenderer.invoke('remote-hosts-update', id, input),
@@ -84,6 +94,11 @@ const api = {
     // Settings
     getSettings: (): Promise<UserSettings> => ipcRenderer.invoke('get-settings'),
     saveSettings: (settings: UserSettings): Promise<boolean> => ipcRenderer.invoke('save-settings', settings),
+    onSettingsChanged: (callback: (event: SettingsChangedEvent) => void): (() => void) => {
+        const handler = (_: unknown, event: SettingsChangedEvent): void => callback(event)
+        ipcRenderer.on(SETTINGS_CHANGED_CHANNEL, handler)
+        return () => ipcRenderer.removeListener(SETTINGS_CHANGED_CHANNEL, handler)
+    },
     ptyDaemonKeptCount: (): Promise<number | null> => ipcRenderer.invoke('pty-daemon-kept-count'),
     onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void): (() => void) => {
         const channel = `terminal-host-waiting-${id}`
@@ -430,6 +445,7 @@ const api = {
         return () => ipcRenderer.removeListener('session-relations', listener)
     },
     clearOpenInChat: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('clear-open-in-chat', sessionId),
+    sessionShellInFront: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('session-shell-in-front', sessionId),
     addSessionRelation: (from: string, to: string): Promise<boolean> => ipcRenderer.invoke('add-session-relation', from, to),
     removeSessionRelation: (a: string, b: string): Promise<boolean> => ipcRenderer.invoke('remove-session-relation', a, b),
     getSessionFolders: (): Promise<SessionFolder[]> => ipcRenderer.invoke('get-session-folders'),

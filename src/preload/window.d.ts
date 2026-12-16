@@ -26,6 +26,9 @@ declare global {
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
             onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void
+            getLocalClaudeAccount: () => Promise<import('../shared/localClaudeAccount').LocalClaudeAccountView>
+            setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }) => Promise<{ ok: true; view: import('../shared/localClaudeAccount').LocalClaudeAccountView } | { ok: false }>
+            onLocalClaudeAccountChanged: (callback: (view: import('../shared/localClaudeAccount').LocalClaudeAccountView) => void) => () => void
             addRemoteHost: (input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
@@ -60,6 +63,7 @@ declare global {
             // Settings
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
+            onSettingsChanged: (callback: (event: import('../shared/types').SettingsChangedEvent) => void) => () => void
             ptyDaemonKeptCount: () => Promise<number | null>
             onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
             startFreshTerminal: (id: string) => Promise<void>
@@ -286,6 +290,7 @@ declare global {
             getSessionRelations: () => Promise<SessionRelation[]>
             onSessionRelations: (callback: (relations: SessionRelation[]) => void) => () => void
             clearOpenInChat: (sessionId: string) => Promise<boolean>
+            sessionShellInFront: (sessionId: string) => Promise<boolean>
             addSessionRelation: (from: string, to: string) => Promise<boolean>
             removeSessionRelation: (a: string, b: string) => Promise<boolean>
             // Sidebar "All sessions" session folders
