@@ -145,7 +145,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'send_input',
         description:
-            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys.',
+            'Type into a session. text is submitted with Enter unless submit is false; multi-line text is sent as one paste. keys are pressed after the text. Set wait_seconds to wait for the session to settle and get its screen back in the same call. Text is refused while the screen shows a question or menu (Enter would pick the highlighted option) — answer those with keys. A session with hostLost true lost its shell when the terminal host stopped: keys ["enter"] alone starts a new shell there under its history (the session comes back with restarted: true).',
         inputSchema: {
             type: 'object',
             properties: {

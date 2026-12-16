@@ -21,7 +21,7 @@ last-reviewed: 2026-12-06
 ## 하위 기능
 
 - `open` — `POST /v1/sessions` 폴더·명령·템플릿으로 세션을 연다. 첫 프롬프트는 「명령이 자식으로 떴고 2초 조용」일 때만(불변식 4)
-- `input` — `POST /v1/sessions/:id/input` 글 + Enter. 화면에 질문이 떠 있으면 409(불변식 3). 같은 세션의 동시 입력은 순서대로 하나씩(T288)
+- `input` — `POST /v1/sessions/:id/input` 글 + Enter. 화면에 질문이 떠 있으면 409(불변식 3). 같은 세션의 동시 입력은 순서대로 하나씩(T288). 터미널 호스트가 죽어 `hostLost` 인 세션은 Enter 만 받아 새 셸을 띄우고 `restarted: true`, 다른 입력은 409 `host_lost`, `exit` 로 끝난 셸은 그대로 409 `exited`(T492 유닛 · T493 데몬 SIGKILL 앱)
 - `read` · `wait` — 미러 화면(사용자가 보는 것)을 읽고, 쉴 때까지 기다린다
 - `close` · `release` — 세션 종료·삭제 / AI 표시 떼기(걸린 `wait` 는 409 로 끊김)
 - `workspaces` — 자기가 등록한 워크스페이스만 해제(사용자 것은 403 · 불변식 7)

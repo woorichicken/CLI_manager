@@ -858,15 +858,8 @@ export class TerminalManager {
      * Returns false when the terminal does not exist (yet).
      */
     writeInput(id: string, data: string): boolean {
-        if (this.remoteFailed.has(id) && !this.terminals.has(id)) {
-            if (/[\r\n]/.test(data) && !this.spawning.has(id)) {
-                this.hostLost.add(id)
-                void this.restartAfterHostLoss(id)
-            }
-            return true
-        }
-        if (this.hostLost.has(id)) {
-            if (/[\r\n]/.test(data)) void this.restartAfterHostLoss(id)
+        if (this.awaitsNewShell(id)) {
+            if (/[\r\n]/.test(data)) void this.startNewShell(id)
             return true
         }
         const ptyProcess = this.terminals.get(id)
@@ -1073,6 +1066,22 @@ export class TerminalManager {
         for (const [id, p] of this.terminals) if ((p as { owner?: string }).owner === 'daemon' && !this.foreignPtys.has(id)) this.endedWithHost.add(id)
         // Another Mac's sessions are not this app's to end (decision 0024): the daemon keeps them and keeps running.
         await this.daemon?.shutdown({ keepForeign: true })
+    }
+
+    awaitsNewShell(id: string): boolean {
+        return this.hostLost.has(id) || (this.remoteFailed.has(id) && !this.terminals.has(id))
+    }
+
+    async startNewShell(id: string): Promise<boolean> {
+        const starting = this.spawning.get(id)
+        if (starting) await starting
+        else {
+            if (!this.awaitsNewShell(id)) return false
+            this.hostLost.add(id)
+            await this.restartAfterHostLoss(id)
+        }
+        const pty = this.terminals.get(id)
+        return pty !== undefined && !this.exitedPtys.has(pty)
     }
 
     /** A new shell in a session the terminal host took down, under its history (the mirror is still here). */

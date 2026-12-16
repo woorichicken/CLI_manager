@@ -176,6 +176,8 @@ export interface ApiSession {
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
+    /** `state` is `exited` because the terminal host stopped, not the program: Enter (`keys: ["enter"]`) starts a new shell. */
+    hostLost: boolean
 }
 
 export interface ApiSessionFolder {
@@ -996,13 +998,39 @@ export class ControlApiService {
         return { session: this.getSession(result.sessionId), scope, messageSent: result.messageSent, ...(result.note ? { note: result.note } : {}) }
     }
 
-    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false }> {
+    async sendInput(sessionId: string, input: SendInputInput): Promise<ApiSession & { submitted?: false; restarted?: true }> {
         this.markAiControlled(sessionId, input.client)
+        if (await this.inTypingLane(sessionId, () => this.startNewShellOnEnter(sessionId, input))) {
+            const { workspace, session } = this.requireSession(sessionId)
+            return { ...this.describe(workspace, session), restarted: true as const }
+        }
         const typedAt = Date.now()
         const submitted = await this.typeAndSubmit(sessionId, input)
         if (isApiMessage(input, submitted) && input.text) this.deps.noteApiInput?.(sessionId, input.text, { caller: input.caller, client: input.client }, typedAt)
         const { workspace, session } = this.requireSession(sessionId)
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
+    }
+
+    private async startNewShellOnEnter(sessionId: string, input: SendInputInput): Promise<boolean> {
+        this.requireSession(sessionId)
+        if (!this.deps.terminals.awaitsNewShell(sessionId)) return false
+        const keys = (input.keys ?? []).map((key) => resolveKey(key))
+        if (input.text === undefined && keys.length === 0) return false
+        const text = input.text ?? ''
+        const isEnter = (data: string): boolean => /^[\r\n]+$/.test(data)
+        const presses = (input.text !== undefined && input.submit !== false) || /[\r\n]/.test(text) || keys.some(isEnter)
+        const onlyEnter = text.replace(/[\r\n]+/g, '') === '' && keys.every(isEnter)
+        if (!presses || !onlyEnter) {
+            throw new ControlApiError(
+                409,
+                'host_lost',
+                'The terminal host stopped and this shell ended. Send Enter alone (keys: ["enter"]) to start a new shell here, then send the input.'
+            )
+        }
+        if (!(await this.deps.terminals.startNewShell(sessionId)) || this.deps.mirror.hasExited(sessionId)) {
+            throw new ControlApiError(409, 'restart_failed', 'A new shell did not start in this session. Close it and open a new one.')
+        }
+        return true
     }
 
     async typeForChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
@@ -2111,7 +2139,8 @@ export class ControlApiService {
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
-            tags: session.tags ?? []
+            tags: session.tags ?? [],
+            hostLost: this.deps.terminals.awaitsNewShell(session.id)
         }
     }
 
