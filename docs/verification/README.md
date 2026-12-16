@@ -58,3 +58,6 @@ P3 는 유닛·스모크로 충분하다 — E2E 를 더 쓰지 않는다. P2 �
 - **CI 는 시험 9종만 돈다**(`.github/workflows/ci.yml` — loop-counter·t1·t4·t5·t6·t7·t8·t9·t31). 지도의 증명 스펙 대부분(t15·t74·t76…)은 CI 에 없다 —
   「CI 초록」이 그 기능을 증명하지 않는다. 증명 칸 명령을 로컬에서 돌린다.
 - 알려진 빨간불·CI 제외: `t2`·`t3`(녹화 fixture 가 gitignore — `docs/found-defects.md`).
+- **릴리즈 사전 점검은 맥미니(Node 25 · 더 느림)에서 돈다** — 맥북 초록이 거기서도 초록이라는 뜻이 아니다(v1.52.0 에서 T490·T491 이 맥북 7/7 통과, 맥미니 실패).
+  - Node 25 는 `--localstorage-file` 없이도 전역 `localStorage` 가 있고 `getItem` 이 없다. 유닛 시험의 대역은 「있나」가 아니라 `getItem` 이 함수인지로 판정한다 — `tests/terminal/fixtures/memory-local-storage.ts` 를 먼저 import 한다.
+  - 한 세션의 보기(Terminal/Chat)를 헤더 `view-toggle` 로 판정할 때는 그 세션 줄을 먼저 눌러 앞에 둔다 — 토글은 앞에 있는 세션 것이다. 저장된 보기(`session-view-modes`)는 한 번 읽지 말고 기다려 읽는다(열린 직후엔 Chat 힌트가 아직 안 붙었다). 새 앱 스펙은 PR 전에 `--repeat-each=2` 로 한 번 돌린다.
