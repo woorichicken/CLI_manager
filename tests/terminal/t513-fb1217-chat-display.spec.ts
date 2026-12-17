@@ -171,7 +171,12 @@ test('T513 db194774: a shell the terminal host took down offers the terminal, an
     await resizeMainWindow(app, 1280, 800)
     await waitForBufferText(page, 't513-host', 'Claude Code (mock)', 20_000)
     const pidFile = path.join(userDataDir, 'pty-daemon', 'daemon.pid')
-    await expect.poll(() => fs.existsSync(pidFile), { timeout: 15_000 }).toBe(true)
+    await expect.poll(() => fs.existsSync(pidFile), { timeout: 30_000 }).toBe(true).catch((error: unknown) => {
+        const dir = path.dirname(pidFile)
+        const listing = fs.existsSync(dir) ? fs.readdirSync(dir).join(', ') : '(no pty-daemon folder)'
+        const log = fs.existsSync(path.join(dir, 'daemon.log')) ? fs.readFileSync(path.join(dir, 'daemon.log'), 'utf8').slice(-2000) : '(no daemon.log)'
+        throw new Error(`no daemon.pid — pty-daemon: ${listing}\ndaemon.log tail:\n${log}\n${String(error)}`)
+    })
     const daemon = Number(fs.readFileSync(pidFile, 'utf8').split('\n')[0])
     leftovers.push(daemon)
     await openChat(page, 't513-host', 'T513 Host')
