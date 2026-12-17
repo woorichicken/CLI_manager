@@ -34,7 +34,7 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
     const [picked, setPicked] = useState<Set<string>>(new Set())
     const [query, setQuery] = useState('')
     const [length, setLength] = useState<Length>('today')
-    const [days, setDays] = useState(DEFAULT_DAYS)
+    const [daysText, setDaysText] = useState(String(DEFAULT_DAYS))
     const [error, setError] = useState<string | null>(null)
     const [posting, setPosting] = useState(false)
 
@@ -57,7 +57,9 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
         return []
     }, [who, query, sessions, folders, tags])
 
-    const until = length === 'released' ? null : length === 'today' ? todayKey() : untilForDays(Math.min(Math.max(days, 1), MAX_DAYS))
+    const days = /^\d+$/.test(daysText.trim()) ? Number(daysText) : NaN
+    const daysValid = days >= 1 && days <= MAX_DAYS
+    const until = length === 'released' ? null : length === 'today' ? todayKey() : daysValid ? untilForDays(days) : null
 
     const chooseWho = (next: Who): void => {
         setWho(next)
@@ -87,6 +89,7 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
         const to = target()
         if (!text.trim()) return setError('Write what the sessions should know.')
         if (!to) return setError(`Pick at least one ${WHO_LABELS[who].toLowerCase()}.`)
+        if (length === 'days' && !daysValid) return setError(`Days must be a whole number from 1 (today only) to ${MAX_DAYS}.`)
         setPosting(true)
         setError(null)
         const refused = await onPost({ text, target: to, until })
@@ -165,13 +168,14 @@ export function NoticeForm({ sessions, folders, onPost, onCancel }: NoticeFormPr
                         type="number"
                         min={1}
                         max={MAX_DAYS}
-                        value={days}
-                        onChange={(event) => setDays(Number(event.target.value) || 1)}
+                        value={daysText}
+                        onChange={(event) => setDaysText(event.target.value)}
+                        aria-invalid={!daysValid}
                         aria-label="Days, today included"
                         className="h-7 w-16 rounded bg-black/30 border border-white/10 px-2 text-xs text-gray-100 outline-none focus:border-blue-400/60"
                     />
                 )}
-                <span data-notice-preview className="ml-auto text-[11px] text-gray-500 font-mono">{previewPrefix(until)}</span>
+                <span data-notice-preview className="ml-auto text-[11px] text-gray-500 font-mono">{length === 'days' && !daysValid ? '' : previewPrefix(until)}</span>
             </div>
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                 <p className="text-xs text-blue-200">

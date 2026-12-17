@@ -91,6 +91,12 @@ const KEY_GAP_MS = 60
 const SUBMIT_CONFIRM_MS = 3_000
 const SUBMIT_CONFIRM_POLL_MS = 250
 const SUBMIT_RETRIES = 2
+/**
+ * How often the input is looked at right after an Enter. OpenCode 2.5.1 empties its input on Enter and, when the
+ * turn ends before an answer (a provider limit, a stop), puts the prompt back about 300ms later (QA 12-17 e901c83a:
+ * 281–329ms turns). Two looks 250ms apart missed the empty input, and the prompt back in it read as a lost Enter.
+ */
+const SUBMIT_GONE_POLL_MS = 50
 const SUBMIT_HEAD_CHARS = 16
 
 /**
@@ -1170,6 +1176,12 @@ export class ControlApiService {
         return countPastePlaceholders(this.promptBox(sessionId)?.typed ?? '')
     }
 
+    /**
+     * The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305).
+     * An input seen without the prompt twice in a row took the Enter: the agent has the prompt even when it puts it
+     * back into the input afterwards (OpenCode after a turn that ended unanswered), so Enter is not pressed again —
+     * each press sent the same prompt once more.
+     */
     private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
@@ -1179,23 +1191,33 @@ export class ControlApiService {
             return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
         }
 
-        const goneTwice = async (): Promise<boolean> => {
-            if (await stillInBox()) return false
-            await sleep(SUBMIT_CONFIRM_POLL_MS)
-            return !(await stillInBox())
-        }
+        let goneLooks = 0
+        let taken = false
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
+            let goneSince: number | null = null
             while (Date.now() < deadline) {
-                if (await goneTwice()) return true
-                await sleep(SUBMIT_CONFIRM_POLL_MS)
+                if (await stillInBox()) {
+                    if (taken) return true
+                    goneLooks = 0
+                    goneSince = null
+                } else {
+                    goneLooks++
+                    if (goneLooks >= 2) taken = true
+                    goneSince ??= Date.now()
+                    if (Date.now() - goneSince >= SUBMIT_CONFIRM_POLL_MS) return true
+                }
+                await sleep(SUBMIT_GONE_POLL_MS)
             }
+            if (taken) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             beforeEnter()
             this.write(sessionId, '\r')
         }
-        return goneTwice()
+        if (await stillInBox()) return false
+        await sleep(SUBMIT_CONFIRM_POLL_MS)
+        return !(await stillInBox())
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {

@@ -196,6 +196,28 @@ test('T493 a notice goes once into each resting agent, waits for work, questions
     expect((await call('GET', '/v1/notices')).json.notices).toEqual([])
 })
 
+test('T493 an agent that gives the line back after a turn without an answer got it once (e901c83a)', async () => {
+    test.setTimeout(120_000)
+    const box = sandbox('t493-giveback')
+    // OpenCode 2.5.1 at its provider's limit: the turn ends at once and the words go back into the input
+    const giver = box.agent('giver', '00000000-0000-4000-8000-0000000493b1', '--work-ms 300 --give-back 1')
+    result = await launchAppWithWorkspaces(
+        [{ id: 'w-t493g', name: 'T493 give back', path: box.project, sessions: [giver] }],
+        { settings: { controlApi: { enabled: true, port: 0 } }, env: box.env }
+    )
+    const { page } = result
+    await waitForBufferText(page, 'giver', 'Claude Code (mock)', 20_000)
+    const call = await api(box.home)
+    const posted = await call('POST', '/v1/notices', { text: 'Given back once', to: { sessions: ['giver'] }, days: 1 })
+    expect(posted.status).toBe(201)
+    await waitForBufferText(page, 'giver', 'GAVE BACK[1]: [Notice · until', 15_000)
+    // two more Enters (the lost-Enter retry) would send it twice more within 6 seconds
+    await page.waitForTimeout(7_000)
+    expect(await noticeLines(page, 'giver')).toHaveLength(1)
+    const row = (await call('GET', `/v1/notices/${posted.json.notice.id}`)).json.notice.sessions.find((r: { sessionId: string }) => r.sessionId === 'giver')
+    expect(row.state).toBe('sent')
+})
+
 test('T493 after a restart: a session already reached is not typed again, a new one is, an ended notice reaches nobody', async () => {
     test.setTimeout(150_000)
     const box = sandbox('t493r')
@@ -264,6 +286,17 @@ test('T493 the Notices tab: header button, the session table, a notice posted fr
     await expect(tab.locator('[data-notice-choice="shell"]')).toContainText('shell, skipped')
     await expect(tab.locator('[data-notice-preview]')).toHaveText(`[Notice · until ${dayKey(new Date()).slice(5)}]`)
     await shot(page, 't493-2-form')
+    // Days the API would refuse are refused here too, never posted as something else (QA 12-17: 0 became Today only)
+    await tab.locator('[data-notice-length="days"]').click()
+    for (const value of ['0', '', '367']) {
+        await tab.locator('[data-notice-days]').fill(value)
+        await expect(tab.locator('[data-notice-preview]')).toHaveText('')
+        await tab.locator('[data-notice-post]').click()
+        await expect(tab.locator('[data-notice-error]')).toHaveText('Days must be a whole number from 1 (today only) to 366.')
+        await expect(tab.locator('[data-notice]')).toHaveCount(0)
+    }
+    await tab.locator('[data-notice-days]').fill('1')
+    await expect(tab.locator('[data-notice-preview]')).toHaveText(`[Notice · until ${dayKey(new Date()).slice(5)}]`)
     await tab.locator('[data-notice-post]').click()
     await expect(tab.locator('[data-notice-form]')).toHaveCount(0)
 
