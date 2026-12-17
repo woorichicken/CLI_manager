@@ -6,6 +6,7 @@ import { countStates, listedSessions, listLines, NO_FOLDER_PART, searchLines, tr
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
 import { PhoneRowAnswers } from './PhoneRowAnswers'
+import { usePhoneChatSettings } from './phoneChatSettings'
 import { drivesChat } from '../../../shared/conversation'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
@@ -84,6 +85,7 @@ export function SessionList({
     onChanged?: () => void
 }) {
     const [renamingId, setRenamingId] = useState<string | null>(null)
+    const rowAnswersOn = usePhoneChatSettings().rowAnswers
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
     const [menuId, setMenuId] = useState<string | null>(null)
     const [memoId, setMemoId] = useState<string | null>(null)
@@ -302,7 +304,7 @@ export function SessionList({
                                 onChanged={onChanged}
                             />
                         )}
-                        {canRename && !renaming && line.session.state === 'waiting' && drivesChat(line.session.agent) && <PhoneRowAnswers session={line.session} />}
+                        {rowAnswersOn && canRename && !renaming && line.session.state === 'waiting' && drivesChat(line.session.agent) && <PhoneRowAnswers session={line.session} />}
                     </div>
                 )
             })}

@@ -13,6 +13,8 @@ export interface PhoneChatSettings {
     pinLastMessage: boolean | null
     /** the droplet and ☰'s number when another session needs you. On by default; the dots stay either way. */
     alerts: boolean
+    /** a waiting question's choices under its row in the list. On by default. */
+    rowAnswers: boolean
 }
 
 const KEY = 'phone-chat-settings'
@@ -28,10 +30,11 @@ function read(): PhoneChatSettings {
             // v1.26 saved `quickReplies: false` for anyone who only touched the other switch: only its true was a choice
             quickReplies: choice(parsed.quickRepliesChoice) ?? (parsed.quickReplies === true ? true : null),
             pinLastMessage: choice(parsed.pinLastMessage),
-            alerts: parsed.alerts !== false
+            alerts: parsed.alerts !== false,
+            rowAnswers: parsed.rowAnswers !== false
         }
     } catch {
-        return { returnSends: false, quickReplies: null, pinLastMessage: null, alerts: true }
+        return { returnSends: false, quickReplies: null, pinLastMessage: null, alerts: true, rowAnswers: true }
     }
 }
 

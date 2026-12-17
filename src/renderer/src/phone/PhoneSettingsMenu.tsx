@@ -90,6 +90,16 @@ export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn, dri
                         <span>Notices from other sessions</span>
                     </label>
                     <p className="phone-menu-note">The banner and the number on ☰. Off: only the session dots stay.</p>
+                    <label className="phone-menu-switch">
+                        <input
+                            type="checkbox"
+                            data-testid="phone-setting-row-answers"
+                            checked={settings.rowAnswers}
+                            onChange={(event) => setPhoneChatSetting('rowAnswers', event.target.checked)}
+                        />
+                        <span>Answer questions from the list</span>
+                    </label>
+                    <p className="phone-menu-note">A waiting question's choices under its row. Off: open the session to answer.</p>
                         </>
                     )}
                 </div>

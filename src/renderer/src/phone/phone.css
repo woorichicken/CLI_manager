@@ -623,7 +623,7 @@ body.phone-body #root {
 .phone-header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 2px;
     height: 48px;
     padding: 0 8px;
     border-bottom: 1px solid var(--border-color);
@@ -1806,4 +1806,11 @@ html[data-phone-theme='light'] .chat-view[data-touch] .chat-prompt-options:has(.
 .phone-list-more > .phone-icon-button {
     min-width: 44px;
     min-height: 44px;
+}
+
+.phone-header .phone-lens button {
+    padding: 5px 7px;
+}
+.phone-header .phone-header-title {
+    margin-left: 2px;
 }

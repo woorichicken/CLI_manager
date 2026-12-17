@@ -150,6 +150,15 @@ test('T497 app: a waiting row answers its question from the list, in one tap', a
     const answersBox = (await phone.locator(answers(QUESTION)).boundingBox())!
     expect(answersBox.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1)
 
+    // the phone's own switch hides them (review 12-17: «choosable»), and brings them back
+    await phone.getByTestId('phone-settings-button').click()
+    await phone.getByTestId('phone-setting-row-answers').uncheck()
+    await expect(phone.locator(answers(QUESTION))).toHaveCount(0)
+    await expect(phone.locator(row(QUESTION))).toHaveAttribute('data-state', 'waiting')
+    await shot(phone, 'list-answers-off')
+    await phone.getByTestId('phone-setting-row-answers').check()
+    await phone.getByTestId('phone-settings-button').click()
+    await expect(choices).toHaveCount(3)
     await tapAt(cdp, phone, phone.locator(`${answers(QUESTION)} [data-testid="phone-row-answer"]`).nth(1))
     await expect.poll(() => termText(page, QUESTION), { timeout: 15_000 }).toContain('CHOSE: 파랑')
     await expect(phone.locator(row(QUESTION))).not.toHaveAttribute('data-state', 'waiting', { timeout: 15_000 })
