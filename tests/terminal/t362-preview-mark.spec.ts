@@ -107,10 +107,12 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await shot(page, 'mac-view-menu')
     await expectMark(viewList.locator('[data-view-tab="board"]'), 'Board')
     await expectMark(viewList.locator('[data-view-tab="map"]'), 'Map')
-    await expectMark(viewList.locator('[data-view-tab="bots"]'), 'Bots')
     await expect(viewList.locator('[data-view-option] [data-preview-mark]')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(viewList).toHaveCount(0)
+
+    // —— the sidebar's Bots section (decision 0027, 2026-12-18): the mark is on its heading ——
+    await expectMark(page.locator('[data-sidebar-bots-heading]'), 'BOTS')
 
     // —— the folder + menu ——
     await page.getByText('T362 project').first().click({ button: 'right' })

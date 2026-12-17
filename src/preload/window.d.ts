@@ -341,6 +341,8 @@ declare global {
             createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
             wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>
             setSessionBot: (sessionId: string, bot: string | null) => Promise<{ ok: true } | { ok: false; message: string }>
+            /** A plain session in a bot's home (registered without a folder when it is not yet). */
+            openBotHomeSession: (name: string) => Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
             undoBotMemoryTidy: (name: string) => Promise<{ ok: true; lines: number } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>

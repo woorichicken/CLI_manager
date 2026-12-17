@@ -5,7 +5,8 @@ import { botNameProblem } from '../../utils/bots'
 interface NewBotFormProps {
     root: string
     taken: readonly string[]
-    onDone: (made: boolean) => void
+    /** The new bot's name, or null when the form was left. */
+    onDone: (made: string | null) => void
 }
 
 /**
@@ -24,7 +25,7 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
         setBusy(true)
         const result = await window.api.createBot(name, soul.trim() ? soul : undefined)
         setBusy(false)
-        if (result.ok) onDone(true)
+        if (result.ok) onDone(name)
         else setError(result.message)
     }
 
@@ -36,9 +37,9 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
                 if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
                 event.preventDefault()
                 event.stopPropagation()
-                onDone(false)
+                onDone(null)
             }}
-            className="rounded-[7px] border border-blue-400/30 bg-blue-500/[0.04] p-3 space-y-2"
+            className="rounded-[7px] border border-blue-400/30 bg-blue-500/[0.04] p-2 space-y-2"
         >
             <div className="text-xs text-gray-200">New bot</div>
             <input
@@ -65,7 +66,7 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
             />
             {error && <p className="text-[10.5px] text-red-300" data-bots-new-error>{error}</p>}
             <div className="flex justify-end gap-1.5">
-                <button type="button" onClick={() => onDone(false)} className="h-6 px-2 rounded text-[11px] text-gray-400 hover:bg-white/10">Cancel</button>
+                <button type="button" onClick={() => onDone(null)} className="h-6 px-2 rounded text-[11px] text-gray-400 hover:bg-white/10">Cancel</button>
                 <button type="submit" data-bots-new-create disabled={problem !== null || busy} className="h-6 px-2.5 rounded bg-blue-600 text-[11px] text-white hover:bg-blue-500 disabled:opacity-40">
                     {busy ? 'Creating…' : 'Create'}
                 </button>

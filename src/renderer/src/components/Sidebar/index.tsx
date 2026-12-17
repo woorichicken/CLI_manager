@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Plus, PanelLeftClose, GripVertical, Folder, ChevronDown, ChevronRight, Search, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { Reorder, useDragControls } from 'framer-motion'
-import { Workspace, WorkspaceFolder, SessionFolder, SessionRelation, TerminalSession, SessionStatus, HooksSettings, SplitTerminalLayout, AgentStatusSource } from '../../../../shared/types'
+import { Workspace, WorkspaceFolder, SessionFolder, SessionRelation, TerminalSession, SessionStatus, HooksSettings, SplitTerminalLayout, AgentStatusSource, SHOW_PLAYGROUND_DEFAULT, SHOW_BOTS_DEFAULT } from '../../../../shared/types'
 import type { SessionFolderActions } from '../../hooks/useSessionFolders'
 import { useWorkspaceBranches } from '../../hooks/useWorkspaceBranches'
 import { useTemplates } from '../../hooks/useTemplates'
@@ -25,6 +25,9 @@ import { CopyNotice, useCopyWithNotice } from './CopyNotice'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
+import { useBots } from '../../hooks/useBots'
+import { botHomePaths, isBotHomeWorkspace } from '../../utils/bots'
+import { SidebarBots } from './SidebarBots'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
 import { ConnectConversationDialog } from './ConnectConversationDialog'
@@ -135,6 +138,9 @@ function readSavedViewMode(): SidebarViewMode {
     }
 }
 
+const NO_HIDDEN_BOTS: readonly string[] = []
+const NO_BOT_HOMES: ReadonlySet<string> = new Set()
+
 interface SidebarProps {
     workspaces: Workspace[]
     onSelect: (workspace: Workspace, session: TerminalSession) => void
@@ -174,6 +180,11 @@ interface SidebarProps {
     showSessionCount?: boolean  // Show session count next to workspace names
     showWorktrees?: boolean  // Show worktree workspaces and their menu entries
     showPlayground?: boolean  // Show the Playground section below the workspace list
+    /** The Bots section above the Playground (decision 0027). Off: no section, and a bot's home is an ordinary workspace. */
+    showBots?: boolean
+    /** Bots taken off the section (Remove from Sidebar). */
+    hiddenBots?: readonly string[]
+    onHideBots?: (names: string[], hide: boolean) => void
     /** Offer the Tree layout in All sessions (Settings). Off: the list only, and no List/Tree switch. */
     showSessionTree?: boolean
     /** Opens sessions by id — one as a sidebar click would, several side by side (App.showSessions). */
@@ -240,7 +251,10 @@ export function Sidebar({
     fontSize = 14,
     showSessionCount = false,
     showWorktrees = true,
-    showPlayground = true,
+    showPlayground = SHOW_PLAYGROUND_DEFAULT,
+    showBots = SHOW_BOTS_DEFAULT,
+    hiddenBots = NO_HIDDEN_BOTS,
+    onHideBots,
     showSessionTree = true,
     onShowSessions,
     onResumeConversationPrepared,
@@ -853,10 +867,16 @@ export function Sidebar({
         onReorderSessionsProp(workspaceId, [...ordered, ...rest])
     }, [workspaces, onReorderSessionsProp])
 
+    // The Bots section (decision 0027): read while it is on screen; a bot's home is drawn there only
+    const botsSectionOn = showBots && viewMode === 'folders'
+    const { bots, root: botsRoot, reload: reloadBots } = useBots(botsSectionOn)
+    const botHomes = useMemo(() => (showBots && bots ? botHomePaths(bots) : NO_BOT_HOMES), [showBots, bots])
+    const notBotHome = (w: Workspace): boolean => !isBotHomeWorkspace(w, botHomes)
+
     // 홈, 일반 워크스페이스, Playground 분리
     const homeWorkspace = listedWorkspaces.find(w => w.isHome)
-    const pinnedWorkspaces = listedWorkspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && w.isPinned)
-    const regularWorkspaces = listedWorkspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && !w.isPinned && !w.folderId)
+    const pinnedWorkspaces = listedWorkspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && w.isPinned && notBotHome(w))
+    const regularWorkspaces = listedWorkspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && !w.isPinned && !w.folderId && notBotHome(w))
     const playgroundWorkspaces = listedWorkspaces.filter(w => w.isPlayground)
 
     // While searching, the grouped list (pinned / folders / drag-reorderable rows) is
@@ -1712,7 +1732,7 @@ export function Sidebar({
                     >
                         {folders.map(folder => {
                             const folderWorkspaces = listedWorkspaces.filter(w =>
-                                w.folderId === folder.id && !w.isPlayground && !w.parentWorkspaceId && !w.isHome && !w.isPinned
+                                w.folderId === folder.id && !w.isPlayground && !w.parentWorkspaceId && !w.isHome && !w.isPinned && notBotHome(w)
                             )
                             return (
                                 <ReorderableRow
@@ -1894,6 +1914,20 @@ export function Sidebar({
                         })}
                     </Reorder.Group>
                 </div>
+                )}
+
+                {botsSectionOn && onHideBots && (
+                    <SidebarBots
+                        bots={bots}
+                        root={botsRoot}
+                        workspaces={listedWorkspaces}
+                        hiddenBots={hiddenBots}
+                        onHideBots={onHideBots}
+                        onReload={reloadBots}
+                        onSelect={onSelect}
+                        fontSize={fontSize}
+                        rowProps={sessionListProps}
+                    />
                 )}
 
                 {/* Playground Section with Resizable Height */}

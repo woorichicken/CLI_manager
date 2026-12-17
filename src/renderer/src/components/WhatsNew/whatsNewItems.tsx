@@ -1,13 +1,15 @@
 import type { ComponentType } from 'react'
 import type { ShortcutAction } from '../../../../shared/types'
-import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
-import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
+import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_SIDEBAR_SECTIONS, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
+import { BOARD_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import type { RequestableSettingsTab } from '../../utils/openSettings'
 import { BoardSample, BotsSample, KeepSessionsSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
 
 export type WhatsNewPlace =
     | { kind: 'page'; tabId: string; tabName: string }
     | { kind: 'settings'; tab: RequestableSettingsTab }
+    /** A section of the sidebar's Folders view: Show me opens the sidebar there. */
+    | { kind: 'sidebar'; section: 'bots' }
 
 export interface WhatsNewItem {
     /** kept in the store once shown — never rename one that has shipped */
@@ -98,12 +100,12 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
     {
         id: 'bots',
         title: 'Bots',
-        tip: 'Keep lasting bots: each one\'s questions for you, its session and what it does next, in one tab.',
-        body: 'A bot is a folder with a SOUL.md under the bots folder. Give it work as checklist items; when it needs you, its question waits under Needs you — answer with a quick reply or your own words and the bot is woken with it. Each card shows the bot\'s session, its open items and the next three.',
+        tip: 'Keep lasting bots in the sidebar, under your folders: each one\'s sessions, and an amber count when it needs you.',
+        body: 'A bot is a folder with a SOUL.md under the bots folder. Its row in the sidebar\'s Bots section opens to its sessions; right-click it to wake it with one line, open its home or its MEMORY.md, or undo its last memory tidy-up. Give it work as checklist items — when it asks you something, the amber count on its row opens the checklist with the question.',
         Sample: BotsSample,
-        place: { kind: 'page', tabId: BOTS_TAB_ID, tabName: 'Bots' },
-        path: 'View ▾ › Bots',
-        preview: PREVIEW_TAB_PAGES.has('bots')
+        place: { kind: 'sidebar', section: 'bots' },
+        path: 'Sidebar › Folders › Bots',
+        preview: PREVIEW_SIDEBAR_SECTIONS.has('bots')
     }
 ]
 

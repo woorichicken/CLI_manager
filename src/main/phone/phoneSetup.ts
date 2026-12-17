@@ -15,7 +15,7 @@ import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
 import type { PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
 import type { AgentStatusUpdate, AppConfig, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
-import { DEFAULT_PHONE } from '../../shared/types'
+import { DEFAULT_PHONE, playgroundShown } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
@@ -145,7 +145,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
 
     // The sessions the sidebar draws, in its order (sessionsInSidebarOrder, or the renderer's own when it reported one)
     const drawnSessions = (all: Workspace[], settings: UserSettings | undefined, folders: WorkspaceFolder[]): SessionEntry[] => {
-        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, settings?.showPlayground ?? true)
+        const loadOrder = sessionsInSidebarOrder(workspacesInLoadOrder([...all]), folders, settings?.showWorktrees ?? true, playgroundShown(settings))
         const reported = deps.sidebarSessionOrder()
         if (!reported) return loadOrder
         // The renderer's order wins (a workspace drag lives only there). Names, pins and folders are

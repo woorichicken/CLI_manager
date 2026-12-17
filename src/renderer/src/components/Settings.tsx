@@ -3,7 +3,7 @@ import { KeptSessionsNote } from './KeptSessionsNote'
 import { PreviewMark } from './PreviewMark'
 import { PREVIEW_SETTINGS } from '../../../shared/preview'
 import React, { useState, useEffect, useRef } from 'react'
-import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings } from '../../../shared/types'
+import { UserSettings, EditorType, TerminalTemplate, HooksSettings, LoopDetectionConfig, LoopCountMode, DEFAULT_LOOP_DETECTION, DEFAULT_PHONE, effectiveShortcuts, mergeChangedFields, withChangedSettings, playgroundShown } from '../../../shared/types'
 import { Smartphone, PanelLeft, MessageSquare, Puzzle, Server, BookOpen } from 'lucide-react'
 import { X, Check, AlertCircle, CircleAlert, Plus, Trash2, Code2, Play, Package, GitBranch, Terminal, Settings as SettingsIcon, Monitor, Github, FolderOpen, Folder, Download, RefreshCw, Loader2, Home, Keyboard, Bug, HelpCircle, ExternalLink, GripVertical, Bot } from 'lucide-react'
 import { Reorder } from 'framer-motion'
@@ -25,6 +25,8 @@ import { SessionStatusOptions } from './SessionStatusOptions'
 import { HeaderButtonsSetting } from './HeaderButtonsSetting'
 import { GuideSettings } from './GuideSettings'
 import { requestAppPageTab } from '../hooks/usePluginTabs'
+import { requestSidebarBots } from '../utils/sidebarViewRequest'
+import { SidebarBotsSetting } from './SidebarBotsSetting'
 import { SettingsCategoryList, revealSetting } from './SettingsCategoryList'
 import type { SettingsCategory } from './settingsIndex'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
@@ -793,6 +795,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                 </button>
                                             </div>
 
+                                            <SidebarBotsSetting settings={settings} setSettings={setSettings} />
+
                                             {/* Playground toggle */}
                                             <div className="flex items-center justify-between">
                                                 <div>
@@ -806,16 +810,16 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                                     data-testid="settings-show-playground"
                                                     onClick={() => setSettings(prev => ({
                                                         ...prev,
-                                                        showPlayground: !(prev.showPlayground ?? true)
+                                                        showPlayground: !playgroundShown(prev)
                                                     }))}
                                                     className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ml-4 ${
-                                                        (settings.showPlayground ?? true)
+                                                        playgroundShown(settings)
                                                             ? 'bg-emerald-600'
                                                             : 'bg-white/20'
                                                     }`}
                                                 >
                                                     <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                                                        (settings.showPlayground ?? true)
+                                                        playgroundShown(settings)
                                                             ? 'translate-x-6'
                                                             : 'translate-x-1'
                                                     }`} />
@@ -1615,7 +1619,8 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                             setActiveCategory(item.place.tab)
                                             return
                                         }
-                                        requestAppPageTab(item.place.tabId, item.place.tabName)
+                                        if (item.place.kind === 'sidebar') requestSidebarBots()
+                                        else requestAppPageTab(item.place.tabId, item.place.tabName)
                                         if (editedSinceOpen()) return OPENED_BEHIND
                                         onClose()
                                     }}

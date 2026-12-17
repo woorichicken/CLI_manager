@@ -533,6 +533,7 @@ const api = {
         ipcRenderer.invoke('wake-bot', name, prompt),
     setSessionBot: (sessionId: string, bot: string | null): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('set-session-bot', sessionId, bot),
+    openBotHomeSession: (name: string): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot-home-session', name),
     undoBotMemoryTidy: (name: string): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => ipcRenderer.invoke('undo-bot-memory-tidy', name),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
     // Chat view (ConversationService) — wrapped as a ChatTransport by renderer/src/utils/electronChatTransport.ts

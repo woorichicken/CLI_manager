@@ -15,7 +15,8 @@ import { createBotHome } from '../../src/main/botHomes'
  *    the run records «tidied: 12 → 12 lines»:
  *    MEMORY.md without the retired line and with the new one, the owner's undated lines byte for byte, the line in
  *    memory/archive.md, history/<id>.md the old file, one log line, the draft moved to applied/.
- * 3. The Bots tab card: «Memory: N lines · tidied just now» and Undo → MEMORY.md and the archive as before, byte for byte.
+ * 3. The bot's right-click menu in the sidebar's Bots section (2026-12-18, the tab's card before): «Memory: N lines ·
+ *    tidied just now» and Undo → MEMORY.md and the archive as before, byte for byte.
  * 4. Over the API: a second tidy, MEMORY.md edited by hand, undo → 409 memory_changed and the edit kept.
  *
  * 5. With the Control API off (a second app): a tidy job made in the Loop tab still wakes the bot, waits for its draft
@@ -68,7 +69,7 @@ test.describe('T602 bot memory tidy-up', () => {
         for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
     })
 
-    test('Autocron «Tidy memory» → the bot drafts → the app writes it → the Bots tab undoes it; an edit after it blocks Undo', async () => {
+    test('Autocron «Tidy memory» → the bot drafts → the app writes it → the bot menu in the sidebar undoes it; an edit after it blocks Undo', async () => {
         test.setTimeout(300_000)
         const home = tempDir('climanger-t602-home-')
         const person = tempDir('climanger-t602-person-')
@@ -131,17 +132,29 @@ test.describe('T602 bot memory tidy-up', () => {
         expect(fs.existsSync(path.join(botHome, '.climanager/tidy/draft.json'))).toBe(false)
         expect(fs.existsSync(path.join(botHome, `.climanager/tidy/applied/${entry.id}.json`))).toBe(true)
 
-        // 3. the Bots tab: the memory line and Undo
-        await page.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:bots', title: 'Bots' } })))
-        const card = page.locator(`[data-bots-page] [data-bot-card="${BOT}"]`)
-        await expect(card.locator('[data-bot-memory-summary]')).toHaveText('Memory: 12 lines · tidied just now', { timeout: 15_000 })
+        // 3. the sidebar's Bots section: the bot's right-click menu has the memory line and Undo
+        const botRow = page.locator(`[data-sidebar-bot="${BOT}"] [data-sidebar-bot-row]`)
+        const card = page.locator(`[data-sidebar-bot-menu="${BOT}"]`)
+        const openMenu = async (): Promise<void> => {
+            if (await card.count()) await page.keyboard.press('Escape')
+            await botRow.click({ button: 'right' })
+            await expect(card).toBeVisible()
+        }
+        // the section reads the bots folder every few seconds: the menu shows what was read last
+        const menuSays = async (selector: string): Promise<string> => {
+            await openMenu()
+            return (await card.locator(selector).count()) ? await card.locator(selector).innerText() : ''
+        }
+        await expect(botRow).toBeVisible({ timeout: 15_000 })
+        await expect.poll(() => menuSays('[data-bot-memory-summary]'), { timeout: 20_000 }).toBe('Memory: 12 lines · tidied just now')
         if (SHOTS) await card.screenshot({ path: path.join(SHOTS, `t602-${LABEL}-card.png`) })
         await card.locator('[data-bot-memory-undo]').click()
         await expect(card.locator('[data-bot-memory-message]')).toHaveText('Undone — 12 lines.')
         expect(fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')).toBe(MEMORY)
         expect(fs.existsSync(path.join(botHome, 'memory/archive.md'))).toBe(false)
         await expect(card.locator('[data-bot-memory-summary]')).toHaveText('Memory: 12 lines · never tidied', { timeout: 15_000 })
-        await expect(card.locator('[data-bot-memory-undo]')).toHaveCount(0)
+        await expect(card.locator('[data-bot-memory-undo]')).toBeDisabled()
+        await page.keyboard.press('Escape')
 
         // 4. a hand edit after a tidy-up blocks Undo
         const draft = {
@@ -156,14 +169,16 @@ test.describe('T602 bot memory tidy-up', () => {
         expect(applied.json).toMatchObject({ applied: true, linesAfter: 11 })
         const refused = await api('POST', `/v1/bots/${BOT}/memory/tidy`, { draft: { ...draft, retire: ['Call me Hun. Short answers, please.'] } })
         expect(refused).toMatchObject({ status: 400, json: { error: { code: 'person_line' } } })
-        await expect(card.locator('[data-bot-memory-refused="person_line"]')).toBeVisible({ timeout: 15_000 })
+        await expect.poll(async () => { await openMenu(); return card.locator('[data-bot-memory-refused="person_line"]').count() }, { timeout: 20_000 }).toBe(1)
+        await page.keyboard.press('Escape')
         const edited = `${fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')}- 2026-12-17 Added by hand\n`
         fs.writeFileSync(path.join(botHome, 'MEMORY.md'), edited)
         const undo = await api('POST', `/v1/bots/${BOT}/memory/undo`)
         expect(undo).toMatchObject({ status: 409, json: { error: { code: 'memory_changed' } } })
         expect(fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')).toBe(edited)
         expect((await api('GET', `/v1/bots/${BOT}/memory`)).json.memory).toMatchObject({ canUndo: false, changedSinceTidy: true })
-        await expect(card.locator('[data-bot-memory-undo]')).toHaveCount(0, { timeout: 15_000 })
+        await expect.poll(async () => { await openMenu(); return card.locator('[data-bot-memory-undo]').isDisabled() }, { timeout: 20_000 }).toBe(true)
+        await expect(card.locator('[data-bot-memory-undo]').locator('xpath=..')).toHaveAttribute('title', 'MEMORY.md changed after the last tidy-up — Undo would overwrite that edit.')
     })
 
     test('the Control API off: a tidy job made in the Loop tab wakes the bot and the app applies its draft', async () => {

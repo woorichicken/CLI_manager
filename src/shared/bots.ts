@@ -9,6 +9,9 @@ export const BOT_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
 /** «none» clears a session's bot and an item's assignee — it cannot also name a bot. */
 export const RESERVED_BOT_NAMES: ReadonlySet<string> = new Set(['none'])
 
+/** Settings `hiddenBots` (bots taken off the sidebar) holds at most this many names. */
+export const HIDDEN_BOTS_MAX = 64
+
 export function isBotName(value: unknown): value is string {
     return typeof value === 'string' && BOT_NAME_PATTERN.test(value) && !RESERVED_BOT_NAMES.has(value)
 }

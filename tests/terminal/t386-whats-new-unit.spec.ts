@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { markExistingUser, markWhatsNewSeen, unseenWhatsNew, whatsNewDue, type OnboardingState } from '../../src/shared/onboarding'
 import { skillInstallPaths, skillInstallPathsFor, AGENT_CLIS } from '../../src/shared/gettingStarted'
 import { DEFAULT_SHORTCUTS } from '../../src/shared/types'
-import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../src/shared/preview'
+import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_SIDEBAR_SECTIONS, PREVIEW_TAB_PAGES } from '../../src/shared/preview'
 import { OnboardingStore } from '../../src/main/Onboarding'
 import { isRequestableSettingsTab } from '../../src/renderer/src/utils/openSettings'
 import { WHATS_NEW_IDS, WHATS_NEW_ITEMS, whatsNewItemsById } from '../../src/renderer/src/components/WhatsNew/whatsNewItems'
@@ -21,6 +21,7 @@ test.describe('table', () => {
         expect(new Set(WHATS_NEW_IDS).size).toBe(WHATS_NEW_IDS.length)
         for (const item of WHATS_NEW_ITEMS) {
             if (item.place.kind === 'settings') expect(isRequestableSettingsTab(item.place.tab), item.id).toBe(true)
+            else if (item.place.kind === 'sidebar') expect(item.place.section, item.id).toBe('bots')
             else expect(item.place.tabId, item.id).toMatch(/^app:/)
             if (item.shortcut) expect(DEFAULT_SHORTCUTS[item.shortcut], item.id).toBeTruthy()
             expect(item.title.length, item.id).toBeGreaterThan(0)
@@ -33,7 +34,9 @@ test.describe('table', () => {
         const pageFeature = (tabId: string): string => tabId.replace(/^app:/, '')
         const expected = WHATS_NEW_ITEMS.filter((item) => item.place.kind === 'page'
             ? PREVIEW_TAB_PAGES.has(pageFeature(item.place.tabId)) || PREVIEW_SETTINGS_CATEGORIES.has(pageFeature(item.place.tabId))
-            : PREVIEW_SETTINGS_CATEGORIES.has(item.place.tab) || (item.id === 'keep-sessions' && PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts'))).map((item) => item.id)
+            : item.place.kind === 'sidebar'
+                ? PREVIEW_SIDEBAR_SECTIONS.has(item.place.section)
+                : PREVIEW_SETTINGS_CATEGORIES.has(item.place.tab) || (item.id === 'keep-sessions' && PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts'))).map((item) => item.id)
         expect(preview).toEqual(expected)
         expect(preview).toEqual(['map', 'board', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback', 'bots'])
     })

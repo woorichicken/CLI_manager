@@ -41,11 +41,8 @@ export function browserTabOfPage(pageId: string | null | undefined): string | nu
 /** Session notices (decision 0025): post one, and see which sessions have it. */
 export const NOTICES_TAB_ID = 'app:notices'
 
-/** Bots (decision 0027): every bot's question for the person, and each bot's session and next items. */
-export const BOTS_TAB_ID = 'app:bots'
-
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
-export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map', [BOTS_TAB_ID]: 'bots' }
+export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
 
 export function isAppPageTab(id: string): boolean {
     return id.startsWith('app:')

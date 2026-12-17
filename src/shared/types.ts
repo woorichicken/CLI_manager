@@ -279,8 +279,15 @@ export interface UserSettings {
      * running; they just have no entry point until this is turned back on.
      */
     showWorktrees?: boolean
-    /** Show the Playground section at the bottom of the sidebar (default: true). Off only hides it; running sessions are left alone. */
+    /**
+     * Show the Playground section at the bottom of the sidebar — unset reads as off since 2026-12-18 (playgroundShown).
+     * Off only hides it; running sessions are left alone.
+     */
     showPlayground?: boolean
+    /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
+    showBots?: boolean
+    /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
+    hiddenBots?: string[]
     /**
      * Show the Source Control (Git panel) button in the main header and in split-pane headers
      * (default: true). Off only hides the buttons; nothing about git changes (fb-1117 0e6c4a0a).
@@ -946,10 +953,10 @@ export interface SessionScreenStatusMessage {
 
 /**
  * The app page tabs (main tab row) that draw session states, so main's status poller runs while one is open in the
- * main window: the Board (agent visualisation ③), the Map (④) and Bots (a bot's session state). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
+ * main window: the Board (agent visualisation ③) and the Map (④). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
  */
-export type AppPageTabWithStatus = 'board' | 'map' | 'bots'
-export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map', 'bots']
+export type AppPageTabWithStatus = 'board' | 'map'
+export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map']
 export const APP_PAGE_TAB_OPEN_CHANNEL = 'app-page-tab-open'
 
 export const SESSION_SCREEN_STATUS_CHANNEL = 'session-screen-status'
@@ -1710,6 +1717,25 @@ export interface PhoneState {
     macs: PhoneMacItem[]
 }
 
+/** The Playground section when nothing was saved (2026-12-18: off — a person turns it on in Settings › Sidebar). */
+export const SHOW_PLAYGROUND_DEFAULT = false
+/** The Bots section when nothing was saved. */
+export const SHOW_BOTS_DEFAULT = true
+
+export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
+    return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT
+}
+
+export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {
+    return settings?.showBots ?? SHOW_BOTS_DEFAULT
+}
+
+/** The bots taken off the sidebar — a saved value that is not a list of names reads as none. */
+export function hiddenBotNames(settings: Pick<UserSettings, 'hiddenBots'> | null | undefined): string[] {
+    const saved = settings?.hiddenBots
+    return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
+}
+
 /**
  * The main header's buttons a person may hide (Settings › Sidebar › Header buttons, d5efaf86), left to right.
  * Settings is not one: it is the way back to this list. `sourceControl` reads `showSourceControl`, the switch
@@ -1728,8 +1754,7 @@ export const HEADER_BUTTONS = [
     { id: 'browser', label: 'Browser' },
     { id: 'plugins', label: 'Plugin panels' },
     { id: 'systemMonitor', label: 'System Monitor' },
-    { id: 'notices', label: 'Notices' },
-    { id: 'bots', label: 'Bots' }
+    { id: 'notices', label: 'Notices' }
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']
 

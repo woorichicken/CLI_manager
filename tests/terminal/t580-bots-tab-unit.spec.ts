@@ -5,22 +5,21 @@ import {
     botItems,
     botNameProblem,
     botSessionId,
-    botState,
     firstLine,
-    foldNeedsYou,
-    NEEDS_YOU_CAP,
+    firstNeedsYouChecklist,
+    needsYouCount,
     needsYouRows,
     openItemCount,
     sameBots,
-    upNext,
-    UP_NEXT_ROWS,
+    tidiedWords,
     wakePromptProblem
 } from '../../src/renderer/src/utils/bots'
 
 /**
- * T580 — the Bots tab's judgements without Electron (`utils/bots.ts`): which items are a bot's and their numbers,
- * the Needs you order and its fold at five, Up next (working, then planned, in checklist order), open counts,
- * a bot's state, and the empty and invalid inputs. Fails on the code before the tab: the module does not exist.
+ * T580 — the bots' judgements without Electron (`utils/bots.ts`): which items are a bot's and their numbers, the
+ * needs-you order and counts (the sidebar row's amber count and the checklist it opens), open counts, a bot's session,
+ * and the empty and invalid inputs. The Bots tab's fold and Up next went with the tab (2026-12-18, the sidebar's Bots
+ * section — T612).
  */
 
 let clock = 1_000
@@ -70,14 +69,6 @@ test.describe('items', () => {
         expect(openItemCount(rows, 'triage')).toBe(1)
         expect(openItemCount(rows, 'nobody')).toBe(0)
     })
-
-    test('Up next: working first, then planned, each in checklist order, three rows', () => {
-        const rows = botItems(lists)
-        expect(UP_NEXT_ROWS).toBe(3)
-        expect(upNext(rows, 'scribe').map((row) => row.text)).toEqual(['notes', 'work-2', 'plan-a'])
-        expect(upNext(rows, 'scribe', 10).map((row) => row.text)).toEqual(['notes', 'work-2', 'plan-a', 'plan-b', 'plan-c'])
-        expect(upNext(rows, 'triage')).toEqual([])
-    })
 })
 
 test.describe('Needs you', () => {
@@ -94,15 +85,23 @@ test.describe('Needs you', () => {
         expect(needsYouRows(same).map((row) => row.text)).toEqual(['one', 'two'])
     })
 
-    test('five rows, then «Show N more»; a fold never hides exactly one row; expanded shows all', () => {
-        expect(NEEDS_YOU_CAP).toBe(5)
-        const rows = (n: number) => Array.from({ length: n }, (_, i) => i)
-        expect(foldNeedsYou(rows(0), false)).toEqual({ visible: [], hidden: 0 })
-        expect(foldNeedsYou(rows(5), false)).toEqual({ visible: rows(5), hidden: 0 })
-        expect(foldNeedsYou(rows(6), false)).toEqual({ visible: rows(6), hidden: 0 })
-        expect(foldNeedsYou(rows(7), false)).toEqual({ visible: rows(5), hidden: 2 })
-        expect(foldNeedsYou(rows(12), false).hidden).toBe(7)
-        expect(foldNeedsYou(rows(12), true)).toEqual({ visible: rows(12), hidden: 0 })
+    test('the amber count and the checklist it opens: the bot\'s first question, asked longest ago', () => {
+        const rows = botItems(lists)
+        expect(needsYouCount(rows, 'scribe')).toBe(1)
+        expect(needsYouCount(rows, 'triage')).toBe(1)
+        expect(needsYouCount(rows, 'nobody')).toBe(0)
+        expect(firstNeedsYouChecklist(lists, 'scribe')).toBe('c1')
+        expect(firstNeedsYouChecklist(lists, 'triage')).toBe('c2')
+        expect(firstNeedsYouChecklist(lists, 'nobody')).toBeNull()
+        const two = [list('a', 'A', [item('late', { assignee: bot('x'), ...ask('q', 9) })]), list('b', 'B', [item('early', { assignee: bot('x'), ...ask('q', 2) })])]
+        expect(firstNeedsYouChecklist(two, 'x')).toBe('b')
+    })
+
+    test('the memory line\'s words', () => {
+        const now = 1_800_000_000_000
+        expect(tidiedWords(null, now)).toBe('never tidied')
+        expect(tidiedWords(now, now)).toBe('tidied just now')
+        expect(tidiedWords(now - 3 * 3_600_000, now)).toBe('tidied 3h ago')
     })
 })
 
@@ -111,9 +110,6 @@ test.describe('a bot', () => {
         const sessions = [{ id: 's1' }, { id: 's2', bot: 'scribe' }, { id: 's3', bot: 'other' }]
         expect(botSessionId('scribe', sessions)).toBe('s2')
         expect(botSessionId('triage', sessions)).toBeNull()
-        expect(botState(null, () => 'working')).toBe('asleep')
-        expect(botState('s2', (id) => (id === 's2' ? 'waiting' : undefined))).toBe('waiting')
-        expect(botState('s2', () => undefined)).toBe('idle')
     })
 
     test('a refresh with the same bots is the same list', () => {

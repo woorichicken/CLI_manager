@@ -7,7 +7,7 @@ import {
     type UserSettings
 } from '../shared/types'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
-import { BOTS_FOLDER_MAX, isBotsFolder } from '../shared/bots'
+import { BOTS_FOLDER_MAX, HIDDEN_BOTS_MAX, isBotName, isBotsFolder } from '../shared/bots'
 
 export type SettingAccess = 'open' | 'locked' | 'read-only'
 
@@ -139,10 +139,26 @@ const linkSchemes: Check = (value) => {
     return good(out)
 }
 
-const headerButton: Check = (value) =>
-    typeof value === 'string' && (HEADER_BUTTON_IDS.has(value) || PLUGIN_HEADER_BUTTON.test(value))
+/** Header buttons that are gone (the Bots tab's, 2026-12-18): a list read back from GET still saves — the id is dropped. */
+const RETIRED_HEADER_BUTTONS: ReadonlySet<string> = new Set(['bots'])
+
+const headerButton: Check = (value) => {
+    if (typeof value === 'string' && RETIRED_HEADER_BUTTONS.has(value)) return good(undefined)
+    return typeof value === 'string' && (HEADER_BUTTON_IDS.has(value) || PLUGIN_HEADER_BUTTON.test(value))
         ? good(value)
         : bad(`must be one of ${[...HEADER_BUTTON_IDS].join(', ')} or plugin:<id>`)
+}
+
+const hiddenBots: Check = (value) => {
+    if (!Array.isArray(value)) return bad('must be a list')
+    if (value.length > HIDDEN_BOTS_MAX) return bad(`must have at most ${HIDDEN_BOTS_MAX} entries`)
+    const out: string[] = []
+    for (const [index, entry] of value.entries()) {
+        if (!isBotName(entry)) return bad(`entry ${index}: must be a bot name (lowercase letters, digits and dashes, up to 32)`)
+        if (!out.includes(entry)) out.push(entry)
+    }
+    return good(out)
+}
 
 const regex: Check = (value) => {
     const checked = text(MAX_PATTERN, { trim: false })(value, undefined)
@@ -208,6 +224,8 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     botsFolder: { access: 'open', check: botsFolder },
     showWorktrees: { access: 'open', check: boolean },
     showPlayground: { access: 'open', check: boolean },
+    showBots: { access: 'open', check: boolean },
+    hiddenBots: { access: 'open', check: hiddenBots },
     showSourceControl: { access: 'open', check: boolean },
     hiddenHeaderButtons: { access: 'open', check: list(headerButton) },
     showAiBadge: { access: 'open', check: boolean },

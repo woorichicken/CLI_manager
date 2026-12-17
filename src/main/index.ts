@@ -1067,7 +1067,8 @@ const botService: BotService = new BotService({
             prompt: input.prompt,
             bot: input.bot,
             role: 'lead',
-            ...(homeRegistered ? {} : { folder: 'Bots' }),
+            // a home is drawn in the sidebar's Bots section only, so it is filed in no workspace folder
+            ...(homeRegistered ? {} : { folder: '' }),
             focus: false,
             client: input.client,
             ...(input.caller ? { caller: input.caller } : {}),
@@ -4840,7 +4841,7 @@ app.whenReady().then(async () => {
             return { root: '', bots: [] }
         }
     })
-    // The Bots tab: make a bot (its home folder) and wake one with a line the person wrote — the Control API's checks.
+    // The sidebar's Bots section: make a bot (its home folder) and wake one with a line the person wrote — the Control API's checks.
     ipcMain.handle('create-bot', (_e, name: unknown, soul: unknown) =>
         noticeCall(() => controlApiService.createBot({ name, ...(typeof soul === 'string' && soul.trim() ? { soul } : {}) }))
     )
@@ -4848,6 +4849,25 @@ app.whenReady().then(async () => {
         try {
             const woke = await controlApiService.wakeBot(String(name), prompt, { client: 'app' })
             return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    // A bot row's «New session»: a plain session in the bot's home (not the bot's own — a bot is one session). An
+    // unregistered home is registered the way a wake registers it, in no workspace folder.
+    ipcMain.handle('open-bot-home-session', async (_e, name: unknown): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }> => {
+        try {
+            const bot = controlApiService.listBots().bots.find((entry) => entry.name === name)
+            if (!bot) return { ok: false, message: `No bot "${String(name)}" in the bots folder.` }
+            const registered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => path.resolve(w.path) === path.resolve(bot.home))
+            const result = await controlApiService.openSession({
+                path: bot.home,
+                client: 'app',
+                aiMark: false,
+                focus: true,
+                ...(registered ? {} : { folder: '' })
+            })
+            return { ok: true, sessionId: result.session.id }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
         }

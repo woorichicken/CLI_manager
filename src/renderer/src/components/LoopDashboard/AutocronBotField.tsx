@@ -50,7 +50,7 @@ export function AutocronBotField({ value, onChange, task, onTask, label, field }
             </select>
             {task === 'tidy' && (
                 <p className="mt-1 text-[11px] text-gray-500" data-testid="autocron-tidy-note">
-                    The bot writes a draft of its MEMORY.md; CLI Manager checks it and writes it. Lines without a date are never touched, and the Bots tab can undo the last tidy-up.
+                    The bot writes a draft of its MEMORY.md; CLI Manager checks it and writes it. Lines without a date are never touched, and a bot's right-click menu in the sidebar can undo the last tidy-up.
                 </p>
             )}
         </div>

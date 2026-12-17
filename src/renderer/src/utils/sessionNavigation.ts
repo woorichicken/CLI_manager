@@ -1,20 +1,35 @@
-import { TerminalSession, Workspace, WorkspaceFolder } from '../../../shared/types'
+import { SHOW_PLAYGROUND_DEFAULT, TerminalSession, Workspace, WorkspaceFolder } from '../../../shared/types'
+import { comparablePath } from './bots'
+
+/**
+ * The bot homes the sidebar knows of (its Bots section, decision 0027): a workspace at one of `all` leaves the
+ * folders and the list; the ones at `shown` — the bots the section draws, in its order — come after the list.
+ * Paths as utils/bots `comparablePath` gives them.
+ */
+export interface SidebarBotHomes {
+    all: ReadonlySet<string>
+    shown: readonly string[]
+}
 
 /**
  * Workspaces in the order the sidebar draws them, so Cmd+Shift+[ / ] moves to
  * the row above or below instead of jumping by an order the user never sees.
  *
  * Mirrors Sidebar/index.tsx: home, pinned, folders (in folder order), unfoldered,
- * then playgrounds — each top-level workspace followed by its worktrees when
- * those are shown (playgrounds only while `showPlayground`). `workspaces` must already be in display order (sortedWorkspaces).
+ * then the bot homes the Bots section draws, then playgrounds — each top-level workspace
+ * followed by its worktrees when those are shown (playgrounds only while `showPlayground`).
+ * Without `botHomes` a bot's home is an ordinary workspace (All sessions, the phone).
+ * `workspaces` must already be in display order (sortedWorkspaces).
  */
 export function sidebarWorkspaceOrder(
     workspaces: Workspace[],
     folders: WorkspaceFolder[],
     showWorktrees: boolean,
-    showPlayground = true
+    showPlayground = SHOW_PLAYGROUND_DEFAULT,
+    botHomes?: SidebarBotHomes
 ): Workspace[] {
-    const isTopLevel = (w: Workspace): boolean => !w.isPlayground && !w.parentWorkspaceId && !w.isHome
+    const homeOfBot = (w: Workspace): boolean => !!botHomes && botHomes.all.size > 0 && botHomes.all.has(comparablePath(w.path))
+    const isTopLevel = (w: Workspace): boolean => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && !homeOfBot(w)
     const withWorktrees = (w: Workspace): Workspace[] => showWorktrees
         ? [w, ...workspaces.filter(child => child.parentWorkspaceId === w.id)]
         : [w]
@@ -25,11 +40,14 @@ export function sidebarWorkspaceOrder(
         workspaces.filter(w => isTopLevel(w) && !w.isPinned && w.folderId === folder.id))
     // A folderId pointing at a deleted folder renders nowhere; skip it like the sidebar does.
     const unfoldered = workspaces.filter(w => isTopLevel(w) && !w.isPinned && !w.folderId)
+    const bots = (botHomes?.shown ?? []).flatMap(path =>
+        workspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && comparablePath(w.path) === path).slice(0, 1))
     const playgrounds = showPlayground ? workspaces.filter(w => w.isPlayground) : []
 
     return [
         ...home,
         ...[...pinned, ...inFolders, ...unfoldered].flatMap(withWorktrees),
+        ...bots,
         ...playgrounds
     ]
 }
@@ -60,9 +78,10 @@ export function sessionsInSidebarOrder(
     workspaces: Workspace[],
     folders: WorkspaceFolder[],
     showWorktrees: boolean,
-    showPlayground = true
+    showPlayground = SHOW_PLAYGROUND_DEFAULT,
+    botHomes?: SidebarBotHomes
 ): SessionEntry[] {
-    return sidebarWorkspaceOrder(workspaces, folders, showWorktrees, showPlayground)
+    return sidebarWorkspaceOrder(workspaces, folders, showWorktrees, showPlayground, botHomes)
         .flatMap(workspace => (workspace.sessions ?? []).map(session => ({ workspace, session })))
 }
 

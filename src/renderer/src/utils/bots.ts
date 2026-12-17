@@ -1,11 +1,8 @@
-import type { Checklist, ChecklistItem, SessionScreenState } from '../../../shared/types'
+import type { Checklist, ChecklistItem, TerminalSession, Workspace } from '../../../shared/types'
 import { isBotName, itemState, OPEN_ITEM_STATES, type BotView, type ItemState } from '../../../shared/bots'
+import { formatAgo } from './board'
 
-/** Needs you rows shown before «Show N more» (Orca's needs-you-fold, MIT @04039cd44a). */
-export const NEEDS_YOU_CAP = 5
-/** Rows under a bot card's Up next. */
-export const UP_NEXT_ROWS = 3
-/** How often the Bots tab lists the bots folder while it is in front (a bot made over the API appears). */
+/** How often the sidebar's Bots section lists the bots folder while it is on screen (a bot made over the API appears). */
 export const BOTS_REFRESH_MS = 5000
 
 /** One checklist item that is a bot's — where it lives and its number there. */
@@ -57,7 +54,7 @@ export function firstLine(text: string): string {
 
 /**
  * Every bot's needs_you items: the question asked longest ago first (it has waited longest), then header order.
- * Items given to a session are the checklist panel's, not this tab's.
+ * Items given to a session are not a bot's.
  */
 export function needsYouRows(checklists: readonly Checklist[]): NeedsYouRow[] {
     const byKey = new Map<string, ChecklistItem>()
@@ -72,32 +69,9 @@ export function needsYouRows(checklists: readonly Checklist[]): NeedsYouRow[] {
     return rows.map(({ row }) => row)
 }
 
-/**
- * Which rows show: the first five, then «Show N more» — but a fold never hides exactly one row (Orca's list-overflow:
- * that row shows instead). `expanded` shows them all.
- */
-export function foldNeedsYou<T>(rows: readonly T[], expanded: boolean): { visible: T[]; hidden: number } {
-    if (expanded || rows.length <= NEEDS_YOU_CAP + 1) return { visible: [...rows], hidden: 0 }
-    return { visible: rows.slice(0, NEEDS_YOU_CAP), hidden: rows.length - NEEDS_YOU_CAP }
-}
-
 /** A bot's open items — the API's count (`BotView.openItems`, OPEN_ITEM_STATES): all but done and canceled. */
 export function openItemCount(items: readonly BotItemRef[], bot: string): number {
     return items.filter((row) => row.bot === bot && OPEN_ITEM_STATES.includes(row.state)).length
-}
-
-/** A bot's Up next: what it is working on, then what is planned — each in checklist order. */
-export function upNext(items: readonly BotItemRef[], bot: string, limit = UP_NEXT_ROWS): BotItemRef[] {
-    const mine = items.filter((row) => row.bot === bot)
-    return [...mine.filter((row) => row.state === 'working'), ...mine.filter((row) => row.state === 'planned')].slice(0, limit)
-}
-
-/** A bot card's state: its session's, or asleep when it has none. */
-export type BotState = SessionScreenState | 'asleep'
-
-export function botState(sessionId: string | null, stateOf: (id: string) => SessionScreenState | undefined): BotState {
-    if (!sessionId) return 'asleep'
-    return stateOf(sessionId) ?? 'idle'
 }
 
 /**
@@ -140,4 +114,80 @@ export function botNameProblem(name: string, taken: readonly string[]): string |
     if (!isBotName(name)) return 'Lowercase letters, digits and dashes, up to 32 — the folder gets this name.'
     if (taken.includes(name)) return `A bot named ${name} already exists.`
     return null
+}
+
+/** A bot's items waiting on the person. */
+export function needsYouCount(items: readonly BotItemRef[], bot: string): number {
+    return items.filter((row) => row.bot === bot && row.state === 'needs_you').length
+}
+
+/** The checklist holding the bot's first needs_you question (asked longest ago), or null. */
+export function firstNeedsYouChecklist(checklists: readonly Checklist[], bot: string): string | null {
+    return needsYouRows(checklists).find((row) => row.bot === bot)?.checklistId ?? null
+}
+
+/** «tidied 3h ago» — the memory line under a bot's right-click menu. */
+export function tidiedWords(at: number | null, now: number): string {
+    if (at === null) return 'never tidied'
+    const ago = formatAgo(at, now)
+    return ago === 'now' ? 'tidied just now' : `tidied ${ago} ago`
+}
+
+/**
+ * A path as written in a workspace and as main gives a bot's home, made comparable: `.` and `..` segments, repeated
+ * and trailing slashes (main's `path.resolve`, which the renderer does not have). Not a real path lookup — a link is
+ * not followed.
+ */
+export function comparablePath(value: string): string {
+    const parts: string[] = []
+    for (const part of value.split('/')) {
+        if (!part || part === '.') continue
+        if (part === '..') parts.pop()
+        else parts.push(part)
+    }
+    return `/${parts.join('/')}`
+}
+
+/** Every bot's home, comparable: a workspace at one of these is drawn in the sidebar's Bots section only. */
+export function botHomePaths(bots: readonly Pick<BotView, 'home'>[]): Set<string> {
+    return new Set(bots.map((bot) => comparablePath(bot.home)))
+}
+
+export function isBotHomeWorkspace(workspace: Pick<Workspace, 'path'>, homes: ReadonlySet<string>): boolean {
+    return homes.size > 0 && homes.has(comparablePath(workspace.path))
+}
+
+/** The bots the sidebar's Bots section draws: all but the ones taken off it, by name. */
+export function sidebarBots<T extends Pick<BotView, 'name'>>(bots: readonly T[], hidden: readonly string[]): T[] {
+    return bots.filter((bot) => !hidden.includes(bot.name)).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** `hidden` with `name` taken off the sidebar (`hide`) or put back. */
+export function withHiddenBot(hidden: readonly string[], name: string, hide: boolean): string[] {
+    const rest = hidden.filter((entry) => entry !== name)
+    return hide ? [...rest, name] : rest
+}
+
+/** One row under a bot in the sidebar. */
+export interface BotSessionEntry {
+    workspace: Workspace
+    session: TerminalSession
+}
+
+/**
+ * The sessions under a bot's row: its own (`TerminalSession.bot`, wherever it was opened) first, then the other
+ * sessions of its home workspace, in their order.
+ */
+export function botRowSessions(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[]): BotSessionEntry[] {
+    const home = comparablePath(bot.home)
+    const own: BotSessionEntry[] = []
+    const inHome: BotSessionEntry[] = []
+    for (const workspace of workspaces) {
+        const atHome = comparablePath(workspace.path) === home
+        for (const session of workspace.sessions ?? []) {
+            if (session.bot === bot.name) own.push({ workspace, session })
+            else if (atHome) inHome.push({ workspace, session })
+        }
+    }
+    return [...own, ...inHome]
 }
