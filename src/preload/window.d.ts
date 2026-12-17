@@ -334,6 +334,8 @@ declare global {
             addChecklistItem: (id: string, text: string) => Promise<boolean>
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
+            setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
+            answerChecklistItem: (id: string, itemId: string, text: string) => Promise<{ ok: true } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>
             setPhoneEnabled: (enabled: boolean) => Promise<PhoneState>

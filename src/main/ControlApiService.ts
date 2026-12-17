@@ -29,6 +29,8 @@ import { v4 as uuidv4 } from 'uuid'
 import {
     AgentStatusUpdate,
     Checklist,
+    ChecklistAssignee,
+    ChecklistItem,
     InboxRequest,
     LoopState,
     UsageSnapshot,
@@ -61,7 +63,9 @@ import {
 } from './NoticeStore'
 import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage } from './ApiInputLog'
-import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
+import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, type ItemFilter } from './ChecklistStore'
+import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
+import { isItemClosed, itemState, parseAssignee, parseItemState, type ItemState } from '../shared/bots'
 import { hookSaysRunning } from './hookRunning'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
@@ -441,6 +445,23 @@ export interface ApiChecklistItem {
     text: string
     done: boolean
     doneAt: string | null
+    /** planned · working · waiting · needs_you · done · canceled */
+    status: ItemState
+    assignee:
+        | { kind: 'bot'; name: string }
+        | { kind: 'session'; id: string; name: string | null; closed: boolean }
+        | null
+    doneMeans: string | null
+    wait: string | null
+    ask: { text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
+    answer: { text: string; at: string; client: string } | null
+    updatedAt: string | null
+}
+
+/** An item in the list across checklists, with the checklist it is on. */
+export interface ApiChecklistItemRef extends ApiChecklistItem {
+    checklistId: string
+    checklistTitle: string
 }
 
 export interface ApiChecklist {
@@ -451,6 +472,8 @@ export interface ApiChecklist {
     due: string | null
     overdue: boolean
     done: number
+    /** Items canceled: closed without being done. */
+    canceled: number
     total: number
     complete: boolean
     items: ApiChecklistItem[]
@@ -459,6 +482,16 @@ export interface ApiChecklist {
     createdByName: string | null
     createdAt: string
     updatedAt: string
+}
+
+export interface ItemEditInput {
+    text?: unknown
+    done?: unknown
+    assignee?: unknown
+    status?: unknown
+    doneMeans?: unknown
+    wait?: unknown
+    ask?: unknown
 }
 
 export interface CreateChecklistInput {
@@ -2006,14 +2039,15 @@ export class ControlApiService {
     createChecklist(input: CreateChecklistInput): { checklist: ApiChecklist; created: boolean } {
         const check = checkChecklistInput(input, { requireTitle: true })
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
-        const items = input.items === undefined ? { ok: true as const, texts: [] } : checkItemTexts(input.items)
+        const items = input.items === undefined ? { ok: true as const, items: [] } : checkNewItems(input.items)
         if (!items.ok) throw new ControlApiError(400, 'bad_request', items.message)
+        for (const item of items.items) this.requireAssignee(item.assignee)
         const workspaceId = this.projectOf(input.project)
         const result = this.deps.checklists.create({
             title: check.title!,
             ...(check.due ? { due: check.due } : {}),
             ...(workspaceId ? { workspaceId } : {}),
-            items: items.texts,
+            items: items.items,
             client: input.client,
             ...(input.caller && this.hasSession(input.caller) ? { createdBy: input.caller } : {})
         })
@@ -2039,16 +2073,21 @@ export class ControlApiService {
     }
 
     addChecklistItems(ref: string, itemsInput: unknown): { checklist: ApiChecklist; added: number } {
-        const items = checkItemTexts(itemsInput)
+        const items = checkNewItems(itemsInput)
         if (!items.ok) throw new ControlApiError(400, 'bad_request', items.message)
-        if (items.texts.length === 0) throw new ControlApiError(400, 'bad_request', 'items is empty')
+        if (items.items.length === 0) throw new ControlApiError(400, 'bad_request', 'items is empty')
+        for (const item of items.items) this.requireAssignee(item.assignee)
         const target = this.requireChecklist(ref)
-        const result = this.deps.checklists.addItems(target.id, items.texts)
+        const result = this.deps.checklists.addItems(target.id, items.items)
         if (!result) throw this.tooMany()
         return { checklist: this.describeChecklist(result.checklist), added: result.added }
     }
 
-    updateChecklistItem(ref: string, itemRef: unknown, input: { text?: unknown; done?: unknown }): ApiChecklist {
+    /**
+     * Text, done, and the work fields of one item: assignee ("bot:<name>" / "session:<id>" / null),
+     * status, doneMeans, wait and ask (needs_you). `caller` is recorded as who asked.
+     */
+    updateChecklistItem(ref: string, itemRef: unknown, input: ItemEditInput, caller?: string): ApiChecklist {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
         const patch: { text?: string; done?: boolean } = {}
@@ -2060,8 +2099,75 @@ export class ControlApiService {
             if (typeof input.done !== 'boolean') throw new ControlApiError(400, 'bad_request', 'done must be true or false')
             patch.done = input.done
         }
-        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Send text or done.')
-        return this.describeChecklist(this.deps.checklists.updateItem(target.id, itemId, patch) ?? target)
+        const work = checkItemWork(input)
+        if (!work.ok) throw this.workError(work)
+        const hasWork = Object.keys(work.patch).length > 0
+        if (hasWork && patch.done !== undefined) throw new ControlApiError(400, 'bad_request', 'Send done or status, not both.')
+        if (Object.keys(patch).length === 0 && !hasWork) {
+            throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait or ask.')
+        }
+        this.requireAssignee(work.patch.assignee)
+        let current = Object.keys(patch).length > 0 ? this.deps.checklists.updateItem(target.id, itemId, patch) ?? target : target
+        if (hasWork) {
+            const asker = caller && this.hasSession(caller) ? caller : undefined
+            const result = this.deps.checklists.setItemWork(target.id, itemId, work.patch, asker)
+            if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
+            if (!result.ok) throw this.workError(result)
+            current = result.checklist
+        }
+        return this.describeChecklist(current)
+    }
+
+    /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
+    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string): ApiChecklist {
+        const answer = checkAnswer(text)
+        if (!answer.ok) throw this.workError(answer)
+        const target = this.requireChecklist(ref)
+        const itemId = this.requireItem(target, itemRef)
+        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client)
+        if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
+        if (!result.ok) throw this.workError(result)
+        return this.describeChecklist(result.checklist)
+    }
+
+    /**
+     * Items across every checklist: `assignee` "bot:<name>" or "session:<id>", `status` one or
+     * more states (comma-separated), `open` only planned · working · waiting · needs_you.
+     */
+    listChecklistItems(input: { assignee?: unknown; status?: unknown; open?: boolean } = {}): { items: ApiChecklistItemRef[] } {
+        const filter: ItemFilter = {}
+        if (input.assignee !== undefined && input.assignee !== '') {
+            const assignee = parseAssignee(input.assignee)
+            if (!assignee) throw new ControlApiError(400, 'bad_request', 'assignee must be "bot:<name>" or "session:<id>"')
+            filter.assignee = assignee
+        }
+        if (input.status !== undefined && input.status !== '') {
+            const words = Array.isArray(input.status) ? input.status : String(input.status).split(',')
+            const states = words.map(parseItemState)
+            if (states.some((s) => !s)) {
+                throw new ControlApiError(400, 'bad_request', 'status takes planned, working, waiting, needs_you, done, canceled (comma-separated)')
+            }
+            filter.states = states as ItemState[]
+        }
+        if (input.open) filter.open = true
+        const names = this.nameIndex()
+        return {
+            items: this.deps.checklists.items(filter).map(({ checklist, item, n }) => ({
+                checklistId: checklist.id,
+                checklistTitle: checklist.title,
+                ...this.describeItem(item, n, names)
+            }))
+        }
+    }
+
+    private requireAssignee(assignee: ChecklistAssignee | null | undefined): void {
+        if (assignee?.kind === 'session' && !this.hasSession(assignee.id)) {
+            throw new ControlApiError(404, 'session_not_found', `No session with id ${assignee.id} to assign the item to.`)
+        }
+    }
+
+    private workError(failure: Exclude<WorkCheck<object>, { ok: true }>): ControlApiError {
+        return new ControlApiError(WORK_ERROR_STATUS[failure.code], failure.code, failure.message)
     }
 
     removeChecklistItem(ref: string, itemRef: unknown): ApiChecklist {
@@ -2134,6 +2240,7 @@ export class ControlApiService {
 
     private describeChecklist(checklist: Checklist, names = this.nameIndex()): ApiChecklist {
         const done = checklist.items.filter((i) => i.doneAt !== undefined).length
+        const canceled = checklist.items.filter((i) => isItemClosed(i) && i.doneAt === undefined).length
         const complete = isComplete(checklist)
         const workspaceName = checklist.workspaceId ? names.workspaces.get(checklist.workspaceId) ?? null : null
         return {
@@ -2144,20 +2251,40 @@ export class ControlApiService {
             due: checklist.due ?? null,
             overdue: !complete && checklist.due !== undefined && checklist.due < localDateKey(),
             done,
+            canceled,
             total: checklist.items.length,
             complete,
-            items: checklist.items.map((item, index) => ({
-                id: item.id,
-                n: index + 1,
-                text: item.text,
-                done: item.doneAt !== undefined,
-                doneAt: item.doneAt !== undefined ? new Date(item.doneAt).toISOString() : null
-            })),
+            items: checklist.items.map((item, index) => this.describeItem(item, index + 1, names)),
             client: checklist.client,
             createdBy: checklist.createdBy ?? null,
             createdByName: checklist.createdBy ? names.sessions.get(checklist.createdBy) ?? null : null,
             createdAt: new Date(checklist.createdAt).toISOString(),
             updatedAt: new Date(checklist.updatedAt).toISOString()
+        }
+    }
+
+    private describeItem(item: ChecklistItem, n: number, names: { sessions: Map<string, string> }): ApiChecklistItem {
+        const iso = (ms: number): string => new Date(ms).toISOString()
+        const assignee = item.assignee
+        return {
+            id: item.id,
+            n,
+            text: item.text,
+            done: item.doneAt !== undefined,
+            doneAt: item.doneAt !== undefined ? iso(item.doneAt) : null,
+            status: itemState(item),
+            assignee: !assignee
+                ? null
+                : assignee.kind === 'bot'
+                  ? { kind: 'bot', name: assignee.name }
+                  : { kind: 'session', id: assignee.id, name: names.sessions.get(assignee.id) ?? null, closed: !names.sessions.has(assignee.id) },
+            doneMeans: item.doneMeans ?? null,
+            wait: item.wait ?? null,
+            ask: item.ask
+                ? { text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
+                : null,
+            answer: item.answer ? { text: item.answer.text, at: iso(item.answer.at), client: item.answer.client } : null,
+            updatedAt: item.updatedAt !== undefined ? iso(item.updatedAt) : null
         }
     }
 

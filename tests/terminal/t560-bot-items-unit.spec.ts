@@ -1,0 +1,250 @@
+import { test, expect } from '@playwright/test'
+import { EventEmitter } from 'events'
+import { CHECKLISTS_KEY, ChecklistStore, checkNewItems, isComplete } from '../../src/main/ChecklistStore'
+import { checkAnswer, checkAsk, checkItemWork } from '../../src/main/checklistItemWork'
+import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
+import { handleMcpBody } from '../../src/main/controlApiMcp'
+import { ITEM_WORK_LIMITS, isBotName, itemState, parseAssignee, parseItemState } from '../../src/shared/bots'
+import type { Checklist } from '../../src/shared/types'
+
+/**
+ * T560 — checklist items as work for a bot or a session ("bot items", PR 1 of the bots plan
+ * 2026-12-17), without Electron: bot names, the checks and their limits (refused, never cut),
+ * old saved items read as before, the state moves (check ↔ done ↔ planned, needs_you needs its
+ * question, an answer goes back to working), a canceled item closes a checklist, the list across
+ * checklists, and the Control API service and MCP tools on top of the store.
+ */
+
+function fakeStore(initial: Record<string, unknown> = {}) {
+    const data: Record<string, unknown> = { ...initial }
+    return { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value), data }
+}
+
+const LEAD = 's-t560-lead'
+const WORKER = 's-t560-worker'
+
+function service(data: Record<string, unknown>) {
+    const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
+    const checklists = new ChecklistStore(keyStore)
+    const quiet = new Proxy({}, { get: () => () => false })
+    const api = new ControlApiService({
+        store: keyStore,
+        terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }),
+        mirror: quiet,
+        broadcast: () => {},
+        hookStatus: () => null,
+        relations: quiet,
+        sessionFolders: { list: () => [] },
+        inbox: quiet,
+        checklists,
+        remoteHosts: () => []
+    } as unknown as ControlApiDeps)
+    return { api, checklists }
+}
+
+function refusal(run: () => unknown): { status: number; code: string } {
+    try {
+        run()
+    } catch (error) {
+        const e = error as { status: number; code: string }
+        return { status: e.status, code: e.code }
+    }
+    throw new Error('the call did not refuse')
+}
+
+const workspaces = () => [{ id: 'ws-t560', name: 'T560', path: '/tmp/t560', sessions: [{ id: LEAD, name: 'Lead' }, { id: WORKER, name: 'Worker' }] }]
+
+test.describe('T560 bot items', () => {
+    test('bot names: lowercase letters, digits and dashes, from a letter or digit, at most 32', () => {
+        for (const ok of ['a', 'release-bot', '0day', 'x'.repeat(32)]) expect(isBotName(ok), ok).toBe(true)
+        for (const bad of ['', '-bot', 'Bot', 'my_bot', 'a b', 'x'.repeat(33), 'bot/..', 42, null]) expect(isBotName(bad), String(bad)).toBe(false)
+        expect(parseAssignee('bot:release-bot')).toEqual({ kind: 'bot', name: 'release-bot' })
+        expect(parseAssignee('session:abc')).toEqual({ kind: 'session', id: 'abc' })
+        expect(parseAssignee({ kind: 'bot', name: 'x' })).toEqual({ kind: 'bot', name: 'x' })
+        for (const clear of [null, '', 'none']) expect(parseAssignee(clear)).toBeNull()
+        for (const bad of ['bot:Bad', 'robot:x', 'session:', 'x', { kind: 'bot' }, 3]) expect(parseAssignee(bad), JSON.stringify(bad)).toBeUndefined()
+        expect(parseItemState('needs-you')).toBe('needs_you')
+        expect(parseItemState('later')).toBeNull()
+    })
+
+    test('limits are refused, not cut: doneMeans 2,000 · wait 200 · ask 8,000 · 5 replies of 80 · answer 8,000', () => {
+        const L = ITEM_WORK_LIMITS
+        expect(checkItemWork({ doneMeans: 'a\nb'.padEnd(L.doneMeans, 'x') }).ok).toBe(true)
+        expect(checkItemWork({ doneMeans: 'x'.repeat(L.doneMeans + 1) })).toMatchObject({ ok: false, code: 'bad_request' })
+        const multiLine = checkItemWork({ doneMeans: ' merged\nand released ' })
+        expect(multiLine.ok && multiLine.patch.doneMeans).toBe('merged\nand released')
+        expect(checkItemWork({ status: 'waiting', wait: 'x'.repeat(L.wait) }).ok).toBe(true)
+        expect(checkItemWork({ status: 'waiting', wait: 'x'.repeat(L.wait + 1) }).ok).toBe(false)
+        expect(checkAsk({ text: 'x'.repeat(L.askText) }).ok).toBe(true)
+        expect(checkAsk({ text: 'x'.repeat(L.askText + 1) }).ok).toBe(false)
+        expect(checkAsk({ text: 'q', replies: ['a', 'b', 'c', 'd', 'e'] }).ok).toBe(true)
+        expect(checkAsk({ text: 'q', replies: ['a', 'b', 'c', 'd', 'e', 'f'] }).ok).toBe(false)
+        expect(checkAsk({ text: 'q', replies: ['x'.repeat(L.reply + 1)] }).ok).toBe(false)
+        expect(checkAsk({ text: 'q', replies: ['same', 'same'] }).ok).toBe(false)
+        expect(checkAsk({ text: 'q', replies: ['  '] }).ok).toBe(false)
+        expect(checkAsk({ text: '  ' }).ok).toBe(false)
+        expect(checkAnswer('x'.repeat(L.answer)).ok).toBe(true)
+        expect(checkAnswer('x'.repeat(L.answer + 1)).ok).toBe(false)
+        expect(checkItemWork({ status: 'needs_you' })).toMatchObject({ ok: false, code: 'ask_required' })
+        expect(checkItemWork({ status: 'working', ask: { text: 'q' } }).ok).toBe(false)
+        expect(checkItemWork({ status: 'working', wait: 'CI' }).ok).toBe(false)
+        expect(checkItemWork({ status: 'later' }).ok).toBe(false)
+        expect(checkItemWork({ assignee: 'bot:Not OK' }).ok).toBe(false)
+        const asked = checkItemWork({ ask: { text: 'Ship?', replies: [' Yes ', 'No'] } })
+        expect(asked.ok && asked.patch).toEqual({ status: 'needs_you', ask: { text: 'Ship?', replies: ['Yes', 'No'] } })
+    })
+
+    test('old saved items read as before: no work fields means planned or done, nothing is written on read', () => {
+        const old: Checklist = {
+            id: 'c-old', title: 'Old', items: [{ id: 'i1', text: 'one', createdAt: 1 }, { id: 'i2', text: 'two', createdAt: 1, doneAt: 5 }],
+            createdAt: 1, updatedAt: 1, client: 'app'
+        }
+        const backing = fakeStore({ [CHECKLISTS_KEY]: [old] })
+        const store = new ChecklistStore(backing)
+        const [checklist] = store.list()
+        expect(checklist.items.map(itemState)).toEqual(['planned', 'done'])
+        expect(backing.data[CHECKLISTS_KEY]).toEqual([old])
+        expect(store.items({ open: true }).map((f) => f.item.text)).toEqual(['one'])
+    })
+
+    test('state moves: check is done, uncheck is planned, needs_you keeps its question, an answer goes back to working', () => {
+        const store = new ChecklistStore(fakeStore())
+        const list = store.create({ title: 'Ship', client: 'test', items: ['build', 'release'] }, 1000)!.checklist
+        const [build] = list.items
+        const work = (input: Parameters<typeof checkItemWork>[0], by?: string, now = 2000) => {
+            const check = checkItemWork(input)
+            if (!check.ok) throw new Error(check.message)
+            return store.setItemWork(list.id, build.id, check.patch, by, now)
+        }
+        const item = () => store.get(list.id)!.items[0]
+
+        work({ assignee: 'bot:release-bot', status: 'waiting', wait: 'CI on main' })
+        expect(item()).toMatchObject({ assignee: { kind: 'bot', name: 'release-bot' }, status: 'waiting', wait: 'CI on main', updatedAt: 2000 })
+        work({ status: 'working' })
+        expect(item().wait).toBeUndefined()
+        expect(work({ wait: 'only while waiting' })).toMatchObject({ ok: false, code: 'bad_request' })
+
+        store.updateItem(list.id, build.id, { done: true }, 3000)
+        expect(item()).toMatchObject({ doneAt: 3000 })
+        expect(item().status).toBeUndefined()
+        expect(itemState(item())).toBe('done')
+        store.updateItem(list.id, build.id, { done: false }, 3100)
+        expect(itemState(item())).toBe('planned')
+        expect(item().doneAt).toBeUndefined()
+
+        work({ status: 'done' }, undefined, 3200)
+        expect(item().doneAt).toBe(3200)
+        work({ status: 'done' }, undefined, 3300)
+        expect(item().doneAt).toBe(3200)
+        work({ status: 'planned' })
+        expect(item().doneAt).toBeUndefined()
+        expect(item().status).toBeUndefined()
+
+        expect(store.answerItem(list.id, build.id, 'early', 'app', 3500)).toMatchObject({ ok: false, code: 'not_needs_you' })
+        work({ ask: { text: 'Which channel?', replies: ['stable', 'beta'] } }, LEAD, 4000)
+        expect(item()).toMatchObject({ status: 'needs_you', ask: { text: 'Which channel?', replies: ['stable', 'beta'], at: 4000, by: LEAD } })
+        const answered = store.answerItem(list.id, build.id, 'beta', 'app', 5000)
+        expect(answered).toMatchObject({ ok: true })
+        expect(item()).toMatchObject({ status: 'working', answer: { text: 'beta', at: 5000, client: 'app' }, ask: { text: 'Which channel?' } })
+        work({ ask: { text: 'Again?' } }, undefined, 6000)
+        expect(item().answer).toBeUndefined()
+        expect(item().ask?.replies).toEqual([])
+        expect(store.setItemWork(list.id, 'missing', {}, undefined)).toBe('missing')
+        expect(store.answerItem('nope', build.id, 'x', 'app')).toBe('missing')
+    })
+
+    test('canceled closes an item: a checklist of done and canceled items is complete', () => {
+        const store = new ChecklistStore(fakeStore())
+        const list = store.create({ title: 'Close', client: 'test', items: ['a', 'b'] }, 1000)!.checklist
+        store.updateItem(list.id, list.items[0].id, { done: true }, 2000)
+        expect(isComplete(store.get(list.id)!)).toBe(false)
+        store.setItemWork(list.id, list.items[1].id, { status: 'canceled' }, undefined, 3000)
+        expect(isComplete(store.get(list.id)!)).toBe(true)
+        expect(store.list({ status: 'done' }).map((c) => c.id)).toEqual([list.id])
+        store.setItemWork(list.id, list.items[1].id, { status: 'working' }, undefined, 4000)
+        expect(isComplete(store.get(list.id)!)).toBe(false)
+    })
+
+    test('new items as objects, and the list across checklists filtered by assignee, state and open', () => {
+        expect(checkNewItems(['plain', { text: 'with bot', assignee: 'bot:docs', doneMeans: 'merged' }, '  '])).toEqual({
+            ok: true,
+            items: [{ text: 'plain' }, { text: 'with bot', assignee: { kind: 'bot', name: 'docs' }, doneMeans: 'merged' }]
+        })
+        expect(checkNewItems({ text: 'x', assignee: 'bot:BAD' }).ok).toBe(false)
+        expect(checkNewItems([{ nope: 1 }]).ok).toBe(false)
+
+        const store = new ChecklistStore(fakeStore())
+        const a = store.create({ title: 'A', client: 't', items: [{ text: 'a1', assignee: { kind: 'bot', name: 'docs' } }, 'a2'] }, 1000)!.checklist
+        const b = store.create({ title: 'B', client: 't', items: ['b1', { text: 'b2', assignee: { kind: 'bot', name: 'docs' } }] }, 2000)!.checklist
+        store.setItemWork(b.id, b.items[1].id, { status: 'needs_you', ask: { text: 'q', replies: [] } }, undefined, 3000)
+        store.updateItem(a.id, a.items[0].id, { done: true }, 4000)
+        const docs = store.items({ assignee: { kind: 'bot', name: 'docs' } })
+        expect(docs.map((f) => [f.checklist.title, f.n, f.item.text])).toEqual([['A', 1, 'a1'], ['B', 2, 'b2']])
+        expect(store.items({ assignee: { kind: 'bot', name: 'docs' }, open: true }).map((f) => f.item.text)).toEqual(['b2'])
+        expect(store.items({ states: ['needs_you'] }).map((f) => f.item.text)).toEqual(['b2'])
+        expect(store.items({ states: ['planned', 'done'] }).map((f) => f.item.text)).toEqual(['a1', 'a2', 'b1'])
+    })
+
+    test('Control API service: a session assignee must exist, errors carry their codes, answers and the list come back described', () => {
+        const data: Record<string, unknown> = { workspaces: workspaces() }
+        const { api } = service(data)
+        const { checklist } = api.createChecklist({ title: 'Release', items: ['build', { text: 'notes', assignee: 'bot:docs' }], client: 't560', caller: LEAD })
+        expect(checklist.items[1]).toMatchObject({ status: 'planned', assignee: { kind: 'bot', name: 'docs' }, ask: null, answer: null })
+        expect(refusal(() => api.updateChecklistItem('Release', 1, { assignee: 'session:gone' }))).toEqual({ status: 404, code: 'session_not_found' })
+        expect(refusal(() => api.updateChecklistItem('Release', 1, { status: 'needs_you' }))).toEqual({ status: 400, code: 'ask_required' })
+        expect(refusal(() => api.updateChecklistItem('Release', 1, { doneMeans: 'x'.repeat(2001) }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(refusal(() => api.updateChecklistItem('Release', 1, { done: true, status: 'working' }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(refusal(() => api.answerChecklistItem('Release', 1, 'x', 't560'))).toEqual({ status: 409, code: 'not_needs_you' })
+        expect(refusal(() => api.listChecklistItems({ status: 'later' }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(refusal(() => api.listChecklistItems({ assignee: 'bot:BAD' }))).toEqual({ status: 400, code: 'bad_request' })
+
+        api.updateChecklistItem('Release', 1, { assignee: `session:${WORKER}`, ask: { text: 'Notarize now?', replies: ['Yes', 'Later'] } }, LEAD)
+        const [asked] = api.listChecklistItems({ status: 'needs_you' }).items
+        expect(asked).toMatchObject({
+            checklistTitle: 'Release', n: 1, status: 'needs_you',
+            assignee: { kind: 'session', id: WORKER, name: 'Worker', closed: false },
+            ask: { text: 'Notarize now?', replies: ['Yes', 'Later'], by: LEAD, byName: 'Lead' }
+        })
+        const after = api.answerChecklistItem('Release', 1, 'Yes', 'app')
+        expect(after.items[0]).toMatchObject({ status: 'working', answer: { text: 'Yes', client: 'app' } })
+        expect(api.listChecklistItems({ status: 'needs_you' }).items).toEqual([])
+        expect(api.listChecklistItems({ assignee: `session:${WORKER}`, open: true }).items.map((i) => i.text)).toEqual(['build'])
+
+        data.workspaces = [{ ...workspaces()[0], sessions: [{ id: LEAD, name: 'Lead' }] }]
+        expect(api.getChecklist('Release').items[0].assignee).toEqual({ kind: 'session', id: WORKER, name: null, closed: true })
+
+        api.updateChecklistItem('Release', 2, { status: 'canceled' })
+        api.updateChecklistItem('Release', 1, { done: true })
+        expect(api.getChecklist('Release')).toMatchObject({ done: 1, canceled: 1, total: 2, complete: true })
+    })
+
+    test('MCP: checklist_set_item, checklist_ask, checklist_answer and checklist_items', async () => {
+        const data: Record<string, unknown> = { workspaces: workspaces() }
+        const { api } = service(data)
+        api.createChecklist({ title: 'Docs', items: ['README'], client: 't560' })
+        const call = async (name: string, args: Record<string, unknown>) => {
+            const out = (await handleMcpBody(
+                api,
+                JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+                't560', 't560', new AbortController().signal, LEAD
+            )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+            return out.result
+        }
+        const tools = ((await handleMcpBody(api, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), 't560', 't560', new AbortController().signal)) as {
+            result: { tools: Array<{ name: string }> }
+        }).result.tools.map((t) => t.name)
+        for (const name of ['checklist_set_item', 'checklist_ask', 'checklist_answer', 'checklist_items']) expect(tools).toContain(name)
+
+        expect((await call('checklist_set_item', { checklist: 'Docs', item: 1, assignee: 'bot:docs', status: 'working', done_means: 'merged' })).isError).toBeFalsy()
+        expect((await call('checklist_set_item', { checklist: 'Docs', item: 1, status: 'needs_you' })).isError).toBe(true)
+        expect((await call('checklist_ask', { checklist: 'Docs', item: 1, text: 'Tone?', replies: ['Formal', 'Casual'] })).isError).toBeFalsy()
+        const listed = JSON.parse((await call('checklist_items', { assignee: 'bot:docs', status: ['needs_you'] })).content[0].text)
+        expect(listed.items).toHaveLength(1)
+        expect(listed.items[0]).toMatchObject({ doneMeans: 'merged', ask: { text: 'Tone?', by: LEAD } })
+        expect((await call('checklist_answer', { checklist: 'Docs', item: 1, text: 'Casual' })).isError).toBeFalsy()
+        expect(JSON.parse((await call('checklist_items', { status: ['needs_you'] })).content[0].text).items).toEqual([])
+        expect((await call('checklist_answer', { checklist: 'Docs', item: 1, text: 'again' })).isError).toBe(true)
+        expect((await call('checklist_add_items', { checklist: 'Docs', items: [{ text: 'CHANGELOG', assignee: 'bot:docs', done_means: 'entry for 1.53' }] })).isError).toBeFalsy()
+        expect(api.getChecklist('Docs').items[1]).toMatchObject({ assignee: { kind: 'bot', name: 'docs' }, doneMeans: 'entry for 1.53' })
+    })
+})

@@ -1554,9 +1554,37 @@ export interface ChecklistItem {
     id: string
     /** One line, at most 200 characters. */
     text: string
-    /** Epoch ms it was checked, absent while unchecked. */
+    /** Epoch ms it was checked, absent while unchecked. Checked is the "done" state. */
     doneAt?: number
     createdAt: number
+    /** Who does it: a bot by name, or a session. A closed session's id stays (shown as closed). */
+    assignee?: ChecklistAssignee
+    /**
+     * Work state while unchecked. Absent: planned. Never set together with doneAt —
+     * done is doneAt (see src/shared/bots.ts itemState).
+     */
+    status?: 'working' | 'waiting' | 'needs_you' | 'canceled'
+    /** What "done" means for this item. Several lines, at most 2,000 characters. */
+    doneMeans?: string
+    /** While waiting: what it waits on. One line, at most 200 characters. */
+    wait?: string
+    /** The question set with needs_you. Kept after it is answered, so the answer reads against it. */
+    ask?: ChecklistItemAsk
+    /** The answer to `ask`; answering moves the item back to working. */
+    answer?: { text: string; at: number; client: string }
+    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
+    updatedAt?: number
+}
+
+export type ChecklistAssignee = { kind: 'bot'; name: string } | { kind: 'session'; id: string }
+
+export interface ChecklistItemAsk {
+    text: string
+    /** Quick replies, one line each, at most 5. */
+    replies: string[]
+    at: number
+    /** The session that asked (X-Caller-Session). */
+    by?: string
 }
 
 // ---------------------------------------------------------------------------

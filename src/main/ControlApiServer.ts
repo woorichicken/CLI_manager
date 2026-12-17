@@ -594,11 +594,30 @@ export class ControlApiServer {
                 return { ok: true }
             }),
             route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
-                service.addChecklistItems(params.checklist, body.items ?? body.text)
+                service.addChecklistItems(
+                    params.checklist,
+                    body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                )
             ),
-            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body }) => ({
-                checklist: service.updateChecklistItem(params.checklist, params.item, { text: body.text, done: body.done })
+            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body, caller }) => ({
+                checklist: service.updateChecklistItem(
+                    params.checklist,
+                    params.item,
+                    { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                    caller
+                )
             })),
+            route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client }) => ({
+                checklist: service.answerChecklistItem(params.checklist, params.item, body.text, client)
+            })),
+            route('GET', '/v1/checklist-items', ({ query }) => {
+                const open = query.get('open')
+                return service.listChecklistItems({
+                    assignee: query.get('assignee') ?? undefined,
+                    status: query.get('status') ?? undefined,
+                    open: open === '1' || open === 'true'
+                })
+            }),
             route('DELETE', '/v1/checklists/:checklist/items/:item', ({ params }) => ({
                 checklist: service.removeChecklistItem(params.checklist, params.item)
             })),

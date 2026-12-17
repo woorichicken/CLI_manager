@@ -4730,6 +4730,17 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-checklist-item', (_e, id: unknown, itemId: unknown): boolean =>
         typeof id === 'string' && typeof itemId === 'string' && checklists.removeItem(id, itemId) !== null
     )
+    // Work fields and answers go through the Control API service: the same checks (bot names, a
+    // session that exists, limits) whether the panel or an agent sends them.
+    ipcMain.handle('set-checklist-item-work', (_e, id: unknown, itemId: unknown, patch: unknown) => {
+        const input = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
+        return noticeCall(() =>
+            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
+        )
+    })
+    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown) =>
+        noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app'))
+    )
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()
     ipcMain.handle('dictation-status', () => dictation.status())
