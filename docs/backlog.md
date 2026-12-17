@@ -12,6 +12,12 @@ Work that was **seen in this repository**, with evidence, and deliberately left 
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
 Any session may append to `## Open` without running a curation skill — the session that found the
+
+### 폰 Muse 목업 중 안 한 것 — M4 작업 카드 · 지도 두 손가락 확대 · 답 말풍선 이어짐 (2026-12-17 mobile-ux-1217)
+
+- 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html`(M4 · M8–M10)과 PR(feat/phone-muse-1217). 사람이 「A/B 섞고 밝게, 설정으로 교체, 폰 코드에 구현」을 승인했고 M4 는 코멘트가 없었다.
+- 남은 것: ① M4 — 도구 실행·바꾼 파일을 말풍선 안 카드(「출력 보기」)로: `ChatView` 의 `WorkBlock` 을 폰에서만 다르게 그려야 해서 Mac 과 갈림 ② 지도 전체 보기의 두 손가락 확대(지금은 − / + 만) ③ 같은 사람 말풍선이 이어질 때 꼬리 쪽 둥글기·간격 4px(Muse 규칙 — 턴 사이 간격만 바꿈).
+- 트리거: 사람이 폰을 실제로 써 보고 작업 줄이 길다고 하거나, 지도를 세션 20개 넘게 쓸 때.
 problem is the one holding the evidence. Appending sessions do not reorder or remove other entries.
 
 Remove an entry in the same change that resolves it. If resolving it produced a durable rule, that

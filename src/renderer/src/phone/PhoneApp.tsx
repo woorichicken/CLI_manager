@@ -638,7 +638,7 @@ export function PhoneApp() {
         if (target) navigate(target.id, target.agent ? rememberedLens(target.id) ?? 'chat' : 'terminal', true)
     }
     const showList = wide || !session || drawer
-    const tabbarShown = (showList || boardOpen || mapOpen) && !dockPanelOpen && !usageOpen
+    const tabbarShown = (showList || boardOpen || mapOpen) && (wide || (!dockPanelOpen && !usageOpen))
     const activeTab: PhoneTab = mapOpen ? 'map' : boardOpen ? 'board' : layout === 'tree' && data?.tree ? 'tree' : 'list'
     if (session) lastSessionId.current = session.id
     const feedback = phoneFeedbackAvailable(me, phoneFeedbackConfigured())

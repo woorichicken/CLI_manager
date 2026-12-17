@@ -229,7 +229,7 @@ html[data-phone-theme='light'] .chat-view .chat-user-bubble.is-unsent {
     border-color: rgba(161, 92, 7, 0.55);
 }
 html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='blue'] { --qr-fg: #0064d4; }
-html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='green'] { --qr-fg: #008200; }
+html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='green'] { --qr-fg: #006b00; }
 html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='amber'] { --qr-fg: #a15c07; }
 html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='red'] { --qr-fg: #c01f37; }
 html[data-phone-theme='light'] .chat-view .chat-quick-reply[data-color='purple'] { --qr-fg: #6d28d9; }
