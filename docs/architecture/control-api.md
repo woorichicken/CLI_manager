@@ -181,7 +181,8 @@ passes one call on to the Control API of CLI Manager on that host — `GET /v1/h
   errors (`404 cron_not_found`, …) included — and its headers less: hop-by-hop ones and those its `Connection` names,
   `Content-Length` (written again), and `Location`, `Content-Location`, `Refresh`, `Set-Cookie`. A header the host sent
   twice comes back once, its values joined with `, `.
-- A **3xx** from the host is not passed on: `502 remote_redirect`, with `remoteStatus` (the host's number) in the error. A
+- A **3xx** from the host is not passed on: `502 remote_redirect`, with `remoteStatus` (the host's number) in the error —
+  decided on the status line, the connection dropped without reading the body (one that never ends or is past the cap). A
   client that follows redirects re-sends this Mac's token, method and body to the new place — for a relative `Location`,
   this Mac's own API (`/v1/settings`) or a second hop (`/v1/hosts/…/api`).
 - MCP `host_api` returns `{ status, body }` (the body parsed when it is JSON). An error answer from the host is a tool

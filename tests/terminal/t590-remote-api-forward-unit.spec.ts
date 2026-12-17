@@ -300,6 +300,33 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(tokenReads(fake)).toBe(1)
     })
 
+    test('a redirect is refused on its headers: a 307 whose body never ends, or is past the size cap, is still remote_redirect at once', async () => {
+        const fake = box()
+        const host = await api()
+        writeDiscovery(fake, host.port, TOKEN_A)
+        const timers: NodeJS.Timeout[] = []
+        host.reply = (_req, res) => {
+            res.writeHead(307, { Location: '/v1/settings', 'Content-Type': 'application/json' })
+            res.write('{"a":"')
+            const timer = setInterval(() => {
+                if (res.destroyed || res.writableEnded) clearInterval(timer)
+                else res.write('x'.repeat(4_096))
+            }, 5)
+            timers.push(timer)
+        }
+        try {
+            const started = Date.now()
+            const endless = await refusedWith(() => forwarder(fake, { timeoutMs: 3_000 }).forward('fakehost', 'Mac mini', get('/v1/health')))
+            expect(endless).toMatchObject({ status: 502, code: 'remote_redirect' })
+            expect(endless.message).toContain('307')
+            expect(Date.now() - started).toBeLessThan(2_000)
+            const overCap = await refusedWith(() => forwarder(fake, { timeoutMs: 3_000, maxResponseBytes: 2_000 }).forward('fakehost', 'Mac mini', get('/v1/health')))
+            expect(overCap).toMatchObject({ status: 502, code: 'remote_redirect' })
+        } finally {
+            for (const timer of timers) clearInterval(timer)
+        }
+    })
+
     test('a body and its type pass on; hop-by-hop headers do not come back', async () => {
         const fake = box()
         const host = await api()

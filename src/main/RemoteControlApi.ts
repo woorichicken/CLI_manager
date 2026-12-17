@@ -154,10 +154,18 @@ function endGroup(child: ChildProcess, graceMs: number): void {
     setTimeout(() => signal('SIGKILL'), graceMs).unref()
 }
 
+function isRedirect(status: number): boolean {
+    return status >= 300 && status <= 399
+}
+
+function redirectRefused(status: number, label: string): RemoteApiError {
+    return new RemoteApiError(502, 'remote_redirect', `${label} answered with a redirect (${status}); it is not passed on.`, { remoteStatus: status })
+}
+
 /** The host's API never redirects; a 3xx from it is not passed on, so no client follows it here (`remote_redirect`). */
 function notRedirect(response: RemoteApiResponse, label: string): RemoteApiResponse {
-    if (response.status < 300 || response.status > 399) return response
-    throw new RemoteApiError(502, 'remote_redirect', `${label} answered with a redirect (${response.status}); it is not passed on.`, { remoteStatus: response.status })
+    if (!isRedirect(response.status)) return response
+    throw redirectRefused(response.status, label)
 }
 
 const aborted = (): RemoteApiError => new RemoteApiError(499, 'aborted', 'The caller went away; nothing was sent to the host.')
@@ -371,6 +379,11 @@ export class RemoteControlApi {
                 headers,
                 createConnection: () => connection as unknown as import('net').Socket
             }, (res) => {
+                const status = res.statusCode ?? 502
+                if (isRedirect(status)) {
+                    finish(() => reject(redirectRefused(status, label)))
+                    return
+                }
                 const chunks: Buffer[] = []
                 let size = 0
                 res.on('data', (chunk: Buffer) => {
@@ -383,7 +396,7 @@ export class RemoteControlApi {
                 })
                 res.on('end', () => finish(() => resolve({
                     kind: 'response',
-                    response: { status: res.statusCode ?? 502, headers: responseHeaders(res.headers), body: Buffer.concat(chunks) }
+                    response: { status, headers: responseHeaders(res.headers), body: Buffer.concat(chunks) }
                 })))
                 res.on('error', () => undefined)
             })
