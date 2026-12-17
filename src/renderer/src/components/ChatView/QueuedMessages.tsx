@@ -5,7 +5,8 @@ import type { ChatTransport, ConversationSnapshot, QueuedMessage, UnsentMessage 
 const HELD_WORDS: Record<string, string> = {
     input_busy: "Waiting — the terminal's input line has text. Send or clear it there and this goes.",
     awaiting_input: 'Waiting — the agent is asking a question. Answer it and this goes.',
-    agent_starting: 'Waiting — the agent is still starting. This goes once its input box is up.'
+    agent_starting: 'Waiting — the agent is still starting. This goes once its input box is up.',
+    no_input_line: "Waiting — the agent's input line is not on screen."
 }
 
 export function heldWords(reason: string, message: string): string {
@@ -40,13 +41,14 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
     /** queued messages that did not go (ConversationSnapshot.unsent) */
     unsent?: UnsentMessage[]
     held?: ConversationSnapshot['queueHeld']
+    onOpenTerminal?: () => void
     agentName: string
     /** `sessionId`: the session the message was withdrawn from — the view may show another one by then */
     onEdit: (text: string, sessionId: string) => void
     onChanged: () => void
     /** the key that sends the first one now from the empty box (Enter, ⌘Enter, Return); null: no key does */
     sendNowKey?: string | null
-}>(function QueuedMessages({ sessionId, transport, queued, unsent = [], held, agentName, onEdit, onChanged, sendNowKey = null }, ref) {
+}>(function QueuedMessages({ sessionId, transport, queued, unsent = [], held, onOpenTerminal, agentName, onEdit, onChanged, sendNowKey = null }, ref) {
     const [busy, setBusy] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     /** what was pressed on a row, shown before the Mac answers: id → sending (Send now) or gone (✕) */
@@ -216,7 +218,18 @@ export const QueuedMessages = forwardRef<QueuedMessagesHandle, {
             )}
             {waiting > 0 && held && (
                 <div className="chat-queued-note is-held" data-testid="chat-queued-held" data-reason={held.reason} role="status">
-                    <AlertTriangle size={12} aria-hidden="true" /> {heldWords(held.reason, held.message)}
+                    <AlertTriangle size={12} aria-hidden="true" />
+                    <span>
+                        {heldWords(held.reason, held.message)}
+                        {held.reason === 'no_input_line' && onOpenTerminal && (
+                            <>
+                                {' '}
+                                <button type="button" className="chat-link-button" data-testid="chat-queued-open-terminal" onClick={onOpenTerminal}>
+                                    Open Terminal
+                                </button>
+                            </>
+                        )}
+                    </span>
                 </div>
             )}
             {waiting > 0 && !held && (

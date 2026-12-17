@@ -134,6 +134,8 @@ export interface ComposerProps {
     placeholder?: string
     onSend(text: string, options?: ChatSendOptions): Promise<ChatSendResult>
     onInterrupt(): Promise<string | null>
+    /** a refusal that the terminal explains (no_input_line) offers it */
+    onOpenTerminal?: () => void
     /** the row under the box (model, context, plan) */
     status?: ReactNode
     /** Claude's dim next-prompt suggestion (ConversationSnapshot.suggestion): shown while the box is empty */
@@ -156,7 +158,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, onOpenTerminal, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => readDraft(sessionId))
@@ -173,7 +175,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true } | null>(null)
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true; openTerminal?: true } | null>(null)
     const queueSeen = useRef(false)
     useEffect(() => {
         if (!notice?.queued) return
@@ -541,7 +543,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setSending((count) => count - 1)
         if (result.status === 'rejected') {
             if (result.reason === 'input_busy' && result.draft !== undefined) setBusyDraft(result.draft)
-            else setNotice({ tone: 'error', text: result.message })
+            else setNotice({ tone: 'error', text: result.message, ...(result.reason === 'no_input_line' ? { openTerminal: true as const } : {}) })
             if (taken && textRef.current === '' && attachmentsRef.current.length === 0) {
                 dictation.restore(dictated)
                 setDraft(taken.text, taken.text.length)
@@ -792,6 +794,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             {notice && (
                 <p className={`chat-composer-note${notice.tone === 'error' ? ' is-error' : ''}`} role={notice.tone === 'error' ? 'alert' : 'status'} data-testid="chat-composer-note">
                     {notice.tone === 'error' && <AlertTriangle size={12} aria-hidden="true" />} {notice.text}
+                    {notice.openTerminal && onOpenTerminal && (
+                        <>
+                            {' '}
+                            <button type="button" className="chat-link-button" data-testid="chat-composer-open-terminal" onClick={onOpenTerminal}>
+                                Open Terminal
+                            </button>
+                        </>
+                    )}
                 </p>
             )}
             {menuOpen && trigger && (
