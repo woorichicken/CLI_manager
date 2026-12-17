@@ -71,6 +71,10 @@ const TAB_BAR = /^←\s+[☐☒☑✔]/
  * no arrows, no tick boxes; an answered question carries a ✔ after its name, the current one is drawn inverted only.
  */
 const TAB_BAR_ASK = /^Ask\s{2,}\S.*\s{2,}Submit$/
+/** a narrow pane wraps that bar (2.1.351, recorded at 60 and 44 columns): «Ask» and the first tabs, more tabs under, «Submit» last */
+const TAB_BAR_ASK_START = /^Ask\s{2,}\S/
+const TAB_BAR_ASK_END = /(?:^|\s{2,})Submit$/
+const TAB_BAR_ASK_WRAP_ROWS = 4
 /** 2.1.348's review lists each answer as «Header:  answer» under that bar */
 const ASK_REVIEW_ANSWER = /^(.+?):\s{2,}(.+)$/
 const isTabBar = (line: string): boolean => TAB_BAR.test(line) || TAB_BAR_ASK.test(line)
@@ -155,6 +159,10 @@ const MCP_CHOICE = /^([❯›>])?\s*Accept\s{2,}([❯›>])?\s*Decline$/
 const MCP_PANEL_ROWS = 16
 
 const QUESTION_MAX = 300
+/** AskUserQuestion's own question: the agent wrote it to be read whole, and its end is often the ask */
+const ASKED_QUESTION_MAX = 1500
+/** a row of a question Claude draws behind a quote bar (2.1.322 on) */
+const QUOTE_BAR_ROW = /^\s*[│┃]\s/
 const CONTEXT_MAX_LINES = 6
 
 function clean(line: string): string {
@@ -307,10 +315,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     // (only a screen with no input box — a dialog in its place — reads the turn from the dialog's rows, below)
     if (below !== screen && screen.some(isBusyRow)) return null
     const { rows: drawn, preview, previewLines } = withoutPreview(below)
-    const rows = drawn
-        .map(clean)
-        .filter((line) => line.trim() !== '')
-        .slice(-MENU_REGION_LINES)
+    const kept = drawn.filter((line) => clean(line).trim() !== '').slice(-MENU_REGION_LINES)
+    const { rows, quoted } = agent === 'claude' ? joinWrappedAskBar(kept.map(clean), kept.map((line) => QUOTE_BAR_ROW.test(line))) : { rows: kept.map(clean), quoted: kept.map((line) => QUOTE_BAR_ROW.test(line)) }
     if (agent === 'claude') {
         const mcp = readMcpConfirm(rows)
         if (mcp) return mcp
@@ -429,7 +435,7 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     for (let row = codexFrom; row >= 0 && row < above.length && row < codexFrom + QUESTION_WRAP_ROWS && codexAt < 0; row++) {
         if (/\?\s*$/.test(above[row].trim())) codexAt = row
     }
-    const asked = agent === 'claude' && !confirm && firstOptionRow > 0 ? claudeQuestionRows(above) : -1
+    const asked = agent === 'claude' && !confirm && firstOptionRow > 0 ? claudeQuestionRows(above, quoted) : -1
     // the review without its question (2.1.335+): its heading stands for it, the answers are under it
     const foundHeading = !confirm && agent === 'claude' && options.map((option) => option.label).join('\n') === REVIEW_OPTIONS.join('\n') &&
         !above.some((line) => REVIEW_QUESTION.test(line.trim()))
@@ -478,7 +484,8 @@ export function readPrompt(screen: string[], agent: ConversationAgent): PromptMe
     }
     // the card asks what the old review asked: the heading is a title, not a question
     if (headingAt >= 0 || askReviewAt >= 0) questionLine = 'Ready to submit your answers?'
-    const question = questionLine.length > QUESTION_MAX ? `${questionLine.slice(0, QUESTION_MAX - 1)}…` : questionLine
+    const questionMax = asked >= 0 ? ASKED_QUESTION_MAX : QUESTION_MAX
+    const question = questionLine.length > questionMax ? `${questionLine.slice(0, questionMax - 1)}…` : questionLine
     const review = !confirm && REVIEW_QUESTION.test(questionLine)
     const plan = !confirm && agent === 'claude' && PLAN_QUESTION.test(questionLine)
     const steps = readSteps(above, questionAt)
@@ -596,6 +603,20 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
     }
 }
 
+/** The question tabs a narrow pane wrapped over a few rows, as the one row a wide pane draws (`TAB_BAR_ASK`). */
+function joinWrappedAskBar(rows: string[], quoted: boolean[]): { rows: string[]; quoted: boolean[] } {
+    const start = findLast(rows, (line) => TAB_BAR_ASK_START.test(line.trim()))
+    if (start < 0 || TAB_BAR_ASK_END.test(rows[start].trim())) return { rows, quoted }
+    for (let end = start + 1; end < rows.length && end <= start + TAB_BAR_ASK_WRAP_ROWS; end++) {
+        const line = rows[end].trim()
+        if (NUMBERED_OPTION.test(line) || /[?？]$/.test(line)) break
+        if (!TAB_BAR_ASK_END.test(line)) continue
+        const bar = `${rows[start].replace(/\s+$/, '')}  ${rows.slice(start + 1, end + 1).map((row) => row.trim()).join('  ')}`
+        return { rows: [...rows.slice(0, start), bar, ...rows.slice(end + 1)], quoted: [...quoted.slice(0, start), false, ...quoted.slice(end + 1)] }
+    }
+    return { rows, quoted }
+}
+
 /**
  * Claude's AskUserQuestion: the first row of its question, or -1. The question is every row between its
  * header (the tab bar, or « ☐ Color » for one question) and the first option — 2.1.322 wraps a long one
@@ -603,11 +624,12 @@ function readMcpConfirm(rows: string[]): PromptMenu | null {
  * row ending in «?» was looked for, none was, and the card named its key hint as the question).
  * Not the review of the answers nor a plan approval: their question is a row of its own under more rows.
  */
-function claudeQuestionRows(above: string[]): number {
+function claudeQuestionRows(above: string[], quoted: boolean[]): number {
     const header = findLast(above, (line) => isTabBar(line.trim()) || QUESTION_HEADER.test(line.trim()) || ASK_HEADER.test(line.trim()))
     if (header < 0 || header === above.length - 1) return -1
     const block = above.slice(header + 1).map((line) => line.trim())
-    if (block.length > QUESTION_WRAP_ROWS * 2 || block.some((line) => REVIEW_QUESTION.test(line) || PLAN_QUESTION.test(line))) return -1
+    const allQuoted = quoted.slice(header + 1, above.length).every(Boolean)
+    if ((block.length > QUESTION_WRAP_ROWS * 2 && !allQuoted) || block.some((line) => REVIEW_QUESTION.test(line) || PLAN_QUESTION.test(line))) return -1
     return header + 1
 }
 
