@@ -35,6 +35,39 @@ test.describe('T515 a quoted agent path', () => {
         expect(tracker.rewriteCommand("'/usr/bin/vim'")).toBeNull()
     })
 
+    test('a quoted claude path that already names its conversation keeps it: no second --session-id', () => {
+        const tracker = new CLISessionTracker()
+        const id = '00000000-0000-4000-8000-0000000c5151'
+        for (const line of [
+            `"/opt/claude" --resume ${id}`,
+            `"/opt/claude" --resume=${id}`,
+            `'/opt/claude' --session-id ${id}`,
+            `'/opt/claude' --session-id=${id}`,
+            `"/Applications/My Tools/claude" -r ${id}`,
+            `claude --resume=${id}`,
+            `claude --session-id=${id}`
+        ]) expect(tracker.rewriteCommand(line), line).toBeNull()
+        expect(tracker.rewriteCommand('"/opt/claude" --model=opus')?.cliToolName).toBe('claude')
+    })
+
+    test('an alias is the shell\'s only for a bare word: quoted or escaped it names a program of that name', () => {
+        const tracker = new CLISessionTracker()
+        tracker.setAliases({ cldy: 'claude --dangerously-skip-permissions', cx: 'codex' })
+        expect(tracker.rewriteCommand("'cldy'")).toBeNull()
+        expect(tracker.rewriteCommand('"cldy"')).toBeNull()
+        expect(tracker.rewriteCommand('\\cldy')).toBeNull()
+        expect(tracker.isCodexStart("'cx'")).toBe(false)
+        expect(tracker.isCodexStart('"cx"')).toBe(false)
+        expect(tracker.isCodexStart('\\cx')).toBe(false)
+        expect(tracker.codexResume("'cx' resume 00000000-0000-4000-8000-0000000c5150")).toBeNull()
+        expect(tracker.rewriteCommand('cldy')?.cliToolName).toBe('claude')
+        expect(tracker.isCodexStart('cx')).toBe(true)
+        expect(tracker.isCodexStart('cd ~/p && cx')).toBe(true)
+        expect(tracker.isCodexStart("'/opt/homebrew/bin/codex'")).toBe(true)
+        expect(tracker.rewriteCommand("'/Users/me/.local/bin/claude'")?.cliToolName).toBe('claude')
+        expect(tracker.codexResume('cx resume 00000000-0000-4000-8000-0000000c5150')?.id).toBe('00000000-0000-4000-8000-0000000c5150')
+    })
+
     test('a template\'s agent mark reads through the quotes', () => {
         expect(agentOfCommand("'/opt/homebrew/bin/codex'")).toBe('codex')
         expect(agentOfCommand('"/Applications/My Tools/claude" --model opus')).toBe('claude')
