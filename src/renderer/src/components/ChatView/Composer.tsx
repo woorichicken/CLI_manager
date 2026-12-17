@@ -86,6 +86,13 @@ function isCommandChoice(choice: MenuChoice): choice is ChatCommand {
     return typeof choice !== 'string' && !isSessionMention(choice) && !isPluginChoice(choice)
 }
 
+function menuChoiceKey(choice: MenuChoice): string {
+    if (isSessionMention(choice)) return `session:${choice.id}`
+    if (isPluginChoice(choice)) return `plugin:${choice.plugin}:${choice.item.id}`
+    if (isCommandChoice(choice)) return `${choice.trigger ?? '/'}${choice.name}`
+    return choice as string
+}
+
 export interface ComposerHandle {
     focus(): void
     addFiles(files: File[]): void
@@ -188,7 +195,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // the sessions found for one `@` query: kept with it, so rows for an older query are never offered for a newer one
     const [sessionMentions, setSessionMentions] = useState<{ query: string; rows: SessionMention[] }>({ query: '', rows: [] })
     const [pluginMentions, setPluginMentions] = useState<{ query: string; groups: PluginMentionGroup[] }>({ query: '', groups: [] })
-    const [menuIndex, setMenuIndex] = useState(0)
+    const [menuPick, setMenuPick] = useState<{ scope: string; key: string } | null>(null)
     const [menuDismissed, setMenuDismissed] = useState(false)
     const [dragging, setDragging] = useState(false)
     const box = useRef<HTMLTextAreaElement>(null)
@@ -228,6 +235,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setText(next)
         setCaret(next.length)
         setMenuDismissed(true)
+        setMenuPick(null)
     })
     useEffect(() => onDraftReplaced(sessionId, hearDraft), [sessionId, hearDraft])
 
@@ -242,17 +250,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         element.style.overflowY = element.scrollHeight > max ? 'auto' : 'hidden'
     }, [text])
 
+    const pendingCaret = useRef<{ text: string; caret: number } | null>(null)
+    const [caretRequest, setCaretRequest] = useState(0)
+    useLayoutEffect(() => {
+        const pending = pendingCaret.current
+        pendingCaret.current = null
+        const element = box.current
+        if (!pending || !element || element.value !== pending.text.replace(/\r\n?/g, '\n')) return
+        element.focus()
+        element.setSelectionRange(pending.caret, pending.caret)
+    }, [caretRequest])
+
     const setDraft = useCallback(
         (next: string, nextCaret?: number) => {
             setText(next)
             saveDraft(sessionId, next, hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
+                setMenuPick(null)
                 setCaret(nextCaret)
-                window.requestAnimationFrame(() => {
-                    box.current?.focus()
-                    box.current?.setSelectionRange(nextCaret, nextCaret)
-                })
+                pendingCaret.current = { text: next, caret: nextCaret }
+                setCaretRequest((count) => count + 1)
             }
         },
         [sessionId]
@@ -447,8 +465,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (backdrop.current && box.current) backdrop.current.scrollTop = box.current.scrollTop
     })
     const menuOpen = trigger !== null && choices.length > 0
-    const selected = Math.min(menuIndex, Math.max(0, choices.length - 1))
-    useEffect(() => setMenuIndex(0), [trigger?.kind, trigger?.query])
+    const menuScope = trigger ? `${trigger.kind}:${trigger.query}` : ''
+    const pickedAt = menuPick && menuPick.scope === menuScope ? choices.findIndex((choice) => menuChoiceKey(choice) === menuPick.key) : -1
+    const selected = Math.max(0, pickedAt)
+    const highlight = (choice: MenuChoice | undefined): void => {
+        if (choice !== undefined) setMenuPick({ scope: menuScope, key: menuChoiceKey(choice) })
+    }
     useEffect(() => {
         if (menuOpen) document.getElementById(`chat-menu-${sessionId}-${selected}`)?.scrollIntoView({ block: 'nearest' })
     }, [menuOpen, selected, sessionId])
@@ -577,7 +599,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault()
                 const step = event.key === 'ArrowDown' ? 1 : -1
-                setMenuIndex((selected + step + choices.length) % choices.length)
+                highlight(choices[(selected + step + choices.length) % choices.length])
                 return
             }
             if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
@@ -590,6 +612,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 event.preventDefault()
                 event.stopPropagation()
                 setMenuDismissed(true)
+                setMenuPick(null)
                 return
             }
         }
@@ -790,7 +813,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         const plugin = isPluginChoice(choice) ? choice : null
                         return (
                             <Fragment
-                                key={isSessionMention(choice) ? `session:${choice.id}` : plugin ? `plugin:${plugin.plugin}:${plugin.item.id}` : isCommandChoice(choice) ? `${choice.trigger ?? '/'}${choice.name}` : (choice as string)}
+                                key={menuChoiceKey(choice)}
                             >
                                 {groupTitle && (
                                     <div className="chat-complete-group" data-testid="chat-complete-group">
@@ -808,7 +831,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                     {...(isSessionMention(choice) ? { 'data-session-mention': choice.id } : {})}
                                     {...(plugin ? { 'data-plugin-mention': plugin.plugin } : {})}
                                     onMouseDown={(event) => event.preventDefault()}
-                                    onMouseEnter={() => setMenuIndex(index)}
+                                    onMouseEnter={() => highlight(choice)}
                                     onClick={() => choose(choice)}
                                 >
                                     {isSessionMention(choice) ? (
@@ -901,6 +924,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         onChange={(event) => {
                             setDraft(event.target.value)
                             setCaret(event.target.selectionStart)
+                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly)) setMenuPick(null)
                             if (notice?.tone === 'error') setNotice(null)
                         }}
                         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
