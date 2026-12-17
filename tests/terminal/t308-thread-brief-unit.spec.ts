@@ -218,7 +218,7 @@ test.describe('T308 the first message the Chat sends in a thread', () => {
     })
 
     test('a thread whose conversation is not linked yet (Codex before its first message) gets it', async () => {
-        const { service, typed } = await setup({ childLinked: false, childAgent: 'codex', screen: ['>_ OpenAI Codex (mock)', '', '› ', '  ? for shortcuts'].join('\n') })
+        const { service, typed } = await setup({ childLinked: false, childAgent: 'codex', screen: ['>_ OpenAI Codex (mock)', '', '› ', '  ? for shortcuts'].join('\n') + '\x1b[3;3H' })
         expect((await service.send('child', 'first words')).status).toBe('sent')
         await service.send('child', 'second')
         expect(typed).toEqual([withThreadBrief('first words'), 'second'])

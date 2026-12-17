@@ -397,6 +397,9 @@ function draw() {
     const top = history.slice(-room)
     // Home + erase below: redraws in place without pushing the screen into scrollback. The suggestion row carries escapes and is fitted already.
     out('\x1b[H\x1b[J' + [...top, ...bottom].map((line) => (line.includes('\x1b[') ? line : line.slice(0, cols()))).join('\r\n'))
+    // Codex keeps its cursor in the composer, after what is typed — not on the hint row under it
+    const composer = AGENT === 'codex' && !menu && !panel ? bottom.findIndex((line) => line.startsWith('› ')) : -1
+    if (composer >= 0) out(`\x1b[${top.length + composer + 1};${Math.min(cols(), 3 + input.length)}H`)
 }
 
 function say(line) {

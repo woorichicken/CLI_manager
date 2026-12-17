@@ -258,8 +258,8 @@ const TRAILING_RULE = /^[─━╌]{8,}/
  */
 const HINT_PART = /^(?:press\s+)?(?:enter|esc|escape|tab|space|shift\+tab|ctrl\+\S+(?:\s+(?:ctrl\+\S+|[a-z]))?(?:\s+twice)?|[↑↓←→]+(?:\/[↑↓←→]+)?|tab\/arrow keys|[a-z])\s+to\s+[a-z][a-z +/-]*$/i
 
-/** Claude 2.1.351's plan approval names its plan file in the hint row, cut from the left: `… · …plans/<name>.md · esc to cancel` */
-const PLAN_FILE_PART = /^…\S+\.md$/
+/** Claude 2.1.351's plan approval names its plan file in the hint row — cut from the left in a narrow pane (`…-wiggly-russell-of-<id>.md`, recorded), else its path */
+const PLAN_FILE_PART = /^(?:…|~?\/)\S*\.md$/
 
 /**
  * Whether the menu's key hint is the last thing drawn (rows are the non-blank rows, top to bottom).

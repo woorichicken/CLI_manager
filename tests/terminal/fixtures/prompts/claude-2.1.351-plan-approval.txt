@@ -38,4 +38,4 @@
    3. Tell Claude what to change
       shift+tab to approve with this feedback
 
- ctrl+g to edit in Vim · …plans/plan-only-a-one-step-wiggly-russell-of-00000000-0000-0000-0000-000000000000.md · esc to cancel
+ ctrl+g to edit in Vim · …-a-one-step-wiggly-russell-of-00000000-0000-0000-0000-000000000000.md · esc to cancel

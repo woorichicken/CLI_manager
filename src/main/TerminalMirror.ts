@@ -617,8 +617,8 @@ export class TerminalMirror {
      * rows are indented under it and read too: in 0.178's box (a rule from the first column over the `›` row) every
      * row down to the next such rule, blank ones skipped — the draft keeps its empty lines (Ctrl+J twice, recorded
      * 2026-12-17), and whatever the person typed in it (a rule, «? for shortcuts») is indented, so no edge. With no box
-     * (0.166, the mock agents) rows down to the cursor's, which sits on the draft while it is typed; the mock leaves it
-     * on its `? for shortcuts` hint right under an empty `›` row, which is no draft.
+     * (0.166, 0.178 as W3 saw it, the mock agents) rows down to the cursor's: it sits in the composer, so the hint and
+     * footer under it are never read, whatever words a row holds.
      * A draft started with an empty line shows a bare `›` over its words (found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
@@ -645,13 +645,9 @@ export class TerminalMirror {
                 const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
                 const text = current?.translateToString(true) ?? ''
                 if (next > row && boxBottom < 0) {
-                    const pastCursor = next > cursorRow
-                    if (text.trim() === '') {
-                        if (pastCursor) break
-                        continue
-                    }
-                    if (!/^\s/.test(text) || (pastCursor && CODEX_HINT_ROW.test(text)) || (next === cursorRow && next === row + 1 && CODEX_HINT_ROW.test(text))) break
-                    if (pastCursor) break
+                    if (next > cursorRow) break
+                    if (text.trim() === '') continue
+                    if (!/^\s/.test(text)) break
                 }
                 let typed = ''
                 for (let col = next === row ? 1 : 0; col < (current?.length ?? 0); col++) {
@@ -933,8 +929,6 @@ const QUESTION_LINE_MAX = 160
 /** Agent dialogs draw a box around the question; its borders are not part of it. */
 const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
 
-/** Codex's key hint under its composer (0.166 and the mock agents draw it right under the `›` row, no blank between). */
-const CODEX_HINT_ROW = /^\s+\? for shortcuts/
 /** An edge of Codex 0.178's composer box: a rule from the row's first column (a draft's rows are indented under `›`). */
 const CODEX_BOX_EDGE = /^[─━]{8,}\s*$/
 

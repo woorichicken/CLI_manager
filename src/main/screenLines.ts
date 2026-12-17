@@ -122,7 +122,7 @@ function claudeBoxShowsBusy(rows: readonly string[], box: { top: number; bottom:
  * `✻ Working… (Esc to interrupt)`. Between it and the composer Codex may list queued messages under
  * `• Queued follow-up inputs`. An answer quoting the words has them mid-sentence, not as this whole row.
  */
-const CODEX_STATUS_ROW = /^[•◦·✢✳✶✻✽∗*]\s+\S[^()]*\((?:[^()]*esc to interrupt\)(?:…|\s+·\s.*)?|\d+[hms][^()]*…)\s*$/i
+const CODEX_STATUS_ROW = /^[•◦·✢✳✶✻✽∗*]\s+\S.*\((?:[^()]*esc to interrupt\)(?:…|\s+·\s.*)?|\d+[hms][^()]*…)\s*$/i
 const CODEX_QUEUED_HEADER = /^•\s+Queued follow-up inputs\s*$/
 const CODEX_PROMPT_ROW = /^›(?!\s*\d+\.\s)/
 

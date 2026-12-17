@@ -259,3 +259,35 @@ test.describe('T501 a question on screen is no work, whatever its words above sa
         }
     })
 })
+
+test.describe('T501 a queue held by the terminal\'s draft says why (queueHeld)', () => {
+    test('queued during a turn, then text left in the input line: held with input_busy, the draft untouched; gone once it can go', async () => {
+        const realNow = Date.now
+        let clock = 1_000_000
+        Date.now = () => clock
+        try {
+            const { mirror, show } = await mirrorShowing(['⏺ Reading files', '', '✻ Working… (8s · ↓ 527 tokens)', ...idleBox])
+            const typed: string[] = []
+            const chat = service(mirror, typed)
+            chat.subscribe('s1')
+            expect(await chat.send('s1', 'queued message')).toEqual({ status: 'queued' })
+            expect((await chat.getConversation('s1')).queueHeld).toBeUndefined()
+            await show(['⏺ Done.', '', RULE, '❯ half written by hand', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'])
+            clock += 5_000
+            const poll = (): Promise<void> => (chat as unknown as { pollRound(): Promise<void> }).pollRound()
+            await poll()
+            expect(typed).toEqual([])
+            const held = await chat.getConversation('s1')
+            expect(held.queueHeld).toMatchObject({ reason: 'input_busy' })
+            expect(held.queued.map((item) => item.text)).toEqual(['queued message'])
+            expect(mirror.inputBox('s1')?.typed).toBe('half written by hand')
+            await show(['⏺ Done.', '', ...idleBox])
+            clock += 5_000
+            await poll()
+            expect(typed).toEqual(['queued message'])
+            expect((await chat.getConversation('s1')).queueHeld).toBeUndefined()
+        } finally {
+            Date.now = realNow
+        }
+    })
+})

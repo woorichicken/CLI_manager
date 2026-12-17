@@ -86,20 +86,24 @@ test.describe('T504 a Codex draft that starts with an empty line is text in the 
         expect(sent).toEqual([])
     })
 
-    test('no box: «? for shortcuts» typed on the cursor\'s row after an empty line is the draft; the hint right under an empty `›` is not', async () => {
+    test('no box: rows down to the cursor are the draft, whatever they say; the hint under it is not', async () => {
         const typed = await codexMirror(['• Done.', '', '›', '', '  ? for shortcuts', '', DIM('  GPT-6.1-Sol xhigh · Context 97% left')], { row: 4, col: 17 })
         expect(typed.codexInput('s1')?.typed).toBe('? for shortcuts')
-        const hint = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'], { row: 3, col: 17 })
+        const rightUnder = await codexMirror(['• Done.', '', '›', '  ? for shortcuts', DIM('  GPT-6.1-Sol xhigh · Context 97% left')], { row: 3, col: 17 })
+        expect(rightUnder.codexInput('s1')?.typed).toBe('? for shortcuts')
+        const wide = await codexMirror(['• Done.', '', '›', '  ────────', '', '  한글 전각 ＡＢＣ', DIM('  ? for shortcuts')], { row: 5, col: 18 })
+        expect(wide.codexInput('s1')).toEqual({ typed: '──────── 한글 전각 ＡＢＣ', typedRows: 2, suggestion: '' })
+        const hint = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'], { row: 2, col: 2 })
         expect(hint.codexInput('s1')?.typed).toBe('')
     })
 
-    test('an empty composer stays empty: its placeholder, the hint right under it, the model row after the rule', async () => {
+    test('an empty composer stays empty: its placeholder, the hint under it (the cursor in the composer, as chat-mock keeps it), the model row after the rule', async () => {
         const boxed = await codexMirror(['• Done.', '', RULE, `› ${DIM('Ask Codex to do anything')}`, RULE, ...footer])
         expect(boxed.codexInput('s1')).toEqual({ typed: '', typedRows: 0, suggestion: '' })
         const { service, sent } = codexChat(boxed)
         expect(await service.send('s1', 'hello')).toEqual({ status: 'sent' })
         expect(sent).toEqual(['hello'])
-        const mock = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'])
+        const mock = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'], { row: 2, col: 2 })
         expect(mock.codexInput('s1')).toEqual({ typed: '', typedRows: 0, suggestion: '' })
     })
 })

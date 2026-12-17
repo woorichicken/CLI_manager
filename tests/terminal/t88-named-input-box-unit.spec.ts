@@ -248,9 +248,9 @@ test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d1
         // the cursor where Codex keeps it while a draft is typed: on the draft (0.166 recorded)
         const draft = await codexMirror(`${rows.join('\r\n')}\x1b[${rows.indexOf('  and its second row') + 1};21H`, COLS, ROWS)
         expect(draft.codexInput('s1')).toEqual({ typed: 'first row of a long draft and its second row', typedRows: 2, suggestion: '' })
-        // A placeholder, with the hint row right under it (chat-mock draws Codex so): nothing typed.
+        // A placeholder, with the hint row right under it and the cursor in the composer (chat-mock draws Codex so): nothing typed.
         const empty = await codexMirror(
-            [`${DIM_GLYPH} an earlier prompt, already sent`, '', '\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m', '  ? for shortcuts'].join('\r\n'),
+            [`${DIM_GLYPH} an earlier prompt, already sent`, '', '\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m', '  ? for shortcuts'].join('\r\n') + '\x1b[3;3H',
             COLS,
             ROWS
         )
