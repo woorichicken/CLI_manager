@@ -99,7 +99,7 @@ test('T542 an agy or OpenCode the app started waits for its input, then gets the
     expect(await termText(page, 'agy')).not.toContain('Antigravity CLI (mock)')
     expect(await termText(page, 'oc')).not.toContain('OpenCode (mock)')
 
-    const posted = await call('POST', '/v1/notices', { text: 'Use the work account today', to: { all: true }, days: 1 })
+    const posted = await call('POST', '/v1/notices', { text: 'Work account', to: { all: true }, days: 1 }) // one composer row: opencode-mock draws a longer line past its border
     expect(posted.status).toBe(201)
     const noticeId: string = posted.json.notice.id
     const rowOf = async (id: string) => (await call('GET', `/v1/notices/${noticeId}`)).json.notice.sessions.find((r: { sessionId: string }) => r.sessionId === id)
