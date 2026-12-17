@@ -72,6 +72,8 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number; apiForw
     // ssh -W: the channel opens on the host's side; a refused port is ssh's «open failed» and exit 255
     writeFileSync(join(bin, 'forward.cjs'), [
         "const net = require('net')",
+        // every forwarding process's pid, so a test can see each one gone
+        `require('fs').appendFileSync(${JSON.stringify(join(root, 'forward-pids'))}, process.pid + '\\n')`,
         'const [host, port] = process.argv.slice(2)',
         'const socket = net.connect(Number(port), host)',
         "socket.on('connect', () => { process.stdin.pipe(socket); socket.pipe(process.stdout) })",

@@ -691,7 +691,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 const remoteHostStore = new RemoteHostStore(store, (hosts) => {
     broadcast(REMOTE_HOSTS_CHANNEL, hosts)
     // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
-    remoteControlApi.retainLive()
+    remoteControlApi.hostsChanged()
 })
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */

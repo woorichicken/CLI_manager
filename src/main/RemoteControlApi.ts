@@ -194,8 +194,17 @@ export class RemoteControlApi {
         this.credentials.clear()
     }
 
-    /** Drops the tokens of hosts no longer on (`liveDestinations`) — call it when the host list changes. */
-    retainLive(): void {
+    /**
+     * The host list changed (an entry edited, turned off or on, removed): tokens of hosts no longer on go now, and a
+     * read under way is not kept — even one for a host turned off and on again before it ended.
+     */
+    hostsChanged(): void {
+        this.generation++
+        this.retainLive()
+    }
+
+    /** Drops the tokens of hosts no longer on (`liveDestinations`). */
+    private retainLive(): void {
         if (!this.options.liveDestinations) return
         const live = new Set(this.options.liveDestinations())
         let dropped = false
@@ -271,8 +280,11 @@ export class RemoteControlApi {
                 } else if (parsed === 'missing') {
                     settle(() => reject(this.sshFailure(label, stderr, code)))
                 } else {
-                    if (generation === this.generation && this.isLive(destination)) this.credentials.set(destination, parsed)
-                    settle(() => resolve(parsed))
+                    // only a read that has not already ended (abort, timeout) keeps what it read
+                    settle(() => {
+                        if (generation === this.generation && this.isLive(destination)) this.credentials.set(destination, parsed)
+                        resolve(parsed)
+                    })
                 }
             })
         })
@@ -377,14 +389,15 @@ export class RemoteControlApi {
 }
 
 export const REMOTE_API_METHODS = new Set(['GET', 'POST', 'PATCH', 'PUT', 'DELETE'])
-const NESTED_FORWARD = /^\/v1\/hosts\/[^/]+\/api(\/|$)/
+const NESTED_FORWARD = /^\/v1\/hosts\/[^/]+\/api(\/|$)/i
 
 /**
  * The path a forwarded call may take on the host, normalized (`..` resolved), with its query — or null. Only the
  * host's REST API (`/v1/…`): not `/mcp`, whose `host_api` would pass the call on again, and not `/v1/hosts/:host/api/…`.
  */
 export function remoteApiPath(raw: unknown): string | null {
-    if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || /[\s\0]/.test(raw)) return null
+    // an escaped slash or backslash would make a segment the host's router reads differently from this check
+    if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || /[\s\0]|%2f|%5c/i.test(raw)) return null
     let url: URL
     try {
         url = new URL(raw, 'http://127.0.0.1')
