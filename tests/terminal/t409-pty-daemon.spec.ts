@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
-import { PTY_DAEMON_PROTOCOL, socketFileName } from '../../src/main/ptyDaemon/protocol'
+import { PTY_DAEMON_PROTOCOL } from '../../src/main/ptyDaemon/protocol'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -96,7 +96,7 @@ test.describe('T409 pty daemon', () => {
         expect(daemonPid, 'the shell is not the app\'s child').not.toBe(appPid)
         const daemonFile = fs.readFileSync(path.join(ctx.userDataDir, 'pty-daemon', 'daemon.pid'), 'utf8')
         expect(Number(daemonFile.split('\n')[0]), 'its parent is the daemon').toBe(daemonPid)
-        const socketMode = fs.statSync(path.join(ctx.userDataDir, 'pty-daemon', socketFileName())).mode & 0o777
+        const socketMode = fs.statSync(ptyDaemonPaths(ctx.userDataDir).socket).mode & 0o777
         expect(socketMode, 'socket is private to this user').toBe(0o600)
         expect(fs.statSync(path.join(ctx.userDataDir, 'pty-daemon', 'token')).mode & 0o777).toBe(0o600)
 
