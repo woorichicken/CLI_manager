@@ -272,7 +272,7 @@ interface Watched {
     shownChangedAt?: number
     working: boolean
     /** the terminal's program ended, and how (ConversationSnapshot.exited) */
-    exited?: 'shell' | 'host'
+    exited?: 'shell' | 'host' | 'resumable'
     /** the agent retries its API request inside the turn (ConversationSnapshot.retry), or null */
     retry?: AgentRetry | null
     /** the mode the screen shows under the input box; null: it shows none */
@@ -1580,7 +1580,7 @@ export class ConversationService {
         // (chat-gap-r3-1109, T113 — the screen was read between the two)
         const mirror = this.deps.mirror
         const outputAt = mirror.outputCount ? mirror.outputCount(sessionId) : mirror.lastOutputAt(sessionId)
-        const exited = mirror.hasExited(sessionId) ? (this.deps.awaitsNewShell?.(sessionId) ? 'host' : 'shell') : undefined
+        const exited = mirror.hasExited(sessionId) ? (this.deps.awaitsNewShell?.(sessionId) ? 'host' : this.deps.session(sessionId)?.cliSessionId ? 'resumable' : 'shell') : undefined
         if (!force && outputAt === entry.lastScreenAt && exited === entry.exited) return
         await mirror.flush(sessionId)
         entry.exited = exited

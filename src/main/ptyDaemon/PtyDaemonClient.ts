@@ -151,6 +151,26 @@ export interface PtyDaemonPaths {
     log: string
 }
 
+/**
+ * A random value only this user can read (0600), mixed into the name of a socket folder under the shared /tmp so
+ * another account cannot work it out and make that folder first. Made once beside the daemon folder, not in it: a
+ * removed daemon folder (QA-06) must not move the socket name away from the daemon still listening there.
+ */
+function socketSalt(userData: string): string {
+    const file = path.join(userData, 'pty-socket-salt')
+    try {
+        const salt = fs.readFileSync(file, 'utf8').trim()
+        if (salt) return salt
+    } catch { /* made below */ }
+    fs.mkdirSync(userData, { recursive: true, mode: 0o700 })
+    try {
+        fs.writeFileSync(file, randomBytes(16).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })
+    } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+    return fs.readFileSync(file, 'utf8').trim()
+}
+
 export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
     const dir = path.join(userData, 'pty-daemon')
     let socket = path.join(dir, socketFileName())
@@ -159,7 +179,8 @@ export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
         socket = path.join(os.tmpdir(), `climanager-pty-${hash}`, socketFileName())
         if (Buffer.byteLength(socket) > MAX_SOCKET_PATH_BYTES) {
             const uid = typeof process.getuid === 'function' ? process.getuid() : 0
-            socket = path.join(SHORT_SOCKET_ROOT, `climanager-pty-${uid}-${hash}`, socketFileName())
+            const name = createHash('sha256').update(dir).update(socketSalt(userData)).digest('hex').slice(0, 12)
+            socket = path.join(SHORT_SOCKET_ROOT, `climanager-pty-${uid}-${name}`, socketFileName())
         }
     }
     return { dir, socket, token: path.join(dir, 'token'), log: path.join(dir, 'daemon.log') }

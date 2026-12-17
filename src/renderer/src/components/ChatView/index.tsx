@@ -1019,6 +1019,10 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                     Open Terminal
                                 </button>
                             </p>
+                        ) : snapshot?.exited === 'resumable' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="resumable">
+                                The shell in this session has exited. The conversation comes back here the next time CLI Manager starts — there is no need to close the session.
+                            </p>
                         ) : snapshot?.exited === 'shell' ? (
                             <p className="chat-read-only" data-testid="chat-exited" data-exited="shell">
                                 The shell in this session has exited. Close it and open a new one.
