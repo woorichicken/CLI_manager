@@ -751,3 +751,57 @@ test.describe('T601 second review — Autocron over a real home', () => {
         expect(read(home, 'MEMORY.md')).not.toBe(MEMORY)
     })
 })
+
+test.describe('T601 docs ↔ code review', () => {
+    test('review3 8 — a draft sent in the request has the draft file\'s cap too: past 256,000 bytes as JSON it is 400 bad_draft, logged', () => {
+        const home = makeBot()
+        const long = Array.from({ length: 300 }, (_, i) => `2026-12-17 ${String(i).padStart(4, '0')} ${'x'.repeat(980)}`)
+        expect(Buffer.byteLength(JSON.stringify({ ...DRAFT, add: [], keep: [...DRAFT.keep, ...long] }))).toBeGreaterThan(256_000)
+        expect(codeOf(() => tidyBotMemory(home, { draft: { ...DRAFT, keep: [...DRAFT.keep, ...long] }, now: NOW }))).toBe('400 bad_draft')
+        expect(logLines(home)).toMatchObject([{ kind: 'refused', code: 'bad_draft' }])
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, dry: true, now: NOW }))).toBe('ok')
+    })
+
+    test('review3 11 — the archive edited between undo\'s check and its write: 409 archive_changed, MEMORY.md and the edit both kept', () => {
+        const home = makeBot()
+        tidyBotMemory(home, { draft: DRAFT, now: NOW })
+        const tidied = read(home, 'MEMORY.md')
+        const edited = `${read(home, 'memory/archive.md')}- 2026-12-17 Filed by hand during the undo\n`
+        const hook = { afterCheck: () => fs.writeFileSync(path.join(home, 'memory/archive.md'), edited) }
+        expect(codeOf(() => undoBotMemoryTidy(home, NOW + 1, hook))).toBe('409 archive_changed')
+        expect(read(home, 'MEMORY.md')).toBe(tidied)
+        expect(read(home, 'memory/archive.md')).toBe(edited)
+        expect(logLines(home).map((entry) => entry.kind)).toEqual(['apply'])
+        expect(fs.readdirSync(home).filter((name) => name.startsWith('.tidy-'))).toEqual([])
+        expect(fs.readdirSync(path.join(home, 'memory')).filter((name) => name.startsWith('.tidy-'))).toEqual([])
+    })
+
+    test('review3 12 — history/<id>.md and <id>.archive.md are checked before the first write: a file there is 409 tidy_id_taken, a link 409 not_plain', () => {
+        const id = '20261217T030000Z-abc123'
+        const outside = tempDir()
+        const cases: Array<[string, (file: string) => void, string, boolean]> = [
+            [`${id}.md`, (file) => fs.writeFileSync(file, 'someone else\'s'), '409 tidy_id_taken', false],
+            [`${id}.md`, (file) => fs.symlinkSync(path.join(outside, 'target.md'), file), '409 not_plain', false],
+            [`${id}.archive.md`, (file) => fs.writeFileSync(file, 'someone else\'s'), '409 tidy_id_taken', true]
+        ]
+        for (const [name, place, code, archiveThere] of cases) {
+            const home = makeBot()
+            if (archiveThere) {
+                fs.mkdirSync(path.join(home, 'memory'))
+                fs.writeFileSync(path.join(home, 'memory/archive.md'), '# Archive\n')
+            }
+            fs.mkdirSync(path.join(home, '.climanager/tidy/history'), { recursive: true })
+            place(path.join(home, '.climanager/tidy/history', name))
+            expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW, id }))).toBe(code)
+            expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+            expect(fs.readdirSync(path.join(home, '.climanager/tidy/history'))).toEqual([name])
+            expect(fs.readdirSync(path.join(home, '.climanager/tidy/applied'))).toEqual([])
+            expect(fs.existsSync(path.join(home, '.climanager/tidy/log.jsonl'))).toBe(false)
+            expect(archiveThere ? read(home, 'memory/archive.md') : fs.existsSync(path.join(home, 'memory'))).toBe(archiveThere ? '# Archive\n' : false)
+        }
+        expect(fs.readdirSync(outside)).toEqual([])
+        const home = makeBot()
+        expect(tidyBotMemory(home, { draft: DRAFT, now: NOW, id }).id).toBe(id)
+    })
+})

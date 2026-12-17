@@ -412,6 +412,13 @@ function fileMode(path: string, fallback: number): number {
     return entryExists(path) ? lstatSync(path).mode & 0o777 : fallback
 }
 
+/** A new file's name, free before the first write: a link there is not_plain, a file there is tidy_id_taken. */
+function freeDestination(path: string): void {
+    if (!entryExists(path)) return
+    if (!isPlainFile(path)) throw refusedHere(path)
+    throw new ControlApiError(409, 'tidy_id_taken', `${path} is already there — nothing was written. Try again.`)
+}
+
 /** A destination that may be written: absent, or a plain file. */
 function plainOrAbsent(path: string): void {
     if (entryExists(path) && !isPlainFile(path)) throw refusedHere(path)
@@ -500,6 +507,8 @@ export interface BotTidyInput {
     proceed?: () => boolean
     /** Tests: runs after the check, before the write. */
     afterCheck?: () => void
+    /** Tests: the tidy-up's id (TIDY_ID), instead of one made from the time and random bytes. */
+    id?: string
     lockHooks?: TidyLockHooks
 }
 
@@ -525,7 +534,7 @@ export function tidyBotMemory(home: string, input: BotTidyInput): BotTidyResult 
             if (input.draft !== undefined) {
                 const { result, plan, memory, draft } = checkDraft(home, { raw: input.draft }, now, false)
                 input.afterCheck?.()
-                return applyPlan(home, { result, plan: plan!, memory, draft: draft!, now })
+                return applyPlan(home, { result, plan: plan!, memory, draft: draft!, now, id: input.id })
             }
             const folder = homeFolder(home, BOT_TIDY_FOLDER, true)
             const draftPath = join(home, BOT_TIDY_DRAFT_FILE)
@@ -545,7 +554,7 @@ export function tidyBotMemory(home: string, input: BotTidyInput): BotTidyResult 
                 }
                 const { result, plan, memory, draft } = checkDraft(home, { text: read.text }, now, false)
                 input.afterCheck?.()
-                const done = applyPlan(home, { result, plan: plan!, memory, draft: draft!, now })
+                const done = applyPlan(home, { result, plan: plan!, memory, draft: draft!, now, id: input.id })
                 applied = true
                 return done
             } finally {
@@ -580,6 +589,16 @@ interface Checked {
     draft?: BotTidyDraft
 }
 
+/** A request's draft as JSON, in bytes — the same cap as a draft file. Null when it cannot be written as JSON. */
+function jsonBytes(value: unknown): number | null {
+    try {
+        const text = JSON.stringify(value)
+        return text === undefined ? null : Buffer.byteLength(text, 'utf-8')
+    } catch {
+        return null
+    }
+}
+
 /** A draft from the request (`raw`), or a file's text (`text`, null when it is past BOT_TIDY_DRAFT_MAX_BYTES). */
 type DraftSource = { raw: unknown } | { text: string | null }
 
@@ -591,8 +610,11 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
         throw refusal(safe)
     }
     let raw: unknown
-    if ('raw' in source) raw = source.raw
-    else if (source.text === null) refuseAndLog({ code: 'bad_draft', message: `${BOT_TIDY_DRAFT_FILE} is larger than ${BOT_TIDY_DRAFT_MAX_BYTES} bytes.` })
+    if ('raw' in source) {
+        raw = source.raw
+        const bytes = jsonBytes(raw)
+        if (bytes === null || bytes > BOT_TIDY_DRAFT_MAX_BYTES) refuseAndLog({ code: 'bad_draft', message: `The draft is larger than ${BOT_TIDY_DRAFT_MAX_BYTES} bytes as JSON.` })
+    } else if (source.text === null) refuseAndLog({ code: 'bad_draft', message: `${BOT_TIDY_DRAFT_FILE} is larger than ${BOT_TIDY_DRAFT_MAX_BYTES} bytes.` })
     else {
         try {
             raw = JSON.parse(source.text)
@@ -627,9 +649,9 @@ function checkDraft(home: string, source: DraftSource, now: number, dry: boolean
 
 function applyPlan(
     home: string,
-    { result, plan, memory, draft, now }: { result: BotTidyResult; plan: BotTidyPlan; memory: string; draft: BotTidyDraft; now: number }
+    { result, plan, memory, draft, now, id: givenId }: { result: BotTidyResult; plan: BotTidyPlan; memory: string; draft: BotTidyDraft; now: number; id?: string }
 ): BotTidyResult {
-    const id = tidyId(now)
+    const id = givenId !== undefined && TIDY_ID.test(givenId) ? givenId : tidyId(now)
     const history = `${BOT_TIDY_HISTORY_FOLDER}/${id}.md`
     const today = localDate(now)
     const archivedLines = [...plan.retired.map((line) => `${line} · retired ${today}`), ...plan.mergedAway.map((line) => `${line} · merged ${today}`)]
@@ -638,11 +660,13 @@ function applyPlan(
     const archivePath = join(home, BOT_MEMORY_ARCHIVE_FILE)
     const historyFolder = homeFolder(home, BOT_TIDY_HISTORY_FOLDER, true)
     const appliedFolder = homeFolder(home, BOT_TIDY_APPLIED_FOLDER, true)
-    const memoryFolder = archivedLines.length > 0 ? homeFolder(home, parentOf(BOT_MEMORY_ARCHIVE_FILE), true) : null
+    const historyPath = join(historyFolder, `${id}.md`)
+    const historyArchivePath = join(historyFolder, `${id}.archive.md`)
+    const appliedPath = join(appliedFolder, `${id}.json`)
+    for (const path of [historyPath, historyArchivePath, appliedPath]) freeDestination(path)
     plainOrAbsent(memoryPath)
     plainOrAbsent(archivePath)
-    const appliedPath = join(appliedFolder, `${id}.json`)
-    if (entryExists(appliedPath)) throw refusedHere(appliedPath)
+    const memoryFolder = archivedLines.length > 0 ? homeFolder(home, parentOf(BOT_MEMORY_ARCHIVE_FILE), true) : null
     if (readMemory(home) !== memory) throw memoryChanged()
 
     const archiveBefore = memoryFolder ? readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE) : null
@@ -654,13 +678,11 @@ function applyPlan(
     let memoryMoved = false
     let archiveMoved = false
     try {
-        const historyPath = join(historyFolder, `${id}.md`)
         writeFileSync(historyPath, memory, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
         written.push(historyPath)
         if (archiveBefore !== null) {
-            const copy = join(historyFolder, `${id}.archive.md`)
-            writeFileSync(copy, archiveBefore, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
-            written.push(copy)
+            writeFileSync(historyArchivePath, archiveBefore, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
+            written.push(historyArchivePath)
         }
         const archiveTemp = memoryFolder && appended ? stage(memoryFolder, prefix + appended, fileMode(archivePath, 0o644)) : null
         if (archiveTemp) staged.push(archiveTemp)
@@ -713,11 +735,15 @@ function applyPlan(
  * (409 memory_changed), when the archive's part before or of the tidy-up's lines changed (409 archive_changed), and
  * when the last thing done was no tidy-up (409 nothing_to_undo — one step only).
  */
-export function undoBotMemoryTidy(home: string, now = Date.now()): BotUndoResult {
-    return withTidyLock(home, () => undoNow(home, now))
+export function undoBotMemoryTidy(home: string, now = Date.now(), hooks: { afterCheck?: () => void } = {}): BotUndoResult {
+    return withTidyLock(home, () => undoNow(home, now, hooks))
 }
 
-function undoNow(home: string, now: number): BotUndoResult {
+function archiveChangedDuringUndo(): ControlApiError {
+    return new ControlApiError(409, 'archive_changed', 'memory/archive.md changed during the undo — nothing was written.')
+}
+
+function undoNow(home: string, now: number, hooks: { afterCheck?: () => void }): BotUndoResult {
     const last = undoable(readLog(home))
     if (!last) throw new ControlApiError(409, 'nothing_to_undo', 'There is no tidy-up to undo (Undo goes back one tidy-up).')
     const memory = readMemory(home)
@@ -761,10 +787,14 @@ function undoNow(home: string, now: number): BotUndoResult {
         if (archiveTemp) staged.push(archiveTemp)
         const archiveBackup = archiveFolder && archive !== null ? stage(archiveFolder, archive, archiveMode) : null
         if (archiveBackup) staged.push(archiveBackup)
+        hooks.afterCheck?.()
         if (sha(readMemory(home)) !== last.after) throw new ControlApiError(409, 'memory_changed', 'MEMORY.md changed during the undo — nothing was written.')
+        const archiveAsChecked = (): boolean => archive === null || readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE) === archive
+        if (!archiveAsChecked()) throw archiveChangedDuringUndo()
         try {
             renameSync(memoryTemp, memoryPath)
             memoryMoved = true
+            if (archive !== null && !archiveAsChecked()) throw archiveChangedDuringUndo()
             if (archiveTemp) {
                 renameSync(archiveTemp, archivePath)
                 archiveMoved = true
