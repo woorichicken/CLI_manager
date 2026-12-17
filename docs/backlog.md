@@ -11,7 +11,15 @@ last-reviewed: 2026-09-30
 Work that was **seen in this repository**, with evidence, and deliberately left undone. Not a
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
-Any session may append to `## Open` without running a curation skill — the session that found the
+Any session may append to `## Open` without running a curation skill.
+
+## Open
+
+### Control API — 새 세션의 조용한 화면과 입력 준비를 구분하기
+
+- 관찰 (2026-12-18) — T19의 네 번째 사례에서 새 세션의 `POST /v1/sessions/:id/wait`가 끝난 뒤에 보낸 Escape가 `agent-mock ready`보다 먼저 기록됐다. 바로 이어 보낸 `after escape`가 `ANSWER[1]: fter escape`로 찍혔다. 입력 준비를 확인한 뒤에는 같은 순서로 세 번 통과했다.
+- 범위 — `src/main/ControlApiService.ts`의 `waitForIdle`은 출력이 조용한 시간을 본다. 그 결과만으로 셸에서 다음 프로그램으로 넘어갔는지는 알 수 없다. 이번 회차는 기존 API의 의미를 유지한다.
+- 트리거 — 새 세션 첫 입력 또는 `/wait` 계약을 다룰 때 시작 지연을 제어한 모의 프로그램으로 재현한다. 기존 대기 동작을 유지하면서 호출자가 프로그램의 준비 신호까지 기다릴 수 있는 방안을 검토한다. Escape 다음 첫 글자와 명령 전달 횟수를 검사한다.
 
 ### 폰 작업 줄의 「실행 중 카드 + 출력 보기」 (2026-12-17 mobile-ux-1217 M4 남은 것)
 
