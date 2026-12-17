@@ -143,6 +143,7 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD}"]`)).toBeVisible({ timeout: 15_000 })
     const sheet = phone.getByTestId('phone-related-sheet')
 
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await expect(phone.getByTestId('phone-related-row')).toHaveCount(2, { timeout: 10_000 })
@@ -176,6 +177,7 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     expect(new URL(phone.url()).searchParams.get('session')).toBe(LEAD)
 
     // a flick by the head: short and fast — closed
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await expect(phone.getByTestId('phone-related-row')).toHaveCount(2, { timeout: 10_000 })
@@ -183,10 +185,12 @@ test('T318 c6d99ee3: the Related sheet and End session close when pulled down; a
     await expect(sheet).toHaveCount(0, { timeout: 3_000 })
 
     // ✕ and a row still take a tap (the head is the grab area)
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await tap(cdp, phone, '[data-testid="phone-related-close"]')
     await expect(sheet).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(phone.getByTestId('phone-related-row')).toHaveCount(2, { timeout: 10_000 })
     await tap(cdp, phone, `[data-related-row="${WORKER}"]`)

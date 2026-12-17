@@ -93,7 +93,7 @@ async function fingerSized(page: Page, selector: string): Promise<void> {
     }), `${selector} is what a press there hits`).toBe(true)
 }
 
-test('T248 phone list: View ▾ menu, fold every folder at once, kept over a reload, nothing past the edge', async () => {
+test('T248 phone list: List · Tree tabs, fold every folder at once, kept over a reload, nothing past the edge', async () => {
     test.setTimeout(240_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t248-'))
     tempDirs.push(home)
@@ -131,80 +131,21 @@ test('T248 phone list: View ▾ menu, fold every folder at once, kept over a rel
     await expect(rows()).toHaveCount(6, { timeout: 15_000 })
     await shot(phone, 'head-390')
 
-    // ── View ▾ (one chip, no List · Tree buttons) ──
-    const chip = phone.getByTestId('phone-list-view')
-    await expect(chip).toHaveAttribute('data-view', 'list')
-    await expect(chip).toHaveText(/List/)
-    await expect(phone.getByTestId('phone-list-layout')).toHaveCount(0)
-    await fingerSized(phone, '[data-testid="phone-list-view"]')
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    const menu = phone.getByTestId('phone-list-view-menu')
-    await expect(menu).toBeVisible()
-    await expect(chip).toHaveAttribute('aria-expanded', 'true')
-    const options = menu.locator('[data-view-option]')
-    await expect(options).toHaveText([/List/, /Tree/])
-    await expect(menu.locator('[data-view-option="list"]')).toHaveAttribute('aria-checked', 'true')
-    await expect(menu.locator('[data-view-option="tree"]')).toHaveAttribute('aria-checked', 'false')
-    await fingerSized(phone, '[data-view-option="tree"]')
-    const menuBox = (await menu.boundingBox())!
-    const width = await phone.evaluate(() => window.innerWidth)
-    expect(menuBox.x, 'menu inside the screen').toBeGreaterThanOrEqual(0)
-    expect(menuBox.x + menuBox.width, 'menu inside the screen').toBeLessThanOrEqual(width)
-    await shot(phone, 'menu-open-390')
-    // r2: the status line sits right under the head; the menu opens over it — a press where a pill is under the menu
-    // lands on the menu, not the pill (the pills are drawn after the head)
-    const summary = phone.getByTestId('phone-status-summary')
-    await expect(summary).toBeVisible()
-    const overLine = await phone.evaluate(() => {
-        const menuEl = document.querySelector('[data-testid="phone-list-view-menu"]')!
-        const m = menuEl.getBoundingClientRect()
-        const covered = Array.from(document.querySelectorAll<HTMLElement>('[data-status-pill]')).filter((pill) => {
-            const r = pill.getBoundingClientRect()
-            return r.left + r.width / 2 > m.left && r.left + r.width / 2 < m.right && r.top + r.height / 2 > m.top && r.top + r.height / 2 < m.bottom
-        })
-        return {
-            covered: covered.length,
-            onMenu: covered.every((pill) => {
-                const r = pill.getBoundingClientRect()
-                return menuEl.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-            })
-        }
-    })
-    expect(overLine.covered, 'the menu opens over the status line').toBeGreaterThan(0)
-    expect(overLine.onMenu, 'presses there land on the menu').toBe(true)
-    // a tap outside closes it and opens nothing
-    await tap(cdp, phone, '.phone-list-title')
-    await expect(menu).toHaveCount(0)
-    await expect(phone.getByTestId('phone-session-title')).toHaveCount(0)
-    // a tap on the chip again closes it too
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await expect(menu).toBeVisible()
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await expect(menu).toHaveCount(0)
-    // the View menu and a row's ⋯ menu are never open together
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await expect(menu).toBeVisible()
-    await tap(cdp, phone, `[data-testid="phone-row-more"][data-session-id="${LOOSE}"]`)
-    await expect(menu).toHaveCount(0)
-    await expect(phone.locator(`[data-testid="phone-row-menu"][data-session-id="${LOOSE}"]`)).toBeVisible()
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await expect(phone.locator('[data-testid="phone-row-menu"]')).toHaveCount(0)
-    await expect(menu).toBeVisible()
-
-    // Tree: the forest, the chip names it, the choice is kept
-    await tap(cdp, phone, '[data-view-option="tree"]')
-    await expect(menu).toHaveCount(0)
-    await expect(chip).toHaveAttribute('data-view', 'tree')
+    // ── the views are the tab bar's now (mobile-ux-1217): no View ▾ chip in the head ──
+    await expect(phone.getByTestId('phone-list-view')).toHaveCount(0)
+    await expect(phone.getByTestId('phone-tab-list')).toHaveAttribute('aria-current', 'page')
+    await fingerSized(phone, '[data-testid="phone-tab-tree"]')
+    // Tree: the forest, the tab names it, the choice is kept
+    await tap(cdp, phone, '[data-testid="phone-tab-tree"]')
+    await expect(phone.getByTestId('phone-tab-tree')).toHaveAttribute('aria-current', 'page')
     await expect(phone.locator(`[data-testid="phone-session-row"][data-session-id="${WORKER}"]`).locator('xpath=..')).toHaveAttribute('data-tree-depth', '2')
     expect(await phone.evaluate(() => localStorage.getItem('phone-session-layout'))).toBe('tree')
     // no folder headings in Tree: no fold-all button either
     await expect(phone.getByTestId('phone-list-collapse-all')).toHaveCount(0)
     await phone.reload()
-    await expect(chip).toHaveAttribute('data-view', 'tree', { timeout: 15_000 })
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await expect(menu.locator('[data-view-option="tree"]')).toHaveAttribute('aria-checked', 'true')
-    await tap(cdp, phone, '[data-view-option="list"]')
-    await expect(chip).toHaveAttribute('data-view', 'list')
+    await expect(phone.getByTestId('phone-tab-tree')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-tab-list"]')
+    await expect(phone.getByTestId('phone-tab-list')).toHaveAttribute('aria-current', 'page')
     expect(await phone.evaluate(() => localStorage.getItem('phone-session-layout'))).toBe('list')
 
     // ── fold every folder at once ──
@@ -279,28 +220,17 @@ test('T248 phone list: View ▾ menu, fold every folder at once, kept over a rel
         document.querySelector<HTMLElement>('.phone-list-head .phone-group-count')!.textContent = '120'
     })
     expect(await fits()).toEqual({ scroll: true, inside: true, page: true })
-    await expect(phone.getByTestId('phone-list-view')).toBeVisible()
-
-    // the Mac's «Show Session Tree» off: the chip stays, its menu has List only; the saved Tree stays for later
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await tap(cdp, phone, '[data-view-option="tree"]')
-    await expect(chip).toHaveAttribute('data-view', 'tree')
+    // the Mac's «Show Session Tree» off: the Tree tab is off; the saved Tree stays for later
+    await tap(cdp, phone, '[data-testid="phone-tab-tree"]')
+    await expect(phone.getByTestId('phone-tab-tree')).toHaveAttribute('aria-current', 'page')
     await page.locator('button[title^="Settings"]').first().click()
     await page.getByTestId('settings-category-sidebar').click()
     await page.getByTestId('settings-show-session-tree').click()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(chip).toHaveAttribute('data-view', 'list', { timeout: 15_000 })
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await expect(menu.locator('[data-view-option]')).toHaveText([/List/])
-    await expect(menu.locator('[data-view-option="list"]')).toHaveAttribute('aria-checked', 'true')
+    await expect(phone.getByTestId('phone-tab-list')).toHaveAttribute('aria-current', 'page', { timeout: 15_000 })
+    await expect(phone.getByTestId('phone-tab-tree')).toBeDisabled()
     expect(await phone.evaluate(() => localStorage.getItem('phone-session-layout'))).toBe('tree')
     await shot(phone, 'menu-no-tree-390')
-    // tapping the List shown there is no switch: the saved Tree stays for when the Mac turns it back on
-    await tap(cdp, phone, '[data-view-option="list"]')
-    await expect(menu).toHaveCount(0)
-    expect(await phone.evaluate(() => localStorage.getItem('phone-session-layout'))).toBe('tree')
-    await tap(cdp, phone, '[data-testid="phone-list-view"]')
-    await tap(cdp, phone, '.phone-list-title')
 
     // with a session open the list is the drawer (86vw): the head still fits, a three-digit count and all; the line too
     await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${LOOSE}"]`)
@@ -312,7 +242,7 @@ test('T248 phone list: View ▾ menu, fold every folder at once, kept over a rel
     })
     expect(await fits()).toEqual({ scroll: true, inside: true, page: true })
     expect(await stack()).toEqual({ lineBelowHead: true, overlap: false, leftEdge: 12, lineInside: true })
-    await fingerSized(phone, '[data-testid="phone-list-view"]')
+    await fingerSized(phone, '[data-testid="phone-list-more"]')
     await fingerSized(phone, '[data-testid="phone-list-collapse-all"]')
     await shot(phone, 'drawer-390')
 })

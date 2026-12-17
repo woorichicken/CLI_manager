@@ -111,6 +111,8 @@ export interface ComposerProps {
     promptOptions: number[] | null
     /** a number was typed for the card and waits for Enter (confirm) or Esc */
     pendingPick: boolean
+    /** on a phone, words typed while a question is up go to the card's own «type your answer» (mobile-ux-1217 M3): the reason it refused, or null */
+    onTypedAnswer?: (text: string) => Promise<string | null>
     onPick(number: number): void
     onConfirmPick(): void
     onCancelPick(): void
@@ -149,7 +151,7 @@ export interface ComposerProps {
  * Stop (and Esc) while the agent works, one-tap replies, the length limit, and the card's numbers.
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
+    { sessionId, transport, agentName, codex, builtinsAtStartOnly = false, working, promptOptions, pendingPick, onTypedAnswer, onPick, onConfirmPick, onCancelPick, preferences, touch = false, autoFocus = true, escapeStops = true, placeholder: messagePlaceholder, onSend, onInterrupt, status, suggestion = null, queuedCount = 0, onSendQueuedNow, onEmptyChange },
     ref
 ) {
     const [text, setText] = useState(() => readDraft(sessionId))
@@ -655,6 +657,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setDraft('')
                 return
             }
+            if (onTypedAnswer && text.trim()) {
+                const typed = text
+                void onTypedAnswer(typed).then((refused) => {
+                    if (refused) setNotice({ tone: 'error', text: refused })
+                    else setDraft('')
+                })
+                return
+            }
             setNotice({ tone: 'error', text: 'Answer the question above first — click an option or type its number.' })
             return
         }
@@ -696,7 +706,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         : promptOptions
           ? // short: the longer words broke onto a second line the one-row box cuts off at 390
             touch
-              ? 'Type a number, or tap above'
+              ? onTypedAnswer
+                ? 'Tap an option, or type your answer'
+                : 'Type a number, or tap above'
               : 'Type a number, or click above'
           : messagePlaceholder ?? (touch
             ? `Message ${agentName}`

@@ -145,7 +145,7 @@ test('T245 app: ☰ → Board groups the sessions as the Mac Board does; a row o
     const { phone, cdp } = await openPhone(app, `http://127.0.0.1:${port}/?session=${HOME}&view=terminal`)
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', HOME, { timeout: 15_000 })
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
-    await expect(phone.getByTestId('phone-usage-entry')).toBeVisible()
+    await expect(phone.getByTestId('phone-board-entry')).toBeVisible()
     await shot(phone, 'drawer-390')
     if (BEFORE) return
     // the Board line sits with Dock and Usage, a full-height touch target
@@ -265,7 +265,7 @@ test('T245 app wide: Board, Dock and Usage over one another in any order — onl
         const { result: ctx, port } = await launch(file)
         const { phone, cdp } = await openPhone(ctx.app, `http://127.0.0.1:${port}/?session=${HOME}&view=terminal`, 1024, 768)
         await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', HOME, { timeout: 15_000 })
-        await expect(phone.getByTestId('phone-dock-entry')).toBeVisible({ timeout: 15_000 })
+        await expect(phone.getByTestId('phone-list-more')).toBeVisible({ timeout: 15_000 })
         const depth = await phone.evaluate(() => window.history.length)
         const onTop = (testId: string): Promise<boolean> =>
             phone.evaluate((id) => {
@@ -285,6 +285,8 @@ test('T245 app wide: Board, Dock and Usage over one another in any order — onl
         ]
         for (const order of orders) {
             for (const step of order) {
+                if (step === 'dock' || step === 'usage') await tap(cdp, phone, '[data-testid="phone-list-more"]')
+                if ((step as string) === 'related') await tap(cdp, phone, '[data-testid="phone-session-more"]')
                 await tap(cdp, phone, `[data-testid="${ENTRIES[step]}"]`)
                 // only the panel opened last is drawn, and it is the one on top
                 await expect(phone.getByTestId(PANELS[step]), order.join(' → ')).toBeVisible()

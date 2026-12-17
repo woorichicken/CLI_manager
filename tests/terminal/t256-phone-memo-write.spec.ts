@@ -170,7 +170,8 @@ test('T256 phone memo: written on the phone, the Mac follows; a Mac edit meanwhi
     await page.locator(`[data-session-item="${NOTES}"]`).first().click()
 
     const { phone, cdp } = await openPhone(app, `${base}/?session=${NOTES}`, 't256-drive')
-    await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await expect(phone.getByTestId('phone-session-more')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     const panel = phone.getByTestId('phone-memo-panel')
     await expect(panel).toBeVisible()
@@ -245,6 +246,7 @@ test('T256 phone memo: written on the phone, the Mac follows; a Mac edit meanwhi
     await expect.poll(() => storedPages(userDataDir, NOTES)[0]).toBe('Kept from the phone + Mac')
     await page.locator(`[data-session-item="${NOTES}"]`).first().click()
     await tap(cdp, phone, '[data-testid="phone-memo-close"]')
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     await expect(phone.getByTestId('phone-memo-text')).toContainText('Kept from the phone + Mac')
     await tap(cdp, phone, '[data-testid="phone-memo-text"]')
@@ -264,7 +266,8 @@ test('T256 phone memo: a first memo on an empty session, a secret page read-only
     if (BEFORE) {
         // the old build: no 📝 for a session without a memo, and the secret page read-only for everyone
         await phone.goto(`${base}/?session=${KEYPAGE}`)
-        await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+        await expect(phone.getByTestId('phone-session-more')).toBeVisible({ timeout: 15_000 })
+        await tap(cdp, phone, '[data-testid="phone-session-more"]')
         await tap(cdp, phone, '[data-testid="phone-memo-button"]')
         await tap(cdp, phone, '[data-testid="phone-memo-next"]')
         await shot(phone, 'G-secret-page-390')
@@ -272,7 +275,8 @@ test('T256 phone memo: a first memo on an empty session, a secret page read-only
     }
 
     // a session without a memo: 📝 is there for a drive device, and the first memo is written in it
-    await expect(phone.getByTestId('phone-memo-button')).toBeVisible()
+    await expect(phone.getByTestId('phone-session-more')).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     await expect(phone.getByTestId('phone-memo-input')).toBeVisible()
     await expect(phone.getByTestId('phone-memo-session')).toContainText('T256 empty')
@@ -312,7 +316,8 @@ test('T256 phone memo: a first memo on an empty session, a secret page read-only
 
     // a page hiding a secret: read-only, delete off; another page saved — the secret stays in config.json
     await phone.goto(`${base}/?session=${KEYPAGE}`)
-    await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await expect(phone.getByTestId('phone-session-more')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     await tap(cdp, phone, '[data-testid="phone-memo-next"]')
     await expect(phone.getByTestId('phone-memo-hidden')).toBeVisible()
@@ -337,7 +342,8 @@ test('T256 phone memo: a first memo on an empty session, a secret page read-only
     await watcher.phone.getByTestId('phone-pair-submit').click()
     await expect(watcher.phone.locator('[data-testid="phone-session-row"]').first()).toBeVisible({ timeout: 15_000 })
     await watcher.phone.goto(`${base}/?session=${NOTES}`)
-    await expect(watcher.phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await expect(watcher.phone.getByTestId('phone-session-more')).toBeVisible({ timeout: 15_000 })
+    await tap(watcher.cdp, watcher.phone, '[data-testid="phone-session-more"]')
     await tap(watcher.cdp, watcher.phone, '[data-testid="phone-memo-button"]')
     await expect(watcher.phone.getByTestId('phone-memo-panel')).toHaveAttribute('data-writable', 'false')
     await expect(watcher.phone.getByTestId('phone-memo-new-page')).toHaveCount(0)
@@ -365,7 +371,8 @@ test('T256 r2 phone memo: the open pad follows the Mac, stops reading when close
     })
     // the gate the pad reads behind: the test window is hidden, but its page must count as in front
     expect(await phone.evaluate(() => document.visibilityState)).toBe('visible')
-    await expect(phone.getByTestId('phone-memo-button')).toBeVisible({ timeout: 15_000 })
+    await expect(phone.getByTestId('phone-session-more')).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     await expect(phone.getByTestId('phone-memo-text')).toContainText('Plan for today')
 

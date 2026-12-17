@@ -1,5 +1,3 @@
-/* The phone page's two looks (phone settings › Theme). Dark keeps the colours the page always had; light follows the
-   Muse values (page #fcfcfc, ink #111112, user bubble #b8dbfe). Every literal colour in phone*.css is a --ph-* token. */
 :root {
     --ph-fg-fbbf24: #fbbf24;
     --ph-bg-251-191-36-01: rgba(251, 191, 36, 0.1);
@@ -205,7 +203,6 @@ html[data-phone-theme='light'] .chat-view {
     --hl-inserted: #15803d;
     --hl-deleted: #b91c1c;
 }
-/* The chat's text colours are tuned for the dark panel: the light tints below would sit on white at 1.5:1. */
 html[data-phone-theme='light'] .chat-view :is(.chat-link-button, .chat-file-link, .chat-file-link.is-code code, .chat-md a, .chat-md-code-more, .chat-pinned-last-go, .chat-composer-token, .chat-tool-open:hover, .chat-fork-notice .chat-fork-show, .chat-suggestion-use kbd) {
     color: #0064d4;
 }
@@ -247,7 +244,6 @@ html[data-phone-theme='light'] .chat-view :is(.chat-attachment-chip, button.chat
 html[data-phone-theme='light'] ::highlight(chat-find) {
     background-color: rgba(250, 204, 21, 0.4);
 }
-/* The terminal stays dark in both looks: its xterm colours are the Mac's (usePhoneTerminal TERMINAL_THEME). */
 html[data-phone-theme='light'] .phone-terminal {
     --text-primary: #e0e0e0;
     --text-secondary: #a0a0a0;

@@ -9,7 +9,7 @@ import { PhoneRowAnswers } from './PhoneRowAnswers'
 import { drivesChat } from '../../../shared/conversation'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
-import { keepLayout, PhoneListViewMenu, readLayout, type ListLayout } from './PhoneListViewMenu'
+import type { ListLayout } from './phoneListLayout'
 
 /**
  * The sessions on the Mac, read only, as one list in the Mac's own order: the sidebar's
@@ -61,6 +61,7 @@ const TREE_INDENT_PX = 14
 
 export function SessionList({
     data,
+    layout = 'list',
     activeId,
     canRename = false,
     onOpen,
@@ -69,6 +70,8 @@ export function SessionList({
     onChanged
 }: {
     data: PhoneSessionsResponse | null
+    /** List or Tree: the tab bar's choice (PhoneApp keeps it) */
+    layout?: ListLayout
     activeId: string | null
     /** this device may type (drive): a held press renames */
     canRename?: boolean
@@ -89,7 +92,6 @@ export function SessionList({
     const [endSession, setEndSession] = useState<PhoneSession | null>(null)
     const closeEnd = useCallback(() => setEndSession(null), [])
     const closeMenu = useCallback(() => setMenuId(null), [])
-    const [layout, setLayout] = useState<ListLayout>(readLayout)
     const [folded, setFolded] = useState<ReadonlySet<string>>(readFolded)
     const toggleFolded = useCallback((part: string) => {
         setFolded((before) => {
@@ -154,18 +156,8 @@ export function SessionList({
             }}
         >
             <div className="phone-list-head">
-                <span className="phone-list-title">All sessions</span>
+                <span className="phone-list-title">{treeShown ? 'Tree' : 'All sessions'}</span>
                 {data && <span className="phone-group-count">{listedSessions(data).length}</span>}
-                {data && (
-                    <PhoneListViewMenu
-                        view={treeShown ? 'tree' : 'list'}
-                        treeOffered={!!data.tree}
-                        onChoose={(choice) => {
-                            setLayout(choice)
-                            keepLayout(choice)
-                        }}
-                    />
-                )}
                 {/* no «N waiting» here any more: the status line right under the head counts it, as a pill that filters
                     (phone-gap-1202 r2 — the two said the same number one line apart) */}
                 {parts.length > 0 && (
