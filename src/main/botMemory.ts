@@ -240,7 +240,8 @@ function tidyId(at: number): string {
 }
 
 function refusal(refused: BotTidyRefusal): ControlApiError {
-    return new ControlApiError(400, refused.code, refused.message, refused.lines ? { lines: refused.lines } : undefined)
+    const lines = refused.lines ? maskSecretLines(refused.lines, { joinLines: false }).lines : undefined
+    return new ControlApiError(400, refused.code, refused.message, lines ? { lines } : undefined)
 }
 
 const LOCK_FILE = `${BOT_TIDY_FOLDER}/lock`
