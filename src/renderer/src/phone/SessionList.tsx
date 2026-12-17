@@ -5,6 +5,8 @@ import { PhoneMemoPanel } from './PhoneMemoPanel'
 import { countStates, listedSessions, listLines, NO_FOLDER_PART, searchLines, treeLines, type ListFilter } from './sessionListLines'
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
+import { PhoneRowAnswers } from './PhoneRowAnswers'
+import { drivesChat } from '../../../shared/conversation'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
 import { keepLayout, PhoneListViewMenu, readLayout, type ListLayout } from './PhoneListViewMenu'
@@ -308,6 +310,7 @@ export function SessionList({
                                 onChanged={onChanged}
                             />
                         )}
+                        {canRename && !renaming && line.session.state === 'waiting' && drivesChat(line.session.agent) && <PhoneRowAnswers session={line.session} />}
                     </div>
                 )
             })}
