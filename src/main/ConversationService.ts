@@ -22,7 +22,7 @@ import type {
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy, screenShowsInputBox } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -1577,7 +1577,7 @@ export class ConversationService {
         if (!held) return
         const rows = this.deps.mirror.screen(sessionId)
         const shown = readPrompt(rows, drivenAgentOf(this.deps.session(sessionId)) ?? 'claude')
-        const gone = shown ? questionOf(shown) !== held.question : screenShowsBusy(rows) || screenShowsInputBox(rows)
+        const gone = shown ? questionOf(shown) !== held.question : screenShowsBusy(rows) || screenShowsInputBox(rows) || screenShowsCodexPrompt(rows)
         if (gone) this.letAnswerGo(sessionId)
     }
 

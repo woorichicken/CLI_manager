@@ -34,6 +34,7 @@ const ESC_TO_INTERRUPT = /esc to interrupt/i
  * answer | … | esc to interrupt` — while it waits on the person, not working (chat-gap-r3-1109, captured).
  */
 const CODEX_ASK_HINT = /tab to add notes|enter to submit (?:answer|all)/i
+const CODEX_PROMPT_NEAR_BOTTOM = 4
 const CLAUDE_SPINNER_ROW = /^\s*[·✢✳✶✻✽*]\s+[^\s()…][^()…]*…\s*\((?:\d|running\b)/
 /**
  * OpenCode's row under its input box while a turn runs: its progress bar (`⬝■■■■■■⬝`), then `esc interrupt` —
@@ -132,6 +133,12 @@ export function rowsThroughInputBox(rows: readonly string[]): readonly string[] 
 
 export function screenShowsInputBox(rows: readonly string[]): boolean {
     return promptBox(rows) !== null
+}
+
+/** Codex 0.166 waits on a `›` row at the screen's left edge, near the bottom; a menu's highlight is `› 1.` there too. */
+export function screenShowsCodexPrompt(rows: readonly string[]): boolean {
+    const near = rows.filter((row) => row.trim() !== '').slice(-CODEX_PROMPT_NEAR_BOTTOM)
+    return near.some((row) => row.startsWith('› ') && !/^›\s*\d+\./.test(row))
 }
 
 /**
