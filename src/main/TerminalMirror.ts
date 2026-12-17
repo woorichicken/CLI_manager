@@ -613,9 +613,10 @@ export class TerminalMirror {
     /**
      * Codex's input line (fb-1117 1d15e1c2). Codex draws no box: its composer is the lowest row that
      * starts with a bright `›` at the left edge (a past prompt's `›` in the transcript is dim). Only
-     * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. Only that row
-     * is read: a draft that wraps has text there too, and the rows under it are Codex's hints and
-     * status (`? for shortcuts`), which a reader of wrapped rows would take for typed text. Reading
+     * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. A draft's further
+     * rows are indented under it: read too, up to a blank row, a rule (0.178 boxes its composer), an unindented row
+     * or the `? for shortcuts` hint — a draft started with an empty line (Ctrl+J) shows a bare `›` over its words
+     * (0.178, recorded 2026-12-17; found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
      * Null when no composer is on screen.
@@ -630,15 +631,23 @@ export class TerminalMirror {
             if (!line?.translateToString(true).startsWith(CODEX_PROMPT_GLYPH)) continue
             line.getCell(0, cell)
             if (cell.isDim()) continue
-            let typed = ''
-            for (let col = 1; col < line.length; col++) {
-                line.getCell(col, cell)
-                if (cell.getWidth() === 0) continue
-                const chars = cell.getChars()
-                typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+            const rowsTyped: string[] = []
+            for (let next = row; next < mirror.term.rows; next++) {
+                const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
+                const text = current?.translateToString(true) ?? ''
+                if (next > row && (text.trim() === '' || !/^\s/.test(text) || isInputBoxRule(text.trim()) || CODEX_HINT_ROW.test(text))) break
+                let typed = ''
+                for (let col = next === row ? 1 : 0; col < (current?.length ?? 0); col++) {
+                    current?.getCell(col, cell)
+                    if (cell.getWidth() === 0) continue
+                    const chars = cell.getChars()
+                    typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+                }
+                const words = collapseSpaces(typed)
+                if (words) rowsTyped.push(words)
             }
-            const text = collapseSpaces(typed)
-            return { typed: text, typedRows: text ? 1 : 0, suggestion: '' }
+            const text = rowsTyped.join(' ')
+            return { typed: text, typedRows: rowsTyped.length, suggestion: '' }
         }
         return null
     }
@@ -906,6 +915,9 @@ const QUESTION_LINE_MAX = 160
 
 /** Agent dialogs draw a box around the question; its borders are not part of it. */
 const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
+
+/** Codex's key hint under its composer (0.166 and the mock agents draw it right under the `›` row, no blank between). */
+const CODEX_HINT_ROW = /^\s+\? for shortcuts/
 
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
 const OPENCODE_COMPOSER_END = /^\s*╹▀{8,}\s*$/

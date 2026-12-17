@@ -1412,15 +1412,18 @@ export class ConversationService {
         if (agentOf(info) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
         const entry = this.entry(sessionId)
+        const conversation = info?.cliSessionId ?? null
         try {
-            return await this.inLane(sessionId, () => this.placeDraftInLane(sessionId, entry, text, sender))
+            return await this.inLane(sessionId, () => this.placeDraftInLane(sessionId, entry, text, sender, conversation))
         } finally {
             this.dropIfIdle(sessionId, entry)
         }
     }
 
-    private async placeDraftInLane(sessionId: string, entry: Watched, text: string, sender: ChatSender | null): Promise<DraftToTerminalResult> {
+    private async placeDraftInLane(sessionId: string, entry: Watched, text: string, sender: ChatSender | null, conversation: string | null): Promise<DraftToTerminalResult> {
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
+        const info = this.deps.session(sessionId)
+        if (agentOf(info) !== 'claude' || (info?.cliSessionId ?? null) !== conversation) return { status: 'refused', reason: 'no_agent' }
         await this.refreshScreen(sessionId, entry, true)
         const blocked = this.blockedReason(sessionId, entry)
         if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }

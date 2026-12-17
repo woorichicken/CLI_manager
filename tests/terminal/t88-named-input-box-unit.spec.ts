@@ -229,7 +229,7 @@ test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d1
         expect(mirror.codexInput('s1')).toEqual({ typed: 'please check the build logs', typedRows: 1, suggestion: '' })
     })
 
-    test('only the bright `›` row is the line: not a past prompt (dim `›`), not the hints under it', async () => {
+    test('the bright `›` row and the draft rows under it are the line: not a past prompt (dim `›`), not the hints under it', async () => {
         const DIM_GLYPH = '\x1b[2m›\x1b[22m'
         const rows = [
             `${DIM_GLYPH} an earlier prompt, already sent`,
@@ -246,7 +246,7 @@ test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d1
             '  GPT-6.1-Sol xhigh · Context 97% left'
         ]
         const draft = await codexMirror(rows.join('\r\n'), COLS, ROWS)
-        expect(draft.codexInput('s1')).toEqual({ typed: 'first row of a long draft', typedRows: 1, suggestion: '' })
+        expect(draft.codexInput('s1')).toEqual({ typed: 'first row of a long draft and its second row', typedRows: 2, suggestion: '' })
         // A placeholder, with the hint row right under it (chat-mock draws Codex so): nothing typed.
         const empty = await codexMirror(
             [`${DIM_GLYPH} an earlier prompt, already sent`, '', '\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m', '  ? for shortcuts'].join('\r\n'),

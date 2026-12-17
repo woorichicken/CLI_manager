@@ -33,6 +33,7 @@ interface Harness {
     releaseFlush(): void
     setFront(front: string | null): void
     setConversation(id: string): void
+    setAgent(name: string): void
 }
 
 async function harness(): Promise<Harness> {
@@ -48,6 +49,7 @@ async function harness(): Promise<Harness> {
     await draw()
     let front: string | null = '4242'
     let conversation = 'c1'
+    let agent = 'claude'
     let holdType = false
     let typeRelease: () => void = () => undefined
     let gateArmed = false
@@ -65,7 +67,7 @@ async function harness(): Promise<Harness> {
     const writes: string[] = []
     const typed: string[] = []
     const service = new ConversationService({
-        session: () => ({ cwd: '/w', cliSessionId: conversation, cliToolName: 'claude' }),
+        session: () => ({ cwd: '/w', cliSessionId: conversation, cliToolName: agent }),
         reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
         mirror: gated,
         hasTerminal: () => true,
@@ -107,7 +109,8 @@ async function harness(): Promise<Harness> {
         gateFlushAfterClear: () => (gateArmed = true),
         releaseFlush: () => flushRelease(),
         setFront: (next) => (front = next),
-        setConversation: (id) => (conversation = id)
+        setConversation: (id) => (conversation = id),
+        setAgent: (name) => (agent = name)
     }
 }
 
@@ -251,5 +254,31 @@ test.describe('T502 taking the draft back, placing one', () => {
         expect(await h.service.takeTerminalDraft('s1')).toEqual({ status: 'moved', text: 'left at the mac' })
         expect(h.writes).toEqual(['\x0b', '\x15'])
         expect(h.box()).toEqual([])
+    })
+
+    for (const change of ['conversation', 'agent'] as const) {
+        test(`the ${change} changes while a place waits for the lane: refused, the box untouched, no byte sent`, async () => {
+            const h = await harness()
+            h.holdNextType()
+            const first = h.service.send('s1', 'first message')
+            await tick(20)
+            const place = h.service.placeDraftInTerminal('s1', 'written for the first conversation')
+            await tick(40)
+            if (change === 'conversation') h.setConversation('c2')
+            else h.setAgent('codex')
+            h.releaseType()
+            expect(await first).toEqual({ status: 'sent' })
+            expect(await place).toEqual({ status: 'refused', reason: 'no_agent' })
+            expect(h.box()).toEqual([])
+            expect(h.writes).toEqual([])
+            expect(h.typed).toEqual(['first message'])
+        })
+    }
+
+    test('a place on its own still types the draft into the box', async () => {
+        const h = await harness()
+        expect(await h.service.placeDraftInTerminal('s1', 'written here')).toEqual({ status: 'placed' })
+        expect(h.writes).toEqual(['written here'])
+        expect(h.box()).toEqual(['written here'])
     })
 })
