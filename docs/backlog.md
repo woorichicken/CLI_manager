@@ -468,6 +468,46 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: Claude → Codex → agy 순. 훅 스크립트는 앱 불변식(파일 스풀·`exit 0`·출력 없음)과 따로 둔 스크립트가 `~/.climanager` 의 공지 사본을 읽어 내보낸다 — 앱이 공지가 바뀔 때 그 사본을 쓴다.
 - Owner: 없음
 
+### 세션 공지 전달 — 동시성 상한 없음 · 기록마다 config.json 전체를 다시 씀
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `NoticeDelivery.tick` 이 대상 세션 모두를 `Promise.all` 로 한 번에 시도하고, `noteSent`·`noteWaiting`·`noteSeen` 이 쓸 때마다 electron-store 가 config.json 전체를 다시 쓴다. 세션 수십 개에 공지 하나면 첫 틱에 세션 수만큼 동시 타자 시도 + 그만큼의 전체 쓰기.
+- Why deferred: 실측 세션 수(수십)에서 문제를 본 적이 없다. 칠 수 있는 세션은 쉬는 것뿐이라 실제 동시 타자는 적다.
+- Trigger: 세션 50개 이상에서 공지 하나가 앱을 멈칫하게 했다는 제보, 또는 config.json 쓰기 시간을 잴 일.
+- Fix direction: 틱당 동시 시도 상한(예: 4) + 한 틱의 기록을 모아 한 번에 쓰기(`NoticeStore` 에 묶음 쓰기).
+- Owner: 없음
+
+### 세션 공지 — 「until released」 공지가 있으면 3초 타이머가 해제까지 계속 돈다
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `NoticeDelivery.live()` 는 살아 있는 공지가 하나라도 있으면 참이라 해제까지(며칠이어도) 3초마다 틱이 돌고, 틱마다 저장소(`store.list()`·세션 목록)를 몇 번 읽는다. 보낼 게 없어도 돈다 — 새로 열린 세션을 알려 주는 사건이 없어서(결정 0025).
+- Why deferred: 틱 하나는 읽기뿐이라 싸다고 봤고, 비용 실측은 안 했다.
+- Trigger: 「until released」 공지를 둔 채 앱 CPU·전력 소비 제보, 또는 세션 생성 사건이 생길 때.
+- Fix direction: 보낼 세션이 없으면 간격을 늘리고(예: 30초), 세션이 열리거나 에이전트가 붙는 사건(`add-session`·`cli-session-detected`)에서 `poke()`.
+- Owner: 없음
+
+### 세션 공지 글의 제어 문자를 거르지 않는다 · bracketed paste 를 안 켠 프로그램엔 줄마다 제출
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `checkNoticeText` 는 길이·빈 글만 본다. 글에 ESC·`ESC[201~` 가 있으면 그대로 터미널에 들어가 붙여넣기 끝을 속이거나 화면을 바꿀 수 있다. 여러 줄 글은 `encodeText` 가 bracketed paste 를 안 켠 프로그램에 줄마다 `\r` 로 보내 줄마다 제출된다.
+- Why deferred: 공지를 쓰는 건 이 Mac 의 사람이나 토큰을 가진 API 호출자뿐이다(같은 신뢰 경계).
+- Trigger: 제어 문자가 든 공지가 화면을 깨뜨린 사례, 또는 Control API 글 입력 검사를 손볼 때.
+- Fix direction: 공지 글에서 C0·C1 제어 문자(줄바꿈 빼고)를 거절하거나 지움, 여러 줄은 한 줄로 접기(줄은 ` · `).
+- Owner: 없음
+
+### 세션 공지 저장값 — `isNotice` 가 최상위 모양만 본다
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `NoticeStore.all()` 의 `isNotice` 는 id·text·target 정도만 확인한다. 사람이 config.json 을 손으로 고쳐 `target`·`sessions` 안쪽 모양이 틀리면 `targetMatches`·`viewNotice` 가 틱마다 예외를 던질 수 있다.
+- Why deferred: 앱만 쓰는 값이고 손으로 고친 사례가 없다.
+- Trigger: 공지 틱 예외 로그(`[notices] tick failed`) 한 건.
+- Fix direction: 읽을 때 `checkNoticeTarget` 으로 대상까지 검사하고, 틀린 공지는 버리거나 그 칸만 고친다(다른 저장소의 방어 읽기처럼).
+- Owner: 없음
+
+### 세션 공지 — 확인과 타자 사이에 에이전트가 끝나면 셸로 들어갈 틈
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `deliverNotice` 는 화면·앞 프로그램(`agentInFront`)을 본 뒤 `typeForChat` 으로 친다. 그 사이(수십 ms)에 에이전트가 끝나면 공지 줄이 셸 명령으로 들어갈 수 있다. Chat 보내기도 같은 틈이 있다.
+- Why deferred: 틈이 짧고, 줄이 `[Notice · …]` 로 시작해 셸에선 대개 「command not found」로 끝난다.
+- Trigger: 공지 줄이 셸에서 실행된 사례 한 건.
+- Fix direction: 타자 직전 `foregroundProgram` 을 한 번 더 보거나, 셸 앞이면 쓰지 않는 쓰기 경로(pty 앞 프로세스 그룹 확인)를 둔다. 결정 0025 「Never」 줄에도 적었다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
 - Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
 - Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).

@@ -470,9 +470,12 @@ export class NoticeStore {
         if (changed) this.save(kept)
     }
 
+    /** A line already typed (sent, or left in the box) keeps its record: nothing written later replaces it. */
     private notePush(id: string, sessionId: string, which: 'notice' | 'release', push: NoticePush): void {
         this.change(id, (notice) => {
             const record: NoticeSessionRecord = { ...(notice.sessions[sessionId] ?? {}) }
+            const done = which === 'release' ? record.release : record
+            if (done?.sentAt !== undefined || done?.leftAt !== undefined) return false
             if (which === 'release') {
                 record.release = push
             } else {

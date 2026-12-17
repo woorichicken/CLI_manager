@@ -1178,48 +1178,82 @@ export class ControlApiService {
         return countPastePlaceholders(this.promptBox(sessionId, agent)?.typed ?? '')
     }
 
-    /**
-     * The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305).
-     * An input seen without the prompt twice in a row took the Enter: the agent has the prompt even when it puts it
-     * back into the input afterwards (OpenCode after a turn that ended unanswered), so Enter is not pressed again —
-     * each press sent the same prompt once more.
-     */
+    /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
-        const stillInBox = async (): Promise<boolean> => {
+        const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
             await this.deps.mirror.flush(sessionId)
-            const box = this.promptBox(sessionId, agent)
-            return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
+            return this.promptBox(sessionId, agent)
+        }
+        const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
+            box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
+        if ((agent ?? this.findSession(sessionId)?.session.cliToolName) === 'opencode') {
+            return this.confirmOpencodeSubmitted(sessionId, input, holds, beforeEnter)
         }
 
-        let goneLooks = 0
-        let taken = false
+        const goneTwice = async (): Promise<boolean> => {
+            if (holds(await input())) return false
+            await sleep(SUBMIT_CONFIRM_POLL_MS)
+            return !holds(await input())
+        }
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
-            let goneSince: number | null = null
             while (Date.now() < deadline) {
-                if (await stillInBox()) {
-                    if (taken) return true
-                    goneLooks = 0
-                    goneSince = null
-                } else {
-                    goneLooks++
-                    if (goneLooks >= 2) taken = true
-                    goneSince ??= Date.now()
-                    if (Date.now() - goneSince >= SUBMIT_CONFIRM_POLL_MS) return true
-                }
-                await sleep(SUBMIT_GONE_POLL_MS)
+                if (await goneTwice()) return true
+                await sleep(SUBMIT_CONFIRM_POLL_MS)
             }
-            if (taken) return true
             if (attempt === SUBMIT_RETRIES) break
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             beforeEnter()
             this.write(sessionId, '\r')
         }
-        if (await stillInBox()) return false
-        await sleep(SUBMIT_CONFIRM_POLL_MS)
-        return !(await stillInBox())
+        return goneTwice()
+    }
+
+    /**
+     * OpenCode 2.5.1 empties its input on Enter and, when the turn ends before an answer, puts the prompt back about
+     * 300ms later (QA 12-17 e901c83a): an input seen drawn and empty twice in a row took the Enter, and the prompt
+     * coming back is not a lost Enter — pressing again sent it once more. No input drawn (null, a redraw) is not
+     * «empty»; a window with no input drawn at all ends as the general rule does, with the prompt gone.
+     */
+    private async confirmOpencodeSubmitted(
+        sessionId: string,
+        input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
+        holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
+        beforeEnter: () => void
+    ): Promise<boolean> {
+        let emptyLooks = 0
+        let taken = false
+        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+            const deadline = Date.now() + SUBMIT_CONFIRM_MS
+            let emptySince: number | null = null
+            let drawn = false
+            while (Date.now() < deadline) {
+                const box = await input()
+                if (box === null) {
+                    emptySince = null
+                } else if (holds(box)) {
+                    drawn = true
+                    if (taken) return true
+                    emptyLooks = 0
+                    emptySince = null
+                } else {
+                    drawn = true
+                    emptyLooks++
+                    if (emptyLooks >= 2) taken = true
+                    emptySince ??= Date.now()
+                    if (Date.now() - emptySince >= SUBMIT_CONFIRM_POLL_MS) return true
+                }
+                await sleep(SUBMIT_GONE_POLL_MS)
+            }
+            if (taken || !drawn) return true
+            if (attempt === SUBMIT_RETRIES) break
+            console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
+            beforeEnter()
+            this.write(sessionId, '\r')
+        }
+        return !holds(await input())
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {

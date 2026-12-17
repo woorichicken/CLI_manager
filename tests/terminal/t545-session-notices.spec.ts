@@ -21,6 +21,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
+const OPENCODE_MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/opencode-mock.cjs')
 const FIXTURES = path.join(__dirname, 'fixtures/transcripts')
 const LABEL = process.env.T545_LABEL ?? 'run'
 const slug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
@@ -200,20 +201,20 @@ test('T545 an agent that gives the line back after a turn without an answer got 
     test.setTimeout(120_000)
     const box = sandbox('t545-giveback')
     // OpenCode 2.5.1 at its provider's limit: the turn ends at once and the words go back into the input
-    const giver = box.agent('giver', '00000000-0000-4000-8000-0000000493b1', '--work-ms 300 --give-back 1')
+    const giver = { id: 'giver', name: 'T545 giver', cliToolName: 'opencode', initialCommand: `OPENCODE_MOCK_GIVE_BACK=1 ${process.execPath} ${OPENCODE_MOCK}` }
     result = await launchAppWithWorkspaces(
         [{ id: 'w-t493g', name: 'T545 give back', path: box.project, sessions: [giver] }],
-        { settings: { controlApi: { enabled: true, port: 0 } }, env: box.env }
+        { settings: { controlApi: { enabled: true, port: 0 } }, env: { ...box.env, XDG_DATA_HOME: path.join(box.home, 'xdg') } }
     )
     const { page } = result
-    await waitForBufferText(page, 'giver', 'Claude Code (mock)', 20_000)
+    await waitForBufferText(page, 'giver', 'OpenCode (mock)', 20_000)
     const call = await api(box.home)
     const posted = await call('POST', '/v1/notices', { text: 'Given back once', to: { sessions: ['giver'] }, days: 1 })
     expect(posted.status).toBe(201)
     await waitForBufferText(page, 'giver', 'GAVE BACK[1]: [Notice · until', 15_000)
-    // two more Enters (the lost-Enter retry) would send it twice more within 6 seconds
+    // a second Enter (the lost-Enter retry) would send it again, and the mock answers it (ANSWER[1])
     await page.waitForTimeout(7_000)
-    expect(await noticeLines(page, 'giver')).toHaveLength(1)
+    expect(await termText(page, 'giver')).not.toContain('ANSWER[1]')
     const row = (await call('GET', `/v1/notices/${posted.json.notice.id}`)).json.notice.sessions.find((r: { sessionId: string }) => r.sessionId === 'giver')
     expect(row.state).toBe('sent')
 })
