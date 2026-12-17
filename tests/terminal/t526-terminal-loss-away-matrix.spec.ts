@@ -2,11 +2,45 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { execFileSync } from 'child_process'
+import { PtyDaemonClient, ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { closeApp, launchAppWithWorkspaces, resizeMainWindow, termText, writeToTerminal, APP_ROOT, type LaunchResult } from './helpers'
 
 const LINES = 120
 const MOCK = path.join(__dirname, 'fixtures', 'wipe-tui.cjs')
 const RESTORED_MARKER = 'Restored from previous session'
+const electronBinary = require('electron') as unknown as string
+const daemonEntry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
+
+function parentOf(pid: number): number {
+    return Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)]).toString().trim())
+}
+
+function daemonPidIn(userDataDir: string): number | null {
+    const file = path.join(userDataDir, 'pty-daemon', 'daemon.pid')
+    if (!fs.existsSync(file)) return null
+    const pid = Number(fs.readFileSync(file, 'utf8').split('\n')[0])
+    return Number.isInteger(pid) && pid > 0 ? pid : null
+}
+
+async function assertOwner(daemon: 'on' | 'off', userDataDir: string, appPid: number, shellPid: number, sessionId: string): Promise<number | null> {
+    const daemonPid = daemonPidIn(userDataDir)
+    if (daemon === 'off') {
+        expect(daemonPid, 'daemon off: no daemon.pid').toBeNull()
+        expect(fs.existsSync(path.join(userDataDir, 'pty-daemon')), 'daemon off: no pty-daemon folder').toBe(false)
+        expect(parentOf(shellPid), 'daemon off: the shell is the app\'s own child').toBe(appPid)
+        return null
+    }
+    expect(daemonPid, 'daemon on: daemon.pid exists').not.toBeNull()
+    expect(daemonPid, 'daemon on: the daemon is not the app').not.toBe(appPid)
+    expect(parentOf(shellPid), 'daemon on: the shell is the daemon\'s child, not the app\'s').toBe(daemonPid)
+    const probe = new PtyDaemonClient(ptyDaemonPaths(userDataDir), { execPath: electronBinary, entry: daemonEntry })
+    const listed = (await probe.list()) ?? []
+    probe.disconnect()
+    const mine = listed.filter((t) => t.id === sessionId && !t.exited)
+    expect(mine.map((t) => t.pid), 'daemon on: the daemon holds this session\'s pty and it is this shell').toEqual([shellPid])
+    return daemonPid
+}
 
 function counts(text: string[]): { missing: number[]; repeated: number[] } {
     const seen = new Map<number, number>()
@@ -89,17 +123,20 @@ for (const daemon of ['off', 'on'] as const) {
             return { page: ctx.page, dir, env }
         }
 
-        function daemonPids(): number[] {
-            if (!ctx || daemon !== 'on') return []
-            const file = path.join(ctx.userDataDir, 'pty-daemon', 'daemon.pid')
-            return fs.existsSync(file) ? [Number(fs.readFileSync(file, 'utf8').split('\n')[0])] : []
+        async function owned(pidFile: string): Promise<number> {
+            const shellPid = Number(fs.readFileSync(pidFile, 'utf8').trim())
+            leftovers.push(shellPid)
+            const daemonPid = daemonPidIn(ctx!.userDataDir)
+            if (daemonPid) leftovers.push(daemonPid)
+            await assertOwner(daemon, ctx!.userDataDir, ctx!.app.process().pid!, shellPid, 't526-a')
+            return shellPid
         }
 
         test(`daemon ${daemon}: a compaction while the session is in the background keeps every line when it comes back`, async () => {
             const { page, dir } = await launch()
             const pidFile = path.join(dir, 'a-shell')
             await startTui(page, 't526-a', 'T526A', pidFile)
-            leftovers.push(Number(fs.readFileSync(pidFile, 'utf8').trim()), ...daemonPids())
+            await owned(pidFile)
             expect(await both(page, 't526-a'), 'start').toEqual(clean)
             await show(page, 'T526B')
             await page.waitForTimeout(1500)
@@ -114,7 +151,7 @@ for (const daemon of ['off', 'on'] as const) {
             const { page, dir } = await launch()
             const pidFile = path.join(dir, 'a-shell')
             await startTui(page, 't526-a', 'T526A', pidFile)
-            leftovers.push(Number(fs.readFileSync(pidFile, 'utf8').trim()), ...daemonPids())
+            await owned(pidFile)
             await show(page, 'T526B')
             await resizeMainWindow(ctx!.app, 1200, 600)
             await page.waitForTimeout(1500)
@@ -133,8 +170,8 @@ for (const daemon of ['off', 'on'] as const) {
             const { page, dir, env } = await launch()
             const pidFile = path.join(dir, 'a-shell')
             await startTui(page, 't526-a', 'T526A', pidFile)
-            const shellPid = Number(fs.readFileSync(pidFile, 'utf8').trim())
-            leftovers.push(shellPid, ...daemonPids())
+            const shellPid = await owned(pidFile)
+            const firstDaemonPid = daemonPidIn(ctx!.userDataDir)
             await show(page, 'T526B')
             await page.waitForTimeout(1500)
             await compact(page, 't526-a')
@@ -164,10 +201,21 @@ for (const daemon of ['off', 'on'] as const) {
             await next.waitForTimeout(2000)
             const text = await termText(next, 't526-a')
             expect(counts(text.split('\n')), 'renderer after the restart').toEqual({ missing: [], repeated: [] })
-            if (daemon === 'off') expect(text).toContain(RESTORED_MARKER)
-            else expect(text, 'taken over from the daemon, not restored from disk').not.toContain(RESTORED_MARKER)
+            if (daemon === 'off') {
+                expect(text).toContain(RESTORED_MARKER)
+            } else {
+                expect(text, 'taken over from the daemon, not restored from disk').not.toContain(RESTORED_MARKER)
+                expect(daemonPidIn(userDataDir), 'the same daemon after the restart').toBe(firstDaemonPid)
+                await assertOwner('on', userDataDir, relaunched.process().pid!, shellPid, 't526-a')
+            }
             expect(counts(await mirrorLines(next, 't526-a')), 'mirror after the restart').toEqual({ missing: [], repeated: [] })
-            if (daemon === 'on') await writeToTerminal(next, 't526-a', '\x03')
+            if (daemon === 'on') {
+                await writeToTerminal(next, 't526-a', '\x03')
+                const again = path.join(dir, 'a-shell-after')
+                await writeToTerminal(next, 't526-a', `echo $$ > '${again}'\r`)
+                await expect.poll(() => fs.existsSync(again) && fs.readFileSync(again, 'utf8').trim() !== '', { timeout: 15_000 }).toBe(true)
+                expect(Number(fs.readFileSync(again, 'utf8').trim()), 'the relaunched app types into the daemon shell it took over').toBe(shellPid)
+            }
         })
     })
 }
