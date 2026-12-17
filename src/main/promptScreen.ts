@@ -253,10 +253,13 @@ const TRAILING_RULE = /^[─━╌]{8,}/
 
 /**
  * One part of a key hint between its `·`: a key, "to", what it does ("Esc to cancel",
- * "ctrl+x ctrl+k twice to stop background agents", "n to add notes"). Text that is no such part
+ * "ctrl+x ctrl+k twice to stop background agents", "ctrl+x r to report unwanted prompt" (2.1.351), "n to add notes"). Text that is no such part
  * ("Password:", another program's words after the hint) means the hint row is not the menu's own.
  */
-const HINT_PART = /^(?:press\s+)?(?:enter|esc|escape|tab|space|shift\+tab|ctrl\+\S+(?:\s+ctrl\+\S+)?(?:\s+twice)?|[↑↓←→]+(?:\/[↑↓←→]+)?|tab\/arrow keys|[a-z])\s+to\s+[a-z][a-z +/-]*$/i
+const HINT_PART = /^(?:press\s+)?(?:enter|esc|escape|tab|space|shift\+tab|ctrl\+\S+(?:\s+(?:ctrl\+\S+|[a-z]))?(?:\s+twice)?|[↑↓←→]+(?:\/[↑↓←→]+)?|tab\/arrow keys|[a-z])\s+to\s+[a-z][a-z +/-]*$/i
+
+/** Claude 2.1.351's plan approval names its plan file in the hint row, cut from the left: `… · …plans/<name>.md · esc to cancel` */
+const PLAN_FILE_PART = /^…\S+\.md$/
 
 /**
  * Whether the menu's key hint is the last thing drawn (rows are the non-blank rows, top to bottom).
@@ -275,7 +278,7 @@ function menuIsLast(rows: string[], lastOptionRow: number, unnumbered: boolean):
     }
     if (hint < 0) return true
     const words = [rows[hint], ...rows.slice(hint + 1).filter((line) => !TRAILING_RULE.test(line.trim()))].join(' ').replace(/\s+/g, ' ')
-    return words.split('·').map((part) => part.trim()).filter(Boolean).every((part) => HINT_PART.test(part))
+    return words.split('·').map((part) => part.trim()).filter(Boolean).every((part) => HINT_PART.test(part) || PLAN_FILE_PART.test(part))
 }
 
 function kindOf(text: string, options: PromptOption[]): PromptKind {

@@ -5,131 +5,251 @@ import { ConversationService } from '../../src/main/ConversationService'
 import { TranscriptReader } from '../../src/main/TranscriptReader'
 
 /**
- * T502 — fb-1217-chat W1 (a code-read candidate of the request session): «Clear and send» emptied Claude's box
- * with Ctrl+K · Ctrl+U outside the session's typing lane and before asking which program is in front. A message
- * being typed into the terminal at that moment (a queued one, Send now) lost its text to the keys, and with only
- * the shell left the keys went to the shell's line.
+ * T502 — fb-1217-chat W1: what empties or fills Claude's input box from the Chat goes one at a time, in the
+ * session's typing lane, and only while the sender may still type and the same agent and conversation are there.
+ * - «Clear and send» pressed Ctrl+K · Ctrl+U outside the lane and before asking which program is in front.
+ * - Taking the draft back (Terminal → Chat, Stop's prompt) and placing one (Chat → Terminal) ran outside the lane:
+ *   a place landing while a take waited for the box to empty made the take see text, give up, and the draft it had
+ *   just cleared never reached the Chat.
+ * - A phone that lost access while waiting for the lane, or between the rounds of clearing a long prompt, still
+ *   sent keys; a take that waited still cleared after the agent left or the conversation changed.
+ * Every case states what each call returned, which text is left where, and every byte that reached the terminal.
  */
 
 const COLS = 100
 const ROWS = 24
 const RULE = '─'.repeat(COLS)
-const screenWith = (row: string): string[] => ['⏺ done', '', RULE, row, RULE, '  ? for shortcuts']
+const BACKSPACE = '\x7f'
 
-async function session(front: () => Promise<string | null>) {
+interface Harness {
+    service: ConversationService
+    writes: string[]
+    typed: string[]
+    box(): string[]
+    setBox(rows: string[]): Promise<void>
+    holdNextType(): void
+    releaseType(): void
+    gateFlushAfterClear(): void
+    releaseFlush(): void
+    setFront(front: string | null): void
+    setConversation(id: string): void
+}
+
+async function harness(): Promise<Harness> {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
     events.emit('created', 's1', COLS, ROWS)
-    const show = async (row: string): Promise<void> => {
-        events.emit('output', 's1', `\x1b[2J\x1b[H${screenWith(row).join('\r\n')}`)
+    let rows: string[] = []
+    const draw = async (): Promise<void> => {
+        const box = rows.length === 0 ? ['❯ '] : rows.map((row, at) => (at === 0 ? `❯ ${row}` : `  ${row}`))
+        events.emit('output', 's1', `\x1b[2J\x1b[H${['⏺ done', '', RULE, ...box, RULE, '  ? for shortcuts'].join('\r\n')}`)
         await mirror.flush('s1')
     }
-    await show('❯ ')
-    const log: string[] = []
-    let release: () => void = () => undefined
-    let holdTyping = false
+    await draw()
+    let front: string | null = '4242'
+    let conversation = 'c1'
+    let holdType = false
+    let typeRelease: () => void = () => undefined
+    let gateArmed = false
+    let flushGate: Promise<void> | null = null
+    let flushRelease: () => void = () => undefined
+    const gated = Object.create(mirror) as TerminalMirror
+    gated.flush = async (id: string): Promise<void> => {
+        if (flushGate) {
+            const gate = flushGate
+            flushGate = null
+            await gate
+        }
+        return mirror.flush(id)
+    }
+    const writes: string[] = []
+    const typed: string[] = []
     const service = new ConversationService({
-        session: () => ({ cwd: '/w', cliSessionId: undefined, cliToolName: 'claude' }),
+        session: () => ({ cwd: '/w', cliSessionId: conversation, cliToolName: 'claude' }),
         reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
-        mirror,
+        mirror: gated,
         hasTerminal: () => true,
         writeInput: (_id, data) => {
-            log.push(`key:${JSON.stringify(data)}`)
-            if (data === '\x15') void show('❯ ')
+            writes.push(data)
+            if (data === '\x15') {
+                rows = rows.slice(0, -1)
+                if (gateArmed) {
+                    gateArmed = false
+                    flushGate = new Promise<void>((resolve) => (flushRelease = resolve))
+                }
+            } else if (data !== '\x0b' && data !== BACKSPACE) {
+                rows = rows.length === 0 ? [data] : [rows[0] + data, ...rows.slice(1)]
+            }
+            void draw()
         },
         type: async (_id, text) => {
-            log.push(`type:${text}`)
-            if (holdTyping) {
-                holdTyping = false
-                await new Promise<void>((resolve) => (release = resolve))
+            typed.push(text)
+            if (holdType) {
+                holdType = false
+                await new Promise<void>((resolve) => (typeRelease = resolve))
             }
-            log.push(`typed:${text}`)
             return true
         },
         onChange: () => undefined,
-        agentProcess: front
+        agentProcess: async () => front
     })
-    return { service, show, log, hold: () => (holdTyping = true), release: () => release() }
+    return {
+        service,
+        writes,
+        typed,
+        box: () => [...rows],
+        setBox: async (next) => {
+            rows = next
+            await draw()
+        },
+        holdNextType: () => (holdType = true),
+        releaseType: () => typeRelease(),
+        gateFlushAfterClear: () => (gateArmed = true),
+        releaseFlush: () => flushRelease(),
+        setFront: (next) => (front = next),
+        setConversation: (id) => (conversation = id)
+    }
 }
 
-test.describe('T502 Clear and send waits for the typing lane and the agent', () => {
-    test('only the shell in front: nothing is cleared, the send is refused as no agent', async () => {
-        const { service, show, log } = await session(async () => null)
-        await show('❯ half typed')
-        const result = await service.send('s1', 'hello', undefined, { clearDraft: 'half typed' })
-        expect(result).toMatchObject({ status: 'rejected' })
-        expect(log).toEqual([])
+const tick = (ms = 40): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+test.describe('T502 Clear and send', () => {
+    test('only the shell in front: refused as no agent, the draft stays, no byte sent', async () => {
+        const h = await harness()
+        h.setFront(null)
+        await h.setBox(['half typed'])
+        const result = await h.service.send('s1', 'hello', undefined, { clearDraft: 'half typed' })
+        expect(result).toMatchObject({ status: 'rejected', reason: 'no_agent' })
+        expect(h.box()).toEqual(['half typed'])
+        expect(h.writes).toEqual([])
+        expect(h.typed).toEqual([])
     })
 
-    test('a message being typed: the keys wait until it is done', async () => {
-        const { service, show, log, hold, release } = await session(async () => '4242')
-        hold()
-        const first = service.send('s1', 'first message')
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        expect(log).toEqual(['type:first message'])
-        await show('❯ half typed')
-        const second = service.send('s1', 'hello', undefined, { clearDraft: 'half typed' })
-        await new Promise((resolve) => setTimeout(resolve, 50))
-        expect(log.filter((entry) => entry.startsWith('key:'))).toEqual([])
-        release()
+    test('a message being typed: the keys wait for it, then the draft is cleared and the new message goes', async () => {
+        const h = await harness()
+        h.holdNextType()
+        const first = h.service.send('s1', 'first message')
+        await tick(20)
+        await h.setBox(['half typed'])
+        const second = h.service.send('s1', 'hello', undefined, { clearDraft: 'half typed' })
+        await tick(60)
+        expect(h.writes).toEqual([])
+        h.releaseType()
         expect(await first).toEqual({ status: 'sent' })
-        await second
-        const typedAt = log.indexOf('typed:first message')
-        const firstKey = log.findIndex((entry) => entry.startsWith('key:'))
-        expect(typedAt).toBeGreaterThanOrEqual(0)
-        expect(firstKey === -1 || firstKey > typedAt).toBe(true)
+        expect(await second).toEqual({ status: 'sent' })
+        expect(h.writes).toEqual(['\x0b', '\x15'])
+        expect(h.typed).toEqual(['first message', 'hello'])
+        expect(h.box()).toEqual([])
     })
 
-    test('revoke-during-lane-wait: a phone that loses access while its Clear and send waits sends no key', async () => {
-        const { service, show, log, hold, release } = await session(async () => '4242')
-        hold()
-        const first = service.send('s1', 'first message')
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        await show('❯ half typed')
+    test('revoke while waiting for the lane: refused as revoked, the draft stays, no byte sent', async () => {
+        const h = await harness()
+        h.holdNextType()
+        const first = h.service.send('s1', 'first message')
+        await tick(20)
+        await h.setBox(['half typed'])
         let allowed = true
-        const phone = { origin: 'device:phone-1', allowed: () => allowed }
-        const second = service.send('s1', 'hello', phone, { clearDraft: 'half typed' })
-        await new Promise((resolve) => setTimeout(resolve, 50))
+        const second = h.service.send('s1', 'hello', { origin: 'device:phone-1', allowed: () => allowed }, { clearDraft: 'half typed' })
+        await tick(60)
         allowed = false
-        release()
-        await first
-        expect(await second).toMatchObject({ status: 'rejected' })
-        expect(log.filter((entry) => entry.startsWith('key:'))).toEqual([])
-        expect(log.filter((entry) => entry.startsWith('type:'))).toEqual(['type:first message'])
+        h.releaseType()
+        expect(await first).toEqual({ status: 'sent' })
+        expect(await second).toMatchObject({ status: 'rejected', reason: 'revoked' })
+        expect(h.box()).toEqual(['half typed'])
+        expect(h.writes).toEqual([])
+        expect(h.typed).toEqual(['first message'])
+    })
+})
+
+test.describe('T502 taking the draft back, placing one', () => {
+    test('revoke while waiting for the lane: the draft stays in the terminal, no byte sent', async () => {
+        const h = await harness()
+        h.holdNextType()
+        const first = h.service.send('s1', 'first message')
+        await tick(20)
+        await h.setBox(['left at the mac'])
+        let allowed = true
+        const take = h.service.takeTerminalDraft('s1', { origin: 'device:phone-1', allowed: () => allowed })
+        await tick(60)
+        allowed = false
+        h.releaseType()
+        expect(await first).toEqual({ status: 'sent' })
+        expect(await take).toEqual({ status: 'left', reason: 'kept' })
+        expect(h.box()).toEqual(['left at the mac'])
+        expect(h.writes).toEqual([])
     })
 
-    test('revoke-during-lane-wait on Stop\'s returned prompt: no key after the phone lost access', async () => {
-        const events = new EventEmitter()
-        const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: ROWS }), hasTerminal: () => true } as never)
-        events.emit('created', 's1', COLS, ROWS)
-        let rows = ['❯ line one of the prompt', '  line two of the prompt']
-        const draw = async (): Promise<void> => {
-            events.emit('output', 's1', `\x1b[2J\x1b[H${['⏺ done', '', RULE, ...rows, RULE, '  ? for shortcuts'].join('\r\n')}`)
-            await mirror.flush('s1')
-        }
-        await draw()
+    test('revoke between the rounds of clearing Stop\'s long prompt: no key after the first round', async () => {
+        const h = await harness()
+        await h.setBox(['line one of the prompt', 'line two of the prompt'])
         let allowed = true
-        const keys: string[] = []
-        const service = new ConversationService({
-            session: () => ({ cwd: '/w', cliSessionId: undefined, cliToolName: 'claude' }),
-            reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
-            mirror,
-            hasTerminal: () => true,
-            writeInput: (_id, data) => {
-                keys.push(data)
-                if (data === '\x15') {
-                    rows = rows.slice(0, -1)
-                    if (rows[0] && !rows[0].startsWith('❯')) rows[0] = `❯ ${rows[0].trim()}`
-                    allowed = false
-                    void draw()
-                }
-            },
-            type: async () => true,
-            onChange: () => undefined
-        })
         const phone = { origin: 'device:phone-1', allowed: () => allowed }
-        const result = await service.takeTerminalDraft('s1', phone, 'line one of the prompt line two of the prompt')
-        expect(result).toEqual({ status: 'left', reason: 'kept' })
-        expect(keys).toEqual(['\x0b', '\x15'])
+        const watch = setInterval(() => {
+            if (h.writes.includes('\x15')) allowed = false
+        }, 1)
+        try {
+            const take = await h.service.takeTerminalDraft('s1', phone, 'line one of the prompt line two of the prompt')
+            expect(take).toEqual({ status: 'left', reason: 'kept' })
+        } finally {
+            clearInterval(watch)
+        }
+        expect(h.writes).toEqual(['\x0b', '\x15'])
+        expect(h.box()).toEqual(['line one of the prompt'])
+    })
+
+    test('a place landing while a take waits for the box to empty: both texts arrive whole, in order', async () => {
+        const h = await harness()
+        await h.setBox(['draft A'])
+        h.gateFlushAfterClear()
+        const take = h.service.takeTerminalDraft('s1')
+        await tick(30)
+        expect(h.writes).toEqual(['\x0b', '\x15'])
+        const place = h.service.placeDraftInTerminal('s1', 'message B')
+        await tick(60)
+        h.releaseFlush()
+        expect(await take).toEqual({ status: 'moved', text: 'draft A' })
+        expect(await place).toEqual({ status: 'placed' })
+        expect(h.writes).toEqual(['\x0b', '\x15', 'message B'])
+        expect(h.box()).toEqual(['message B'])
+    })
+
+    test('the conversation changes while a take waits: nothing cleared, the draft stays', async () => {
+        const h = await harness()
+        h.holdNextType()
+        const first = h.service.send('s1', 'first message')
+        await tick(20)
+        await h.setBox(['left at the mac'])
+        const take = h.service.takeTerminalDraft('s1')
+        await tick(40)
+        h.setConversation('c2')
+        h.releaseType()
+        expect(await first).toEqual({ status: 'sent' })
+        expect(await take).toEqual({ status: 'left', reason: 'kept' })
+        expect(h.box()).toEqual(['left at the mac'])
+        expect(h.writes).toEqual([])
+    })
+
+    test('the agent leaves while a take waits: nothing cleared, the draft stays', async () => {
+        const h = await harness()
+        h.holdNextType()
+        const first = h.service.send('s1', 'first message')
+        await tick(20)
+        await h.setBox(['left at the mac'])
+        const take = h.service.takeTerminalDraft('s1')
+        await tick(40)
+        h.setFront(null)
+        h.releaseType()
+        expect(await first).toEqual({ status: 'sent' })
+        expect(await take).toEqual({ status: 'left', reason: 'kept' })
+        expect(h.box()).toEqual(['left at the mac'])
+        expect(h.writes).toEqual([])
+    })
+
+    test('the take on its own still moves the draft: two keys, the box empty', async () => {
+        const h = await harness()
+        await h.setBox(['left at the mac'])
+        expect(await h.service.takeTerminalDraft('s1')).toEqual({ status: 'moved', text: 'left at the mac' })
+        expect(h.writes).toEqual(['\x0b', '\x15'])
+        expect(h.box()).toEqual([])
     })
 })

@@ -1413,19 +1413,24 @@ export class ConversationService {
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
         const entry = this.entry(sessionId)
         try {
-            await this.refreshScreen(sessionId, entry, true)
-            const blocked = this.blockedReason(sessionId, entry)
-            if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
-            if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
-            if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
-            if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
-            if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
-            const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
-            this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
-            return { status: 'placed' }
+            return await this.inLane(sessionId, () => this.placeDraftInLane(sessionId, entry, text, sender))
         } finally {
             this.dropIfIdle(sessionId, entry)
         }
+    }
+
+    private async placeDraftInLane(sessionId: string, entry: Watched, text: string, sender: ChatSender | null): Promise<DraftToTerminalResult> {
+        if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
+        await this.refreshScreen(sessionId, entry, true)
+        const blocked = this.blockedReason(sessionId, entry)
+        if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
+        if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
+        if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
+        if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
+        if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
+        const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
+        this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
+        return { status: 'placed' }
     }
 
     /**
@@ -1436,10 +1441,14 @@ export class ConversationService {
         const sender = senderOf(from)
         if (agentOf(this.deps.session(sessionId)) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
-        return this.inLane(sessionId, () => this.takeTerminalDraftInLane(sessionId, sender, returned))
+        const conversation = this.deps.session(sessionId)?.cliSessionId ?? null
+        return this.inLane(sessionId, () => this.takeTerminalDraftInLane(sessionId, sender, conversation, returned))
     }
 
-    private async takeTerminalDraftInLane(sessionId: string, sender: ChatSender | null, returned?: string): Promise<DraftFromTerminalResult> {
+    private async takeTerminalDraftInLane(sessionId: string, sender: ChatSender | null, conversation: string | null, returned?: string): Promise<DraftFromTerminalResult> {
+        const info = this.deps.session(sessionId)
+        if (agentOf(info) !== 'claude' || !this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
+        if ((info?.cliSessionId ?? null) !== conversation || (await this.agentInFront(sessionId)) === null) return { status: 'left', reason: 'kept' }
         await this.deps.mirror.flush(sessionId)
         const box = this.deps.mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }

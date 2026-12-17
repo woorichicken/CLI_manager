@@ -1,0 +1,18 @@
+ ▐▛███▛█   Claude Code v2.1.351
+▝▜██████▀  Sonnet 5.5 with high effort · Claude Ultra
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ Use the AskUserQuestion tool once to ask me which colour I prefer, options Red and Blue. Do nothing else.     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 선호 색상
+
+  어떤 색을 더 좋아하시나요?
+  ❯ 1. Red
+       빨간색
+    2. Blue
+       파란색
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
