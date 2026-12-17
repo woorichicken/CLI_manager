@@ -1,0 +1,92 @@
+import React, { useState } from 'react'
+import type { ChecklistAssignee } from '../../../../shared/types'
+import { assigneeKey, isBotName } from '../../../../shared/bots'
+
+interface ItemAssignFormProps {
+    checklistId: string
+    itemId: string
+    current?: ChecklistAssignee
+    sessionNames: Map<string, string>
+    onDone: () => void
+}
+
+const BOT_PREFIX = 'bot:'
+
+/**
+ * Assign…: a bot by name or one of the open sessions, or nobody. The same checks as the Control API
+ * run in main; a refusal shows under the form.
+ */
+export function ItemAssignForm({ checklistId, itemId, current, sessionNames, onDone }: ItemAssignFormProps) {
+    const [botName, setBotName] = useState(current?.kind === 'bot' ? current.name : '')
+    const [session, setSession] = useState(current?.kind === 'session' ? current.id : '')
+    const [error, setError] = useState<string | null>(null)
+    const botTyped = botName.trim() !== ''
+    const botValid = !botTyped || isBotName(botName.trim())
+
+    const save = async (assignee: string | null): Promise<void> => {
+        if (current && assignee === assigneeKey(current)) return onDone()
+        const result = await window.api.setChecklistItemWork(checklistId, itemId, { assignee })
+        if (result.ok) onDone()
+        else setError(result.message)
+    }
+
+    const submit = (e: React.FormEvent): void => {
+        e.preventDefault()
+        if (botTyped) {
+            if (botValid) void save(BOT_PREFIX + botName.trim())
+            return
+        }
+        if (session) void save(`session:${session}`)
+    }
+
+    return (
+        <form data-testid="checklist-item-assign" onSubmit={submit} onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Escape') onDone()
+        }} className="mt-1 flex flex-col gap-1 rounded bg-white/5 px-2 py-1.5 text-[11px]">
+            <label className="flex items-center gap-1.5">
+                <span className="w-12 shrink-0 text-gray-500">Bot</span>
+                <input
+                    data-testid="checklist-item-assign-bot"
+                    autoFocus
+                    value={botName}
+                    onChange={(e) => {
+                        setBotName(e.target.value)
+                        setError(null)
+                    }}
+                    placeholder="release-bot"
+                    spellCheck={false}
+                    className={`flex-1 min-w-0 rounded bg-black/30 px-1 h-5 outline-none ${botValid ? 'text-gray-200' : 'text-red-300'}`}
+                />
+            </label>
+            <label className="flex items-center gap-1.5">
+                <span className="w-12 shrink-0 text-gray-500">Session</span>
+                <select
+                    data-testid="checklist-item-assign-session"
+                    value={session}
+                    disabled={botTyped}
+                    onChange={(e) => setSession(e.target.value)}
+                    className="flex-1 min-w-0 truncate rounded bg-black/30 px-1 h-5 outline-none [color-scheme:dark] disabled:opacity-40"
+                >
+                    <option value="">Pick a session…</option>
+                    {[...sessionNames].map(([id, name]) => (
+                        <option key={id} value={id}>{name}</option>
+                    ))}
+                </select>
+            </label>
+            {!botValid && <p className="text-[10px] text-red-300">Lowercase letters, digits and dashes, at most 32.</p>}
+            {error && <p className="text-[10px] text-red-300">{error}</p>}
+            <div className="flex items-center justify-end gap-2">
+                {current && (
+                    <button type="button" data-testid="checklist-item-unassign" onClick={() => void save(null)} className="mr-auto text-gray-500 hover:text-red-300">
+                        Unassign
+                    </button>
+                )}
+                <button type="button" onClick={onDone} className="text-gray-500 hover:text-gray-300">Cancel</button>
+                <button type="submit" data-testid="checklist-item-assign-save" disabled={botTyped ? !botValid : !session} className="text-sky-300 disabled:opacity-30">
+                    Assign
+                </button>
+            </div>
+        </form>
+    )
+}

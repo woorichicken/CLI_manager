@@ -71,3 +71,13 @@ export function assigneeKey(assignee: ChecklistAssignee): string {
 export function sameAssignee(a: ChecklistAssignee | undefined, b: ChecklistAssignee): boolean {
     return a !== undefined && assigneeKey(a) === assigneeKey(b)
 }
+
+/**
+ * What a checklist's progress shows: done of the items still meant to be done — a canceled item
+ * drops out of both counts. Complete when every item is done or canceled.
+ */
+export function checklistProgress(items: ReadonlyArray<Pick<ChecklistItem, 'doneAt' | 'status'>>): { done: number; total: number; complete: boolean } {
+    const counted = items.filter((item) => itemState(item) !== 'canceled')
+    const done = counted.filter((item) => item.doneAt !== undefined).length
+    return { done, total: counted.length, complete: items.length > 0 && items.every(isItemClosed) }
+}

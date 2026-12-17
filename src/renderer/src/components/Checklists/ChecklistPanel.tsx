@@ -5,6 +5,7 @@ import type { CurrentChecklist } from '../../hooks/useChecklists'
 import { ChecklistItemRow } from './ChecklistItemRow'
 import { DueEditor } from './DueEditor'
 import { checklistForAgent } from '../../utils/checklistForAgent'
+import { checklistProgress } from '../../../../shared/bots'
 
 interface ChecklistPanelProps {
     nav: CurrentChecklist
@@ -139,8 +140,11 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
         setConfirmDelete(false)
     }
 
-    const done = current ? current.items.filter((i) => i.doneAt !== undefined).length : 0
-    const total = current?.items.length ?? 0
+    const { done, total, complete } = checklistProgress(current?.items ?? [])
+    const showSession = onShowSession && ((id: string) => {
+        onClose()
+        onShowSession(id)
+    })
     const maker = current?.createdBy ? sessionNames.get(current.createdBy) : undefined
     const pagerButton = 'w-6 h-6 shrink-0 flex items-center justify-center rounded text-gray-400 hover:bg-white/10 hover:text-gray-200 disabled:opacity-30 disabled:hover:bg-transparent'
 
@@ -211,16 +215,13 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                         <DueEditor
                             due={current.due}
                             todayKey={todayKey}
-                            complete={total > 0 && done === total}
+                            complete={complete}
                             onSave={(due) => void window.api.updateChecklist(current.id, { due })}
                         />
-                        {maker && current.createdBy && (onShowSession ? (
+                        {maker && current.createdBy && (showSession ? (
                             <button
                                 data-testid="checklist-maker"
-                                onClick={() => {
-                                    onClose()
-                                    onShowSession(current.createdBy!)
-                                }}
+                                onClick={() => showSession(current.createdBy!)}
                                 className="truncate rounded px-0.5 -mx-0.5 hover:bg-white/10 hover:text-gray-200"
                                 title={`Go to ${maker}`}
                             >
@@ -238,7 +239,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
                             <li className="px-3 py-2 text-[11px] text-gray-500">No items yet — add one below.</li>
                         )}
                         {current.items.map((item) => (
-                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} />
+                            <ChecklistItemRow key={item.id} checklistId={current.id} item={item} sessionNames={sessionNames} onShowSession={showSession} />
                         ))}
                     </ul>
                     <form onSubmit={addItem} className="flex items-center gap-1.5 mx-2 mt-1 px-2 h-7 rounded bg-white/5">

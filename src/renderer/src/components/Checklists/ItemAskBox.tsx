@@ -1,0 +1,88 @@
+import React, { useState } from 'react'
+import { Send } from 'lucide-react'
+import type { ChecklistItemAsk } from '../../../../shared/types'
+import { ITEM_WORK_LIMITS } from '../../../../shared/bots'
+
+interface ItemAskBoxProps {
+    checklistId: string
+    itemId: string
+    ask: ChecklistItemAsk
+    askedBy?: string
+}
+
+/**
+ * A needs_you item's question: the words, a button per quick reply, and a box for an answer in
+ * the user's own words. Answering sends it to main, which moves the item back to working.
+ */
+export function ItemAskBox({ checklistId, itemId, ask, askedBy }: ItemAskBoxProps) {
+    const [text, setText] = useState('')
+    const [sending, setSending] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    const answer = async (words: string): Promise<void> => {
+        if (sending || !words.trim()) return
+        setSending(true)
+        const result = await window.api.answerChecklistItem(checklistId, itemId, words.trim())
+        setSending(false)
+        if (result.ok) setText('')
+        else setError(result.message)
+    }
+
+    const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+        e.stopPropagation()
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void answer(text)
+        }
+    }
+
+    return (
+        <div data-testid="checklist-item-ask" className="mt-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5">
+            <p data-testid="checklist-item-ask-text" className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-4 text-amber-100">
+                {ask.text}
+            </p>
+            {askedBy && <p className="mt-0.5 text-[10px] text-gray-500">asked by {askedBy}</p>}
+            {ask.replies.length > 0 && (
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                    {ask.replies.map((reply) => (
+                        <button
+                            key={reply}
+                            data-testid="checklist-item-reply"
+                            disabled={sending}
+                            onClick={() => void answer(reply)}
+                            className="rounded border border-amber-400/40 px-1.5 h-5 text-[11px] text-amber-100 hover:bg-amber-500/20 disabled:opacity-40"
+                        >
+                            {reply}
+                        </button>
+                    ))}
+                </div>
+            )}
+            <div className="flex items-end gap-1 mt-1.5">
+                <textarea
+                    data-testid="checklist-item-answer-input"
+                    rows={1}
+                    value={text}
+                    onChange={(e) => {
+                        setText(e.target.value)
+                        setError(null)
+                    }}
+                    onKeyDown={keys}
+                    maxLength={ITEM_WORK_LIMITS.answer}
+                    placeholder="Answer in your own words…"
+                    className="flex-1 min-w-0 resize-none rounded bg-black/30 px-1.5 py-0.5 text-[11px] text-gray-200 placeholder:text-gray-500 outline-none focus:ring-1 focus:ring-amber-400/50"
+                />
+                <button
+                    data-testid="checklist-item-answer-send"
+                    disabled={sending || !text.trim()}
+                    onClick={() => void answer(text)}
+                    className="shrink-0 p-1 rounded text-amber-200 hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-transparent"
+                    title="Send answer (Enter)"
+                    aria-label="Send answer"
+                >
+                    <Send size={11} />
+                </button>
+            </div>
+            {error && <p className="mt-1 text-[10px] text-red-300">{error}</p>}
+        </div>
+    )
+}

@@ -6,6 +6,7 @@ import { useCurrentChecklist } from '../../hooks/useChecklists'
 import { describeDue, localDateKey, type DueTone } from '../../utils/dueDate'
 import { ChecklistPanel } from './ChecklistPanel'
 import { shortcutDescription, useShortcutHint } from '../../utils/shortcutHints'
+import { checklistProgress, itemState } from '../../../../shared/bots'
 
 interface HeaderChecklistsProps {
     open: boolean
@@ -80,17 +81,18 @@ export function HeaderChecklists({ open, onOpenChange, compact, hidden = false, 
     const close = (): void => onOpenChange(false)
 
     const todayKey = localDateKey()
-    const done = current ? current.items.filter((i) => i.doneAt !== undefined).length : 0
-    const total = current?.items.length ?? 0
-    const complete = total > 0 && done === total
+    const { done, total, complete } = checklistProgress(current?.items ?? [])
+    // Any checklist, not only the one shown: a question waiting on the user is not to be missed.
+    const needsYou = nav.checklists.reduce((n, c) => n + c.items.filter((i) => itemState(i) === 'needs_you').length, 0)
     const due = current?.due ? describeDue(current.due, todayKey) : null
 
     // The key comes from Settings › Keyboard, like every other button's tooltip (386b0c76).
     // The checklist's own line comes first; what the key does goes last (78a79526).
     const label = hint('Checklists', 'toggleChecklists', false)
     const dueText = complete ? ' · done' : due ? ` · due ${due.label} (${current?.due})` : ''
+    const needsYouText = needsYou > 0 ? ` · ${needsYou} need${needsYou === 1 ? 's' : ''} you` : ''
     const tooltip = `${current
-        ? `${label} — ${current.title} · ${done}/${total}${dueText}`
+        ? `${label} — ${current.title} · ${done}/${total}${dueText}${needsYouText}`
         : label}\n${shortcutDescription('toggleChecklists')}`
 
     const anchor = !open ? undefined : hidden ? { bottom: HIDDEN_CHIP_BOTTOM, right: window.innerWidth - VIEWPORT_MARGIN } : chipRef.current?.getBoundingClientRect()
@@ -134,6 +136,14 @@ export function HeaderChecklists({ open, onOpenChange, compact, hidden = false, 
                             />
                         )}
                     </>
+                )}
+                {needsYou > 0 && (
+                    <span
+                        data-testid="checklist-chip-needs-you"
+                        data-count={needsYou}
+                        aria-label={`${needsYou} waiting for you`}
+                        className="w-1.5 h-1.5 rounded-full shrink-0 bg-amber-400"
+                    />
                 )}
             </button>
             {open && anchor &&
