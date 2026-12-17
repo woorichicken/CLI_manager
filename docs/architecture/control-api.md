@@ -3,7 +3,7 @@ description: When calling, extending, or debugging the AI Control API (REST unde
 authority: Endpoint, tool, and state contract of the AI Control API
 status: active
 owner: maintainer
-last-reviewed: 2026-12-15
+last-reviewed: 2026-12-17
 ---
 
 # AI Control API
@@ -164,6 +164,30 @@ in Settings.
   response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
   file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
   carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+
+### Another Mac's API (`/v1/hosts/:host/api/…`)
+
+Decision [0005](../decisions/0005-ai-control-api-local-http.md)'s amendment of 2026-12-17. `ANY /v1/hosts/:host/api/<path>`
+passes one call on to the Control API of CLI Manager on that host — `GET /v1/hosts/Mac%20mini/api/v1/crons` is the Mac mini's
+`GET /v1/crons`. MCP: `host_api` (`host`, `method`, `path`, `body`). `src/main/RemoteControlApi.ts`.
+
+- `:host` is looked up like the other `/v1/hosts/:host` routes (id, name, target). Only an entry that is on: `404
+  unknown_host` (also a raw destination in no entry), `409 host_disabled`, `409 bad_remote` (a target that no longer reads
+  as an ssh destination). `<path>` is the host's own: `/v1/…` or `/mcp`, normalized; `/v1/hosts/…/api` (forwarding again)
+  and anything else is `400 bad_path`. Methods GET, POST, PATCH, PUT, DELETE (`400 bad_method`). None of these run ssh.
+- The caller authenticates with **this** Mac's token. The answer is the host's status, headers (hop-by-hop ones dropped)
+  and body, as it gave them — its own errors (`404 cron_not_found`, …) included.
+- How: the host's discovery file is read over ssh once (BatchMode, 10 s connect, `ControlMaster=auto` on the
+  `/tmp/climanager-ssh-<uid>` ControlPath, persisting 120 s), then each call is `ssh -W 127.0.0.1:<its port>` with
+  `ControlMaster=no` (reusing that connection). The request carries `Host: 127.0.0.1:<its port>`, its token, no `Origin`,
+  `X-Client-Name: <your client>@<this Mac>`, `Connection: close`; `X-Caller-Session` is not passed on.
+- The host's port and token stay in main's memory, per destination, while its entry is on; switching this Mac's API off
+  forgets them. A `401` from the host reads the file again and retries once (`502 remote_token_rejected` if the fresh
+  token is refused too); a refused port does the same (the host app restarted elsewhere).
+- This side's own errors: `409 remote_api_off` (no discovery file there, or nothing listening — the app is not running or
+  its API is off), `502 ssh_failed` (ssh's last line, masked), `502 remote_bad_discovery`, `502 remote_too_large`
+  (answer over 16 MB), `504 remote_timeout` (30 s for the whole call, the token read included — a `wait` longer than
+  that is cut here), `503 unavailable` (a build without it). The request body limit is the server's 1 MB.
 
 ## Browser
 
@@ -584,6 +608,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/hosts` | `{ name, target, defaultCwd?, enabled?, claudeAccount?, runsCliManager? }` | `201 { host }` — added with `addedBy: 'api'`. `target`: alias, `user@host`, `host:port`, `user@host:port` (never `-…` or shell characters). `claudeAccount`: `{ mode: 'none' \| 'aswap' }` or `{ mode: 'fixed', name }`. `400` `bad_name` · `bad_target` · `bad_cwd` · `bad_account` · `bad_request`, `409` `name_taken` · `too_many` |
 | POST | `/v1/hosts/:host` | any of the above | `{ host }` — only fields given change, `defaultCwd: ""` clears it. Any entry, whoever added it (0021, 2026-12-11). `404 unknown_host` |
 | DELETE | `/v1/hosts/:host` | | `{ removed, host }` — any entry; sessions open there keep running. `404 unknown_host` |
+| ANY | `/v1/hosts/:host/api/<path>` | the host's own body | the host's status and answer — see «Another Mac's API». `404 unknown_host` · `409 host_disabled` · `409 remote_api_off` · `400 bad_path` |
 | POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
@@ -682,7 +707,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `host_api` (`host`, `method`, `path`, `body` — another Mac's API), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers

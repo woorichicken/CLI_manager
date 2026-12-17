@@ -3,7 +3,7 @@ description: When changing or proving the AI Control API (REST /v1 · MCP /mcp) 
 authority: Proof map for the Control API feature (sub-features, drive steps, proof, gaps)
 status: active
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-17
 ---
 
 # control-api
@@ -65,6 +65,7 @@ last-reviewed: 2026-12-06
 | settings (`GET`/`PATCH /v1/settings` · MCP `get_settings` · `update_settings`) | 유닛 `t488-settings-api-unit`(키 표 = `UserSettings` 키 · 통째 검사 · 403 `setting_locked` · 400 `bad_setting` · 실제 HTTP PATCH·POST · MCP) · 앱 E2E `t489-settings-api`(Keep Sessions → 새 pty 가 데몬 자식 · 열린 Settings 가 따라오고 그 Save 가 값을 지킴 · 상태 막대 Ignore Port 뒤에도 PATCH 값) | 2026-12-16 이 워크트리에서 둘 다 통과 · 옛 코드 404 · 렌더러 따라오기를 뺀 빌드에서 T489 둘 다 실패 |
 | checklist items as work (`POST …/items/:item` 의 `assignee`·`status`·`doneMeans`·`wait`·`ask` · `POST …/answer` · `GET /v1/checklist-items` · MCP `checklist_set_item`·`checklist_ask`·`checklist_answer`·`checklist_items`) | 유닛 `t560-bot-items-unit`(봇 이름 · 한도 거절 · 옛 저장값 · 체크 ↔ done ↔ planned · needs_you 는 ask 필수 · answer → working · canceled 가 `isComplete` · 가로 목록 · 서비스 오류 코드 · MCP) · 앱 E2E `t561-bot-items`(REST·MCP 로 담당·질문 → 헤더 칩 앰버 점 → 패널 빠른 답 클릭 → `config.json` answer·working → `?status=needs_you` 0건 → Assign… 봇) | 2026-12-17 이 워크트리에서 둘 다 통과 · 옛 코드(989024c4)에서 T561 실패(항목 객체 400) · 폰 없음(폰엔 체크리스트가 없다) |
 | bots (`GET`/`POST /v1/bots` · `POST /v1/bots/:name/wake` · `POST /v1/sessions/:id/bot` · Autocron `mode: bot` · 답 → 담당 깨우기 · MCP `bot_list`·`bot_create`·`bot_wake`·`set_session_bot`) | 유닛 `t570-bots-unit`(봇 폴더·이름 규칙·SOUL 없는 폴더 제외 · 프리앰블 · 깨우기 세 갈래 + resume · 봇 하나에 세션 하나 · Autocron bot · 답 → 깨우기·`answer.wake` · MCP) · 앱 E2E `t571-bot-wake`(모의가 받은 첫 말 = 프리앰블 + 프롬프트 · 같은 세션 입력 · 질문 중 failed · 닫고 깨우면 `--resume <id>` · 답은 `pending` 으로 바로 · 답이 봇 세션에 · 셸이 끝난 세션은 닫고 resume · 입력칸 글이 있으면 409 `input_busy`) · `t572-bot-menu-form`(Bot ▸ · Autocron 폼 · Settings 「Bots folder」) · 리뷰 고침 유닛 `t570` review 1–8(링크·command 셸 문법·입력칸·답 id·봇 줄·session.json 비밀·`none`·`botsFolder`) | 2026-12-17 이 워크트리에서 셋 다 통과 · 옛 빌드(ce22f0da)에서 T571 실패(`/v1/bots` 404) · 폰 없음 |
+| another Mac's API (`ANY /v1/hosts/:host/api/…` · MCP `host_api`, 0005 2026-12-17) | 유닛 `t590-remote-api-forward-unit`(경로·호스트 풀이 — 꺼짐·목록 밖·나쁜 목적지·되넘김은 ssh 0번 · `-W` 로 간 요청의 Host·토큰·Origin 없음·`X-Client-Name` · 토큰이 ssh argv·로그·console 에 없음 · 401 다시 읽기·옮긴 포트 · 꺼짐 409 · 시간 504 · 크기 502 · hop-by-hop · ssh 마지막 줄 · 꺼진 항목의 토큰 잊기 · MCP) · 앱 E2E `t591-remote-api-forward`(앱 둘 — 가짜 ssh 가 「맥미니」 앱 포트로: health · 세션 목록 · Autocron 하나가 맥미니 config.json 에 · 맥미니의 404 그대로 · 꺼짐 409 · 목록 밖 404 · 토큰 없음 401 · MCP · 두 앱 LISTEN 앞뒤 같음 · 맥미니 토큰이 이 맥 쪽 파일·ssh 로그·main 출력에 없음 · 맥미니 API 꺼짐 409) | 2026-12-17 이 워크트리에서 통과 · 옛 빌드 404 `no_route` 로 실패 · **진짜 ssh·진짜 다른 맥은 안 돌림**(`REAL_REMOTE_HOST=<별칭>` opt-in 시험은 써 두기만) — `-W` 가 진짜 ControlMaster 위에서 도는지 미확인 |
 | 손 증명 | 2026-12-05 하네스로 open→input→config→거절→close(증거 19개) | — |
 | 주석 정리(no-comments, 2026-12-06) | 맥미니에서 typecheck·build 0 · `t15`·`t21`·`t213` 8 passed(31.4s) · 이름 바꾼 곳 `t19`·`t22`·`t128`·`t288` 8 passed(1.1m) — 지우기 커밋은 파서 토큰 동일(`same-tokens` SAME) | 주석이 말하던 제약 중 시험이 없는 것: Origin 없는 요청 (나머지 셋 — 시험 모드 `CLIMANAGER_HOME` 거부 · `/v1/crons` 의 `X-Client-Name: app` 위장 · 기존 발견 파일 chmod — 은 유닛 `t374-control-api-constraints-unit`, 각각 그 줄을 깬 빌드에서 실패) |
 
