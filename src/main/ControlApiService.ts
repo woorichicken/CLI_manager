@@ -1202,6 +1202,8 @@ export class ControlApiService {
         await this.deps.mirror.flush(terminalId)
         const box = this.promptBox(terminalId, agent)
         if (box?.typed.trim()) return 'busy'
+        const initialScreen = !box && agent === 'claude' ? this.deps.mirror.screen(terminalId) : undefined
+        const plainLoop = initialScreen?.at(-1)?.trim() === '>' ? initialScreen : undefined
         const line = text.replace(/[\r\n]+/g, ' ')
         await this.settleAfterEscape(terminalId)
         const typedAt = Date.now()
@@ -1209,7 +1211,7 @@ export class ControlApiService {
         await sleep(submitDelay(line.length))
         if (!running()) return 'gone'
         this.write(terminalId, '\r')
-        if (!(await this.confirmSubmitted(terminalId, line, undefined, 0, agent))) return 'stuck'
+        if (!(await this.confirmSubmitted(terminalId, line, undefined, 0, agent, plainLoop))) return 'stuck'
         this.deps.noteApiInput?.(terminalId, line, { client: 'autocron' }, typedAt)
         return 'submitted'
     }
@@ -1325,7 +1327,10 @@ export class ControlApiService {
     }
 
     /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
-    private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
+    private async confirmSubmitted(
+        sessionId: string, text: string, beforeEnter: () => void = () => undefined,
+        placeholdersBefore = 0, agent?: string, plainLoop?: string[]
+    ): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
         const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
@@ -1345,7 +1350,15 @@ export class ControlApiService {
             // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
             // working, a question, or a `/` command's panel. A blank or unread screen proves nothing, and Enter is not
             // pressed into it again.
-            if (box === null) return !boxRead || head.startsWith('/') || this.screenMovedOn(sessionId) ? 'gone' : 'unread'
+            if (box === null) {
+                if (!boxRead || head.startsWith('/') || this.screenMovedOn(sessionId)) return 'gone'
+                if (plainLoop) {
+                    const rows = this.deps.mirror.screen(sessionId)
+                    const echo = `> ${head}`
+                    if (rows.at(-1)?.trim() === '>' && rows.some((row, i) => row !== plainLoop[i] && row.trimStart().startsWith(echo))) return 'gone'
+                }
+                return 'unread'
+            }
             return holds(box) ? 'in' : 'gone'
         }
         const goneTwice = async (): Promise<boolean> => {
