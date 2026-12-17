@@ -1058,7 +1058,13 @@ const botService: BotService = new BotService({
             ...(input.caller ? { caller: input.caller } : {}),
             promptGuard: { refuseDraft: true, ...(input.guard.stillWanted ? { stillWanted: input.guard.stillWanted } : {}) }
         })
-        return { sessionId: result.session.id, terminalStarted: result.terminalStarted, promptSent: result.promptSent, note: result.note }
+        return {
+            sessionId: result.session.id,
+            terminalStarted: result.terminalStarted,
+            promptSent: result.promptSent,
+            note: result.note,
+            ...(result.promptRefused ? { promptRefused: result.promptRefused } : {})
+        }
     },
     resumeCommand: (agent, id, command) => agentResumeCommand(agent, id, command),
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),

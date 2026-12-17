@@ -39,6 +39,8 @@ home on the machine it lives on is the original; syncing it elsewhere is undecid
 - The app must read the folder to list bots or check a name (a stat per bot); there is no cache to go stale.
 - `MEMORY.md` is plain text the bot is told to treat as notes; nothing in the app enforces what goes in it, and no
   nightly tidy-up exists yet.
+- Remaining risk: a link swapped in between the check (`lstat`) and the open. Node has no openat/dirfd, and the swap
+  needs the same user who can already write those files in the bots folder — a same-user local threat, accepted.
 
 ## Reversal
 

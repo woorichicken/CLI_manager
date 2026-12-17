@@ -393,6 +393,8 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
+    /** Set only with promptGuard: the refusal that kept the first message from being typed. */
+    promptRefused?: { status: number; code: string; message: string }
 }
 
 export interface SendInputInput {
@@ -1152,6 +1154,7 @@ export class ControlApiService {
                 } catch (error) {
                     if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
                     refused = `${error.code}: ${error.message}`
+                    result.promptRefused = { status: error.status, code: error.code, message: error.message }
                 }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
@@ -1332,17 +1335,9 @@ export class ControlApiService {
                         'Read the screen and answer with keys, or pass force: true to type text anyway.'
                 )
             }
-            if (input.refuseDraft) {
-                const box = this.promptBox(sessionId, agent)
-                const tool = agent ?? this.findSession(sessionId)?.session.cliToolName
-                if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
-                    throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
-                }
-            }
+            this.refuseUnwanted(sessionId, input, agent)
         }
-        if (input.stillWanted && !input.stillWanted()) {
-            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
-        }
+        this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         let submitted = true
         if (input.text !== undefined) {
@@ -1351,7 +1346,9 @@ export class ControlApiService {
             const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
             if (text.length > 0) {
                 await this.settleAfterEscape(sessionId)
+                if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
                 stillAllowed()
+                this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
                 this.write(sessionId, this.encodeText(sessionId, text))
             }
             if (submit) {
@@ -1371,6 +1368,20 @@ export class ControlApiService {
         }
 
         return submitted
+    }
+
+    /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
+    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
+        if (input.refuseDraft) {
+            const box = this.promptBox(sessionId, agent)
+            const tool = agent ?? this.findSession(sessionId)?.session.cliToolName
+            if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
+                throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
+            }
+        }
+        if (input.stillWanted && !input.stillWanted()) {
+            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
+        }
     }
 
     private write(sessionId: string, data: string): void {

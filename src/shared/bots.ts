@@ -113,20 +113,24 @@ export function isBotsFolder(value: unknown): value is string {
 const BOT_COMMAND_WORD = /^[A-Za-z0-9_./~@%+=:,-]+$/
 
 /**
- * A command a wake may type: one program and plain arguments, one line, at most BOT_COMMAND_MAX. Refused:
- * `;` `&&` `||` `|` `$(…)` backticks `>` `<` quotes and the like, and a leading `NAME=value` (an
- * environment assignment — often a key).
+ * A command a wake may type: one program and plain arguments split by ASCII spaces, at most BOT_COMMAND_MAX.
+ * Refused: `;` `&&` `||` `|` `$(…)` backticks `>` `<` quotes backslashes, a tab (the shell's completion key)
+ * or any other blank, and a leading `NAME=value` (an environment assignment — often a key).
  */
 export function isBotCommand(value: unknown): value is string {
     if (typeof value !== 'string' || value.length > BOT_COMMAND_MAX) return false
-    const words = value.trim().split(/[ \t]+/)
+    const words = commandWords(value)
     if (!words[0] || words[0].includes('=')) return false
     return words.every((word) => BOT_COMMAND_WORD.test(word))
 }
 
+function commandWords(value: string): string[] {
+    return value.replace(/^ +| +$/g, '').split(/ +/)
+}
+
 /** The program of a command (its first word), when the command passes isBotCommand — what session.json keeps. */
 export function botCommandProgram(value: unknown): string | undefined {
-    return isBotCommand(value) ? value.trim().split(/[ \t]+/)[0] : undefined
+    return isBotCommand(value) ? commandWords(value)[0] : undefined
 }
 export const BOT_SOUL_MAX = 20_000
 /** An item title quoted in a wake line is cut to this many characters (the full text is in the checklist). */

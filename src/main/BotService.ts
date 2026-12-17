@@ -32,6 +32,8 @@ export interface BotOpened {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
+    /** The guard refused the first message (input_busy, superseded): the wake answers with this refusal. */
+    promptRefused?: { status: number; code: string; message: string }
 }
 
 export interface BotServiceDeps {
@@ -116,11 +118,21 @@ export class BotService {
 
     /** Runs `work` after every earlier wake or mark change of this bot has settled. */
     private onLane<T>(bot: string, work: () => Promise<T> | T): Promise<T> {
-        const previous = this.lanes.get(bot) ?? Promise.resolve()
-        const run = previous.catch(() => undefined).then(work)
-        this.lanes.set(bot, run)
+        return this.onLanes([bot], work)
+    }
+
+    /**
+     * Runs `work` once every earlier run on each of these lanes has settled. The lanes are taken in name order
+     * and all at once, so a run never waits on one registered after it — two swaps in opposite directions
+     * (A → B, B → A) finish in turn instead of waiting on each other.
+     */
+    private onLanes<T>(bots: string[], work: () => Promise<T> | T): Promise<T> {
+        const names = [...new Set(bots)].sort()
+        const previous = Promise.all(names.map((name) => (this.lanes.get(name) ?? Promise.resolve()).catch(() => undefined)))
+        const run = previous.then(work)
+        for (const name of names) this.lanes.set(name, run)
         void run.finally(() => {
-            if (this.lanes.get(bot) === run) this.lanes.delete(bot)
+            for (const name of names) if (this.lanes.get(name) === run) this.lanes.delete(name)
         }).catch(() => undefined)
         return run
     }
@@ -145,8 +157,7 @@ export class BotService {
         }
         const bot = this.requireBot(name)
         const set = (): { sessionId: string; bot: string | null } => this.setSessionBotNow(sessionId, bot)
-        if (before.bot && before.bot !== bot) return this.onLane(before.bot, () => this.onLane(bot, set))
-        return this.onLane(bot, set)
+        return this.onLanes(before.bot ? [before.bot, bot] : [bot], set)
     }
 
     private setSessionBotNow(sessionId: string, bot: string): { sessionId: string; bot: string | null } {
@@ -238,6 +249,10 @@ export class BotService {
         })
         if (!opened.terminalStarted) {
             throw new ControlApiError(409, 'not_started', opened.note ?? `The session for ${bot} was added but its terminal did not start.`)
+        }
+        if (opened.promptRefused) {
+            const { status, code, message } = opened.promptRefused
+            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`)
         }
         return {
             status: resumable ? 'resumed' : 'opened',

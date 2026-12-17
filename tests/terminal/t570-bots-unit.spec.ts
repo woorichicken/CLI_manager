@@ -587,4 +587,118 @@ test.describe('T570 bots', () => {
         expect(isBotsFolder('bots')).toBe(false)
         expect(SETTINGS_INDEX).toContainEqual(expect.objectContaining({ category: 'agents', title: 'Bots folder' }))
     })
+
+    test('review 2-② — making a home is all or nothing: a write that fails leaves no half home and the name free', () => {
+        const root = tempDir()
+        const failing = (file: string, body: string): void => {
+            if (file.endsWith('MEMORY.md')) throw new Error('disk full')
+            fs.writeFileSync(file, body)
+        }
+        expect(() => createBotHome(root, { name: 'ops', soul: 'I watch.' }, failing)).toThrow('disk full')
+        expect(fs.readdirSync(root)).toEqual([])
+        expect(listBotNames(root)).toEqual([])
+        expect(createBotHome(root, { name: 'ops', soul: 'I watch.', command: 'codex' })).toMatchObject({ ok: true })
+        expect(fs.readdirSync(root)).toEqual(['ops'])
+        expect(fs.readdirSync(path.join(root, 'ops')).sort()).toEqual(['MEMORY.md', 'SOUL.md', 'bot.json'])
+        // a folder that appears while the files are written wins: refused, nothing moved over it, no staging left
+        const root2 = tempDir()
+        const racing = (file: string, body: string): void => {
+            fs.writeFileSync(file, body)
+            if (file.endsWith('SOUL.md')) fs.mkdirSync(path.join(root2, 'ops'))
+        }
+        expect(createBotHome(root2, { name: 'ops' }, racing)).toMatchObject({ ok: false, code: 'bot_exists' })
+        expect(fs.readdirSync(root2)).toEqual(['ops'])
+        expect(fs.readdirSync(path.join(root2, 'ops'))).toEqual([])
+    })
+
+    test('review 2-③ — a first message refused on a new or resumed session answers the wake with that refusal (409)', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        const open = h.bots['deps'].open
+        h.bots['deps'].open = async (input) => ({ ...(await open(input)), promptSent: false, promptRefused: { status: 409, code: 'input_busy', message: 'The input box already has text.' } })
+        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        // through the Control API (the route's code and the MCP tool's error)
+        const data: Record<string, unknown> = { workspaces: [] }
+        const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
+        const quiet = new Proxy({}, { get: () => () => false })
+        const api = new ControlApiService({
+            store: keyStore,
+            terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }),
+            mirror: quiet, broadcast: () => {}, hookStatus: () => null, relations: quiet,
+            sessionFolders: { list: () => [] }, inbox: quiet, checklists: new ChecklistStore(keyStore), remoteHosts: () => [],
+            bots: () => h.bots
+        } as unknown as ControlApiDeps)
+        h.sessions.splice(0)
+        await expect(api.wakeBot('ops', 'hi', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+    })
+
+    test('review 2-④ — the input box and the request are looked at again right before typing, after every wait', async () => {
+        const sessionId = 's-1'
+        const data: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'W', path: '/tmp/w', sessions: [{ id: sessionId, name: 'x', cliToolName: 'claude' }] }] }
+        const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
+        const written: string[] = []
+        let flushes = 0
+        let onSecondFlush: () => void = () => {}
+        let typed = ''
+        const mirror = new Proxy({
+            flush: async () => {
+                flushes++
+                if (flushes === 2) onSecondFlush()
+            },
+            inputBox: () => ({ typed, suggestion: '' }),
+            showsAwaitingInput: () => false,
+            hasExited: () => false,
+            bracketedPaste: () => false
+        } as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => false) })
+        const api = new ControlApiService({
+            store: keyStore,
+            terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => true, writeInput: (_id: string, d: string) => void written.push(d) }),
+            mirror, broadcast: () => {}, hookStatus: () => null, relations: new Proxy({}, { get: () => () => false }),
+            sessionFolders: { list: () => [] }, inbox: new Proxy({}, { get: () => () => false }), checklists: new ChecklistStore(keyStore), remoteHosts: () => []
+        } as unknown as ControlApiDeps)
+        const typeAndSubmit = (input: Record<string, unknown>): Promise<boolean> => api['typeAndSubmit'](sessionId, { text: 'wake up', submit: true, ...input })
+
+        // someone types while the wake waits (after the first look): nothing is typed
+        onSecondFlush = () => { typed = 'half typed' }
+        await expect(typeAndSubmit({ refuseDraft: true })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        expect(written).toEqual([])
+
+        // a newer answer arrives while it waits: nothing is typed
+        flushes = 0
+        typed = ''
+        let wanted = true
+        onSecondFlush = () => { wanted = false }
+        await expect(typeAndSubmit({ refuseDraft: true, stillWanted: () => wanted })).rejects.toMatchObject({ status: 409, code: 'superseded' })
+        expect(written).toEqual([])
+
+        // nothing changed: typed and Enter pressed
+        flushes = 0
+        onSecondFlush = () => {}
+        expect(await typeAndSubmit({ refuseDraft: true, stillWanted: () => true })).toBe(true)
+        expect(written).toEqual(['wake up', '\r'])
+    })
+
+    test('review 2-⑤ — swapping two sessions\' bots in opposite directions at once does not hang; the lanes work after an error', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'alpha' })
+        createBotHome(h.root, { name: 'beta' })
+        h.sessions.push({ id: 'a', bot: 'alpha' }, { id: 'b', bot: 'beta' })
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('the swaps waited on each other')), 2000))
+        const results = await Promise.race([Promise.allSettled([h.bots.setSessionBot('a', 'beta'), h.bots.setSessionBot('b', 'alpha')]), timeout]) as PromiseSettledResult<unknown>[]
+        expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+        expect(results.map((r) => (r as PromiseRejectedResult).reason.code)).toEqual(['bot_has_session', 'bot_has_session'])
+        // after those errors the same lanes still run: clear a, then b takes alpha, a takes beta
+        expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
+        expect(await h.bots.setSessionBot('b', 'alpha')).toEqual({ sessionId: 'b', bot: 'alpha' })
+        expect(await h.bots.setSessionBot('a', 'beta')).toEqual({ sessionId: 'a', bot: 'beta' })
+        expect(await h.bots.wake('alpha', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 'b' })
+    })
+
+    test('review 2-⑥ — command words are split by ASCII spaces only: a tab, other blanks and backslashes are refused', () => {
+        for (const command of ['claude\t--model opus', '\tclaude', 'claude\u00a0--model', 'claude\u3000x', 'claude\u2003x', 'claude --x\\ y', 'claude\\']) {
+            expect(isBotCommand(command), JSON.stringify(command)).toBe(false)
+            expect(createBotHome(tempDir(), { name: 'ops', command }), JSON.stringify(command)).toMatchObject({ ok: false, code: 'bad_request' })
+        }
+        expect(isBotCommand('  claude   --model opus  ')).toBe(true)
+    })
 })

@@ -90,6 +90,16 @@ export type CreateBotResult =
     | { ok: true; home: string }
     | { ok: false; code: 'bad_name' | 'bad_request' | 'bot_exists'; message: string }
 
+/** Anything at the path, a dangling link included. */
+function entryExists(path: string): boolean {
+    try {
+        lstatSync(path)
+        return true
+    } catch {
+        return false
+    }
+}
+
 function soulTemplate(name: string): string {
     return `# ${name}\n\nWho I am and what I do — write it here.\n`
 }
@@ -97,8 +107,14 @@ function soulTemplate(name: string): string {
 /**
  * Makes a bot's home: the folder, SOUL.md (the given text or a short template), an empty MEMORY.md, and
  * bot.json when a command is given. An existing folder of that name is refused — it is the person's.
+ * The files are written in a hidden folder beside it and the folder renamed into place, so a failure halfway
+ * leaves no half home that reads as a bot.
  */
-export function createBotHome(root: string, input: { name: unknown; soul?: unknown; command?: unknown }): CreateBotResult {
+export function createBotHome(
+    root: string,
+    input: { name: unknown; soul?: unknown; command?: unknown },
+    write: (file: string, body: string) => void = (file, body) => writeFileSync(file, body)
+): CreateBotResult {
     if (!isBotName(input.name)) {
         return { ok: false, code: 'bad_name', message: 'name must be lowercase letters, digits and dashes (1–32, starting with a letter or digit).' }
     }
@@ -120,18 +136,20 @@ export function createBotHome(root: string, input: { name: unknown; soul?: unkno
         command = input.command.trim()
     }
     const home = botHome(root, input.name)
-    let taken = true
+    if (entryExists(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
+    mkdirSync(root, { recursive: true })
+    const staging = join(root, `.new-${input.name}-${randomBytes(6).toString('hex')}`)
+    mkdirSync(staging)
     try {
-        lstatSync(home)
-    } catch {
-        taken = false
+        const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
+        write(join(staging, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
+        write(join(staging, BOT_MEMORY_FILE), '')
+        if (command) write(join(staging, BOT_CONFIG_FILE), `${JSON.stringify({ command }, null, 2)}\n`)
+        if (entryExists(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
+        renameSync(staging, home)
+    } finally {
+        rmSync(staging, { recursive: true, force: true })
     }
-    if (taken) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
-    mkdirSync(home, { recursive: true })
-    const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
-    writeFileSync(join(home, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
-    writeFileSync(join(home, BOT_MEMORY_FILE), '')
-    if (command) writeFileSync(join(home, BOT_CONFIG_FILE), `${JSON.stringify({ command }, null, 2)}\n`)
     return { ok: true, home }
 }
 

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BotMessageSquare, FolderOpen } from 'lucide-react'
 import { isBotsFolder } from '../../../shared/bots'
 
@@ -12,6 +12,11 @@ interface BotsFolderSettingProps {
 /** Settings › Agents «Bots folder» — the same rule as `PATCH /v1/settings` (an absolute path, `~` or `~/…`). */
 export function BotsFolderSetting({ value, onChange }: BotsFolderSettingProps) {
     const [draft, setDraft] = useState(value ?? '')
+    const typing = useRef(false)
+
+    useEffect(() => {
+        if (!typing.current) setDraft(value ?? '')
+    }, [value])
     const trimmed = draft.trim()
     const valid = !trimmed || isBotsFolder(trimmed)
 
@@ -36,6 +41,8 @@ export function BotsFolderSetting({ value, onChange }: BotsFolderSettingProps) {
                 <input
                     value={draft}
                     onChange={(e) => take(e.target.value)}
+                    onFocus={() => (typing.current = true)}
+                    onBlur={() => (typing.current = false)}
                     placeholder="~/.climanager/bots"
                     aria-label="Bots folder"
                     aria-invalid={!valid}
