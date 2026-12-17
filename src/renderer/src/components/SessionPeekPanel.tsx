@@ -30,6 +30,8 @@ const DIM_OPACITY = 0.5
 interface SessionPeekPanelProps {
     session: TerminalSession
     state: SessionScreenState
+    /** the session's shell has exited (the page's peek): the header says Exited, not the last state */
+    exited?: boolean
     /**
      * A reply thread's fork time (its `opened` relation's `at`): its Chat shows only what came after the fork, as the
      * thread panel does — the forked conversation copies the parent's (#262 review 10). The Map can reach threads.
@@ -48,12 +50,12 @@ interface SessionPeekPanelProps {
     onSessionLink?: (uri: string) => void
 }
 
-export function SessionPeekPanel({ session, state, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
+export function SessionPeekPanel({ session, state, exited = false, forkedAt, lastOutputAt, fontSize, preferences, onClose, onGoToSession, onRename, onSessionLink }: SessionPeekPanelProps): React.ReactElement {
     const agent = isAgentSession(session)
     return (
         <ThreadPanel
             session
-            thread={{ childId: session.id, name: session.name, status: peekPanelStatus(state) }}
+            thread={{ childId: session.id, name: session.name, status: peekPanelStatus(state, exited) }}
             onClose={onClose}
             onOpenSession={() => onGoToSession(session.id)}
             onRename={onRename ? (name) => onRename(session.id, name) : undefined}

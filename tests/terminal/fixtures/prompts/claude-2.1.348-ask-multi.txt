@@ -1,0 +1,17 @@
+❯ Use the AskUserQuestion tool right now to ask me exactly one question with multiSelect true (header "과일", question
+  "어떤 과일을 살까요?") with 3 options, each with a short description. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 과일
+
+  어떤 과일을 살까요?
+  ❯ 1. [ ] 사과
+           아삭하고 달콤한 국민 과일. 간식이나 도시락에 무난합니다.
+    2. [ ] 바나나
+           부드럽고 에너지 보충에 좋습니다. 빨리 익으니 당일이나 이틀 안에 드세요.
+    3. [ ] 딸기
+           향이 진하고 비타민C가 많습니다. 보관이 짧아 빨리 먹는 게 좋습니다.
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

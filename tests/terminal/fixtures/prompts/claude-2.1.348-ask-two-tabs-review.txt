@@ -1,0 +1,14 @@
+❯ Use the AskUserQuestion tool right now to ask me two questions in one call (header "회신 방향" with 2 options, header
+  "직접 수정" with 2 options, each option with a short description). The first question text must be long, about 3
+  lines. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  회신 방향 ✔   직접 수정 ✔   Submit
+
+  회신 방향:  요약 위주로 짧게 (추천)
+  직접 수정:  제안만 (추천)
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

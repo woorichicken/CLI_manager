@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { EventEmitter } from 'events'
+import { request } from 'http'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -235,22 +236,32 @@ test.describe('T84 phone feedback — the relay route', () => {
             const { code } = h.devices.startPairing('drive')
             const paired = h.devices.pair(code, 'Galaxy')
             if ('error' in paired) throw new Error(paired.error)
-            const slow = new ReadableStream({
-                async start(controller) {
-                    controller.enqueue(new TextEncoder().encode(relayBody().slice(0, 20)))
-                    await new Promise((resolve) => setTimeout(resolve, 150))
-                    h.devices.revoke(paired.device.id)
-                    controller.enqueue(new TextEncoder().encode(relayBody().slice(20)))
-                    controller.close()
+            const body = relayBody()
+            const status = await new Promise<number | undefined>((resolve, reject) => {
+                const req = request(`${h.base}${PHONE_API.feedbackRelay}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', cookie: `climanager_phone=${paired.token}` }
+                }, res => {
+                    res.resume()
+                    resolve(res.statusCode)
+                })
+                req.on('error', reject)
+                const match = h.devices.match.bind(h.devices)
+                h.devices.match = token => {
+                    const device = match(token)
+                    if (device?.id === paired.device.id) {
+                        h.devices.match = match
+                        setImmediate(() => {
+                            h.devices.revoke(paired.device.id)
+                            req.end(body.slice(20))
+                        })
+                    }
+                    return device
                 }
+                req.write(body.slice(0, 20))
             })
-            const response = await fetch(`${h.base}${PHONE_API.feedbackRelay}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', cookie: `climanager_phone=${paired.token}` },
-                body: slow,
-                duplex: 'half'
-            } as RequestInit)
-            expect(response.status).toBe(401)
+            expect(status).toBe(401)
+            expect(h.devices.has(paired.device.id)).toBe(false)
             expect(h.relayed).toHaveLength(0)
         } finally {
             await h.stop()

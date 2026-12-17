@@ -1,0 +1,28 @@
+ ▐▛███▛█   Claude Code v2.1.351
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   /…/scratchpad/tabs
+
+
+❯ AskUserQuestion 도구를 지금 한 번만 호출해. questions 는
+  네 개: (1) header '배포일정확인', question '언제
+  배포할까요?', options '금요일','월요일' (2) header
+  '환불반올림규칙', question '어떤 반올림을 쓸까요?',
+  options '올림','내림' (3) header '알림대상고객군',
+  question '누구에게 알릴까요?', options '전체','구버전'
+  (4) header '재무팀공유방식', question '재무팀에 어떻게
+  공유할까요?', options '메일','슬랙'. 모두 multiSelect
+  아님. 다른 말이나 도구는 쓰지 마.
+
+────────────────────────────────────────────────────────────
+  Ask  배포일정확인 ✔   환불반올림규칙 ✔
+   알림대상고객군 ✔   재무팀공유방식 ✔   Submit
+
+  배포일정확인:    금요일
+  환불반올림규칙:  올림
+  알림대상고객군:  전체
+  재무팀공유방식:  메일
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ←/→ to switch · enter to select · esc to cancel

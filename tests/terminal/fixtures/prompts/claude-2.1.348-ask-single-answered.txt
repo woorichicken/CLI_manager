@@ -1,0 +1,14 @@
+❯ Use the AskUserQuestion tool right now to ask me exactly one question (header "색깔", question "어떤 색이 좋아요?")
+  with 2 options, each with a short description. Do nothing else.
+
+⏺ Answered Claude's questions:
+  ⎿  · 어떤 색이 좋아요? → 보라색
+
+⏺ 보라색이요.
+
+
+✻ Cogitated for 4s · done 11:16 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

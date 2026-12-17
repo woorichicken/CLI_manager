@@ -27,7 +27,13 @@ test.describe('orca endpoint/publication/testing/daemon-socket-endpoint-path.tes
         h.dirs.push(relocated)
         const hash = createHash('sha256').update(paths.dir).digest('hex').slice(0, 12)
         expect(paths.socket.startsWith(paths.dir), 'not inside the over-long data root').toBe(false)
-        expect(paths.socket).toBe(path.join(os.tmpdir(), `climanager-pty-${hash}`, socketFileName()))
+        const temporary = path.join(os.tmpdir(), `climanager-pty-${hash}`, socketFileName())
+        if (Buffer.byteLength(temporary) <= 103) expect(paths.socket).toBe(temporary)
+        else {
+            expect(path.dirname(relocated)).toBe('/tmp')
+            expect(path.basename(relocated)).toMatch(new RegExp(`^climanager-pty-${process.getuid!()}-[0-9a-f]{12}$`))
+            expect(path.basename(paths.socket)).toBe(socketFileName())
+        }
         expect(Buffer.byteLength(paths.socket)).toBeLessThanOrEqual(103)
         const client = new PtyDaemonClient(paths, { execPath: electronBinary, entry: daemonEntry })
         await client.ensure()

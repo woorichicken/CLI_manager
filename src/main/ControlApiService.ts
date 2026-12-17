@@ -537,6 +537,8 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
+    /** An agent the session runs before its conversation is stored: a Codex awaiting its first message (index.ts). */
+    pendingAgent?: (sessionId: string) => string | undefined
 }
 
 export interface ForkSessionInput {
@@ -1311,7 +1313,7 @@ export class ControlApiService {
         if (since < ESCAPE_SETTLE_MS) await sleep(ESCAPE_SETTLE_MS - since)
     }
 
-    private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName): ReturnType<TerminalMirror['inputBox']> {
+    private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)): ReturnType<TerminalMirror['inputBox']> {
         if (agent === 'opencode') return this.deps.mirror.opencodeInput(sessionId)
         if (agent === 'codex') return this.deps.mirror.codexInput(sessionId)
         return this.deps.mirror.inputBox(sessionId)
@@ -1326,20 +1328,30 @@ export class ControlApiService {
     private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
+        const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
         const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
             await this.deps.mirror.flush(sessionId)
-            return this.promptBox(sessionId, agent)
+            return this.promptBox(sessionId, kind)
         }
         const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
             box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
-        if ((agent ?? this.findSession(sessionId)?.session.cliToolName) === 'opencode') {
+        if (kind === 'opencode') {
             return this.confirmOpencodeSubmitted(sessionId, input, holds, beforeEnter)
         }
-
+        // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
+        const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
+        const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
+            const box = await input()
+            // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
+            // working, a question, or a `/` command's panel. A blank or unread screen proves nothing, and Enter is not
+            // pressed into it again.
+            if (box === null) return !boxRead || head.startsWith('/') || this.screenMovedOn(sessionId) ? 'gone' : 'unread'
+            return holds(box) ? 'in' : 'gone'
+        }
         const goneTwice = async (): Promise<boolean> => {
-            if (holds(await input())) return false
+            if ((await readBox()) !== 'gone') return false
             await sleep(SUBMIT_CONFIRM_POLL_MS)
-            return !holds(await input())
+            return (await readBox()) === 'gone'
         }
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
@@ -1348,6 +1360,8 @@ export class ControlApiService {
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
             }
             if (attempt === SUBMIT_RETRIES) break
+            // read again: the screen may have gone unread or asked since the last look
+            if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             beforeEnter()
             this.write(sessionId, '\r')
@@ -1398,6 +1412,16 @@ export class ControlApiService {
             this.write(sessionId, '\r')
         }
         return !holds(await input())
+    }
+
+    private async frontIsShell(sessionId: string): Promise<boolean | null> {
+        if (typeof this.deps.terminals.foregroundProgram !== 'function') return null
+        return (await this.deps.terminals.foregroundProgram(sessionId)) === null
+    }
+
+    private screenMovedOn(sessionId: string): boolean {
+        const status = this.deps.mirror.screenStatus(sessionId)
+        return status.busy || status.question !== null
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {

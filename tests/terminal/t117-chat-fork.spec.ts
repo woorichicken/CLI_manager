@@ -445,7 +445,9 @@ test('T117 Mac: Excerpt — a new agent whose first message is the turns up to t
     const [child] = forks()
     // the plain saved command: no resume, no fork
     expect(child.initialCommand).toBe(child.cliCommand)
-    await expect.poll(() => terminalLines(page, child.id), { timeout: 30_000 }).toContain('ARGS: (none)')
+    await expect.poll(() => terminalLines(page, child.id), { timeout: 30_000 }).toMatch(/ARGS: --session-id [0-9a-f-]{36}$/m)
+    const started = (await terminalLines(page, child.id)).match(/ARGS: --session-id ([0-9a-f-]{36})$/m)![1]
+    await expect.poll(() => forks().find((session) => session.id === child.id)?.cliSessionId, { timeout: 10_000 }).toBe(started)
     await expect.poll(() => freshPrompts(fresh).length, { timeout: 30_000 }).toBe(1)
     const [sent] = freshPrompts(fresh)
     // the seeded conversation's words, the final answer (not its tool calls), then the person's words

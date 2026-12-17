@@ -53,6 +53,7 @@ export function WhatsNewLayer({ onboarding, onOnboarding, screen, activePageId, 
                 <WhatsNewTip
                     item={batch[0]}
                     count={batch.length}
+                    hidden={activePageId !== null || settingsOpen}
                     onClose={() => setTipOpen(false)}
                     onShow={() => {
                         setTipOpen(false)

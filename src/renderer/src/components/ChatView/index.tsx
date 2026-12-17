@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
+import { AlertTriangle, ArrowDown, Bot, Clock, CornerRightUp, Loader2, Search, Terminal as TerminalIcon, UserRound } from 'lucide-react'
 import type { ChatCommand, ChatForkRequest, ChatOpenMode, ChatPreferences, ChatSendOptions, ChatSendResult, ChatThread, ChatAgent, ChatTransport, ConversationSnapshot, ConversationTurn } from '../../../../shared/conversation'
-import { CHAT_TURN_LIMIT } from '../../../../shared/conversation'
+import { CHAT_TURN_LIMIT, retryWords } from '../../../../shared/conversation'
 import { isMac } from '../../utils/platform'
 import { ChatTurn } from './ChatTurn'
 import { endedOnAnswer } from './workBlocks'
@@ -24,7 +24,7 @@ import { hidesAgents, setHidesAgents, useHidesAgents } from './hideAgentsStore'
 import { clearThreadReveal, onOpenThreadChange, onThreadRevealRequest, openThreadOf, pendingThreadReveal, setOpenThread } from './threadSelection'
 import { ChatFind } from './ChatFind'
 import { draftBackAfterStop } from './draftHandoff'
-import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
+import { apiReplyTurns, artifactLinks, chatOpenTitle, commentInChat, fileLineTarget, isCommandText, lastPersonTurnTs, latestTodos, resolveChatPath, onlyLeftOutTurns, returnedPromptTurns, sendKeyName, settleReturnedDraft, stoppedPromptTurns, terminalCommand, turnShown, turnsFilteredOut, userTurnWords, type ChatFilter, type FilteredOut, type ReturnedDraft, type TurnFilters } from './chatLib'
 import { useShortcutHint } from '../../utils/shortcutHints'
 import './chat.css'
 
@@ -571,7 +571,13 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 pinned.current = true
                 setSent((current) => [...current, bubble])
             }
-            const result = await transport.send(sessionId, text, options)
+            let result: ChatSendResult
+            try {
+                result = await transport.send(sessionId, text, options)
+            } catch (error) {
+                if (bubble) setSent((current) => current.filter((item) => item.id !== bubble.id))
+                throw error
+            }
             if (result.status === 'sent') lastSentText.current = text
             // refused, or waiting in the queue (shown there): not on its way
             if (bubble && result.status !== 'sent') setSent((current) => current.filter((item) => item.id !== bubble.id))
@@ -992,12 +998,21 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 transport={transport}
                                 queued={snapshot.queued}
                                 unsent={snapshot.unsent}
+                                held={snapshot.queueHeld}
+                                onOpenTerminal={() => onOpenTerminal()}
                                 agentName={agentName}
                                 onEdit={(text, from) => (composer.current ? composer.current.editText(text, from) : appendDraft(from, text))}
                                 onChanged={refresh}
                             />
                         )}
-                        {working && (
+                        {working && snapshot?.retry && (
+                            <div className="chat-working is-retrying" data-testid="chat-retrying" role="status">
+                                <AlertTriangle size={13} className="text-amber-300 shrink-0" aria-hidden="true" />
+                                <span className="chat-retrying-words">{agentName} — {retryWords(snapshot.retry)}</span>
+                                <span className="chat-working-hint">Esc stops</span>
+                            </div>
+                        )}
+                        {working && !snapshot?.retry && (
                             <div className="chat-working" data-testid="chat-working">
                                 <Loader2 size={13} className="animate-spin text-blue-300" aria-hidden="true" /> {agentName} is working…
                                 {elapsed && (
@@ -1031,7 +1046,22 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 customInComposer={typedAnswer !== undefined}
                             />
                         )}
-                        {readOnly ? (
+                        {snapshot?.exited === 'host' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="host">
+                                The terminal host stopped this session's shell. Press Enter in the terminal to start a new one here.{' '}
+                                <button type="button" className="chat-link-button" data-testid="chat-exited-open-terminal" onClick={() => onOpenTerminal()}>
+                                    Open Terminal
+                                </button>
+                            </p>
+                        ) : snapshot?.exited === 'resumable' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="resumable">
+                                The shell in this session has exited. The conversation comes back here the next time CLI Manager starts — there is no need to close the session.
+                            </p>
+                        ) : snapshot?.exited === 'shell' ? (
+                            <p className="chat-read-only" data-testid="chat-exited" data-exited="shell">
+                                The shell in this session has exited. Close it and open a new one.
+                            </p>
+                        ) : readOnly ? (
                             <p className="chat-read-only" data-testid="chat-read-only">
                                 View only — pair this device again on the Mac with “Code — can type” to write here.
                             </p>
@@ -1057,6 +1087,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             placeholder={placeholder}
                             onSend={sendText}
                             onInterrupt={interrupt}
+                            onOpenTerminal={() => onOpenTerminal()}
                             queuedCount={snapshot?.queued.length ?? 0}
                             onSendQueuedNow={sendQueuedNow}
                             onEmptyChange={setBoxEmpty}
@@ -1249,7 +1280,7 @@ function Turns({ snapshot, answerNumbers = null, foldWork, onFork, onShowEarlier
                     )}
                 </div>
             )}
-            {snapshot.turns.length === 0 && <NoTurnsYet />}
+            {(snapshot.turns.length === 0 || onlyLeftOutTurns(snapshot.turns, filters)) && <NoTurnsYet />}
             {snapshot.turns.map((turn, index) => {
                 if (!turnShown(turn, index, filters)) return null
                 const fromOtherSession = Boolean(turn.via) || Boolean(filters.apiReplies?.has(index))

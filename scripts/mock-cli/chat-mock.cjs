@@ -100,7 +100,7 @@ const arg = (name, fallback) => {
     return index > 0 ? process.argv[index + 1] : fallback
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
-const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back'])
+const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back', '--start-delay-ms'])
 const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
@@ -360,7 +360,7 @@ function boxLines() {
         : SPINNER_318 && AGENT !== 'codex'
           ? [`${glyph === '∗' ? '✶' : glyph} Galloping… (${seconds}s · ↓ ${12 * (spinner + 1)} tokens)`]
           : [`${glyph} Working… (${AGENT === 'codex' ? 'Esc' : 'esc'} to interrupt)`]
-    if (AGENT === 'codex') return [...status, `› ${input}`, '  ? for shortcuts']
+    if (AGENT === 'codex') return [...status, `› ${input || '\x1b[2mAsk Codex to do anything\x1b[22m'}`, '  ? for shortcuts']
     const typed = WRAP_BOX && input ? boxRows(input).map((row, at) => `${at === 0 ? '❯' : ' '} ${row.text}`) : [`❯ ${input || suggestionRow()}`]
     return [...status, topRule(), ...typed, rule(), ...(MODE_ROW === 'none' ? [] : [`  ${MODE_ROW}`])]
 }
@@ -403,6 +403,9 @@ function draw() {
     const top = history.slice(-room)
     // Home + erase below: redraws in place without pushing the screen into scrollback. The suggestion row carries escapes and is fitted already.
     out('\x1b[H\x1b[J' + [...top, ...bottom].map((line) => (line.includes('\x1b[') ? line : line.slice(0, cols()))).join('\r\n'))
+    // Codex keeps its cursor in the composer, after what is typed — not on the hint row under it
+    const composer = AGENT === 'codex' && !menu && !panel ? bottom.findIndex((line) => line.startsWith('› ')) : -1
+    if (composer >= 0) out(`\x1b[${top.length + composer + 1};${Math.min(cols(), 3 + input.length)}H`)
 }
 
 function say(line) {
@@ -963,13 +966,20 @@ function feed(chunk) {
     }
 }
 
-process.stdin.setRawMode?.(true)
-process.stdin.setEncoding('utf8')
-// Bracketed paste, as Claude Code and Codex ask for it.
-out('\x1b[?2004h')
-say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
-if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
-say('')
-draw()
-process.stdin.on('data', feed)
-process.stdout.on('resize', draw)
+/** --start-delay-ms N: the program is up but takes N ms before its terminal leaves line mode and its screen is drawn — an agent being restored */
+const startDelayAt = process.argv.indexOf('--start-delay-ms')
+const START_DELAY_MS = startDelayAt >= 0 ? Number(process.argv[startDelayAt + 1]) : 0
+function start() {
+    process.stdin.setRawMode?.(true)
+    process.stdin.setEncoding('utf8')
+    // Bracketed paste, as Claude Code and Codex ask for it.
+    out('\x1b[?2004h')
+    say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
+    if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
+    say('')
+    draw()
+    process.stdin.on('data', feed)
+    process.stdout.on('resize', draw)
+}
+if (START_DELAY_MS > 0) setTimeout(start, START_DELAY_MS)
+else start()

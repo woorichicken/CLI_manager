@@ -623,6 +623,11 @@ async function handleChat(
  * it is a hash of the unmasked words (promptScreen.ts), so it carries none of them.
  */
 export function maskSnapshot(snapshot: ConversationSnapshot, maskLine: (text: string) => string): ConversationSnapshot {
+    const masked = snapshot.retry ? { ...snapshot, retry: { ...snapshot.retry, reason: maskLine(snapshot.retry.reason) } } : snapshot
+    return maskPrompt(masked, maskLine)
+}
+
+function maskPrompt(snapshot: ConversationSnapshot, maskLine: (text: string) => string): ConversationSnapshot {
     if (!snapshot.prompt) return snapshot
     const prompt: PromptMenu = {
         ...snapshot.prompt,

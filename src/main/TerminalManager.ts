@@ -941,6 +941,11 @@ export class TerminalManager {
         return this.terminals.has(id)
     }
 
+    /** The terminal host took this session's shell down: Enter in it starts a new shell under its history. */
+    awaitsNewShell(id: string): boolean {
+        return this.hostLost.has(id) || (this.remoteFailed.has(id) && !this.terminals.has(id))
+    }
+
     /** Ids of every terminal with a live pty. */
     listTerminalIds(): string[] {
         return [...this.terminals.keys()]
@@ -989,6 +994,11 @@ export class TerminalManager {
             if (current?.size === 0) this.remoteSinks.delete(id)
         }
         return { snapshot: snapshot?.data ?? null, cols: size.cols, rows: size.rows, detach }
+    }
+
+    /** Pid of this Mac's shell of terminal `id`, or undefined (none, or it runs in another Mac's daemon). */
+    shellPid(id: string): number | undefined {
+        return this.remotePtys.has(id) ? undefined : this.terminals.get(id)?.pid
     }
 
     /** Pid of each terminal's shell → terminal id. */
@@ -1754,4 +1764,15 @@ export class TerminalManager {
         }
         this.pendingOutput.delete(id)
     }
+}
+
+/** Seconds since process `pid` started (`ps` etime `[[dd-]hh:]mm:ss`), or null when it cannot be read. */
+export function processAgeSeconds(pid: string): Promise<number | null> {
+    if (!/^\d+$/.test(pid)) return Promise.resolve(null)
+    return new Promise((resolve) => {
+        execFile('ps', ['-o', 'etime=', '-p', pid], (error, stdout) => {
+            const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(stdout)
+            resolve(error || !m ? null : Number(m[1] ?? 0) * 86_400 + Number(m[2] ?? 0) * 3_600 + Number(m[3]) * 60 + Number(m[4]))
+        })
+    })
 }

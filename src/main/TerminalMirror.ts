@@ -10,7 +10,8 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -79,6 +80,9 @@ const AWAITING_INPUT_PATTERNS = [
     /No, and tell Claude what to do differently/,
     /Would you like to (run|make|apply)/i,
     /\bYes, proceed\b/i,
+    // Claude Code's first-run menus (2.1.351, recorded with an empty CLAUDE_CONFIG_DIR): the theme picker, the login method
+    /Select login method:/,
+    /↑\/↓ to navigate · enter to continue/,
     // Antigravity CLI's dialogs (agy 1.5.16, recorded 2026-11-25): its question, its permission prompt,
     // its folder-trust question. Its slash menu (`enter Select · tab Complete`) asks nothing.
     /↑\/↓ Navigate · (?:enter Select · esc Skip|tab Amend|enter Confirm)/,
@@ -611,9 +615,15 @@ export class TerminalMirror {
     /**
      * Codex's input line (fb-1117 1d15e1c2). Codex draws no box: its composer is the lowest row that
      * starts with a bright `›` at the left edge (a past prompt's `›` in the transcript is dim). Only
-     * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. Only that row
-     * is read: a draft that wraps has text there too, and the rows under it are Codex's hints and
-     * status (`? for shortcuts`), which a reader of wrapped rows would take for typed text. Reading
+     * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. A draft's further
+     * rows are indented under it and read too: in 0.178's box (a rule from the first column over the `›` row) every
+     * row down to the next such rule, blank ones skipped — the draft keeps its empty lines (Ctrl+J twice, recorded
+     * 2026-12-17), and whatever the person typed in it (a rule, «? for shortcuts») is indented, so no edge. With no box
+     * (0.166, 0.178 as W3 saw it, the mock agents) rows down to the cursor's: it sits in the composer, so the hint and
+     * footer under it (not dim in 0.178) are not read, whatever words a row holds. An empty composer shows its dim
+     * placeholder on the `›` row (0.178 idle and working, recorded); a bare `›` is a draft whose first line is empty,
+     * the cursor anywhere in it (↑): every indented row under it is read — the footer too, which only says «not empty».
+     * A draft started with an empty line shows a bare `›` over its words (found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
      * Null when no composer is on screen.
@@ -628,15 +638,34 @@ export class TerminalMirror {
             if (!line?.translateToString(true).startsWith(CODEX_PROMPT_GLYPH)) continue
             line.getCell(0, cell)
             if (cell.isDim()) continue
-            let typed = ''
-            for (let col = 1; col < line.length; col++) {
-                line.getCell(col, cell)
-                if (cell.getWidth() === 0) continue
-                const chars = cell.getChars()
-                typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+            const rowText = (at: number): string => buffer.getLine(buffer.viewportY + at)?.translateToString(true) ?? ''
+            let boxBottom = -1
+            if (row > 0 && CODEX_BOX_EDGE.test(rowText(row - 1))) {
+                for (let below = row + 1; below < mirror.term.rows && boxBottom < 0; below++) if (CODEX_BOX_EDGE.test(rowText(below))) boxBottom = below
             }
-            const text = collapseSpaces(typed)
-            return { typed: text, typedRows: text ? 1 : 0, suggestion: '' }
+            const bare = line.translateToString(true).slice(CODEX_PROMPT_GLYPH.length).trim() === ''
+            const lastRow = boxBottom >= 0 || !bare ? buffer.cursorY : mirror.term.rows - 1
+            const rowsTyped: string[] = []
+            for (let next = row; next < (boxBottom >= 0 ? boxBottom : mirror.term.rows); next++) {
+                const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
+                const text = current?.translateToString(true) ?? ''
+                if (next > row && boxBottom < 0) {
+                    if (next > lastRow) break
+                    if (text.trim() === '') continue
+                    if (!/^\s/.test(text)) break
+                }
+                let typed = ''
+                for (let col = next === row ? 1 : 0; col < (current?.length ?? 0); col++) {
+                    current?.getCell(col, cell)
+                    if (cell.getWidth() === 0) continue
+                    const chars = cell.getChars()
+                    typed += chars.trim() === '' || cell.isDim() ? ' ' : chars
+                }
+                const words = collapseSpaces(typed)
+                if (words) rowsTyped.push(words)
+            }
+            const text = rowsTyped.join(' ')
+            return { typed: text, typedRows: rowsTyped.length, suggestion: '' }
         }
         return null
     }
@@ -752,11 +781,16 @@ export class TerminalMirror {
      * so a session mid-turn is not waiting, and with an input box on screen only
      * the lines under it count.
      */
-    screenStatus(id: string): { busy: boolean; question: string | null } {
+    screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry } {
         const lines = this.screen(id)
-        if (screenShowsBusy(lines)) return { busy: true, question: null }
-        const region = questionRegion(linesUnderInputBox(lines))
-        return { busy: false, question: showsQuestion(region) ? questionLine(region) : null }
+        const under = linesUnderInputBox(lines)
+        const region = questionRegion(under)
+        const asked = showsQuestion(region)
+        if (screenShowsBusy(asked && under === lines ? region : lines)) {
+            const retry = screenRetry(lines)
+            return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
+        }
+        return { busy: false, question: asked ? questionLine(region) : null }
     }
 
     /**
@@ -912,6 +946,9 @@ const QUESTION_LINE_MAX = 160
 
 /** Agent dialogs draw a box around the question; its borders are not part of it. */
 const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
+
+/** An edge of Codex 0.178's composer box: a rule from the row's first column (a draft's rows are indented under `›`). */
+const CODEX_BOX_EDGE = /^[─━]{8,}\s*$/
 
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
 const OPENCODE_COMPOSER_END = /^\s*╹▀{8,}\s*$/

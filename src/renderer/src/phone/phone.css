@@ -1353,6 +1353,11 @@ body.phone-body #root {
 .phone-memo-empty {
     color: var(--text-secondary);
 }
+/* fb-1216 2f12b02b: a session with a memo shows it, yellow like the Mac's memo button (bg-yellow-500/20 · text-yellow-400) */
+.phone-memo-button[data-has-memo='true'] {
+    background: rgba(234, 179, 8, 0.2);
+    color: rgb(250, 204, 21);
+}
 .phone-memo-button[aria-pressed='true'] {
     background: var(--ph-bg-59-130-246-025);
     color: var(--text-white);

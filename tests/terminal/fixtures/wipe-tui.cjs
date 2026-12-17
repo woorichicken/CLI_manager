@@ -8,7 +8,7 @@
  *   s        the same, the wipe written in three pieces 5 ms apart (three pty reads, well inside the guard's 50 ms hold on a loaded machine)
  *   p        erases all rows but the last one, writes the banner (not a whole-screen wipe)
  *   Ctrl+L   redraws: the tail of its lines and the box again
- *   SIGWINCH redraws the same way, for the new size
+ *   stdout resize redraws for the new size. An earlier process SIGWINCH listener read the old size (T526, 41 rows after growing to 47).
  *   Ctrl+C   exits
  *
  *   node wipe-tui.cjs [lineCount]
@@ -50,7 +50,7 @@ process.stdin.on('data', (data) => {
         setTimeout(() => out(frame.slice(2 * third) + banner('compacted in pieces')), 10)
     }
 })
-process.on('SIGWINCH', redraw)
+process.stdout.on('resize', redraw)
 
 out([...lines, ...BOX].join('\r\n') + '\r\n')
 out('\x1b[3A\r\x1b[2C')
