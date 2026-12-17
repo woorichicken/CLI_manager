@@ -1,4 +1,4 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -70,9 +70,8 @@ async function launch(): Promise<LaunchResult> {
 
 type Fit = { overflow: number; options: Array<{ label: string; onTop: boolean; inView: boolean }> }
 
-async function cardFits(scope: Page, root: string): Promise<Fit> {
-    return scope.evaluate(async (selector) => {
-        const card = document.querySelector(`${selector} [data-testid="chat-prompt-card"]`) as HTMLElement
+async function cardFits(shown: Locator): Promise<Fit> {
+    return shown.evaluate(async (card: HTMLElement) => {
         const view = card.closest('[data-testid="chat-view"]') as HTMLElement
         const overflow = Math.max(0, card.getBoundingClientRect().right - view.getBoundingClientRect().right, view.getBoundingClientRect().left - card.getBoundingClientRect().left, card.scrollWidth - card.clientWidth)
         const options: Fit['options'] = []
@@ -84,7 +83,7 @@ async function cardFits(scope: Page, root: string): Promise<Fit> {
             options.push({ label: (option.textContent ?? '').trim(), onTop: hit !== null && option.contains(hit), inView: box.top >= 0 && box.bottom <= window.innerHeight })
         }
         return { overflow, options }
-    }, root)
+    })
 }
 
 async function openPhone(app: ElectronApplication, url: string): Promise<Page> {
@@ -122,14 +121,14 @@ test('T537 a 19-row question is the whole card question, and the card stays usab
     await expect(question).toContainText(STARTS)
     await expect(question).toContainText(ENDS)
     await expect(card.getByTestId('chat-prompt-option')).toHaveCount(2)
-    const wide = await cardFits(page, mac)
+    const wide = await cardFits(card)
     expect(wide.overflow).toBeLessThanOrEqual(1)
     expect(wide.options.map((option) => option.onTop && option.inView)).toEqual([true, true])
 
     await resizeMainWindow(app, 700, 640)
     await page.waitForTimeout(800)
     await shot(page, 'mac-700')
-    const narrow = await cardFits(page, mac)
+    const narrow = await cardFits(card)
     expect(narrow.overflow).toBeLessThanOrEqual(1)
     expect(narrow.options.map((option) => option.onTop && option.inView)).toEqual([true, true])
 
@@ -140,7 +139,7 @@ test('T537 a 19-row question is the whole card question, and the card stays usab
     await expect(phoneCard).toBeVisible({ timeout: 20_000 })
     await shot(phone, 'phone-390')
     await expect(phoneCard.getByTestId('chat-prompt-question')).toContainText(ENDS)
-    const onPhone = await cardFits(phone, '[data-testid="chat-view"]')
+    const onPhone = await cardFits(phoneCard)
     expect(onPhone.overflow).toBeLessThanOrEqual(1)
     expect(onPhone.options.map((option) => option.onTop && option.inView)).toEqual([true, true])
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
