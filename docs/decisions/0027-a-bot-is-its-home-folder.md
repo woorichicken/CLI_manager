@@ -1,9 +1,9 @@
 ---
-description: When changing what a bot is, where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), or when tempted to keep a bot list or a bot's memory in the app's store
+description: When changing what a bot is, where bots show in the app (the sidebar's Bots section), where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), or when tempted to keep a bot list or a bot's memory in the app's store
 authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-18
 ---
 
 # 0027. A bot is its home folder; the app keeps only which session is a bot's
@@ -50,6 +50,19 @@ weeks, and undoes the last run in one step. We keep that flow and those numbers,
 Why the app and not the model writes: a model that rewrites its own memory can drop the owner's lines, keep a key,
 or bring back what was just put away, and nothing would say so. A draft the app checks turns each of those into a
 refusal with a reason, and the history copy makes the one write reversible.
+
+## Where bots show: a section of the sidebar (PR 6, 2026-12-18)
+
+The person, after seeing the app's screens (2026-12-18 00:12): 「지금 보면 봇을 따로 두는데, 그게 아니라, playground
+처럼 두고 싶은데, + playground는 이제 기본적으로 끄는걸로」 — and earlier: 「관련 설정은 API 로 통제 될수 있어야함」.
+
+| | |
+|---|---|
+| The Bots section | In the sidebar's Folders view, under the workspaces and above the Playground, a row per bot: open it for its sessions (the bot's own, then its home's), its state (a moon while asleep, else its session's status dot), an amber count of its `needs_you` items that opens the header checklist panel on the first of them, and «+ New bot». Read from the bots folder while the section is on screen (every 5 s and on window focus), not otherwise |
+| A bot's home | A workspace at a bot's home is drawn in that section only — not in a workspace folder, the pinned rows or the list; a wake no longer files it in a «Bots» folder. ⌘[ ] walks the Folders view as drawn: the list, the homes by bot name, the Playground. All sessions and the phone list are as before |
+| A row's menu | Its open and needs-you counts and its memory line, Wake… (Go to session when awake), New session (a plain one in the home), Home folder, Open MEMORY.md, Undo last tidy-up, Remove from Sidebar — the row only (`hiddenBots`); the home and its sessions stay, «N hidden — Show» and Settings › Sidebar put it back |
+| Settings | `showBots` (unset: on) and `hiddenBots` (bot names, at most 64) — both open to `PATCH /v1/settings`. `showPlayground` unset now reads as **off**; a saved value is kept. With `showBots` off there is no section and a home is an ordinary workspace again |
+| Gone | The Bots tab (`app:bots`), its header button and View ▾ row, its Needs you list (answers go through the checklist panel and the phone) and its cards' «Up next» |
 
 ## Consequences
 

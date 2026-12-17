@@ -19,12 +19,12 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
-### 폰 ↔ Mac 격차 — 폰 Bots (Mac 짝: 봇 계획 PR 3 Bots 탭, 결정 0027)
-- Discovered: 2026-12-17 bots PR 3 — Mac 에 앱 탭 `app:bots`(Needs you 묶음·봇 카드·Wake…·New bot…)가 생겼다.
+### 폰 ↔ Mac 격차 — 폰 Bots (Mac 짝: 사이드바 Bots 구역, 결정 0027)
+- Discovered: 2026-12-17 bots PR 3 — Mac 에 앱 탭 `app:bots`(Needs you 묶음·봇 카드·Wake…·New bot…)가 생겼다. 2026-12-18 PR 6 에 탭은 사이드바 Bots 구역(봇 줄·세션·앰버 수·우클릭 메뉴)으로 옮겼다.
 - Evidence: 폰 ☰ 서랍에는 Board·Dock·Usage 만 있다. 봇 needs_you 일감은 폰에서 답할 길이 없다(체크리스트도 폰에 없다).
 - Why deferred: PR 3 범위는 Mac 탭. 바깥 창구(폰)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
 - Trigger: 폰에서 봇 질문에 답하고 싶다는 요청.
-- Fix direction: 폰 ☰ 「Bots」 줄 → Board 패널 틀에 Needs you 줄(빠른 답·직접 답 — drive 기기만)과 봇 목록(읽기만). 판정은 `utils/bots.ts` 그대로, 답은 새 폰 경로(`POST /api/phone/checklist/answer`) — 결정 0009 고침이 필요하니 먼저 컨펌.
+- Fix direction: 폰 목록에 Mac 사이드바처럼 Bots 묶음(봇 줄·그 세션·앰버 수 — 읽기만), 수를 누르면 그 질문에 답(빠른 답·직접 답 — drive 기기만). 판정은 `utils/bots.ts` 그대로, 답은 새 폰 경로(`POST /api/phone/checklist/answer`) — 결정 0009 고침이 필요하니 먼저 컨펌.
 - Owner: 없음
 
 ### 폰 — 봇 세션 표지·봇 깨우기 (Mac 짝: 봇 계획 PR 2, 결정 0027)
