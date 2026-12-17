@@ -41,6 +41,7 @@ A separate beta build was considered and set aside: it splits users across two b
   | Remote sessions (0018 · 0021) | Settings list › Remote hosts |
   | Plugins, Browse (0016 · 0019) | Settings list › Plugins; Settings › Plugins › the Browse heading |
   | Board and Map tabs (0017) | View ▾ › Board →, Map → |
+  | Bots tab (0027) | View ▾ › Bots → |
   | Antigravity and OpenCode | Folder + menu › their two rows |
   | Phone writes (memo, pin, folders — 0009 amendments) | Phone row ⋯ › Pin to Top · Move to Folder · Memo |
   | Terminal daemon (0023) | Settings › Terminal › the «Keep Sessions Across Restarts» heading (`PREVIEW_SETTINGS`) — the switch is the feature's own on/off, not a Preview switch |
