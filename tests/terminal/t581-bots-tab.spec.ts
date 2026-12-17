@@ -209,7 +209,7 @@ test.describe('T581 Bots tab', () => {
         await page.keyboard.press('Escape')
         await expect(triage.locator('[data-bot-wake-form]')).toHaveCount(0)
         await expect(bots).toHaveAttribute('data-active', 'true')
-        expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-bot-wake'))).toBe(true)
+        await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-bot-wake'))).toBe(true)
         await triage.locator('[data-bot-wake]').click()
         await expect(triage.locator('[data-bot-wake-send]')).toBeDisabled()
         await triage.locator('[data-bot-wake-input]').fill('look at the queue')
