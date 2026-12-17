@@ -70,7 +70,8 @@ test.describe('T504 a Codex draft that starts with an empty line is text in the 
         const rows = ['• Done.', '', '›', '', '  words after an empty line', '', DIM('  GPT-6.1-Sol xhigh · Context 97% left')]
         expect((await codexMirror(rows, { row: 4, col: 28 })).codexInput('s1')?.typed).toBe('words after an empty line')
         const plain = ['• Done.', '', '›', '', '  words after an empty line', '', '  GPT-6.1-Sol xhigh · Context 97% left']
-        expect((await codexMirror(plain, { row: 4, col: 28 })).codexInput('s1')?.typed).toBe('words after an empty line')
+        // 0.178's footer is not dim (recorded): under a bare `›` it is read along — the line is not empty either way
+        expect((await codexMirror(plain, { row: 4, col: 28 })).codexInput('s1')?.typed).toMatch(/^words after an empty line/)
     })
 
     test('the draft\'s own words are never taken for the box edge or the hint: a rule, «? for shortcuts», wide letters', async () => {
@@ -93,8 +94,18 @@ test.describe('T504 a Codex draft that starts with an empty line is text in the 
         expect(rightUnder.codexInput('s1')?.typed).toBe('? for shortcuts')
         const wide = await codexMirror(['• Done.', '', '›', '  ────────', '', '  한글 전각 ＡＢＣ', DIM('  ? for shortcuts')], { row: 5, col: 18 })
         expect(wide.codexInput('s1')).toEqual({ typed: '──────── 한글 전각 ＡＢＣ', typedRows: 2, suggestion: '' })
-        const hint = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'], { row: 2, col: 2 })
+        const hint = await codexMirror(['• Done.', '', `› ${DIM('Ask Codex to do anything')}`, '  ? for shortcuts'], { row: 2, col: 2 })
         expect(hint.codexInput('s1')?.typed).toBe('')
+    })
+
+    test('no box, the cursor moved up to a bare `›` (↑): the draft under it is still read — only the dim placeholder means empty', async () => {
+        const up = await codexMirror(['• Done.', '', '›', '', '  실제 글 under an empty first line', '  GPT-6.3-Astra low · Context 100% left · 0 in · 0 out'], { row: 2, col: 1 })
+        expect(up.codexInput('s1')?.typed).toMatch(/^실제 글 under an empty first line/)
+        const { service, sent } = codexChat(up)
+        expect(await service.send('s1', 'hello')).toMatchObject({ status: 'rejected', reason: 'input_busy' })
+        expect(sent).toEqual([])
+        const empty = await codexMirror(['• Done.', '', `› ${DIM('Ask Codex to do anything')}`, '  GPT-6.3-Astra low · Context 100% left · 0 in · 0 out'], { row: 2, col: 2 })
+        expect(empty.codexInput('s1')).toEqual({ typed: '', typedRows: 0, suggestion: '' })
     })
 
     test('an empty composer stays empty: its placeholder, the hint under it (the cursor in the composer, as chat-mock keeps it), the model row after the rule', async () => {
@@ -103,7 +114,7 @@ test.describe('T504 a Codex draft that starts with an empty line is text in the 
         const { service, sent } = codexChat(boxed)
         expect(await service.send('s1', 'hello')).toEqual({ status: 'sent' })
         expect(sent).toEqual(['hello'])
-        const mock = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'], { row: 2, col: 2 })
+        const mock = await codexMirror(['• Done.', '', `› ${DIM('Ask Codex to do anything')}`, '  ? for shortcuts'], { row: 2, col: 2 })
         expect(mock.codexInput('s1')).toEqual({ typed: '', typedRows: 0, suggestion: '' })
     })
 })

@@ -354,7 +354,7 @@ function boxLines() {
         : SPINNER_318 && AGENT !== 'codex'
           ? [`${glyph === '∗' ? '✶' : glyph} Galloping… (${seconds}s · ↓ ${12 * (spinner + 1)} tokens)`]
           : [`${glyph} Working… (${AGENT === 'codex' ? 'Esc' : 'esc'} to interrupt)`]
-    if (AGENT === 'codex') return [...status, `› ${input}`, '  ? for shortcuts']
+    if (AGENT === 'codex') return [...status, `› ${input || '\x1b[2mAsk Codex to do anything\x1b[22m'}`, '  ? for shortcuts']
     const typed = WRAP_BOX && input ? boxRows(input).map((row, at) => `${at === 0 ? '❯' : ' '} ${row.text}`) : [`❯ ${input || suggestionRow()}`]
     return [...status, topRule(), ...typed, rule(), ...(MODE_ROW === 'none' ? [] : [`  ${MODE_ROW}`])]
 }

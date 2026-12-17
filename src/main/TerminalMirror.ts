@@ -618,7 +618,9 @@ export class TerminalMirror {
      * row down to the next such rule, blank ones skipped — the draft keeps its empty lines (Ctrl+J twice, recorded
      * 2026-12-17), and whatever the person typed in it (a rule, «? for shortcuts») is indented, so no edge. With no box
      * (0.166, 0.178 as W3 saw it, the mock agents) rows down to the cursor's: it sits in the composer, so the hint and
-     * footer under it are never read, whatever words a row holds.
+     * footer under it (not dim in 0.178) are not read, whatever words a row holds. An empty composer shows its dim
+     * placeholder on the `›` row (0.178 idle and working, recorded); a bare `›` is a draft whose first line is empty,
+     * the cursor anywhere in it (↑): every indented row under it is read — the footer too, which only says «not empty».
      * A draft started with an empty line shows a bare `›` over its words (found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
@@ -639,13 +641,14 @@ export class TerminalMirror {
             if (row > 0 && CODEX_BOX_EDGE.test(rowText(row - 1))) {
                 for (let below = row + 1; below < mirror.term.rows && boxBottom < 0; below++) if (CODEX_BOX_EDGE.test(rowText(below))) boxBottom = below
             }
-            const cursorRow = buffer.cursorY
+            const bare = line.translateToString(true).slice(CODEX_PROMPT_GLYPH.length).trim() === ''
+            const lastRow = boxBottom >= 0 || !bare ? buffer.cursorY : mirror.term.rows - 1
             const rowsTyped: string[] = []
             for (let next = row; next < (boxBottom >= 0 ? boxBottom : mirror.term.rows); next++) {
                 const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
                 const text = current?.translateToString(true) ?? ''
                 if (next > row && boxBottom < 0) {
-                    if (next > cursorRow) break
+                    if (next > lastRow) break
                     if (text.trim() === '') continue
                     if (!/^\s/.test(text)) break
                 }
