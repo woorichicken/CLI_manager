@@ -15,7 +15,7 @@ const OWNER = 'owner-t521@example.com'
 const ANSWER_MS = 90_000
 
 const BIN = { claude: process.env.T521_CLAUDE_BIN || 'claude', codex: process.env.T521_CODEX_BIN || 'codex' }
-const quoted = (file: string): string => file.includes('/') ? `'${file.replace(/'/g, `'\\''`)}'` : file
+const quoted = (file: string): string => /^[\w./-]+$/.test(file) ? file : `'${file.replace(/'/g, `'\\''`)}'`
 const COMMAND = {
     claude: `${quoted(BIN.claude)} --model haiku --setting-sources project --permission-mode default --strict-mcp-config`,
     codex: `${quoted(BIN.codex)} -c model_reasoning_effort=low -a on-request -s read-only`
@@ -242,6 +242,12 @@ for (const agent of AGENTS) {
             const before = calls
             const shot = path.join(OUT, `t521-${agent}-${caseName}.png`)
             const previous = rows.at(-1)
+            if (previous && caseName !== 'restart-resume' && !(await composer().isVisible().catch(() => false))) {
+                await page.screenshot({ path: shot }).catch(() => undefined)
+                rows.push({ agent, case: caseName, result: 'blocked', ms: Date.now() - t0, calls: 0, shot, note: `no Chat for this session after «${previous.case}» (${previous.result}) — not run`, tail: await tail() })
+                flush()
+                return
+            }
             if (previous && await working().count().catch(() => 0) > 0) {
                 const idle = await expect(working()).toHaveCount(0, { timeout: 30_000 }).then(() => true, () => false)
                 if (!idle) {

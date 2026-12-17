@@ -232,12 +232,25 @@ for (const agent of ['claude', 'codex'] as const) {
                 await idle()
                 await writeToTerminal(page, id, 'half typed')
                 await page.waitForTimeout(500)
+                const answersBefore = (await termText(page, id)).split('ANSWER[').length
                 await send('T522 should not mix')
-                await expect(root().getByTestId('chat-input-busy-draft')).toHaveText('half typed', { timeout: 10_000 })
-                expect(await termText(page, id)).not.toContain('T522 should not mix')
-                await press(root().getByTestId('chat-input-busy-dismiss'))
+                if (agent === 'claude') {
+                    await expect(root().getByTestId('chat-input-busy-draft')).toHaveText('half typed', { timeout: 10_000 })
+                } else {
+                    await expect(root().getByTestId('chat-composer-note')).toContainText('already has text', { timeout: 10_000 })
+                    await expect(root().getByTestId('chat-input-busy-draft')).toHaveCount(0)
+                }
+                await expect(composer()).toHaveValue('T522 should not mix', { timeout: 5_000 })
+                await page.waitForTimeout(1500)
+                const screenNow = await termText(page, id)
+                expect(screenNow).toContain('half typed')
+                expect(screenNow).not.toContain('T522 should not mix')
+                expect(screenNow.split('ANSWER[').length).toBe(answersBefore)
+                expect(userTexts(agent, file).some((t) => t.includes('T522 should not mix'))).toBe(false)
+                if (agent === 'claude') await press(root().getByTestId('chat-input-busy-dismiss'))
                 await writeToTerminal(page, id, '\x15')
                 await composer().fill('')
+                return agent === 'codex' ? 'Codex: the refusal note only, no draft preview or Clear (ConversationService.blockedReason gives a draft to Claude only)' : undefined
             })
 
             await runCase('queue-and-send-now', async () => {
