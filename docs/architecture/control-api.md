@@ -297,7 +297,8 @@ error until it has a row, and T488 counts the rows against the interface.
   `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open.
   The sidebar's sections (2026-12-18, decision 0027): `showPlayground` (null: **off**), `showBots` (null: on) and
   `hiddenBots` (bot names taken off the Bots section with Remove from Sidebar — `isBotName` each, at most 64, a bad one
-  `400 bad_setting`) are open. `hiddenHeaderButtons` drops the retired `bots` id instead of refusing a list read back
+  `400 bad_setting`) are open. With `showBots` off a bot's home is drawn nowhere in the Folders view (like the
+  Playground off), not as an ordinary workspace. `hiddenHeaderButtons` drops the retired `bots` id instead of refusing a list read back
   with it.
   Read-only: `github` (filled from git config by «Check Git Config»), `theme` (only Dark exists), `fontFamily`,
   `notifications`, `portActionLogs`, `hasCompletedOnboarding`. The live list is `GET /v1/settings` `keys`.
