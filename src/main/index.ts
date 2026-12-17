@@ -29,7 +29,7 @@ import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
+import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -325,7 +325,7 @@ const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCommand: string | undefined): Promise<string> => {
     await ensureShellAliases()
     const decision = decideAgentCommand(savedCommand, agent, (name) => cliSessionTracker.resolveAlias(name))
-    return `${decision.inputCommand} ${agent === 'codex' ? 'resume' : '--resume'} ${id}`
+    return agentResumeInput(decision.inputCommand, agent, id)
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)

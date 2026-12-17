@@ -29,6 +29,7 @@ async function chat(options: { rows: string[]; front: string | null; age: number
     }
     await show(options.rows)
     const typed: string[] = []
+    const changes: number[] = []
     const state = { front: options.front, age: options.age }
     const service = new ConversationService({
         session: () => ({ cwd: '/w', cliSessionId: options.conversation, cliToolName: options.agent ?? 'claude' }),
@@ -40,9 +41,9 @@ async function chat(options: { rows: string[]; front: string | null; age: number
         agentProcess: async () => state.front,
         agentAgeSeconds: async () => state.age,
         shellAgeSeconds: async () => options.shellAge ?? null,
-        onChange: () => undefined
+        onChange: (_id, revision) => void changes.push(revision)
     })
-    return { service, typed, show, state }
+    return { service, typed, show, state, changes }
 }
 
 test.describe('T506 a Chat message sent before the restored agent is up', () => {
@@ -99,5 +100,43 @@ test.describe('T506 a Chat message sent before the restored agent is up', () => 
         await show(['>_ OpenAI Codex (v0.178.0)', '', RULE, `› \x1b[2mAsk Codex to do anything\x1b[22m`, RULE])
         expect(await service.send('s1', 'first words')).toEqual({ status: 'sent' })
         expect(typed).toEqual(['first words'])
+    })
+
+    test('a queue held for no input line keeps its notice still across polls: told once, not cleared and set each round', async () => {
+        const { service, typed, show, changes } = await chat({ rows: [...BANNER, '✻ Working… (3s · ↓ 40 tokens)', ...BOX], front: '4242', age: 30 })
+        service.subscribe('s1')
+        expect(await service.send('s1', 'next step')).toEqual({ status: 'queued' })
+        await show(BANNER)
+        const poll = (): Promise<void> => (service as unknown as { pollRound(): Promise<void> }).pollRound()
+        const realNow = Date.now
+        let skew = 0
+        Date.now = () => realNow() + skew
+        try {
+            skew += 5_000
+            await poll()
+            expect((await service.getConversation('s1')).queueHeld).toMatchObject({ reason: 'no_input_line' })
+            const told = changes.length
+            for (let round = 0; round < 4; round++) {
+                skew += 1_000
+                await poll()
+            }
+            expect(changes.length).toBe(told)
+            expect(typed).toEqual([])
+        } finally {
+            Date.now = realNow
+        }
+    })
+
+    test('a send while a draft move holds the lane waits for it, then goes — not queued behind a turn that is not running', async () => {
+        const { service, typed } = await chat({ rows: [...BANNER, ...BOX], front: '4242', age: 30 })
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        const held = (service as unknown as { inLane(id: string, work: () => Promise<void>): Promise<void> }).inLane('s1', () => gate)
+        const sending = service.send('s1', 'right after the move')
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        release()
+        await held
+        expect(await sending).toEqual({ status: 'sent' })
+        expect(typed).toEqual(['right after the move'])
     })
 })

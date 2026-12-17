@@ -1145,7 +1145,8 @@ export class ControlApiService {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
         const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
-        const boxRead = kind === 'claude' || kind === 'codex'
+        // the stored tool name outlives the agent: with only the shell left in front, a command is a shell command
+        const boxRead = (kind === 'claude' || kind === 'codex') && (await this.frontIsShell(sessionId)) !== true
         const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             await this.deps.mirror.flush(sessionId)
             const box = this.promptBox(sessionId, kind)
@@ -1174,6 +1175,11 @@ export class ControlApiService {
             this.write(sessionId, '\r')
         }
         return goneTwice()
+    }
+
+    private async frontIsShell(sessionId: string): Promise<boolean | null> {
+        if (typeof this.deps.terminals.foregroundProgram !== 'function') return null
+        return (await this.deps.terminals.foregroundProgram(sessionId)) === null
     }
 
     private screenMovedOn(sessionId: string): boolean {
