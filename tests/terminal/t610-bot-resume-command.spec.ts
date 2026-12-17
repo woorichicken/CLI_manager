@@ -76,6 +76,20 @@ test.describe('T610 bot resume command', () => {
         expect(botResumeCommand('claude', id, `claude --resume=${old} --model opus`)).toBe(`claude --model opus --resume ${id}`)
     })
 
+    test('botResumeCommand: after an option known to take no value, an old resume goes — one resume, the new one', () => {
+        const id = '0f2b6a1e-8c3d-4e5f-9a7b-1c2d3e4f5a6b'
+        const old = '11111111-2222-3333-4444-555555555555'
+        expect(botResumeCommand('claude', id, `claude --verbose --resume ${old}`)).toBe(`claude --verbose --resume ${id}`)
+        expect(botResumeCommand('claude', id, `claude --dangerously-skip-permissions --continue`)).toBe(`claude --dangerously-skip-permissions --resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex --full-auto resume ${old}`)).toBe(`codex --full-auto resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex --search --last`)).toBe(`codex --search resume ${id}`)
+        // claude --debug takes a filter only when one follows
+        expect(botResumeCommand('claude', id, `claude --debug --resume ${old}`)).toBe(`claude --debug --resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude -d api --model opus')).toBe(`claude -d api --model opus --resume ${id}`)
+        // still unknown: the next word stays
+        expect(botResumeCommand('claude', id, 'claude --future-option --continue')).toBe(`claude --future-option --continue --resume ${id}`)
+    })
+
     let ctx: LaunchResult | undefined
     const tempDirs: string[] = []
     const tempDir = (prefix: string) => {

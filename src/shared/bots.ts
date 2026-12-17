@@ -137,6 +137,20 @@ const VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
     claude: new Set(['--model', '--settings', '--permission-mode', '--add-dir', '--mcp-config', '--agents', '--append-system-prompt', '--allowedTools', '--disallowedTools'])
 }
 
+/**
+ * Options that take no value (checked against `--help` of claude 2.1.351 and codex-cli 0.157.1; codex's `--full-auto`
+ * and `--skip-git-repo-check` are older or `exec` flags, never with a value): the word after one is read as usual.
+ */
+const NO_VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
+    claude: new Set(['--verbose', '--dangerously-skip-permissions', '--ide', '--strict-mcp-config']),
+    codex: new Set(['--full-auto', '--search', '--oss', '--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check'])
+}
+/** claude `-d, --debug [filter]`: a value only when the next word is not an option. */
+const OPTIONAL_VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
+    claude: new Set(['--debug', '-d']),
+    codex: new Set()
+}
+
 /** An option word's name, and whether its value is joined to it. Not an option: null. */
 function optionOf(word: string, valueOptions: ReadonlySet<string>): { flag: string; joined: boolean } | null {
     if (!word.startsWith('-') || word === '-' || word === '--') return null
@@ -154,7 +168,8 @@ function optionOf(word: string, valueOptions: ReadonlySet<string>): { flag: stri
  * any resume of their own, then the agent's — claude `--resume <id>`, codex `resume <id>` — ahead of a `--`. No
  * guessing which options the agent knows: an option it does not know stays, so the bot never resumes on a different
  * model or account. Never read as a resume: an option's value (`codex --profile resume`, `-mo3`, `-m=o3`,
- * `--model=o3`), the word after an option the app does not know, anything after `--`.
+ * `--model=o3`), the word after an option the app does not know, anything after `--`. After an option known to take
+ * no value (`--verbose`, `--full-auto`) the next word is read as usual, so its old resume goes.
  */
 export function botResumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string): string {
     const words = isBotCommand(command) ? commandWords(command) : [agent]
@@ -190,7 +205,9 @@ export function botResumeCommand(agent: 'claude' | 'codex', conversationId: stri
         if (!option || option.joined) continue
         if (valueOptions.has(option.flag)) {
             if (i + 1 < words.length && words[i + 1] !== '--') kept.push(words[++i])
-        } else {
+        } else if (OPTIONAL_VALUE_OPTIONS[agent].has(option.flag)) {
+            if (takesValue(words[i + 1])) kept.push(words[++i])
+        } else if (!NO_VALUE_OPTIONS[agent].has(option.flag)) {
             protectNext = true
         }
     }
