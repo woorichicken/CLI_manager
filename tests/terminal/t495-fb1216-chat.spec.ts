@@ -29,7 +29,7 @@ const ASK_ID = 't495-ask-0000-4000-8000-000000000001'
 const ERR_ID = 't495-err-0000-4000-8000-000000000002'
 const ENOTFOUND = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
 const QUESTION = '지금 이 요청에 어떤 방향으로 답하면 좋을지 정해 주세요. 현재 작업 폴더에는 git 저장소가 없고, 앞선 대화에서 확인된 대상 파일도 없습니다. 그래서 회신 내용을 임의로 정하기보다, 원하시는 방향을 먼저 골라 주시면 그에 맞춰 진행하겠습니다.'
-const YELLOW = 'rgb(250, 204, 21)'
+const MEMO_AMBER = 'rgb(161, 92, 7)' // phone light theme
 const slug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
 const conversation = (n: number): string => `00000000-0000-4000-8000-0000000c495${n}`
 const chat = (page: Page) => page.locator(`[data-testid="chat-view"][data-session-id]:visible`)
@@ -155,17 +155,25 @@ test('T495 a 2.1.348 question is a card, an API error is red, the phone memo but
     await expect(phone.locator(row(ERR_ID))).toBeVisible({ timeout: 15_000 })
     await tap(cdp, phone, row(ERR_ID))
     await expect(phone.getByText(ENOTFOUND)).toBeVisible({ timeout: 15_000 })
+    await expect(phone.locator('html')).toHaveAttribute('data-phone-theme', 'light')
+    await expect.soft(phone.getByTestId('chat-api-error')).toHaveCSS('color', 'rgb(192, 31, 55)')
+    const more = '[data-testid="phone-session-more"]'
+    await expect(phone.locator(more).locator('.phone-session-more-dot')).toBeVisible()
+    await tap(cdp, phone, more)
     const memo = phone.getByTestId('phone-memo-button')
     await expect(memo).toBeVisible()
     await shot(phone, '2f12b02b-phone-memo-on')
     await expect.soft(memo).toHaveAttribute('data-has-memo', 'true')
-    await expect.soft(memo).toHaveCSS('color', YELLOW)
-    await expect.soft(phone.getByTestId('chat-api-error')).toHaveCSS('color', 'rgb(252, 165, 165)')
+    await expect.soft(memo).toHaveCSS('color', MEMO_AMBER)
+    await tap(cdp, phone, more)
 
     await phone.goBack()
     await expect(phone.locator(row(ASK_ID))).toBeVisible({ timeout: 15_000 })
     await tap(cdp, phone, row(ASK_ID))
+    await expect(phone.locator(more)).toBeVisible()
+    await expect(phone.locator(more).locator('.phone-session-more-dot')).toHaveCount(0)
+    await tap(cdp, phone, more)
     await expect(phone.getByTestId('phone-memo-button')).toHaveAttribute('data-has-memo', 'false', { timeout: 15_000 })
     await shot(phone, '2f12b02b-phone-memo-off')
-    await expect.soft(phone.getByTestId('phone-memo-button')).not.toHaveCSS('color', YELLOW)
+    await expect.soft(memo).not.toHaveCSS('color', MEMO_AMBER)
 })
