@@ -21,6 +21,19 @@ const COMMAND = {
     codex: `${quoted(BIN.codex)} -c model_reasoning_effort=low -a on-request -s read-only`
 }
 
+function codexHome(): string {
+    const signedIn = (dir: string | undefined): dir is string => Boolean(dir) && fs.existsSync(path.join(dir!, 'auth.json'))
+    if (signedIn(process.env.T521_CODEX_HOME)) return process.env.T521_CODEX_HOME
+    if (signedIn(process.env.CODEX_HOME)) return process.env.CODEX_HOME
+    return path.join(os.homedir(), '.codex')
+}
+
+const PROBE_CODEX = (bin: string): string => [
+    `printf 'T521-ENV HOME=%s CODEX_HOME=%s AUTH=%s\\n' "$HOME" "\${CODEX_HOME:-unset}" "$([ -f "\${CODEX_HOME:-$HOME/.codex}/auth.json" ] && echo yes || echo no)"`,
+    `${bin} login status 2>&1 | grep -oE 'Logged in using [A-Za-z]+|Not logged in' | head -1 | sed 's/^/T521-LOGIN /'`
+].join('; ')
+const PROBE_CLAUDE = `printf 'T521-ENV HOME=%s CLAUDE_CONFIG_DIR=%s\\n' "$HOME" "\${CLAUDE_CONFIG_DIR:-unset}"`
+
 function versionOf(agent: 'claude' | 'codex'): string {
     try {
         return execFileSync(BIN[agent], ['--version'], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n')[0]
@@ -36,7 +49,7 @@ for (const key of Object.keys(process.env)) {
 
 test.skip(!REAL, 'opt-in: REAL_CHAT=1 (runs the signed-in claude and codex, spends tokens)')
 
-type Result = 'pass' | 'fail' | 'unverified'
+type Result = 'pass' | 'fail' | 'blocked' | 'unverified'
 interface Row { agent: string; case: string; result: Result; ms: number; calls: number; note?: string; shot?: string; tail?: string }
 
 function claudeUserTexts(cwd: string): string[] {
@@ -179,20 +192,21 @@ for (const agent of AGENTS) {
         const env: Record<string, string> = {
             CLIMANAGER_HOME: path.join(home, 'climanager'),
             CLIMANAGER_PHONE_TAILSCALE_STATUS: statusFile,
-            ...(agent === 'codex' ? { CODEX_HOME: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') } : {})
+            ...(agent === 'codex' ? { CODEX_HOME: codexHome() } : {})
         }
         const id = `t521-${agent}`
         const name = `T521 ${agent}`
         const rows: Row[] = []
         let calls = 0
         const version = versionOf(agent)
+        let probe = ''
         fs.mkdirSync(OUT, { recursive: true })
         const flush = () => fs.writeFileSync(path.join(OUT, `t521-${agent}.json`), JSON.stringify({
-            schema: 1, agent, command: COMMAND[agent], bin: BIN[agent], version, startedAt: new Date(started).toISOString(), calls, rows
+            schema: 1, agent, command: COMMAND[agent], bin: BIN[agent], version, runner: { codexHome: agent === 'codex' ? env.CODEX_HOME : undefined, authJson: agent === 'codex' ? fs.existsSync(path.join(env.CODEX_HOME, 'auth.json')) : undefined }, appShell: probe, startedAt: new Date(started).toISOString(), calls, rows
         }, null, 2) + '\n')
 
         let ctx: LaunchResult | null = await launchAppWithWorkspaces(
-            [{ id: `w-${id}`, name: `T521 ${agent} work`, path: cwd, sessions: [{ id, name, cwd, initialCommand: COMMAND[agent] }] }],
+            [{ id: `w-${id}`, name: `T521 ${agent} work`, path: cwd, sessions: [{ id, name, cwd, initialCommand: COMMAND[agent] }, { id: `${id}-env`, name: `${name} env`, cwd, initialCommand: agent === 'codex' ? PROBE_CODEX(quoted(BIN.codex)) : PROBE_CLAUDE }] }],
             { settings: { controlApi: { enabled: true, port: 0 }, phone: { enabled: true, port: 0 }, showHomeWorkspace: false }, env }
         )
         let page = ctx.page
@@ -227,6 +241,16 @@ for (const agent of AGENTS) {
             }
             const before = calls
             const shot = path.join(OUT, `t521-${agent}-${caseName}.png`)
+            const previous = rows.at(-1)
+            if (previous && await working().count().catch(() => 0) > 0) {
+                const idle = await expect(working()).toHaveCount(0, { timeout: 30_000 }).then(() => true, () => false)
+                if (!idle) {
+                    await page.screenshot({ path: shot }).catch(() => undefined)
+                    rows.push({ agent, case: caseName, result: 'blocked', ms: Date.now() - t0, calls: 0, shot, note: `Chat still shows working 30 s after «${previous.case}» (${previous.result}) — not run`, tail: await tail() })
+                    flush()
+                    return
+                }
+            }
             try {
                 const note = await body()
                 await page.screenshot({ path: shot }).catch(() => undefined)
@@ -241,6 +265,10 @@ for (const agent of AGENTS) {
 
         try {
             await resizeMainWindow(app, 1280, 860)
+            await expect.poll(async () => /T521-ENV/.test(await termText(page, `${id}-env`)) && (agent === 'claude' || /T521-LOGIN|\$ $|% $/m.test(await termText(page, `${id}-env`))), { timeout: 30_000 }).toBe(true).catch(() => undefined)
+            await page.waitForTimeout(agent === 'codex' ? 4000 : 500)
+            probe = (await termText(page, `${id}-env`)).split('\n').filter((line) => /^T521-(ENV|LOGIN) /.test(line)).join(' | ')
+            flush()
             await page.getByText(name, { exact: true }).first().click()
             const blocked = await getReady(page, id, agent)
             if (blocked) {
@@ -285,17 +313,6 @@ for (const agent of AGENTS) {
                 await expect.poll(() => userTexts(agent, cwd).filter((t) => t.includes('Line one') && t.includes('Line two')).length, { timeout: 15_000 }).toBe(1)
             })
 
-            await runCase('quoted-busy-hint-stays-idle', async () => {
-                await expect(working()).toHaveCount(0, { timeout: 30_000 })
-                await send('Reply with exactly this sentence and nothing else: The terminal hint says esc to interrupt.')
-                await expectAnswer('esc to interrupt')
-                await expect(working()).toHaveCount(0, { timeout: 15_000 })
-                await send('Reply with exactly GOLF- followed by 5 times 5, nothing else.')
-                const queued = await main().getByTestId('chat-queued').isVisible().catch(() => false)
-                await expectAnswer('GOLF-25')
-                await expect.poll(() => turnsWith(agent, cwd, 'GOLF-'), { timeout: 15_000 }).toBe(1)
-                return queued ? 'GOLF was held in the queue first (working was read after an idle answer)' : undefined
-            })
 
             await runCase('queue-while-working', async () => {
                 await expect(working()).toHaveCount(0, { timeout: 30_000 })
@@ -431,6 +448,17 @@ for (const agent of AGENTS) {
                 await expect.poll(() => turnsWith(agent, cwd, 'INDIA-'), { timeout: 15_000 }).toBe(1)
                 expect(savedSession()?.cliSessionId).toBe(before)
                 return `resumed with ${savedSession()?.cliCommand}`
+            })
+            await runCase('quoted-busy-hint-stays-idle', async () => {
+                await expect(working()).toHaveCount(0, { timeout: 30_000 })
+                await send('Reply with exactly this sentence and nothing else: The terminal hint says esc to interrupt.')
+                await expectAnswer('esc to interrupt')
+                await expect(working()).toHaveCount(0, { timeout: 15_000 })
+                await send('Reply with exactly GOLF- followed by 5 times 5, nothing else.')
+                const queued = await main().getByTestId('chat-queued').isVisible().catch(() => false)
+                await expectAnswer('GOLF-25')
+                await expect.poll(() => turnsWith(agent, cwd, 'GOLF-'), { timeout: 15_000 }).toBe(1)
+                return queued ? 'GOLF was held in the queue first (working was read after an idle answer)' : undefined
             })
         } finally {
             flush()
