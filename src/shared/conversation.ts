@@ -281,6 +281,18 @@ export interface UnsentMessage extends QueuedMessage {
     message: string
 }
 
+/** An agent that cannot reach its API and retries inside the turn: why, and which try of how many when it says. */
+export interface AgentRetry {
+    reason: string
+    attempt?: number
+    of?: number
+}
+
+/** A retry in one line, without its countdown: `Retrying 6/10 — Can't reach the API server …`. */
+export function retryWords(retry: AgentRetry): string {
+    return `Retrying${retry.attempt !== undefined ? ` ${retry.attempt}/${retry.of}` : ''} — ${retry.reason}`
+}
+
 export interface ConversationSnapshot {
     sessionId: string
     /** the session's sidebar name (an answer's «Copy for agent» names it — fb-1123 45127b82) */
@@ -306,6 +318,13 @@ export interface ConversationSnapshot {
     truncated: boolean
     /** the agent's screen shows a turn in progress */
     working: boolean
+    /**
+     * The terminal's program ended: nothing typed here reaches anyone. `host`: the terminal host took the shell down,
+     * and Enter in the terminal starts a new one there; `shell`: it ended on its own. Absent: it runs (or an older Mac).
+     */
+    exited?: 'shell' | 'host'
+    /** the agent cannot reach its API and retries inside the turn (still working); absent when it does not */
+    retry?: AgentRetry
     /** a question menu on screen, or null */
     prompt: PromptMenu | null
     /**
@@ -323,6 +342,8 @@ export interface ConversationSnapshot {
     queueHeld?: { reason: string; message: string }
     /** queued messages that did not go, oldest first (absent from a Mac that predates them) */
     unsent?: UnsentMessage[]
+    /** the queue is not going out although the agent rests: what stands in its way (input_busy · awaiting_input …) */
+    queueHeld?: { reason: string; message: string }
     /** model · effort · context, from the transcript; null before the first answer records them */
     meta: ConversationMeta | null
     /** bumps on every change, so a subscriber can skip a fetch it already has */

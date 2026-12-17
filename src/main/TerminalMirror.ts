@@ -10,7 +10,8 @@ import { SerializeAddon } from '@xterm/addon-serialize/lib/addon-serialize.js'
 import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
-import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
 import type { ResizeBufferDelta } from './TerminalEventLog'
@@ -779,12 +780,15 @@ export class TerminalMirror {
      * so a session mid-turn is not waiting, and with an input box on screen only
      * the lines under it count.
      */
-    screenStatus(id: string): { busy: boolean; question: string | null } {
+    screenStatus(id: string): { busy: boolean; question: string | null; retry?: AgentRetry } {
         const lines = this.screen(id)
         const under = linesUnderInputBox(lines)
         const region = questionRegion(under)
         const asked = showsQuestion(region)
-        if (screenShowsBusy(asked && under === lines ? region : lines)) return { busy: true, question: null }
+        if (screenShowsBusy(asked && under === lines ? region : lines)) {
+            const retry = screenRetry(lines)
+            return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
+        }
         return { busy: false, question: asked ? questionLine(region) : null }
     }
 

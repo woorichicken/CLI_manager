@@ -941,6 +941,11 @@ export class TerminalManager {
         return this.terminals.has(id)
     }
 
+    /** The terminal host took this session's shell down: Enter in it starts a new shell under its history. */
+    awaitsNewShell(id: string): boolean {
+        return this.hostLost.has(id) || (this.remoteFailed.has(id) && !this.terminals.has(id))
+    }
+
     /** Ids of every terminal with a live pty. */
     listTerminalIds(): string[] {
         return [...this.terminals.keys()]

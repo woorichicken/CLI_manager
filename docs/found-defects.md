@@ -63,13 +63,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: pty-daemon-develop-1206 3단계(T415 `T415_TAP` 녹화에 1049h).
 - Fix direction: 사람이 정할 것 — 그대로 둘지, 세션 시작 명령에 `--settings '{"tui":"default"}'` 를 권할지.
 
-### 🐛 Chat — Stop 이 숨긴 프롬프트만 남은 대화는 여전히 빈 칸
-- Date: 2026-12-07
-- Where: `src/renderer/src/components/ChatView/chatLib.ts` `turnsFilteredOut` — 거르기(Mine·Agents·Settings Hide)가 숨긴 턴만 센다.
-- What: 읽힌 턴이 Stop 으로 답 전에 멈춘 프롬프트(`stoppedPromptTurns`·`returnedPromptTurns`)뿐이면 안내도 「No conversation yet」도 없이 빈 칸이다. 끌 거르기가 없어 이번 안내 대상이 아니다.
-- Surfaced by: fb-1206 7eb79e75(T388 「only Stop hides it」 — null 을 고정).
-- Fix direction: 그 경우 `NoTurnsYet` 을 그린다(멈춘 프롬프트는 입력칸에 돌아가 있으니 「아직 대화 없음」이 맞다).
-
 ### 🐛 What's new 카드 — Show me 가 연 페이지가 늦게 키보드를 가져가면 ←/→ 가 카드에 안 간다
 - Date: 2026-12-07
 - Where: `src/renderer/src/components/WhatsNew/WhatsNewCard.tsx` `REFOCUS_DELAY_MS`(60) + 두 프레임 뒤 Got it 에 포커스.
@@ -83,13 +76,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: 설치(최대 180초) 중 Settings 를 닫으면 훅이 언마운트되어 다시 열 때 진행 표시가 없다. Install 을 누르면 main 이 `busy` 로 거절하고 「An install is already running.」 — 끝나면 창 포커스·다시 열기에 Installed 로 바뀐다.
 - Surfaced by: onboarding-1206 r2 독립 리뷰.
 - Fix direction: `onboarding-ai-status` 가 main 의 진행 중 설치(에이전트)를 함께 돌려주고 훅이 그걸로 「Installing…」을 그린다.
-
-### 🐛 Chat — 세션을 연 직후 0.15초 안에 끌어 고른 글이 지워진다
-- Date: 2026-12-04
-- Where: `src/renderer/src/components/ChatView/Composer.tsx` `FOCUS_DELAY_MS`(150) 뒤 입력칸 자동 포커스.
-- What: Chat 을 연 뒤 0.15초 안에 답 글(인라인 code 포함)을 끌어 고르면, 늦게 오는 입력칸 포커스가 문서 선택을 지운다. 사람 손으로는 드물다 — 열자마자 끄는 경우만.
-- Surfaced by: fb-1204 62653864(T292 작성 중 — 시험은 1초 기다린 뒤 끈다).
-- Fix direction: 포커스 직전에 `window.getSelection()` 이 Chat 글 안에 펼쳐져 있으면(접힌 선택 아님) 포커스를 건너뛴다.
 
 ### 🐛 Settings › Plugins 「Open in a tab」 — 아무것도 안 바꿨는데 「Save or Cancel your other changes」 로 Settings 가 남는다
 - Date: 2026-12-03

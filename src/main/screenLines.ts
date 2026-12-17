@@ -1,3 +1,5 @@
+import type { AgentRetry } from '../shared/conversation'
+
 /**
  * Reading text off a terminal screen. Pure functions over rows of text, kept
  * apart from TerminalMirror so they can be tested without a pty.
@@ -163,6 +165,59 @@ function promptBox(rows: readonly string[]): { top: number; bottom: number; firs
     const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
     if (first === undefined || !/^\s*[❯>›]/.test(first) || rest.some((row) => !/^\s/.test(row))) return null
     return { top, bottom, first: first.trimStart() }
+}
+
+/**
+ * Claude Code's spinner row while it retries a request (2.1.351, recorded 2026-12-17 against an unreachable API):
+ * `✻ Can't reach the API server — check your internet or DNS (ENOTFOUND) · retrying in 18s · attempt 6/10`.
+ */
+const CLAUDE_RETRY_ROW = /^\s*[·✢✳✶✻✽*]\s+(.+?)\s+·\s+retrying in [^·]*·\s+attempt (\d+)\/(\d+)\s*$/
+/**
+ * Codex's status row while it reconnects (0.177.3, recorded the same day): `• Reconnecting... waiting for network
+ * (6s • esc to interrupt)`, the reason on the rows under it (`  └ Connection failed: error sending request`).
+ */
+const CODEX_RECONNECT_ROW = /^\s*[•◦]\s+Reconnecting\.\.\.\s*(?:(\d+)\/(\d+))?(.*)$/
+const CODEX_DETAIL_ROW = /^\s+└\s+(.+?)\s*$/
+/** How many rows a wrapped retry row or reason may take in a narrow pane (Claude 2.1.351 at 70 columns: two). */
+const RETRY_WRAP_ROWS = 4
+
+/** A row an agent wrapped from the one above: indented (its spinner and status rows start at the edge), not a `└` row. */
+function continuesAbove(row: string): boolean {
+    return /^\s+\S/.test(row) && !CODEX_DETAIL_ROW.test(row)
+}
+
+/**
+ * The agent retries its API request: read only from the rows right above its input box, where the spinner sits — the
+ * same words quoted in an answer further up are no retry. A narrow pane wraps the row (Claude 2.1.351 at 70 columns
+ * puts `· retrying in 15s · attempt 6/10` on an indented second row), so a few indented rows are read as one. The
+ * caller asks only while the screen shows a turn at work. The countdown is left out: it changes every second, and a
+ * reader would announce each one.
+ */
+export function screenRetry(rows: readonly string[]): AgentRetry | null {
+    const box = promptBox(rows)
+    if (!box) return null
+    let row = box.top - 1
+    while (row >= 0 && rows[row].trim() === '') row--
+    const joinedFrom = (first: number, last: number): string => rows.slice(first, last + 1).map((text, at) => (at === 0 ? text.trimEnd() : text.trim())).join(' ')
+    let first = row
+    while (first > 0 && row - first < RETRY_WRAP_ROWS - 1 && continuesAbove(rows[first])) first--
+    const claude = CLAUDE_RETRY_ROW.exec(joinedFrom(first, row))
+    if (claude) return { reason: claude[1].trim(), attempt: Number(claude[2]), of: Number(claude[3]) }
+    const details: string[] = []
+    let end = row
+    while (end >= 0 && details.length < RETRY_WRAP_ROWS) {
+        let start = end
+        while (start > 0 && end - start < RETRY_WRAP_ROWS - 1 && continuesAbove(rows[start])) start--
+        const detail = CODEX_DETAIL_ROW.exec(joinedFrom(start, end))
+        if (!detail) break
+        details.unshift(detail[1])
+        end = start - 1
+    }
+    const codex = CODEX_RECONNECT_ROW.exec(rows[end] ?? '')
+    if (!codex) return null
+    const said = codex[3].replace(/\([^()]*\)\s*$/, '').trim()
+    const reason = details[0] ?? (said || 'Reconnecting')
+    return { reason, ...(codex[1] ? { attempt: Number(codex[1]), of: Number(codex[2]) } : {}) }
 }
 
 /**

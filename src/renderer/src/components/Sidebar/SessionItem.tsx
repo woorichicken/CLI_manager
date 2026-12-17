@@ -52,7 +52,8 @@ export const SCREEN_STATUS_COLORS = {
 } as const
 
 /** A status dot's tooltip (the sidebar row and the session tab show the same words). */
-export function screenStatusTitle(status: { state: string; question?: string; error?: string }): string {
+export function screenStatusTitle(status: { state: string; question?: string; error?: string; retry?: string }): string {
+    if (status.state === 'working' && status.retry) return status.retry
     if (status.state === 'waiting') return `Waiting for you${status.question ? ` — ${status.question}` : ''}`
     if (status.state === 'error') return `Turn ended on an error — ${(status.error ?? 'API Error').replace(/^API Error:\s*/, '')}`
     if (status.state === 'done') return 'Finished — not viewed yet'
