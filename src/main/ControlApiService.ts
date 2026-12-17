@@ -69,6 +69,8 @@ import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cl
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotService } from './BotService'
+import type { BotTidyResult, BotUndoResult } from './botMemory'
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { hookSaysRunning } from './hookRunning'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
@@ -1644,6 +1646,18 @@ export class ControlApiService {
 
     wakeBot(name: string, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
         return this.botService().wake(name, prompt, 'api', origin)
+    }
+
+    botMemory(name: string): { memory: BotMemoryView } {
+        return { memory: this.botService().memory(name) }
+    }
+
+    tidyBotMemory(name: string, input: { draft?: unknown; dry?: boolean }): Promise<BotTidyResult> {
+        return this.botService().tidyMemory(name, input)
+    }
+
+    undoBotMemoryTidy(name: string): Promise<BotUndoResult> {
+        return this.botService().undoMemoryTidy(name)
     }
 
     async setSessionBot(sessionId: string, bot: unknown): Promise<ApiSession> {

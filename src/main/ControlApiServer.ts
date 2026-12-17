@@ -519,6 +519,15 @@ export class ControlApiServer {
             route('GET', '/v1/bots', () => service.listBots()),
             route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
             route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
+            route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
+            route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
+                const dry = query.get('dry')
+                if (dry !== null && dry !== '1' && dry !== '0' && dry !== 'true' && dry !== 'false') {
+                    throw new ControlApiError(400, 'bad_request', 'dry is 1 or 0.')
+                }
+                return service.tidyBotMemory(params.name, { ...('draft' in body ? { draft: body.draft } : {}), dry: dry === '1' || dry === 'true' })
+            }),
+            route('POST', '/v1/bots/:name/memory/undo', ({ params }) => service.undoBotMemoryTidy(params.name)),
             route('POST', '/v1/sessions/:id/release', ({ params }) => {
                 service.releaseSession(params.id)
                 return { ok: true }
@@ -689,7 +698,7 @@ export class ControlApiServer {
         }
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
-            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, prompt: body.prompt, missed: body.missed, enabled: body.enabled
+            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),

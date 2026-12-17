@@ -35,13 +35,23 @@ export interface CronJob {
     loopProjectId?: string
     /** mode bot: the bot to wake (its home folder's name). */
     bot?: string
+    /**
+     * mode bot: `tidy` wakes the bot with BOT_TIDY_PROMPT (src/shared/botMemoryTidy.ts) instead of `prompt` — it writes
+     * a tidy-up draft of its MEMORY.md and the app checks and writes it. Absent: the prompt.
+     */
+    task?: CronBotTask
+    /** `prompt` is empty for a tidy job. */
     prompt: string
     missed: CronMissed
     createdAt: number
     updatedAt: number
     /** Who made it: 'app' from the window, or the Control API client name — such a job runs only while the API is on. */
     createdBy: string
+    /** Why Autocron switched it off itself (a tidy job that failed BOT_TIDY_FAILURE_LIMIT times in a row); cleared when it is switched on. */
+    stoppedReason?: string
 }
+
+export type CronBotTask = 'tidy'
 
 /**
  * - started: the session was opened / the loop received the prompt
@@ -109,6 +119,8 @@ export interface CronInput {
     cwd?: unknown
     loopProjectId?: unknown
     bot?: unknown
+    /** `"tidy"`, or null / `"prompt"` for the prompt. */
+    task?: unknown
     prompt?: unknown
     missed?: unknown
     enabled?: unknown

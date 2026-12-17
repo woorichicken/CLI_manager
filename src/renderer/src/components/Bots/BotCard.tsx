@@ -4,6 +4,8 @@ import { pressAction } from '../../utils/sessionPeek'
 import { hasPrimaryModifier } from '../../utils/platform'
 import { wakePromptProblem, type BotItemRef, type BotState } from '../../utils/bots'
 import { BoardStatusIcon, BOARD_STATE_LABELS } from '../Board/BoardCard'
+import type { BotMemoryView } from '../../../../shared/botMemoryTidy'
+import { BotMemoryLine } from './BotMemoryLine'
 
 export interface BotCardModel {
     name: string
@@ -14,6 +16,7 @@ export interface BotCardModel {
     openItems: number
     needsYou: number
     upNext: BotItemRef[]
+    memory: BotMemoryView | null
 }
 
 const BUTTON = 'h-6 px-2 flex items-center gap-1 rounded border border-white/10 text-[11px] text-gray-300 hover:bg-white/10 disabled:opacity-40'
@@ -22,6 +25,8 @@ interface BotCardProps {
     bot: BotCardModel
     /** A press on the session's name: beside the tab (a click) or going there (⌘ Click, Enter). */
     onSession: (id: string, go: boolean) => void
+    /** Reads the bots folder again (after an Undo on the memory line). */
+    onReload: () => void
 }
 
 /**
@@ -30,7 +35,7 @@ interface BotCardProps {
  * bot the one way bots are woken (BotService.wake — resume or a new conversation in its home). Home folder shows the
  * folder in Finder.
  */
-export function BotCard({ bot, onSession }: BotCardProps): React.ReactElement {
+export function BotCard({ bot, onSession, onReload }: BotCardProps): React.ReactElement {
     const [waking, setWaking] = useState(false)
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
@@ -104,6 +109,7 @@ export function BotCard({ bot, onSession }: BotCardProps): React.ReactElement {
                     </ul>
                 )}
             </div>
+            <BotMemoryLine name={bot.name} memory={bot.memory} onChanged={onReload} />
             <div className="flex flex-wrap items-center gap-1.5">
                 {bot.sessionId ? (
                     <button type="button" data-bot-open-session className={BUTTON} onClick={() => onSession(bot.sessionId!, true)}>

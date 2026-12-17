@@ -39,7 +39,7 @@ export function botHome(root: string, name: string): string {
 }
 
 /** A plain file — a link is not followed (it could point anywhere). */
-function isPlainFile(path: string): boolean {
+export function isPlainFile(path: string): boolean {
     try {
         return lstatSync(path).isFile()
     } catch {
@@ -47,7 +47,7 @@ function isPlainFile(path: string): boolean {
     }
 }
 
-function isPlainDirectory(path: string): boolean {
+export function isPlainDirectory(path: string): boolean {
     try {
         return lstatSync(path).isDirectory()
     } catch {
@@ -91,7 +91,7 @@ export type CreateBotResult =
     | { ok: false; code: 'bad_name' | 'bad_request' | 'bot_exists'; message: string }
 
 /** Anything at the path, a dangling link included. */
-function entryExists(path: string): boolean {
+export function entryExists(path: string): boolean {
     try {
         lstatSync(path)
         return true

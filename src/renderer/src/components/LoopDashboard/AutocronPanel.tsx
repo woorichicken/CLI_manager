@@ -96,6 +96,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     const [cwd, setCwd] = useState(initial?.cwd ?? '')
     const [loopProjectId, setLoopProjectId] = useState(initial?.loopProjectId ?? loopProjects[0]?.id ?? '')
     const [bot, setBot] = useState(initial?.bot ?? '')
+    const [task, setTask] = useState<'prompt' | 'tidy'>(initial?.task === 'tidy' ? 'tidy' : 'prompt')
     const [prompt, setPrompt] = useState(initial?.prompt ?? '')
     const [schedule, setSchedule] = useState(initial?.schedule ?? '0 8 * * *')
     const [policy, setPolicy] = useState<MissedPolicy>(initial?.missed.policy ?? DEFAULT_MISSED.policy)
@@ -106,7 +107,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
     useEffect(() => {
         setError(null)
-    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, bot, prompt, schedule, policy, withinHours])
+    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, bot, task, prompt, schedule, policy, withinHours])
 
     const preview = useMemo(() => {
         const parsed = parseCron(schedule)
@@ -129,11 +130,11 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
             name,
             mode,
             schedule,
-            prompt,
+            ...(mode === 'bot' && task === 'tidy' ? {} : { prompt }),
             missed: { policy, withinMinutes },
             ...(mode === 'new'
                 ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
-                : mode === 'attach' ? { loopProjectId } : { bot })
+                : mode === 'attach' ? { loopProjectId } : { bot, task })
         }
         const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)
         setSaving(false)
@@ -211,7 +212,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                         </div>
                     </>
                 ) : mode === 'bot' ? (
-                    <AutocronBotField value={bot} onChange={setBot} label={label} field={field} />
+                    <AutocronBotField value={bot} onChange={setBot} task={task} onTask={setTask} label={label} field={field} />
                 ) : (
                     <div>
                         <span className={label}>Loop</span>
@@ -227,10 +228,12 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                     </div>
                 )}
 
-                <div>
-                    <span className={label}>Prompt</span>
-                    <textarea className={`${field} h-24 font-mono`} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="/content-plan work next" data-testid="autocron-prompt" />
-                </div>
+                {!(mode === 'bot' && task === 'tidy') && (
+                    <div>
+                        <span className={label}>Prompt</span>
+                        <textarea className={`${field} h-24 font-mono`} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="/content-plan work next" data-testid="autocron-prompt" />
+                    </div>
+                )}
 
                 <div>
                     <span className={label}>When</span>
@@ -349,7 +352,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
 
     const what = cron.mode === 'new'
         ? `New ${cron.template ? `"${cron.template}"` : cron.agent} session in ${cron.cwd}`
-        : cron.mode === 'bot' ? `Wakes the bot "${cron.bot}"` : 'Types into a loop'
+        : cron.mode === 'bot' ? (cron.task === 'tidy' ? `Tidies the memory of the bot "${cron.bot}"` : `Wakes the bot "${cron.bot}"`) : 'Types into a loop'
     const btn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-50'
 
     // the job's name, buttons, problem line and the Details · Chat switch — shown above either view
@@ -410,7 +413,7 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
                 <dd className="text-gray-300 min-w-0 break-words" data-testid="autocron-made-by">
                     {cron.createdBy === 'app' ? 'This app' : `Control API client "${cron.createdBy}" — runs only while the API is on`}
                 </dd>
-                <dt className="text-gray-500 whitespace-nowrap">Prompt</dt><dd className="text-gray-300 font-mono min-w-0 whitespace-pre-wrap break-words">{cron.prompt}</dd>
+                <dt className="text-gray-500 whitespace-nowrap">Prompt</dt><dd className="text-gray-300 font-mono min-w-0 whitespace-pre-wrap break-words">{cron.task === 'tidy' ? 'Tidy memory — the tidy-up request' : cron.prompt}</dd>
             </dl>
 
             <h3 className="mt-6 mb-2 text-[11px] uppercase tracking-wide text-gray-500">Runs</h3>

@@ -63,7 +63,8 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
             state: botState(sessionId, stateOf),
             openItems: openItemCount(items, bot.name),
             needsYou: items.filter((item) => item.bot === bot.name && item.state === 'needs_you').length,
-            upNext: upNext(items, bot.name)
+            upNext: upNext(items, bot.name),
+            memory: bot.memory ?? null
         }
     }), [bots, sessions, sessionById, stateOf, items])
 
@@ -164,7 +165,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
                         )}
                         {cards.length > 0 && (
                             <section data-bots-cards className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${CARD_MIN_WIDTH_PX}px, 100%), 1fr))` }}>
-                                {cards.map((card) => <BotCard key={card.name} bot={card} onSession={onSession} />)}
+                                {cards.map((card) => <BotCard key={card.name} bot={card} onSession={onSession} onReload={reload} />)}
                             </section>
                         )}
                     </div>

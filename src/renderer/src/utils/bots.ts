@@ -106,9 +106,23 @@ export function botSessionId(bot: string, sessions: ReadonlyArray<{ id: string; 
     return sessions.find((session) => session.bot === bot)?.id ?? null
 }
 
-/** Same bots, homes and sessions — a refresh that brings nothing new keeps the old list (no render). */
+function sameMemory(a: BotView['memory'] | undefined, b: BotView['memory'] | undefined): boolean {
+    if (!a || !b) return a === b
+    return (
+        a.lines === b.lines &&
+        a.tidiedAt === b.tidiedAt &&
+        a.canUndo === b.canUndo &&
+        a.changedSinceTidy === b.changedSinceTidy &&
+        (a.lastRefusal?.at ?? null) === (b.lastRefusal?.at ?? null)
+    )
+}
+
+/** Same bots, homes, sessions and memory — a refresh that brings nothing new keeps the old list (no render). */
 export function sameBots(a: readonly BotView[], b: readonly BotView[]): boolean {
-    return a.length === b.length && a.every((bot, i) => bot.name === b[i].name && bot.home === b[i].home && bot.sessionId === b[i].sessionId)
+    return (
+        a.length === b.length &&
+        a.every((bot, i) => bot.name === b[i].name && bot.home === b[i].home && bot.sessionId === b[i].sessionId && sameMemory(bot.memory, b[i].memory))
+    )
 }
 
 /** Why a wake cannot go yet, or null. One line, not empty. */

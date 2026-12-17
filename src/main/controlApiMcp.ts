@@ -758,6 +758,25 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'bot_memory_tidy',
+        description:
+            "Tidy a bot's MEMORY.md from a draft: { keep: [lines kept], merge: [{ from: [lines], into: \"YYYY-MM-DD one line\" }], retire: [lines moved to memory/archive.md], add: [\"YYYY-MM-DD new line\", at most 6] }. Without draft, the bot's .climanager/tidy/draft.json is read. Every dated line goes in exactly one of keep, merge.from or retire; lines without a date are the owner's and stay. Refused when it names a line not in MEMORY.md, touches an owner's line, takes out more than a fifth, adds back a line retired in the last 14 days, or writes something that looks like a secret. dry: check only. The app writes the file — one Undo puts it back.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot.' },
+                draft: { type: 'object', description: 'The draft. Omit to read the bot\'s .climanager/tidy/draft.json.' },
+                dry: { type: 'boolean', description: 'Check and show what would change; write nothing.' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_memory_undo',
+        description: "Undo a bot's last memory tidy-up: MEMORY.md back as it was (byte for byte) and the lines it moved to the archive taken out. Refused when MEMORY.md changed after it, and after one undo.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot.' } }, required: ['name'] }
+    },
+    {
         name: 'set_session_bot',
         description: "Mark a session as a bot's session (one session per bot), or clear the mark with bot null. Separate from set_session_labels.",
         inputSchema: {
@@ -1314,6 +1333,14 @@ async function callTool(
             return JSON.stringify(service.createBot({ name: str(args, 'name', true), soul: str(args, 'soul'), command: str(args, 'command') }), null, 1)
         case 'bot_wake':
             return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
+        case 'bot_memory_tidy':
+            return JSON.stringify(
+                await service.tidyBotMemory(str(args, 'name', true)!, { ...(args.draft !== undefined ? { draft: args.draft } : {}), dry: bool(args, 'dry') ?? false }),
+                null,
+                1
+            )
+        case 'bot_memory_undo':
+            return JSON.stringify(await service.undoBotMemoryTidy(str(args, 'name', true)!), null, 1)
         case 'set_session_bot': {
             if (!('bot' in args)) throw new InvalidParams('Give bot: a bot name, or null to clear it.')
             return JSON.stringify(await service.setSessionBot(str(args, 'session_id', true)!, args.bot), null, 1)

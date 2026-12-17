@@ -1,0 +1,160 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab } from './helpers'
+
+/**
+ * T602 — a bot tidies its memory in the app (PR 5 of the bots plan, 2026-12-17; decision 0027 «Tidying»). The bot's
+ * agent is tidy-mock: told to tidy, it reads MEMORY.md, writes .climanager/tidy/draft.json (retiring the «in progress»
+ * line, adding one) and calls the tidy route the way `clim bot tidy apply` does. In one run:
+ *
+ * 1. The Loop tab's Autocron form: Wake a bot · Task «Tidy memory» hides the prompt; Save & run now.
+ * 2. The bot gets the tidy prompt (after the preamble — a new conversation), writes the draft, the app applies it:
+ *    MEMORY.md without the retired line and with the new one, the owner's undated lines byte for byte, the line in
+ *    memory/archive.md, history/<id>.md the old file, one log line, the draft moved to applied/.
+ * 3. The Bots tab card: «Memory: N lines · tidied just now» and Undo → MEMORY.md and the archive as before, byte for byte.
+ * 4. Over the API: a second tidy, MEMORY.md edited by hand, undo → 409 memory_changed and the edit kept.
+ *
+ * Fails on the code before this change: the form has no Task field and `/v1/bots/:name/memory/tidy` is no route.
+ */
+
+const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/tidy-mock.cjs')
+const BOT = 'keeper'
+const SHOTS = process.env.T602_SHOTS
+const LABEL = process.env.T602_LABEL ?? 'after'
+
+const MEMORY = [
+    '# keeper',
+    '',
+    'Call me Hun. Short answers, please.',
+    '- Weekly report goes to the lead on Monday',
+    ...Array.from({ length: 8 }, (_, i) => `- 2026-12-${String(i + 1).padStart(2, '0')} Fact number ${i + 1} about the project`),
+    '- 2026-12-10 Release v1.53 is in progress',
+    ''
+].join('\n')
+
+interface Discovery { url: string; token: string }
+function apiFor(home: string) {
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf-8')) as Discovery
+    return async <T = any>(method: string, route: string, body?: unknown): Promise<{ status: number; json: T }> => {
+        const res = await fetch(discovery.url + route, {
+            method,
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't602' },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        })
+        const text = await res.text()
+        return { status: res.status, json: (text ? JSON.parse(text) : null) as T }
+    }
+}
+
+test.describe('T602 bot memory tidy-up', () => {
+    let ctx: LaunchResult | undefined
+    const tempDirs: string[] = []
+    const tempDir = (prefix: string) => {
+        const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+        tempDirs.push(dir)
+        return dir
+    }
+
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = undefined
+        for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+    })
+
+    test('Autocron «Tidy memory» → the bot drafts → the app writes it → the Bots tab undoes it; an edit after it blocks Undo', async () => {
+        test.setTimeout(300_000)
+        const home = tempDir('climanger-t602-home-')
+        const person = tempDir('climanger-t602-person-')
+        const bin = tempDir('climanger-t602-bin-')
+        const promptLog = path.join(bin, 'prompts.log')
+        const agent = path.join(bin, 'tidy-agent')
+        fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} "$@"\n`, { mode: 0o755 })
+        const botHome = path.join(home, 'bots', BOT)
+
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T602WS', path: person, sessions: [{ id: 't602-person', name: 'Person' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: home, TIDY_MOCK_LOG: promptLog }
+        })
+        const { page } = ctx
+        await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        const api = apiFor(home)
+        expect((await api('POST', '/v1/bots', { name: BOT, soul: 'I keep notes.', command: agent })).status).toBe(201)
+        fs.writeFileSync(path.join(botHome, 'MEMORY.md'), MEMORY)
+        expect((await api('GET', `/v1/bots/${BOT}/memory`)).json.memory).toEqual({ lines: 12, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null })
+
+        // 1. the form
+        const loop = await openLoopTab(page)
+        await loop.getByTestId('loop-tab-autocron').click()
+        await loop.getByTestId('autocron-new').click()
+        await loop.getByTestId('autocron-name').fill('T602 night tidy')
+        await loop.getByTestId('autocron-mode-bot').click()
+        await loop.getByTestId('autocron-bot').selectOption(BOT)
+        await expect(loop.getByTestId('autocron-prompt')).toHaveCount(1)
+        await loop.getByTestId('autocron-bot-task').selectOption('tidy')
+        await expect(loop.getByTestId('autocron-prompt')).toHaveCount(0)
+        await expect(loop.getByTestId('autocron-tidy-note')).toContainText('Lines without a date are never touched')
+        await loop.getByTestId('autocron-schedule').fill('0 3 * * *')
+        if (SHOTS) {
+            fs.mkdirSync(SHOTS, { recursive: true })
+            await page.screenshot({ path: path.join(SHOTS, `t602-${LABEL}-form.png`) })
+        }
+        await loop.getByTestId('autocron-save-run').click()
+        await expect(loop.getByTestId('autocron-detail')).toContainText(`Tidies the memory of the bot "${BOT}"`, { timeout: 60_000 })
+
+        // 2. the bot gets the tidy prompt and the app writes its draft
+        await expect.poll(() => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, 'utf-8') : ''), { timeout: 90_000 })
+            .toContain(`run \`clim bot tidy apply ${BOT}\``)
+        const prompt = fs.readFileSync(promptLog, 'utf-8')
+        expect(prompt.startsWith(`You are ${BOT}, a bot in CLI Manager.`)).toBe(true)
+        expect(prompt).toContain('[Memory tidy-up] Read MEMORY.md and write a tidy-up draft to .climanager/tidy/draft.json')
+        expect(prompt).toContain('Do not edit MEMORY.md yourself')
+        const log = path.join(botHome, '.climanager/tidy/log.jsonl')
+        await expect.poll(() => fs.existsSync(log), { timeout: 60_000 }).toBe(true)
+        const [entry] = fs.readFileSync(log, 'utf-8').trim().split('\n').map((line) => JSON.parse(line))
+        expect(entry).toMatchObject({ kind: 'apply', retired: ['- 2026-12-10 Release v1.53 is in progress'], linesBefore: 12, linesAfter: 12 })
+        const after = fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')
+        expect(after).not.toContain('Release v1.53 is in progress')
+        expect(after).toMatch(/^- \d{4}-\d{2}-\d{2} Tidied by the mock$/m)
+        expect(after.startsWith('# keeper\n\nCall me Hun. Short answers, please.\n- Weekly report goes to the lead on Monday\n')).toBe(true)
+        expect(fs.readFileSync(path.join(botHome, 'memory/archive.md'), 'utf-8')).toMatch(/^# Archive\n- 2026-12-10 Release v1\.53 is in progress · retired \d{4}-\d{2}-\d{2}\n$/)
+        expect(fs.readFileSync(path.join(botHome, entry.history), 'utf-8')).toBe(MEMORY)
+        expect(fs.existsSync(path.join(botHome, '.climanager/tidy/draft.json'))).toBe(false)
+        expect(fs.existsSync(path.join(botHome, `.climanager/tidy/applied/${entry.id}.json`))).toBe(true)
+
+        // 3. the Bots tab: the memory line and Undo
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('climanager:open-app-page-tab', { detail: { id: 'app:bots', title: 'Bots' } })))
+        const card = page.locator(`[data-bots-page] [data-bot-card="${BOT}"]`)
+        await expect(card.locator('[data-bot-memory-summary]')).toHaveText('Memory: 12 lines · tidied just now', { timeout: 15_000 })
+        if (SHOTS) await card.screenshot({ path: path.join(SHOTS, `t602-${LABEL}-card.png`) })
+        await card.locator('[data-bot-memory-undo]').click()
+        await expect(card.locator('[data-bot-memory-message]')).toHaveText('Undone — 12 lines.')
+        expect(fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')).toBe(MEMORY)
+        expect(fs.existsSync(path.join(botHome, 'memory/archive.md'))).toBe(false)
+        await expect(card.locator('[data-bot-memory-summary]')).toHaveText('Memory: 12 lines · never tidied', { timeout: 15_000 })
+        await expect(card.locator('[data-bot-memory-undo]')).toHaveCount(0)
+
+        // 4. a hand edit after a tidy-up blocks Undo
+        const draft = {
+            keep: MEMORY.split('\n').filter((line) => /^- \d{4}-/.test(line) && !line.includes('in progress')),
+            retire: ['- 2026-12-10 Release v1.53 is in progress'],
+            add: []
+        }
+        const dry = await api('POST', `/v1/bots/${BOT}/memory/tidy?dry=1`, { draft })
+        expect(dry.json).toMatchObject({ dry: true, applied: false, linesAfter: 11 })
+        expect(fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')).toBe(MEMORY)
+        const applied = await api('POST', `/v1/bots/${BOT}/memory/tidy`, { draft })
+        expect(applied.json).toMatchObject({ applied: true, linesAfter: 11 })
+        const refused = await api('POST', `/v1/bots/${BOT}/memory/tidy`, { draft: { ...draft, retire: ['Call me Hun. Short answers, please.'] } })
+        expect(refused).toMatchObject({ status: 400, json: { error: { code: 'person_line' } } })
+        await expect(card.locator('[data-bot-memory-refused="person_line"]')).toBeVisible({ timeout: 15_000 })
+        const edited = `${fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')}- 2026-12-17 Added by hand\n`
+        fs.writeFileSync(path.join(botHome, 'MEMORY.md'), edited)
+        const undo = await api('POST', `/v1/bots/${BOT}/memory/undo`)
+        expect(undo).toMatchObject({ status: 409, json: { error: { code: 'memory_changed' } } })
+        expect(fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')).toBe(edited)
+        expect((await api('GET', `/v1/bots/${BOT}/memory`)).json.memory).toMatchObject({ canUndo: false, changedSinceTidy: true })
+        await expect(card.locator('[data-bot-memory-undo]')).toHaveCount(0, { timeout: 15_000 })
+    })
+})

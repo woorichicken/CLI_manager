@@ -1,3 +1,4 @@
+import type { BotMemoryView } from './botMemoryTidy'
 import type { ChecklistAssignee, ChecklistItem } from './types'
 
 /**
@@ -202,4 +203,6 @@ export interface BotView {
     /** Checklist items assigned to it that are not done or canceled. */
     openItems: number
     needsYou: number
+    /** MEMORY.md's size and its last tidy-up; null when the home's files could not be read (a link). */
+    memory: BotMemoryView | null
 }

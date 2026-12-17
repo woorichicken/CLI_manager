@@ -1,6 +1,8 @@
 import { botCommandProgram, isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
+import { botMemoryView, tidyBotMemory, undoBotMemoryTidy, type BotTidyResult, type BotUndoResult } from './botMemory'
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 
 /** The parts of a stored session a bot needs. */
 export interface BotSessionInfo {
@@ -92,7 +94,33 @@ export class BotService {
     view(name: string): BotView {
         const root = this.deps.root()
         const counts = this.deps.itemCounts(name)
-        return { name, home: botHome(root, name), sessionId: this.sessionOf(name)?.id ?? null, openItems: counts.open, needsYou: counts.needsYou }
+        const home = botHome(root, name)
+        return { name, home, sessionId: this.sessionOf(name)?.id ?? null, openItems: counts.open, needsYou: counts.needsYou, memory: this.memoryOrNull(home) }
+    }
+
+    private memoryOrNull(home: string): BotMemoryView | null {
+        try {
+            return botMemoryView(home)
+        } catch {
+            return null
+        }
+    }
+
+    /** MEMORY.md's size and its last tidy-up. */
+    memory(name: unknown): BotMemoryView {
+        const bot = this.requireBot(name)
+        return botMemoryView(botHome(this.deps.root(), bot))
+    }
+
+    /** Checks a tidy-up draft and, unless dry, writes it (src/main/botMemory.ts) — one at a time per bot, apart from its wakes. */
+    tidyMemory(name: unknown, input: { draft?: unknown; dry?: boolean }): Promise<BotTidyResult> {
+        const bot = this.requireBot(name)
+        return this.onLane(`${bot}#memory`, () => tidyBotMemory(botHome(this.deps.root(), bot), { ...input, now: this.now() }))
+    }
+
+    undoMemoryTidy(name: unknown): Promise<BotUndoResult> {
+        const bot = this.requireBot(name)
+        return this.onLane(`${bot}#memory`, () => undoBotMemoryTidy(botHome(this.deps.root(), bot), this.now()))
     }
 
     list(): { root: string; bots: BotView[] } {

@@ -4844,6 +4844,14 @@ app.whenReady().then(async () => {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
         }
     })
+    ipcMain.handle('undo-bot-memory-tidy', async (_e, name: unknown): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => {
+        try {
+            const undone = await controlApiService.undoBotMemoryTidy(String(name))
+            return { ok: true, lines: undone.lines }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     ipcMain.handle('set-session-bot', async (_e, sessionId: unknown, bot: unknown) => {
         try {
             await controlApiService.setSessionBot(String(sessionId), bot === null ? null : String(bot))

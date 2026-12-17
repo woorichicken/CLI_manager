@@ -1,0 +1,204 @@
+import { test, expect } from '@playwright/test'
+import {
+    BOT_TIDY_MAX_NEW,
+    BOT_TIDY_READD_MS,
+    BOT_TIDY_TARGET_LINES,
+    botTidyPrompt,
+    checkBotTidyDraft,
+    readBotTidyDraft,
+    sameFact,
+    type BotTidyDraft
+} from '../../src/shared/botMemoryTidy'
+import { looksSecret } from '../../src/main/botMemory'
+
+/**
+ * T600 — the tidy-up draft check (PR 5 of the bots plan, 2026-12-17; decision 0027 «Tidying»), without Electron:
+ * an owner's line (no date) is kept and may not be retired or merged; a line not in MEMORY.md, a line handled twice
+ * or a dated line left out is refused; at most six new lines, each dated; at most a fifth taken out (down to the
+ * 60-line target past it); a secret is refused; a line retired in the last 14 days does not come back (Orca's 0.8
+ * key-word similarity). The expected numbers are computed from the same inputs, not by hand.
+ */
+
+const DAY = 24 * 60 * 60 * 1000
+const NOW = Date.UTC(2026, 11, 17, 3, 0)
+
+function memory(lines: string[]): string {
+    return `${lines.join('\n')}\n`
+}
+
+const FILLER = Array.from({ length: 6 }, (_, i) => `- 2026-12-0${i + 1} Filler fact ${i + 1}`)
+
+const BASE = memory([
+    '# Notes',
+    '',
+    'Call me Hun — no honorifics.',
+    '- Prefers short replies',
+    '- 2026-12-16 The release goes out on Fridays',
+    '- 2026-12-15 Deploy of v1.52 is in progress',
+    '- 2026-12-14 The staging database is called stage-2',
+    '- 2026-12-13 The staging database is named stage-2',
+    ...FILLER
+])
+
+const DATED = [
+    '- 2026-12-16 The release goes out on Fridays',
+    '- 2026-12-15 Deploy of v1.52 is in progress',
+    '- 2026-12-14 The staging database is called stage-2',
+    '- 2026-12-13 The staging database is named stage-2'
+]
+
+function draft(partial: Partial<BotTidyDraft>): BotTidyDraft {
+    return { keep: [], merge: [], retire: [], add: [], ...partial }
+}
+
+/** A draft for BASE: its filler lines kept, so a test speaks only of the four that matter. */
+function forBase(partial: Partial<BotTidyDraft>): BotTidyDraft {
+    return draft({ ...partial, keep: [...FILLER, ...(partial.keep ?? [])] })
+}
+
+const check = (text: string, d: BotTidyDraft, retired: { line: string; at: number }[] = []) => checkBotTidyDraft(text, d, { looksSecret, retired, now: NOW })
+
+function refusal(result: ReturnType<typeof check>): string {
+    return result.ok ? 'ok' : result.refusal.code
+}
+
+test.describe('T600 bot memory tidy-up check', () => {
+    test('a good draft: retire one, merge two, add one — owner lines stay byte for byte, the new line goes above the dated lines', () => {
+        const result = check(
+            BASE,
+            forBase({
+                keep: ['2026-12-16 The release goes out on Fridays'],
+                retire: ['- 2026-12-15 Deploy of v1.52 is in progress'],
+                merge: [{ from: [DATED[2], DATED[3]], into: '2026-12-14 The staging database is stage-2' }],
+                add: ['2026-12-17 Likes a summary table first']
+            })
+        )
+        expect(result.ok).toBe(true)
+        if (!result.ok) return
+        expect(result.plan.text).toBe(
+            memory([
+                '# Notes',
+                '',
+                'Call me Hun — no honorifics.',
+                '- Prefers short replies',
+                '- 2026-12-17 Likes a summary table first',
+                '- 2026-12-16 The release goes out on Fridays',
+                '- 2026-12-14 The staging database is stage-2',
+                ...FILLER
+            ])
+        )
+        expect(result.plan.retired).toEqual([DATED[1]])
+        expect(result.plan.mergedAway).toEqual([DATED[2], DATED[3]])
+        expect(result.plan.added).toEqual(['- 2026-12-17 Likes a summary table first', '- 2026-12-14 The staging database is stage-2'])
+        expect(result.plan.merged).toEqual({ groups: 1, lines: 2 })
+        expect(result.plan.linesBefore).toBe(7 + FILLER.length)
+        expect(result.plan.linesAfter).toBe(6 + FILLER.length)
+        expect(result.plan.warnings).toEqual([])
+    })
+
+    test('owner lines: keeping one is fine, retiring or merging one is refused', () => {
+        const keepAll = { keep: [...DATED, 'Call me Hun — no honorifics.', '- Prefers short replies'] }
+        expect(refusal(check(BASE, forBase(keepAll)))).toBe('ok')
+        expect(refusal(check(BASE, draft(keepAll)))).toBe('unhandled')
+        expect(refusal(check(BASE, forBase({ keep: DATED, retire: ['- Prefers short replies'] })))).toBe('person_line')
+        expect(refusal(check(BASE, forBase({ keep: DATED.slice(1), merge: [{ from: [DATED[0], 'Call me Hun — no honorifics.'], into: '2026-12-17 x' }] })))).toBe('person_line')
+    })
+
+    test('lines not in MEMORY.md, handled twice, or left out are refused', () => {
+        expect(refusal(check(BASE, forBase({ keep: [...DATED, '2026-12-01 Something it never said'] })))).toBe('not_in_memory')
+        expect(refusal(check(BASE, forBase({ keep: DATED, retire: [DATED[0]] })))).toBe('twice')
+        expect(refusal(check(BASE, forBase({ keep: [...DATED, DATED[1]] })))).toBe('twice')
+        const left = check(BASE, forBase({ keep: DATED.slice(0, 3) }))
+        expect(refusal(left)).toBe('unhandled')
+        if (!left.ok) expect(left.refusal.lines).toEqual([DATED[3].slice(2)])
+    })
+
+    test('a draft line matches whatever its bullet and inner spaces', () => {
+        expect(refusal(check(BASE, forBase({ keep: ['2026-12-16  The release goes out on Fridays', '* 2026-12-15 Deploy of v1.52 is in progress', DATED[2], DATED[3]] })))).toBe('ok')
+    })
+
+    test(`new lines: at most ${BOT_TIDY_MAX_NEW}, each with a real date; merge.into too`, () => {
+        const six = Array.from({ length: BOT_TIDY_MAX_NEW }, (_, i) => `2026-12-17 New fact number ${i + 1}`)
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: six })))).toBe('ok')
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: [...six, '2026-12-17 one too many'] })))).toBe('too_many_new')
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: ['No date here'] })))).toBe('undated_new')
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: ['2026-02-30 Not a real day'] })))).toBe('undated_new')
+        expect(refusal(check(BASE, forBase({ keep: DATED.slice(0, 2), merge: [{ from: DATED.slice(2), into: 'stage-2 is staging' }] })))).toBe('undated_new')
+    })
+
+    test('at most a fifth goes in one run; past the 60-line target, down to it', () => {
+        const dated = Array.from({ length: 20 }, (_, i) => `- 2026-11-${String(i + 1).padStart(2, '0')} Fact ${i + 1}`)
+        const text = memory(dated)
+        const allowed = Math.ceil(dated.length / 5)
+        expect(refusal(check(text, draft({ keep: dated.slice(allowed), retire: dated.slice(0, allowed) })))).toBe('ok')
+        expect(refusal(check(text, draft({ keep: dated.slice(allowed + 1), retire: dated.slice(0, allowed + 1) })))).toBe('too_many_removed')
+        // a merge takes out its lines but leaves one: five merged into one is four gone
+        expect(refusal(check(text, draft({ keep: dated.slice(5), merge: [{ from: dated.slice(0, 5), into: '2026-12-17 Five facts in one' }] })))).toBe('ok')
+
+        const long = Array.from({ length: 100 }, (_, i) => `- 2026-10-${String((i % 28) + 1).padStart(2, '0')} Long fact ${i + 1}`)
+        const downTo = long.length - BOT_TIDY_TARGET_LINES
+        expect(downTo).toBeGreaterThan(Math.ceil(long.length / 5))
+        expect(refusal(check(memory(long), draft({ keep: long.slice(downTo), retire: long.slice(0, downTo) })))).toBe('ok')
+        expect(refusal(check(memory(long), draft({ keep: long.slice(downTo + 1), retire: long.slice(0, downTo + 1) })))).toBe('too_many_removed')
+        const over = check(memory(long), draft({ keep: long.slice(1), retire: long.slice(0, 1) }))
+        expect(over.ok && over.plan.warnings[0]).toContain(`over the ${BOT_TIDY_TARGET_LINES}`)
+    })
+
+    test('a new line that looks like a key is refused; a plain one is not', () => {
+        const key = ['sk', 'ant', 'api03', 'abcdefghijklmnopqrstuvwx'].join('-')
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: [`2026-12-17 The API key is ${key}`] })))).toBe('secret')
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: ['2026-12-17 DB_PASSWORD=hunter2hunter2'] })))).toBe('secret')
+        expect(refusal(check(BASE, forBase({ keep: DATED.slice(0, 2), merge: [{ from: DATED.slice(2), into: '2026-12-17 token: abcd1234efgh' }] })))).toBe('secret')
+        expect(refusal(check(BASE, forBase({ keep: DATED, add: ['2026-12-17 Keys live in 1Password, never in memory'] })))).toBe('ok')
+    })
+
+    test('a line retired in the last 14 days does not come back — the same words, or key words 0.8 alike', () => {
+        const retired = [{ line: '- 2026-12-10 The demo server runs on port 4100 behind nginx', at: NOW - 3 * DAY }]
+        const same = forBase({ keep: DATED, add: ['2026-12-17 The demo server runs on port 4100 behind nginx'] })
+        expect(refusal(check(BASE, same, retired))).toBe('readded')
+        const plural = forBase({ keep: DATED, add: ['2026-12-17 The demo servers run on port 4100 behind nginx'] })
+        expect(sameFact(retired[0].line, plural.add[0])).toBe(true)
+        expect(refusal(check(BASE, plural, retired))).toBe('readded')
+        const other = forBase({ keep: DATED, add: ['2026-12-17 The demo server moved to port 4200 behind caddy'] })
+        expect(sameFact(retired[0].line, other.add[0])).toBe(false)
+        expect(refusal(check(BASE, other, retired))).toBe('ok')
+        const viaMerge = forBase({ keep: DATED.slice(0, 2), merge: [{ from: DATED.slice(2), into: '2026-12-17 The demo server runs on port 4100 behind nginx' }] })
+        expect(refusal(check(BASE, viaMerge, retired))).toBe('readded')
+        expect(refusal(check(BASE, same, [{ ...retired[0], at: NOW - BOT_TIDY_READD_MS - 1 }]))).toBe('ok')
+        expect(refusal(check(BASE, same, [{ ...retired[0], at: NOW - BOT_TIDY_READD_MS }]))).toBe('readded')
+    })
+
+    test('the similarity boundary: four of five key words shared is 0.8 (same), three of five is not', () => {
+        const old = '- 2026-12-01 alpha bravo charlie delta echo'
+        expect(sameFact(old, '2026-12-17 alpha bravo charlie delta')).toBe(true)
+        expect(sameFact(old, '2026-12-17 alpha bravo charlie')).toBe(false)
+        expect(sameFact(old, '2026-12-17 alpha bravo charlie delta foxtrot')).toBe(false)
+    })
+
+    test('reading a draft: only keep, merge, retire, add; lists of one-line strings; a merge needs from and into', () => {
+        expect(readBotTidyDraft({ keep: ['a'] }).ok).toBe(true)
+        expect(readBotTidyDraft([]).ok).toBe(false)
+        expect(readBotTidyDraft({ keep: ['a'], notes: 'x' }).ok).toBe(false)
+        expect(readBotTidyDraft({ keep: 'a' }).ok).toBe(false)
+        expect(readBotTidyDraft({ keep: ['a\nb'] }).ok).toBe(false)
+        expect(readBotTidyDraft({ merge: [{ from: [], into: 'x' }] }).ok).toBe(false)
+        expect(readBotTidyDraft({ merge: [{ from: ['a'] }] }).ok).toBe(false)
+        expect(readBotTidyDraft({ add: [1] }).ok).toBe(false)
+    })
+
+    test('a file with no dated line: nothing to tidy but adding; Windows line ends are kept', () => {
+        const owner = 'Call me Hun\r\n- Prefers short replies\r\n'
+        const result = check(owner, draft({ add: ['2026-12-17 Likes tables'] }))
+        expect(result.ok && result.plan.text).toBe('Call me Hun\r\n- Prefers short replies\r\n- 2026-12-17 Likes tables\r\n')
+        const empty = check('', draft({}))
+        expect(empty.ok && empty.plan.text).toBe('')
+    })
+
+    test('the tidy prompt is one line, names the draft file and the bot, and says the app writes MEMORY.md', () => {
+        const prompt = botTidyPrompt('scout')
+        expect(prompt).not.toMatch(/[\r\n]/)
+        expect(prompt).toContain('.climanager/tidy/draft.json')
+        expect(prompt).toContain('clim bot tidy apply scout')
+        expect(prompt).toContain('Do not edit MEMORY.md yourself')
+    })
+})

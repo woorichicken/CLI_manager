@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react'
 import type { BotView } from '../../../../shared/bots'
 
 /** The «Bot» field of an Autocron job that wakes a bot: the bots in the bots folder, or how to make one. */
-export function AutocronBotField({ value, onChange, label, field }: { value: string; onChange: (name: string) => void; label: string; field: string }) {
+export function AutocronBotField({ value, onChange, task, onTask, label, field }: {
+    value: string
+    onChange: (name: string) => void
+    task: 'prompt' | 'tidy'
+    onTask: (task: 'prompt' | 'tidy') => void
+    label: string
+    field: string
+}) {
     const [bots, setBots] = useState<BotView[] | null>(null)
     const [root, setRoot] = useState('')
 
@@ -36,6 +43,16 @@ export function AutocronBotField({ value, onChange, label, field }: { value: str
                 </select>
             )}
             <p className="mt-1 text-[11px] text-gray-500">Typed into the bot&apos;s session, or a session opens in its home — it stays open and listed.</p>
+            <span className={`${label} mt-3`}>Task</span>
+            <select className={field} value={task} onChange={(e) => onTask(e.target.value === 'tidy' ? 'tidy' : 'prompt')} data-testid="autocron-bot-task">
+                <option value="prompt">Send a prompt</option>
+                <option value="tidy">Tidy memory</option>
+            </select>
+            {task === 'tidy' && (
+                <p className="mt-1 text-[11px] text-gray-500" data-testid="autocron-tidy-note">
+                    The bot writes a draft of its MEMORY.md; CLI Manager checks it and writes it. Lines without a date are never touched, and the Bots tab can undo the last tidy-up.
+                </p>
+            )}
         </div>
     )
 }

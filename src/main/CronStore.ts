@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
+import { CronBotTask, CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
 import { DEFAULT_MISSED, MISSED_POLICIES, MissedPolicy, parseCron, WITHIN_MINUTES_MAX } from '../shared/cron'
 import { isBotName } from '../shared/bots'
 
@@ -61,7 +61,16 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
 
     const name = text(pick('name'), 'name', CRON_NAME_MAX, creating)
     if (!name.ok) return name
-    const prompt = text(pick('prompt'), 'prompt', CRON_PROMPT_MAX, creating)
+
+    let task: CronBotTask | undefined = base?.task
+    if (input.task !== undefined) {
+        if (input.task === null || input.task === '' || input.task === 'prompt') task = undefined
+        else if (input.task === 'tidy') task = 'tidy'
+        else return { ok: false, message: 'task must be "tidy" or "prompt"' }
+    }
+    const modeAfter = input.mode !== undefined ? input.mode : (base?.mode ?? 'new')
+    const tidy = task === 'tidy' && modeAfter === 'bot'
+    const prompt = tidy ? ({ ok: true, value: '' } as const) : text(pick('prompt'), 'prompt', CRON_PROMPT_MAX, creating || (base?.task === 'tidy' && !base.prompt))
     if (!prompt.ok) return prompt
 
     let schedule = base?.schedule
@@ -115,6 +124,10 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
     } else if (!bot.value || !isBotName(bot.value)) {
         return { ok: false, message: 'a "bot" job needs bot (a bot\'s name: lowercase letters, digits and dashes)' }
     }
+    if (task === 'tidy' && mode !== 'bot') {
+        if (input.task === 'tidy') return { ok: false, message: 'task "tidy" is for a "bot" job' }
+        task = undefined
+    }
 
     return {
         ok: true,
@@ -125,8 +138,8 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
             mode,
             ...(mode === 'new'
                 ? { ...(agent.value ? { agent: agent.value } : {}), ...(template.value ? { template: template.value } : {}), cwd: cwd.value }
-                : mode === 'attach' ? { loopProjectId: loopProjectId.value } : { bot: bot.value }),
-            prompt: prompt.value ?? base!.prompt,
+                : mode === 'attach' ? { loopProjectId: loopProjectId.value } : { bot: bot.value, ...(tidy ? { task: 'tidy' as const } : {}) }),
+            prompt: tidy ? '' : (prompt.value ?? base!.prompt),
             missed
         }
     }
@@ -192,6 +205,8 @@ export class CronStore {
         // Only a new name is checked: pausing one of two old same-name jobs must still work.
         if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
         const job: CronJob = { ...before, ...checked.job, updatedAt: now }
+        if (!checked.job.task) delete job.task
+        if (job.enabled) delete job.stoppedReason
         // checkCronInput returns only the fields the job keeps, so anything else from `before` goes:
         // the other mode's fields, and the agent or template the form switched away from.
         if (job.mode === 'new') {
@@ -212,6 +227,19 @@ export class CronStore {
         if ((!before.enabled && job.enabled) || before.schedule !== job.schedule) this.setCheckedAt(id, now)
         this.onChange()
         return { ok: true, job }
+    }
+
+    /** Switches a job off by Autocron's own decision, with why (shown as the job's problem until it is switched on). */
+    stop(id: string, reason: string, now = Date.now()): CronJob | null {
+        const all = this.list()
+        const index = all.findIndex((j) => j.id === id)
+        if (index < 0) return null
+        const job: CronJob = { ...all[index], enabled: false, stoppedReason: reason, updatedAt: now }
+        const next = [...all]
+        next[index] = job
+        this.store.set(CRONS_KEY, next)
+        this.onChange()
+        return job
     }
 
     remove(id: string): boolean {

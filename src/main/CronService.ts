@@ -3,6 +3,7 @@ import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
+import { BOT_TIDY_FAILURE_LIMIT, botTidyPrompt } from '../shared/botMemoryTidy'
 
 /** How often the scheduler looks. A run is «on time» within ON_TIME_GRACE_MS (2 min) of its minute. */
 export const CRON_TICK_MS = 30_000
@@ -218,6 +219,7 @@ export class CronService {
             const run = this.deps.store.addRun({ ...base, at: this.now(), ...result })
             if (run.status === 'failed') {
                 this.deps.notify(`Autocron failed: ${job.name}`, run.note ?? '')
+                this.stopAfterFailures(job)
                 // a session that did not get its prompt needs a person (a trust question, a slow start):
                 // it must not sit out of the lists waiting for someone who cannot see it
                 if (job.mode === 'new' && run.sessionId) this.deps.background?.reveal(run.sessionId)
@@ -226,7 +228,9 @@ export class CronService {
         } catch (error) {
             const note = error instanceof Error ? error.message : String(error)
             this.deps.notify(`Autocron failed: ${job.name}`, note)
-            return this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note })
+            const run = this.deps.store.addRun({ ...base, at: this.now(), status: 'failed', note })
+            this.stopAfterFailures(job)
+            return run
         } finally {
             if (job.mode === 'new') this.startingNew--
             this.inFlight.delete(job.id)
@@ -257,10 +261,19 @@ export class CronService {
         const bots = this.deps.bots
         if (!bots) return { status: 'failed', note: 'bots are not available in this build' }
         if (!job.bot || !bots.exists(job.bot)) return { status: 'failed', note: `there is no bot "${job.bot ?? ''}"` }
-        const woke = await bots.wake(job.bot, job.prompt)
+        const woke = await bots.wake(job.bot, job.task === 'tidy' ? botTidyPrompt(job.bot) : job.prompt)
         if (!woke.promptSent) return { status: 'failed', sessionId: woke.sessionId, note: woke.note ?? 'the prompt was not sent' }
         const how = woke.status === 'typed' ? 'typed into its session' : woke.status === 'resumed' ? 'resumed its last conversation' : 'opened a session'
         return { status: 'started', sessionId: woke.sessionId, note: woke.note ? `${how} — ${woke.note}` : how }
+    }
+
+    /** A tidy job whose last BOT_TIDY_FAILURE_LIMIT runs all failed is switched off, with why (Orca's tidy-up does the same). */
+    private stopAfterFailures(job: CronJob): void {
+        if (job.task !== 'tidy') return
+        const recent = this.deps.store.runs(job.id).filter((run) => run.status !== 'missed').slice(0, BOT_TIDY_FAILURE_LIMIT)
+        if (recent.length < BOT_TIDY_FAILURE_LIMIT || recent.some((run) => run.status !== 'failed')) return
+        const reason = `switched off after ${BOT_TIDY_FAILURE_LIMIT} failed runs in a row — last: ${recent[0].note ?? 'failed'}`
+        if (this.deps.store.stop(job.id, reason, this.now())) this.deps.notify(`Autocron switched off: ${job.name}`, reason)
     }
 
     private async runAttach(job: CronJob): Promise<Pick<CronRun, 'status' | 'sessionId' | 'note'>> {
@@ -345,6 +358,7 @@ export class CronService {
         const apiOff = this.waitsForApi(job)
         let problem: string | undefined
         if (!parsed.ok) problem = parsed.message
+        else if (!job.enabled && job.stoppedReason) problem = job.stoppedReason
         else if (apiOff) problem = API_OFF_NOTE
         else if (job.mode === 'attach' && !this.deps.loops().projects.some((p) => p.id === job.loopProjectId)) {
             problem = 'the Loop project was removed'

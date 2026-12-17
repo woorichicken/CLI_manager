@@ -252,7 +252,9 @@ test.describe('T570 bots', () => {
         await expect(h.bots.setSessionBot('b', 'ops')).rejects.toMatchObject({ status: 409, code: 'bot_has_session' })
         await expect(h.bots.setSessionBot('b', 'ghost')).rejects.toMatchObject({ status: 404, code: 'bot_not_found' })
         await expect(h.bots.setSessionBot('zz', 'ops')).rejects.toMatchObject({ status: 404 })
-        expect(h.bots.list().bots).toEqual([{ name: 'ops', home: path.join(h.root, 'ops'), sessionId: 'a', openItems: 0, needsYou: 0 }])
+        expect(h.bots.list().bots).toEqual([
+            { name: 'ops', home: path.join(h.root, 'ops'), sessionId: 'a', openItems: 0, needsYou: 0, memory: { lines: 0, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
+        ])
         expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
         expect(h.sessions[0].bot).toBeUndefined()
         expect(await h.bots.setSessionBot('b', 'ops')).toEqual({ sessionId: 'b', bot: 'ops' })
