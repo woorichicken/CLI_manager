@@ -1636,7 +1636,7 @@ export class ControlApiService {
         return bots
     }
 
-    listBots(): { root: string; bots: BotView[] } {
+    listBots(): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
         return this.botService().list()
     }
 

@@ -62,6 +62,20 @@ test.describe('T610 bot resume command', () => {
         expect(botResumeCommand('codex', id, 'codex -- resume')).toBe(`codex resume ${id} -- resume`)
     })
 
+    test('botResumeCommand: the word after an unknown option is kept for claude and codex; joined values are values', () => {
+        const id = '0f2b6a1e-8c3d-4e5f-9a7b-1c2d3e4f5a6b'
+        const old = '11111111-2222-3333-4444-555555555555'
+        expect(botResumeCommand('claude', id, 'claude --future-option --continue')).toBe(`claude --future-option --continue --resume ${id}`)
+        expect(botResumeCommand('codex', id, 'codex --future-option --last')).toBe(`codex --future-option --last resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex -mo3 resume ${old}`)).toBe(`codex -mo3 resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex -m o3 resume ${old}`)).toBe(`codex -m o3 resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex -m=o3 resume ${old}`)).toBe(`codex -m=o3 resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex --model=o3 resume ${old}`)).toBe(`codex --model=o3 resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex --profile=resume resume ${old}`)).toBe(`codex --profile=resume resume ${id}`)
+        expect(botResumeCommand('claude', id, `claude --model=opus --resume ${old}`)).toBe(`claude --model=opus --resume ${id}`)
+        expect(botResumeCommand('claude', id, `claude --resume=${old} --model opus`)).toBe(`claude --model opus --resume ${id}`)
+    })
+
     let ctx: LaunchResult | undefined
     const tempDirs: string[] = []
     const tempDir = (prefix: string) => {

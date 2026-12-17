@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import { EventEmitter } from 'events'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { BotService, type BotOpenInput, type BotServiceDeps, type BotSessionInfo } from '../../src/main/BotService'
-import { STAGING_MARK, botExists, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
+import { STAGING_MARK, botExists, clearLeftHalfway, listIncompleteHomes, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
 import { applySettingsPatch } from '../../src/main/settingsApi'
 import type { UserSettings } from '../../src/shared/types'
 import { SETTINGS_INDEX } from '../../src/renderer/src/components/settingsIndex'
@@ -820,10 +821,100 @@ test.describe('T570 bots', () => {
         expect(listBotNames(root)).toEqual(['stale'])
         // under 10 minutes it may still be in the making; a person's file there is theirs: both stay refused
         expect(createBotHome(root, { name: 'recent' })).toMatchObject({ ok: false, code: 'bot_exists' })
-        expect(createBotHome(root, { name: 'theirs' })).toMatchObject({ ok: false, code: 'bot_exists' })
+        expect(createBotHome(root, { name: 'theirs' })).toMatchObject({ ok: false, code: 'bot_home_incomplete', message: expect.stringContaining(kept) })
         expect(fs.readdirSync(kept).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'plan.md'])
         // a creation that finishes leaves no mark
         expect(createBotHome(root, { name: 'whole' })).toMatchObject({ ok: true })
         expect(fs.existsSync(path.join(root, 'whole', STAGING_MARK))).toBe(false)
+    })
+
+    const MARK_TEXT = 'climanager bot home in the making\n'
+    const eleven = (): Date => new Date(Date.now() - 11 * 60 * 1000)
+    function leftHalf(root: string, name: string): string {
+        const dir = path.join(root, name)
+        fs.mkdirSync(dir)
+        fs.writeFileSync(path.join(dir, STAGING_MARK), MARK_TEXT)
+        fs.writeFileSync(path.join(dir, 'MEMORY.md'), '')
+        fs.writeFileSync(path.join(dir, 'SOUL.md'), '# half\n')
+        fs.utimesSync(path.join(dir, STAGING_MARK), eleven(), eleven())
+        return dir
+    }
+    const asideIn = (root: string): string[] => fs.readdirSync(root).filter((n) => n.startsWith('.climanager-removing-'))
+
+    test('review 6-① — clearing never deletes recursively: a file added before the move or before taking apart stays', () => {
+        // added between the first look and the move: the second look sees it — the folder goes back whole
+        const root = tempDir()
+        const one = leftHalf(root, 'one')
+        expect(clearLeftHalfway(root, one, Date.now(), { afterLook: (p) => fs.writeFileSync(path.join(p, 'notes.txt'), 'mine\n') })).toBe(false)
+        expect(fs.readdirSync(one).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md', 'notes.txt'])
+        expect(asideIn(root)).toEqual([])
+        // added after the second look: our files go one by one, rmdir refuses, the folder goes back with the person's file
+        const two = leftHalf(root, 'two')
+        expect(clearLeftHalfway(root, two, Date.now(), { beforeTakingApart: (aside) => fs.writeFileSync(path.join(aside, 'notes.txt'), 'mine\n') })).toBe(false)
+        expect(fs.readdirSync(two)).toEqual(['notes.txt'])
+        expect(fs.readFileSync(path.join(two, 'notes.txt'), 'utf-8')).toBe('mine\n')
+        expect(asideIn(root)).toEqual([])
+        // a different folder put in its place after the first look (same files, same mark age): not the one looked at
+        const three = leftHalf(root, 'three')
+        const swapped = path.join(tempDir(), 'swapped')
+        expect(clearLeftHalfway(root, three, Date.now(), {
+            afterLook: (p) => {
+                fs.renameSync(p, swapped)
+                leftHalf(root, 'three')
+            }
+        })).toBe(false)
+        expect(fs.readdirSync(three).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md'])
+        // a clean one is taken apart file by file
+        const four = leftHalf(root, 'four')
+        expect(clearLeftHalfway(root, four, Date.now())).toBe(true)
+        expect(fs.existsSync(four)).toBe(false)
+        expect(asideIn(root)).toEqual([])
+    })
+
+    test('review 6-② — a clearing that fails goes back under its name; when the name is taken it waits aside for the next list', () => {
+        const root = tempDir()
+        const dir = leftHalf(root, 'ops')
+        let aside = ''
+        expect(clearLeftHalfway(root, dir, Date.now(), {
+            beforeTakingApart: (moved) => {
+                aside = moved
+                fs.mkdirSync(dir)
+                fs.chmodSync(moved, 0o555)
+            }
+        })).toBe(false)
+        fs.chmodSync(aside, 0o755)
+        expect(asideIn(root)).toEqual([path.basename(aside)])
+        expect(fs.readdirSync(aside).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md'])
+        fs.rmdirSync(dir)
+        expect(listBotNames(root)).toEqual([])
+        expect(asideIn(root)).toEqual([])
+        // a failure with the name free (our files cannot be unlinked — macOS «uchg»): back under it, whole
+        const again = leftHalf(root, 'ops')
+        const lock = (dir: string, flag: string): void => {
+            for (const name of ['MEMORY.md', 'SOUL.md']) execFileSync('chflags', [flag, path.join(dir, name)])
+        }
+        expect(clearLeftHalfway(root, again, Date.now(), { beforeTakingApart: (moved) => lock(moved, 'uchg') })).toBe(false)
+        lock(again, 'nouchg')
+        expect(fs.readdirSync(again).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md'])
+        expect(asideIn(root)).toEqual([])
+    })
+
+    test('review 6-③ — a half home with someone\'s file is named: create says bot_home_incomplete with its path, the list has it', async () => {
+        const h = harness()
+        const dir = leftHalf(h.root, 'ops')
+        fs.writeFileSync(path.join(dir, 'plan.md'), 'mine\n')
+        expect(h.bots.list()).toMatchObject({ bots: [], incomplete: [{ name: 'ops', path: dir }] })
+        expect(listIncompleteHomes(h.root)).toEqual([{ name: 'ops', path: dir }])
+        expect(() => h.bots.create({ name: 'ops' })).toThrow(expect.objectContaining({ status: 409, code: 'bot_home_incomplete' }))
+        try {
+            h.bots.create({ name: 'ops' })
+        } catch (error) {
+            expect((error as Error).message).toContain(dir)
+            expect((error as Error).message).toContain('move or delete it')
+        }
+        expect(fs.readdirSync(dir).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md', 'plan.md'])
+        fs.unlinkSync(path.join(dir, 'plan.md'))
+        expect(h.bots.list()).toMatchObject({ bots: [], incomplete: [] })
+        expect(h.bots.create({ name: 'ops' })).toMatchObject({ name: 'ops' })
     })
 })

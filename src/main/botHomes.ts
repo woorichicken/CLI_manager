@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, isAbsolute, join, relative, sep } from 'path'
 import {
@@ -99,54 +99,141 @@ export const STAGING_MARK = '.climanager-staging'
 const STAGING_MARK_TEXT = 'climanager bot home in the making\n'
 const OUR_FILES = new Set([STAGING_MARK, BOT_SOUL_FILE, BOT_MEMORY_FILE, BOT_CONFIG_FILE])
 
-/** A plain folder holding our mark (older than STAGING_STALE_MS) and only our files: a creation left halfway. */
-function leftHalfway(path: string, now: number): boolean {
-    if (!isPlainDirectory(path)) return false
+/** Where clearLeftHalfway moves a folder before taking it apart; one left there is tidied by the next list. */
+const REMOVING_NAME = /^\.climanager-removing-[0-9a-f]{12}$/
+
+interface HalfwayLook {
+    dev: number
+    ino: number
+    markIno: number
+    markMtimeMs: number
+}
+
+/** The mark in a folder: a plain file whose text is ours. Null otherwise. */
+function markIn(path: string): { ino: number; mtimeMs: number } | null {
     const mark = join(path, STAGING_MARK)
     try {
         const entry = lstatSync(mark)
-        if (!entry.isFile() || now - entry.mtimeMs < STAGING_STALE_MS) return false
-        if (readFileSync(mark, 'utf-8') !== STAGING_MARK_TEXT) return false
-        return readdirSync(path).every((name) => OUR_FILES.has(name) && isPlainFile(join(path, name)))
+        if (!entry.isFile() || readFileSync(mark, 'utf-8') !== STAGING_MARK_TEXT) return null
+        return { ino: entry.ino, mtimeMs: entry.mtimeMs }
     } catch {
-        return false
+        return null
     }
 }
 
+/** A plain folder holding our mark (older than STAGING_STALE_MS) and only our files, as plain files: a creation left halfway. */
+function lookHalfway(path: string, now: number): HalfwayLook | null {
+    try {
+        const folder = lstatSync(path)
+        if (!folder.isDirectory()) return null
+        const mark = markIn(path)
+        if (!mark || now - mark.mtimeMs < STAGING_STALE_MS) return null
+        if (!readdirSync(path).every((name) => OUR_FILES.has(name) && isPlainFile(join(path, name)))) return null
+        return { dev: folder.dev, ino: folder.ino, markIno: mark.ino, markMtimeMs: mark.mtimeMs }
+    } catch {
+        return null
+    }
+}
+
+function sameLook(a: HalfwayLook, b: HalfwayLook | null): boolean {
+    return b !== null && a.dev === b.dev && a.ino === b.ino && a.markIno === b.markIno && a.markMtimeMs === b.markMtimeMs
+}
+
+/** Test seams: between the first look and the move, and between the second look and taking it apart. */
+export interface ClearHooks {
+    afterLook?(path: string): void
+    beforeTakingApart?(aside: string): void
+}
+
 /**
- * Removes a folder left halfway: renamed first to a name of its own, looked at again there (a file someone added
- * meanwhile puts it back), then removed. False when it was not ours or not removed.
+ * Clears a folder left halfway — never with a recursive delete. It is looked at, moved aside under a name of its own,
+ * looked at again there (the same folder and mark, by dev/ino and the mark's age, still only our files), then each of
+ * our files is unlinked — the mark last — and the folder removed with rmdir, which fails on anything left in it. Any
+ * failure after the move puts it back under its name; when that name is taken it stays aside, logged, and the next
+ * list tries again.
  */
-function clearHalfway(root: string, path: string, now: number): boolean {
-    if (!leftHalfway(path, now)) return false
+export function clearLeftHalfway(root: string, path: string, now: number, hooks: ClearHooks = {}): boolean {
+    const before = lookHalfway(path, now)
+    if (!before) return false
+    hooks.afterLook?.(path)
     const aside = join(root, `.climanager-removing-${randomBytes(6).toString('hex')}`)
     try {
         renameSync(path, aside)
     } catch {
         return false
     }
-    if (!readdirSync(aside).every((name) => OUR_FILES.has(name))) {
-        if (!entryExists(path)) renameSync(aside, path)
+    const putBack = (): false => {
+        if (!entryExists(path)) {
+            try {
+                renameSync(aside, path)
+                return false
+            } catch {
+                // fall through: it stays aside
+            }
+        }
+        console.warn(`[bots] ${aside} was not cleared and could not go back to ${path}; the next list tries again.`)
         return false
     }
-    rmSync(aside, { recursive: true, force: true })
-    return true
+    try {
+        if (!sameLook(before, lookHalfway(aside, now))) return putBack()
+        hooks.beforeTakingApart?.(aside)
+        const ours = readdirSync(aside).filter((name) => name !== STAGING_MARK && OUR_FILES.has(name) && isPlainFile(join(aside, name)))
+        for (const name of ours) unlinkSync(join(aside, name))
+        if (isPlainFile(join(aside, STAGING_MARK))) unlinkSync(join(aside, STAGING_MARK))
+        rmdirSync(aside)
+        return true
+    } catch {
+        return putBack()
+    }
+}
+
+/**
+ * Takes apart a folder this call made: our files unlinked one by one (the mark last), then rmdir. Anything else in
+ * it stays, and so does the folder — nothing here deletes recursively.
+ */
+function takeApartOurs(dir: string): void {
+    try {
+        for (const name of readdirSync(dir)) {
+            if (name !== STAGING_MARK && OUR_FILES.has(name) && isPlainFile(join(dir, name))) unlinkSync(join(dir, name))
+        }
+        if (isPlainFile(join(dir, STAGING_MARK))) unlinkSync(join(dir, STAGING_MARK))
+        rmdirSync(dir)
+    } catch {
+        // gone already, or someone's file is in it: left as it is
+    }
 }
 
 function removeStaleStaging(root: string, names: string[], now: number): void {
     for (const name of names) {
-        if (!STAGING_NAME.test(name) && !isBotName(name)) continue
+        if (!STAGING_NAME.test(name) && !REMOVING_NAME.test(name) && !isBotName(name)) continue
         try {
-            clearHalfway(root, join(root, name), now)
+            clearLeftHalfway(root, join(root, name), now)
         } catch {
             // gone already, or not ours to read
         }
     }
 }
 
+/**
+ * Bot-named folders still holding the mark that were not cleared — a creation left halfway with a person's file in it,
+ * or one still in the making. They are no bots, and their names cannot be made until someone looks.
+ */
+export function listIncompleteHomes(root: string): Array<{ name: string; path: string }> {
+    let names: string[]
+    try {
+        names = readdirSync(root)
+    } catch {
+        return []
+    }
+    return names
+        .filter((name) => isBotName(name) && isPlainDirectory(join(root, name)) && entryExists(join(root, name, STAGING_MARK)))
+        .sort()
+        .map((name) => ({ name, path: join(root, name) }))
+}
+
 export type CreateBotResult =
     | { ok: true; home: string }
-    | { ok: false; code: 'bad_name' | 'bad_request' | 'bot_exists'; message: string }
+    | { ok: false; code: 'bad_name' | 'bad_request' | 'bot_exists' | 'bot_home_incomplete'; message: string }
 
 /** Anything at the path, a dangling link included. */
 export function entryExists(path: string): boolean {
@@ -203,7 +290,17 @@ export function createBotHome(
     } catch {
         // the root could not be listed: nothing to tidy
     }
-    if (entryExists(home)) return taken
+    if (entryExists(home)) {
+        const stale = markIn(home)
+        if (stale && Date.now() - stale.mtimeMs >= STAGING_STALE_MS) {
+            return {
+                ok: false,
+                code: 'bot_home_incomplete',
+                message: `${home} is a bot home whose creation never finished, and it holds a file the app did not write. Check that folder, then move or delete it.`
+            }
+        }
+        return taken
+    }
     const staging = join(root, `.new-${input.name}-${randomBytes(6).toString('hex')}`)
     mkdirSync(staging)
     try {
@@ -223,13 +320,13 @@ export function createBotHome(
             writeFileSync(join(home, STAGING_MARK), STAGING_MARK_TEXT, { flag: 'wx' })
             const files = [BOT_MEMORY_FILE, ...(command ? [BOT_CONFIG_FILE] : []), BOT_SOUL_FILE]
             for (const file of files) renameSync(join(staging, file), join(home, file))
-            rmSync(join(home, STAGING_MARK))
+            unlinkSync(join(home, STAGING_MARK))
         } catch (error) {
-            rmSync(home, { recursive: true, force: true })
+            takeApartOurs(home)
             throw error
         }
     } finally {
-        rmSync(staging, { recursive: true, force: true })
+        takeApartOurs(staging)
     }
     return { ok: true, home }
 }

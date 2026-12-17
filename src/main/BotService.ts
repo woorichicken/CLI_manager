@@ -1,6 +1,6 @@
 import { botCommandProgram, isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
-import { botExists, botHome, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
+import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { TidyRunState } from './CronService'
@@ -136,9 +136,11 @@ export class BotService {
         return this.onLane(`${bot}#memory`, () => undoBotMemoryTidy(botHome(this.deps.root(), bot), this.now()))
     }
 
-    list(): { root: string; bots: BotView[] } {
+    /** `incomplete`: bot-named folders whose creation never finished and that the app will not clear (someone's file is in them). */
+    list(): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
         const root = this.deps.root()
-        return { root, bots: listBotNames(root).map((name) => this.view(name)) }
+        const bots = listBotNames(root).map((name) => this.view(name))
+        return { root, bots, incomplete: listIncompleteHomes(root) }
     }
 
     exists(name: string): boolean {
@@ -147,7 +149,7 @@ export class BotService {
 
     create(input: { name: unknown; soul?: unknown; command?: unknown }): BotView {
         const made = createBotHome(this.deps.root(), input)
-        if (!made.ok) throw new ControlApiError(made.code === 'bot_exists' ? 409 : 400, made.code, made.message)
+        if (!made.ok) throw new ControlApiError(made.code === 'bot_exists' || made.code === 'bot_home_incomplete' ? 409 : 400, made.code, made.message)
         return this.view(input.name as string)
     }
 

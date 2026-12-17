@@ -131,49 +131,67 @@ function commandWords(value: string): string[] {
 
 const CLAUDE_RESUME_WITH_VALUE = new Set(['--resume', '-r', '--session-id'])
 const CLAUDE_RESUME_ALONE = new Set(['--continue', '-c', '--fork-session'])
-/** Options whose next word is their value, never a subcommand or a resume of its own. */
+/** Options whose value follows (`-m o3`), or is joined (`-mo3`, `-m=o3`, `--model=o3`). */
 const VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
     codex: new Set(['--profile', '-p', '--model', '-m', '-c', '--config', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image']),
     claude: new Set(['--model', '--settings', '--permission-mode', '--add-dir', '--mcp-config', '--agents', '--append-system-prompt', '--allowedTools', '--disallowedTools'])
+}
+
+/** An option word's name, and whether its value is joined to it. Not an option: null. */
+function optionOf(word: string, valueOptions: ReadonlySet<string>): { flag: string; joined: boolean } | null {
+    if (!word.startsWith('-') || word === '-' || word === '--') return null
+    if (word.startsWith('--')) {
+        const equals = word.indexOf('=')
+        return equals > 0 ? { flag: word.slice(0, equals), joined: true } : { flag: word, joined: false }
+    }
+    if (word.length === 2) return { flag: word, joined: false }
+    const short = word.slice(0, 2)
+    return valueOptions.has(short) ? { flag: short, joined: true } : { flag: word, joined: false }
 }
 
 /**
  * The command that resumes a bot's conversation: bot.json's words as written (they passed isBotCommand) without
  * any resume of their own, then the agent's — claude `--resume <id>`, codex `resume <id>` — ahead of a `--`. No
  * guessing which options the agent knows: an option it does not know stays, so the bot never resumes on a different
- * model or account. An option's value is never read as a resume (`codex --profile resume`), nor is the word after
- * an option this list does not know, and nothing after `--` is read.
+ * model or account. Never read as a resume: an option's value (`codex --profile resume`, `-mo3`, `-m=o3`,
+ * `--model=o3`), the word after an option the app does not know, anything after `--`.
  */
 export function botResumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string): string {
     const words = isBotCommand(command) ? commandWords(command) : [agent]
+    const valueOptions = VALUE_OPTIONS[agent]
+    const resumeValueOptions = agent === 'claude' ? new Set([...valueOptions, ...CLAUDE_RESUME_WITH_VALUE]) : valueOptions
     const kept = [words[0]]
     let rest: string[] = []
     const takesValue = (next: string | undefined): boolean => next !== undefined && !next.startsWith('-')
-    let afterUnknownOption = false
+    let protectNext = false
     for (let i = 1; i < words.length; i++) {
         const word = words[i]
         if (word === '--') {
             rest = words.slice(i)
             break
         }
-        const flag = word.split('=')[0]
-        const unknownBefore = afterUnknownOption
-        afterUnknownOption = false
-        if (agent === 'claude' && CLAUDE_RESUME_WITH_VALUE.has(flag)) {
-            if (!word.includes('=') && takesValue(words[i + 1])) i++
+        if (protectNext) {
+            protectNext = false
+            kept.push(word)
+            continue
+        }
+        const option = optionOf(word, resumeValueOptions)
+        if (agent === 'claude' && option && CLAUDE_RESUME_WITH_VALUE.has(option.flag)) {
+            if (!option.joined && takesValue(words[i + 1])) i++
             continue
         }
         if (agent === 'claude' && CLAUDE_RESUME_ALONE.has(word)) continue
-        if (agent === 'codex' && !unknownBefore && word === 'resume') {
+        if (agent === 'codex' && word === 'resume') {
             if (takesValue(words[i + 1])) i++
             continue
         }
         if (agent === 'codex' && word === '--last') continue
         kept.push(word)
-        if (VALUE_OPTIONS[agent].has(word)) {
+        if (!option || option.joined) continue
+        if (valueOptions.has(option.flag)) {
             if (i + 1 < words.length && words[i + 1] !== '--') kept.push(words[++i])
-        } else if (word.startsWith('-') && !word.includes('=')) {
-            afterUnknownOption = true
+        } else {
+            protectNext = true
         }
     }
     const resume = agent === 'codex' ? ['resume', conversationId] : ['--resume', conversationId]

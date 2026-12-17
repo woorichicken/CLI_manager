@@ -527,7 +527,7 @@ const api = {
         ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
     answerChecklistItem: (id: string, itemId: string, text: string): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('answer-checklist-item', id, itemId, text),
-    listBots: (): Promise<{ root: string; bots: BotView[] }> => ipcRenderer.invoke('list-bots'),
+    listBots: (): Promise<{ root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> }> => ipcRenderer.invoke('list-bots'),
     createBot: (name: string, soul?: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('create-bot', name, soul),
     wakeBot: (name: string, prompt: string): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> =>
         ipcRenderer.invoke('wake-bot', name, prompt),
