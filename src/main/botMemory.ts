@@ -239,9 +239,15 @@ function tidyId(at: number): string {
     return `${new Date(at).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}-${randomBytes(3).toString('hex')}`
 }
 
-function refusal(refused: BotTidyRefusal): ControlApiError {
+/** A refusal as it may leave the app — its message and its lines masked, for the answer and the log alike. */
+function maskedRefusal(refused: BotTidyRefusal): BotTidyRefusal {
+    const message = maskSecretLines(refused.message.split('\n'), { joinLines: false }).lines.join('\n')
     const lines = refused.lines ? maskSecretLines(refused.lines, { joinLines: false }).lines : undefined
-    return new ControlApiError(400, refused.code, refused.message, lines ? { lines } : undefined)
+    return { ...refused, message, ...(lines ? { lines } : {}) }
+}
+
+function refusal(refused: BotTidyRefusal): ControlApiError {
+    return new ControlApiError(400, refused.code, refused.message, refused.lines ? { lines: refused.lines } : undefined)
 }
 
 const LOCK_FILE = `${BOT_TIDY_FOLDER}/lock`
@@ -580,8 +586,9 @@ type DraftSource = { raw: unknown } | { text: string | null }
 function checkDraft(home: string, source: DraftSource, now: number, dry: boolean): Checked {
     const draftFrom: 'request' | 'file' = 'raw' in source ? 'request' : 'file'
     const refuseAndLog = (refused: BotTidyRefusal): never => {
-        if (!dry) appendLog(home, { kind: 'refused', at: now, code: refused.code, message: refused.message })
-        throw refusal(refused)
+        const safe = maskedRefusal(refused)
+        if (!dry) appendLog(home, { kind: 'refused', at: now, code: safe.code, message: safe.message })
+        throw refusal(safe)
     }
     let raw: unknown
     if ('raw' in source) raw = source.raw

@@ -51,4 +51,28 @@ test.describe('T611 bot tidy secret refusal', () => {
         expect(log).toContain('"code":"secret"')
         expect(log).not.toContain(key)
     })
+
+    test('a broken draft whose field name is a key: the bad_draft message is masked in the answer and the log', () => {
+        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t611-')))
+        dirs.push(root)
+        expect(createBotHome(root, { name: 'ops' })).toMatchObject({ ok: true })
+        const home = path.join(root, 'ops')
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), '# Memory\n\n- 2026-12-01 One fact\n')
+        const key = 'ghp_' + 'Z9y8X7w6V5'.repeat(4)
+        let thrown: unknown
+        try {
+            tidyBotMemory(home, { draft: { keep: ['2026-12-01 One fact'], [key]: [] }, now: NOW })
+        } catch (error) {
+            thrown = error
+        }
+        expect(thrown).toBeInstanceOf(ControlApiError)
+        const error = thrown as ControlApiError
+        expect(error.code).toBe('bad_draft')
+        expect(error.message).toContain('fields it should not')
+        expect(error.message).not.toContain(key)
+        expect(JSON.stringify(error.details ?? {})).not.toContain(key)
+        const log = fs.readFileSync(path.join(home, '.climanager', 'tidy', 'log.jsonl'), 'utf-8')
+        expect(log).toContain('"code":"bad_draft"')
+        expect(log).not.toContain(key)
+    })
 })
