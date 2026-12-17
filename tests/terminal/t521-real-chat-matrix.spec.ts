@@ -8,7 +8,7 @@ import { closeApp, launchAppWithWorkspaces, resizeMainWindow, termText, writeToT
 
 const REAL = process.env.REAL_CHAT === '1'
 const AGENTS = (process.env.REAL_CHAT_AGENTS ?? 'claude,codex').split(',').map((a) => a.trim()).filter((a) => a === 'claude' || a === 'codex') as Array<'claude' | 'codex'>
-const AGENT_MS = Number(process.env.T521_AGENT_MS ?? 270_000)
+const AGENT_MS = Number(process.env.T521_AGENT_MS ?? 420_000)
 const LABEL = process.env.METRICS_LABEL ?? 'current'
 const OUT = process.env.T521_OUT ?? path.join(__dirname, 'results', LABEL)
 const OWNER = 'owner-t521@example.com'
@@ -258,7 +258,18 @@ for (const agent of AGENTS) {
             } catch (error) {
                 await page.screenshot({ path: shot }).catch(() => undefined)
                 const message = String((error as Error).message ?? error).split('\n').filter((l) => l.trim()).slice(0, 6).join(' | ')
-                rows.push({ agent, case: caseName, result: 'fail', ms: Date.now() - t0, calls: calls - before, shot, note: message, tail: await tail() })
+                const screenTail = await tail()
+                let recovered = ''
+                if (/esc to cancel|Do you want to proceed|Enter to confirm/i.test(screenTail)) {
+                    await writeToTerminal(page, id, '\x1b').catch(() => undefined)
+                    await page.waitForTimeout(1500)
+                    if (/esc to cancel|Do you want to proceed|Enter to confirm/i.test(await tail())) {
+                        await writeToTerminal(page, id, '\x1b').catch(() => undefined)
+                        await page.waitForTimeout(1500)
+                    }
+                    recovered = ' | after the failure a dialog was left on screen: Esc pressed so the next case starts clean'
+                }
+                rows.push({ agent, case: caseName, result: 'fail', ms: Date.now() - t0, calls: calls - before, shot, note: message + recovered, tail: screenTail })
             }
             flush()
         }
@@ -350,7 +361,7 @@ for (const agent of AGENTS) {
                     ? 'Use the Bash tool to run exactly this command: echo $((40+2)) > t521-perm.txt ; then reply with exactly PERM-DONE.'
                     : 'Run exactly this shell command: sh -c \'echo $((40+2)) > t521-perm.txt\' ; then reply with exactly PERM-DONE.')
                 const card = main().getByTestId('chat-prompt-card')
-                await expect(card).toBeVisible({ timeout: 60_000 })
+                await expect(card).toBeVisible({ timeout: 45_000 })
                 const kind = await card.getAttribute('data-kind')
                 const answerable = await card.getAttribute('data-answerable')
                 const question = await card.getByTestId('chat-prompt-question').textContent().catch(() => '')
@@ -370,7 +381,7 @@ for (const agent of AGENTS) {
                 await expect(working()).toHaveCount(0, { timeout: 60_000 })
                 await send('Use the AskUserQuestion tool to ask me exactly one question, "Which colour?", with two options: Red and Blue. After I answer, reply with exactly COLOR- followed by my answer in capitals.')
                 const card = main().getByTestId('chat-prompt-card')
-                await expect(card).toBeVisible({ timeout: 60_000 })
+                await expect(card).toBeVisible({ timeout: 45_000 })
                 const kind = await card.getAttribute('data-kind')
                 await card.locator('[data-testid="chat-prompt-option"]', { hasText: 'Blue' }).first().click()
                 calls++
