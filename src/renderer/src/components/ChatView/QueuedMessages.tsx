@@ -4,7 +4,8 @@ import type { ChatTransport, ConversationSnapshot, QueuedMessage, UnsentMessage 
 
 const HELD_WORDS: Record<string, string> = {
     input_busy: "Waiting — the terminal's input line has text. Send or clear it there and this goes.",
-    awaiting_input: 'Waiting — the agent is asking a question. Answer it and this goes.'
+    awaiting_input: 'Waiting — the agent is asking a question. Answer it and this goes.',
+    agent_starting: 'Waiting — the agent is still starting. This goes once its input box is up.'
 }
 
 export function heldWords(reason: string, message: string): string {
