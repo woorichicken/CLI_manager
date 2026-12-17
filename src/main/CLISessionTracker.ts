@@ -2,6 +2,18 @@ import { v4 as uuidv4 } from 'uuid'
 import { lastCommandWords } from '../shared/agentCommand'
 import { isInteractiveCodex, parseCodexResumePosition } from './CodexSessionLocator'
 
+/**
+ * The last command of a line as the shell reads its words — quotes taken off, so `'/opt/homebrew/bin/codex'` and
+ * `"/Applications/My Tools/claude"` name their program (fb-1217 W3). A line the shell would not finish, or one that
+ * pipes or redirects, falls back to splitting on blanks.
+ */
+function lastCommandTokens(commandLine: string): string[] {
+    const words = lastCommandWords(commandLine)
+    if (words) return words.words.map((word) => word.text)
+    const lastSegment = commandLine.split(/&&|;/).pop()?.trim() ?? commandLine
+    return lastSegment.split(/\s+/).filter(Boolean)
+}
+
 export interface CLIToolConfig {
     name: string
     commands: string[]
@@ -332,8 +344,7 @@ export class CLISessionTracker {
 
     /** True when the command line (aliases resolved) starts an interactive Codex conversation. */
     isCodexStart(commandLine: string): boolean {
-        const lastSegment = commandLine.split(/&&|;/).pop()?.trim() ?? commandLine
-        const tokens = lastSegment.split(/\s+/).filter(Boolean)
+        const tokens = lastCommandTokens(commandLine)
         if (tokens.length === 0) return false
         const name = tokens[0].split('/').pop() || tokens[0]
         const expansion = this.aliases.get(name)
@@ -391,8 +402,7 @@ export class CLISessionTracker {
         // Templates chain setup before the agent (`glm-on && cldy`). The flag is
         // appended to the whole line, so it lands on the last command — which is
         // also the one that has to be recognised.
-        const lastSegment = commandLine.split(/&&|;/).pop()?.trim() ?? commandLine
-        const tokens = lastSegment.split(/\s+/)
+        const tokens = lastCommandTokens(commandLine)
         if (tokens.length === 0) return null
 
         const baseCommand = tokens[0]
