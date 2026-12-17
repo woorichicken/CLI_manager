@@ -35,6 +35,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: 빈 위쪽을 접고(마지막 내용 줄까지만 높이) 셸 세션은 확대 모드를 기본으로. 크기 자체는 결정부터.
 - Owner: 없음
 
+### Control API — 작업 세션을 연 팀장과 Tree에 표시할 부모를 구분
+- Discovered: 2026-12-17 Chat 피드백을 대화 세션에서 팀장에게 맡김. 작업 세션 6개가 요청 대화와 같은 깊이에 놓여 대화 아래에서는 보이지 않았다.
+- Evidence: `src/main/ControlApiService.ts`의 세션 생성은 `X-Caller-Session`으로 연 쪽을 기록한다. 결정 0020에 따라 입력·조회는 관계를 만들지 않는다. 지금은 생성 뒤 `POST /v1/sessions/:id/relations`로 부모를 추가하고 자식 쪽을 다시 읽어야 한다. 중간에 실패하면 세션만 열릴 수 있다. 호출자 환경변수가 없는 Codex에서는 대화 ID로 앱 세션을 찾을 방법도 필요하다.
+- Why deferred: 사용자 요청으로 이번에는 로컬 스킬에서 기존 관계 API를 사용하고 앱 API 변경은 보류한다.
+- Trigger: 다음 Control API 세션 생성·관계 계약 변경 또는 위임 도중 연결이 누락되는 사례가 다시 발생할 때.
+- Fix direction: REST와 MCP에서 선택적으로 표시 부모를 받아 생성과 연결을 함께 처리하고, 실제 생성자와 Tree 부모를 구분해 반환한다. 부모 생략 시 기존 동작을 유지한다. 없는 부모·순환·사용자가 제거한 관계·응답 유실 후 재시도에 대해 잘못된 연결과 중복 생성이 없는지 시험한다. 대화 ID로 세션을 찾는 읽기 경로는 단일 일치만 허용하고 연결 표시나 관계를 바꾸지 않는다.
+- Owner: 없음
+
 ### Browser 탭 다음 조각 — 링크 연결·다운로드·탭 저장·폰
 - Discovered: 2026-12-15 Browser 탭 1차(결정 0026)를 만들며 범위 밖으로 둔 것.
 - Evidence: 터미널·Chat 의 http 링크는 여전히 기본 브라우저(`shell.openExternal`)로 간다 · 다운로드는 Electron 기본 저장 창(`will-download` 처리 없음 — `browserSetup.ts`) · 탭 목록은 메모리만(`BrowserService`, 재시작하면 없음 — 쿠키는 파티션에 남음) · 탭 태그는 API(`/tags`)로만 바뀌고 사람이 고치는 칸이 없다 · 폰엔 Browser 가 없고 원격 Chat 파일은 폰에서 글 그대로(`phoneChatTransport` 에 `fetchRemoteFile` 없음).
