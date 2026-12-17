@@ -205,6 +205,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
                 state,
                 ...(state === 'waiting' && dot?.question ? { question: maskLine(dot.question) } : {}),
                 ...(state === 'error' && dot?.error ? { error: maskLine(dot.error) } : {}),
+                ...(state === 'working' && dot?.retry ? { retry: maskLine(dot.retry) } : {}),
                 ...(folderId ? { sessionFolderId: folderId } : {}),
                 ...(session.remote ? { host: remoteHostLabel(session.remote.host), ...(hostState ? { hostState } : {}) } : {}),
                 ...(session.isPinned ? { pinned: true } : {}),

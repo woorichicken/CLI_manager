@@ -2,6 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
 import { launchAppWithWorkspaces, closeApp, termText, writeToTerminal, activateSession, LaunchResult } from './helpers'
 
 /**
@@ -121,7 +122,9 @@ test.describe('T405 pty daemon eighth follow-up (app)', () => {
         // The host goes away and its folder is left open to everyone: nothing may be started there now.
         process.kill(daemon, 'SIGKILL')
         await expect.poll(() => { try { process.kill(daemon, 0); return true } catch { return false } }, { timeout: 5_000 }).toBe(false)
-        fs.chmodSync(path.join(ctx.userDataDir, 'pty-daemon'), 0o777)
+        const socketDir = path.dirname(ptyDaemonPaths(ctx.userDataDir).socket)
+        if (socketDir !== path.join(ctx.userDataDir, 'pty-daemon')) temps.push(socketDir)
+        fs.chmodSync(socketDir, 0o777)
         await sleep(6_000)
         const text = await page.evaluate(async (cwd: string) => {
             const api = (window as unknown as { api: any }).api

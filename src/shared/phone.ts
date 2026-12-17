@@ -79,6 +79,8 @@ export interface PhoneSession {
     question?: string
     /** the agent's error words when `error` (`API Error: Connection dropped …`), masked the same way */
     error?: string
+    /** the agent retries an API request it cannot get through, when `working` (`Retrying 6/10 — …`), masked the same way */
+    retry?: string
     /** the All sessions folder it sits in */
     sessionFolderId?: string
     /**

@@ -10,7 +10,7 @@ import { parseClaudeTranscript } from './transcript/claudeTranscript'
 import { parseCodexTranscript } from './transcript/codexTranscript'
 import { maskSecretLines } from './maskSecrets'
 import { parseCodexRolloutHead } from './CodexSessionLocator'
-import { decideAgentCommand, type AgentCommandDecision, type AliasResolver } from '../shared/agentCommand'
+import { agentResumeInput, decideAgentCommand, type AgentCommandDecision, type AliasResolver } from '../shared/agentCommand'
 export { commandAgent, decideAgentCommand, normalizeAgentCommand } from '../shared/agentCommand'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -167,7 +167,7 @@ export class AgentConversations {
         this.deps.forget?.(sessionId)
         if (input.resume) {
             hooks.beforeWrite?.()
-            this.deps.write(sessionId, `${command.inputCommand} ${input.agent === 'codex' ? 'resume' : '--resume'} ${item.id}`)
+            this.deps.write(sessionId, agentResumeInput(command.inputCommand, input.agent, item.id))
         }
         return { status: 'connected', resumed: false, typed: input.resume === true, cliCommand }
     }

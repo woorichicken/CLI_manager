@@ -1,3 +1,5 @@
+import type { AgentRetry } from '../shared/conversation'
+
 /**
  * Reading text off a terminal screen. Pure functions over rows of text, kept
  * apart from TerminalMirror so they can be tested without a pty.
@@ -19,7 +21,7 @@ export const INPUT_BOX_RULE = /^[─━]{8,}$/
  * BOX_LABELED_RULE_RE, MIT — our port had left it out, and every Chat send to a
  * named session read the answer above the box as typed text.)
  */
-const BOX_LABELED_RULE = /^─{2,}\s.*─$/
+const BOX_LABELED_RULE = /^─{2,}\s+[^─\s].*─$/
 
 /**
  * A turn in progress. Codex (and Claude Code up to 2.1.31x) print "esc to interrupt" on the spinner row.
@@ -93,10 +95,56 @@ function isAgyTurnFooter(row: string): boolean {
  * no spinner — both are required, so a shell with a braille progress bar (npm) never reads as an agent at work.
  */
 export function screenShowsBusy(rows: readonly string[]): boolean {
+    const box = promptBox(rows)
+    if (box?.first.startsWith('❯')) return claudeBoxShowsBusy(rows, box)
+    const codex = codexComposer(rows, box)
+    if (codex) return codexComposerShowsBusy(rows, codex)
     if (rows.some(isBusyRow) || opencodeBusyRow(rows) !== undefined) return true
     const shown = rows.filter((row) => row.trim() !== '')
     const last = shown.at(-1)
     return last !== undefined && isAgyTurnFooter(last) && shown.some((row) => AGY_SPINNER_ROW.test(row))
+}
+
+/** The row Claude Code draws its spinner on: a glyph at the row's start (the mock agents draw `∗`). */
+const CLAUDE_STATUS_ROW = /^[·✢✳✶✻✽∗*]\s/
+
+function claudeBoxShowsBusy(rows: readonly string[], box: { top: number; bottom: number }): boolean {
+    if (isBusyRow(rows[box.top]) || rows.slice(box.bottom + 1).some(isBusyRow)) return true
+    for (let row = box.top - 1; row >= 0; row--) {
+        const text = rows[row]
+        if (text.trim() === '' || /^\s/.test(text)) continue
+        return CLAUDE_STATUS_ROW.test(text) && isBusyRow(text)
+    }
+    return false
+}
+
+/**
+ * Codex's status row over its composer: `• Working (6s • esc to interrupt)`, then ` · 1 background terminal running · …`
+ * while a command runs (0.178, recorded 2026-12-17). A narrow pane cuts the row with `…`: after the bracket at 34
+ * columns, inside it at 30 (recorded) — the hint is then gone from the row. The mock agents draw
+ * `✻ Working… (Esc to interrupt)`. Between it and the composer Codex may list queued messages under
+ * `• Queued follow-up inputs`. An answer quoting the words has them mid-sentence, not as this whole row.
+ */
+const CODEX_STATUS_ROW = /^[•◦·✢✳✶✻✽∗*]\s+\S.*\((?:[^()]*esc to interrupt\)(?:…|\s+·\s.*)?|\d+[hms][^()]*…)\s*$/i
+const CODEX_QUEUED_HEADER = /^•\s+Queued follow-up inputs\s*$/
+const CODEX_PROMPT_ROW = /^›(?!\s*\d+\.\s)/
+
+function codexComposer(rows: readonly string[], box: { top: number; bottom: number; first: string } | null): { top: number; bottom: number } | null {
+    if (box) return box.first.startsWith('›') ? box : null
+    for (let row = rows.length - 1; row >= 0; row--) {
+        if (CODEX_PROMPT_ROW.test(rows[row])) return { top: row, bottom: row }
+    }
+    return null
+}
+
+function codexComposerShowsBusy(rows: readonly string[], composer: { top: number; bottom: number }): boolean {
+    if (rows.slice(composer.bottom + 1).some(isBusyRow)) return true
+    for (let row = composer.top - 1; row >= 0; row--) {
+        const text = rows[row]
+        if (text.trim() === '' || /^\s/.test(text) || CODEX_QUEUED_HEADER.test(text)) continue
+        return CODEX_STATUS_ROW.test(text)
+    }
+    return false
 }
 
 /** One edge of an agent's input box. `trimmed` is a row with its edges' blanks removed. */
@@ -108,7 +156,7 @@ export function isInputBoxRule(trimmed: string): boolean {
  * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
  * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
  */
-function promptBox(rows: readonly string[]): { bottom: number; first: string } | null {
+function promptBox(rows: readonly string[]): { top: number; bottom: number; first: string } | null {
     const rules: number[] = []
     for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
         if (isInputBoxRule(rows[row].trim())) rules.push(row)
@@ -117,7 +165,60 @@ function promptBox(rows: readonly string[]): { bottom: number; first: string } |
     const [bottom, top] = rules
     const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
     if (first === undefined || !/^\s*[❯>›]/.test(first) || rest.some((row) => !/^\s/.test(row))) return null
-    return { bottom, first: first.trimStart() }
+    return { top, bottom, first: first.trimStart() }
+}
+
+/**
+ * Claude Code's spinner row while it retries a request (2.1.351, recorded 2026-12-17 against an unreachable API):
+ * `✻ Can't reach the API server — check your internet or DNS (ENOTFOUND) · retrying in 18s · attempt 6/10`.
+ */
+const CLAUDE_RETRY_ROW = /^\s*[·✢✳✶✻✽*]\s+(.+?)\s+·\s+retrying in [^·]*·\s+attempt (\d+)\/(\d+)\s*$/
+/**
+ * Codex's status row while it reconnects (0.177.3, recorded the same day): `• Reconnecting... waiting for network
+ * (6s • esc to interrupt)`, the reason on the rows under it (`  └ Connection failed: error sending request`).
+ */
+const CODEX_RECONNECT_ROW = /^\s*[•◦]\s+Reconnecting\.\.\.\s*(?:(\d+)\/(\d+))?(.*)$/
+const CODEX_DETAIL_ROW = /^\s+└\s+(.+?)\s*$/
+/** How many rows a wrapped retry row or reason may take in a narrow pane (Claude 2.1.351 at 70 columns: two). */
+const RETRY_WRAP_ROWS = 4
+
+/** A row an agent wrapped from the one above: indented (its spinner and status rows start at the edge), not a `└` row. */
+function continuesAbove(row: string): boolean {
+    return /^\s+\S/.test(row) && !CODEX_DETAIL_ROW.test(row)
+}
+
+/**
+ * The agent retries its API request: read only from the rows right above its input box, where the spinner sits — the
+ * same words quoted in an answer further up are no retry. A narrow pane wraps the row (Claude 2.1.351 at 70 columns
+ * puts `· retrying in 15s · attempt 6/10` on an indented second row), so a few indented rows are read as one. The
+ * caller asks only while the screen shows a turn at work. The countdown is left out: it changes every second, and a
+ * reader would announce each one.
+ */
+export function screenRetry(rows: readonly string[]): AgentRetry | null {
+    const box = promptBox(rows)
+    if (!box) return null
+    let row = box.top - 1
+    while (row >= 0 && rows[row].trim() === '') row--
+    const joinedFrom = (first: number, last: number): string => rows.slice(first, last + 1).map((text, at) => (at === 0 ? text.trimEnd() : text.trim())).join(' ')
+    let first = row
+    while (first > 0 && row - first < RETRY_WRAP_ROWS - 1 && continuesAbove(rows[first])) first--
+    const claude = CLAUDE_RETRY_ROW.exec(joinedFrom(first, row))
+    if (claude) return { reason: claude[1].trim(), attempt: Number(claude[2]), of: Number(claude[3]) }
+    const details: string[] = []
+    let end = row
+    while (end >= 0 && details.length < RETRY_WRAP_ROWS) {
+        let start = end
+        while (start > 0 && end - start < RETRY_WRAP_ROWS - 1 && continuesAbove(rows[start])) start--
+        const detail = CODEX_DETAIL_ROW.exec(joinedFrom(start, end))
+        if (!detail) break
+        details.unshift(detail[1])
+        end = start - 1
+    }
+    const codex = CODEX_RECONNECT_ROW.exec(rows[end] ?? '')
+    if (!codex) return null
+    const said = codex[3].replace(/\([^()]*\)\s*$/, '').trim()
+    const reason = details[0] ?? (said || 'Reconnecting')
+    return { reason, ...(codex[1] ? { attempt: Number(codex[1]), of: Number(codex[2]) } : {}) }
 }
 
 /**

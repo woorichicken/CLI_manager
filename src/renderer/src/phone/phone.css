@@ -1353,7 +1353,12 @@ body.phone-body #root {
 .phone-memo-empty {
     color: var(--text-secondary);
 }
-.phone-memo-button[aria-pressed='true'] {
+/* Keep the memo visible in the More menu in both phone themes. */
+.phone-menu .phone-memo-button[data-has-memo='true'] {
+    background: rgba(234, 179, 8, 0.2);
+    color: var(--ph-fg-fbbf24);
+}
+.phone-menu .phone-memo-button[aria-pressed='true'] {
     background: var(--ph-bg-59-130-246-025);
     color: var(--text-white);
 }

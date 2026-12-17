@@ -226,7 +226,7 @@ function deps(mirror: TerminalMirror, typed: string[], info: { cwd?: string; cli
 
 test.describe('T110 new 1 a Codex session before its first message', () => {
     test('known to run Codex, no conversation file yet: «no turns yet» from Codex, and a message goes', async () => {
-        const mirror = await mirrorShowing(['>_ OpenAI Codex (mock)', '', '› ', '  ? for shortcuts'].join('\n'))
+        const mirror = await mirrorShowing(['>_ OpenAI Codex (mock)', '', '› \x1b[2mAsk Codex to do anything\x1b[22m', '  ? for shortcuts'].join('\n') + '\x1b[3;3H')
         const typed: string[] = []
         const service = new ConversationService(deps(mirror, typed, { cwd: '/w', cliToolName: 'codex' }))
         const snapshot = await service.getConversation('s1')
