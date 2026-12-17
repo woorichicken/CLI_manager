@@ -173,16 +173,22 @@ passes one call on to the Control API of CLI Manager on that host — `GET /v1/h
 
 - `:host` is looked up like the other `/v1/hosts/:host` routes (id, name, target). Only an entry that is on: `404
   unknown_host` (also a raw destination in no entry), `409 host_disabled`, `409 bad_remote` (a target that no longer reads
-  as an ssh destination). `<path>` is the host's own: `/v1/…` or `/mcp`, normalized; `/v1/hosts/…/api` (forwarding again)
-  and anything else is `400 bad_path`. Methods GET, POST, PATCH, PUT, DELETE (`400 bad_method`). None of these run ssh.
+  as an ssh destination). `<path>` is one of the host's REST routes, `/v1/…`, normalized; `/mcp` and `/v1/hosts/…/api`
+  (either would pass the call on again) and anything else is `400 bad_path`. Methods GET, POST, PATCH, PUT, DELETE
+  (`400 bad_method`). A call that itself arrived passed on (`X-Climanager-Forwarded`) is `403 forwarded_call`, here and
+  in MCP `host_api`. None of these run ssh.
 - The caller authenticates with **this** Mac's token. The answer is the host's status, headers (hop-by-hop ones dropped)
   and body, as it gave them — its own errors (`404 cron_not_found`, …) included.
 - How: the host's discovery file is read over ssh once (BatchMode, 10 s connect, `ControlMaster=auto` on the
   `/tmp/climanager-ssh-<uid>` ControlPath, persisting 120 s), then each call is `ssh -W 127.0.0.1:<its port>` with
   `ControlMaster=no` (reusing that connection). The request carries `Host: 127.0.0.1:<its port>`, its token, no `Origin`,
-  `X-Client-Name: <your client>@<this Mac>`, `Connection: close`; `X-Caller-Session` is not passed on.
-- The host's port and token stay in main's memory, per destination, while its entry is on; switching this Mac's API off
-  forgets them. A `401` from the host reads the file again and retries once (`502 remote_token_rejected` if the fresh
+  `X-Client-Name: <your client>@<this Mac>` (the client part is cut first), `X-Climanager-Forwarded: 1`,
+  `Connection: close`; `X-Caller-Session` is not passed on. A caller that disconnects before the call is sent sends
+  nothing (`499 aborted`, the token read's ssh ended); a timeout or disconnect ends ssh's process group (SIGTERM, then
+  SIGKILL after 2 s).
+- The host's port and token stay in main's memory, per destination, while its entry is on: editing, turning off or
+  removing the entry (`remote-hosts-changed`) and switching this Mac's API off forget them at once, and a read still
+  under way then is not kept. A `401` from the host reads the file again and retries once (`502 remote_token_rejected` if the fresh
   token is refused too); a refused port does the same (the host app restarted elsewhere).
 - This side's own errors: `409 remote_api_off` (no discovery file there, or nothing listening — the app is not running or
   its API is off), `502 ssh_failed` (ssh's last line, masked), `502 remote_bad_discovery`, `502 remote_too_large`

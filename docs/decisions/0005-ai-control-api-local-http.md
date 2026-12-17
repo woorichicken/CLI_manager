@@ -98,8 +98,15 @@ calling back into this Mac's API; neither needs the other.
   API; this adds no reach beyond what the registered entry's ssh key gives. The caller still needs this Mac's token.
 - **Who called, there.** `X-Client-Name` is `<this caller's client>@<this Mac's name>`, so an Autocron job made from
   here is marked with it and stops when the host's API is switched off, like any API-made job. `X-Caller-Session` is
-  not passed on: a session id from this Mac means nothing there. A path that would forward again from the host
-  (`/v1/hosts/…/api`) is refused.
+  not passed on: a session id from this Mac means nothing there.
+- **One hop, no loops.** Only the host's REST routes (`/v1/…`) are passed on — not `/mcp`, whose `host_api` would
+  pass the call on to a host in *that* Mac's list, nor `/v1/hosts/…/api`. Every passed-on call carries
+  `X-Climanager-Forwarded`, set by this Mac and not by the caller, and a server that sees it refuses to pass the call on
+  again (`403 forwarded_call`, route and MCP alike).
+- **A caller that goes away changes nothing there.** A call whose caller disconnected while the token was read is not
+  sent; the read's ssh ends. A timeout or a disconnect ends ssh's process group with SIGTERM and, after 2 s, SIGKILL (a
+  ProxyCommand helper that ignores SIGTERM too). Turning an entry off or removing it drops its token at once; a token
+  read still under way when that happens is not kept.
 - **Limits.** 1 MB request body (the server's own), 30 s per call (the token read included — a long `wait` on the
   host is cut there), 16 MB answer.
 
