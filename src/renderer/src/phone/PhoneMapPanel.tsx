@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TouchList } from 'react'
 import { Minus, Plus, Share2, X } from 'lucide-react'
 import type { PhoneRelatedResponse, PhoneSession, PhoneSessionsResponse } from '../../../shared/phone'
 import { PHONE_API } from '../../../shared/phone'
 import { getJson } from './api'
 import { createLongPress } from './longPress'
-import { aroundLayout, fitMapZoom, forestLayout, MAP_PILL_WIDTH, nextMapZoom, type MapLayout, type MapNode } from './phoneMap'
+import { aroundLayout, fitMapZoom, forestLayout, MAP_PILL_WIDTH, MAP_ZOOM_STEPS, nextMapZoom, type MapLayout, type MapNode } from './phoneMap'
 import { listedSessions } from './sessionListLines'
 import './phone-dock.css'
 import './phone-map.css'
@@ -136,6 +136,8 @@ export function PhoneMapPanel({
     if (layout) lastLayout.current = layout
     const drawn = layout ?? (mode === 'around' && !failed ? lastLayout.current : null)
     const shownZoom = mode === 'all' && layout ? (zoom ?? fitMapZoom(layout.width, width)) : 1
+    const pinch = useRef<{ distance: number; zoom: number } | null>(null)
+    const spread = (touches: TouchList): number => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY)
     const centre = centreId ? byId.get(centreId) : undefined
 
     return (
@@ -163,7 +165,23 @@ export function PhoneMapPanel({
                     All
                 </button>
             </div>
-            <div className="phone-map-canvas" ref={canvas} data-testid="phone-map-canvas" data-mode={mode}>
+            <div
+                className="phone-map-canvas"
+                ref={canvas}
+                data-testid="phone-map-canvas"
+                data-mode={mode}
+                onTouchStart={(event) => {
+                    if (mode === 'all' && event.touches.length === 2) pinch.current = { distance: spread(event.touches), zoom: shownZoom }
+                }}
+                onTouchMove={(event) => {
+                    if (!pinch.current || event.touches.length !== 2) return
+                    const next = pinch.current.zoom * (spread(event.touches) / pinch.current.distance)
+                    setZoom(Math.min(MAP_ZOOM_STEPS[MAP_ZOOM_STEPS.length - 1], Math.max(MAP_ZOOM_STEPS[0], Math.round(next * 100) / 100)))
+                }}
+                onTouchEnd={(event) => {
+                    if (event.touches.length < 2) pinch.current = null
+                }}
+            >
                 {mode === 'all' && !tree && <p className="phone-dock-empty">The Mac's «Show Session Tree» is off — turn it on to see every session here.</p>}
                 {mode === 'around' && failed && <p className="phone-dock-empty">Could not read the sessions around this one.</p>}
                 {mode === 'around' && !centreId && <p className="phone-dock-empty">Open a session, then its map shows what is around it.</p>}

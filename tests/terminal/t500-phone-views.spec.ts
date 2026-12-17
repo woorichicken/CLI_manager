@@ -203,6 +203,18 @@ test('T500 app: the tab bar, the session header, and the Map (Around · All)', a
     const before = await phone.getByTestId('phone-map-zoom-level').textContent()
     await tap(cdp, phone, '[data-testid="phone-map-zoom-in"]')
     await expect(phone.getByTestId('phone-map-zoom-level')).not.toHaveText(before ?? '')
+    // two fingers spread: the map zooms with them, up to the top step
+    const canvas = (await phone.getByTestId('phone-map-canvas').boundingBox())!
+    const mid = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: mid.x - 40, y: mid.y, id: 1 }, { x: mid.x + 40, y: mid.y, id: 2 }] })
+    for (const half of [60, 90, 120, 160]) {
+        await phone.waitForTimeout(30)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: mid.x - half, y: mid.y, id: 1 }, { x: mid.x + half, y: mid.y, id: 2 }] })
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(phone.getByTestId('phone-map-zoom-level')).toHaveText('150%')
+    await tap(cdp, phone, '[data-testid="phone-map-zoom-out"]')
+    await expect(phone.getByTestId('phone-map-zoom-level')).toHaveText('125%')
     await shot(phone, 'map-all')
 
     await tap(cdp, phone, node(LEAD_A))

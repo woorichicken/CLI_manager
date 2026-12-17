@@ -149,3 +149,6 @@ html[data-phone-theme='light'] .phone-map-edges path {
     text-align: center;
     color: var(--text-secondary);
 }
+.phone-map-canvas[data-mode='all'] {
+    touch-action: pan-x pan-y;
+}
