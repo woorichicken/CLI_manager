@@ -2196,20 +2196,20 @@ export class ControlApiService {
         const work = checkItemWork(input)
         if (!work.ok) throw this.workError(work)
         const hasWork = Object.keys(work.patch).length > 0
-        if (hasWork && patch.done !== undefined) throw new ControlApiError(400, 'bad_request', 'Send done or status, not both.')
+        const status = work.patch.status
+        // Only the state can conflict: done says done or not, status says which state — they must agree.
+        if (patch.done !== undefined && status !== undefined && patch.done !== (status === 'done')) {
+            throw new ControlApiError(400, 'bad_request', `done: ${patch.done} and status: ${status} say different things — send one.`)
+        }
         if (Object.keys(patch).length === 0 && !hasWork) {
             throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait or ask.')
         }
         this.requireAssignee(work.patch.assignee)
-        let current = Object.keys(patch).length > 0 ? this.deps.checklists.updateItem(target.id, itemId, patch) ?? target : target
-        if (hasWork) {
-            const asker = caller && this.hasSession(caller) ? caller : undefined
-            const result = this.deps.checklists.setItemWork(target.id, itemId, work.patch, asker)
-            if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
-            if (!result.ok) throw this.workError(result)
-            current = result.checklist
-        }
-        return this.describeChecklist(current)
+        const asker = caller && this.hasSession(caller) ? caller : undefined
+        const result = this.deps.checklists.setItemWork(target.id, itemId, work.patch, asker, Date.now(), patch)
+        if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
+        if (!result.ok) throw this.workError(result)
+        return this.describeChecklist(result.checklist)
     }
 
     /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
@@ -2230,15 +2230,15 @@ export class ControlApiService {
      */
     listChecklistItems(input: { assignee?: unknown; status?: unknown; open?: boolean } = {}): { items: ApiChecklistItemRef[] } {
         const filter: ItemFilter = {}
-        if (input.assignee !== undefined && input.assignee !== '') {
+        if (input.assignee !== undefined) {
             const assignee = parseAssignee(input.assignee)
             if (!assignee) throw new ControlApiError(400, 'bad_request', 'assignee must be "bot:<name>" or "session:<id>"')
             filter.assignee = assignee
         }
-        if (input.status !== undefined && input.status !== '') {
+        if (input.status !== undefined) {
             const words = Array.isArray(input.status) ? input.status : String(input.status).split(',')
             const states = words.map(parseItemState)
-            if (states.some((s) => !s)) {
+            if (states.length === 0 || states.some((s) => !s)) {
                 throw new ControlApiError(400, 'bad_request', 'status takes planned, working, waiting, needs_you, done, canceled (comma-separated)')
             }
             filter.states = states as ItemState[]
