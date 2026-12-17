@@ -19,6 +19,26 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### Browser 탭 다음 조각 — 링크 연결·다운로드·탭 저장·폰
+- Discovered: 2026-12-15 Browser 탭 1차(결정 0026)를 만들며 범위 밖으로 둔 것.
+- Evidence: 터미널·Chat 의 http 링크는 여전히 기본 브라우저(`shell.openExternal`)로 간다 · 다운로드는 Electron 기본 저장 창(`will-download` 처리 없음 — `browserSetup.ts`) · 탭 목록은 메모리만(`BrowserService`, 재시작하면 없음 — 쿠키는 파티션에 남음) · 탭 태그는 API(`/tags`)로만 바뀌고 사람이 고치는 칸이 없다 · 폰엔 Browser 가 없고 원격 Chat 파일은 폰에서 글 그대로(`phoneChatTransport` 에 `fetchRemoteFile` 없음).
+- Why deferred: 1차는 「앱 안에서 보고·에이전트가 쓰고·세션에 넘긴다」만. 링크를 가로채면 지금 습관(⌘-클릭 = 바깥 브라우저)이 바뀐다 — 사람이 정할 것.
+- Trigger: 사람이 Browser 탭을 써 보고 링크를 앱 안으로 열고 싶다고 할 때 · 다운로드가 필요한 사이트를 열 때 · 재시작 뒤 탭이 사라져 불편하다는 말이 나올 때.
+- Orca 에서 아직 안 옮긴 것(12-15 CDP 2회차): 스크린캐스트(폰·원격 보기) · 에이전트 포인터 표시 · 다른 사이트 iframe 입력 길 · 사람 입력 보호(에이전트가 치는 동안 사람 키 막기) · 페이지 명령 줄 세우기(한 페이지 명령을 하나씩) — 근거 `~/Downloads/opensource/orca/src/main/browser/cdp/`.
+- UX 리뷰(12-16, 별도 세션)에서 안 한 것: 원격 파일 미리보기 머리가 앱 사본 경로(`remote-files/<세션>/…`)를 보인다 — 호스트 경로를 보이려면 `ChatTransport.openFile` 에 보일 이름을 넘겨야 해 폰까지 닿음 · Pick 시트에 잡은 요소 썸네일(렌더러 CSP 가 `file:` 그림을 막음 — data URL 로 넘겨야) · 로딩은 2px 막대뿐(진행률 없음).
+- 독립 리뷰(12-15, CLI Manager 별도 세션 둘)가 남긴 것 — 고친 것은 커밋에, 아래는 아직: 시험이 없는 약속(탭 20개 `too_many_tabs` · `stale_ref` · `bad_url` 코드 · `press`·`activate` · `/json/list` · MCP `browser_*` 도구 · 에이전트 탭의 팝업 → 탭 · 15초 붙기 대기 · 잡힌 탭이 뒤에서 opacity 0 으로 그려짐 · 날 CDP 로 친 글자(`Input.insertText`)) · 하위 프레임 이동은 `will-navigate` 가 안 본다(`will-frame-navigate` 없음 — Chromium 이 file:·앱 스킴은 막음) · T486 의 ssh ControlPath 가 실제 앱과 같은 `/tmp/climanager-ssh-<uid>`(가짜 ssh 라 무해) · T485 「실제 Chrome 안 읽음」은 Chrome 이 깔린 맥에서만 뜻이 있다.
+- PR #390 독립 보안 리뷰(12-17, 팀장 a34daa55 판정 「낮은 항목은 백로그」 — 전문 맥북 `~/Downloads/_batches/inapp-browser-1215/review/independent-diff-review-390.md`): ① 팝업 가드가 늦음 — `setWindowOpenHandler`·`will-navigate` 가 guest 의 attach 보고(dom-ready) 뒤에 붙어, 그 사이 `window.open` 이면 주소창 없는 창이 뜰 수 있다(고칠 곳: `web-contents-created` 에서 `getType()==='webview'` 일 때 바로) · ② 홀드 주인은 `X-Caller-Session` 헤더라 인증이 아니다(다른 세션 id 를 대면 홀드를 넘겨받음) · 사람이 연 탭도 아무 세션이 닫을 수 있고 20개 한도로 사람의 + 를 막을 수 있다 · ③ `browser-shots`·`browser-picks` PNG 와 `remote-files` 사본을 지우는 곳이 없다(기한 정리) · ④ 픽 초안의 `url`·`selector` 길이 제한 없음(`text` 만 80자) · ⑤ 쿠키 가져오기가 프로필 `Cookies` DB 를 통째로 tmp 에 복사(크래시 땐 남음, `-wal` 만 복사·`-shm` 없음) · ⑥ 문서 어긋남 — 이 항목 위 줄과 `AGENTS.md` 의 「에이전트는 자기 탭만」·단일 `app:browser` 서술이 결정 0026(아무 세션이 아무 탭, 페이지마다 탭)과 다름.
+- Fix direction: 링크 — 설정 「Open web links in the Browser tab」(기본 끔) · 다운로드 — `will-download` 로 `~/Downloads` 에 저장하고 탭 줄에 알림 · 탭 저장 — 주소·연 쪽·세션·태그만(쿠키는 이미 파티션) · 태그 — 탭 우클릭 「Edit Tags…」(세션 태그 창 재사용) · 폰 원격 파일 — 0010 의 보기 전용 규칙 뒤에서 `fetchRemoteFile`.
+- Owner: 없음
+
+### 안드로이드 화면을 앱 안에서 보기·조작 (scrcpy)
+- Discovered: 2026-12-15 standup 메모 19b30c3f 「브라우저, 안드로이드 등을 앱 내에서 보고 싶음」 기획. 사람 결정(같은 날): 「안드로이드는 백로그」.
+- Evidence: Orca(stablyai/orca @04039cd, MIT)는 scrcpy-server 2.4 를 adb 로 올리고 H.264 를 WebCodecs `VideoDecoder` 로 그린다 · ws-scrcpy·Tango(MIT)도 같은 길. 기획 페이지 `~/Downloads/_batches/inapp-browser-1215/eli5-inapp-browser.html`.
+- Why deferred: 웹 페이지가 먼저(사람 결정). adb·scrcpy-server 배포(라이선스 Apache-2.0, 바이너리 동봉)와 기기 권한을 따로 정해야 한다.
+- Trigger: 사람이 안드로이드 미러를 시작하자고 할 때 · Expo/RN 저장소 QA 를 앱 안에서 하고 싶다는 말이 다시 나올 때.
+- Fix direction: 앱 탭 `app:android` 하나 · adb 는 사람 PATH 의 것(로그인 셸) · scrcpy-server 는 받은 판 고정 · 그림은 WebCodecs · 에이전트는 Browser 와 같은 소유 규칙(자기가 연 기기 칸만) · Pick 은 Browser 의 시트 재사용. 결정 기록 먼저.
+- Owner: 없음
+
 ### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
 - Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
 - Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
@@ -834,6 +854,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
   - 끝 조건: 925KB 보고서가 A·B 둘 다에서 그려짐 · 문서 안 스크립트가 앱 IPC·네트워크에 닿지 않음(폰 T102 탐침과 같은 판정을 Mac 에서) · B 칸 옆 세션에 바로 입력 가능 · Esc/닫기 뒤 포커스가 Chat 으로.
   - 시험: E2E — chat-mock 답에 `.html` 경로 → 클릭 → 창 iframe 이 그려짐(`shell.openPath` 0번, main 에서 가로챔) · Source 전환 · `:줄` 은 Source · Side by side → 분할 칸 2개(세션 + 문서) · 4칸이면 버튼 꺼짐 · 탐침 페이지의 fetch·beacon·폼이 main `webRequest` 에 안 잡힘 · Browser 버튼은 지금처럼 `shell.openPath`. 1280 캡처.
 - Update 2026-11-16: A·B 구현(`feat/html-preview-1116` — 결정 [0013](decisions/0013-mac-documents-on-a-custom-scheme.md), T146 유닛·T147 앱). 남은 것: (b) 진짜 브라우저 탭, 문서 칸 저장 여부(써 보고 정함), Source 의 500KB 한도(큰 문서는 「File too large」), 문서 칸 끌어 옮기기·⌘W 로 닫기는 없음.
+- Update 2026-12-15: (b) 진짜 브라우저 탭을 만들었다(`feat/inapp-browser-1215`, 결정 [0026](decisions/0026-browser-tab-in-its-own-partition.md) proposed, T484·T485·T486) — 앱 탭 `app:browser`·자기 파티션의 webview·에이전트는 자기 탭만(`/v1/browser`)·Pick → 세션 입력칸·Chromium 로그인 복사·원격 Chat 파일 링크. 사람 확인 전(기획 권장안으로 진행, 21시 이후 확인). 남은 것은 아래 「Browser 탭 다음 조각」.
 - Update 2026-11-17: 세션 탭 줄(`feat/session-tabs-1117`, T149 유닛·앱). 사람이 정한 것: ① 화면 맨 위(메인 칸 첫 줄, 사이드바 머리와 같은 높이) ② ⌘W 는 지금처럼 세션 종료 + 탭도 닫히고 옆 탭(오른쪽, 없으면 왼쪽)으로 ③ ⌘> ⌘<(⌘⇧. ⌘⇧,)로 탭 이동, 끝에서 돌아 감 ④ 재시작하면 탭·보던 탭 그대로. 사이드바와 별개 — 화면에 뜬 세션(분할 칸 포함)이 지금 탭 오른쪽에 탭으로 열리고, 탭 ×·가운데 클릭은 탭만 닫는다(세션·사이드바는 그대로). 끌어서 순서 바꿈. Settings › General 「Show Session Tabs」(기본 켬). 저장 키 `sessionTabs`(`{ ids, activeId }`). 문서 칸(`doc:`)은 탭이 아니다. 남은 것: 문서도 탭으로 둘지, 탭을 끌어 분할 칸으로, 탭 메뉴의 Rename·Pin·Copy(사이드바 메뉴에 있음 — 복사 알림이 사이드바 안에만 있어 이번엔 뺐다).
 - Update 2026-11-17 리뷰 1회차(T-1 코멘트 「설정 등 부분보다 내려가야」·「여러 개면 작아지는 부분」·「우클릭 & 어디까지」): ① 탭 줄을 헤더(경로·설정 버튼 줄) **아래**로 옮겼다 — 헤더는 예전처럼 사이드바 머리와 같은 줄, 탭 줄은 창 끌기 영역이 아니다. ② 탭이 많으면 VS Code 「shrink」처럼 이름 폭(최대 200px)에서 80px 까지 줄고, 그래도 넘치면 가로 스크롤(보던 탭은 보이게). ③ 우클릭 메뉴: Close Tab · Close Other Tabs · Close Tabs to the Right · Close All Tabs · Open Side by Side · End Session(⌘W 와 같은 착지, 프로세스가 돌면 묻는다).
 - Decided 2026-11-17(사람, PR #152 머지 승인 때): 문서 칸은 재시작 뒤 **남기지 않는다** — 기본값(메모리만, `useDocPanes`) 그대로. 재시작 뒤 다시 여는 일이 불편하다는 말이 나오면 다시 정한다.

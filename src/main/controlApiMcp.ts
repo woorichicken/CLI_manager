@@ -223,6 +223,74 @@ const TOOLS: ToolDefinition[] = [
         inputSchema: { type: 'object', properties: {} }
     },
     {
+        name: 'browser_tabs',
+        description: "List the in-app Browser's tabs: id, url, title, who opened it, the session it is for, tags, and who is using it now (inUse; yours = you). Any session may use any tab, one at a time: a tab another session is using answers 409 tab_in_use until it is released or idles 60 s.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'browser_open',
+        description: 'Open an http(s) address in a new in-app Browser tab for your session (send X-Caller-Session); you hold it. The person sees it in the Browser tab with your session name. Then browser_cdp for agent-browser, or browser_snapshot → browser_click / browser_fill.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                url: { type: 'string', description: 'http or https address; localhost:5173 is fine.' },
+                tags: { type: 'array', items: { type: 'string' }, description: 'Short labels shown on the tab.' },
+                name: { type: 'string', description: 'A name for the tab in the person\'s tab row (default: the page title).' }
+            },
+            required: ['url']
+        }
+    },
+    {
+        name: 'browser_snapshot',
+        description: 'Read a tab (it becomes yours until you release it or idle 60 s): url, title, visible text (first 4000 characters) and its interactive elements with refs (@e1 …). Refs last until the next snapshot or navigation. Password values are never returned.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_click',
+        description: 'Click an element by ref from browser_snapshot (a real mouse click in the tab). Take a new snapshot afterwards.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, ref: { type: 'string' } }, required: ['tab_id', 'ref'] }
+    },
+    {
+        name: 'browser_fill',
+        description: 'Replace the text of an input, textarea or editable element (ref from browser_snapshot) with the given text, typed into the tab.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, ref: { type: 'string' }, text: { type: 'string' } }, required: ['tab_id', 'ref', 'text'] }
+    },
+    {
+        name: 'browser_press',
+        description: 'Press one key in the tab: Enter, Tab, Escape, Backspace, Delete, arrows, Home, End, PageUp, PageDown, Space.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, key: { type: 'string' } }, required: ['tab_id', 'key'] }
+    },
+    {
+        name: 'browser_navigate',
+        description: 'Load another http(s) address in a tab.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, url: { type: 'string' } }, required: ['tab_id', 'url'] }
+    },
+    {
+        name: 'browser_screenshot',
+        description: 'Save a PNG of the tab on this Mac and return its path, width and height.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_close',
+        description: 'Close a tab (not one another session is using).',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_cdp',
+        description: "Hold a tab and get its own Chrome DevTools Protocol endpoint (ws://127.0.0.1:<port>/<token>), as Orca does. Use it with agent-browser: `AGENT_BROWSER_CDP=<endpoint> agent-browser --session <name> snapshot` (click @e1, fill, get text, screenshot …), or Playwright `chromium.connectOverCDP(httpEndpoint)`. One client at a time; the token ends when you release the tab.",
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
+        name: 'browser_rename',
+        description: 'Name a Browser tab in the person\'s tab row (an empty name goes back to the page title). Holds the tab, like any action.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' }, name: { type: 'string' } }, required: ['tab_id', 'name'] }
+    },
+    {
+        name: 'browser_release',
+        description: 'Let go of a tab you are using, so another session can use it. Its CDP endpoint stops working.',
+        inputSchema: { type: 'object', properties: { tab_id: { type: 'string' } }, required: ['tab_id'] }
+    },
+    {
         name: 'list_plugins',
         description: "List installed CLI Manager plugins: whether the global Plugins switch is on, and each plugin's id, name, version, source, enabled flag, state (off, running, ready, crashed, incompatible, broken), reason, panel/mentions capabilities, and buffered log line count. Read only.",
         inputSchema: { type: 'object', properties: {} }
@@ -865,6 +933,30 @@ async function callTool(
             return JSON.stringify(service.listLoops(), null, 1)
         case 'get_usage':
             return JSON.stringify(service.getUsage(), null, 1)
+        case 'browser_tabs':
+            return JSON.stringify(await service.listBrowserTabs(caller, client), null, 1)
+        case 'browser_open':
+            return JSON.stringify(await service.openBrowserTab({ url: str(args, 'url', true), tags: args.tags, name: args.name, client, caller }), null, 1)
+        case 'browser_snapshot':
+            return JSON.stringify(await service.browserSnapshot(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_click':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'click', ref: str(args, 'ref', true) }, caller, client), null, 1)
+        case 'browser_fill':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'fill', ref: str(args, 'ref', true), text: str(args, 'text', true) }, caller, client), null, 1)
+        case 'browser_press':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'press', key: str(args, 'key', true) }, caller, client), null, 1)
+        case 'browser_navigate':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'navigate', url: str(args, 'url', true) }, caller, client), null, 1)
+        case 'browser_screenshot':
+            return JSON.stringify(await service.browserScreenshot(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_cdp':
+            return JSON.stringify(await service.browserCdp(str(args, 'tab_id', true)!, caller, client), null, 1)
+        case 'browser_rename':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'name', name: typeof args.name === 'string' ? args.name : undefined }, caller, client), null, 1)
+        case 'browser_release':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'release' }, caller, client), null, 1)
+        case 'browser_close':
+            return JSON.stringify(await service.browserTabAction(str(args, 'tab_id', true)!, { kind: 'close' }, caller, client), null, 1)
         case 'list_plugins':
             return JSON.stringify(await service.listPlugins(), null, 1)
         case 'plugin_log':

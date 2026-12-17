@@ -93,6 +93,9 @@ import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import { setupBrowser } from './browser/browserSetup'
+import { RemoteFiles } from './RemoteFiles'
+import type { BrowserService } from './browser/BrowserService'
 import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
@@ -839,7 +842,10 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
 
 let pluginManager: PluginManager | null = null
 
+let browserService: BrowserService | null = null
+
 const controlApiService = new ControlApiService({
+    browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     aliasesReady: () => ensureShellAliases(),
     store,
@@ -894,6 +900,8 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        browserService?.forgetSession(sessionId)
+        remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
         hostSessions.noteForgotten(sessionById(sessionId))
@@ -1150,6 +1158,17 @@ const agyConversationExists = (id: string): boolean =>
     /^[0-9a-f-]{36}$/i.test(id) && existsSync(path.join(agyHome(), 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'))
 /** OpenCode's store, as OpenCode resolves it from the app's environment (OPENCODE_DB · XDG_DATA_HOME). */
 const opencodeStore = (): string | null => opencodeDatabasePath(process.env, os.homedir())
+const remoteFiles = new RemoteFiles({
+    dir: path.join(app.getPath('userData'), 'remote-files'),
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    session: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        return remote ? { host: remote.host, ...(remote.cwd ? { cwd: remote.cwd } : {}) } : null
+    },
+    mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
+})
+
 const conversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -1796,6 +1815,8 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             sandbox: false,
             contextIsolation: true,
             nodeIntegration: false,
+            // the Browser tab (decision 0026); main's will-attach-webview decides what each <webview> may be
+            webviewTag: true,
             zoomFactor: 1,  // 줌 팩터를 1로 고정
             backgroundThrottling: !isTestHeadless
         }
@@ -2039,6 +2060,10 @@ app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
     setupDocPreview()
+    browserService = setupBrowser({
+        mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+        sessionName: sessionNameOf
+    })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
     pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
         for (const ws of store.get('workspaces') as Workspace[]) {
@@ -4950,6 +4975,12 @@ app.whenReady().then(async () => {
         conversationService.unsubscribe(sessionId)
     })
     // the view switch carries what was being written (4b9cb0c2)
+    // a remote session's chat opens a file it names: copied from the host first (decision 0026)
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
+        typeof sessionId === 'string' && typeof filePath === 'string'
+            ? remoteFiles.fetch(sessionId, filePath)
+            : { status: 'refused', reason: 'bad_path', message: 'No path.' }
+    )
     ipcMain.handle('chat-draft-to-terminal', (_e, sessionId: unknown, text: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
             ? conversationService.placeDraftInTerminal(sessionId, text)

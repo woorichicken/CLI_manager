@@ -63,6 +63,8 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 import { hookSaysRunning } from './hookRunning'
+import { BrowserError, type BrowserService } from './browser/BrowserService'
+import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
 
 const DEFAULT_QUIET_MS = 1500
@@ -473,7 +475,29 @@ export function localDateKey(date = new Date()): string {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+export interface ApiBrowserTab {
+    id: string
+    url: string
+    title: string
+    loading: boolean
+    openedBy: BrowserOpener
+    openedByLabel: string
+    /** The session the tab is for (where a pick goes first); any session may use the tab while nobody else is. */
+    sessionId: string | null
+    sessionName: string | null
+    tags: string[]
+    /** The tab's name in the tab row (null: the page title is shown). */
+    name: string | null
+    active: boolean
+    /** Who is using it now; others are refused (409 tab_in_use) until it is released or idles. */
+    inUse: { by: string; sessionId: string | null; since: string; cdp: boolean } | null
+    /** The caller is the one using it. */
+    yours: boolean
+}
+
 export interface ControlApiDeps {
+    /** The in-app Browser (decision 0026); absent in builds without it. */
+    browser?: () => BrowserService | null
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
@@ -733,6 +757,126 @@ export class ControlApiService {
             total: masked.length,
             lines: masked.slice(-limit)
         }
+    }
+
+    private browserService(): BrowserService {
+        const browser = this.deps.browser?.()
+        if (!browser) throw new ControlApiError(503, 'browser_unavailable', 'The Browser tab is not available in this build.')
+        return browser
+    }
+
+    private async browserCall<T>(work: (browser: BrowserService) => T | Promise<T>): Promise<T> {
+        const browser = this.browserService()
+        try {
+            return await work(browser)
+        } catch (error) {
+            if (error instanceof BrowserError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
+    }
+
+    private browserHolder(browser: BrowserService, caller: string | undefined, client: string): BrowserHolder {
+        if (caller && this.findSession(caller)) return { key: `session:${caller}`, label: browser.sessionLabel(caller), sessionId: caller }
+        return { key: `api:${client}`, label: client, sessionId: null }
+    }
+
+    private describeBrowserTab(browser: BrowserService, tab: BrowserTab, activeId: string | null, holder: BrowserHolder): ApiBrowserTab {
+        return {
+            id: tab.id,
+            url: tab.url,
+            title: tab.title,
+            loading: tab.loading,
+            openedBy: tab.openedBy,
+            openedByLabel: openerLabel(tab.openedBy),
+            sessionId: tab.sessionId,
+            sessionName: tab.sessionId ? browser.sessionLabel(tab.sessionId) : null,
+            tags: [...tab.tags],
+            name: tab.name,
+            active: tab.id === activeId,
+            inUse: tab.inUse ? { by: tab.inUse.label, sessionId: tab.inUse.sessionId, since: new Date(tab.inUse.since).toISOString(), cdp: tab.inUse.cdp } : null,
+            yours: tab.inUse?.key === holder.key
+        }
+    }
+
+    listBrowserTabs(caller: string | undefined, client = 'api'): Promise<{ tabs: ApiBrowserTab[]; activeId: string | null }> {
+        return this.browserCall((browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const state = browser.state()
+            return { tabs: state.tabs.map((tab) => this.describeBrowserTab(browser, tab, state.activeId, holder)), activeId: state.activeId }
+        })
+    }
+
+    openBrowserTab(input: { url: unknown; tags?: unknown; name?: unknown; activate?: unknown; client: string; caller?: string }): Promise<ApiBrowserTab> {
+        return this.browserCall((browser) => {
+            if (typeof input.url !== 'string') throw new ControlApiError(400, 'bad_request', 'url is required.')
+            const holder = this.browserHolder(browser, input.caller, input.client)
+            const opener: BrowserOpener = holder.sessionId
+                ? { kind: 'session', sessionId: holder.sessionId, name: holder.label }
+                : { kind: 'api', client: input.client }
+            if (input.name !== undefined && typeof input.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name must be a string.')
+            const tab = browser.open({ url: input.url, opener, tags: input.tags, name: input.name, activate: input.activate === true })
+            browser.claim(tab.id, holder)
+            return this.describeBrowserTab(browser, tab, browser.state().activeId, holder)
+        })
+    }
+
+    browserTabAction(
+        id: string,
+        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown } | { kind: 'name'; name: unknown } | { kind: 'release' },
+        caller: string | undefined,
+        client = 'api'
+    ): Promise<ApiBrowserTab> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const text = (value: unknown, name: string): string => {
+                if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', `${name} is required.`)
+                return value
+            }
+            if (action.kind === 'tags') {
+                browser.claim(id, holder)
+                browser.setTags(id, action.tags)
+            } else if (action.kind === 'name') {
+                if (typeof action.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name is required (an empty string clears it).')
+                browser.claim(id, holder)
+                browser.rename(id, action.name)
+            } else if (action.kind === 'release') browser.release(id, holder.key)
+            else if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'), holder)
+            else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
+            else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), holder)
+            else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
+            else {
+                browser.claim(id, holder)
+                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
+                browser.close(id)
+                return tab
+            }
+            return this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
+        })
+    }
+
+    browserSnapshot(id: string, caller: string | undefined, client = 'api'): Promise<unknown> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, ...snapshot } = await browser.snapshot(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...snapshot }
+        })
+    }
+
+    browserScreenshot(id: string, caller: string | undefined, client = 'api'): Promise<unknown> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, ...shot } = await browser.screenshot(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...shot }
+        })
+    }
+
+    /** Orca's way in: the tab's own CDP endpoint, for agent-browser (`AGENT_BROWSER_CDP`) or Playwright `connectOverCDP`. */
+    browserCdp(id: string, caller: string | undefined, client = 'api'): Promise<{ tab: ApiBrowserTab; endpoint: string; httpEndpoint: string }> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, endpoint, httpEndpoint } = await browser.cdp(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), endpoint, httpEndpoint }
+        })
     }
 
     async listPluginFeedback(id: string, options: { open?: boolean } = {}): Promise<ApiPluginFeedbackList> {

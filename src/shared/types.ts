@@ -1675,6 +1675,7 @@ export const HEADER_BUTTONS = [
     { id: 'sourceControl', label: 'Source Control' },
     { id: 'reviewDiff', label: 'Review Diff' },
     { id: 'loop', label: 'Loop Dashboard' },
+    { id: 'browser', label: 'Browser' },
     { id: 'plugins', label: 'Plugin panels' },
     { id: 'systemMonitor', label: 'System Monitor' },
     { id: 'notices', label: 'Notices' }

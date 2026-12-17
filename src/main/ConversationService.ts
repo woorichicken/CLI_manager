@@ -1110,6 +1110,28 @@ export class ConversationService {
         return paths
     }
 
+    /**
+     * A remote session's linked paths (decision 0026): written against the host folder with `~` kept, as RemoteFiles
+     * asks for them — never compared with this Mac's files.
+     */
+    async remoteMentionedPaths(sessionId: string, remoteCwd: string | undefined): Promise<ReadonlySet<string>> {
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (!info?.remoteHost || !info.cliSessionId || !agent) return new Set()
+        const entry = this.entry(sessionId)
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (!read) return new Set()
+            if (read.changed) this.bump(sessionId, entry)
+            return mentionedPaths(read.turns, remoteCwd, '~')
+        } catch (error) {
+            console.error('[conversation] remote mentions failed', sessionId, error)
+            return new Set()
+        } finally {
+            this.dropIfIdle(sessionId, entry)
+        }
+    }
+
     async mentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }> {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)

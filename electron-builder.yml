@@ -82,3 +82,7 @@ asar: true
 
 # Disable npm rebuild (use electron-rebuild manually before build)
 npmRebuild: false
+
+# Cookies on disk are encrypted with the OS key (Keychain item "CLI Manager Safe Storage"). One-way: a build without this fuse cannot read them.
+electronFuses:
+  enableCookieEncryption: true

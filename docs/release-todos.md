@@ -64,3 +64,10 @@ whose version has shipped, then deletes them in a commit that says what was done
     pressed while the out-of-process frame holds focus reaches `before-input-event`. If it does not, the bridge script
     has to send the keydown up (one line in decision 0013) — then reopen 5c6ddf8f.
   - **Not before**: an older app has no document zoom at all.
+
+- **Check the cookie encryption fuse on the real package** (PR #390, decision 0026 — `electronFuses.enableCookieEncryption`)
+  - **Waits for**: the first release built after #390 (`electron-builder.yml` has `electronFuses`).
+  - **Do**: on the signed, notarized `release/mac-arm64/CLI Manager.app`, run `npx @electron/fuses read --app "release/mac-arm64/CLI Manager.app"` and see `EnableCookieEncryption is Enabled` (only that fuse changed — `RunAsNode` stays on, the terminal daemon and plugins use `ELECTRON_RUN_AS_NODE`).
+  - **Do**: on the first launch of that build (the real Keychain, not `--use-mock-keychain`), note whether macOS asks about «CLI Manager Safe Storage»; if it asks, say so in the release notes.
+  - **Do**: update from the previous release with a signed-in Browser tab and other app cookies in place, and check they still read after the update (an unencrypted cookie stays readable; only going back to an older build loses them).
+  - **Not before**: an unpackaged or unsigned build has no fuse, so none of these show anything there.
