@@ -260,6 +260,8 @@ interface Watched {
     /** Claude's dim next-prompt suggestion the box may show (chatSuggestion), or null */
     suggestion?: string | null
     queue: QueueItem[]
+    /** what keeps the queue's first message from going while the agent is idle (ConversationSnapshot.queueHeld) */
+    queueHeld?: { reason: string; message: string }
     sending: boolean
     /** the last queued message typed that only the terminal can show (ConversationSnapshot.terminalOpened) */
     terminalOpened: { id: string; command: string } | null
@@ -422,6 +424,7 @@ export class ConversationService {
             prompt: entry.prompt,
             suggestion: entry.suggestion ?? null,
             queued: entry.queue.map(({ id, text }) => ({ id, text })),
+            ...(entry.queueHeld && entry.queue.length > 0 ? { queueHeld: entry.queueHeld } : {}),
             unsent: (this.unsent.get(sessionId) ?? []).map(({ id, text, reason, message }) => ({ id, text, reason, message })),
             revision: entry.revision,
             meta: null,
@@ -1535,7 +1538,7 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent])
+        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)
@@ -1587,8 +1590,15 @@ export class ConversationService {
         if (this.watched.size === 0) this.stopTimer()
     }
 
+    private holdQueue(sessionId: string, entry: Watched, held: { reason: string; message: string } | undefined): void {
+        if (entry.queueHeld?.reason === held?.reason && entry.queueHeld?.message === held?.message) return
+        entry.queueHeld = held
+        this.noteState(sessionId, entry)
+    }
+
     /** Sends the first queued message once the turn is over and the screen has been quiet. */
     private async drainQueue(sessionId: string, entry: Watched): Promise<void> {
+        if (entry.queueHeld && (entry.queue.length === 0 || entry.working || entry.prompt)) this.holdQueue(sessionId, entry, undefined)
         if (entry.queue.length === 0 || entry.sending || entry.working || entry.prompt) return
         if (Date.now() - (entry.shownChangedAt ?? this.deps.mirror.lastOutputAt(sessionId)) < QUEUE_QUIET_MS) return
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) {
@@ -1599,7 +1609,9 @@ export class ConversationService {
         if (this.lanes.has(sessionId)) return
         await this.inLane(sessionId, async () => {
             await this.refreshScreen(sessionId, entry, true)
-            if (entry.queue.length === 0 || entry.working || entry.prompt || this.blockedReason(sessionId, entry)) return
+            const blocked = entry.queue.length === 0 || entry.working || entry.prompt ? null : this.blockedReason(sessionId, entry)
+            this.holdQueue(sessionId, entry, blocked?.status === 'rejected' ? { reason: blocked.reason, message: blocked.message } : undefined)
+            if (entry.queue.length === 0 || entry.working || entry.prompt || blocked) return
             // the agent exited (only its shell left) or another program took its place: what was
             // written for it would run as a command there — dropped, never typed
             const front = await this.agentInFront(sessionId)
