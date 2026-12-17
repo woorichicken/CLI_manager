@@ -26,7 +26,7 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 ### 🐛 T421 첫 시험 — origin/main(1fc6708b)에서도 `terminalStarted` 가 false 로 실패한다
 - Date: 2026-12-18
 - Where: `tests/terminal/t421-remote-daemon-sessions.spec.ts:109`.
-- What: 맥북 앱의 원격 attach 는 `unknown_terminal` 로 바로 답받고 spawn 으로 가는데, `POST /v1/sessions` 의 15초 안에 pty 가 안 선다. 이 맥북 로컬에서 `PtyDaemonClient.ts` 를 origin/main 판으로 되돌려 빌드해도 같은 줄에서 실패했다(remote-exited-1218). CI 결과로 환경 탓인지 가를 것. 둘째 시험은 통과.
+- What: 맥북 앱의 원격 attach 는 `unknown_terminal` 로 바로 답받고 spawn 으로 가는데, `POST /v1/sessions` 의 15초 안에 pty 가 안 선다. 이 맥북 로컬에서 `PtyDaemonClient.ts` 를 origin/main 판으로 되돌려 빌드해도 같은 줄에서 실패했다(remote-exited-1218). CI(`.github/workflows/ci.yml` 「Terminal + agent tests」)는 T421 을 돌리지 않아 CI 로는 가를 수 없다 — 원격 러너나 다른 맥에서 origin/main 으로 한 번 돌려 환경 탓인지 볼 것. 둘째 시험은 통과.
 - Surfaced by: remote-exited-1218 회귀 실행.
 
 ### ❓ 터미널 데몬 — SIGTERM 은 다른 맥의 pty 까지 끝낸다

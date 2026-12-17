@@ -630,7 +630,7 @@ export class TerminalManager {
         this.hostLost.add(id)
         const listed = recheck ? await this.remoteClient(target).list().catch(() => null) : null
         if (this.terminals.get(id) !== lost || !this.hostLost.has(id)) return
-        if (listed?.some((t) => t.id === id && !t.exited)) {
+        if (listed?.some((t) => t.id === id && !t.exited) && this.remoteRoute?.(id)) {
             await this.restartAfterHostLoss(id)
             // An open view still shows the frame from before: draw it again from the mirror the attach refilled.
             if (this.remotePtys.has(id)) {
@@ -1126,9 +1126,14 @@ export class TerminalManager {
         if (!this.hostLost.delete(id) || this.spawning.has(id)) return
         const size = this.sizes.get(id) ?? { cols: 80, rows: 24 }
         const opened = this.openedIn.get(id) ?? { cwd: os.homedir() }
+        // A remote session starts again on its host, never on this Mac — not even when its route is gone meanwhile.
+        const remote = this.remotePtys.has(id) || this.remoteFailed.has(id)
+        const route = remote ? this.remoteRoute?.(id) : null
+        if (remote && !route) {
+            this.hostLost.add(id)
+            return
+        }
         this.terminals.delete(id)
-        // A remote session starts again on its host, never on this Mac.
-        const route = this.remotePtys.has(id) || this.remoteFailed.has(id) ? this.remoteRoute?.(id) : null
         this.remotePtys.delete(id)
         const start = (route ? this.openRemotePty(id, route, size.cols, size.rows) : this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell))
             .then(() => undefined)

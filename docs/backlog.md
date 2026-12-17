@@ -13,6 +13,14 @@ roadmap and not a wishlist: every entry names a path and a trigger that makes it
 
 Any session may append to `## Open` without running a curation skill — the session that found the
 
+### 데몬 재attach — 답 없는 호스트에 attach 를 끝없이 다시 묻는다
+- Discovered: 2026-12-18 remote-exited-1218 독립 검증(PR #398).
+- Evidence: `PtyDaemonClient.reattach` 는 `timeout` 이면 `hostMayStillRun()` 동안 10초마다 다시 묻고 상한이 없다. 로컬은 원래 같은 모양(`daemonAlive()` 동안), #398 이 원격도 같게 했다. 연결은 살아 있는데 호스트가 영영 답하지 않으면 그 pty 는 끝도 다시 붙음도 아닌 채 남는다.
+- Why deferred: 늦음을 끝으로 읽던 결함(세션이 exited 로 보이고 키가 보이지 않게 감)이 더 컸다. 상한을 두면 그때 무엇을 보일지(「Lost track」 줄 + Enter) 정해야 한다.
+- Trigger: 재attach 가 몇 분씩 멈춘 채 화면이 안 움직였다는 제보, 또는 호스트 daemon.log 에 같은 id 의 attach 가 계속 쌓임.
+- Fix direction: 몇 번(예 6번·1분) 뒤 원격은 `recheckRemote` 와 같은 줄을 띄우고 Enter 에 맡기기, 로컬은 지금대로.
+- Owner: 없음
+
 ### 폰 작업 줄의 「실행 중 카드 + 출력 보기」 (2026-12-17 mobile-ux-1217 M4 남은 것)
 
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
