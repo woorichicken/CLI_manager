@@ -12,12 +12,13 @@ import { rowAnswerChoices } from '../../src/renderer/src/phone/rowAnswer'
  * The row lets its choices go live again 1 s after an answer when the same question is still read (a question asked
  * again). That wait is not what stops a second answer: main does — ConversationService.answerPromptInLane refuses an
  * answer whose signature is not the one on screen, and one already answered while the agent drew nothing since
- * (`lastAnswer`: signature + the mirror's last output time). These lock that with a terminal that never redraws.
+ * (`lastAnswer`: the question, until the screen is seen without it). These lock that with a terminal that never redraws.
  *
  *  1. The same choice tapped twice, the screen unchanged: answered, then `prompt_changed`; the keys went once.
  *  2. The question changed on the Mac right before the tap (the row still had the old signature): `prompt_changed`,
  *     no key at all.
- *  3. The agent drew again (the same question asked again): the same signature answers again.
+ *  3. The agent printed again while the question stayed: still the answered one, no key. A question asked again
+ *     answers (it went away in between) — T540.
  */
 
 const QUESTION = fs.readFileSync(path.join(__dirname, 'fixtures', 'prompts', 'claude-2.1.322-askuserquestion.txt'), 'utf8').replace(/\s+$/, '').split('\n')
@@ -91,7 +92,7 @@ test.describe('T534 a list-row answer reaches the terminal once', () => {
         expect(terminal.writes).toEqual([])
     })
 
-    test('the agent drew again with the same question: the same signature answers again', async () => {
+    test('the agent printed again but the question stayed: still the answered one — no key (T540 a)', async () => {
         const terminal = frozenTerminal()
         const conversations = serviceOn(terminal)
         const menu = readPrompt(terminal.screen(), 'claude')!
@@ -99,7 +100,7 @@ test.describe('T534 a list-row answer reaches the terminal once', () => {
         expect(await conversations.answerPrompt('s', answer)).toEqual({ status: 'answered' })
         const once = terminal.writes.length
         terminal.redraw()
-        expect(await conversations.answerPrompt('s', answer)).toEqual({ status: 'answered' })
-        expect(terminal.writes.length).toBe(once * 2)
+        expect(await conversations.answerPrompt('s', answer)).toMatchObject({ status: 'rejected', reason: 'prompt_changed' })
+        expect(terminal.writes.length).toBe(once)
     })
 })
