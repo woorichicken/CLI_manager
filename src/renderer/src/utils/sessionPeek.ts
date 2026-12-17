@@ -12,7 +12,11 @@ import { lineText, type StyledLine } from '../../../shared/terminalStyle'
 export const SHELL_TAIL_LINES = 40
 
 /** The panel's status line, in the thread panel's three words: a finished-unseen or failed turn reads as idle there. */
-export function peekPanelStatus(state: SessionScreenState): ChatThread['status'] {
+/** A panel's status words: a thread's, or a session whose shell has exited (fb-1217 db194774). */
+export type PanelStatus = ChatThread['status'] | 'exited'
+
+export function peekPanelStatus(state: SessionScreenState, exited = false): PanelStatus {
+    if (exited) return 'exited'
     return state === 'waiting' ? 'waiting' : state === 'working' ? 'working' : 'idle'
 }
 

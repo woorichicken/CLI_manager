@@ -1,9 +1,9 @@
 import { X } from 'lucide-react'
 import type { WhatsNewItem } from './whatsNewItems'
 
-export function WhatsNewTip({ item, count, onShow, onClose }: { item: WhatsNewItem; count: number; onShow: () => void; onClose: () => void }) {
+export function WhatsNewTip({ item, count, hidden, onShow, onClose }: { item: WhatsNewItem; count: number; hidden: boolean; onShow: () => void; onClose: () => void }) {
     return (
-        <div className="fixed bottom-12 right-6 z-[55] w-[340px] rounded bg-[#16161c] shadow-2xl" data-whats-new-tip={item.id} role="status">
+        <div className={`fixed top-1/3 right-6 z-[55] w-[340px] rounded bg-[#16161c] shadow-2xl${hidden ? ' hidden' : ''}`} data-whats-new-tip={item.id} role="status">
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded">
                 <div className="flex items-start gap-2">
                     <p className="flex-1 text-xs text-blue-200">

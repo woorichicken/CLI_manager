@@ -152,6 +152,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             const leadId = leads.get(session.id)
             const line = state === 'waiting' && status?.question ? { line: status.question, lineKind: 'question' as const }
                 : state === 'error' && status?.error ? { line: status.error, lineKind: 'error' as const }
+                : state === 'working' && status?.retry ? { line: status.retry, lineKind: 'error' as const }
                 : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
             const model: BoardCardModel = {
                 id: session.id,
@@ -166,7 +167,8 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 tags: session.tags ?? [],
                 workspaceName: workspace.name,
                 remoteHost: session.remote?.host,
-                remoteCwd: session.remote?.cwd
+                remoteCwd: session.remote?.cwd,
+                ...(peek?.state === 'exited' ? { exited: true } : {})
             }
             const before = previousCards.current.get(session.id)
             map.set(session.id, before && sameCard(before, model) ? before : model)
@@ -316,6 +318,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                     <SessionPeekPanel
                         session={peekSession}
                         state={stateOf(peekSession.id)}
+                        exited={peeks.get(peekSession.id)?.state === 'exited'}
                         lastOutputAt={peeks.get(peekSession.id)?.lastOutputAt}
                         fontSize={fontSize}
                         preferences={chatPreferences}
@@ -333,6 +336,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
     return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
         && a.agent === b.agent && a.templateId === b.templateId && a.leadName === b.leadName && a.workspaceName === b.workspaceName
-        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd
+        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd && a.exited === b.exited
         && a.sub?.finished === b.sub?.finished && a.sub?.total === b.sub?.total && a.tags.join('\n') === b.tags.join('\n')
 }

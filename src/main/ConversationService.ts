@@ -1,4 +1,5 @@
 import type {
+    AgentRetry,
     BackgroundTaskList,
     ChatCommand,
     ChatForkRequest,
@@ -22,7 +23,7 @@ import type {
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenRetry, screenShowsBusy } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -187,6 +188,8 @@ export interface ConversationServiceDeps {
     reader: TranscriptReader
     mirror: ConversationMirror
     hasTerminal(id: string): boolean
+    /** the terminal host took the session's shell down and Enter there starts a new one (TerminalManager) */
+    awaitsNewShell?(id: string): boolean
     writeInput(id: string, data: string): void
     /**
      * Why keys must not go to this terminal now, or null — a remote session (decision 0018) whose
@@ -245,6 +248,10 @@ interface Watched {
     shownKey?: string
     shownChangedAt?: number
     working: boolean
+    /** the terminal's program ended, and how (ConversationSnapshot.exited) */
+    exited?: 'shell' | 'host'
+    /** the agent retries its API request inside the turn (ConversationSnapshot.retry), or null */
+    retry?: AgentRetry | null
     /** the mode the screen shows under the input box; null: it shows none */
     screenMode: string | null
     /** background shells and agents the screen counts (screenBackground), or null */
@@ -410,6 +417,8 @@ export class ConversationService {
             // `~/` in a remote session's chat is the host's home, not this Mac's
             ...(this.deps.home && !info?.remoteHost ? { home: this.deps.home } : {}),
             working: entry.working,
+            ...(entry.exited ? { exited: entry.exited } : {}),
+            ...(entry.retry ? { retry: entry.retry } : {}),
             prompt: entry.prompt,
             suggestion: entry.suggestion ?? null,
             queued: entry.queue.map(({ id, text }) => ({ id, text })),
@@ -1489,8 +1498,10 @@ export class ConversationService {
         // (chat-gap-r3-1109, T113 — the screen was read between the two)
         const mirror = this.deps.mirror
         const outputAt = mirror.outputCount ? mirror.outputCount(sessionId) : mirror.lastOutputAt(sessionId)
-        if (!force && outputAt === entry.lastScreenAt) return
+        const exited = mirror.hasExited(sessionId) ? (this.deps.awaitsNewShell?.(sessionId) ? 'host' : 'shell') : undefined
+        if (!force && outputAt === entry.lastScreenAt && exited === entry.exited) return
         await mirror.flush(sessionId)
+        entry.exited = exited
         entry.lastScreenAt = outputAt
         this.settleUnsent(sessionId)
         const screen = this.deps.mirror.screen(sessionId)
@@ -1504,8 +1515,9 @@ export class ConversationService {
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
         // agy's and OpenCode's dialogs have no card reader yet: none, and the chat says to answer in the terminal.
-        entry.prompt = readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
-        entry.working = entry.prompt === null && screenShowsBusy(screen)
+        entry.prompt = exited || readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
+        entry.working = !exited && entry.prompt === null && screenShowsBusy(screen)
+        entry.retry = entry.working ? screenRetry(screen) : null
         entry.screenMode = screenAgentMode(screen)
         entry.background = screenBackground(screen)
         entry.suggestion = chatSuggestion(mirror.inputBox(sessionId), {
@@ -1523,7 +1535,7 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent])
+        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.exited ?? null, entry.retry ?? null, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)

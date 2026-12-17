@@ -1,0 +1,12 @@
+ ▐▛███▜▌   Claude Code v2.1.351
+▝▜█████▛▘  Opus 5.5 · API Usage Billing
+  ▘▘ ▝▝    ~/project
+
+❯ say hello
+
+✻ Can't reach the API server — check your internet or DNS (ENOTFOUND) · retrying in 18s · attempt 6/10
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

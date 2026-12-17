@@ -920,6 +920,8 @@ export interface SessionScreenStatus {
     question?: string
     /** The error's words as the agent printed them (`API Error: Connection dropped (ECONNRESET). …`), when error. */
     error?: string
+    /** Working, but retrying an API request it cannot get through (`Retrying 6/10 — Can't reach the API server …`). */
+    retry?: string
     /** When the unseen turn ended (ms since epoch), when done. */
     unseenSince?: number
 }

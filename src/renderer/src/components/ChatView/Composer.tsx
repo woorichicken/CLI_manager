@@ -203,6 +203,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         if (touch || !autoFocus) return
         const timer = window.setTimeout(() => {
             const active = document.activeElement
+            const selection = document.getSelection()
+            if (selection && !selection.isCollapsed && box.current?.closest('.chat-view')?.contains(selection.anchorNode)) return
             const terminal = active?.closest?.(`[data-session-id="${CSS.escape(sessionId)}"]`)
             if (!active || active === document.body || (terminal && active.closest('.xterm'))) box.current?.focus()
         }, FOCUS_DELAY_MS)

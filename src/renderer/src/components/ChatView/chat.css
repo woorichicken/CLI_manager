@@ -176,6 +176,8 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-shell-command { display: flex; align-items: center; gap: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
 .chat-task-results { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
 .chat-working { color: var(--chat-dim); display: flex; align-items: center; gap: 6px; font-size: 0.92em; }
+.chat-working.is-retrying { color: #fcd34d; }
+.chat-retrying-words { min-width: 0; overflow-wrap: anywhere; }
 .chat-queued { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .chat-queued-note { display: flex; align-items: center; gap: 8px; color: var(--chat-faint); font-size: 0.82em; }
 .chat-jump {
@@ -347,6 +349,7 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-thread-status-dot { display: inline-block; width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: transparent; border: 1px solid var(--text-tertiary); }
 .chat-thread-status-dot[data-status="working"] { background: #3b82f6; border-color: #3b82f6; }
 .chat-thread-status-dot[data-status="waiting"] { background: #f59e0b; border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2); }
+.chat-thread-status-dot[data-status="exited"] { background: rgba(239, 68, 68, 0.7); border-color: rgba(239, 68, 68, 0.7); }
 .chat-thread-row-heading { display: flex; align-items: flex-start; gap: 7px; width: 100%; min-width: 0; }
 .chat-thread-row-heading .chat-thread-status-dot { margin-top: 5px; }
 .chat-thread-session > .chat-menu-note { padding-left: 15px; }

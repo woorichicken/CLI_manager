@@ -1,3 +1,5 @@
+import type { AgentRetry } from '../shared/conversation'
+
 /**
  * Reading text off a terminal screen. Pure functions over rows of text, kept
  * apart from TerminalMirror so they can be tested without a pty.
@@ -107,7 +109,7 @@ export function isInputBoxRule(trimmed: string): boolean {
  * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
  * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
  */
-function promptBox(rows: readonly string[]): { bottom: number; first: string } | null {
+function promptBox(rows: readonly string[]): { top: number; bottom: number; first: string } | null {
     const rules: number[] = []
     for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
         if (isInputBoxRule(rows[row].trim())) rules.push(row)
@@ -116,8 +118,48 @@ function promptBox(rows: readonly string[]): { bottom: number; first: string } |
     const [bottom, top] = rules
     const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
     if (first === undefined || !/^\s*[❯>›]/.test(first) || rest.some((row) => !/^\s/.test(row))) return null
-    return { bottom, first: first.trimStart() }
+    return { top, bottom, first: first.trimStart() }
 }
+
+/**
+ * Claude Code's spinner row while it retries a request (2.1.351, recorded 2026-12-17 against an unreachable API):
+ * `✻ Can't reach the API server — check your internet or DNS (ENOTFOUND) · retrying in 18s · attempt 6/10`.
+ */
+const CLAUDE_RETRY_ROW = /^\s*[·✢✳✶✻✽*]\s+(.+?)\s+·\s+retrying in [^·]*·\s+attempt (\d+)\/(\d+)\s*$/
+/**
+ * Codex's status row while it reconnects (0.177.3, recorded the same day): `• Reconnecting... waiting for network
+ * (6s • esc to interrupt)`, the reason on the rows under it (`  └ Connection failed: error sending request`).
+ */
+const CODEX_RECONNECT_ROW = /^\s*[•◦]\s+Reconnecting\.\.\.\s*(?:(\d+)\/(\d+))?(.*)$/
+const CODEX_DETAIL_ROW = /^\s+└\s+(.+?)\s*$/
+const CODEX_DETAIL_ROWS = 4
+
+/**
+ * The agent retries its API request: read only from the rows right above its input box, where the spinner sits — the
+ * same words quoted in an answer further up are no retry. The caller asks only while the screen shows a turn at work.
+ * The countdown is left out: it changes every second, and a reader would announce each one.
+ */
+export function screenRetry(rows: readonly string[]): AgentRetry | null {
+    const box = promptBox(rows)
+    if (!box) return null
+    let row = box.top - 1
+    while (row >= 0 && rows[row].trim() === '') row--
+    const claude = CLAUDE_RETRY_ROW.exec(rows[row] ?? '')
+    if (claude) return { reason: claude[1].trim(), attempt: Number(claude[2]), of: Number(claude[3]) }
+    const details: string[] = []
+    while (row >= 0 && details.length < CODEX_DETAIL_ROWS) {
+        const detail = CODEX_DETAIL_ROW.exec(rows[row])
+        if (!detail) break
+        details.unshift(detail[1])
+        row--
+    }
+    const codex = CODEX_RECONNECT_ROW.exec(rows[row] ?? '')
+    if (!codex) return null
+    const said = codex[3].replace(/\([^()]*\)\s*$/, '').trim()
+    const reason = details[0] ?? (said || 'Reconnecting')
+    return { reason, ...(codex[1] ? { attempt: Number(codex[1]), of: Number(codex[2]) } : {}) }
+}
+
 
 /**
  * The screen down to the agent's input box, or all of it when it shows none (a dialog's rule is no box). What

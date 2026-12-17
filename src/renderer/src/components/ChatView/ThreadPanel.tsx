@@ -3,8 +3,9 @@ import { ExternalLink, MessageSquareText, MessagesSquare, X } from 'lucide-react
 import type { ChatThread } from '../../../../shared/conversation'
 import { threadDisplayName } from './threadTurns'
 import { clearMemoHost, setMemoHost } from '../memoHosts'
+import type { PanelStatus } from '../../utils/sessionPeek'
 
-const STATUS_WORDS: Record<ChatThread['status'], string> = { working: 'Working', waiting: 'Waiting for you', idle: 'Idle' }
+const STATUS_WORDS: Record<PanelStatus, string> = { working: 'Working', waiting: 'Waiting for you', idle: 'Idle', exited: 'Exited' }
 
 /** The panel's width the person dragged to (fb-1117 9a135707); absent: the default clamp in chat.css. */
 export const THREAD_PANEL_WIDTH_KEY = 'chat-thread-panel-width'
@@ -109,7 +110,7 @@ export function ThreadQuote({ quote, agentName }: { quote: string; agentName: st
  * session panel (fb-1203 cd60f1da · b943c54c) is the same shell with `session` set: its button says «Go to session».
  */
 export function ThreadPanel({ thread, onClose, onOpenSession, onRename, session = false, icon, titleExtra, statusExtra, children }: {
-    thread: Pick<ChatThread, 'childId' | 'name' | 'status'>
+    thread: Pick<ChatThread, 'childId' | 'name'> & { status: PanelStatus }
     onClose: () => void
     onOpenSession?: () => void
     onRename?: (name: string) => Promise<boolean>

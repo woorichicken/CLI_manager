@@ -1,0 +1,13 @@
+  >_ OpenAI Codex (v0.177.3)
+     ~/project
+
+› say hello
+
+• Reconnecting... waiting for network (21s • esc to interrupt)
+  └ Connection failed: error sending request
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 default · ~/project · say hello
+  ← for agents · ? for shortcuts                                                     ⚠ 1 warning · f2 to view
