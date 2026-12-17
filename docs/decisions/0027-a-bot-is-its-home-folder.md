@@ -31,14 +31,33 @@ home on the machine it lives on is the original; syncing it elsewhere is undecid
 | Autocron | Mode `bot` wakes the bot; a refusal is a `failed` run with the reason. A bot's session is **not** hidden or closed after idling (Autocron's background rule) — it is a lead the person watches |
 | Answers | Answering a `needs_you` item tells its assignee: `[Item #n «title» answered] <answer>` — a bot is woken, a session gets the line typed. A failed telling never undoes the answer; what came of it is kept on the answer (`answer.wake`, `pending` until it ends — the answer call does not wait) |
 
+## Tidying: a draft, the app's check, one undo (PR 5, 2026-12-17)
+
+The person asked for a memory place per bot and its tidying (「봇마다 기억 칸 + 정리」). Orca (MIT @04039cd44a) runs a
+nightly tidy-up with no tools that replies with a draft Orca checks and writes, keeps a line without a date as the
+owner's, caps what one run may add or take out, files what goes into an archive, refuses lines retired in the last two
+weeks, and undoes the last run in one step. We keep that flow and those numbers, with a smaller draft.
+
+| | |
+|---|---|
+| Who writes | The bot writes `.climanager/tidy/draft.json` (`{ keep, merge: [{ from, into }], retire, add }`); the app checks it (`src/shared/botMemoryTidy.ts`) and writes MEMORY.md (`src/main/botMemory.ts`). The prompt says so: the model does not edit MEMORY.md |
+| Started by | An Autocron `bot` job with `task: "tidy"` — no scheduler of its own. It wakes the bot like any wake (its session, a resume, or a new conversation) with `BOT_TIDY_PROMPT`, which ends with `clim bot tidy apply <name>`. Ten failed runs in a row switch the job off, with why |
+| The rules | An undated line is never touched · every dated line handled exactly once · ≤ 6 new lines, each dated · at most a fifth taken out (down to 60 past it) · no secret-looking line · no line like one retired in the last 14 days (the owner's own words letting it back are not read — the guard refuses and says why) · over 200 lines and not shorter → refused |
+| Kept | `history/<id>.md` (MEMORY.md as it was) · `memory/archive.md` (what went, dated) · `log.jsonl` (one line a run, refusals too) · `applied/<id>.json` (the draft) — all in the home, written without following a link |
+| Undo | One step, MEMORY.md byte for byte and the archive as it was; refused once MEMORY.md changed after the tidy-up (`memory_changed`) — an edit is never overwritten |
+
+Why the app and not the model writes: a model that rewrites its own memory can drop the owner's lines, keep a key,
+or bring back what was just put away, and nothing would say so. A draft the app checks turns each of those into a
+refusal with a reason, and the history copy makes the one write reversible.
+
 ## Consequences
 
 - A bot moves, is backed up or is edited with ordinary file tools; deleting a bot is deleting its folder.
 - Two Macs that each run CLI Manager see their own bots folders. A bot lives on one machine; reaching it from another
   goes through that machine's Control API (PR 4), not a synced copy.
 - The app must read the folder to list bots or check a name (a stat per bot); there is no cache to go stale.
-- `MEMORY.md` is plain text the bot is told to treat as notes; nothing in the app enforces what goes in it, and no
-  nightly tidy-up exists yet.
+- `MEMORY.md` is plain text the bot is told to treat as notes; the app enforces what goes in it only when a tidy-up
+  writes it (above) — a bot or a person editing the file by hand is not checked.
 - Remaining risk: a link swapped in between the check (`lstat`) and the open. Node has no openat/dirfd, and the swap
   needs the same user who can already write those files in the bots folder — a same-user local threat, accepted.
 
