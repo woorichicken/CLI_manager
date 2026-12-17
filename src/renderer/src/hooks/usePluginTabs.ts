@@ -38,6 +38,9 @@ export function browserTabOfPage(pageId: string | null | undefined): string | nu
     return pageId && pageId.startsWith(BROWSER_PAGE_PREFIX) ? pageId.slice(BROWSER_PAGE_PREFIX.length) : null
 }
 
+/** Session notices (decision 0025): post one, and see which sessions have it. */
+export const NOTICES_TAB_ID = 'app:notices'
+
 /** The app pages that draw session states, by the name main knows them by: main's status poller runs while one is open. */
 export const STATUS_TAB_NAMES: Readonly<Record<string, AppPageTabWithStatus>> = { [BOARD_TAB_ID]: 'board', [MAP_TAB_ID]: 'map' }
 

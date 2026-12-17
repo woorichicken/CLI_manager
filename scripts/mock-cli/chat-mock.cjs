@@ -31,6 +31,9 @@
  *                         over the whole run, so a later send goes through once N are spent
  *   --drop-enters N       (any agent) the next N Enters pressed on a typed message do nothing — the message stays in the
  *                         box unsent — a lost Enter, which a send must press again (T305: Codex's `›` was not rechecked)
+ *   --give-back N         (any agent) the next N messages end without an answer 300ms after Enter and the words go back
+ *                         into the input box — OpenCode 2.5.1 after a turn its provider refused (QA 12-17 e901c83a);
+ *                         printed as `GAVE BACK[n]`
  *   --continue            new records follow the transcript's last entry (a resumed session), so its history stays on the branch
  *   --show-args           print the start's own arguments (`ARGS: --resume <id> --fork-session`) — what the app typed after
  *                         the saved command (T117 Fork)
@@ -97,7 +100,7 @@ const arg = (name, fallback) => {
     return index > 0 ? process.argv[index + 1] : fallback
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
-const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters'])
+const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back'])
 const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
@@ -143,6 +146,9 @@ const WRAP_BOX = process.argv.includes('--wrap-box') && AGENT !== 'codex'
 let enterLosses = Number(arg('--lose-enters', '0'))
 /** Enters still to drop on any typed message (--drop-enters) */
 let enterDrops = Number(arg('--drop-enters', '0'))
+/** Messages still to give back unanswered (--give-back) */
+let giveBacks = Number(arg('--give-back', '0'))
+const GIVE_BACK_MS = 300
 /** placeholder → the pasted words it stands for */
 const pastes = new Map()
 const PASTE_FOLD_CHARS = 800
@@ -886,6 +892,16 @@ function handleKey(key) {
             return draw()
         }
         submit(text)
+        if (giveBacks > 0) {
+            giveBacks--
+            const n = submitted
+            setTimeout(() => {
+                if (busy) endWork()
+                say(`GAVE BACK[${n}]: ${text}`)
+                if (!input) input = text
+                draw()
+            }, GIVE_BACK_MS)
+        }
         return draw()
     }
     // Tab in the empty box takes the suggestion, as Claude Code does

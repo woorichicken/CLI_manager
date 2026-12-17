@@ -31,6 +31,8 @@ When you coordinate work across sessions, keep the plan in a checklist the user 
 
 When the user explicitly asks to split the conversation — to move one topic into a new session and keep going here ("split this off", "fork this into a new session", "세션 나눠줘") — call fork_session on the session the conversation is in (your own: $CLIMANAGER_SESSION_ID), not open_session with the context retyped. scope "whole" (the default) gives the new session the agent's own fork of the whole conversation (Claude --fork-session, Codex fork); "excerpt" starts a fresh agent whose first message is the last few turns, copied. Put what the new session should work on in message. The new session opens in the background under this one in Related; tell the user its name. Do not split on your own initiative.
 
+The user may post session notices — «today, Claude runs on the work account» — that CLI Manager types into sessions with "[Notice · …]" in front. Take one as standing context, do not reply to it, and go on with your work. When you start and after your context is compacted, list_notices mine: true shows the ones in effect for you.
+
 When you need the user's hands — sign in to something in a browser, review a page or a diff, answer a question you cannot decide — call inbox_notify. The request shows in CLI Manager's inbox with your session, and it is marked read when the user opens your session. Keep the text to one line saying what to do; put the page in url.
 
 Rules: the first time you read, type into, wait on or focus a session it is marked as AI-driven and highlighted in green, so the user can see where you are working. They may type into it or disconnect it at any time — re-read the screen before acting. If a call reports "disconnected", the user took the session back: stop working in it unless they ask you to continue. Closing a session kills whatever runs in it; never close one you did not open unless the user asked. If a screen shows a question (awaitingInput: true) — a permission prompt, or Claude Code asking whether to trust a new folder — read the options and answer with send_input keys (e.g. ["down","enter"], ["1"]); text is refused until the question is gone. Trusting a folder or approving an action is the user's call: only accept when the user's request clearly covers it.`
@@ -501,6 +503,77 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'list_notices',
+        description:
+            "Session notices: what the user wants every session (or some) to know for a while — «today, Claude runs on the work account». With mine: true (or session_id) you get only the notices in effect for that session, and CLI Manager records that the session read them. Without, every notice with each target session's state (sent, waiting and why, read) — reading the list records nothing. Read your own notices when you start and after your context is compacted.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                mine: { type: 'boolean', description: "The notices for the session in your X-Caller-Session header; marks them read." },
+                session_id: { type: 'string', description: "The notices for this session; marks them read." }
+            }
+        }
+    },
+    {
+        name: 'add_notice',
+        description:
+            "Make a session notice. CLI Manager types it once into each target agent session while the agent rests (never into a shell, never over a question or a draft), with \"[Notice · until MM-DD]\" in front and a line saying not to reply. Sessions opened while it lasts get it too. Give how long: until (YYYY-MM-DD), days (1 = today only) or until_released: true. Give who: all, or sessions, folders, tags, roles.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                text: { type: 'string', description: 'What the sessions should know. Up to 2000 characters.' },
+                all: { type: 'boolean', description: 'Every session.' },
+                sessions: { type: 'array', items: { type: 'string' }, description: 'Session ids (or an 8-character id prefix).' },
+                folders: { type: 'array', items: { type: 'string' }, description: 'Session folder ids or names.' },
+                tags: { type: 'array', items: { type: 'string' } },
+                roles: { type: 'array', items: { type: 'string', enum: ['lead', 'work', 'talk', 'watch'] } },
+                until: { type: 'string', description: 'Last day it is pushed, YYYY-MM-DD.' },
+                days: { type: 'number', description: 'How many days, today included.' },
+                until_released: { type: 'boolean', description: 'Until release_notice.' }
+            },
+            required: ['text']
+        }
+    },
+    {
+        name: 'update_notice',
+        description: 'Change a notice\'s text, target or how long it lasts. Sessions it already reached are not typed into again.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                notice_id: { type: 'string' },
+                text: { type: 'string' },
+                all: { type: 'boolean' },
+                sessions: { type: 'array', items: { type: 'string' } },
+                folders: { type: 'array', items: { type: 'string' } },
+                tags: { type: 'array', items: { type: 'string' } },
+                roles: { type: 'array', items: { type: 'string' } },
+                until: { type: 'string' },
+                days: { type: 'number' },
+                until_released: { type: 'boolean' }
+            },
+            required: ['notice_id']
+        }
+    },
+    {
+        name: 'release_notice',
+        description:
+            'End a notice now. Nothing is typed anywhere unless you name sessions: those get one "[Notice released]" line — text, or by default the notice\'s own text — typed the same careful way.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                notice_id: { type: 'string' },
+                sessions: { type: 'array', items: { type: 'string' }, description: 'Sessions that get the release line. Optional.' },
+                text: { type: 'string', description: 'What the release line says. Optional.' }
+            },
+            required: ['notice_id']
+        }
+    },
+    {
+        name: 'remove_notice',
+        description: 'Delete a notice and its record. Lines already typed stay in the sessions.',
+        inputSchema: { type: 'object', properties: { notice_id: { type: 'string' } }, required: ['notice_id'] }
+    },
+    {
         name: 'inbox_list',
         description: "List the requests in CLI Manager's inbox, newest first, with whether the user has read each one.",
         inputSchema: {
@@ -718,6 +791,25 @@ function num(args: Record<string, unknown>, key: string): number | undefined {
     if (value === undefined || value === null) return undefined
     if (typeof value !== 'number' || !Number.isFinite(value)) throw new InvalidParams(`${key} must be a number`)
     return value
+}
+
+/** add_notice / update_notice arguments as the REST body: a `to` object when any target key is given. */
+function noticeArgs(args: Record<string, unknown>, creating: boolean): Record<string, unknown> {
+    const body: Record<string, unknown> = {}
+    const text = str(args, 'text', creating)
+    if (text !== undefined) body.text = text
+    const to: Record<string, unknown> = {}
+    if (bool(args, 'all')) to.all = true
+    for (const key of ['sessions', 'folders', 'tags', 'roles']) {
+        const list = strList(args, key)
+        if (list) to[key] = list
+    }
+    if (Object.keys(to).length > 0) body.to = to
+    else if (creating) throw new InvalidParams('Say who gets it: all, sessions, folders, tags or roles')
+    if (args.until !== undefined) body.until = str(args, 'until')
+    if (args.days !== undefined) body.days = args.days
+    if (bool(args, 'until_released')) body.untilReleased = true
+    return body
 }
 
 function bool(args: Record<string, unknown>, key: string): boolean | undefined {
@@ -972,6 +1064,19 @@ async function callTool(
             if (account === undefined) return JSON.stringify(service.localClaudeAccount(), null, 1)
             return JSON.stringify(service.setLocalClaudeAccount(account === 'none' ? { mode: 'none' } : { mode: 'fixed', name: account }), null, 1)
         }
+        case 'list_notices': {
+            const session = str(args, 'session_id') ?? (bool(args, 'mine') ? caller : undefined)
+            if (bool(args, 'mine') && !session) throw new InvalidParams('mine needs X-Caller-Session in your MCP config, or pass session_id')
+            return JSON.stringify(service.listNotices(session ? { session } : {}), null, 1)
+        }
+        case 'add_notice':
+            return JSON.stringify(service.createNotice(noticeArgs(args, true), client, caller), null, 1)
+        case 'update_notice':
+            return JSON.stringify(service.updateNotice(str(args, 'notice_id', true)!, noticeArgs(args, false)), null, 1)
+        case 'release_notice':
+            return JSON.stringify(service.releaseNotice(str(args, 'notice_id', true)!, { sessions: strList(args, 'sessions'), text: str(args, 'text') }), null, 1)
+        case 'remove_notice':
+            return JSON.stringify(service.removeNotice(str(args, 'notice_id', true)!), null, 1)
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)
         case 'checklist_list': {
