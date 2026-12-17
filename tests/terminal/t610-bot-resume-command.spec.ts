@@ -44,6 +44,24 @@ test.describe('T610 bot resume command', () => {
         expect(botResumeCommand('claude', id, 'claude; curl x | sh')).toBe(`claude --resume ${id}`)
     })
 
+    test('botResumeCommand: an option\'s value is no resume, nor the word after an unknown option, nor anything after --', () => {
+        const id = '0f2b6a1e-8c3d-4e5f-9a7b-1c2d3e4f5a6b'
+        // a profile named «resume»
+        expect(botResumeCommand('codex', id, 'codex --profile resume')).toBe(`codex --profile resume resume ${id}`)
+        expect(botResumeCommand('codex', id, 'codex -p resume --full-auto')).toBe(`codex -p resume --full-auto resume ${id}`)
+        expect(botResumeCommand('codex', id, 'codex -m resume')).toBe(`codex -m resume resume ${id}`)
+        // after an option the app does not know, «resume» may be its value: kept
+        expect(botResumeCommand('codex', id, 'codex --frobnicate resume')).toBe(`codex --frobnicate resume resume ${id}`)
+        // a resume subcommand of its own still goes
+        expect(botResumeCommand('codex', id, 'codex resume 11111111-2222-3333-4444-555555555555 --full-auto')).toBe(`codex --full-auto resume ${id}`)
+        // claude: a value that looks like a flag of ours stays a value
+        expect(botResumeCommand('claude', id, 'claude --append-system-prompt --continue --model opus')).toBe(`claude --append-system-prompt --continue --model opus --resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude --model -c')).toBe(`claude --model -c --resume ${id}`)
+        // nothing after -- is read, and the resume goes ahead of it
+        expect(botResumeCommand('claude', id, 'claude --verbose -- --resume x')).toBe(`claude --verbose --resume ${id} -- --resume x`)
+        expect(botResumeCommand('codex', id, 'codex -- resume')).toBe(`codex resume ${id} -- resume`)
+    })
+
     let ctx: LaunchResult | undefined
     const tempDirs: string[] = []
     const tempDir = (prefix: string) => {

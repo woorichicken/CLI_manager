@@ -72,7 +72,7 @@ function insideRoot(root: string, home: string): boolean {
 export function botExists(root: string, name: string): boolean {
     if (!isBotName(name)) return false
     const home = botHome(root, name)
-    return isPlainDirectory(home) && insideRoot(root, home) && isPlainFile(join(home, BOT_SOUL_FILE))
+    return isPlainDirectory(home) && insideRoot(root, home) && isPlainFile(join(home, BOT_SOUL_FILE)) && !entryExists(join(home, STAGING_MARK))
 }
 
 /** Bot names under the root, sorted. A missing root is no bots. */
@@ -91,15 +91,53 @@ export function listBotNames(root: string, now = Date.now()): string[] {
 const STAGING_NAME = /^\.new-[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{12}$/
 /** A working folder this old was left by a creation that never finished (the app was killed while writing). */
 export const STAGING_STALE_MS = 10 * 60 * 1000
+/**
+ * The mark createBotHome writes first in its working folder and in the home it is filling, removed once SOUL.md is
+ * in. A folder is cleared only while it holds this mark, word for word, and nothing but the files the app writes.
+ */
+export const STAGING_MARK = '.climanager-staging'
+const STAGING_MARK_TEXT = 'climanager bot home in the making\n'
+const OUR_FILES = new Set([STAGING_MARK, BOT_SOUL_FILE, BOT_MEMORY_FILE, BOT_CONFIG_FILE])
+
+/** A plain folder holding our mark (older than STAGING_STALE_MS) and only our files: a creation left halfway. */
+function leftHalfway(path: string, now: number): boolean {
+    if (!isPlainDirectory(path)) return false
+    const mark = join(path, STAGING_MARK)
+    try {
+        const entry = lstatSync(mark)
+        if (!entry.isFile() || now - entry.mtimeMs < STAGING_STALE_MS) return false
+        if (readFileSync(mark, 'utf-8') !== STAGING_MARK_TEXT) return false
+        return readdirSync(path).every((name) => OUR_FILES.has(name) && isPlainFile(join(path, name)))
+    } catch {
+        return false
+    }
+}
+
+/**
+ * Removes a folder left halfway: renamed first to a name of its own, looked at again there (a file someone added
+ * meanwhile puts it back), then removed. False when it was not ours or not removed.
+ */
+function clearHalfway(root: string, path: string, now: number): boolean {
+    if (!leftHalfway(path, now)) return false
+    const aside = join(root, `.climanager-removing-${randomBytes(6).toString('hex')}`)
+    try {
+        renameSync(path, aside)
+    } catch {
+        return false
+    }
+    if (!readdirSync(aside).every((name) => OUR_FILES.has(name))) {
+        if (!entryExists(path)) renameSync(aside, path)
+        return false
+    }
+    rmSync(aside, { recursive: true, force: true })
+    return true
+}
 
 function removeStaleStaging(root: string, names: string[], now: number): void {
     for (const name of names) {
-        if (!STAGING_NAME.test(name)) continue
-        const path = join(root, name)
+        if (!STAGING_NAME.test(name) && !isBotName(name)) continue
         try {
-            const entry = lstatSync(path)
-            if (!entry.isDirectory() || now - entry.mtimeMs < STAGING_STALE_MS) continue
-            rmSync(path, { recursive: true, force: true })
+            clearHalfway(root, join(root, name), now)
         } catch {
             // gone already, or not ours to read
         }
@@ -159,16 +197,17 @@ export function createBotHome(
     }
     const home = botHome(root, input.name)
     const taken: CreateBotResult = { ok: false, code: 'bot_exists', message: `${home} already exists.` }
-    if (entryExists(home)) return taken
     mkdirSync(root, { recursive: true })
     try {
         removeStaleStaging(root, readdirSync(root), Date.now())
     } catch {
         // the root could not be listed: nothing to tidy
     }
+    if (entryExists(home)) return taken
     const staging = join(root, `.new-${input.name}-${randomBytes(6).toString('hex')}`)
     mkdirSync(staging)
     try {
+        writeFileSync(join(staging, STAGING_MARK), STAGING_MARK_TEXT, { flag: 'wx' })
         const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
         write(join(staging, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
         write(join(staging, BOT_MEMORY_FILE), '')
@@ -181,8 +220,10 @@ export function createBotHome(
             throw error
         }
         try {
+            writeFileSync(join(home, STAGING_MARK), STAGING_MARK_TEXT, { flag: 'wx' })
             const files = [BOT_MEMORY_FILE, ...(command ? [BOT_CONFIG_FILE] : []), BOT_SOUL_FILE]
             for (const file of files) renameSync(join(staging, file), join(home, file))
+            rmSync(join(home, STAGING_MARK))
         } catch (error) {
             rmSync(home, { recursive: true, force: true })
             throw error

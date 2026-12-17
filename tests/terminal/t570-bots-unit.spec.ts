@@ -4,7 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { BotService, type BotOpenInput, type BotServiceDeps, type BotSessionInfo } from '../../src/main/BotService'
-import { botExists, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
+import { STAGING_MARK, botExists, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
 import { applySettingsPatch } from '../../src/main/settingsApi'
 import type { UserSettings } from '../../src/shared/types'
 import { SETTINGS_INDEX } from '../../src/renderer/src/components/settingsIndex'
@@ -749,29 +749,81 @@ test.describe('T570 bots', () => {
         const root = tempDir()
         const outside = tempDir()
         fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep\n')
+        const old = new Date(Date.now() - 11 * 60 * 1000)
+        const ours = (dir: string, age: Date | null, extra?: string): void => {
+            fs.mkdirSync(dir)
+            fs.writeFileSync(path.join(dir, STAGING_MARK), 'climanager bot home in the making\n')
+            fs.writeFileSync(path.join(dir, 'SOUL.md'), 'x\n')
+            if (extra) fs.writeFileSync(path.join(dir, extra), 'theirs\n')
+            if (age) fs.utimesSync(path.join(dir, STAGING_MARK), age, age)
+        }
         const stale = path.join(root, '.new-ops-0123456789ab')
         const fresh = path.join(root, '.new-ops-ba9876543210')
+        const unmarked = path.join(root, '.new-ops-0123456789ac')
+        const withTheirs = path.join(root, '.new-ops-0123456789ad')
+        const wrongMark = path.join(root, '.new-ops-0123456789ae')
         const linked = path.join(root, '.new-lnk-aaaaaaaaaaaa')
-        const other = path.join(root, '.new-notours')
-        for (const dir of [stale, fresh, other]) {
-            fs.mkdirSync(dir)
-            fs.writeFileSync(path.join(dir, 'SOUL.md'), 'x\n')
-        }
+        ours(stale, old)
+        ours(fresh, null)
+        ours(withTheirs, old, 'notes.txt')
+        fs.mkdirSync(unmarked)
+        fs.writeFileSync(path.join(unmarked, 'SOUL.md'), 'x\n')
+        fs.utimesSync(unmarked, old, old)
+        fs.mkdirSync(wrongMark)
+        fs.writeFileSync(path.join(wrongMark, STAGING_MARK), 'something else\n')
+        fs.utimesSync(path.join(wrongMark, STAGING_MARK), old, old)
+        fs.writeFileSync(path.join(outside, STAGING_MARK), 'climanager bot home in the making\n')
+        fs.utimesSync(path.join(outside, STAGING_MARK), old, old)
         fs.symlinkSync(outside, linked)
-        const old = new Date(Date.now() - 11 * 60 * 1000)
-        for (const dir of [stale, other]) fs.utimesSync(dir, old, old)
-        fs.lutimesSync(linked, old, old)
+
         expect(listBotNames(root)).toEqual([])
         expect(fs.existsSync(stale)).toBe(false)
         expect(fs.existsSync(fresh)).toBe(true)
+        // a folder of the same name without our mark is someone's: it stays, by name pattern and age alone
+        expect(fs.readdirSync(unmarked)).toEqual(['SOUL.md'])
+        expect(fs.readdirSync(withTheirs).sort()).toEqual([STAGING_MARK, 'SOUL.md', 'notes.txt'])
+        expect(fs.readdirSync(wrongMark)).toEqual([STAGING_MARK])
         expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true)
-        expect(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf-8')).toBe('keep\n')
-        expect(fs.existsSync(other)).toBe(true)
+        expect(fs.readdirSync(outside).sort()).toEqual([STAGING_MARK, 'keep.txt'])
+        expect(fs.readdirSync(root).filter((n) => n.startsWith('.climanager-removing-'))).toEqual([])
         // making a bot tidies the same way
-        const old2 = new Date(Date.now() - 11 * 60 * 1000)
-        fs.utimesSync(fresh, old2, old2)
+        fs.utimesSync(path.join(fresh, STAGING_MARK), old, old)
         expect(createBotHome(root, { name: 'ops' })).toMatchObject({ ok: true })
         expect(fs.existsSync(fresh)).toBe(false)
-        expect(fs.readdirSync(root).sort()).toEqual(['.new-lnk-aaaaaaaaaaaa', '.new-notours', 'ops'])
+        expect(fs.readdirSync(path.join(root, 'ops')).sort()).toEqual(['MEMORY.md', 'SOUL.md'])
+        expect(fs.readdirSync(root).sort()).toEqual(['.new-lnk-aaaaaaaaaaaa', '.new-ops-0123456789ac', '.new-ops-0123456789ad', '.new-ops-0123456789ae', 'ops'])
+    })
+
+    test('review 5-③ — a home left halfway (the app killed before SOUL.md) is no bot, and after 10 minutes can be made again', () => {
+        const root = tempDir()
+        const old = new Date(Date.now() - 11 * 60 * 1000)
+        const half = (name: string, age: Date | null, files: string[]): string => {
+            const home = path.join(root, name)
+            fs.mkdirSync(home)
+            fs.writeFileSync(path.join(home, STAGING_MARK), 'climanager bot home in the making\n')
+            for (const file of files) fs.writeFileSync(path.join(home, file), file === 'SOUL.md' ? '# half\n' : '')
+            if (age) fs.utimesSync(path.join(home, STAGING_MARK), age, age)
+            return home
+        }
+        half('stale', old, ['MEMORY.md', 'bot.json'])
+        half('withsoul', old, ['MEMORY.md', 'SOUL.md'])
+        half('recent', null, ['MEMORY.md'])
+        const kept = half('theirs', old, ['MEMORY.md', 'plan.md'])
+        // a half home is no bot, even with SOUL.md moved in before the mark went
+        expect(botExists(root, 'withsoul')).toBe(false)
+        expect(listBotNames(root)).toEqual([])
+        expect(fs.existsSync(path.join(root, 'stale'))).toBe(false)
+        expect(fs.existsSync(path.join(root, 'withsoul'))).toBe(false)
+        expect(createBotHome(root, { name: 'stale', soul: 'Back again.' })).toMatchObject({ ok: true })
+        expect(fs.readFileSync(path.join(root, 'stale', 'SOUL.md'), 'utf-8')).toBe('Back again.\n')
+        expect(fs.readdirSync(path.join(root, 'stale')).sort()).toEqual(['MEMORY.md', 'SOUL.md'])
+        expect(listBotNames(root)).toEqual(['stale'])
+        // under 10 minutes it may still be in the making; a person's file there is theirs: both stay refused
+        expect(createBotHome(root, { name: 'recent' })).toMatchObject({ ok: false, code: 'bot_exists' })
+        expect(createBotHome(root, { name: 'theirs' })).toMatchObject({ ok: false, code: 'bot_exists' })
+        expect(fs.readdirSync(kept).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'plan.md'])
+        // a creation that finishes leaves no mark
+        expect(createBotHome(root, { name: 'whole' })).toMatchObject({ ok: true })
+        expect(fs.existsSync(path.join(root, 'whole', STAGING_MARK))).toBe(false)
     })
 })
