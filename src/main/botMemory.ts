@@ -1,5 +1,20 @@
+import { execFileSync } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
-import { appendFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'fs'
+import {
+    appendFileSync,
+    closeSync,
+    constants as fsConstants,
+    fstatSync,
+    linkSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    readSync,
+    renameSync,
+    rmSync,
+    writeFileSync
+} from 'fs'
 import { join } from 'path'
 import { BOT_MEMORY_FILE } from '../shared/bots'
 import {
@@ -14,7 +29,9 @@ import {
     checkBotTidyDraft,
     countMemoryLines,
     readBotTidyDraft,
+    sameDraftPrint,
     type BotMemoryView,
+    type BotTidyDraftPrint,
     type BotTidyDraft,
     type BotTidyPlan,
     type BotTidyRefusal,
@@ -227,6 +244,29 @@ function refusal(refused: BotTidyRefusal): ControlApiError {
 }
 
 const LOCK_FILE = `${BOT_TIDY_FOLDER}/lock`
+/** This process's start, as `ps -o lstart=` gives it (to the second): with the pid it tells a reused pid apart. */
+const PROCESS_STARTED = Date.now() - Math.round(process.uptime() * 1000)
+/** `ps` gives start times to the second, and uptime is read a moment after the start. */
+const PID_START_TOLERANCE_MS = 2_000
+const PS_TIMEOUT_MS = 2_000
+
+interface LockBody {
+    token: string
+    pid: number
+    started: number
+    at: number
+}
+
+function readLockBody(text: string | null): LockBody | null {
+    if (text === null) return null
+    try {
+        const body = JSON.parse(text) as Partial<LockBody>
+        const numbers = [body.pid, body.started, body.at].every((value) => typeof value === 'number' && Number.isFinite(value))
+        return numbers && typeof body.token === 'string' && Number.isInteger(body.pid) && body.pid! > 0 ? (body as LockBody) : null
+    } catch {
+        return null
+    }
+}
 
 function processAlive(pid: number): boolean {
     try {
@@ -237,48 +277,116 @@ function processAlive(pid: number): boolean {
     }
 }
 
+/** When `pid` started (`ps -o lstart=`, the C locale's date), or null when ps cannot say. */
+function processStartedAt(pid: number): number | null {
+    try {
+        const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+            encoding: 'utf-8',
+            env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+            timeout: PS_TIMEOUT_MS,
+            stdio: ['ignore', 'pipe', 'ignore']
+        }).trim()
+        const at = Date.parse(out)
+        return Number.isFinite(at) ? at : null
+    } catch {
+        return null
+    }
+}
+
+/** A lock left behind: unreadable, older than BOT_TIDY_LOCK_STALE_MS, its process gone, or its pid now another process. */
+function lockIsStale(body: LockBody | null): boolean {
+    if (!body) return true
+    if (Date.now() - body.at > BOT_TIDY_LOCK_STALE_MS) return true
+    if (!processAlive(body.pid)) return true
+    const started = processStartedAt(body.pid)
+    return started !== null && Math.abs(started - body.started) > PID_START_TOLERANCE_MS
+}
+
+function tidyBusy(): ControlApiError {
+    return new ControlApiError(409, 'tidy_busy', "Another tidy-up or undo of this bot's memory is running. Try again in a moment.")
+}
+
+function readOrNull(path: string): string | null {
+    try {
+        return readFileSync(path, 'utf-8')
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw error
+    }
+}
+
 /**
- * Runs `work` holding the home's tidy lock — a file made with O_EXCL, so two apps sharing a bots folder never write
- * one bot's memory at once. A lock older than BOT_TIDY_LOCK_STALE_MS, or whose process is gone, is taken over.
+ * Moves the lock aside under a name of its own and removes it only when it is `expected`; another's lock is linked
+ * back. True when `expected` was removed.
  */
-function withTidyLock<T>(home: string, now: number, work: () => T): T {
-    homeFolder(home, BOT_TIDY_FOLDER, true)
-    const path = join(home, LOCK_FILE)
-    const token = `${process.pid} ${now} ${randomBytes(4).toString('hex')}`
-    const take = (): boolean => {
+function setLockAside(folder: string, path: string, expected: string): boolean {
+    const aside = join(folder, `.lock-${randomBytes(6).toString('hex')}.old`)
+    try {
+        renameSync(path, aside)
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+        throw error
+    }
+    const moved = readOrNull(aside)
+    if (moved !== expected) {
         try {
-            const fd = openSync(path, 'wx', PRIVATE_FILE_MODE)
-            try {
-                writeFileSync(fd, token)
-            } finally {
-                closeSync(fd)
-            }
+            linkSync(aside, path)
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
+    }
+    rmSync(aside, { force: true })
+    return moved === expected
+}
+
+/** Test hooks for the lock's take-over race. */
+export interface TidyLockHooks {
+    /** Runs after a stale lock was read and before it is moved aside. */
+    beforeTakeOver?: () => void
+}
+
+/**
+ * Takes the home's tidy lock, so two apps sharing a bots folder never write one bot's memory at once. The lock's
+ * whole body (token, pid, process start, time) is written to a file of its own first and published with link(2),
+ * which fails when a lock is there — a lock is never seen empty. A stale lock (lockIsStale) is moved aside under a
+ * unique name and removed only when it is still the one read; anything else is put back and this take is 409
+ * tidy_busy. Returns the release, which removes the lock the same way, only while it is this one.
+ */
+export function takeTidyLock(home: string, hooks: TidyLockHooks = {}): () => void {
+    const folder = homeFolder(home, BOT_TIDY_FOLDER, true)
+    const path = join(home, LOCK_FILE)
+    const body = JSON.stringify({ token: randomBytes(8).toString('hex'), pid: process.pid, started: PROCESS_STARTED, at: Date.now() })
+    const publish = (): boolean => {
+        const temp = stage(folder, body, PRIVATE_FILE_MODE)
+        try {
+            linkSync(temp, path)
             return true
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
             return false
+        } finally {
+            rmSync(temp, { force: true })
         }
     }
-    if (!take()) {
-        if (!isPlainFile(path)) throw refusedHere(path)
-        const [pidText] = readFileSync(path, 'utf-8').split(' ')
-        const pid = Number(pidText)
-        const stale = Date.now() - lstatSync(path).mtimeMs > BOT_TIDY_LOCK_STALE_MS || !Number.isInteger(pid) || pid <= 0 || !processAlive(pid)
-        if (!stale) throw new ControlApiError(409, 'tidy_busy', "Another tidy-up or undo of this bot's memory is running. Try again in a moment.")
-        rmSync(path, { force: true })
-        if (!take()) throw new ControlApiError(409, 'tidy_busy', "Another tidy-up or undo of this bot's memory is running. Try again in a moment.")
-    }
-    const ours = (): boolean => {
-        try {
-            return readFileSync(path, 'utf-8') === token
-        } catch {
-            return false
+    if (!publish()) {
+        if (!isPlainFile(path) && entryExists(path)) throw refusedHere(path)
+        const seen = readOrNull(path)
+        if (seen !== null) {
+            if (!lockIsStale(readLockBody(seen))) throw tidyBusy()
+            hooks.beforeTakeOver?.()
+            if (!setLockAside(folder, path, seen)) throw tidyBusy()
         }
+        if (!publish()) throw tidyBusy()
     }
+    return () => void setLockAside(folder, path, body)
+}
+
+function withTidyLock<T>(home: string, work: () => T, hooks?: TidyLockHooks): T {
+    const release = takeTidyLock(home, hooks)
     try {
         return work()
     } finally {
-        if (ours()) rmSync(path, { force: true })
+        release()
     }
 }
 
@@ -302,21 +410,160 @@ function plainOrAbsent(path: string): void {
     if (entryExists(path) && !isPlainFile(path)) throw refusedHere(path)
 }
 
+function isJson(text: string): boolean {
+    try {
+        JSON.parse(text)
+        return true
+    } catch {
+        return false
+    }
+}
+
+/** A draft file read through one descriptor that never follows a link: its text (null past the size cap) and print. */
+function readDraftAt(path: string): { text: string | null; print: BotTidyDraftPrint } {
+    let fd: number
+    try {
+        fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw refusedHere(path)
+        throw error
+    }
+    try {
+        const stat = fstatSync(fd)
+        if (!stat.isFile()) throw refusedHere(path)
+        const text = stat.size > BOT_TIDY_DRAFT_MAX_BYTES ? null : readFileSync(fd, 'utf-8')
+        return { text, print: { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, hash: text === null ? '' : sha(text), json: text !== null && isJson(text) } }
+    } finally {
+        closeSync(fd)
+    }
+}
+
+/** The home's draft.json as it is now, or null when there is none. */
+export function botTidyDraftPrint(home: string): BotTidyDraftPrint | null {
+    homeFolder(home, parentOf(BOT_TIDY_DRAFT_FILE), false)
+    const path = join(home, BOT_TIDY_DRAFT_FILE)
+    if (!entryExists(path)) return null
+    if (!isPlainFile(path)) throw refusedHere(path)
+    try {
+        return readDraftAt(path).print
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw error
+    }
+}
+
+function noDraft(): ControlApiError {
+    return new ControlApiError(404, 'no_draft', `No ${BOT_TIDY_DRAFT_FILE} in the bot's home — write the draft there, or send it as draft.`)
+}
+
+/** Takes draft.json out of the bot's reach: renamed to a name of its own, so a draft the bot writes later is a new file. */
+function claimDraft(home: string, folder: string): string {
+    const path = join(home, BOT_TIDY_DRAFT_FILE)
+    if (!entryExists(path)) throw noDraft()
+    if (!isPlainFile(path)) throw refusedHere(path)
+    const claimed = join(folder, `.claimed-${randomBytes(6).toString('hex')}.json`)
+    try {
+        renameSync(path, claimed)
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw noDraft()
+        throw error
+    }
+    return claimed
+}
+
+/** A claimed draft that was not applied goes back to draft.json — unless the bot wrote a newer one there meanwhile. */
+function returnDraft(claimed: string, path: string, plain: boolean): void {
+    if (plain) {
+        try {
+            linkSync(claimed, path)
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
+    }
+    rmSync(claimed, { force: true })
+}
+
+export interface BotTidyInput {
+    draft?: unknown
+    dry?: boolean
+    now?: number
+    /** Autocron's tidy run: apply only the draft file it saw settle — another one is 409 draft_changed and stays. */
+    expect?: BotTidyDraftPrint
+    /** Asked under the lock before anything is read: false is 409 cancelled (the run stopped waiting). */
+    proceed?: () => boolean
+    /** Tests: runs after the check, before the write. */
+    afterCheck?: () => void
+    lockHooks?: TidyLockHooks
+}
+
 /**
  * Checks a tidy-up draft (`draft` from the request, else the home's `.climanager/tidy/draft.json`) against MEMORY.md
- * as it is now and, unless `dry`, writes it under the home's tidy lock: every destination is checked first, then
- * `history/<id>.md` (MEMORY.md as it was) and the new archive, MEMORY.md and the draft as read are staged, MEMORY.md
- * is renamed into place if it is still what was checked (else 409 memory_changed), then the archive and the draft,
- * and log.jsonl gets one line. A failure after MEMORY.md moved puts it back. A refused draft is logged and thrown.
+ * as it is now and, unless `dry`, writes it under the home's tidy lock. A draft file is claimed first (renamed to a
+ * name of its own) and only that file is read, checked, applied and kept in applied/ — normalised. Then every
+ * destination is checked, `history/<id>.md` (MEMORY.md as it was) written and the new archive, MEMORY.md and the draft
+ * staged; MEMORY.md is renamed into place if it is still what was checked (else 409 memory_changed), then the archive
+ * and the draft, and log.jsonl gets one line. A failure after MEMORY.md moved puts it back; a claimed draft that was
+ * not applied goes back to draft.json. A refused draft is logged and thrown.
  */
-export function tidyBotMemory(home: string, input: { draft?: unknown; dry?: boolean; now?: number; afterCheck?: () => void }): BotTidyResult {
+export function tidyBotMemory(home: string, input: BotTidyInput): BotTidyResult {
     const now = input.now ?? Date.now()
-    if (input.dry === true) return checkDraft(home, input.draft, now, true).result
-    return withTidyLock(home, now, () => {
-        const { result, plan, memory, draft, draftFrom } = checkDraft(home, input.draft, now, false)
-        input.afterCheck?.()
-        return applyPlan(home, { result, plan: plan!, memory, draft: draft!, draftFrom, now })
-    })
+    if (input.dry === true) {
+        const source = input.draft !== undefined ? { raw: input.draft } : { text: readDryDraft(home) }
+        return checkDraft(home, source, now, true).result
+    }
+    return withTidyLock(
+        home,
+        () => {
+            if (input.proceed && !input.proceed()) throw new ControlApiError(409, 'cancelled', 'The tidy run stopped waiting before its draft was applied.')
+            if (input.draft !== undefined) {
+                const { result, plan, memory, draft } = checkDraft(home, { raw: input.draft }, now, false)
+                input.afterCheck?.()
+                return applyPlan(home, { result, plan: plan!, memory, draft: draft!, now })
+            }
+            const folder = homeFolder(home, BOT_TIDY_FOLDER, true)
+            const draftPath = join(home, BOT_TIDY_DRAFT_FILE)
+            const claimed = claimDraft(home, folder)
+            let applied = false
+            let plain = true
+            try {
+                let read: ReturnType<typeof readDraftAt>
+                try {
+                    read = readDraftAt(claimed)
+                } catch (error) {
+                    plain = false
+                    throw error
+                }
+                if (input.expect && !sameDraftPrint(read.print, input.expect)) {
+                    throw new ControlApiError(409, 'draft_changed', `${BOT_TIDY_DRAFT_FILE} changed after it was seen — it was left for the next look.`)
+                }
+                const { result, plan, memory, draft } = checkDraft(home, { text: read.text }, now, false)
+                input.afterCheck?.()
+                const done = applyPlan(home, { result, plan: plan!, memory, draft: draft!, now })
+                applied = true
+                return done
+            } finally {
+                if (applied) removeIfPossible(claimed)
+                else returnDraft(claimed, draftPath, plain)
+            }
+        },
+        input.lockHooks
+    )
+}
+
+/** A failed removal of a file that is no longer needed must not turn a finished write into an error. */
+function removeIfPossible(path: string): boolean {
+    try {
+        rmSync(path, { force: true })
+        return true
+    } catch {
+        return false
+    }
+}
+
+function readDryDraft(home: string): string | null {
+    const text = readHomeFile(home, BOT_TIDY_DRAFT_FILE, BOT_TIDY_DRAFT_MAX_BYTES)
+    if (text === null) throw noDraft()
+    return text
 }
 
 interface Checked {
@@ -324,22 +571,23 @@ interface Checked {
     plan?: BotTidyPlan
     memory: string
     draft?: BotTidyDraft
-    draftFrom: 'request' | 'file'
 }
 
-function checkDraft(home: string, given: unknown, now: number, dry: boolean): Checked {
-    let draftFrom: 'request' | 'file' = 'request'
-    let raw = given
+/** A draft from the request (`raw`), or a file's text (`text`, null when it is past BOT_TIDY_DRAFT_MAX_BYTES). */
+type DraftSource = { raw: unknown } | { text: string | null }
+
+function checkDraft(home: string, source: DraftSource, now: number, dry: boolean): Checked {
+    const draftFrom: 'request' | 'file' = 'raw' in source ? 'request' : 'file'
     const refuseAndLog = (refused: BotTidyRefusal): never => {
         if (!dry) appendLog(home, { kind: 'refused', at: now, code: refused.code, message: refused.message })
         throw refusal(refused)
     }
-    if (raw === undefined) {
-        draftFrom = 'file'
-        const text = readHomeFile(home, BOT_TIDY_DRAFT_FILE, BOT_TIDY_DRAFT_MAX_BYTES)
-        if (text === null) throw new ControlApiError(404, 'no_draft', `No ${BOT_TIDY_DRAFT_FILE} in the bot's home — write the draft there, or send it as draft.`)
+    let raw: unknown
+    if ('raw' in source) raw = source.raw
+    else if (source.text === null) refuseAndLog({ code: 'bad_draft', message: `${BOT_TIDY_DRAFT_FILE} is larger than ${BOT_TIDY_DRAFT_MAX_BYTES} bytes.` })
+    else {
         try {
-            raw = JSON.parse(text)
+            raw = JSON.parse(source.text)
         } catch {
             refuseAndLog({ code: 'bad_draft', message: `${BOT_TIDY_DRAFT_FILE} is not JSON.` })
         }
@@ -365,14 +613,13 @@ function checkDraft(home: string, given: unknown, now: number, dry: boolean): Ch
         },
         plan,
         memory,
-        draft: read.draft,
-        draftFrom
+        draft: read.draft
     }
 }
 
 function applyPlan(
     home: string,
-    { result, plan, memory, draft, draftFrom, now }: { result: BotTidyResult; plan: BotTidyPlan; memory: string; draft: BotTidyDraft; draftFrom: 'request' | 'file'; now: number }
+    { result, plan, memory, draft, now }: { result: BotTidyResult; plan: BotTidyPlan; memory: string; draft: BotTidyDraft; now: number }
 ): BotTidyResult {
     const id = tidyId(now)
     const history = `${BOT_TIDY_HISTORY_FOLDER}/${id}.md`
@@ -381,13 +628,11 @@ function applyPlan(
 
     const memoryPath = join(home, BOT_MEMORY_FILE)
     const archivePath = join(home, BOT_MEMORY_ARCHIVE_FILE)
-    const draftPath = join(home, BOT_TIDY_DRAFT_FILE)
     const historyFolder = homeFolder(home, BOT_TIDY_HISTORY_FOLDER, true)
     const appliedFolder = homeFolder(home, BOT_TIDY_APPLIED_FOLDER, true)
     const memoryFolder = archivedLines.length > 0 ? homeFolder(home, parentOf(BOT_MEMORY_ARCHIVE_FILE), true) : null
     plainOrAbsent(memoryPath)
     plainOrAbsent(archivePath)
-    if (draftFrom === 'file') plainOrAbsent(draftPath)
     const appliedPath = join(appliedFolder, `${id}.json`)
     if (entryExists(appliedPath)) throw refusedHere(appliedPath)
     if (readMemory(home) !== memory) throw memoryChanged()
@@ -451,7 +696,6 @@ function applyPlan(
     } finally {
         for (const path of staged) rmSync(path, { force: true })
     }
-    if (draftFrom === 'file') rmSync(draftPath, { force: true })
     return { ...result, applied: true, id }
 }
 
@@ -462,7 +706,7 @@ function applyPlan(
  * when the last thing done was no tidy-up (409 nothing_to_undo — one step only).
  */
 export function undoBotMemoryTidy(home: string, now = Date.now()): BotUndoResult {
-    return withTidyLock(home, now, () => undoNow(home, now))
+    return withTidyLock(home, () => undoNow(home, now))
 }
 
 function undoNow(home: string, now: number): BotUndoResult {
@@ -477,12 +721,13 @@ function undoNow(home: string, now: number): BotUndoResult {
     const archivePath = join(home, BOT_MEMORY_ARCHIVE_FILE)
     const memoryPath = join(home, BOT_MEMORY_FILE)
     plainOrAbsent(memoryPath)
+    let archive: string | null = null
     let archiveAfterUndo: string | null | undefined
     if (last.archive?.appended) {
         const { start, appended, prefix, existed } = last.archive
-        const archive = readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE)
+        archive = readHomeFile(home, BOT_MEMORY_ARCHIVE_FILE)
         const unchanged = archive !== null && archive.slice(start, start + appended.length) === appended && sha(archive.slice(0, start)) === prefix
-        if (!unchanged) {
+        if (archive === null || !unchanged) {
             throw new ControlApiError(409, 'archive_changed', "memory/archive.md changed where the tidy-up wrote — Undo would lose that edit, so it is refused.")
         }
         const rest = archive.slice(start + appended.length)
@@ -494,19 +739,35 @@ function undoNow(home: string, now: number): BotUndoResult {
         }
     }
     const staged: string[] = []
+    let memoryMoved = false
+    let archiveMoved = false
     try {
-        const memoryTemp = stage(home, before, fileMode(memoryPath, 0o644))
+        const memoryMode = fileMode(memoryPath, 0o644)
+        const memoryTemp = stage(home, before, memoryMode)
         staged.push(memoryTemp)
-        const archiveTemp = typeof archiveAfterUndo === 'string' ? stage(homeFolder(home, parentOf(BOT_MEMORY_ARCHIVE_FILE), false), archiveAfterUndo, fileMode(archivePath, 0o644)) : null
+        const memoryBackup = stage(home, memory, memoryMode)
+        staged.push(memoryBackup)
+        const archiveFolder = archive !== null ? homeFolder(home, parentOf(BOT_MEMORY_ARCHIVE_FILE), false) : null
+        const archiveMode = fileMode(archivePath, 0o644)
+        const archiveTemp = archiveFolder && typeof archiveAfterUndo === 'string' ? stage(archiveFolder, archiveAfterUndo, archiveMode) : null
         if (archiveTemp) staged.push(archiveTemp)
+        const archiveBackup = archiveFolder && archive !== null ? stage(archiveFolder, archive, archiveMode) : null
+        if (archiveBackup) staged.push(archiveBackup)
         if (sha(readMemory(home)) !== last.after) throw new ControlApiError(409, 'memory_changed', 'MEMORY.md changed during the undo — nothing was written.')
-        renameSync(memoryTemp, memoryPath)
         try {
-            if (archiveTemp) renameSync(archiveTemp, archivePath)
-            else if (archiveAfterUndo === null) rmSync(archivePath, { force: true })
+            renameSync(memoryTemp, memoryPath)
+            memoryMoved = true
+            if (archiveTemp) {
+                renameSync(archiveTemp, archivePath)
+                archiveMoved = true
+            } else if (archiveAfterUndo === null) {
+                rmSync(archivePath, { force: true })
+                archiveMoved = true
+            }
             appendLog(home, { kind: 'undo', id: last.id, at: now })
         } catch (error) {
-            writeHomeFile(home, BOT_MEMORY_FILE, memory, fileMode(memoryPath, 0o644))
+            if (memoryMoved) renameSync(memoryBackup, memoryPath)
+            if (archiveMoved && archiveBackup) renameSync(archiveBackup, archivePath)
             throw error
         }
     } finally {
@@ -516,17 +777,19 @@ function undoNow(home: string, now: number): BotUndoResult {
 }
 
 /**
- * Where a tidy run stands since `since` (Autocron's tidy task): the bot wrote a draft (settled), or a tidy-up was
- * applied or refused another way (`clim bot tidy apply`), or nothing yet.
+ * Where a tidy run stands since `since` (Autocron's tidy task): a tidy-up was applied or refused another way
+ * (`clim bot tidy apply`), or draft.json is there and is not the file that was there before the wake (`before`), or
+ * nothing yet. Whether the new draft is finished is the caller's to judge, from its print over time.
  */
-export function tidyRunState(home: string, since: number, settleMs: number, now = Date.now()): 'draft' | 'pending' | { applied: number } | { refused: { code: string; message: string } } {
+export function tidyRunState(
+    home: string,
+    since: number,
+    before: BotTidyDraftPrint | null
+): 'pending' | { draft: BotTidyDraftPrint } | { applied: number } | { refused: { code: string; message: string } } {
     const view = botMemoryView(home)
     if (view.tidiedAt !== null && view.tidiedAt >= since) return { applied: view.tidiedAt }
     if (view.lastRefusal && view.lastRefusal.at >= since) return { refused: view.lastRefusal }
-    homeFolder(home, parentOf(BOT_TIDY_DRAFT_FILE), false)
-    const path = join(home, BOT_TIDY_DRAFT_FILE)
-    if (!entryExists(path)) return 'pending'
-    if (!isPlainFile(path)) throw refusedHere(path)
-    const changed = lstatSync(path).mtimeMs
-    return changed >= since && now - changed >= settleMs ? 'draft' : 'pending'
+    const print = botTidyDraftPrint(home)
+    if (print === null || sameDraftPrint(print, before)) return 'pending'
+    return { draft: print }
 }

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { botMemoryView, tidyBotMemory, undoBotMemoryTidy } from '../../src/main/botMemory'
+import { botMemoryView, botTidyDraftPrint, takeTidyLock, tidyBotMemory, tidyRunState, undoBotMemoryTidy } from '../../src/main/botMemory'
 import { createBotHome } from '../../src/main/botHomes'
 import { EventEmitter } from 'events'
 import { BotService, type BotServiceDeps } from '../../src/main/BotService'
@@ -11,7 +11,7 @@ import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../s
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
-import { BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_PROMPT, BOT_TIDY_READD_MS } from '../../src/shared/botMemoryTidy'
+import { BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_PROMPT, BOT_TIDY_READD_MS, type BotTidyDraftPrint } from '../../src/shared/botMemoryTidy'
 import type { TidyRunState } from '../../src/main/CronService'
 import type { BotTidyResult } from '../../src/main/botMemory'
 
@@ -80,6 +80,10 @@ function codeOf(work: () => unknown): string {
 
 const read = (home: string, rel: string) => fs.readFileSync(path.join(home, rel), 'utf-8')
 const logLines = (home: string) => read(home, '.climanager/tidy/log.jsonl').trim().split('\n').map((line) => JSON.parse(line))
+/** This process's start as botMemory records it in a lock. */
+const STARTED = Date.now() - Math.round(process.uptime() * 1000)
+const lockBody = (over: Partial<{ token: string; pid: number; started: number; at: number }> = {}) =>
+    JSON.stringify({ token: 'held', pid: process.pid, started: STARTED, at: Date.now(), ...over })
 
 test.describe('T601 bot memory apply and undo', () => {
     test('dry run: the same summary, nothing written', () => {
@@ -294,11 +298,11 @@ test.describe('T601 review fixes', () => {
         const home = makeBot()
         fs.mkdirSync(path.join(home, '.climanager/tidy'), { recursive: true })
         const lock = path.join(home, '.climanager/tidy/lock')
-        fs.writeFileSync(lock, `${process.pid} ${NOW} other`)
+        fs.writeFileSync(lock, lockBody({ pid: process.pid }))
         expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW }))).toBe('409 tidy_busy')
         expect(read(home, 'MEMORY.md')).toBe(MEMORY)
         expect(codeOf(() => undoBotMemoryTidy(home))).toBe('409 tidy_busy')
-        fs.writeFileSync(lock, `999999 ${NOW} gone`)
+        fs.writeFileSync(lock, lockBody({ pid: 999999 }))
         expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW }))).toBe('ok')
         expect(fs.existsSync(lock)).toBe(false)
     })
@@ -321,9 +325,15 @@ test.describe('T601 review fixes', () => {
 
     test('review 4 — what is kept of the draft is the checked draft, not the file as written', () => {
         const home = makeBot()
-        writeDraft(home, { keep: DRAFT.keep, retire: DRAFT.retire, merge: DRAFT.merge, add: DRAFT.add })
+        const staging = DRAFT.merge[0].from
+        const written = `{"retire": ${JSON.stringify(DRAFT.retire)},\n  "keep": ${JSON.stringify([...DRAFT.keep, ...staging])}}`
+        fs.mkdirSync(path.join(home, '.climanager/tidy'), { recursive: true })
+        fs.writeFileSync(path.join(home, '.climanager/tidy/draft.json'), written)
         const applied = tidyBotMemory(home, { now: NOW })
-        expect(JSON.parse(read(home, `.climanager/tidy/applied/${applied.id}.json`))).toEqual({ keep: DRAFT.keep, merge: DRAFT.merge, retire: DRAFT.retire, add: DRAFT.add })
+        const kept = read(home, `.climanager/tidy/applied/${applied.id}.json`)
+        expect(kept).not.toBe(written)
+        expect(JSON.parse(kept)).toEqual({ keep: [...DRAFT.keep, ...staging], merge: [], retire: DRAFT.retire, add: [] })
+        expect(Object.keys(JSON.parse(kept))).toEqual(['keep', 'merge', 'retire', 'add'])
         const other = makeBot()
         writeDraft(other, { ...DRAFT, merge: [{ ...DRAFT.merge[0], note: 'not a field' }] })
         expect(codeOf(() => tidyBotMemory(other, { now: NOW }))).toBe('400 bad_draft')
@@ -393,6 +403,8 @@ test.describe('T601 Autocron tidy task', () => {
         expect(away.ok && away.job.task).toBeUndefined()
     })
 
+    const PRINT: BotTidyDraftPrint = { ino: 1, size: 10, mtimeMs: 1, hash: 'a', json: true }
+
     function tidyHarness() {
         const store = new CronStore(fakeStore())
         const made = store.create({ name: 'Night', schedule: '0 3 * * *', mode: 'bot', bot: 'scout', task: 'tidy' }, 'app')
@@ -404,8 +416,9 @@ test.describe('T601 Autocron tidy task', () => {
             woken,
             notes,
             wakeFails: false,
-            state: (): TidyRunState => 'draft',
-            apply: async (): Promise<BotTidyResult> => ({ dry: false, applied: true, id: 'x', linesBefore: 12, linesAfter: 11, kept: 7, merged: { groups: 1, lines: 2 }, retired: ['- a'], added: ['- b'], warnings: [], draftFrom: 'file' }),
+            before: null as BotTidyDraftPrint | null,
+            state: (): TidyRunState => ({ draft: PRINT }),
+            apply: async (_input: { expect: BotTidyDraftPrint; proceed: () => boolean }): Promise<BotTidyResult> => ({ dry: false, applied: true, id: 'x', linesBefore: 12, linesAfter: 11, kept: 7, merged: { groups: 1, lines: 2 }, retired: ['- a'], added: ['- b'], warnings: [], draftFrom: 'file' }),
             service: undefined as unknown as CronService
         }
         h.service = new CronService({
@@ -419,7 +432,7 @@ test.describe('T601 Autocron tidy task', () => {
             apiOn: () => false,
             notify: (title) => void notes.push(title),
             focusSession: () => true,
-            timing: { tidyWaitMs: 60, tidyPollMs: 5 },
+            timing: { tidyWaitMs: 60, tidyPollMs: 5, tidySettleMs: 0 },
             bots: {
                 wake: async (name, prompt) => {
                     woken.push(`${name}:${prompt}`)
@@ -427,7 +440,7 @@ test.describe('T601 Autocron tidy task', () => {
                     return { status: 'typed', sessionId: 's-bot', promptSent: true }
                 },
                 exists: (name) => name === 'scout',
-                tidy: { state: () => h.state(), apply: () => h.apply() }
+                tidy: { print: () => h.before, state: () => h.state(), apply: (_name, input) => h.apply(input) }
             }
         })
         return h
@@ -506,5 +519,235 @@ test.describe('T601 Autocron tidy task', () => {
         })
         for (let i = 0; i < BOT_TIDY_FAILURE_LIMIT + 2; i++) await service.runNow('Round')
         expect(store.get('Round')!.enabled).toBe(true)
+    })
+})
+
+test.describe('T601 second review', () => {
+    test('review2 1 — the lock is published whole; a live holder is 409; a reused pid, a dead one or an unreadable lock is taken over', () => {
+        const home = makeBot()
+        const release = takeTidyLock(home)
+        const lock = path.join(home, '.climanager/tidy/lock')
+        const held = JSON.parse(read(home, '.climanager/tidy/lock'))
+        expect(held).toMatchObject({ pid: process.pid })
+        expect(Math.abs(held.started - STARTED)).toBeLessThan(2_000)
+        expect(codeOf(() => takeTidyLock(home))).toBe('409 tidy_busy')
+        release()
+        expect(fs.existsSync(lock)).toBe(false)
+
+        fs.writeFileSync(lock, lockBody({ started: STARTED - 3_600_000 }))
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, dry: false, now: NOW }))).toBe('ok')
+        expect(fs.existsSync(lock)).toBe(false)
+        for (const body of [lockBody({ pid: 999_999 }), '', '42 1765940400000 old-format', lockBody({ at: Date.now() - 3 * 60_000 })]) {
+            fs.writeFileSync(lock, body)
+            const taken = takeTidyLock(home)
+            expect(JSON.parse(read(home, '.climanager/tidy/lock')).pid).toBe(process.pid)
+            taken()
+        }
+        expect(fs.readdirSync(path.join(home, '.climanager/tidy')).filter((name) => name.startsWith('.'))).toEqual([])
+    })
+
+    test('review2 1 — two take a stale lock at once: the later one finds the new owner\'s lock, puts it back and is 409', () => {
+        const home = makeBot()
+        const lock = path.join(home, '.climanager/tidy/lock')
+        fs.mkdirSync(path.dirname(lock), { recursive: true })
+        fs.writeFileSync(lock, lockBody({ pid: 999_999 }))
+        let winner: (() => void) | undefined
+        const late = codeOf(() => takeTidyLock(home, { beforeTakeOver: () => void (winner = takeTidyLock(home)) }))
+        expect(late).toBe('409 tidy_busy')
+        expect(winner).toBeDefined()
+        const owner = read(home, '.climanager/tidy/lock')
+        expect(JSON.parse(owner).pid).toBe(process.pid)
+        expect(codeOf(() => takeTidyLock(home))).toBe('409 tidy_busy')
+        winner!()
+        expect(fs.existsSync(lock)).toBe(false)
+        expect(fs.readdirSync(path.dirname(lock)).filter((name) => name.startsWith('.'))).toEqual([])
+    })
+
+    test('review2 4 — the draft is claimed before it is read: one the bot writes during the check stays, the claimed one is applied', () => {
+        const home = makeBot()
+        writeDraft(home, DRAFT)
+        const newer = JSON.stringify({ keep: ['2026-12-17 Written while the app checked'] })
+        const applied = tidyBotMemory(home, { now: NOW, afterCheck: () => fs.writeFileSync(path.join(home, '.climanager/tidy/draft.json'), newer) })
+        expect(JSON.parse(read(home, `.climanager/tidy/applied/${applied.id}.json`))).toEqual(DRAFT_NORMAL)
+        expect(read(home, '.climanager/tidy/draft.json')).toBe(newer)
+        expect(fs.readdirSync(path.join(home, '.climanager/tidy')).filter((name) => name.startsWith('.'))).toEqual([])
+    })
+
+    test('review2 4 — a draft other than the one Autocron saw is 409 draft_changed and stays; a refused one goes back to draft.json', () => {
+        const home = makeBot()
+        writeDraft(home, { ...DRAFT, add: [] })
+        const seen = botTidyDraftPrint(home)!
+        writeDraft(home, DRAFT)
+        expect(codeOf(() => tidyBotMemory(home, { now: NOW, expect: seen }))).toBe('409 draft_changed')
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(JSON.parse(read(home, '.climanager/tidy/draft.json'))).toEqual(DRAFT)
+        expect(codeOf(() => tidyBotMemory(home, { now: NOW, proceed: () => false }))).toBe('409 cancelled')
+        expect(JSON.parse(read(home, '.climanager/tidy/draft.json'))).toEqual(DRAFT)
+        writeDraft(home, { ...DRAFT, retire: [] })
+        expect(codeOf(() => tidyBotMemory(home, { now: NOW }))).toBe('400 unhandled')
+        expect(JSON.parse(read(home, '.climanager/tidy/draft.json'))).toEqual({ ...DRAFT, retire: [] })
+        const current = botTidyDraftPrint(home)!
+        writeDraft(home, DRAFT)
+        expect(tidyRunState(home, NOW + 1, current)).toMatchObject({ draft: { size: JSON.stringify(DRAFT).length } })
+        expect(tidyBotMemory(home, { now: NOW + 1, expect: botTidyDraftPrint(home)! }).applied).toBe(true)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/draft.json'))).toBe(false)
+    })
+
+    for (const archiveThere of [false, true]) {
+        test(`review2 5 — undo fails writing its log line: MEMORY.md and the archive both stay as the tidy-up left them (archive ${archiveThere ? 'there before' : 'made by it'})`, () => {
+            const home = makeBot()
+            if (archiveThere) {
+                fs.mkdirSync(path.join(home, 'memory'))
+                fs.writeFileSync(path.join(home, 'memory/archive.md'), '# Archive\n- 2026-11-01 Older\n')
+            }
+            tidyBotMemory(home, { draft: DRAFT, now: NOW })
+            const memory = read(home, 'MEMORY.md')
+            const archive = read(home, 'memory/archive.md')
+            const log = path.join(home, '.climanager/tidy/log.jsonl')
+            fs.chmodSync(log, 0o400)
+            try {
+                expect(() => undoBotMemoryTidy(home, NOW + 1)).toThrow(/EACCES|permission/i)
+            } finally {
+                fs.chmodSync(log, 0o600)
+            }
+            expect(read(home, 'MEMORY.md')).toBe(memory)
+            expect(read(home, 'memory/archive.md')).toBe(archive)
+            expect(fs.readdirSync(home).filter((name) => name.startsWith('.tidy-'))).toEqual([])
+            expect(undoBotMemoryTidy(home, NOW + 2).undone).toBeTruthy()
+            expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        })
+    }
+})
+
+const DRAFT_NORMAL = { keep: DRAFT.keep, merge: DRAFT.merge, retire: DRAFT.retire, add: DRAFT.add }
+
+test.describe('T601 second review — Autocron over a real home', () => {
+    function realHarness(home: string, wake: () => void | Promise<void> = () => {}) {
+        const store = new CronStore(fakeStore())
+        const made = store.create({ name: 'Night', schedule: '0 3 * * *', mode: 'bot', bot: 'scout', task: 'tidy' }, 'app')
+        if (!made.ok) throw new Error(made.message)
+        const service = new CronService({
+            store,
+            openSession: async () => { throw new Error('never') },
+            loops: () => ({ projects: [], sessions: [] }),
+            typeIntoLoop: async () => 'gone',
+            hasTerminal: () => false,
+            loopRefusal: async () => null,
+            ensureMainWindow: async () => {},
+            apiOn: () => false,
+            notify: () => {},
+            focusSession: () => true,
+            timing: { tidyWaitMs: 1_500, tidyPollMs: 20, tidySettleMs: 60, tidyBadSettleMs: 400 },
+            bots: {
+                wake: async () => {
+                    await wake()
+                    return { status: 'typed', sessionId: 's-bot', promptSent: true }
+                },
+                exists: () => true,
+                tidy: {
+                    print: () => botTidyDraftPrint(home),
+                    state: (_name, since, before) => tidyRunState(home, since, before),
+                    apply: async (_name, input) => tidyBotMemory(home, { ...input })
+                }
+            }
+        })
+        return { store, service }
+    }
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    test('review2 2 — a job removed while its run waits: a draft written after it is not applied', async () => {
+        const home = makeBot()
+        const h = realHarness(home)
+        expect((await h.service.runNow('Night')).note).toContain('waiting for its draft')
+        expect(h.service.remove('Night')).toBe(true)
+        writeDraft(home, DRAFT)
+        await pause(600)
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/log.jsonl'))).toBe(false)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/draft.json'))).toBe(true)
+    })
+
+    test('review2 2 — Autocron stopped, or the job changed, while a run waits: nothing applied, the run says why', async () => {
+        for (const [how, note] of [['stop', 'Autocron stopped'], ['change', 'the job was changed']] as const) {
+            const home = makeBot()
+            const h = realHarness(home)
+            const run = await h.service.runNow('Night')
+            if (how === 'stop') h.service.stop()
+            else h.service.update('Night', { name: 'Night two' })
+            writeDraft(home, DRAFT)
+            await expect.poll(() => h.store.runs().find((r) => r.id === run.id)?.note ?? '').toContain(note)
+            await pause(300)
+            expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+            expect(h.store.runs().find((r) => r.id === run.id)?.status).toBe('failed')
+        }
+    })
+
+    test('review2 2 — a job removed while its draft is being applied: the apply, asked under the lock, writes nothing', async () => {
+        const home = makeBot()
+        const store = new CronStore(fakeStore())
+        store.create({ name: 'Night', schedule: '0 3 * * *', mode: 'bot', bot: 'scout', task: 'tidy' }, 'app')
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        let applying = false
+        const service = new CronService({
+            store,
+            openSession: async () => { throw new Error('never') },
+            loops: () => ({ projects: [], sessions: [] }),
+            typeIntoLoop: async () => 'gone',
+            hasTerminal: () => false,
+            loopRefusal: async () => null,
+            ensureMainWindow: async () => {},
+            apiOn: () => true,
+            notify: () => {},
+            focusSession: () => true,
+            timing: { tidyWaitMs: 2_000, tidyPollMs: 10, tidySettleMs: 0 },
+            bots: {
+                wake: async () => ({ status: 'typed', sessionId: 's-bot', promptSent: true }),
+                exists: () => true,
+                tidy: {
+                    print: () => null,
+                    state: (_n, since, before) => tidyRunState(home, since, before),
+                    apply: async (_n, input) => {
+                        applying = true
+                        await gate
+                        return tidyBotMemory(home, { ...input })
+                    }
+                }
+            }
+        })
+        await service.runNow('Night')
+        writeDraft(home, DRAFT)
+        await expect.poll(() => applying).toBe(true)
+        service.remove('Night')
+        release()
+        await pause(100)
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/draft.json'))).toBe(true)
+    })
+
+    test('review2 3 — a draft there before the wake is not taken, even with a time after it', async () => {
+        const home = makeBot()
+        writeDraft(home, DRAFT)
+        const future = new Date(Date.now() + 300)
+        fs.utimesSync(path.join(home, '.climanager/tidy/draft.json'), future, future)
+        const h = realHarness(home)
+        const run = await h.service.runNow('Night')
+        await expect.poll(() => h.store.runs().find((r) => r.id === run.id)?.note ?? '', { timeout: 5_000 }).toContain('no draft within')
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+    })
+
+    test('review2 3 — a half-written draft that pauses is not taken; the whole one written after it is', async () => {
+        const home = makeBot()
+        const draftPath = path.join(home, '.climanager/tidy/draft.json')
+        const whole = JSON.stringify(DRAFT)
+        const h = realHarness(home, () => {
+            fs.mkdirSync(path.dirname(draftPath), { recursive: true })
+            fs.writeFileSync(draftPath, whole.slice(0, 40))
+            setTimeout(() => fs.writeFileSync(draftPath, whole), 250)
+        })
+        const run = await h.service.runNow('Night')
+        await expect.poll(() => h.store.runs().find((r) => r.id === run.id)?.note ?? '', { timeout: 5_000 }).toMatch(/^tidied: 12 → 11 lines/)
+        expect(logLines(home).map((entry) => entry.kind)).toEqual(['apply'])
+        expect(read(home, 'MEMORY.md')).not.toBe(MEMORY)
     })
 })

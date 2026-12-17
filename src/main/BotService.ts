@@ -1,8 +1,8 @@
 import { botCommandProgram, isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
-import { botMemoryView, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyResult, type BotUndoResult } from './botMemory'
-import { BOT_TIDY_DRAFT_SETTLE_MS, type BotMemoryView } from '../shared/botMemoryTidy'
+import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
+import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { TidyRunState } from './CronService'
 
 /** The parts of a stored session a bot needs. */
@@ -114,14 +114,19 @@ export class BotService {
     }
 
     /** Checks a tidy-up draft and, unless dry, writes it (src/main/botMemory.ts) — one at a time per bot, apart from its wakes. */
-    tidyMemory(name: unknown, input: { draft?: unknown; dry?: boolean }): Promise<BotTidyResult> {
+    tidyMemory(name: unknown, input: Pick<BotTidyInput, 'draft' | 'dry' | 'expect' | 'proceed'>): Promise<BotTidyResult> {
         const bot = this.requireBot(name)
         return this.onLane(`${bot}#memory`, () => tidyBotMemory(botHome(this.deps.root(), bot), { ...input, now: this.now() }))
     }
 
+    /** The bot's draft.json as it is now (null: none) — a tidy run notes it before the wake. */
+    tidyDraftPrint(name: string): BotTidyDraftPrint | null {
+        return botTidyDraftPrint(botHome(this.deps.root(), this.requireBot(name)))
+    }
+
     /** Where a tidy run stands since it woke the bot (Autocron's tidy task). */
-    tidyRunState(name: string, since: number): TidyRunState {
-        return tidyRunState(botHome(this.deps.root(), this.requireBot(name)), since, BOT_TIDY_DRAFT_SETTLE_MS, this.now())
+    tidyRunState(name: string, since: number, before: BotTidyDraftPrint | null): TidyRunState {
+        return tidyRunState(botHome(this.deps.root(), this.requireBot(name)), since, before)
     }
 
     undoMemoryTidy(name: unknown): Promise<BotUndoResult> {

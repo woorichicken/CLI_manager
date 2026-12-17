@@ -210,7 +210,10 @@ test.describe('T600 bot memory tidy-up check', () => {
         const retiring = check(withKey, draft({ keep: FILLER, retire: [keyLine] }))
         expect(refusal(retiring)).toBe('secret')
         expect(!retiring.ok && retiring.refusal.message).toContain('remove by hand')
-        expect(readBotTidyDraft({ merge: [{ from: ['a', 'b'], into: '2026-12-17 x', note: 'sk-ant-api03-aaaaaaaaaaaaaaaaaaaaaaaa' }] }).ok).toBe(false)
+        const merging = check(withKey, draft({ keep: FILLER.slice(1), merge: [{ from: [keyLine, FILLER[0]], into: '2026-12-17 Deploys use a token kept elsewhere' }] }))
+        expect(refusal(merging)).toBe('secret')
+        expect(!merging.ok && merging.refusal.lines).toEqual([keyLine])
+        expect(readBotTidyDraft({ merge: [{ from: ['a', 'b'], into: '2026-12-17 x', note: ['sk', 'ant', 'api03', 'a'.repeat(24)].join('-') }] }).ok).toBe(false)
         expect(readBotTidyDraft({ merge: [['a', 'b']] }).ok).toBe(false)
     })
 
@@ -232,4 +235,25 @@ test.describe('T600 bot memory tidy-up check', () => {
         expect(empty.ok && empty.plan.text).toBe('- 2026-12-17 First\n')
     })
 
+    test(`review2 6 — new sentences count add and merge.into: ${BOT_TIDY_MAX_NEW} added and one merge into a new line is one too many`, () => {
+        const six = Array.from({ length: BOT_TIDY_MAX_NEW }, (_, i) => `2026-12-17 New fact number ${i + 1}`)
+        const staging = DATED.slice(2)
+        const reworded = check(BASE, forBase({ keep: DATED.slice(0, 2), merge: [{ from: staging, into: '2026-12-17 Staging database: stage-2' }], add: six }))
+        expect(refusal(reworded)).toBe('too_many_new')
+        expect(!reworded.ok && reworded.refusal.message).toContain(`writes ${BOT_TIDY_MAX_NEW + 1} new lines`)
+        const keepsOne = check(BASE, forBase({ keep: DATED.slice(0, 2), merge: [{ from: staging, into: staging[0].slice(2) }], add: six }))
+        expect(refusal(keepsOne)).toBe('ok')
+        expect(refusal(check(BASE, forBase({ keep: DATED.slice(0, 2), merge: [{ from: staging, into: '2026-12-17 Staging database: stage-2' }], add: six.slice(1) })))).toBe('ok')
+    })
+
+    test('review2 7 — a lone CR is a line end too: a CR-only file is read line by line; CR mixed with LF or CRLF is refused', () => {
+        const crOnly = 'Call me Hun\r- 2026-12-01 Fact one\r- 2026-12-02 Fact two\r'
+        const tidied = check(crOnly, draft({ keep: ['2026-12-02 Fact two'], retire: ['2026-12-01 Fact one'] }))
+        expect(tidied.ok && tidied.plan.text).toBe('Call me Hun\r- 2026-12-02 Fact two\r')
+        expect(tidied.ok && tidied.plan.retired).toEqual(['- 2026-12-01 Fact one'])
+        for (const mixed of ['Call me Hun\r- 2026-12-01 Fact one\n', 'Call me Hun\r\n- 2026-12-01 Fact one\r', 'a\rb\r\nc\n']) {
+            expect(refusal(check(mixed, draft({ keep: ['2026-12-01 Fact one'] })))).toBe('mixed_eol')
+        }
+        expect(refusal(check('Call me Hun\r\n- 2026-12-01 Fact one\r\n', draft({ keep: ['2026-12-01 Fact one'] })))).toBe('ok')
+    })
 })

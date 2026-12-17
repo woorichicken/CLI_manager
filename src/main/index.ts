@@ -1091,8 +1091,9 @@ const cronService: CronService = new CronService({
         wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
         exists: (name) => botService.exists(name),
         tidy: {
-            state: (name, since) => botService.tidyRunState(name, since),
-            apply: (name) => botService.tidyMemory(name, {})
+            print: (name) => botService.tidyDraftPrint(name),
+            state: (name, since, before) => botService.tidyRunState(name, since, before),
+            apply: (name, input) => botService.tidyMemory(name, input)
         }
     },
     openSession: async (input) => {

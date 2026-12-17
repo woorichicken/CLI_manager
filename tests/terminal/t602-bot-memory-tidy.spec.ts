@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab } from './helpers'
+import { createBotHome } from '../../src/main/botHomes'
 
 /**
  * T602 — a bot tidies its memory in the app (PR 5 of the bots plan, 2026-12-17; decision 0027 «Tidying»). The bot's
@@ -16,6 +17,9 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab
  *    memory/archive.md, history/<id>.md the old file, one log line, the draft moved to applied/.
  * 3. The Bots tab card: «Memory: N lines · tidied just now» and Undo → MEMORY.md and the archive as before, byte for byte.
  * 4. Over the API: a second tidy, MEMORY.md edited by hand, undo → 409 memory_changed and the edit kept.
+ *
+ * 5. With the Control API off (a second app): a tidy job made in the Loop tab still wakes the bot, waits for its draft
+ *    and applies it — nothing of the tidy-up goes through the API.
  *
  * Fails on the code before this change: the form has no Task field and `/v1/bots/:name/memory/tidy` is no route.
  */
@@ -160,5 +164,44 @@ test.describe('T602 bot memory tidy-up', () => {
         expect(fs.readFileSync(path.join(botHome, 'MEMORY.md'), 'utf-8')).toBe(edited)
         expect((await api('GET', `/v1/bots/${BOT}/memory`)).json.memory).toMatchObject({ canUndo: false, changedSinceTidy: true })
         await expect(card.locator('[data-bot-memory-undo]')).toHaveCount(0, { timeout: 15_000 })
+    })
+
+    test('the Control API off: a tidy job made in the Loop tab wakes the bot and the app applies its draft', async () => {
+        test.setTimeout(300_000)
+        const home = tempDir('climanger-t602-off-home-')
+        const person = tempDir('climanger-t602-off-person-')
+        const bin = tempDir('climanger-t602-off-bin-')
+        const promptLog = path.join(bin, 'prompts.log')
+        const agent = path.join(bin, 'tidy-agent')
+        fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} "$@"\n`, { mode: 0o755 })
+        const made = createBotHome(path.join(home, 'bots'), { name: BOT, soul: 'I keep notes.', command: agent })
+        if (!made.ok) throw new Error(made.message)
+        fs.writeFileSync(path.join(made.home, 'MEMORY.md'), MEMORY)
+
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T602WS', path: person, sessions: [{ id: 't602-off-person', name: 'Person' }] }], {
+            env: { CLIMANAGER_HOME: home, TIDY_MOCK_LOG: promptLog }
+        })
+        const { page } = ctx
+        const loop = await openLoopTab(page)
+        await loop.getByTestId('loop-tab-autocron').click()
+        await loop.getByTestId('autocron-new').click()
+        await loop.getByTestId('autocron-name').fill('T602 tidy, API off')
+        await loop.getByTestId('autocron-mode-bot').click()
+        await loop.getByTestId('autocron-bot').selectOption(BOT)
+        await loop.getByTestId('autocron-bot-task').selectOption('tidy')
+        await loop.getByTestId('autocron-schedule').fill('0 3 * * *')
+        await loop.getByTestId('autocron-save-run').click()
+
+        await expect.poll(() => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, 'utf-8') : ''), { timeout: 90_000 })
+            .toContain('CLI Manager checks it and writes MEMORY.md itself')
+        await expect(loop.getByTestId('autocron-runs')).toContainText('tidied: 12 → 12 lines', { timeout: 60_000 })
+        expect(fs.existsSync(path.join(home, 'control-api.json'))).toBe(false)
+        const after = fs.readFileSync(path.join(made.home, 'MEMORY.md'), 'utf-8')
+        expect(after).not.toContain('Release v1.53 is in progress')
+        expect(after).toMatch(/^- \d{4}-\d{2}-\d{2} Tidied by the mock$/m)
+        const [entry] = fs.readFileSync(path.join(made.home, '.climanager/tidy/log.jsonl'), 'utf-8').trim().split('\n').map((line) => JSON.parse(line))
+        expect(entry).toMatchObject({ kind: 'apply', retired: ['- 2026-12-10 Release v1.53 is in progress'] })
+        expect(fs.existsSync(path.join(made.home, '.climanager/tidy/draft.json'))).toBe(false)
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `t602-${LABEL}-api-off.png`) })
     })
 })

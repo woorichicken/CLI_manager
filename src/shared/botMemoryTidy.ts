@@ -19,7 +19,7 @@ export const BOT_MEMORY_ARCHIVE_FILE = 'memory/archive.md'
 
 /** The MEMORY.md a tidy-up aims for; past it, it may take out more than a fifth (Orca TIDY_UP_TARGET_FACTS). */
 export const BOT_TIDY_TARGET_LINES = 60
-/** New lines one tidy-up may add (Orca TIDY_UP_MAX_NEW_FACTS). */
+/** New sentences one tidy-up may write — its add lines and the merge.into lines that are not one of their lines (Orca TIDY_UP_MAX_NEW_FACTS). */
 export const BOT_TIDY_MAX_NEW = 6
 /** Lines a session loads (Orca BOT_MEMORY_INDEX_LINE_CAP): a result past it is refused unless it is shorter than before. */
 export const BOT_TIDY_LINE_CAP = 200
@@ -40,8 +40,10 @@ export const BOT_TIDY_LIST_MAX = 2_000
 export const BOT_TIDY_DRAFT_WAIT_MS = 15 * 60_000
 /** How often a tidy run looks for the draft. */
 export const BOT_TIDY_DRAFT_POLL_MS = 2_000
-/** A draft file untouched this long is taken as written (a bot may write it in pieces). */
+/** A new draft file the same (inode, size, time, bytes) over this long is taken as written (a bot may write it in pieces). */
 export const BOT_TIDY_DRAFT_SETTLE_MS = 1_000
+/** A draft that is not JSON yet must stay the same this long before it is taken (and refused): it may be half written. */
+export const BOT_TIDY_DRAFT_BAD_SETTLE_MS = 10_000
 /** A tidy-up's lock file older than this, or whose process is gone, is taken as left behind. */
 export const BOT_TIDY_LOCK_STALE_MS = 2 * 60_000
 /** A merge joins at least this many lines; rewording one line is a retire and an add (it counts as new). */
@@ -60,6 +62,21 @@ export interface BotMemoryView {
     changedSinceTidy: boolean
     /** The newest refused draft, when no tidy-up came after it. */
     lastRefusal: { at: number; code: string; message: string } | null
+}
+
+/** Which draft file a tidy run saw: the same inode, size, time and bytes is the same file. */
+export interface BotTidyDraftPrint {
+    ino: number
+    size: number
+    mtimeMs: number
+    hash: string
+    /** Whether the bytes are JSON — a file that is not may still be being written. */
+    json: boolean
+}
+
+export function sameDraftPrint(a: BotTidyDraftPrint | null, b: BotTidyDraftPrint | null): boolean {
+    if (a === null || b === null) return a === b
+    return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.hash === b.hash
 }
 
 export interface BotTidyMerge {
@@ -164,11 +181,20 @@ export function countMemoryLines(text: string): number {
     return splitLines(text).lines.filter((line) => line.trim() !== '').length
 }
 
-function splitLines(text: string): { lines: string[]; eol: string; trailing: boolean } {
-    const eol = text.includes('\r\n') ? '\r\n' : '\n'
-    const trailing = text.endsWith('\n')
-    const body = trailing ? text.slice(0, text.endsWith('\r\n') ? -2 : -1) : text
-    return { lines: body === '' ? [] : body.split(/\r?\n/), eol, trailing }
+/** The kinds of line end a text uses: CRLF, a lone LF, a lone CR (old Mac files). */
+function lineEnds(text: string): Set<string> {
+    const kinds = new Set<string>()
+    for (const match of text.matchAll(/\r\n|\r|\n/g)) kinds.add(match[0])
+    return kinds
+}
+
+/** Lines split at any line end; `eol` and `trailing` are the file's own when it uses one kind, `mixed` when not. */
+function splitLines(text: string): { lines: string[]; eol: string; trailing: boolean; mixed: boolean } {
+    const kinds = lineEnds(text)
+    const eol = kinds.size === 1 ? [...kinds][0] : '\n'
+    const trailing = /(\r\n|\r|\n)$/.test(text)
+    const body = text.replace(/(\r\n|\r|\n)$/, '')
+    return { lines: body === '' ? [] : body.split(/\r\n|\r|\n/), eol, trailing, mixed: kinds.size > 1 }
 }
 
 // ---------------------------------------------------------------------------
@@ -286,8 +312,8 @@ function newLine(line: string): string | null {
  * something that looks like a secret, or adds back a line retired in the last BOT_TIDY_READD_DAYS.
  */
 export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: BotTidyCheckOptions = {}): BotTidyChecked {
-    if (/\r\n/.test(memory) && /(^|[^\r])\n/.test(memory)) {
-        return refuse('mixed_eol', 'MEMORY.md mixes Windows and Unix line ends — a tidy-up would change lines it does not touch. Make them one kind by hand.')
+    if (lineEnds(memory).size > 1) {
+        return refuse('mixed_eol', 'MEMORY.md mixes line ends (CRLF, LF, CR) — a tidy-up would change lines it does not touch. Make them one kind by hand.')
     }
     const draftLines = [...draft.keep, ...draft.retire, ...draft.merge.flatMap((group) => [...group.from, group.into]), ...draft.add]
     const secret = draftLines.filter((line) => options.looksSecret?.(line))
@@ -343,9 +369,6 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
         return refuse('unhandled', `${unhandled.length} dated line(s) are in none of keep, merge or retire — every dated line goes in exactly one.`, unhandled)
     }
 
-    if (draft.add.length > BOT_TIDY_MAX_NEW) {
-        return refuse('too_many_new', `The draft adds ${draft.add.length} lines; at most ${BOT_TIDY_MAX_NEW} per tidy-up.`)
-    }
     const addLines: string[] = []
     for (const line of draft.add) {
         const added = newLine(line)
@@ -354,6 +377,13 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
     }
 
     const fresh = [...addLines, ...intoLines]
+    const newSentences = addLines.length + intoLines.filter((into, index) => !draft.merge[index].from.some((line) => lineKey(line) === lineKey(into))).length
+    if (newSentences > BOT_TIDY_MAX_NEW) {
+        return refuse(
+            'too_many_new',
+            `The draft writes ${newSentences} new lines (add, and each merge.into that is not one of its lines word for word); at most ${BOT_TIDY_MAX_NEW} per tidy-up.`
+        )
+    }
 
     const now = options.now ?? Date.now()
     const recent = (options.retired ?? []).filter((entry) => entry.at >= now - BOT_TIDY_READD_MS && entry.at <= now)
