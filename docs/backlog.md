@@ -35,6 +35,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: 빈 위쪽을 접고(마지막 내용 줄까지만 높이) 셸 세션은 확대 모드를 기본으로. 크기 자체는 결정부터.
 - Owner: 없음
 
+### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
+- Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
+- Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
+- Why deferred: QA 범위(제보만)라 손대지 않았다. 사람 화면에는 영향이 없다.
+- Trigger: 에이전트가 인박스 링크를 잘못된 이름으로 보내 링크 없는 요청이 쌓인 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
+- Fix direction: 경로마다 받는 필드 목록을 두고 모르는 필드는 400 `unknown_field`(이름 포함) — settingsApi 의 `SETTING_RULES` 처럼 한 표로.
+- Owner: 없음
+
 ### Chat 질문 카드 — 질문이 8줄을 넘으면 키 안내가 질문 자리에 온다
 - Discovered: 2026-12-16 fb-1216(PR #384) — 2.1.348 질문 화면을 읽게 고치며 본 `promptScreen.ts` `claudeQuestionRows`.
 - Evidence: 머리(탭줄·`Ask · …`) 아래 질문 줄이 `QUESTION_WRAP_ROWS * 2`(8)를 넘으면 -1 을 돌려, 4611b9d2 와 같은 증상(카드 질문 = 키 안내)이 된다. 좁은 칸이나 긴 질문에서 난다. 실제로 본 적은 없다.
