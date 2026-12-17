@@ -3,8 +3,8 @@
  * edit here plus its row in the decision's table. A mark only labels; nothing here switches a feature off.
  */
 
-/** View ▾ rows that open an app tab (Board, Map — 12-02). */
-export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map'])
+/** View ▾ rows that open an app tab (Board, Map — 12-02; Bots — 12-17, decision 0027). */
+export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map', 'bots'])
 
 /** The folder + menu's built-in agent rows (Antigravity 11-25, OpenCode 11-27). */
 export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])

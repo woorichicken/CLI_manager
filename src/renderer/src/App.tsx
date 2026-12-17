@@ -40,6 +40,7 @@ import { MapPage, type MapScope } from './components/Map/MapPage'
 import { FullscreenTerminalView } from './components/FullscreenTerminalView'
 import { SystemMonitorPage } from './components/SystemMonitorPage'
 import { NoticesPage } from './components/Notices/NoticesPage'
+import { BotsPage } from './components/Bots/BotsPage'
 import { PluginsPage } from './components/Plugins/PluginsPage'
 import { LoopPage } from './components/LoopDashboard/LoopPage'
 import { FirstRun, type WizardResult } from './components/Onboarding'
@@ -74,7 +75,7 @@ import { PluginSplitPane } from './components/Plugins/PluginSplitPane'
 import { PluginsHeaderButton } from './components/Plugins/PluginsHeaderButton'
 import { PluginTabPage } from './components/Plugins/PluginTabPage'
 import { PluginHeaderButtons } from './components/Plugins/PluginHeaderButtons'
-import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
+import { usePluginTabs, isAppPageTab, requestAppPageTab, BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID, BOTS_TAB_ID, browserPageId, browserTabOfPage, STATUS_TAB_NAMES, onAppPageTabRequest } from './hooks/usePluginTabs'
 import { BrowserPage, useBrowserState, type BrowserSessionChoice } from './components/Browser/BrowserPage'
 import { browserTabLabel } from '../../shared/browser'
 import { appendDraft } from './components/ChatView/draftStore'
@@ -2561,6 +2562,16 @@ function App() {
                                     <Megaphone size={16} className="text-gray-400" />
                                 </button>
                                 )}
+                                {showHeaderButton('bots') && (
+                                <button
+                                    onClick={() => pluginTabs.activeId === BOTS_TAB_ID ? pluginTabs.hide() : pluginTabs.open(BOTS_TAB_ID, 'Bots')}
+                                    className={`h-7 w-7 hidden sm:flex items-center justify-center shrink-0 hover:bg-white/10 rounded transition-colors no-drag ${pluginTabs.activeId === BOTS_TAB_ID ? 'bg-white/10' : ''}`}
+                                    title="Bots"
+                                    data-bots-button
+                                >
+                                    <Bot size={16} className="text-gray-400" />
+                                </button>
+                                )}
                                 {showHeaderButton('systemMonitor') && (
                                 <button
                                     // a tab now (fb-1203 b5891d5d): opens it, or sends it back when it is in front
@@ -2732,6 +2743,23 @@ function App() {
                                 }}
                                 onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
+                            />
+                        ) : tab.pluginId === BOTS_TAB_ID ? (
+                            <BotsPage
+                                key={tab.pluginId}
+                                active={tab.pluginId === pluginTabs.activeId}
+                                workspaces={sortedWorkspaces}
+                                onShowSession={(id) => {
+                                    showSessions([id])
+                                    pluginTabs.hide()
+                                }}
+                                onClose={() => pluginTabs.close(tab.pluginId)}
+                                onBack={pluginTabs.hide}
+                                fontSize={settings.fontSize}
+                                chatPreferences={settings.chat}
+                                onRenameSession={renameSessionById}
+                                onSessionLink={handleSessionLink}
+                                onPeekChange={(id) => setPagePeek(tab.pluginId, id)}
                             />
                         ) : tab.pluginId === PLUGINS_TAB_ID ? (
                             <PluginsPage

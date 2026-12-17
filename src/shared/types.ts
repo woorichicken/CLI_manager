@@ -946,10 +946,10 @@ export interface SessionScreenStatusMessage {
 
 /**
  * The app page tabs (main tab row) that draw session states, so main's status poller runs while one is open in the
- * main window: the Board (agent visualisation ③) and the Map (④). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
+ * main window: the Board (agent visualisation ③), the Map (④) and Bots (a bot's session state). Sent on APP_PAGE_TAB_OPEN_CHANNEL.
  */
-export type AppPageTabWithStatus = 'board' | 'map'
-export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map']
+export type AppPageTabWithStatus = 'board' | 'map' | 'bots'
+export const APP_PAGE_TABS_WITH_STATUS: readonly AppPageTabWithStatus[] = ['board', 'map', 'bots']
 export const APP_PAGE_TAB_OPEN_CHANNEL = 'app-page-tab-open'
 
 export const SESSION_SCREEN_STATUS_CHANNEL = 'session-screen-status'
@@ -1725,7 +1725,8 @@ export const HEADER_BUTTONS = [
     { id: 'browser', label: 'Browser' },
     { id: 'plugins', label: 'Plugin panels' },
     { id: 'systemMonitor', label: 'System Monitor' },
-    { id: 'notices', label: 'Notices' }
+    { id: 'notices', label: 'Notices' },
+    { id: 'bots', label: 'Bots' }
 ] as const
 export type HeaderButtonId = (typeof HEADER_BUTTONS)[number]['id']
 

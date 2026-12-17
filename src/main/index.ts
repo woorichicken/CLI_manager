@@ -4804,6 +4804,18 @@ app.whenReady().then(async () => {
             return { root: '', bots: [] }
         }
     })
+    // The Bots tab: make a bot (its home folder) and wake one with a line the person wrote — the Control API's checks.
+    ipcMain.handle('create-bot', (_e, name: unknown, soul: unknown) =>
+        noticeCall(() => controlApiService.createBot({ name, ...(typeof soul === 'string' && soul.trim() ? { soul } : {}) }))
+    )
+    ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
+        try {
+            const woke = await controlApiService.wakeBot(String(name), prompt, { client: 'app' })
+            return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     ipcMain.handle('set-session-bot', (_e, sessionId: unknown, bot: unknown) =>
         noticeCall(() => controlApiService.setSessionBot(String(sessionId), bot === null ? null : String(bot)))
     )

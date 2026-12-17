@@ -1,9 +1,9 @@
 import type { ComponentType } from 'react'
 import type { ShortcutAction } from '../../../../shared/types'
 import { PREVIEW_SETTINGS, PREVIEW_SETTINGS_CATEGORIES, PREVIEW_TAB_PAGES } from '../../../../shared/preview'
-import { BOARD_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
+import { BOARD_TAB_ID, BOTS_TAB_ID, MAP_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import type { RequestableSettingsTab } from '../../utils/openSettings'
-import { BoardSample, KeepSessionsSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
+import { BoardSample, BotsSample, KeepSessionsSample, MapHideSample, MapSample, PhoneSample, PluginFeedbackSample, RemoteHostsSample } from './samples'
 
 export type WhatsNewPlace =
     | { kind: 'page'; tabId: string; tabName: string }
@@ -94,6 +94,16 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
         place: { kind: 'page', tabId: PLUGINS_TAB_ID, tabName: 'Plugins' },
         path: 'Plugins › add from a folder › its tab › speech-bubble button',
         preview: PREVIEW_SETTINGS_CATEGORIES.has('plugins')
+    },
+    {
+        id: 'bots',
+        title: 'Bots',
+        tip: 'Keep lasting bots: each one\'s questions for you, its session and what it does next, in one tab.',
+        body: 'A bot is a folder with a SOUL.md under the bots folder. Give it work as checklist items; when it needs you, its question waits under Needs you — answer with a quick reply or your own words and the bot is woken with it. Each card shows the bot\'s session, its open items and the next three.',
+        Sample: BotsSample,
+        place: { kind: 'page', tabId: BOTS_TAB_ID, tabName: 'Bots' },
+        path: 'View ▾ › Bots',
+        preview: PREVIEW_TAB_PAGES.has('bots')
     }
 ]
 

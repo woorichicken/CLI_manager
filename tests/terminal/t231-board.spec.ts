@@ -197,7 +197,7 @@ test.describe('T231 board tab', () => {
         await viewChip(page).click()
         const boardRow = viewMenu(page).locator('[data-view-tab="board"]')
         await expect(boardRow).toBeVisible()
-        await expect(viewMenu(page).locator('[data-view-tab]')).toHaveCount(2)
+        await expect(viewMenu(page).locator('[data-view-tab]')).toHaveCount(3)
         await expect(boardRow).toHaveAttribute('title', 'Opens Board in a tab — the sidebar stays on Tree')
         if (SHOTS) {
             await page.keyboard.press('Escape')

@@ -126,3 +126,19 @@ export function PluginFeedbackSample() {
         </div>
     )
 }
+
+export function BotsSample() {
+    return (
+        <div className={`${FRAME} p-2`} aria-hidden="true" data-whats-new-sample="bots">
+            <div className="rounded border border-amber-400/45 bg-amber-400/[0.06] px-1.5 py-1 text-[9.5px] text-amber-100">
+                release-notes · «Ship today or Monday?»
+                <span className="ml-1.5 rounded border border-amber-400/40 px-1">Today</span>
+                <span className="ml-1 rounded border border-amber-400/40 px-1">Monday</span>
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 text-[9.5px] text-gray-300">
+                <div className="rounded border border-white/10 bg-[#1f1f27] px-1.5 py-1"><i className={`${DOT} mr-1 inline-block bg-blue-400`} />release-notes · 3 open</div>
+                <div className="rounded border border-white/10 bg-[#1f1f27] px-1.5 py-1 text-gray-500">triage · Asleep</div>
+            </div>
+        </div>
+    )
+}

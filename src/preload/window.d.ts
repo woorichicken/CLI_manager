@@ -338,6 +338,8 @@ declare global {
             setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
             answerChecklistItem: (id: string, itemId: string, text: string) => Promise<{ ok: true } | { ok: false; message: string }>
             listBots: () => Promise<{ root: string; bots: BotView[] }>
+            createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>
             setSessionBot: (sessionId: string, bot: string | null) => Promise<{ ok: true } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>

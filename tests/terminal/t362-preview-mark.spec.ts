@@ -107,6 +107,7 @@ test('T362 Mac: PREVIEW above Board · Map, Antigravity · OpenCode, Remote host
     await shot(page, 'mac-view-menu')
     await expectMark(viewList.locator('[data-view-tab="board"]'), 'Board')
     await expectMark(viewList.locator('[data-view-tab="map"]'), 'Map')
+    await expectMark(viewList.locator('[data-view-tab="bots"]'), 'Bots')
     await expect(viewList.locator('[data-view-option] [data-preview-mark]')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(viewList).toHaveCount(0)

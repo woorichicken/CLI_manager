@@ -12,7 +12,7 @@ import { WHATS_NEW_IDS, WHATS_NEW_ITEMS, whatsNewItemsById } from '../../src/ren
  * as seen, and the Getting started card's skill check covering every folder the installer looks in.
  */
 
-const ITEMS = ['map', 'board', 'phone', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback']
+const ITEMS = ['map', 'board', 'phone', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback', 'bots']
 const clear = { sessionShown: true, firstRunOpen: false, checklistShown: false }
 
 test.describe('table', () => {
@@ -35,7 +35,7 @@ test.describe('table', () => {
             ? PREVIEW_TAB_PAGES.has(pageFeature(item.place.tabId)) || PREVIEW_SETTINGS_CATEGORIES.has(pageFeature(item.place.tabId))
             : PREVIEW_SETTINGS_CATEGORIES.has(item.place.tab) || (item.id === 'keep-sessions' && PREVIEW_SETTINGS.has('keepSessionsAcrossRestarts'))).map((item) => item.id)
         expect(preview).toEqual(expected)
-        expect(preview).toEqual(['map', 'board', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback'])
+        expect(preview).toEqual(['map', 'board', 'remote-hosts', 'keep-sessions', 'map-hide', 'plugin-feedback', 'bots'])
     })
 
     test('items by id keep the order asked and skip unknown ids', () => {

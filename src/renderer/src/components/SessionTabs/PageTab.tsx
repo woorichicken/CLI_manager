@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bot, Columns3, Globe, Megaphone, Monitor, Puzzle, Repeat, Share2, X, type LucideIcon } from 'lucide-react'
-import { BOARD_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, NOTICES_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
+import { BOARD_TAB_ID, BOTS_TAB_ID, isAppPageTab, LOOP_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, NOTICES_TAB_ID, PLUGINS_TAB_ID } from '../../hooks/usePluginTabs'
 import { openerLabel, type BrowserTab } from '../../../../shared/browser'
 import { TabNameInput } from './SessionTabBar'
 
@@ -15,7 +15,8 @@ export const APP_PAGES: Readonly<Record<string, { icon: LucideIcon; about: strin
     [MONITOR_TAB_ID]: { icon: Monitor, about: "this Mac's CPU, memory, disk and queues" },
     [PLUGINS_TAB_ID]: { icon: Puzzle, about: 'install, browse and turn plugins on or off' },
     [LOOP_TAB_ID]: { icon: Repeat, about: 'promoted /loop terminals and Autocron jobs' },
-    [NOTICES_TAB_ID]: { icon: Megaphone, about: 'what every session should know for a while' }
+    [NOTICES_TAB_ID]: { icon: Megaphone, about: 'what every session should know for a while' },
+    [BOTS_TAB_ID]: { icon: Bot, about: 'what your bots ask you, and what each does next' }
 }
 
 interface PageTabProps {
