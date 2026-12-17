@@ -267,24 +267,40 @@ test('T513 found-defects 12-04: text dragged right after the Chat opens stays se
     await resizeMainWindow(app, 1280, 800)
     await waitForBufferText(page, 't513-select', 'Claude Code (mock)', 20_000)
     await page.getByText('T513 Select', { exact: true }).first().click()
-    await page.locator('[data-session-id="t513-select"] .xterm').first().click()
+    const terminal = page.locator('[data-session-id="t513-select"] .xterm').first()
     const answers = chatOf(page, 't513-select').getByTestId('chat-answer')
-    let kept = 0
+    await page.getByTestId('view-toggle-chat').click()
+    await answers.first().waitFor({ timeout: 10_000 })
+    const target = (await answers.first().boundingBox())!
+    const toggle = (await page.getByTestId('view-toggle-chat').boundingBox())!
+    await page.evaluate(() => {
+        const marks = ((window as unknown as { __t513: Record<string, number> }).__t513 = {})
+        document.addEventListener('click', (event) => { if ((event.target as Element).closest?.('[data-testid="view-toggle-chat"]')) marks.open = performance.now() }, true)
+        document.addEventListener('mouseup', () => { marks.up = performance.now() }, true)
+    })
+    const rounds: Array<{ ms: number; selected: number; focused: string | null }> = []
     for (let round = 0; round < 3; round++) {
         await page.getByTestId('view-toggle-terminal').click()
-        await page.locator('[data-session-id="t513-select"] .xterm').first().click()
-        await page.getByTestId('view-toggle-chat').click()
-        await answers.first().waitFor({ timeout: 10_000 })
-        const box2 = await answers.first().boundingBox()
-        if (!box2) continue
-        await page.mouse.move(box2.x + 4, box2.y + 8)
+        await terminal.click()
+        await page.mouse.click(toggle.x + toggle.width / 2, toggle.y + toggle.height / 2)
+        await page.mouse.move(target.x + 4, target.y + 8)
         await page.mouse.down()
-        await page.mouse.move(box2.x + Math.min(box2.width - 4, 220), box2.y + 8, { steps: 3 })
+        await page.mouse.move(target.x + Math.min(target.width - 4, 220), target.y + 8, { steps: 2 })
         await page.mouse.up()
-        await page.waitForTimeout(400)
-        const state = await page.evaluate(() => ({ text: document.getSelection()?.toString() ?? '', box: document.activeElement?.getAttribute('data-testid') }))
-        if (state.text.length > 0 && state.box !== 'chat-composer') kept++
+        await page.waitForTimeout(500)
+        rounds.push(await page.evaluate(() => {
+            const marks = (window as unknown as { __t513: Record<string, number> }).__t513
+            return { ms: Math.round(marks.up - marks.open), selected: document.getSelection()?.toString().length ?? 0, focused: document.activeElement?.getAttribute('data-testid') ?? null }
+        }))
     }
     await shot(page, 't513-early-selection')
-    expect(kept).toBe(3)
+    const dir = process.env.T513_SHOTS
+    if (dir) fs.writeFileSync(path.join(dir, `t513-early-selection-${LABEL}.json`), JSON.stringify(rounds, null, 1))
+    console.log(`T513 early selection rounds ${JSON.stringify(rounds)}`)
+    const early = rounds.filter((round) => round.ms < 150)
+    expect(early.length, `rounds dragged within 150 ms of opening: ${JSON.stringify(rounds)}`).toBeGreaterThan(0)
+    for (const round of early) {
+        expect.soft(round.selected, JSON.stringify(round)).toBeGreaterThan(0)
+        expect.soft(round.focused, JSON.stringify(round)).not.toBe('chat-composer')
+    }
 })
