@@ -442,6 +442,7 @@ User Action (Renderer)
 
 #### Inbox
 - `get-inbox` → `InboxRequest[]`(최신이 앞, 읽은 것 포함) · `inbox` (main → renderer): 바뀔 때마다 전체 목록. main 은 같은 때 Dock 배지(안 읽은 수)를 고친다
+- 세션 공지(결정 0025): `get-notices` → `NoticeView[]`(세션마다 상태 포함) · `notices` (main → renderer, 값 없음): 공지나 세션 상태가 바뀌었다는 신호만 — 받으면 `get-notices` 를 다시 읽는다 · `create-notice`·`update-notice`·`release-notice`·`remove-notice` → `{ ok } | { ok: false, message }` (Control API 와 같은 검사, `ControlApiService` 를 그대로 부름)
 - `mark-inbox-read(id)` · `mark-inbox-all-read`: 줄의 ✓ · 「Mark all read」. 세션을 열거나 보는 것으로는 읽지 않는다(1.22.0, 제보 b165acc4 — 그 전에는 `mark-inbox-sessions-read` 로 보이는 세션을 읽었다)
 - 코드: `src/main/InboxStore.ts`(저장·검사) · `ControlApiService.notifyInbox`(API) · `hooks/useInbox.ts` · `components/Inbox/`(종·목록·행 점). 계약은 [`control-api.md`](control-api.md) 「Inbox」
 
