@@ -134,6 +134,7 @@ async function tap(cdp: CDPSession, page: Page, locator: Locator): Promise<void>
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
 }
 
+const UPDATE_OFFER = /Update now|Update available|new version of Codex|Updating Codex|npm install -g/i
 const SIGN_IN = /Sign in with|Finish signing in|Welcome to Codex|Not logged in|Invalid API key|Please run \/login|Select login method/i
 
 async function pickYes(page: Page, id: string, tail: string): Promise<void> {
@@ -164,11 +165,18 @@ async function getReady(page: Page, id: string, agent: 'claude' | 'codex'): Prom
         const screen = await termText(page, id)
         const tail = screen.split('\n').filter((l) => l.trim()).slice(-25).join('\n')
         if (SIGN_IN.test(tail)) return `sign-in screen — nothing pressed\n${tail}`
-        const update = /Update now/i.test(tail) && tail.match(/(\d)\.\s*Skip(?!\s+until)/)
+        if (UPDATE_OFFER.test(tail)) {
+            const skip = tail.match(/^\s*[❯›>]?\s*(\d)\.\s*Skip\s*$/m)
+            if (!skip) return `update offer without a plain «Skip» row on screen — nothing pressed\n${tail}`
+            await writeToTerminal(page, id, skip[1])
+            await page.waitForTimeout(2500)
+            const after = (await termText(page, id)).split('\n').filter((l) => l.trim()).slice(-25).join('\n')
+            if (UPDATE_OFFER.test(after)) return `update offer still on screen after «${skip[1]}. Skip» — nothing more pressed\n${after}`
+            continue
+        }
         if (/trust/i.test(tail) && /Yes/.test(tail)) {
             try { await pickYes(page, id, tail) } catch (error) { return String((error as Error).message) }
         }
-        else if (update) await writeToTerminal(page, id, update[1])
         else if (ready.test(screen)) { await page.waitForTimeout(3000); return null }
         else return `unknown start-up screen\n${tail}`
         await page.waitForTimeout(2500)
