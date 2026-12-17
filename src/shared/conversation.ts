@@ -337,6 +337,8 @@ export interface ConversationSnapshot {
     queued: QueuedMessage[]
     /** queued messages that did not go, oldest first (absent from a Mac that predates them) */
     unsent?: UnsentMessage[]
+    /** the queue is not going out although the agent rests: what stands in its way (input_busy · awaiting_input …) */
+    queueHeld?: { reason: string; message: string }
     /** model · effort · context, from the transcript; null before the first answer records them */
     meta: ConversationMeta | null
     /** bumps on every change, so a subscriber can skip a fetch it already has */

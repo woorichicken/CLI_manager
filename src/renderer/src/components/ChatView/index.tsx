@@ -965,6 +965,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 transport={transport}
                                 queued={snapshot.queued}
                                 unsent={snapshot.unsent}
+                                held={snapshot.queueHeld}
                                 agentName={agentName}
                                 onEdit={(text, from) => (composer.current ? composer.current.editText(text, from) : appendDraft(from, text))}
                                 onChanged={refresh}
