@@ -11,6 +11,7 @@ import { serializeTerminal } from '../shared/terminalSnapshot'
 import { runStyle, sameRunStyle, trimLineEnd, lineText, STYLED_LINE_CELLS, type CellColor, type CellStyle, type StyledLine, type TailLine } from '../shared/terminalStyle'
 import { TerminalManager } from './TerminalManager'
 import { isAgyCancelFooter, isInputBoxRule, ScreenSummary, screenRetry, screenShowsBusy, screenShowsIdleInputBox, screenSummary } from './screenLines'
+import { readPrompt } from './promptScreen'
 import type { AgentRetry } from '../shared/conversation'
 import { resizeKeepingBottom } from '../shared/terminalResize'
 import { EraseStatsWindow, type EraseStatsSnapshot, formatEraseStats, formatEraseStatsForResize } from './eraseStats'
@@ -789,6 +790,12 @@ export class TerminalMirror {
         if (screenShowsBusy(asked && under === lines ? region : lines)) {
             const retry = screenRetry(lines)
             return retry ? { busy: true, question: null, retry } : { busy: true, question: null }
+        }
+        // Codex request_user_input ends in “esc to interrupt”, like a running turn. A live
+        // answerable card proves the previous input was taken. The footer alone does not.
+        if (!asked && /esc to interrupt\s*$/i.test(region.at(-1) ?? '')) {
+            const menu = readPrompt(under, 'codex')
+            if (menu?.answerable && menu.kind === 'question') return { busy: false, question: menu.question }
         }
         return { busy: false, question: asked ? questionLine(region) : null }
     }
