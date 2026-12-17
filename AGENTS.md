@@ -50,6 +50,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | When a merged change needs work outside this repository that must wait for the release (a skill, a script, another tool), or when finishing a release | [`docs/release-todos.md`](docs/release-todos.md) |
 | Before merging or releasing a change — which gates its tier needs, and what a session may merge without a person | [`docs/ship-bar.md`](docs/ship-bar.md) |
 | When changing or proving agent hook install/uninstall (Settings › Agents) — what "installed without breaking the user's config" means and which command proves it | [`docs/verification/agent-hooks.md`](docs/verification/agent-hooks.md) |
+| When Claude Code or Codex changes version, a chat report needs a permanent regression case, or shared input logic changes | [`docs/verification/chat-regression.md`](docs/verification/chat-regression.md) |
 | When changing or proving Chat view sending (message, queue, question card answer, Stop) — what "it was sent" means and which command proves it | [`docs/verification/chat-send.md`](docs/verification/chat-send.md) |
 | When changing or proving the AI Control API (REST /v1 · MCP /mcp) — what "it works" means and which command proves it | [`docs/verification/control-api.md`](docs/verification/control-api.md) |
 | When changing or proving who may reach the phone server (Tailscale owner, paired devices, view-only, revoke) — what "only the right phone gets in" means and which command proves it | [`docs/verification/phone-access.md`](docs/verification/phone-access.md) |
