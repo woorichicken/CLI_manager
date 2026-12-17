@@ -320,11 +320,20 @@ for (const agent of AGENTS) {
                 await page.waitForTimeout(800)
                 await composer().fill('Reply with exactly ECHO- followed by 13 plus 13, nothing else.')
                 await composer().press('Enter')
-                await expect(main().getByTestId('chat-input-busy-draft')).toHaveText('half typed', { timeout: 10_000 })
-                expect(turnsWith(agent, cwd, 'ECHO-')).toBe(0)
-                await main().getByTestId('chat-input-busy-clear').click()
-                await expect(main().getByTestId('chat-input-busy')).toHaveAttribute('data-state', 'confirm')
-                await main().getByTestId('chat-input-busy-confirm').click()
+                if (agent === 'codex') {
+                    await expect(main().getByTestId('chat-composer-note')).toContainText('already has text', { timeout: 10_000 })
+                    await expect(main().getByTestId('chat-input-busy-draft')).toHaveCount(0)
+                    expect(turnsWith(agent, cwd, 'ECHO-')).toBe(0)
+                    await writeToTerminal(page, id, '\x15')
+                    await page.waitForTimeout(800)
+                    await composer().press('Enter')
+                } else {
+                    await expect(main().getByTestId('chat-input-busy-draft')).toHaveText('half typed', { timeout: 10_000 })
+                    expect(turnsWith(agent, cwd, 'ECHO-')).toBe(0)
+                    await main().getByTestId('chat-input-busy-clear').click()
+                    await expect(main().getByTestId('chat-input-busy')).toHaveAttribute('data-state', 'confirm')
+                    await main().getByTestId('chat-input-busy-confirm').click()
+                }
                 calls++
                 await expectAnswer('ECHO-26')
                 await expect.poll(() => turnsWith(agent, cwd, 'ECHO-'), { timeout: 15_000 }).toBe(1)
