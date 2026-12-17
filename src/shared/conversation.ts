@@ -322,7 +322,7 @@ export interface ConversationSnapshot {
      * The terminal's program ended: nothing typed here reaches anyone. `host`: the terminal host took the shell down,
      * and Enter in the terminal starts a new one there; `shell`: it ended on its own. Absent: it runs (or an older Mac).
      */
-    exited?: 'shell' | 'host'
+    exited?: 'shell' | 'host' | 'resumable'
     /** the agent cannot reach its API and retries inside the turn (still working); absent when it does not */
     retry?: AgentRetry
     /** a question menu on screen, or null */

@@ -114,7 +114,7 @@ test('T513 b9d3e230: a retrying Claude and a reconnecting Codex say so in the Ch
     expect(ctx.pageErrors).toEqual([])
 })
 
-test('T513 db194774: an exited shell has no box in its Chat, and its Board card and panel say Exited', async () => {
+test('T513 db194774: an exited shell has no box in its Chat, a resumable one is not told to close, and its Board card and panel say Exited', async () => {
     test.setTimeout(150_000)
     const box = sandbox()
     const transcript = box.transcript(CLAUDE_ID)
@@ -136,7 +136,9 @@ test('T513 db194774: an exited shell has no box in its Chat, and its Board card 
     await openChat(page, 't513-ended', 'T513 Ended')
     const chat = chatOf(page, 't513-ended')
     await shot(page, 't513-exited-chat')
-    await expect.soft(chat.getByTestId('chat-exited')).toHaveAttribute('data-exited', 'shell', { timeout: 10_000 })
+    await expect.soft(chat.getByTestId('chat-exited')).toHaveAttribute('data-exited', 'resumable', { timeout: 10_000 })
+    await expect.soft(chat.getByTestId('chat-exited')).toContainText('comes back here the next time CLI Manager starts')
+    await expect.soft(chat.getByTestId('chat-exited')).not.toContainText('Close it')
     await expect.soft(chat.getByTestId('chat-composer')).toHaveCount(0)
 
     await page.keyboard.press('Meta+4')

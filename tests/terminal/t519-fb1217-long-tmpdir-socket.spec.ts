@@ -64,6 +64,21 @@ test.describe('T519 unit: where the daemon socket goes', () => {
         const other = fs.mkdtempSync(path.join(deep, 'climanger-test-'))
         expect(ptyDaemonPaths(other).socket).not.toBe(paths.socket)
     })
+
+    test('the /tmp folder name is not worked out from the path alone: a private salt beside the daemon folder decides it', () => {
+        const deep = deepFolder()
+        made.push(path.dirname(path.dirname(deep)))
+        process.env.TMPDIR = deep
+        const userData = fs.mkdtempSync(path.join(deep, 'climanger-test-'))
+        const first = ptyDaemonPaths(userData).socket
+        const salt = path.join(userData, 'pty-socket-salt')
+        expect(fs.statSync(salt).mode & 0o777).toBe(0o600)
+        expect(fs.readFileSync(salt, 'utf8').trim()).toMatch(/^[0-9a-f]{32}$/)
+        fs.rmSync(path.join(userData, 'pty-daemon'), { recursive: true, force: true })
+        expect(ptyDaemonPaths(userData).socket, 'a removed daemon folder keeps the name').toBe(first)
+        fs.rmSync(salt)
+        expect(ptyDaemonPaths(userData).socket, 'another salt, another name for the same path').not.toBe(first)
+    })
 })
 
 test('T519 app: with a deep TMPDIR the terminal still runs in the daemon', async () => {
