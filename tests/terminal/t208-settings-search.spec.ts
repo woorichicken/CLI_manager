@@ -192,12 +192,13 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await shortcutRow('Copy Memo Page').click()
     await expect(content.locator('[data-settings-found="true"]').filter({ hasText: 'Copy Memo Page' })).toHaveCount(1, { timeout: 5_000 })
 
-    // settings and shortcuts in one search: the settings tabs first, then Shortcuts; Enter takes the first setting
+    // settings and shortcuts in one search: the settings tabs first (Sidebar, then the Guide's Bots row «… in one tab»),
+    // then Shortcuts; Enter takes the first setting
     await search.fill('tab')
     await expect(shortcutsGroup).toBeVisible()
-    expect(await listed()).toEqual(['sidebar'])
+    expect(await listed()).toEqual(['sidebar', 'guide'])
     expect(await modal.getByTestId('settings-search-results').evaluate((el) =>
-        Array.from(el.children).map((child) => child.querySelector('[data-testid^="settings-category-"]') ? 'tab' : child.getAttribute('data-testid')))).toEqual(['tab', 'settings-search-shortcuts'])
+        Array.from(el.children).map((child) => child.querySelector('[data-testid^="settings-category-"]') ? 'tab' : child.getAttribute('data-testid')))).toEqual(['tab', 'tab', 'settings-search-shortcuts'])
     await page.keyboard.press('Enter')
     await expect(modal.getByTestId('settings-category-sidebar')).toHaveClass(/bg-blue-600/)
 
