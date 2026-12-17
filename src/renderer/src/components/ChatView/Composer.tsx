@@ -224,6 +224,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setText(next)
         setCaret(next.length)
         setMenuDismissed(true)
+        setMenuPick(null)
     })
     useEffect(() => onDraftReplaced(sessionId, hearDraft), [sessionId, hearDraft])
 
@@ -255,6 +256,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             saveDraft(sessionId, next, hearDraft)
             setMenuDismissed(false)
             if (nextCaret !== undefined) {
+                setMenuPick(null)
                 setCaret(nextCaret)
                 pendingCaret.current = { text: next, caret: nextCaret }
                 setCaretRequest((count) => count + 1)
@@ -596,6 +598,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 event.preventDefault()
                 event.stopPropagation()
                 setMenuDismissed(true)
+                setMenuPick(null)
                 return
             }
         }
@@ -907,6 +910,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         onChange={(event) => {
                             setDraft(event.target.value)
                             setCaret(event.target.selectionStart)
+                            if (!activeTrigger(event.target.value, event.target.selectionStart, codex, builtinsAtStartOnly)) setMenuPick(null)
                             if (notice?.tone === 'error') setNotice(null)
                         }}
                         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
