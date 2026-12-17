@@ -17,7 +17,7 @@ import { SidebarSessionTree } from './SidebarSessionTree'
 import { sessionForestFor, sessionTreeFor, wouldMakeLoop, handParentsInTheWay, unlistedSessionIds, withoutThreadSessions } from '../../utils/relatedSessions'
 import { relatedForAgent } from '../../utils/relatedForAgent'
 import { DropNotice, SessionDropContext, SessionDropContextValue, useDropNotice } from './sessionDrop'
-import { sessionsInSidebarOrder, sidebarWorkspaceOrder, orderForAllSessions, type SessionLanding } from '../../utils/sessionNavigation'
+import { sessionsInSidebarOrder, sidebarWorkspaceOrder, orderForAllSessions, withKeptInPlace, type SessionLanding } from '../../utils/sessionNavigation'
 import { isOrderHeldFor, setAllSessionsListElement } from '../../utils/allSessionsNav'
 import { useDragAutoScroll } from '../../utils/dragAutoScroll'
 import { SidebarHeaderStart } from './SidebarTitle'
@@ -26,7 +26,7 @@ import { useShortcutHint } from '../../utils/shortcutHints'
 import { SIDEBAR_SEARCH_REQUEST_EVENT, takeSidebarSearchRequest } from '../../utils/sidebarSearchRequest'
 import { SIDEBAR_VIEW_REQUEST_EVENT, takeSidebarViewRequest } from '../../utils/sidebarViewRequest'
 import { useBots } from '../../hooks/useBots'
-import { botHomePaths, isBotHomeWorkspace } from '../../utils/bots'
+import { botHomePaths, botPlaceOf, inBotHome, isBotHomeWorkspace } from '../../utils/bots'
 import { SidebarBots } from './SidebarBots'
 import { GO_TO_FOLDER_REQUEST_EVENT, takeGoToFolderRequest } from '../../utils/goToFolderRequest'
 import { SessionSelectionBar, useSessionSelection } from './SessionSelectionBar'
@@ -184,7 +184,7 @@ interface SidebarProps {
     showBots?: boolean
     /** Bots taken off the section (Remove from Sidebar). */
     hiddenBots?: readonly string[]
-    onHideBots?: (names: string[], hide: boolean) => void
+    onHideBots?: (names: string[], hide: boolean) => Promise<string | null>
     /** Offer the Tree layout in All sessions (Settings). Off: the list only, and no List/Tree switch. */
     showSessionTree?: boolean
     /** Opens sessions by id — one as a sidebar click would, several side by side (App.showSessions). */
@@ -867,11 +867,17 @@ export function Sidebar({
         onReorderSessionsProp(workspaceId, [...ordered, ...rest])
     }, [workspaces, onReorderSessionsProp])
 
-    // The Bots section (decision 0027): read while it is on screen; a bot's home is drawn there only
+    // The Bots section (decision 0027): a bot's home (and its worktrees) is drawn there only, and nowhere with the
+    // section off — like the Playground. Read while the folders, a search or a session's menu (Go to Folder) are up.
     const botsSectionOn = showBots && viewMode === 'folders'
-    const { bots, root: botsRoot, reload: reloadBots } = useBots(botsSectionOn)
-    const botHomes = useMemo(() => (showBots && bots ? botHomePaths(bots) : NO_BOT_HOMES), [showBots, bots])
+    const { bots, root: botsRoot, reload: reloadBots } = useBots(viewMode === 'folders' || searchOpen || sessionMenuOpen !== null)
+    const botHomes = useMemo(() => (bots ? botHomePaths(bots, workspaces) : NO_BOT_HOMES), [bots, workspaces])
     const notBotHome = (w: Workspace): boolean => !isBotHomeWorkspace(w, botHomes)
+    // A drag orders the rows shown; a bot's home keeps its place among them, or the saved order would send it to the end.
+    const onReorderShownWorkspaces = (shown: Workspace[]): void => {
+        const unfoldered = listedWorkspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && !w.isPinned && !w.folderId)
+        onReorderWorkspaces(withKeptInPlace(unfoldered, shown, w => !notBotHome(w)))
+    }
 
     // 홈, 일반 워크스페이스, Playground 분리
     const homeWorkspace = listedWorkspaces.find(w => w.isHome)
@@ -884,7 +890,7 @@ export function Sidebar({
     // reorder handlers save the order they are given, so a filtered one would drop rows.
     const isSearching = searchOpen && searchQuery.trim().length > 0
     const searchResults = isSearching
-        ? findMatchingProjects(workspaces, folders, searchQuery, showWorktrees)
+        ? findMatchingProjects(workspaces, folders, searchQuery, showWorktrees).filter(w => !inBotHome(w, workspaces, botHomes))
         : []
 
     const allSessionEntries = sessionsInSidebarOrder(listedWorkspaces, folders, showWorktrees, showPlayground)
@@ -1030,9 +1036,23 @@ export function Sidebar({
     // "Go to Folder" (14d866d3): the Folders view, opened down to the session's row, which then
     // scrolls into view and is marked for a moment. The session on screen does not change.
     const [revealSessionId, setRevealSessionId] = useState<string | null>(null)
+    // A bot's home is drawn under its row in the Bots section (decision 0027): that row opens instead.
+    const [botOpenRequest, setBotOpenRequest] = useState<{ name: string } | null>(null)
+    const clearBotOpenRequest = useCallback(() => setBotOpenRequest(null), [])
+    const shownBotNames = showBots && bots ? bots.filter(bot => !hiddenBots.includes(bot.name)).map(bot => bot.name) : []
+    const botPlaceOfWorkspace = (workspace: Workspace) => botPlaceOf(workspace, workspaces, bots ?? [], shownBotNames)
     const goToFolder = (workspaceId: string, sessionId: string) => {
         const workspace = workspaces.find(w => w.id === workspaceId)
         if (!workspace) return
+        const botPlace = botPlaceOfWorkspace(workspace)
+        if (botPlace === 'none') return
+        if (botPlace) {
+            setBotOpenRequest({ name: botPlace.bot })
+            closeSearch()
+            chooseView('folders')
+            setRevealSessionId(sessionId)
+            return
+        }
         // A worktree is drawn under its parent, so the parent and the parent's folder open too.
         const parent = workspace.parentWorkspaceId ? workspaces.find(w => w.id === workspace.parentWorkspaceId) : undefined
         const folderId = (parent ?? workspace).folderId
@@ -1291,6 +1311,7 @@ export function Sidebar({
                             ? () => setConversationSessionId(sessionMenuOpen.sessionId)
                             : undefined}
                         onGoToFolder={isAllSessionsView && allSessionEntries.some(entry => entry.session.id === sessionMenuOpen.sessionId)
+                            && !(menuWorkspace && botPlaceOfWorkspace(menuWorkspace) === 'none')
                             ? () => goToFolder(sessionMenuOpen.workspaceId, sessionMenuOpen.sessionId)
                             : undefined}
                         role={menuSession?.role}
@@ -1858,7 +1879,7 @@ export function Sidebar({
                     <Reorder.Group
                         axis="y"
                         values={regularWorkspaces}
-                        onReorder={onReorderWorkspaces}
+                        onReorder={onReorderShownWorkspaces}
                         className="space-y-0.5"
                     >
                         {regularWorkspaces.map(workspace => {
@@ -1923,6 +1944,9 @@ export function Sidebar({
                         workspaces={listedWorkspaces}
                         hiddenBots={hiddenBots}
                         onHideBots={onHideBots}
+                        openRequest={botOpenRequest}
+                        onOpenRequestDone={clearBotOpenRequest}
+                        showWorktrees={showWorktrees}
                         onReload={reloadBots}
                         onSelect={onSelect}
                         fontSize={fontSize}

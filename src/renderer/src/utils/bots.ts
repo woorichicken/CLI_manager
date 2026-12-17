@@ -1,5 +1,5 @@
 import type { Checklist, ChecklistItem, TerminalSession, Workspace } from '../../../shared/types'
-import { isBotName, itemState, OPEN_ITEM_STATES, type BotView, type ItemState } from '../../../shared/bots'
+import { HIDDEN_BOTS_MAX, isBotName, itemState, OPEN_ITEM_STATES, type BotView, type ItemState } from '../../../shared/bots'
 import { formatAgo } from './board'
 
 /** How often the sidebar's Bots section lists the bots folder while it is on screen (a bot made over the API appears). */
@@ -148,13 +148,46 @@ export function comparablePath(value: string): string {
     return `/${parts.join('/')}`
 }
 
-/** Every bot's home, comparable: a workspace at one of these is drawn in the sidebar's Bots section only. */
-export function botHomePaths(bots: readonly Pick<BotView, 'home'>[]): Set<string> {
-    return new Set(bots.map((bot) => comparablePath(bot.home)))
+/**
+ * Every bot's home, comparable: a workspace at one of these (and its worktrees) leaves the sidebar's folders,
+ * whether or not the Bots section is on — like the Playground's. The Home workspace stays Home: a bot living
+ * there is not drawn twice.
+ */
+export function botHomePaths(bots: readonly Pick<BotView, 'home'>[], workspaces: readonly Pick<Workspace, 'path' | 'isHome'>[] = []): Set<string> {
+    const homes = new Set(bots.map((bot) => comparablePath(bot.home)))
+    for (const workspace of workspaces) if (workspace.isHome) homes.delete(comparablePath(workspace.path))
+    return homes
 }
 
 export function isBotHomeWorkspace(workspace: Pick<Workspace, 'path'>, homes: ReadonlySet<string>): boolean {
     return homes.size > 0 && homes.has(comparablePath(workspace.path))
+}
+
+/** A bot's home itself, or a worktree of it: the rows the sidebar draws under the bot instead of in its folders. */
+export function inBotHome(workspace: Pick<Workspace, 'path' | 'parentWorkspaceId'>, workspaces: readonly Pick<Workspace, 'id' | 'path'>[], homes: ReadonlySet<string>): boolean {
+    if (homes.size === 0) return false
+    if (isBotHomeWorkspace(workspace, homes)) return true
+    const parent = workspace.parentWorkspaceId ? workspaces.find((w) => w.id === workspace.parentWorkspaceId) : undefined
+    return !!parent && isBotHomeWorkspace(parent, homes)
+}
+
+/**
+ * Where the Folders view draws a session of `owner`'s: under the row of the bot whose home (or a worktree of it)
+ * `owner` is, `'none'` when that bot is not drawn (taken off the sidebar, or the section off), null when `owner` is
+ * no bot's home — it is in the folders.
+ */
+export function botPlaceOf(
+    owner: Pick<Workspace, 'path' | 'parentWorkspaceId'>,
+    workspaces: readonly Pick<Workspace, 'id' | 'path' | 'isHome'>[],
+    bots: readonly Pick<BotView, 'name' | 'home'>[],
+    shownNames: readonly string[]
+): { bot: string } | 'none' | null {
+    const homes = botHomePaths(bots, workspaces)
+    if (!inBotHome(owner, workspaces, homes)) return null
+    const parent = owner.parentWorkspaceId ? workspaces.find((w) => w.id === owner.parentWorkspaceId) : undefined
+    const homePath = comparablePath((parent && isBotHomeWorkspace(parent, homes) ? parent : owner).path)
+    const bot = bots.find((b) => comparablePath(b.home) === homePath && shownNames.includes(b.name))
+    return bot ? { bot: bot.name } : 'none'
 }
 
 /** The bots the sidebar's Bots section draws: all but the ones taken off it, by name. */
@@ -162,10 +195,16 @@ export function sidebarBots<T extends Pick<BotView, 'name'>>(bots: readonly T[],
     return bots.filter((bot) => !hidden.includes(bot.name)).sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** `hidden` with `name` taken off the sidebar (`hide`) or put back. */
+/** `hidden` with `name` taken off the sidebar (`hide`) or put back — once each. */
 export function withHiddenBot(hidden: readonly string[], name: string, hide: boolean): string[] {
     const rest = hidden.filter((entry) => entry !== name)
     return hide ? [...rest, name] : rest
+}
+
+/** Why `name` cannot be taken off the sidebar: the Settings API's cap on `hiddenBots`. Null when it can. */
+export function hideBotProblem(hidden: readonly string[], name: string): string | null {
+    if (hidden.includes(name) || hidden.length < HIDDEN_BOTS_MAX) return null
+    return `${HIDDEN_BOTS_MAX} bots are off the sidebar already — put one back in Settings › Sidebar first.`
 }
 
 /** One row under a bot in the sidebar. */
@@ -175,19 +214,41 @@ export interface BotSessionEntry {
 }
 
 /**
- * The sessions under a bot's row: its own (`TerminalSession.bot`, wherever it was opened) first, then the other
- * sessions of its home workspace, in their order.
+ * The sessions under a bot's row, in the order drawn and walked with ⌘[ ]: its own (`TerminalSession.bot`, wherever
+ * it was opened) first, then its home workspace's other sessions, then those of the home's worktrees when worktrees
+ * are shown. A bot whose home is the Home workspace lists only its own.
  */
-export function botRowSessions(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[]): BotSessionEntry[] {
+export function botRowSessions(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[], showWorktrees = true): BotSessionEntry[] {
     const home = comparablePath(bot.home)
+    const homeWorkspace = workspaces.find((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && comparablePath(w.path) === home)
     const own: BotSessionEntry[] = []
-    const inHome: BotSessionEntry[] = []
     for (const workspace of workspaces) {
-        const atHome = comparablePath(workspace.path) === home
-        for (const session of workspace.sessions ?? []) {
-            if (session.bot === bot.name) own.push({ workspace, session })
-            else if (atHome) inHome.push({ workspace, session })
-        }
+        for (const session of workspace.sessions ?? []) if (session.bot === bot.name) own.push({ workspace, session })
     }
-    return [...own, ...inHome]
+    const places = homeWorkspace
+        ? [homeWorkspace, ...(showWorktrees ? workspaces.filter((w) => w.parentWorkspaceId === homeWorkspace.id) : [])]
+        : []
+    const rest = places.flatMap((workspace) => (workspace.sessions ?? [])
+        .filter((session) => session.bot !== bot.name)
+        .map((session) => ({ workspace, session })))
+    return [...own, ...rest]
+}
+
+/**
+ * The bot row a session is walked in with ⌘[ ]: the row of the shown bot whose home (or a worktree of it) holds
+ * the session. Null for a session in any other workspace — that one walks its own workspace's list, even when it
+ * is a bot's own session drawn under the bot too.
+ */
+export function botRowOfSession(
+    sessionId: string,
+    bots: readonly Pick<BotView, 'name' | 'home'>[],
+    workspaces: readonly Workspace[],
+    showWorktrees = true
+): BotSessionEntry[] | null {
+    const owner = workspaces.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
+    const place = owner ? botPlaceOf(owner, workspaces, bots, bots.map((b) => b.name)) : null
+    const bot = place && place !== 'none' ? bots.find((b) => b.name === place.bot) : undefined
+    if (!bot) return null
+    const row = botRowSessions(bot, workspaces, showWorktrees)
+    return row.some((entry) => entry.session.id === sessionId) ? row : null
 }

@@ -42,6 +42,8 @@ interface PageSessionMenuHostProps {
     folders: WorkspaceFolder[]
     showWorktrees: boolean
     showPlayground: boolean
+    /** A workspace the Folders view has no row in though it is listed — a bot's home whose bot is not drawn (decision 0027). */
+    noFolderRow?: (workspace: Workspace) => boolean
     onTogglePin: (workspaceId: string, sessionId: string) => void
     onSetRole: (sessionId: string, role: SessionWorkRole | null) => void
     onRename: (sessionId: string, name: string) => Promise<boolean>
@@ -52,7 +54,7 @@ interface PageSessionMenuHostProps {
 }
 
 /** Mounted once, in the App beside the page tabs. */
-export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
+export function PageSessionMenuHost({ workspaces, relations, folders, showWorktrees, showPlayground, noFolderRow, onTogglePin, onSetRole, onRename, onEnd, onGoToFolder }: PageSessionMenuHostProps): React.ReactElement | null {
     const [menu, setMenu] = useState<PageSessionMenuRequest | null>(null)
     const [renaming, setRenaming] = useState<PageSessionMenuRequest | null>(null)
     const { notice, copy } = useCopyWithNotice()
@@ -79,7 +81,7 @@ export function PageSessionMenuHost({ workspaces, relations, folders, showWorktr
     const listed = menuOwner ? sessionsInSidebarOrder(
         withoutThreadSessions(workspaces, unlistedSessionIds(relations, workspaces)), folders, showWorktrees, showPlayground
     ) : []
-    const hasFolderRow = menuOwner !== null && listed.some(entry => entry.session.id === menuOwner.session.id)
+    const hasFolderRow = menuOwner !== null && listed.some(entry => entry.session.id === menuOwner.session.id) && !noFolderRow?.(menuOwner.workspace)
     const mapProject = menu?.inMap && menuOwner ? projectOf(workspaces, menuOwner.workspace.id) ?? menuOwner.workspace : null
     const hideOptions = menu && mapProject && menuOwner ? {
         projectName: mapProject.name,

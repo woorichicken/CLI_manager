@@ -18,7 +18,7 @@ import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
-import { botHomePaths, comparablePath, sidebarBots, withHiddenBot } from './utils/bots'
+import { botHomePaths, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -1791,11 +1791,13 @@ function App() {
     const hiddenBotsKey = hiddenBotNames(settings).join('\n')
     const hiddenBots = useMemo(() => (hiddenBotsKey ? hiddenBotsKey.split('\n') : []), [hiddenBotsKey])
     const showBots = botsShown(settings)
+    // A bot's home leaves the folders whether the section is on or not (like the Playground's); the Home workspace stays Home
+    const shownBots = useMemo(() => (knownBots && showBots ? sidebarBots(knownBots, hiddenBots) : []), [knownBots, showBots, hiddenBots])
     const sidebarBotHomes = useMemo(
-        () => knownBots && showBots
-            ? { all: botHomePaths(knownBots), shown: sidebarBots(knownBots, hiddenBots).map((bot) => comparablePath(bot.home)) }
+        () => knownBots
+            ? { all: botHomePaths(knownBots, sortedWorkspaces), shown: shownBots.map((bot) => comparablePath(bot.home)) }
             : undefined,
-        [knownBots, showBots, hiddenBots]
+        [knownBots, sortedWorkspaces, shownBots]
     )
     const workspacesInSidebarOrder = useMemo(
         () => sidebarWorkspaceOrder(sortedWorkspaces, folders, settings.showWorktrees ?? true, playgroundShown(settings), sidebarBotHomes),
@@ -1825,6 +1827,15 @@ function App() {
         () => withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')),
         [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey]
     )
+    // ⌘[ ] in a bot's row walks the row as drawn (utils/bots botRowSessions), threads out like the sidebar's lists
+    const showWorktreesSetting = settings.showWorktrees ?? true
+    const sessionRowOf = useCallback(
+        (sessionId: string) => (shownBots.length > 0
+            ? botRowOfSession(sessionId, shownBots, withoutThreadSessions(sortedWorkspaces, sidebarThreadIds, onScreenKey.split('\n')), showWorktreesSetting)
+            : null),
+        [shownBots, sortedWorkspaces, sidebarThreadIds, onScreenKey, showWorktreesSetting]
+    )
+    const ownerOfSession = useCallback((sessionId: string) => sessionOwnerById.get(sessionId)?.workspace, [sessionOwnerById])
     const navigationActiveWorkspace = useMemo(
         () => (currentActiveWorkspace ? navigationWorkspaces.find(w => w.id === currentActiveWorkspace.id) ?? currentActiveWorkspace : null),
         [currentActiveWorkspace, navigationWorkspaces]
@@ -1836,6 +1847,8 @@ function App() {
         activeWorkspace: navigationActiveWorkspace,
         activeSession,
         workspacesInSidebarOrder: navigationWorkspaces,
+        ownerOf: ownerOfSession,
+        sessionRowOf,
         splitLayout,
         activeSplitIndex,
         settingsOpen,
@@ -2176,11 +2189,16 @@ function App() {
 
     // A bot row's Remove from Sidebar, and Show to put it back: only `hiddenBots` changes, read from main's copy so an
     // older one here does not undo a change saved elsewhere (PATCH /v1/settings, the Settings window).
-    const handleHideBots = async (names: string[], hide: boolean) => {
+    // The Settings API's cap and no repeats hold here too: a refused one says why and saves nothing.
+    const handleHideBots = async (names: string[], hide: boolean): Promise<string | null> => {
         const saved = await window.api.getSettings()
-        const next = { ...saved, hiddenBots: names.reduce((hidden, name) => withHiddenBot(hidden, name, hide), hiddenBotNames(saved)) }
+        const current = hiddenBotNames(saved)
+        const problem = hide ? names.map((name) => hideBotProblem(current, name)).find(Boolean) ?? null : null
+        if (problem) return problem
+        const next = { ...saved, hiddenBots: names.reduce((hidden, name) => withHiddenBot(hidden, name, hide), current) }
         setSettings(prev => ({ ...prev, hiddenBots: next.hiddenBots }))
         await window.api.saveSettings(next)
+        return null
     }
 
     const handleIgnoreProcess = async (processName: string, port: number) => {
@@ -2335,6 +2353,7 @@ function App() {
                 folders={folders}
                 showWorktrees={settings.showWorktrees ?? true}
                 showPlayground={playgroundShown(settings)}
+                noFolderRow={(workspace) => botPlaceOf(workspace, workspaces, knownBots ?? [], shownBots.map((bot) => bot.name)) === 'none'}
                 onTogglePin={(workspaceId, sessionId) => { void handleToggleSessionPin(workspaceId, sessionId) }}
                 onSetRole={(sessionId, role) => { void handleSetSessionLabels(sessionId, { role }) }}
                 onRename={renameSessionById}
@@ -2387,7 +2406,7 @@ function App() {
                     showPlayground={playgroundShown(settings)}
                     showBots={showBots}
                     hiddenBots={hiddenBots}
-                    onHideBots={(names, hide) => { void handleHideBots(names, hide) }}
+                    onHideBots={handleHideBots}
                     showSessionTree={settings.showSessionTree ?? true}
                     onShowSessions={showSessions}
                     onResumeConversationPrepared={handleResumePrepared}

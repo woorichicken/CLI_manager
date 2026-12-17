@@ -2,8 +2,9 @@ import { SHOW_PLAYGROUND_DEFAULT, TerminalSession, Workspace, WorkspaceFolder } 
 import { comparablePath } from './bots'
 
 /**
- * The bot homes the sidebar knows of (its Bots section, decision 0027): a workspace at one of `all` leaves the
- * folders and the list; the ones at `shown` — the bots the section draws, in its order — come after the list.
+ * The bot homes the sidebar knows of (its Bots section, decision 0027): a workspace at one of `all` (utils/bots
+ * `botHomePaths` — the Home workspace is never one) leaves the folders and the list, with its worktrees, whether the
+ * section is on or not; the ones at `shown` — the bots the section draws, in its order — come after the list.
  * Paths as utils/bots `comparablePath` gives them.
  */
 export interface SidebarBotHomes {
@@ -16,7 +17,7 @@ export interface SidebarBotHomes {
  * the row above or below instead of jumping by an order the user never sees.
  *
  * Mirrors Sidebar/index.tsx: home, pinned, folders (in folder order), unfoldered,
- * then the bot homes the Bots section draws, then playgrounds — each top-level workspace
+ * then the bot homes the Bots section draws, then playgrounds — each top-level workspace and bot home
  * followed by its worktrees when those are shown (playgrounds only while `showPlayground`).
  * Without `botHomes` a bot's home is an ordinary workspace (All sessions, the phone).
  * `workspaces` must already be in display order (sortedWorkspaces).
@@ -42,6 +43,7 @@ export function sidebarWorkspaceOrder(
     const unfoldered = workspaces.filter(w => isTopLevel(w) && !w.isPinned && !w.folderId)
     const bots = (botHomes?.shown ?? []).flatMap(path =>
         workspaces.filter(w => !w.isPlayground && !w.parentWorkspaceId && !w.isHome && comparablePath(w.path) === path).slice(0, 1))
+        .flatMap(withWorktrees)
     const playgrounds = showPlayground ? workspaces.filter(w => w.isPlayground) : []
 
     return [
@@ -50,6 +52,16 @@ export function sidebarWorkspaceOrder(
         ...bots,
         ...playgrounds
     ]
+}
+
+/**
+ * A drag's new order for the rows it showed, merged into the whole list: the rows `kept` marks (not drawn there — a
+ * bot's home) stay at their places and the others are filled in from `shown`, in its order.
+ */
+export function withKeptInPlace<T>(full: readonly T[], shown: readonly T[], kept: (item: T) => boolean): T[] {
+    const queue = [...shown]
+    const merged = full.map(item => (kept(item) ? item : queue.shift() ?? item))
+    return [...merged, ...queue.filter(item => !merged.includes(item))]
 }
 
 /**
@@ -73,15 +85,17 @@ export interface SessionEntry {
     session: TerminalSession
 }
 
-/** Every session in the order the sidebar draws them (workspace order, then each workspace's own session order). */
+/**
+ * Every session in the order All sessions starts from (workspace order, then each workspace's own session order).
+ * Bot homes are ordinary workspaces here; the Folders view's bot rows have their own order (utils/bots `botRowSessions`).
+ */
 export function sessionsInSidebarOrder(
     workspaces: Workspace[],
     folders: WorkspaceFolder[],
     showWorktrees: boolean,
-    showPlayground = SHOW_PLAYGROUND_DEFAULT,
-    botHomes?: SidebarBotHomes
+    showPlayground = SHOW_PLAYGROUND_DEFAULT
 ): SessionEntry[] {
-    return sidebarWorkspaceOrder(workspaces, folders, showWorktrees, showPlayground, botHomes)
+    return sidebarWorkspaceOrder(workspaces, folders, showWorktrees, showPlayground)
         .flatMap(workspace => (workspace.sessions ?? []).map(session => ({ workspace, session })))
 }
 

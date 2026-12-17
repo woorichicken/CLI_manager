@@ -30,8 +30,12 @@ interface SidebarBotsProps {
     /** The workspaces the sidebar lists (threads and Autocron's background sessions out). */
     workspaces: Workspace[]
     hiddenBots: readonly string[]
-    /** Remove from Sidebar (`hide`), or Show to put rows back. */
-    onHideBots: (names: string[], hide: boolean) => void
+    /** Remove from Sidebar (`hide`), or Show to put rows back — why it was refused, or null. */
+    onHideBots: (names: string[], hide: boolean) => Promise<string | null>
+    /** Go to Folder on a session of a bot's home: that bot's row opens. */
+    openRequest: { name: string } | null
+    onOpenRequestDone: () => void
+    showWorktrees: boolean
     onReload: () => void
     onSelect: (workspace: Workspace, session: TerminalSession) => void
     fontSize: number
@@ -43,7 +47,7 @@ interface SidebarBotsProps {
  * — its sessions under it, its state, an amber count of what waits on the person — and «+ New bot». A bot's home
  * workspace is drawn here only, not among the folders.
  */
-export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, onReload, onSelect, fontSize, rowProps }: SidebarBotsProps): React.ReactElement {
+export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, fontSize, rowProps }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
@@ -53,6 +57,7 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, on
     const [waking, setWaking] = useState<string | null>(null)
     const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null)
     const [focusName, setFocusName] = useState<string | null>(null)
+    const [problem, setProblem] = useState<{ name: string; text: string } | null>(null)
 
     const shown = useMemo(() => sidebarBots(bots ?? [], hiddenBots), [bots, hiddenBots])
     const hiddenHere = (bots ?? []).filter((bot) => hiddenBots.includes(bot.name)).length
@@ -69,6 +74,12 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, on
             return next
         })
     }, [])
+
+    useEffect(() => {
+        if (!openRequest) return
+        setOpen(openRequest.name, true)
+        onOpenRequestDone()
+    }, [openRequest, setOpen, onOpenRequestDone])
 
     // What's new «Show me» / Settings › Guide: the section scrolls into view
     useEffect(() => {
@@ -117,7 +128,8 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, on
                                 expanded={expanded.includes(bot.name)}
                                 onToggle={() => setOpen(bot.name, !expanded.includes(bot.name))}
                                 sessionId={ownSession}
-                                sessions={expanded.includes(bot.name) ? botRowSessions(bot, workspaces) : []}
+                                sessions={expanded.includes(bot.name) ? botRowSessions(bot, workspaces, showWorktrees) : []}
+                                problem={problem?.name === bot.name ? problem.text : null}
                                 needsYou={needsYouCount(items, bot.name)}
                                 onNeedsYou={() => {
                                     const id = firstNeedsYouChecklist(checklists, bot.name)
@@ -138,7 +150,7 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, on
                     {hiddenHere > 0 && (
                         <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-gray-500" data-sidebar-bots-hidden={hiddenHere}>
                             <span>{hiddenHere} hidden —</span>
-                            <button type="button" data-sidebar-bots-show className="text-gray-300 hover:text-white underline-offset-2 hover:underline" onClick={() => onHideBots([...hiddenBots], false)}>
+                            <button type="button" data-sidebar-bots-show className="text-gray-300 hover:text-white underline-offset-2 hover:underline" onClick={() => void onHideBots([...hiddenBots], false)}>
                                 Show
                             </button>
                         </div>
@@ -186,7 +198,11 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, on
                     }}
                     onGoToSession={goToSession}
                     onReload={onReload}
-                    onRemoveFromSidebar={() => onHideBots([menuBot.name], true)}
+                    onRemoveFromSidebar={() => {
+                        const name = menuBot.name
+                        setProblem(null)
+                        void onHideBots([name], true).then((text) => setProblem(text ? { name, text } : null))
+                    }}
                 />
             )}
         </div>

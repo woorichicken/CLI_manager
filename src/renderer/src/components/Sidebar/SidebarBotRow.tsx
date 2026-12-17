@@ -24,6 +24,8 @@ interface SidebarBotRowProps {
     onWakeDone: () => void
     fontSize: number
     rowProps: BotSessionRowProps
+    /** Why the last thing asked of the row was refused (Remove from Sidebar over the cap). */
+    problem?: string | null
 }
 
 /** The bot's state where a workspace row has its count: asleep (no session), else its session's dot, if dots are on. */
@@ -45,7 +47,7 @@ function BotState({ sessionId }: { sessionId: string | null }): React.ReactEleme
  * One bot in the sidebar's Bots section, a workspace row's shape: open it for its sessions, right-click for its menu.
  * An amber count says how many of its items wait on the person; a press opens the checklist with the first of them.
  */
-export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, needsYou, onNeedsYou, onContextMenu, waking, onWakeDone, fontSize, rowProps }: SidebarBotRowProps): React.ReactElement {
+export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, needsYou, onNeedsYou, onContextMenu, waking, onWakeDone, fontSize, rowProps, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
@@ -155,6 +157,7 @@ export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, ne
                 </div>
             )}
             {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
+            {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
             {expanded && (
                 <div className="ml-4 pl-2 border-l border-white/5 space-y-0.5" data-sidebar-bot-sessions>
                     {sessions.length > 0 ? (

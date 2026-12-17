@@ -48,6 +48,13 @@ export function isAppPageTab(id: string): boolean {
     return id.startsWith('app:')
 }
 
+const APP_PAGE_TAB_IDS: ReadonlySet<string> = new Set([BOARD_TAB_ID, MAP_TAB_ID, MONITOR_TAB_ID, PLUGINS_TAB_ID, LOOP_TAB_ID, NOTICES_TAB_ID])
+
+/** An app page this build draws: a request for any other `app:` id (an older build's, like `app:bots`) opens no blank tab. */
+export function isKnownAppPage(id: string): boolean {
+    return APP_PAGE_TAB_IDS.has(id) || (id.startsWith(BROWSER_PAGE_PREFIX) && id.length > BROWSER_PAGE_PREFIX.length)
+}
+
 /** Asked from far away (the sidebar's View ▾) without threading a callback through the sidebar. */
 const OPEN_APP_PAGE_EVENT = 'climanager:open-app-page-tab'
 
@@ -65,7 +72,7 @@ export function requestAppPageTab(id: string, title: string): void {
 export function onAppPageTabRequest(callback: (id: string) => void): () => void {
     const listener = (event: Event): void => {
         const id = (event as CustomEvent<Partial<AppPageRequest>>).detail?.id
-        if (typeof id === 'string' && isAppPageTab(id)) callback(id)
+        if (typeof id === 'string' && isKnownAppPage(id)) callback(id)
     }
     window.addEventListener(OPEN_APP_PAGE_EVENT, listener)
     return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, listener)
@@ -164,7 +171,7 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
     useEffect(() => {
         const onRequest = (event: Event): void => {
             const detail = (event as CustomEvent<{ id?: unknown; title?: unknown }>).detail
-            if (typeof detail?.id === 'string' && isAppPageTab(detail.id) && typeof detail.title === 'string') open(detail.id, detail.title)
+            if (typeof detail?.id === 'string' && isKnownAppPage(detail.id) && typeof detail.title === 'string') open(detail.id, detail.title)
         }
         window.addEventListener(OPEN_APP_PAGE_EVENT, onRequest)
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
