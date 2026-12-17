@@ -28,6 +28,8 @@ import {
 
 /** `sun_path` is 104 bytes on macOS including the terminating NUL. */
 const MAX_SOCKET_PATH_BYTES = 103
+/** A temp directory too deep for a socket name (a job's own TMPDIR): the system's shared one, private folder inside. */
+const SHORT_SOCKET_ROOT = '/tmp'
 /** A started daemon answers within this, or the app gives up and keeps ptys in its own process. */
 const LAUNCH_TIMEOUT_MS = 8_000
 const CONNECT_RETRY_MS = 100
@@ -155,6 +157,10 @@ export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
     if (Buffer.byteLength(socket) > MAX_SOCKET_PATH_BYTES) {
         const hash = createHash('sha256').update(dir).digest('hex').slice(0, 12)
         socket = path.join(os.tmpdir(), `climanager-pty-${hash}`, socketFileName())
+        if (Buffer.byteLength(socket) > MAX_SOCKET_PATH_BYTES) {
+            const uid = typeof process.getuid === 'function' ? process.getuid() : 0
+            socket = path.join(SHORT_SOCKET_ROOT, `climanager-pty-${uid}-${hash}`, socketFileName())
+        }
     }
     return { dir, socket, token: path.join(dir, 'token'), log: path.join(dir, 'daemon.log') }
 }
