@@ -63,6 +63,11 @@ refusal with a reason, and the history copy makes the one write reversible.
   needs the same user who can already write those files in the bots folder — a same-user local threat, accepted.
 - A bot folder deleted and made again under the same name: a session still marked with that name becomes the new
   bot's (the mark is only the name). Left so in the first version.
+- Remaining risk (making and clearing a home): a file or folder of the same name slipped in within milliseconds is
+  guarded against — the name claimed with `mkdir`, files placed with `link` (no overwrite), a put-back that takes the
+  name with its own empty folder first, removal by unlink and `rmdir` only, a mark listing each file's size and sha256 —
+  but Node has no `renameat2(RENAME_EXCL)` on macOS, so there is no full atomicity. A half home whose mark is under
+  10 minutes old answers `bot_exists` (it may still be in the making).
 - Remaining risk (the tidy lock): while a take-over or a release has a lock moved aside to check it, the lock name is
   free; if a third app takes it in that moment and the moved lock was not the one expected, it cannot be put back and
   two apps hold it. MEMORY.md is still compared right before it is replaced, so the later write is 409

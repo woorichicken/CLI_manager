@@ -90,6 +90,19 @@ test.describe('T610 bot resume command', () => {
         expect(botResumeCommand('claude', id, 'claude --future-option --continue')).toBe(`claude --future-option --continue --resume ${id}`)
     })
 
+    test('botResumeCommand: every no-value option in --help, short aliases too; a joined optional value is a value', () => {
+        const id = '0f2b6a1e-8c3d-4e5f-9a7b-1c2d3e4f5a6b'
+        const old = '11111111-2222-3333-4444-555555555555'
+        expect(botResumeCommand('claude', id, 'claude -p --continue')).toBe(`claude -p --resume ${id}`)
+        expect(botResumeCommand('claude', id, `claude --bare --resume ${old}`)).toBe(`claude --bare --resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex --no-alt-screen resume ${old}`)).toBe(`codex --no-alt-screen resume ${id}`)
+        expect(botResumeCommand('codex', id, `codex --worktree resume ${old}`)).toBe(`codex --worktree resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude -dapi --continue')).toBe(`claude -dapi --resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude --debug=api --continue')).toBe(`claude --debug=api --resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude -w feature --continue')).toBe(`claude -w feature --resume ${id}`)
+        expect(botResumeCommand('claude', id, `claude --effort high --resume ${old}`)).toBe(`claude --effort high --resume ${id}`)
+    })
+
     let ctx: LaunchResult | undefined
     const tempDirs: string[] = []
     const tempDir = (prefix: string) => {

@@ -131,23 +131,42 @@ function commandWords(value: string): string[] {
 
 const CLAUDE_RESUME_WITH_VALUE = new Set(['--resume', '-r', '--session-id'])
 const CLAUDE_RESUME_ALONE = new Set(['--continue', '-c', '--fork-session'])
+/**
+ * The option tables below follow `--help` of claude 2.1.351 and codex-cli 0.157.1 on this Mac (2026-12-17), aliases
+ * included. Codex's `--full-auto` and `--skip-git-repo-check` are older or `exec` flags, never with a value.
+ */
 /** Options whose value follows (`-m o3`), or is joined (`-mo3`, `-m=o3`, `--model=o3`). */
 const VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
-    codex: new Set(['--profile', '-p', '--model', '-m', '-c', '--config', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image']),
-    claude: new Set(['--model', '--settings', '--permission-mode', '--add-dir', '--mcp-config', '--agents', '--append-system-prompt', '--allowedTools', '--disallowedTools'])
+    codex: new Set([
+        '-c', '--config', '--enable', '--disable', '--remote', '--remote-auth-token-env', '-i', '--image', '-m', '--model',
+        '--local-provider', '-p', '--profile', '-s', '--sandbox', '-C', '--cd', '--add-dir', '-a', '--ask-for-approval'
+    ]),
+    claude: new Set([
+        '--add-dir', '--agent', '--agents', '--allowedTools', '--allowed-tools', '--append-system-prompt', '--autocompact', '--betas',
+        '--debug-file', '--disallowedTools', '--disallowed-tools', '--effort', '--environment', '--fallback-model', '--file',
+        '--input-format', '--json-schema', '--max-budget-usd', '--mcp-config', '--model', '-n', '--name', '--output-format',
+        '--permission-mode', '--permission-prompts', '--plugin-dir', '--plugin-url', '--remote-control-session-name-prefix',
+        '--setting-sources', '--settings', '--system-prompt', '--system-prompt-snapshot', '--tools'
+    ])
 }
 
-/**
- * Options that take no value (checked against `--help` of claude 2.1.351 and codex-cli 0.157.1; codex's `--full-auto`
- * and `--skip-git-repo-check` are older or `exec` flags, never with a value): the word after one is read as usual.
- */
+/** Options that take no value: the word after one is read as usual. */
 const NO_VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
-    claude: new Set(['--verbose', '--dangerously-skip-permissions', '--ide', '--strict-mcp-config']),
-    codex: new Set(['--full-auto', '--search', '--oss', '--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check'])
+    claude: new Set([
+        '--allow-account-switch', '--allow-dangerously-skip-permissions', '--ax-screen-reader', '--bg', '--background', '--bare',
+        '--brief', '--chrome', '--dangerously-skip-permissions', '--desktop', '--disable-slash-commands',
+        '--exclude-dynamic-system-prompt-sections', '--forward-subagent-text', '-h', '--help', '--ide', '--include-hook-events',
+        '--include-partial-messages', '--no-chrome', '--no-session-persistence', '-p', '--print', '--replay-user-messages',
+        '--restricted', '--safe-mode', '--strict-mcp-config', '--tmux', '--verbose', '-v', '--version'
+    ]),
+    codex: new Set([
+        '--strict-config', '--oss', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust',
+        '--worktree', '--search', '--no-alt-screen', '--no-daemon', '-h', '--help', '-V', '--version', '--full-auto', '--skip-git-repo-check'
+    ])
 }
-/** claude `-d, --debug [filter]`: a value only when the next word is not an option. */
+/** `[value]` in `--help`: a value only when the next word is not an option, or joined (`-dapi`, `--debug=api`). */
 const OPTIONAL_VALUE_OPTIONS: Record<'claude' | 'codex', ReadonlySet<string>> = {
-    claude: new Set(['--debug', '-d']),
+    claude: new Set(['-d', '--debug', '--cloud', '--from-pr', '--prompt-suggestions', '--remote-control', '--teleport', '-w', '--worktree']),
     codex: new Set()
 }
 
@@ -174,7 +193,7 @@ function optionOf(word: string, valueOptions: ReadonlySet<string>): { flag: stri
 export function botResumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string): string {
     const words = isBotCommand(command) ? commandWords(command) : [agent]
     const valueOptions = VALUE_OPTIONS[agent]
-    const resumeValueOptions = agent === 'claude' ? new Set([...valueOptions, ...CLAUDE_RESUME_WITH_VALUE]) : valueOptions
+    const resumeValueOptions = new Set([...valueOptions, ...OPTIONAL_VALUE_OPTIONS[agent], ...(agent === 'claude' ? CLAUDE_RESUME_WITH_VALUE : [])])
     const kept = [words[0]]
     let rest: string[] = []
     const takesValue = (next: string | undefined): boolean => next !== undefined && !next.startsWith('-')

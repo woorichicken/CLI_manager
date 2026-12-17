@@ -1,5 +1,5 @@
-import { randomBytes } from 'crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
+import { createHash, randomBytes } from 'crypto'
+import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, isAbsolute, join, relative, sep } from 'path'
 import {
@@ -93,10 +93,26 @@ const STAGING_NAME = /^\.new-[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{12}$/
 export const STAGING_STALE_MS = 10 * 60 * 1000
 /**
  * The mark createBotHome writes first in its working folder and in the home it is filling, removed once SOUL.md is
- * in. A folder is cleared only while it holds this mark, word for word, and nothing but the files the app writes.
+ * in: a first line of its own, then what the app writes there — each file's name, size and sha256. A folder is cleared
+ * only while it holds this mark and nothing but those files, unchanged.
  */
 export const STAGING_MARK = '.climanager-staging'
-const STAGING_MARK_TEXT = 'climanager bot home in the making\n'
+export const STAGING_MARK_TEXT = 'climanager bot home in the making\n'
+interface MarkedFile {
+    name: string
+    size: number
+    sha256: string
+}
+
+function sha256(body: Buffer | string): string {
+    return createHash('sha256').update(body).digest('hex')
+}
+
+/** The mark's text for these files and bodies. */
+export function stagingMarkText(files: Array<{ name: string; body: string }>): string {
+    const marked: MarkedFile[] = files.map(({ name, body }) => ({ name, size: Buffer.byteLength(body), sha256: sha256(body) }))
+    return `${STAGING_MARK_TEXT}${JSON.stringify({ files: marked })}\n`
+}
 const OUR_FILES = new Set([STAGING_MARK, BOT_SOUL_FILE, BOT_MEMORY_FILE, BOT_CONFIG_FILE])
 
 /** Where clearLeftHalfway moves a folder before taking it apart; one left there is tidied by the next list. */
@@ -109,26 +125,55 @@ interface HalfwayLook {
     markMtimeMs: number
 }
 
-/** The mark in a folder: a plain file whose text is ours. Null otherwise. */
-function markIn(path: string): { ino: number; mtimeMs: number } | null {
+/**
+ * The mark in a folder: a plain file starting with our line. `files` is what it says the app wrote — null when that
+ * part is missing or unreadable, and then nothing there counts as the app's.
+ */
+function markIn(path: string): { ino: number; mtimeMs: number; files: Map<string, MarkedFile> | null } | null {
     const mark = join(path, STAGING_MARK)
     try {
         const entry = lstatSync(mark)
-        if (!entry.isFile() || readFileSync(mark, 'utf-8') !== STAGING_MARK_TEXT) return null
-        return { ino: entry.ino, mtimeMs: entry.mtimeMs }
+        if (!entry.isFile()) return null
+        const text = readFileSync(mark, 'utf-8')
+        if (!text.startsWith(STAGING_MARK_TEXT)) return null
+        let files: Map<string, MarkedFile> | null = null
+        try {
+            const listed = (JSON.parse(text.slice(STAGING_MARK_TEXT.length)) as { files?: unknown }).files
+            if (Array.isArray(listed) && listed.every((f) => f && typeof f.name === 'string' && OUR_FILES.has(f.name) && f.name !== STAGING_MARK && typeof f.size === 'number' && typeof f.sha256 === 'string')) {
+                files = new Map((listed as MarkedFile[]).map((f) => [f.name, f]))
+            }
+        } catch {
+            files = null
+        }
+        return { ino: entry.ino, mtimeMs: entry.mtimeMs, files }
     } catch {
         return null
     }
 }
 
-/** A plain folder holding our mark (older than STAGING_STALE_MS) and only our files, as plain files: a creation left halfway. */
+/** The file is the one the mark lists, as the app wrote it. */
+function asMarked(path: string, marked: MarkedFile | undefined): boolean {
+    if (!marked || !isPlainFile(path)) return false
+    try {
+        const body = readFileSync(path)
+        return body.length === marked.size && sha256(body) === marked.sha256
+    } catch {
+        return false
+    }
+}
+
+/**
+ * A plain folder holding our mark (older than STAGING_STALE_MS) and nothing but the files it lists, each as the app
+ * wrote it (size and sha256): a creation left halfway. A file someone changed — MEMORY.md written to — makes it theirs.
+ */
 function lookHalfway(path: string, now: number): HalfwayLook | null {
     try {
         const folder = lstatSync(path)
         if (!folder.isDirectory()) return null
         const mark = markIn(path)
-        if (!mark || now - mark.mtimeMs < STAGING_STALE_MS) return null
-        if (!readdirSync(path).every((name) => OUR_FILES.has(name) && isPlainFile(join(path, name)))) return null
+        if (!mark || !mark.files || now - mark.mtimeMs < STAGING_STALE_MS) return null
+        const files = mark.files
+        if (!readdirSync(path).every((name) => name === STAGING_MARK || asMarked(join(path, name), files.get(name)))) return null
         return { dev: folder.dev, ino: folder.ino, markIno: mark.ino, markMtimeMs: mark.mtimeMs }
     } catch {
         return null
@@ -143,6 +188,7 @@ function sameLook(a: HalfwayLook, b: HalfwayLook | null): boolean {
 export interface ClearHooks {
     afterLook?(path: string): void
     beforeTakingApart?(aside: string): void
+    beforePutBack?(path: string): void
 }
 
 /**
@@ -162,17 +208,28 @@ export function clearLeftHalfway(root: string, path: string, now: number, hooks:
     } catch {
         return false
     }
-    const putBack = (): false => {
-        if (!entryExists(path)) {
-            try {
-                renameSync(aside, path)
-                return false
-            } catch {
-                // fall through: it stays aside
-            }
-        }
+    const stayAside = (): false => {
         console.warn(`[bots] ${aside} was not cleared and could not go back to ${path}; the next list tries again.`)
         return false
+    }
+    const putBack = (): false => {
+        try {
+            mkdirSync(path)
+        } catch {
+            return stayAside()
+        }
+        hooks.beforePutBack?.(path)
+        try {
+            renameSync(aside, path)
+            return false
+        } catch {
+            try {
+                rmdirSync(path)
+            } catch {
+                // someone's files are in it now: theirs
+            }
+            return stayAside()
+        }
     }
     try {
         if (!sameLook(before, lookHalfway(aside, now))) return putBack()
@@ -260,7 +317,8 @@ export function createBotHome(
     root: string,
     input: { name: unknown; soul?: unknown; command?: unknown },
     write: (file: string, body: string) => void = (file, body) => writeFileSync(file, body),
-    beforeClaim: () => void = () => undefined
+    beforeClaim: () => void = () => undefined,
+    afterClaim: (home: string) => void = () => undefined
 ): CreateBotResult {
     if (!isBotName(input.name)) {
         return { ok: false, code: 'bad_name', message: 'name must be lowercase letters, digits and dashes (1–32, starting with a letter or digit).' }
@@ -301,14 +359,18 @@ export function createBotHome(
         }
         return taken
     }
+    const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
+    const bodies = [
+        { name: BOT_MEMORY_FILE, body: '' },
+        ...(command ? [{ name: BOT_CONFIG_FILE, body: `${JSON.stringify({ command }, null, 2)}\n` }] : []),
+        { name: BOT_SOUL_FILE, body: soul.endsWith('\n') ? soul : `${soul}\n` }
+    ]
+    const markText = stagingMarkText(bodies)
     const staging = join(root, `.new-${input.name}-${randomBytes(6).toString('hex')}`)
     mkdirSync(staging)
     try {
-        writeFileSync(join(staging, STAGING_MARK), STAGING_MARK_TEXT, { flag: 'wx' })
-        const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
-        write(join(staging, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
-        write(join(staging, BOT_MEMORY_FILE), '')
-        if (command) write(join(staging, BOT_CONFIG_FILE), `${JSON.stringify({ command }, null, 2)}\n`)
+        writeFileSync(join(staging, STAGING_MARK), markText, { flag: 'wx' })
+        for (const { name, body } of bodies) write(join(staging, name), body)
         beforeClaim()
         try {
             mkdirSync(home)
@@ -316,13 +378,41 @@ export function createBotHome(
             if ((error as NodeJS.ErrnoException).code === 'EEXIST') return taken
             throw error
         }
+        afterClaim(home)
+        const placed: Array<{ name: string; ino: number }> = []
+        const removePlaced = (): void => {
+            for (const { name, ino } of [...placed].reverse()) {
+                try {
+                    if (lstatSync(join(home, name)).ino === ino) unlinkSync(join(home, name))
+                } catch {
+                    // gone already
+                }
+            }
+            try {
+                rmdirSync(home)
+            } catch {
+                // someone's file is in it: theirs
+            }
+        }
         try {
-            writeFileSync(join(home, STAGING_MARK), STAGING_MARK_TEXT, { flag: 'wx' })
-            const files = [BOT_MEMORY_FILE, ...(command ? [BOT_CONFIG_FILE] : []), BOT_SOUL_FILE]
-            for (const file of files) renameSync(join(staging, file), join(home, file))
+            writeFileSync(join(home, STAGING_MARK), markText, { flag: 'wx' })
+            placed.push({ name: STAGING_MARK, ino: lstatSync(join(home, STAGING_MARK)).ino })
+            for (const { name } of bodies) {
+                const from = join(staging, name)
+                try {
+                    linkSync(from, join(home, name))
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+                    removePlaced()
+                    return taken
+                }
+                placed.push({ name, ino: lstatSync(from).ino })
+                unlinkSync(from)
+            }
             unlinkSync(join(home, STAGING_MARK))
         } catch (error) {
-            takeApartOurs(home)
+            removePlaced()
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST') return taken
             throw error
         }
     } finally {

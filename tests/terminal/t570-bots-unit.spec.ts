@@ -5,7 +5,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { BotService, type BotOpenInput, type BotServiceDeps, type BotSessionInfo } from '../../src/main/BotService'
-import { STAGING_MARK, botExists, clearLeftHalfway, listIncompleteHomes, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
+import { STAGING_MARK, stagingMarkText, botExists, clearLeftHalfway, listIncompleteHomes, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
 import { applySettingsPatch } from '../../src/main/settingsApi'
 import type { UserSettings } from '../../src/shared/types'
 import { SETTINGS_INDEX } from '../../src/renderer/src/components/settingsIndex'
@@ -753,7 +753,7 @@ test.describe('T570 bots', () => {
         const old = new Date(Date.now() - 11 * 60 * 1000)
         const ours = (dir: string, age: Date | null, extra?: string): void => {
             fs.mkdirSync(dir)
-            fs.writeFileSync(path.join(dir, STAGING_MARK), 'climanager bot home in the making\n')
+            fs.writeFileSync(path.join(dir, STAGING_MARK), stagingMarkText([{ name: 'SOUL.md', body: 'x\n' }]))
             fs.writeFileSync(path.join(dir, 'SOUL.md'), 'x\n')
             if (extra) fs.writeFileSync(path.join(dir, extra), 'theirs\n')
             if (age) fs.utimesSync(path.join(dir, STAGING_MARK), age, age)
@@ -773,7 +773,7 @@ test.describe('T570 bots', () => {
         fs.mkdirSync(wrongMark)
         fs.writeFileSync(path.join(wrongMark, STAGING_MARK), 'something else\n')
         fs.utimesSync(path.join(wrongMark, STAGING_MARK), old, old)
-        fs.writeFileSync(path.join(outside, STAGING_MARK), 'climanager bot home in the making\n')
+        fs.writeFileSync(path.join(outside, STAGING_MARK), stagingMarkText([{ name: 'keep.txt', body: 'keep\n' }]))
         fs.utimesSync(path.join(outside, STAGING_MARK), old, old)
         fs.symlinkSync(outside, linked)
 
@@ -801,8 +801,10 @@ test.describe('T570 bots', () => {
         const half = (name: string, age: Date | null, files: string[]): string => {
             const home = path.join(root, name)
             fs.mkdirSync(home)
-            fs.writeFileSync(path.join(home, STAGING_MARK), 'climanager bot home in the making\n')
-            for (const file of files) fs.writeFileSync(path.join(home, file), file === 'SOUL.md' ? '# half\n' : '')
+            const body = (file: string): string => (file === 'SOUL.md' ? '# half\n' : '')
+            const appFiles = files.filter((file) => ['SOUL.md', 'MEMORY.md', 'bot.json'].includes(file))
+            fs.writeFileSync(path.join(home, STAGING_MARK), stagingMarkText(appFiles.map((name) => ({ name, body: body(name) }))))
+            for (const file of files) fs.writeFileSync(path.join(home, file), body(file))
             if (age) fs.utimesSync(path.join(home, STAGING_MARK), age, age)
             return home
         }
@@ -828,12 +830,12 @@ test.describe('T570 bots', () => {
         expect(fs.existsSync(path.join(root, 'whole', STAGING_MARK))).toBe(false)
     })
 
-    const MARK_TEXT = 'climanager bot home in the making\n'
+    const markText = (): string => stagingMarkText([{ name: 'MEMORY.md', body: '' }, { name: 'SOUL.md', body: '# half\n' }])
     const eleven = (): Date => new Date(Date.now() - 11 * 60 * 1000)
     function leftHalf(root: string, name: string): string {
         const dir = path.join(root, name)
         fs.mkdirSync(dir)
-        fs.writeFileSync(path.join(dir, STAGING_MARK), MARK_TEXT)
+        fs.writeFileSync(path.join(dir, STAGING_MARK), markText())
         fs.writeFileSync(path.join(dir, 'MEMORY.md'), '')
         fs.writeFileSync(path.join(dir, 'SOUL.md'), '# half\n')
         fs.utimesSync(path.join(dir, STAGING_MARK), eleven(), eleven())
@@ -916,5 +918,80 @@ test.describe('T570 bots', () => {
         fs.unlinkSync(path.join(dir, 'plan.md'))
         expect(h.bots.list()).toMatchObject({ bots: [], incomplete: [] })
         expect(h.bots.create({ name: 'ops' })).toMatchObject({ name: 'ops' })
+    })
+
+    test('review 8-① — a half home whose MEMORY.md someone changed is theirs: not cleared, listed incomplete', () => {
+        const root = tempDir()
+        const dir = leftHalf(root, 'ops')
+        fs.writeFileSync(path.join(dir, 'MEMORY.md'), '- 2026-12-17 my own note\n')
+        fs.utimesSync(path.join(dir, STAGING_MARK), eleven(), eleven())
+        expect(listBotNames(root)).toEqual([])
+        expect(fs.readFileSync(path.join(dir, 'MEMORY.md'), 'utf-8')).toBe('- 2026-12-17 my own note\n')
+        expect(listIncompleteHomes(root)).toEqual([{ name: 'ops', path: dir }])
+        expect(createBotHome(root, { name: 'ops' })).toMatchObject({ ok: false, code: 'bot_home_incomplete' })
+        // the same with SOUL.md replaced by one of the same size: the hash tells
+        const two = leftHalf(root, 'two')
+        fs.writeFileSync(path.join(two, 'SOUL.md'), '# mine\n')
+        fs.utimesSync(path.join(two, STAGING_MARK), eleven(), eleven())
+        expect(clearLeftHalfway(root, two, Date.now())).toBe(false)
+        expect(fs.readFileSync(path.join(two, 'SOUL.md'), 'utf-8')).toBe('# mine\n')
+        // a mark with no file list (an older one) makes nothing the app's
+        const three = path.join(root, 'three')
+        fs.mkdirSync(three)
+        fs.writeFileSync(path.join(three, STAGING_MARK), 'climanager bot home in the making\n')
+        fs.writeFileSync(path.join(three, 'SOUL.md'), 'x\n')
+        fs.utimesSync(path.join(three, STAGING_MARK), eleven(), eleven())
+        expect(clearLeftHalfway(root, three, Date.now())).toBe(false)
+        expect(fs.readdirSync(three).sort()).toEqual([STAGING_MARK, 'SOUL.md'])
+    })
+
+    test('review 8-② — a file someone makes in the home right after it is claimed is never overwritten: 409 bot_exists', () => {
+        const root = tempDir()
+        const result = createBotHome(root, { name: 'ops', soul: 'mine', command: 'codex' }, undefined, undefined, (home) => {
+            fs.writeFileSync(path.join(home, 'SOUL.md'), 'theirs\n')
+        })
+        expect(result).toMatchObject({ ok: false, code: 'bot_exists' })
+        expect(fs.readdirSync(path.join(root, 'ops'))).toEqual(['SOUL.md'])
+        expect(fs.readFileSync(path.join(root, 'ops', 'SOUL.md'), 'utf-8')).toBe('theirs\n')
+        expect(fs.readdirSync(root)).toEqual(['ops'])
+        // MEMORY.md, the first file in: the same
+        const root2 = tempDir()
+        expect(createBotHome(root2, { name: 'ops' }, undefined, undefined, (home) => fs.writeFileSync(path.join(home, 'MEMORY.md'), 'theirs\n')))
+            .toMatchObject({ ok: false, code: 'bot_exists' })
+        expect(fs.readdirSync(path.join(root2, 'ops'))).toEqual(['MEMORY.md'])
+        expect(fs.readFileSync(path.join(root2, 'ops', 'MEMORY.md'), 'utf-8')).toBe('theirs\n')
+    })
+
+    test('review 8-③ — putting back takes the name with its own empty folder first; a file put there before the move back stays', () => {
+        const root = tempDir()
+        const dir = leftHalf(root, 'ops')
+        const lock = (at: string, flag: string): void => {
+            for (const name of ['MEMORY.md', 'SOUL.md']) execFileSync('chflags', [flag, path.join(at, name)])
+        }
+        let aside = ''
+        expect(clearLeftHalfway(root, dir, Date.now(), {
+            beforeTakingApart: (moved) => {
+                aside = moved
+                lock(moved, 'uchg')
+            },
+            beforePutBack: (placeholder) => fs.writeFileSync(path.join(placeholder, 'notes.txt'), 'mine\n')
+        })).toBe(false)
+        lock(aside, 'nouchg')
+        expect(fs.readdirSync(dir)).toEqual(['notes.txt'])
+        expect(fs.readdirSync(aside).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md'])
+        // an empty folder made in its place before the put-back is not taken over either: the mkdir finds it
+        const root2 = tempDir()
+        const dir2 = leftHalf(root2, 'ops')
+        let aside2 = ''
+        expect(clearLeftHalfway(root2, dir2, Date.now(), {
+            beforeTakingApart: (moved) => {
+                aside2 = moved
+                lock(moved, 'uchg')
+                fs.mkdirSync(dir2)
+            }
+        })).toBe(false)
+        lock(aside2, 'nouchg')
+        expect(fs.readdirSync(dir2)).toEqual([])
+        expect(fs.readdirSync(aside2).sort()).toEqual([STAGING_MARK, 'MEMORY.md', 'SOUL.md'])
     })
 })
