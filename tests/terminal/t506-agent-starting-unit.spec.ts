@@ -1,0 +1,91 @@
+import { test, expect } from '@playwright/test'
+import { EventEmitter } from 'events'
+import { TerminalMirror } from '../../src/main/TerminalMirror'
+import { ConversationService } from '../../src/main/ConversationService'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
+
+/**
+ * T506 — found-defects «sent before the restored agent is up» (fb-1217-chat W1): after an app restart the Chat shows
+ * the turns from the transcript at once while the terminal's agent is still starting. Sent then, the text went to the
+ * shell (refused as «not running … start it in the terminal», wrong while the app itself starts it) or reached a
+ * program whose terminal still read lines, so Enter became a line break and the words stayed. Now: the shell in front
+ * of a session with a conversation to resume says it is starting; an agent that started under 20 s ago and shows no
+ * input line yet is refused as starting (bounded by its age, never held for good) — the Chat keeps the words either
+ * way. Real Claude 2.1.351 typed to at 0.3 s took the prompt (recorded 2026-12-17): the refusal costs one resend there.
+ */
+
+const COLS = 100
+const RULE = '─'.repeat(COLS - 3)
+const BANNER = [' ▐▛███▛█   Claude Code v2.1.351', '▝▜██████▀  Opus 5.5 with high effort', ' ▝▝   ▝▝   /tmp/fixture/work', '']
+const BOX = [RULE, '❯ ', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+
+async function chat(options: { rows: string[]; front: string | null; age: number | null; agent?: string; conversation?: string }) {
+    const events = new EventEmitter()
+    const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: 30 }), hasTerminal: () => true } as never)
+    events.emit('created', 's1', COLS, 30)
+    const show = async (rows: string[]): Promise<void> => {
+        events.emit('output', 's1', `\x1b[2J\x1b[H${rows.join('\r\n')}`)
+        await mirror.flush('s1')
+    }
+    await show(options.rows)
+    const typed: string[] = []
+    const state = { front: options.front, age: options.age }
+    const service = new ConversationService({
+        session: () => ({ cwd: '/w', cliSessionId: options.conversation, cliToolName: options.agent ?? 'claude' }),
+        reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+        mirror,
+        hasTerminal: () => true,
+        writeInput: () => undefined,
+        type: async (_id, text) => (typed.push(text), true),
+        agentProcess: async () => state.front,
+        agentAgeSeconds: async () => state.age,
+        onChange: () => undefined
+    })
+    return { service, typed, show, state }
+}
+
+test.describe('T506 a Chat message sent before the restored agent is up', () => {
+    test('the shell still in front of a session to resume: refused as starting, nothing typed', async () => {
+        const { service, typed } = await chat({ rows: ['Restored from previous session', '$ '], front: null, age: null, conversation: 'c-1' })
+        const result = await service.send('s1', 'continue please')
+        expect(result).toMatchObject({ status: 'rejected', reason: 'no_agent' })
+        expect(result.status === 'rejected' && result.message).toContain('still starting')
+        expect(typed).toEqual([])
+    })
+
+    test('a session with no conversation keeps the plain «not running»', async () => {
+        const { service } = await chat({ rows: ['$ '], front: null, age: null })
+        const result = await service.send('s1', 'hello')
+        expect(result.status === 'rejected' && result.message).toContain('Start it in the terminal first')
+    })
+
+    test('Claude started 2 s ago, its box not drawn yet: refused as starting, nothing typed; once the box shows it goes', async () => {
+        const { service, typed, show } = await chat({ rows: BANNER, front: '4242', age: 2, conversation: 'c-1' })
+        expect(await service.send('s1', 'continue please')).toMatchObject({ status: 'rejected', reason: 'agent_starting' })
+        expect(typed).toEqual([])
+        await show([...BANNER, ...BOX])
+        expect(await service.send('s1', 'continue please')).toEqual({ status: 'sent' })
+        expect(typed).toEqual(['continue please'])
+    })
+
+    test('no box recognised, but the agent is older than 20 s: it goes as before (never held for good)', async () => {
+        const { service, typed } = await chat({ rows: BANNER, front: '4242', age: 21 })
+        expect(await service.send('s1', 'hello')).toEqual({ status: 'sent' })
+        expect(typed).toEqual(['hello'])
+    })
+
+    test('age unknown (ps failed): it goes as before', async () => {
+        const { service, typed } = await chat({ rows: BANNER, front: '4242', age: null })
+        expect(await service.send('s1', 'hello')).toEqual({ status: 'sent' })
+        expect(typed).toEqual(['hello'])
+    })
+
+    test('Codex started 1 s ago with no `›` composer yet: starting; with its composer it goes', async () => {
+        const { service, typed, show } = await chat({ rows: ['>_ OpenAI Codex (v0.178.0)'], front: '77', age: 1, agent: 'codex' })
+        expect(await service.send('s1', 'first words')).toMatchObject({ status: 'rejected', reason: 'agent_starting' })
+        expect(typed).toEqual([])
+        await show(['>_ OpenAI Codex (v0.178.0)', '', RULE, `› \x1b[2mAsk Codex to do anything\x1b[22m`, RULE])
+        expect(await service.send('s1', 'first words')).toEqual({ status: 'sent' })
+        expect(typed).toEqual(['first words'])
+    })
+})

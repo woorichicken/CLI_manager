@@ -95,6 +95,19 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     reason: 'conversation_changed',
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
+/** The shell is in front of a session that has a conversation to resume: after a restart, before the agent is up. */
+const NO_AGENT_YET: ChatSendResult = {
+    status: 'rejected',
+    reason: 'no_agent',
+    message: 'The agent is not running yet — if the app just restarted it is still starting. Send again in a moment; your message stays here. (Typed now, it would go to the shell.)'
+}
+/** An agent that started this recently and shows no input line yet is still drawing its screen (restored, resumed). */
+const AGENT_STARTING_SECONDS = 20
+const AGENT_STARTING = {
+    status: 'rejected',
+    reason: 'agent_starting',
+    message: 'The agent is still starting — its input line is not on screen yet. Send again in a moment; your message stays here.'
+} as const satisfies ChatSendResult
 const NO_AGENT: ChatSendResult = {
     status: 'rejected',
     reason: 'no_agent',
@@ -204,6 +217,8 @@ export interface ConversationServiceDeps {
      * text would be a shell command. Without it (tests of other parts) messages are not bound.
      */
     agentProcess?(id: string): Promise<string | null>
+    /** Seconds since the program in front (`agentProcess`'s process group) started, or null when `ps` cannot tell. */
+    agentAgeSeconds?(id: string, group: string): Promise<number | null>
     onChange(sessionId: string, revision: number): void
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
     listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
@@ -709,7 +724,11 @@ export class ConversationService {
         const process = await this.agentInFront(sessionId)
         if (process === null) {
             this.dropIfIdle(sessionId, entry)
-            return NO_AGENT
+            return info.cliSessionId ? NO_AGENT_YET : NO_AGENT
+        }
+        if (await this.stillStarting(sessionId, entry, process)) {
+            this.dropIfIdle(sessionId, entry)
+            return AGENT_STARTING
         }
         // disconnected during the checks above: the revoke hook has already cleared this device's
         // queue, so what is put there now would outlive it
@@ -1326,6 +1345,22 @@ export class ConversationService {
         }
     }
 
+    /**
+     * The agent in front started moments ago and its input line is not drawn yet: what is typed now reaches a program
+     * whose terminal still reads lines (Enter becomes a line break, the words stay — found-defects «sent before the
+     * restored agent is up»). Bounded by the program's age, so a screen whose input line is never recognised does not
+     * hold a message for good.
+     */
+    private async stillStarting(sessionId: string, entry: Watched, front: string | null | true): Promise<boolean> {
+        if (typeof front !== 'string' || entry.working || entry.prompt || !this.deps.agentAgeSeconds) return false
+        const agent = agentOf(this.deps.session(sessionId))
+        if (agent !== 'claude' && agent !== 'codex') return false
+        const mirror = this.deps.mirror
+        if ((agent === 'codex' ? mirror.codexInput(sessionId) : mirror.inputBox(sessionId)) !== null) return false
+        const age = await this.deps.agentAgeSeconds(sessionId, front)
+        return age !== null && age < AGENT_STARTING_SECONDS
+    }
+
     private blockedReason(sessionId: string, entry: Watched): ChatSendResult | null {
         const mirror = this.deps.mirror
         const asks = mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)
@@ -1631,6 +1666,10 @@ export class ConversationService {
             // the agent exited (only its shell left) or another program took its place: what was
             // written for it would run as a command there — dropped, never typed
             const front = await this.agentInFront(sessionId)
+            if (await this.stillStarting(sessionId, entry, front)) {
+                this.holdQueue(sessionId, entry, { reason: AGENT_STARTING.reason, message: AGENT_STARTING.message })
+                return
+            }
             // also what a device sent and lost access to since (revoked after its revoke hook ran)
             // (one that lost its sender's access is dropped, not kept for others to send)
             const kept: QueueItem[] = []
