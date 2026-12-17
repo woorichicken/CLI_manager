@@ -2,8 +2,9 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { spawn } from 'child_process'
 import { ptyDaemonPaths } from '../../src/main/ptyDaemon/PtyDaemonClient'
-import { closeApp, launchAppWithWorkspaces, resizeMainWindow, waitForBufferText, writeToTerminal, type LaunchResult } from './helpers'
+import { APP_ROOT, closeApp, launchAppWithWorkspaces, resizeMainWindow, waitForBufferText, writeToTerminal, type LaunchResult } from './helpers'
 
 /**
  * T519 — fb-1217 (T513 on the folder runner): with a deep TMPDIR (a job's own `<job>/.tmp`) the socket moved out of a
@@ -74,10 +75,79 @@ test.describe('T519 unit: where the daemon socket goes', () => {
         const salt = path.join(userData, 'pty-socket-salt')
         expect(fs.statSync(salt).mode & 0o777).toBe(0o600)
         expect(fs.readFileSync(salt, 'utf8').trim()).toMatch(/^[0-9a-f]{32}$/)
+        fs.mkdirSync(path.join(userData, 'pty-daemon'), { recursive: true, mode: 0o700 })
+        fs.writeFileSync(path.join(userData, 'pty-daemon', 'token'), 'x', { mode: 0o600 })
         fs.rmSync(path.join(userData, 'pty-daemon'), { recursive: true, force: true })
         expect(ptyDaemonPaths(userData).socket, 'a removed daemon folder keeps the name').toBe(first)
         fs.rmSync(salt)
         expect(ptyDaemonPaths(userData).socket, 'another salt, another name for the same path').not.toBe(first)
+    })
+})
+
+test.describe('T519 unit: the salt is published whole (daemon-path review, 37d25d19)', () => {
+    function deepUserData(): string {
+        const deep = deepFolder()
+        made.push(path.dirname(path.dirname(deep)))
+        process.env.TMPDIR = deep
+        return fs.mkdtempSync(path.join(deep, 'climanger-test-'))
+    }
+
+    test('a salt file caught between its making and its writing (empty) is never used as the salt', () => {
+        const userData = deepUserData()
+        fs.writeFileSync(path.join(userData, 'pty-socket-salt'), '', { mode: 0o600 })
+        const socket = ptyDaemonPaths(userData).socket
+        expect(socket.startsWith('/tmp/climanager-pty-'), socket).toBe(false)
+        expect(fs.readFileSync(path.join(userData, 'pty-socket-salt'), 'utf8'), 'left as it was, not replaced').toBe('')
+    })
+
+    test('a salt that is a link or readable by others is refused, not followed or replaced', () => {
+        const userData = deepUserData()
+        const elsewhere = path.join(path.dirname(userData), 'their-salt')
+        fs.writeFileSync(elsewhere, 'a'.repeat(32) + '\n', { mode: 0o600 })
+        fs.symlinkSync(elsewhere, path.join(userData, 'pty-socket-salt'))
+        expect(ptyDaemonPaths(userData).socket.startsWith('/tmp/climanager-pty-')).toBe(false)
+        const open = deepUserData()
+        fs.writeFileSync(path.join(open, 'pty-socket-salt'), 'b'.repeat(32) + '\n', { mode: 0o644 })
+        fs.chmodSync(path.join(open, 'pty-socket-salt'), 0o644)
+        expect(ptyDaemonPaths(open).socket.startsWith('/tmp/climanager-pty-')).toBe(false)
+    })
+
+    test('processes starting together all reach the one address the stored salt gives, and leave no drafts', async () => {
+        test.setTimeout(120_000)
+        const userData = deepUserData()
+        const work = fs.mkdtempSync(path.join(realTmp, 't519-procs-'))
+        made.push(work)
+        const bundle = path.join(work, 'client.cjs')
+        const esbuild = require(require.resolve('esbuild', { paths: [require.resolve('vite')] }))
+        esbuild.buildSync({ entryPoints: [path.join(APP_ROOT, 'src/main/ptyDaemon/PtyDaemonClient.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'silent' })
+        const runner = path.join(work, 'paths.cjs')
+        fs.writeFileSync(runner, `const fs = require('fs')
+const { ptyDaemonPaths } = require(${JSON.stringify(bundle)})
+const [userData, go] = process.argv.slice(2)
+while (!fs.existsSync(go)) {}
+process.stdout.write(ptyDaemonPaths(userData).socket)
+`)
+        const ROUNDS = 12
+        const PROCESSES = 8
+        for (let round = 0; round < ROUNDS; round++) {
+            const data = path.join(userData, `round-${round}`)
+            fs.mkdirSync(data, { mode: 0o700 })
+            const go = path.join(work, `go-${round}`)
+            const answers = Array.from({ length: PROCESSES }, () => new Promise<string>((resolve, reject) => {
+                const child = spawn(process.execPath, [runner, data, go], { env: { ...process.env, TMPDIR: process.env.TMPDIR } })
+                let out = ''
+                child.stdout.on('data', (chunk) => (out += chunk))
+                child.on('error', reject)
+                child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}`))))
+            }))
+            await new Promise((resolve) => setTimeout(resolve, 300))
+            fs.writeFileSync(go, '')
+            const got = await Promise.all(answers)
+            expect(new Set(got).size, `round ${round}: ${got.join(' | ')}`).toBe(1)
+            expect(got[0].startsWith('/tmp/climanager-pty-')).toBe(true)
+            expect(ptyDaemonPaths(data).socket, 'the stored salt gives the same address').toBe(got[0])
+            expect(fs.readdirSync(data).filter((name) => name.endsWith('.tmp'))).toEqual([])
+        }
     })
 })
 

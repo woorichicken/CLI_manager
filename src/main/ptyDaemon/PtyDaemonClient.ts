@@ -151,24 +151,51 @@ export interface PtyDaemonPaths {
     log: string
 }
 
+const SALT_PATTERN = /^[0-9a-f]{32}$/
+
 /**
  * A random value only this user can read (0600), mixed into the name of a socket folder under the shared /tmp so
- * another account cannot work it out and make that folder first. Made once beside the daemon folder, not in it: a
- * removed daemon folder (QA-06) must not move the socket name away from the daemon still listening there.
+ * another account cannot work it out and make that folder first. Kept beside the daemon folder, not in it: a removed
+ * daemon folder (QA-06) must not move the socket name away from the daemon still listening there. Published whole:
+ * written to a private temporary file and hard-linked into place, so a reader sees either no salt or all of it, and
+ * the first link wins — a second creator reads the winner's. A salt file that is not ours, not a plain file, or not a
+ * salt is refused rather than replaced: replacing it would move the address of a daemon that may be listening.
  */
 function socketSalt(userData: string): string {
     const file = path.join(userData, 'pty-socket-salt')
-    try {
-        const salt = fs.readFileSync(file, 'utf8').trim()
-        if (salt) return salt
-    } catch { /* made below */ }
+    const existing = readSalt(file)
+    if (existing !== null) return existing
     fs.mkdirSync(userData, { recursive: true, mode: 0o700 })
+    const draft = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    fs.writeFileSync(draft, randomBytes(16).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })
     try {
-        fs.writeFileSync(file, randomBytes(16).toString('hex') + '\n', { mode: 0o600, flag: 'wx' })
+        fs.linkSync(draft, file)
     } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    } finally {
+        fs.rmSync(draft, { force: true })
     }
-    return fs.readFileSync(file, 'utf8').trim()
+    const published = readSalt(file)
+    if (published === null) throw new PtyDaemonEndpointError(`pty daemon socket salt ${file} is missing after it was written`)
+    return published
+}
+
+/** The salt, or null when there is none yet; anything else there is refused (PtyDaemonEndpointError). */
+function readSalt(file: string): string | null {
+    let stat: fs.Stats
+    try {
+        stat = fs.lstatSync(file)
+    } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw e
+    }
+    const uid = typeof process.getuid === 'function' ? process.getuid() : stat.uid
+    if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
+        throw new PtyDaemonEndpointError(`pty daemon socket salt ${file} is not this user's private file`)
+    }
+    const salt = fs.readFileSync(file, 'utf8').trim()
+    if (!SALT_PATTERN.test(salt)) throw new PtyDaemonEndpointError(`pty daemon socket salt ${file} does not hold a salt — remove it while no terminal host runs`)
+    return salt
 }
 
 export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
@@ -178,9 +205,13 @@ export function ptyDaemonPaths(userData: string): PtyDaemonPaths {
         const hash = createHash('sha256').update(dir).digest('hex').slice(0, 12)
         socket = path.join(os.tmpdir(), `climanager-pty-${hash}`, socketFileName())
         if (Buffer.byteLength(socket) > MAX_SOCKET_PATH_BYTES) {
-            const uid = typeof process.getuid === 'function' ? process.getuid() : 0
-            const name = createHash('sha256').update(dir).update(socketSalt(userData)).digest('hex').slice(0, 12)
-            socket = path.join(SHORT_SOCKET_ROOT, `climanager-pty-${uid}-${name}`, socketFileName())
+            try {
+                const uid = typeof process.getuid === 'function' ? process.getuid() : 0
+                const name = createHash('sha256').update(dir).update(socketSalt(userData)).digest('hex').slice(0, 12)
+                socket = path.join(SHORT_SOCKET_ROOT, `climanager-pty-${uid}-${name}`, socketFileName())
+            } catch (e) {
+                console.warn(`[pty-daemon] no short socket address, terminals run in the app: ${String(e)}`)
+            }
         }
     }
     return { dir, socket, token: path.join(dir, 'token'), log: path.join(dir, 'daemon.log') }
