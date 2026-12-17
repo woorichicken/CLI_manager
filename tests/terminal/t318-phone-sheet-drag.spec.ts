@@ -15,7 +15,9 @@ import type { SessionRelation } from '../../src/shared/types'
  *  - f5f1634e at the phone's width (344, the report's): the chat's row under the message box has no chip over
  *    another; when it does not fit it scrolls sideways under a finger, and that pan does not open the drawer.
  * Touches are CDP `Input.dispatchTouchEvent` — a finger, not synthesized pointer events (the browser's own gesture
- * handling decides, as on a phone). T318_SHOTS=<folder> + T318_LABEL keep captures before the checks.
+ * handling decides, as on a phone). A swipe carries its own `timestamp`s: each CDP call takes 30–45 ms on a loaded
+ * Mac mini, so a 4 × 8 ms flick arrived as 64 px in ~150 ms (0.41–0.49 px/ms, under the 0.5 a flick needs) and the
+ * sheet stayed open on every run (T533, fb-1217-chat W4). T318_SHOTS=<folder> + T318_LABEL keep captures before the checks.
  */
 
 const LABEL = process.env.T318_LABEL ?? 'after'
@@ -93,13 +95,15 @@ async function tap(cdp: CDPSession, page: Page, selector: string): Promise<void>
 
 /** a finger from `from`, moved by (dx, dy) in `steps` moves `stepMs` apart, then lifted */
 async function swipe(cdp: CDPSession, page: Page, from: { x: number; y: number }, dx: number, dy: number, steps: number, stepMs: number): Promise<void> {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] })
+    const start = Date.now() / 1000
+    const at = (step: number): { timestamp: number } => ({ timestamp: start + (step * stepMs) / 1000 })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from], ...at(0) })
     for (let i = 1; i <= steps; i++) {
         await page.waitForTimeout(stepMs)
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps }] })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps }], ...at(i) })
     }
     await page.waitForTimeout(stepMs)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], ...at(steps + 1) })
 }
 
 async function launch(): Promise<{ app: ElectronApplication; page: Page; base: string; userDataDir: string }> {
