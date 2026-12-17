@@ -1042,8 +1042,8 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
-        return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id))
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string): Promise<boolean> {
+        return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id), agent)
     }
 
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
@@ -1072,7 +1072,8 @@ export class ControlApiService {
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
-        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id)
+        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id),
+        agent?: string
     ): Promise<boolean> {
         this.requireSession(sessionId)
         if (input.text === undefined && (input.keys ?? []).length === 0) {
@@ -1081,14 +1082,15 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
-        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks))
+        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks, agent))
     }
 
     private async typeAndSubmitNow(
         sessionId: string,
         input: SendInputInput,
         allowed: (() => boolean) | undefined,
-        asks: (id: string) => boolean
+        asks: (id: string) => boolean,
+        agent?: string
     ): Promise<boolean> {
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
@@ -1128,7 +1130,7 @@ export class ControlApiService {
         if (input.text !== undefined) {
             const submit = input.submit !== false
             const text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
-            const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId) : 0
+            const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
             if (text.length > 0) {
                 await this.settleAfterEscape(sessionId)
                 stillAllowed()
@@ -1138,7 +1140,7 @@ export class ControlApiService {
                 await sleep(submitDelay(text.length))
                 stillAllowed()
                 this.write(sessionId, '\r')
-                if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore)
+                if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
             }
         }
 
@@ -1171,9 +1173,9 @@ export class ControlApiService {
         return this.deps.mirror.inputBox(sessionId)
     }
 
-    private async pastePlaceholders(sessionId: string): Promise<number> {
+    private async pastePlaceholders(sessionId: string, agent?: string): Promise<number> {
         await this.deps.mirror.flush(sessionId)
-        return countPastePlaceholders(this.promptBox(sessionId)?.typed ?? '')
+        return countPastePlaceholders(this.promptBox(sessionId, agent)?.typed ?? '')
     }
 
     /**

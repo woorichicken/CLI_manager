@@ -198,9 +198,10 @@ export interface ConversationServiceDeps {
     inputRefusal?(id: string): string | null
     /**
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
-     * before the text and before each Enter; false throws `revoked` (F02).
+     * before the text and before each Enter; false throws `revoked` (F02). `agent`: whose input to read when the
+     * session has no stored `cliToolName` yet.
      */
-    type(id: string, text: string, allowed?: () => boolean): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -1417,7 +1418,7 @@ export class ConversationService {
             entry.sending = true
             return await this.inLane(sessionId, async () => {
                 try {
-                    return (await this.deps.type(sessionId, text)) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined)) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
                 } catch (error) {
                     const code = (error as { code?: string }).code
                     if (code === 'awaiting_input') return wait('awaiting_input')

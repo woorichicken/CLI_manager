@@ -86,7 +86,7 @@ import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
 import { openInDock } from './dockOpen'
 import { AgentCliChecker, GettingStarted, checkAgentClis, isSkillInstalled, parseAgentCliFake } from './GettingStarted'
-import { BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
+import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
@@ -282,6 +282,20 @@ function setCodexAwaitingFirstMessage(id: string, waiting: boolean): void {
     if (waiting) codexAwaitingFirstMessage.add(id)
     else codexAwaitingFirstMessage.delete(id)
     broadcast('agent-pending', { sessionId: id, agent: waiting ? 'codex' : null })
+}
+/**
+ * The agent a local session runs, as the notices and the conversation service read it: its stored `cliToolName`, a
+ * Codex waiting for its first message, or — before AgySessionSync / OpencodeSessionSync have found the conversation
+ * and stored the name — the agy or OpenCode its start command runs.
+ */
+function sessionAgentName(session: TerminalSession): string | undefined {
+    if (session.cliToolName) return session.cliToolName
+    if (codexAwaitingFirstMessage.has(session.id)) return 'codex'
+    const command = session.initialCommand?.trim()
+    if (!command || session.remote) return undefined
+    const word = command.split(/\s+/)[0]
+    const agent = agentOfCommand(command) ?? agentOfCommand(cliSessionTracker.resolveAlias(word))
+    return agent === 'agy' || agent === 'opencode' ? agent : undefined
 }
 const pendingSessionRestores = new Set<string>()
 let forgetClaudeSession = (_id: string): void => {}
@@ -639,9 +653,7 @@ const notices = new NoticeStore(store, () => {
 function noticeSessionInfos(): NoticeSessionInfo[] {
     return ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) =>
         (workspace.sessions ?? []).map((session): NoticeSessionInfo => {
-            const tool = session.remote
-                ? session.remote.conversation?.agent
-                : session.cliToolName ?? (codexAwaitingFirstMessage.has(session.id) ? 'codex' : undefined)
+            const tool = session.remote ? session.remote.conversation?.agent : sessionAgentName(session)
             return {
                 id: session.id,
                 name: session.name,
@@ -1149,8 +1161,7 @@ const conversationService = new ConversationService({
                 return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
             }
             if (session) {
-                const cliToolName = session.cliToolName ?? (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined)
-                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName, cliCommand: session.cliCommand, name: session.name }
+                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName: sessionAgentName(session), cliCommand: session.cliCommand, name: session.name }
             }
         }
         return null
@@ -1173,7 +1184,7 @@ const conversationService = new ConversationService({
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed) => controlApiService.typeForChat(id, text, allowed),
+    type: (id, text, allowed, agent) => controlApiService.typeForChat(id, text, allowed, agent),
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
