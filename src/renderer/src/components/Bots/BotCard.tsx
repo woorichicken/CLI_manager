@@ -125,19 +125,22 @@ export function BotCard({ bot, onSession, onReload }: BotCardProps): React.React
                 </button>
             </div>
             {waking && !bot.sessionId && (
-                <div className="flex items-center gap-1" data-bot-wake-form>
+                <div
+                    className="flex items-center gap-1"
+                    data-bot-wake-form
+                    onKeyDown={(event) => {
+                        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                        event.preventDefault()
+                        event.stopPropagation()
+                        closeForm()
+                    }}
+                >
                     <input
                         autoFocus
                         data-bot-wake-input
                         value={prompt}
                         onChange={(event) => { setPrompt(event.target.value); setMessage(null) }}
                         onKeyDown={(event) => {
-                            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                                event.preventDefault()
-                                event.stopPropagation()
-                                closeForm()
-                                return
-                            }
                             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                                 event.preventDefault()
                                 void wake()

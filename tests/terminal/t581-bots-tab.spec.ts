@@ -210,6 +210,15 @@ test.describe('T581 Bots tab', () => {
         await expect(triage.locator('[data-bot-wake-form]')).toHaveCount(0)
         await expect(bots).toHaveAttribute('data-active', 'true')
         await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-bot-wake'))).toBe(true)
+        // the same from the Wake button, reached with Tab: Esc still closes the form only (B-2 — it used to send the tab back)
+        await triage.locator('[data-bot-wake]').click()
+        await triage.locator('[data-bot-wake-input]').fill('never mind')
+        await page.keyboard.press('Tab')
+        await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-bot-wake-send'))).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(triage.locator('[data-bot-wake-form]')).toHaveCount(0)
+        await expect(bots).toHaveAttribute('data-active', 'true')
+        await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-bot-wake'))).toBe(true)
         await triage.locator('[data-bot-wake]').click()
         await expect(triage.locator('[data-bot-wake-send]')).toBeDisabled()
         await triage.locator('[data-bot-wake-input]').fill('look at the queue')
@@ -344,6 +353,19 @@ test.describe('T581 Bots tab', () => {
         })
         expect(narrow).toEqual({ scroll: true, inside: true, page: true })
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `t581-${LABEL}-bots-390.png`) })
+        // the sidebar open in a 560 window: the card column is narrower than a card's 260 px minimum (B-2 — the 390 case
+        // above leaves about 358 px, which the old minmax(260px, 1fr) fitted too), and still nothing runs off
+        await resizeMainWindow(app, 560, 800)
+        await page.locator('button[title^="Open Sidebar"]').first().click()
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(560)
+        const squeezed = await page.evaluate(() => {
+            const scroll = document.querySelector<HTMLElement>('[data-bots-scroll]')!
+            const box = scroll.getBoundingClientRect()
+            const cards = document.querySelector<HTMLElement>('[data-bots-cards]')!
+            const parts = Array.from(document.querySelectorAll<HTMLElement>('[data-bot-card], [data-bots-cards]'))
+            return { narrower: cards.getBoundingClientRect().width < 260, scroll: scroll.scrollWidth <= scroll.clientWidth + 1, inside: parts.every((el) => el.getBoundingClientRect().right <= box.right + 1) }
+        })
+        expect(squeezed).toEqual({ narrower: true, scroll: true, inside: true })
 
         // the poller runs while the tab is open — in front and behind, the Board's and the Map's rule (decision 0017:
         // a turn that ends while it is off is never seen ending) — and stops when the tab closes
@@ -353,9 +375,11 @@ test.describe('T581 Bots tab', () => {
         await bots.locator('[data-bots-count]').click()
         await page.keyboard.press('Escape')
         await expect(bots).not.toHaveAttribute('data-active', 'true')
+        // past the nudge the move itself makes (one tick at once — B-2): the count is taken after 1.2 s, then 2+ ticks
+        await page.waitForTimeout(1200)
         const behind = await ticks()
         await page.waitForTimeout(2200)
-        expect(await ticks(), 'runs behind, as the Board and the Map').toBeGreaterThan(behind)
+        expect(await ticks(), 'runs behind, as the Board and the Map').toBeGreaterThanOrEqual(behind + 2)
         await resizeMainWindow(app, 1280, 800)
         await page.locator('[data-page-tab-close="app:bots"]').click()
         await expect(page.locator('[data-page-tab="app:bots"]')).toHaveCount(0)
