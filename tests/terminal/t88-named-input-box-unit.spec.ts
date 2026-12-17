@@ -209,8 +209,8 @@ function codexConversations(mirror: TerminalMirror) {
 test.describe('T88 Codex has no box — its `›` line is the input (fb-1117 1d15e1c2)', () => {
     test('a real Codex answer with a table: the rules are output, the line is empty, the send goes', async () => {
         const mirror = await codexMirror(codexScreen('codex-0.166-table-idle.ans'))
-        // What 1.35.1 read: the table row between two separators, as typed text.
-        expect(mirror.inputBox('s1')?.typed).toBe('Banana Yellow')
+        // 1.35.1 read the table row between two separators as typed text; the separators are no box rules now (T501).
+        expect(mirror.inputBox('s1')).toBeNull()
         const { service, sent } = codexConversations(mirror)
         expect(await service.send('s1', '공모전 자체에 대해서 조금 더 자세하게 적어줘')).toEqual({ status: 'sent' })
         expect(sent).toEqual(['공모전 자체에 대해서 조금 더 자세하게 적어줘'])

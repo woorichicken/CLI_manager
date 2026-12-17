@@ -1505,14 +1505,15 @@ export class ConversationService {
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
         // agy's and OpenCode's dialogs have no card reader yet: none, and the chat says to answer in the terminal.
         entry.prompt = readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
-        entry.working = entry.prompt === null && screenShowsBusy(screen)
+        const asked = mirror.asksQuestion?.(sessionId)
+        entry.working = entry.prompt === null && asked !== true && screenShowsBusy(screen)
         entry.screenMode = screenAgentMode(screen)
         entry.background = screenBackground(screen)
         entry.suggestion = chatSuggestion(mirror.inputBox(sessionId), {
             agent,
             working: entry.working,
             // a question without a card (one the Chat cannot read) still has no box to fill
-            asking: entry.prompt !== null || (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId))
+            asking: entry.prompt !== null || (asked ?? mirror.showsAwaitingInput(sessionId))
         })
         // any read can be the one a view gets (getConversation reads too): a change it sees is announced
         // here, or the next poll compares two equal states and the view keeps a card already answered

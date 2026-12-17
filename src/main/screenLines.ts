@@ -19,7 +19,7 @@ export const INPUT_BOX_RULE = /^[─━]{8,}$/
  * BOX_LABELED_RULE_RE, MIT — our port had left it out, and every Chat send to a
  * named session read the answer above the box as typed text.)
  */
-const BOX_LABELED_RULE = /^─{2,}\s.*─$/
+const BOX_LABELED_RULE = /^─{2,}\s+[^─\s].*─$/
 
 /**
  * A turn in progress. Codex (and Claude Code up to 2.1.31x) print "esc to interrupt" on the spinner row.
@@ -92,10 +92,55 @@ function isAgyTurnFooter(row: string): boolean {
  * no spinner — both are required, so a shell with a braille progress bar (npm) never reads as an agent at work.
  */
 export function screenShowsBusy(rows: readonly string[]): boolean {
+    const box = promptBox(rows)
+    if (box?.first.startsWith('❯')) return claudeBoxShowsBusy(rows, box)
+    const codex = codexComposer(rows, box)
+    if (codex) return codexComposerShowsBusy(rows, codex)
     if (rows.some(isBusyRow) || opencodeBusyRow(rows) !== undefined) return true
     const shown = rows.filter((row) => row.trim() !== '')
     const last = shown.at(-1)
     return last !== undefined && isAgyTurnFooter(last) && shown.some((row) => AGY_SPINNER_ROW.test(row))
+}
+
+/** The row Claude Code draws its spinner on: a glyph at the row's start (the mock agents draw `∗`). */
+const CLAUDE_STATUS_ROW = /^[·✢✳✶✻✽∗*]\s/
+
+function claudeBoxShowsBusy(rows: readonly string[], box: { top: number; bottom: number }): boolean {
+    if (isBusyRow(rows[box.top]) || rows.slice(box.bottom + 1).some(isBusyRow)) return true
+    for (let row = box.top - 1; row >= 0; row--) {
+        const text = rows[row]
+        if (text.trim() === '' || /^\s/.test(text)) continue
+        return CLAUDE_STATUS_ROW.test(text) && isBusyRow(text)
+    }
+    return false
+}
+
+/**
+ * Codex's status row over its composer: `• Working (6s • esc to interrupt)`, then ` · 1 background terminal running · …`
+ * while a command runs (0.178, recorded 2026-12-17); the mock
+ * agents' `✻ Working… (Esc to interrupt)`. Between it and the composer Codex may list queued messages under
+ * `• Queued follow-up inputs`. An answer quoting the words has them mid-sentence, not as this whole row.
+ */
+const CODEX_STATUS_ROW = /^[•◦·✢✳✶✻✽∗*]\s+\S[^()]*\([^()]*esc to interrupt\)(?:\s+·\s.*)?\s*$/i
+const CODEX_QUEUED_HEADER = /^•\s+Queued follow-up inputs\s*$/
+const CODEX_PROMPT_ROW = /^›(?!\s*\d+\.\s)/
+
+function codexComposer(rows: readonly string[], box: { top: number; bottom: number; first: string } | null): { top: number; bottom: number } | null {
+    if (box) return box.first.startsWith('›') ? box : null
+    for (let row = rows.length - 1; row >= 0; row--) {
+        if (CODEX_PROMPT_ROW.test(rows[row])) return { top: row, bottom: row }
+    }
+    return null
+}
+
+function codexComposerShowsBusy(rows: readonly string[], composer: { top: number; bottom: number }): boolean {
+    if (rows.slice(composer.bottom + 1).some(isBusyRow)) return true
+    for (let row = composer.top - 1; row >= 0; row--) {
+        const text = rows[row]
+        if (text.trim() === '' || /^\s/.test(text) || CODEX_QUEUED_HEADER.test(text)) continue
+        return CODEX_STATUS_ROW.test(text) && isBusyRow(text)
+    }
+    return false
 }
 
 /** One edge of an agent's input box. `trimmed` is a row with its edges' blanks removed. */
@@ -107,7 +152,7 @@ export function isInputBoxRule(trimmed: string): boolean {
  * The last two rules with a prompt row (`❯` Claude · `>` agy · `›` Codex) between them, any further rows indented
  * (a wrapped draft). agy's echoed prompt sits under a rule too, but what follows it is the turn, not indented.
  */
-function promptBox(rows: readonly string[]): { bottom: number; first: string } | null {
+function promptBox(rows: readonly string[]): { top: number; bottom: number; first: string } | null {
     const rules: number[] = []
     for (let row = rows.length - 1; row >= 0 && rules.length < 2; row--) {
         if (isInputBoxRule(rows[row].trim())) rules.push(row)
@@ -116,7 +161,7 @@ function promptBox(rows: readonly string[]): { bottom: number; first: string } |
     const [bottom, top] = rules
     const [first, ...rest] = rows.slice(top + 1, bottom).filter((row) => row.trim() !== '')
     if (first === undefined || !/^\s*[❯>›]/.test(first) || rest.some((row) => !/^\s/.test(row))) return null
-    return { bottom, first: first.trimStart() }
+    return { top, bottom, first: first.trimStart() }
 }
 
 /**

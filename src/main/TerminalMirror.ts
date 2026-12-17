@@ -79,6 +79,9 @@ const AWAITING_INPUT_PATTERNS = [
     /No, and tell Claude what to do differently/,
     /Would you like to (run|make|apply)/i,
     /\bYes, proceed\b/i,
+    // Claude Code's first-run menus (2.1.351, recorded with an empty CLAUDE_CONFIG_DIR): the theme picker, the login method
+    /Select login method:/,
+    /↑\/↓ to navigate · enter to continue/,
     // Antigravity CLI's dialogs (agy 1.5.16, recorded 2026-11-25): its question, its permission prompt,
     // its folder-trust question. Its slash menu (`enter Select · tab Complete`) asks nothing.
     /↑\/↓ Navigate · (?:enter Select · esc Skip|tab Amend|enter Confirm)/,
@@ -753,9 +756,11 @@ export class TerminalMirror {
      */
     screenStatus(id: string): { busy: boolean; question: string | null } {
         const lines = this.screen(id)
-        if (screenShowsBusy(lines)) return { busy: true, question: null }
-        const region = questionRegion(linesUnderInputBox(lines))
-        return { busy: false, question: showsQuestion(region) ? questionLine(region) : null }
+        const under = linesUnderInputBox(lines)
+        const region = questionRegion(under)
+        const asked = showsQuestion(region)
+        if (screenShowsBusy(asked && under === lines ? region : lines)) return { busy: true, question: null }
+        return { busy: false, question: asked ? questionLine(region) : null }
     }
 
     /**
