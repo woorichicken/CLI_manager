@@ -8,6 +8,10 @@ import { shQuote } from '../../../src/shared/remoteSession'
  * runs the remote command here the way sshd would (`$SHELL -c "<args joined>"`), a fake login shell,
  * and a fake `tmux` (unless left out) that records its arguments and runs the session's command.
  * Everything both fakes do is appended to `log`.
+ *
+ * `-W host:port` (stdio forwarding) connects stdin and stdout to that port on this machine, and ssh's own words when
+ * nothing listens there. `apiForward` also logs every ssh's whole argv (`ssh-argv …`) and runs the host's side
+ * without this machine's CLIMANAGER_HOME — a real ssh does not pass it on.
  */
 export interface Sandbox {
     root: string
@@ -17,7 +21,7 @@ export interface Sandbox {
 }
 
 /** A fake host: HOME, a bin folder with a fake ssh (and tmux unless left out), and a log both write to. */
-export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}): Sandbox {
+export function sandbox(options: { tmux?: boolean; sshFailures?: number; apiForward?: boolean } = {}): Sandbox {
     const root = mkdtempSync(join(tmpdir(), 't236-'))
     const home = join(root, 'home')
     const bin = join(root, 'bin')
@@ -32,8 +36,9 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         `failures=${options.sshFailures ?? 0}`,
         `count_file=${shQuote(join(root, 'ssh-count'))}`,
         'n=$(cat "$count_file" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$count_file"',
+        ...(options.apiForward ? ['printf "ssh-argv %s\\n" "$*" >> "$log"'] : []),
         // `-O exit` asks a kept connection to close (RemoteTranscripts.dropConnections): nothing here to close
-        'tty=""; while [ $# -gt 0 ]; do case "$1" in -t) tty=1; shift ;; -o) shift 2 ;; -O) exit 0 ;; *) break ;; esac; done',
+        'tty=""; fwd=""; while [ $# -gt 0 ]; do case "$1" in -t) tty=1; shift ;; -o) shift 2 ;; -W) fwd=$2; shift 2 ;; -O) exit 0 ;; *) break ;; esac; done',
         'host=$1; shift',
         // a real ssh still connecting ends with 130 on SIGINT (143 on SIGTERM, decision 0018 — the launcher reconnects
         // on 130 and 255 only; main sends SIGINT). Without a trap, /bin/sh (bash) drops a SIGINT
@@ -47,6 +52,8 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         `while [ -f ${shQuote(join(root, 'ssh-hold'))} ]; do sleep 0.2; done`,
         `grep -qx "$host" ${shQuote(join(root, 'fail-hosts'))} 2>/dev/null && exit 255`,
         '[ "$n" -le "$failures" ] && exit 255',
+        `[ -n "$fwd" ] && { printf "ssh-W %s %s\\n" "$host" "$fwd" >> "$log"; exec ${shQuote(process.execPath)} ${shQuote(join(bin, 'forward.cjs'))} "\${fwd%:*}" "\${fwd##*:}"; }`,
+        ...(options.apiForward ? ['unset CLIMANAGER_HOME'] : []),
         // not exec'd: a connection "drops" when the drop file exists and the remote side dies — 255, as ssh says.
         // The remote side runs as a child we wait for, so SIGINT/SIGTERM end this at once with 255, as they end a
         // connected ssh (its interactive shell here ignores SIGINT; `wait` is interrupted, a foreground child is not).
@@ -62,6 +69,17 @@ export function sandbox(options: { tmux?: boolean; sshFailures?: number } = {}):
         ''
     ].join('\n'))
     chmodSync(join(bin, 'ssh'), 0o755)
+    // ssh -W: the channel opens on the host's side; a refused port is ssh's «open failed» and exit 255
+    writeFileSync(join(bin, 'forward.cjs'), [
+        "const net = require('net')",
+        'const [host, port] = process.argv.slice(2)',
+        'const socket = net.connect(Number(port), host)',
+        "socket.on('connect', () => { process.stdin.pipe(socket); socket.pipe(process.stdout) })",
+        "socket.on('error', (e) => { process.stderr.write(`channel 0: open failed: connect failed: ${e.code === 'ECONNREFUSED' ? 'Connection refused' : e.message}\\nstdio forwarding failed\\n`); process.exit(255) })",
+        "socket.on('end', () => process.stdout.end(() => process.exit(0)))",
+        "process.stdin.on('end', () => socket.end())",
+        ''
+    ].join('\n'))
     // The host's login shell. A real `-l` would run /etc/profile, whose path_helper puts the system
     // folders before ours — and a real tmux on this Mac would win over the fake one.
     writeFileSync(join(bin, 'fakeshell'), [

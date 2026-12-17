@@ -472,6 +472,21 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'host_api',
+        description:
+            "Call CLI Manager's Control API on another Mac — a host in Settings › Remote hosts that is on (see list_hosts) — over ssh. path is that Mac's own REST route (GET /v1/crons, POST /v1/crons, GET /v1/sessions, …, the same routes this API has); body is the JSON body. That Mac needs CLI Manager running with its Control API on (remote_api_off otherwise). Returns that Mac's status and JSON answer; an error answer comes back as an error with its code.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                host: { type: 'string', description: "The host's id or name in Settings › Remote hosts." },
+                method: { type: 'string', description: 'GET (default), POST, PATCH, PUT or DELETE.' },
+                path: { type: 'string', description: 'The route on that Mac, starting with /v1/ — e.g. /v1/crons or /v1/sessions?scope=all.' },
+                body: { type: 'object', description: 'JSON body for POST, PATCH and PUT.' }
+            },
+            required: ['host', 'path']
+        }
+    },
+    {
         name: 'sessions_from_other_macs',
         description:
             "This Mac's «Sessions from other Macs» switch (Settings › Remote hosts): while on, its terminal host stays up for another Mac's CLI Manager to open sessions in over ssh, and those sessions are listed here under «From other Macs». Without enabled it only reads the switch; with enabled true or false it sets it. Turning it off ends nothing: sessions already running stay.",
@@ -883,6 +898,9 @@ const TOOLS: ToolDefinition[] = [
 
 class InvalidParams extends Error {}
 
+/** How much of a host's non-JSON error answer a tool result shows. */
+const HOST_API_ERROR_TEXT = 2_000
+
 function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     const body: Record<string, unknown> = {}
     if ('name' in args) body.name = args.name
@@ -1169,6 +1187,34 @@ async function callTool(
             return JSON.stringify(service.removeRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'check_host':
             return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
+        case 'host_api': {
+            const host = str(args, 'host', true) ?? ''
+            const body = args.body
+            if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) throw new InvalidParams('body must be an object')
+            const payload = body ? Buffer.from(JSON.stringify(body)) : undefined
+            const answer = await service.forwardToHost(host, {
+                method: str(args, 'method') ?? 'GET',
+                path: str(args, 'path', true),
+                body: payload,
+                contentType: payload ? 'application/json' : undefined,
+                client,
+                signal
+            })
+            const text = answer.body.toString('utf-8')
+            let parsed: unknown = text
+            try {
+                parsed = text ? JSON.parse(text) : null
+            } catch {
+                parsed = text
+            }
+            if (answer.status >= 400) {
+                const remote = (parsed as { error?: { code?: unknown; message?: unknown } } | null)?.error
+                const code = typeof remote?.code === 'string' ? remote.code : 'remote_error'
+                const message = typeof remote?.message === 'string' ? remote.message : text.slice(0, HOST_API_ERROR_TEXT)
+                throw new ControlApiError(answer.status, code, `${host} answered ${answer.status}: ${message}`)
+            }
+            return JSON.stringify({ status: answer.status, body: parsed }, null, 1)
+        }
         case 'sessions_from_other_macs': {
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)

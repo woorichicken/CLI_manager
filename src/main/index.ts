@@ -112,6 +112,7 @@ import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
+import { RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -692,6 +693,13 @@ const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadc
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
 const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
+/** Calls to CLI Manager's Control API on a listed host: tokens kept in memory only, for entries that are on. */
+const remoteControlApi = new RemoteControlApi({
+    sshBinary: remoteSshBinary,
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    thisMac: os.hostname().replace(/\.local$/, ''),
+    liveDestinations: () => remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+})
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
  * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
@@ -872,6 +880,7 @@ const controlApiService = new ControlApiService({
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
+    remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -4678,6 +4687,7 @@ app.whenReady().then(async () => {
         if (merged.enabled === previous.enabled && merged.port === previous.port && running === merged.enabled) {
             return controlApiServer.state()
         }
+        if (!merged.enabled) remoteControlApi.clear()
         return controlApiServer.apply(merged)
     })
 

@@ -12,6 +12,7 @@ import {
     type RemoteHostInputError
 } from '../shared/remoteHosts'
 import type { RemoteHostResult } from './RemoteHostStore'
+import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { newSessionOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
@@ -581,6 +582,8 @@ export interface ControlApiDeps {
         remove(id: string): boolean
     }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
+    /** CLI Manager's Control API on another Mac, over ssh to its destination; `label` is the entry's name. */
+    remoteApi?: (destination: string, label: string, request: RemoteApiRequest) => Promise<RemoteApiResponse>
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
     sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
     /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
@@ -2010,6 +2013,32 @@ export class ControlApiService {
         const destination = remoteHostDestination(entry.target)
         if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
         return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
+    }
+
+    /**
+     * `ANY /v1/hosts/:host/api/<path>` and MCP `host_api`: a call to the Control API of CLI Manager on a host in
+     * Settings › Remote hosts. Only an entry that is on; a destination in no entry is refused (unlike open_session's
+     * `host`). Refusals here run no ssh.
+     */
+    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal }): Promise<RemoteApiResponse> {
+        const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
+        if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
+        if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `The host "${entry.name}" is turned off in Settings › Remote hosts.`)
+        const destination = remoteHostDestination(entry.target)
+        if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
+        const method = input.method.toUpperCase()
+        if (!REMOTE_API_METHODS.has(method)) throw new ControlApiError(400, 'bad_method', `${input.method} is not forwarded: use GET, POST, PATCH, PUT or DELETE.`)
+        const path = remoteApiPath(input.path)
+        if (!path) {
+            throw new ControlApiError(400, 'bad_path', "The path on the host must be its own API's: /v1/… (not /v1/hosts/…/api, which would forward again) or /mcp.")
+        }
+        if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
+        try {
+            return await this.deps.remoteApi(destination, entry.name, { method, path, body: input.body, contentType: input.contentType, client: input.client, signal: input.signal })
+        } catch (error) {
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
     }
 
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {

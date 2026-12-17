@@ -17,6 +17,8 @@ const TOKEN_BYTES = 24
 const TOKEN_STORE_KEY = 'controlApiToken'
 const DISCOVERY_FILE = 'control-api.json'
 const CALLER_SESSION_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+/** `ANY /v1/hosts/:host/api/<the host's own path>` — a call passed on to CLI Manager on that host. */
+const HOST_API_PATTERN = /^\/v1\/hosts\/([^/]+)\/api(\/.*)?$/
 
 type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
 
@@ -276,6 +278,30 @@ export class ControlApiServer {
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
             if (caller) this.options.service.noteCaller(caller)
 
+            const hostApi = HOST_API_PATTERN.exec(url.pathname)
+            if (hostApi) {
+                let ref: string
+                try {
+                    ref = decodeURIComponent(hostApi[1])
+                } catch {
+                    return fail(400, 'bad_path', 'A path segment has a broken %-escape')
+                }
+                const raw = await this.readRawBody(req)
+                const contentType = req.headers['content-type']
+                const answer = await this.options.service.forwardToHost(ref, {
+                    method,
+                    path: `${hostApi[2] ?? ''}${url.search}`,
+                    body: raw.length ? raw : undefined,
+                    contentType: typeof contentType === 'string' ? contentType : undefined,
+                    client: sanitizeClient(req.headers['x-client-name'], 'api'),
+                    signal: abort.signal
+                })
+                if (res.headersSent || res.writableEnded) return
+                res.writeHead(answer.status, { ...answer.headers, 'Content-Length': String(answer.body.length) })
+                res.end(answer.body)
+                return
+            }
+
             if (url.pathname === '/mcp') {
                 if (method !== 'POST') return send(405, undefined, { Allow: 'POST' })
                 const raw = await this.readBody(req)
@@ -331,7 +357,11 @@ export class ControlApiServer {
         }
     }
 
-    private readBody(req: http.IncomingMessage): Promise<string> {
+    private async readBody(req: http.IncomingMessage): Promise<string> {
+        return (await this.readRawBody(req)).toString('utf-8')
+    }
+
+    private readRawBody(req: http.IncomingMessage): Promise<Buffer> {
         return new Promise((resolve, reject) => {
             const chunks: Buffer[] = []
             let size = 0
@@ -344,7 +374,7 @@ export class ControlApiServer {
                 }
                 chunks.push(chunk)
             })
-            req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')))
+            req.on('end', () => resolve(Buffer.concat(chunks)))
             req.on('error', reject)
         })
     }
