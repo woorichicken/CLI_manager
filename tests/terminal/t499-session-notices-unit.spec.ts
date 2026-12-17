@@ -22,7 +22,7 @@ import { NoticeDelivery } from '../../src/main/NoticeDelivery'
 import type { NoticeAttempt } from '../../src/main/ConversationService'
 
 /**
- * T492 — session notices without Electron (decision 0025): how long one lasts, who it reaches (shells never typed
+ * T499 — session notices without Electron (decision 0025): how long one lasts, who it reaches (shells never typed
  * into), the line typed, the store's record (once only, waiting reasons, reads, release, pruning, defensive reads),
  * and the delivery's rules (retry while waiting, never twice, new sessions while it lasts, none after it ends,
  * release only to the chosen sessions).
@@ -47,7 +47,7 @@ function fakeStore(initial: Record<string, unknown> = {}) {
 
 const session = (id: string, extra: Partial<NoticeSessionInfo> = {}): NoticeSessionInfo => ({ id, name: `S ${id}`, workspaceName: 'W', agent: true, ...extra })
 
-test.describe('T492 session notices', () => {
+test.describe('T499 session notices', () => {
     test('how long: today, N days, a date, until released — exactly one, never in the past', () => {
         expect(dayKey(NOW)).toBe(TODAY)
         expect(untilForDays(1, NOW)).toBe(TODAY)

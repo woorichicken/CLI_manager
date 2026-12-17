@@ -29,6 +29,11 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
+- **Teach `clim` session notices** (branch `feat/session-notices-1216`, decision 0025)
+  - **Waits for**: the release that carries `GET /v1/notices` (answers 200 with `notices`; an older app answers 404 `no_route`).
+  - **Do**: in the MacBook skills repo `~/skills/macbook-cc` (the Mac mini only pulls), make the patch again on its latest `main` — the old one (`~/Downloads/_batches/clim-notice-1216/skills-clim-notices.patch`) conflicts in `clim.mjs` and `clim.test.mjs` since `clim settings` (13591cfd). It adds `clim notices` · `clim notice new|list|release|rm|mine` with the minimum app version in its help, and one line to `prompts/session-policy.md`. `SKILL.md` is at 14,925 of 15,000 characters, so shorten another line or move one to `references/app.md` before adding the notice line (`check-skill-size` refuses otherwise). Run `node --test climanager-session/scripts/clim.test.mjs`. The public copy (woorichicken/climanager-session) follows that skill's `references/release.md`.
+  - **Not before**: an older app answers 404, and the session-policy line would tell every session to call a route it does not have.
+
 - **Teach `clim` the settings API** (branch `feat/settings-api-1216`, rule 2026-12-16)
   - **Waits for**: the release that carries `GET /v1/settings` (answers 200 with `keys`; an older app answers 404 `no_route`).
   - **Do**: in the skills repo `climanager-session/scripts/clim.mjs`, add `clim settings` (GET) and `clim settings set <key>=<json> …` (PATCH), with the minimum app version in its help; mention it in that SKILL.md where `other-macs` and `claude-account` are. Sync the public copy the way that skill says.

@@ -5,7 +5,7 @@ import path from 'path'
 import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainWindow, termText, waitForBufferText, writeToTerminal } from './helpers'
 
 /**
- * T493 — session notices in the app (decision 0025), with chat-mock agents in real terminals:
+ * T500 — session notices in the app (decision 0025), with chat-mock agents in real terminals:
  *  · a resting agent gets the notice once, with its deadline in front and the do-not-reply tail
  *  · a working agent gets it after the turn; one with a question open gets it after the answer; one with text in its
  *    input box gets it after the box is emptied — and nothing is typed meanwhile
@@ -17,12 +17,12 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
  *    reached yet gets it, an ended notice reaches nobody
  *  · the Notices tab: header button, the session table, a notice posted from the form goes in, Delete
  *
- * T493_SHOTS=<dir> (+ T493_LABEL) saves the tab's captures.
+ * T500_SHOTS=<dir> (+ T500_LABEL) saves the tab's captures.
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const FIXTURES = path.join(__dirname, 'fixtures/transcripts')
-const LABEL = process.env.T493_LABEL ?? 'run'
+const LABEL = process.env.T500_LABEL ?? 'run'
 const slug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-')
 const pad = (n: number): string => String(n).padStart(2, '0')
 const dayKey = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -35,7 +35,7 @@ test.afterEach(async () => {
 })
 
 async function shot(page: Page, name: string): Promise<void> {
-    const dir = process.env.T493_SHOTS
+    const dir = process.env.T500_SHOTS
     if (!dir) return
     fs.mkdirSync(dir, { recursive: true })
     await page.waitForTimeout(400)
@@ -67,7 +67,7 @@ function sandbox(name: string): Sandbox {
             const transcript = path.join(claudeDir, 'projects', slug(project), `${conversation}.jsonl`)
             fs.mkdirSync(path.dirname(transcript), { recursive: true })
             fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcript)
-            return { id, name: `T493 ${id}`, cliSessionId: conversation, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} ${extra}`.trim() }
+            return { id, name: `T500 ${id}`, cliSessionId: conversation, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} ${extra}`.trim() }
         }
     }
 }
@@ -93,7 +93,7 @@ async function api(home: string): Promise<(method: string, route: string, body?:
 
 const noticeLines = async (page: Page, id: string): Promise<string[]> => (await termText(page, id)).match(NOTICE_LINE) ?? []
 
-test('T493 a notice goes once into each resting agent, waits for work, questions and drafts, never into a shell', async () => {
+test('T500 a notice goes once into each resting agent, waits for work, questions and drafts, never into a shell', async () => {
     test.setTimeout(240_000)
     const box = sandbox('t493')
     const rest = box.agent('rest', '00000000-0000-4000-8000-0000000493a1', '--work-ms 300')
@@ -101,7 +101,7 @@ test('T493 a notice goes once into each resting agent, waits for work, questions
     const asker = box.agent('asker', '00000000-0000-4000-8000-0000000493a3', '--work-ms 300')
     const draft = box.agent('draft', '00000000-0000-4000-8000-0000000493a4', '--work-ms 300')
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t493', name: 'T493 project', path: box.project, sessions: [rest, busy, asker, draft, { id: 'shell', name: 'T493 shell' }] }],
+        [{ id: 'w-t493', name: 'T500 project', path: box.project, sessions: [rest, busy, asker, draft, { id: 'shell', name: 'T500 shell' }] }],
         { settings: { controlApi: { enabled: true, port: 0 } }, env: box.env }
     )
     const { app, page } = result
@@ -116,8 +116,8 @@ test('T493 a notice goes once into each resting agent, waits for work, questions
     await waitForBufferText(page, 'asker', 'Do you want to proceed?', 10_000)
     await writeToTerminal(page, 'draft', 'half typed')
     await waitForBufferText(page, 'draft', 'half typed', 10_000)
-    await writeToTerminal(page, 'shell', 'echo T493-SHELL-READY\r')
-    await waitForBufferText(page, 'shell', 'T493-SHELL-READY', 10_000)
+    await writeToTerminal(page, 'shell', 'echo T500-SHELL-READY\r')
+    await waitForBufferText(page, 'shell', 'T500-SHELL-READY', 10_000)
 
     const posted = await call('POST', '/v1/notices', { text: 'Use the work account today', to: { all: true }, days: 1 })
     expect(posted.status).toBe(201)
@@ -196,13 +196,13 @@ test('T493 a notice goes once into each resting agent, waits for work, questions
     expect((await call('GET', '/v1/notices')).json.notices).toEqual([])
 })
 
-test('T493 an agent that gives the line back after a turn without an answer got it once (e901c83a)', async () => {
+test('T500 an agent that gives the line back after a turn without an answer got it once (e901c83a)', async () => {
     test.setTimeout(120_000)
-    const box = sandbox('t493-giveback')
+    const box = sandbox('t500-giveback')
     // OpenCode 2.5.1 at its provider's limit: the turn ends at once and the words go back into the input
     const giver = box.agent('giver', '00000000-0000-4000-8000-0000000493b1', '--work-ms 300 --give-back 1')
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t493g', name: 'T493 give back', path: box.project, sessions: [giver] }],
+        [{ id: 'w-t493g', name: 'T500 give back', path: box.project, sessions: [giver] }],
         { settings: { controlApi: { enabled: true, port: 0 } }, env: box.env }
     )
     const { page } = result
@@ -218,7 +218,7 @@ test('T493 an agent that gives the line back after a turn without an answer got 
     expect(row.state).toBe('sent')
 })
 
-test('T493 after a restart: a session already reached is not typed again, a new one is, an ended notice reaches nobody', async () => {
+test('T500 after a restart: a session already reached is not typed again, a new one is, an ended notice reaches nobody', async () => {
     test.setTimeout(150_000)
     const box = sandbox('t493r')
     const old = box.agent('old', '00000000-0000-4000-8000-0000000493b1', '--work-ms 300')
@@ -227,7 +227,7 @@ test('T493 after a restart: a session already reached is not typed again, a new 
     yesterday.setDate(yesterday.getDate() - 1)
     const now = Date.now()
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t493r', name: 'T493 restart', path: box.project, sessions: [old, fresh] }],
+        [{ id: 'w-t493r', name: 'T500 restart', path: box.project, sessions: [old, fresh] }],
         {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: box.env,
@@ -258,26 +258,26 @@ test('T493 after a restart: a session already reached is not typed again, a new 
     await expect(tab.locator('[data-notice="n-live"] [data-notice-release-open]')).toHaveCount(1)
 })
 
-test('T493 the Notices tab: header button, the session table, a notice posted from the form, Delete', async () => {
+test('T500 the Notices tab: header button, the session table, a notice posted from the form, Delete', async () => {
     test.setTimeout(150_000)
     const box = sandbox('t493ui')
     const worker = box.agent('worker', '00000000-0000-4000-8000-0000000493c1', '--work-ms 300')
     const other = box.agent('other', '00000000-0000-4000-8000-0000000493c2', '--work-ms 300')
     result = await launchAppWithWorkspaces(
-        [{ id: 'w-t493ui', name: 'T493 tab', path: box.project, sessions: [worker, other, { id: 'shell', name: 'T493 shell' }] }],
+        [{ id: 'w-t493ui', name: 'T500 tab', path: box.project, sessions: [worker, other, { id: 'shell', name: 'T500 shell' }] }],
         { settings: { controlApi: { enabled: true, port: 0 } }, env: box.env }
     )
     const { app, page } = result
     await resizeMainWindow(app, 1280, 800)
     for (const id of ['worker', 'other']) await waitForBufferText(page, id, 'Claude Code (mock)', 20_000)
-    await page.getByText('T493 worker', { exact: true }).first().click()
+    await page.getByText('T500 worker', { exact: true }).first().click()
 
     await page.locator('[data-notices-button]').click()
     const tab = page.locator('[data-notices-page][data-active="true"]')
     await expect(tab).toBeVisible()
     await expect(page.locator('[data-page-tab="app:notices"]')).toHaveAttribute('data-active', 'true')
     await expect(tab.locator('[data-notices-empty]')).toBeVisible()
-    await shot(page, 't493-1-empty')
+    await shot(page, 't500-1-empty')
 
     await tab.locator('[data-notice-new]').click()
     await tab.locator('[data-notice-text]').fill('Only the worker: today the work account')
@@ -285,7 +285,7 @@ test('T493 the Notices tab: header button, the session table, a notice posted fr
     await tab.locator('[data-notice-choice="worker"] input').check()
     await expect(tab.locator('[data-notice-choice="shell"]')).toContainText('shell, skipped')
     await expect(tab.locator('[data-notice-preview]')).toHaveText(`[Notice · until ${dayKey(new Date()).slice(5)}]`)
-    await shot(page, 't493-2-form')
+    await shot(page, 't500-2-form')
     // Days the API would refuse are refused here too, never posted as something else (QA 12-17: 0 became Today only)
     await tab.locator('[data-notice-length="days"]').click()
     for (const value of ['0', '', '367']) {
@@ -315,13 +315,13 @@ test('T493 the Notices tab: header button, the session table, a notice posted fr
     await call('GET', '/v1/notices?mine=1', undefined, 'other')
     await expect(all.locator('[data-notice-session="other"]')).toHaveAttribute('data-state', 'read', { timeout: 5_000 })
     await expect(all.locator('[data-notice-session="other"] [data-notice-session-state]')).toContainText('Read')
-    await shot(page, 't493-3-table')
+    await shot(page, 't500-3-table')
 
     // Release from the tab: tell the worker only
     await all.locator('[data-notice-release-open]').click()
     await all.locator('[data-notice-release-choice="worker"] input').check()
     await all.locator('[data-notice-release-text]').fill('Back to personal')
-    await shot(page, 't493-4-release')
+    await shot(page, 't500-4-release')
     await all.locator('[data-notice-release-confirm]').click()
     await waitForBufferText(page, 'worker', '[Notice released] Back to personal', 15_000)
     await expect(all).toHaveAttribute('data-notice-status', 'released')
