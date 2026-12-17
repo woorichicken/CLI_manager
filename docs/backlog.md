@@ -19,6 +19,22 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 폰 — 다른 세션 알림(droplet)이 Chat 첫 줄을 6초 덮는다
+- Discovered: 2026-12-17 mobile-ux-1217 — T498 캡처 `before-02-chat-bottom`·`-03-chat-top`·`-15-offline`.
+- Evidence: `phone-droplet` 이 머리 바로 아래 위에 떠(오버레이) 대화 맨 위 말풍선·끊김 띠를 `DROPLET_HOLD_MS`(6초) 동안 가린다. 누르면 그 세션으로, ✕ 로 닫힌다.
+- Why deferred: 6초 뒤 사라지고 ✕ 가 있다. 이번 범위(답하기·끊김 표시)와 다른 자리 문제.
+- Trigger: 「알림이 글을 가린다」 제보 한 건, 또는 끊김 띠가 알림에 가려 놓친 일.
+- Fix direction: 알림을 머리 아래 흐름에 넣어(내용을 밀어 내림) 덮지 않거나, 끊김 띠가 있을 때는 알림을 그 아래에 둔다. 390 캡처로 전후.
+- Owner: 없음
+
+### 폰 — Terminal 보기가 Mac 크기로 줄어 위쪽이 비고 글자가 작다
+- Discovered: 2026-12-17 mobile-ux-1217 — T498 `before-10-terminal`(103×41)·`-11-shell`(112×41).
+- Evidence: 폭 맞춤이라 글자가 약 7px, 41줄 중 쓴 줄은 아래 몇 줄인데 위 2/3 가 빈 칸으로 남는다. 결정 0009 가 폰의 터미널 크기 바꾸기를 막아 다시 그릴 수 없다.
+- Why deferred: 크기는 결정 0009 몫. 읽기는 Chat 과 `phone-terminal-fit`(가로 밀기)·확대로 한다.
+- Trigger: 폰 Terminal 을 읽기 어렵다는 제보, 또는 0009 를 다시 볼 때.
+- Fix direction: 빈 위쪽을 접고(마지막 내용 줄까지만 높이) 셸 세션은 확대 모드를 기본으로. 크기 자체는 결정부터.
+- Owner: 없음
+
 ### Control API — 작업 세션을 연 팀장과 Tree에 표시할 부모를 구분
 - Discovered: 2026-12-17 Chat 피드백을 대화 세션에서 팀장에게 맡김. 작업 세션 6개가 요청 대화와 같은 깊이에 놓여 대화 아래에서는 보이지 않았다.
 - Evidence: `src/main/ControlApiService.ts`의 세션 생성은 `X-Caller-Session`으로 연 쪽을 기록한다. 결정 0020에 따라 입력·조회는 관계를 만들지 않는다. 지금은 생성 뒤 `POST /v1/sessions/:id/relations`로 부모를 추가하고 자식 쪽을 다시 읽어야 한다. 중간에 실패하면 세션만 열릴 수 있다. 호출자 환경변수가 없는 Codex에서는 대화 ID로 앱 세션을 찾을 방법도 필요하다.

@@ -167,6 +167,7 @@ export interface TerminalSnapshot {
 
 export class TerminalMirror {
     private readonly mirrors = new Map<string, Mirror>()
+    private readonly parsedListeners = new Set<(id: string) => void>()
 
     /**
      * The program in a terminal deleted its scrollback (CSI 3 J). Read from the
@@ -203,7 +204,7 @@ export class TerminalMirror {
             if (!mirror) return
             mirror.lastOutputAt = this.now()
             mirror.outputCount++
-            mirror.term.write(data)
+            mirror.term.write(data, this.parsedListeners.size > 0 ? () => this.notifyParsed(id) : undefined)
         })
         terminals.events.on('exited', (id) => {
             const mirror = this.mirrors.get(id)
@@ -771,6 +772,16 @@ export class TerminalMirror {
     /** Every mirrored terminal id. */
     ids(): string[] {
         return [...this.mirrors.keys()]
+    }
+
+    /** xterm calls a write's callback once that chunk is parsed, before the next: the screen shows it and nothing after. */
+    onParsed(listener: (id: string) => void): () => void {
+        this.parsedListeners.add(listener)
+        return () => this.parsedListeners.delete(listener)
+    }
+
+    private notifyParsed(id: string): void {
+        for (const listener of this.parsedListeners) listener(id)
     }
 
     /**

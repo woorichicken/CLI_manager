@@ -169,6 +169,7 @@ export function PhoneApp() {
     const [fallbackMac, setFallbackMac] = useState<PhoneMac | null>(null)
     /** back on the page after a while away: the list and chat are being read again (e05bf978) */
     const [refreshing, setRefreshing] = useState(false)
+    const refreshTicket = useRef(0)
     const wide = useWide()
     const chatSettings = usePhoneChatSettings()
     const edge = useRef<{ x: number; y: number } | null>(null)
@@ -323,6 +324,7 @@ export function PhoneApp() {
             hiddenAt = null
             if (!away) return
             setRefreshing(true)
+            const ticket = ++refreshTicket.current
             const shown = Date.now()
             void getMe()
                 .then((next) => {
@@ -341,7 +343,11 @@ export function PhoneApp() {
                     if (!stopped) setOffline(true)
                 })
                 // long enough to be seen, not a flicker
-                .finally(() => window.setTimeout(() => !stopped && setRefreshing(false), Math.max(0, REFRESH_MIN_MS - (Date.now() - shown))))
+                .finally(() =>
+                    window.setTimeout(() => {
+                        if (ticket === refreshTicket.current) setRefreshing(false)
+                    }, Math.max(0, REFRESH_MIN_MS - (Date.now() - shown)))
+                )
         }
         document.addEventListener('visibilitychange', visibility)
         window.addEventListener('pageshow', visibility)

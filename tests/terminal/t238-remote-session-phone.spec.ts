@@ -145,7 +145,7 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
     // Opens in Chat: the host's conversation through the Mac's copy; sending goes to the host.
     await tap(cdp, phone, row)
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-lens', 'chat', { timeout: 10_000 })
-    await expect(phone.locator('[data-testid="phone-session-title"] [data-testid="phone-host-tag"]')).toHaveText('fakehost')
+    await expect(phone.locator('[data-testid="phone-header-status"] [data-testid="phone-host-tag"]')).toHaveText('fakehost')
     const chat = phone.getByTestId('chat-view')
     await chat.getByTestId('chat-composer').fill('hello from the phone')
     await tap(cdp, phone, '[data-testid="chat-send"]')
@@ -160,7 +160,7 @@ test('T238 phone: the host tag on the row and header, Chat read from the host an
     process.kill(pane, 'SIGKILL')
     await expect.poll(async () => (await phone.evaluate(async () => ((await (await fetch('/api/phone/sessions')).json()) as { sessions: PhoneSession[] }).sessions))
         .find((s) => s.id === 's-t238-remote')?.hostState, { timeout: 20_000 }).toBe('waiting')
-    await expect(phone.locator('[data-testid="phone-session-title"] [data-testid="phone-host-tag"]')).toHaveAttribute('data-remote-state', 'waiting', { timeout: 20_000 })
+    await expect(phone.locator('[data-testid="phone-header-status"] [data-testid="phone-host-tag"]')).toHaveAttribute('data-remote-state', 'waiting', { timeout: 20_000 })
     await shot(phone, 'phone-waiting')
     fs.rmSync(path.join(box.root, 'ssh-hold'))
 })

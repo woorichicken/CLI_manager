@@ -22,7 +22,7 @@ import type {
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy, screenShowsCodexPrompt, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -71,6 +71,15 @@ const OPENCODE_SECOND_ESC_MS = 1_000
 const OPENCODE_SECOND_ESC_POLL_MS = 50
 /** Between the keys of a card's answer, as the Control API spaces keys. */
 const KEY_GAP_MS = 60
+const ANSWER_HOLD_MS = 30_000
+const ANSWER_WATCH_MS = 250
+
+type AnsweredQuestion = { question: string; at: number; seenAt: number; watch?: ReturnType<typeof setInterval> }
+
+/** A question's words and options — not which option is highlighted: the answer's own keys move that. */
+function questionOf(menu: PromptMenu): string {
+    return JSON.stringify([menu.agent, menu.kind, menu.question, menu.context, menu.options.map((option) => option.label), menu.steps?.map((step) => step.label) ?? null])
+}
 /**
  * Before a card's Enter (or its typed answer) the screen must show the option it meant highlighted.
  * The agent draws a moved highlight a little after the key: read again every CONFIRM_POLL_MS until
@@ -174,6 +183,8 @@ export interface ConversationMirror {
     lastOutputAt(id: string): number
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
+    /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
+    onParsed?(listener: (id: string) => void): () => void
     hasExited(id: string): boolean
     showsAwaitingInput(id: string): boolean
     /** TerminalMirror.asksQuestion — the Chat's own, stricter test; showsAwaitingInput without it */
@@ -231,6 +242,8 @@ export interface ConversationServiceDeps {
     openFork?(input: ForkOpenInput): Promise<ForkOpenResult>
     /** Tests shrink it; the app uses IDLE_KEEP_MS. */
     idleKeepMs?: number
+    /** Tests shrink it; the app uses ANSWER_HOLD_MS. */
+    answerHoldMs?: number
     /** The user turns the Control API typed, marked `via` (ApiInputLog.mark). Absent: none are marked. */
     markApiTurns?(sessionId: string, turns: ConversationTurn[]): ConversationTurn[]
     /**
@@ -323,11 +336,11 @@ export class ConversationService {
      */
     private readonly lanes = new Map<string, Promise<void>>()
     /**
-     * The card last answered per session, and the output time when its keys went: until the
-     * terminal prints again, the same menu on screen is the one already answered (the agent has
-     * not read the keys yet).
+     * The question last answered per session. Until the screen is seen without it, the same question
+     * on screen is the one already answered — output above the dialog (a background agent's row, a
+     * spinner) is not a new question. Held ANSWER_HOLD_MS at most: keys the agent never took.
      */
-    private readonly lastAnswer = new Map<string, { signature: string; outputAt: number }>()
+    private readonly lastAnswer = new Map<string, AnsweredQuestion>()
     /**
      * Paths in tool outputs read whole, by session and output: links on the page that the turns do not hold. They
      * count only while that tool is in the chat — a `/resume` or a rewind takes it away, and its links with it.
@@ -347,7 +360,11 @@ export class ConversationService {
     private timer: NodeJS.Timeout | null = null
     private polling = false
 
-    constructor(private readonly deps: ConversationServiceDeps) {}
+    constructor(private readonly deps: ConversationServiceDeps) {
+        deps.mirror.onParsed?.((id) => {
+            if (this.lastAnswer.has(id)) this.lookForAnsweredQuestion(id)
+        })
+    }
 
     subscribe(sessionId: string): void {
         const entry = this.entry(sessionId)
@@ -396,7 +413,7 @@ export class ConversationService {
         this.watched.delete(sessionId)
         this.unsent.delete(sessionId)
         this.briefedThreads.delete(sessionId)
-        this.lastAnswer.delete(sessionId)
+        this.letAnswerGo(sessionId)
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
         this.deps.reader.forget(sessionId)
@@ -1262,9 +1279,7 @@ export class ConversationService {
         const driven = drivenAgentOf(this.deps.session(sessionId))
         // agy's and OpenCode's dialogs have no card yet (no reader for them): answered in the terminal
         const current = readsOnly(agentOf(this.deps.session(sessionId))) ? null : readPrompt(this.deps.mirror.screen(sessionId), driven ?? 'claude')
-        const answered = this.lastAnswer.get(sessionId)
-        // the same menu with nothing printed since its answer went: the agent has not read those keys yet
-        const alreadyAnswered = answered?.signature === answer.signature && answered.outputAt === this.deps.mirror.lastOutputAt(sessionId)
+        const alreadyAnswered = current !== null && this.stillAnswered(sessionId, current)
         if (!current || current.signature !== answer.signature || alreadyAnswered) {
             const entry = this.entry(sessionId)
             await this.refreshScreen(sessionId, entry, true)
@@ -1280,7 +1295,7 @@ export class ConversationService {
             if (error instanceof PromptAnswerError) return { status: 'rejected', reason: 'bad_answer', message: error.message }
             throw error
         }
-        this.lastAnswer.set(sessionId, { signature: current.signature, outputAt: this.deps.mirror.lastOutputAt(sessionId) })
+        this.holdAnswer(sessionId, current)
         const entry = this.entry(sessionId)
         entry.sending = true
         const target = confirmTarget(current, answer)
@@ -1295,7 +1310,7 @@ export class ConversationService {
                 // outside this lane) may have moved the highlight between ours. Enter only on the option meant.
                 if (!moves && !confirmed) {
                     if (!(await this.highlightsOption(sessionId, current, target))) {
-                        this.lastAnswer.delete(sessionId)
+                        this.letAnswerGo(sessionId)
                         const entry = this.entry(sessionId)
                         await this.refreshScreen(sessionId, entry, true)
                         this.bump(sessionId, entry)
@@ -1506,7 +1521,9 @@ export class ConversationService {
         if (agentOf(this.deps.session(sessionId)) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
         await this.deps.mirror.flush(sessionId)
-        const box = this.deps.mirror.inputBox(sessionId)
+        const mirror = this.deps.mirror
+        if (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)) return { status: 'empty' }
+        const box = mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
@@ -1534,6 +1551,57 @@ export class ConversationService {
     }
 
     /** Lets go of a session nobody watches — after IDLE_KEEP_MS, if nobody came back for it by then. */
+    private holdAnswer(sessionId: string, menu: PromptMenu): void {
+        this.letAnswerGo(sessionId)
+        const held: AnsweredQuestion = { question: questionOf(menu), at: Date.now(), seenAt: this.outputMark(sessionId) }
+        if (!this.deps.mirror.onParsed) {
+            held.watch = setInterval(() => {
+                if (this.lastAnswer.get(sessionId) !== held) return
+                const mark = this.outputMark(sessionId)
+                if (mark === held.seenAt) return
+                held.seenAt = mark
+                this.lookForAnsweredQuestion(sessionId)
+            }, ANSWER_WATCH_MS)
+            held.watch.unref?.()
+        }
+        this.lastAnswer.set(sessionId, held)
+    }
+
+    /**
+     * Lets the answered question go once the screen shows the agent past it: another question, or no question
+     * with the agent at work or at its input box. A screen with neither is a dialog half redrawn (its frame
+     * split across chunks), not the question gone.
+     */
+    private lookForAnsweredQuestion(sessionId: string): void {
+        const held = this.lastAnswer.get(sessionId)
+        if (!held) return
+        const rows = this.deps.mirror.screen(sessionId)
+        const shown = readPrompt(rows, drivenAgentOf(this.deps.session(sessionId)) ?? 'claude')
+        const gone = shown ? questionOf(shown) !== held.question : screenShowsBusy(rows) || screenShowsInputBox(rows) || screenShowsCodexPrompt(rows)
+        if (gone) this.letAnswerGo(sessionId)
+    }
+
+    private stillAnswered(sessionId: string, current: PromptMenu): boolean {
+        const held = this.lastAnswer.get(sessionId)
+        if (!held) return false
+        if (Date.now() - held.at >= (this.deps.answerHoldMs ?? ANSWER_HOLD_MS)) {
+            this.letAnswerGo(sessionId)
+            return false
+        }
+        return questionOf(current) === held.question
+    }
+
+    private letAnswerGo(sessionId: string): void {
+        const held = this.lastAnswer.get(sessionId)
+        if (held?.watch) clearInterval(held.watch)
+        this.lastAnswer.delete(sessionId)
+    }
+
+    private outputMark(sessionId: string): number {
+        const mirror = this.deps.mirror
+        return mirror.outputCount ? mirror.outputCount(sessionId) : mirror.lastOutputAt(sessionId)
+    }
+
     private dropIfIdle(sessionId: string, entry: Watched): void {
         if (!this.idle(entry)) return
         if (entry.idleTimer) clearTimeout(entry.idleTimer)
