@@ -76,14 +76,34 @@ export function botExists(root: string, name: string): boolean {
 }
 
 /** Bot names under the root, sorted. A missing root is no bots. */
-export function listBotNames(root: string): string[] {
+export function listBotNames(root: string, now = Date.now()): string[] {
     let names: string[]
     try {
         names = readdirSync(root)
     } catch {
         return []
     }
+    removeStaleStaging(root, names, now)
     return names.filter((name) => botExists(root, name)).sort()
+}
+
+/** createBotHome's own working folder: `.new-<bot name>-<12 hex>`. */
+const STAGING_NAME = /^\.new-[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{12}$/
+/** A working folder this old was left by a creation that never finished (the app was killed while writing). */
+export const STAGING_STALE_MS = 10 * 60 * 1000
+
+function removeStaleStaging(root: string, names: string[], now: number): void {
+    for (const name of names) {
+        if (!STAGING_NAME.test(name)) continue
+        const path = join(root, name)
+        try {
+            const entry = lstatSync(path)
+            if (!entry.isDirectory() || now - entry.mtimeMs < STAGING_STALE_MS) continue
+            rmSync(path, { recursive: true, force: true })
+        } catch {
+            // gone already, or not ours to read
+        }
+    }
 }
 
 export type CreateBotResult =
@@ -107,13 +127,15 @@ function soulTemplate(name: string): string {
 /**
  * Makes a bot's home: the folder, SOUL.md (the given text or a short template), an empty MEMORY.md, and
  * bot.json when a command is given. An existing folder of that name is refused — it is the person's.
- * The files are written in a hidden folder beside it and the folder renamed into place, so a failure halfway
- * leaves no half home that reads as a bot.
+ * The files are written in a hidden folder beside it; the name is then claimed with mkdir (which never takes a
+ * folder someone else made meanwhile — that is `bot_exists`) and the files moved in, SOUL.md last, so a failure
+ * halfway leaves no half home that reads as a bot.
  */
 export function createBotHome(
     root: string,
     input: { name: unknown; soul?: unknown; command?: unknown },
-    write: (file: string, body: string) => void = (file, body) => writeFileSync(file, body)
+    write: (file: string, body: string) => void = (file, body) => writeFileSync(file, body),
+    beforeClaim: () => void = () => undefined
 ): CreateBotResult {
     if (!isBotName(input.name)) {
         return { ok: false, code: 'bad_name', message: 'name must be lowercase letters, digits and dashes (1–32, starting with a letter or digit).' }
@@ -136,8 +158,14 @@ export function createBotHome(
         command = input.command.trim()
     }
     const home = botHome(root, input.name)
-    if (entryExists(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
+    const taken: CreateBotResult = { ok: false, code: 'bot_exists', message: `${home} already exists.` }
+    if (entryExists(home)) return taken
     mkdirSync(root, { recursive: true })
+    try {
+        removeStaleStaging(root, readdirSync(root), Date.now())
+    } catch {
+        // the root could not be listed: nothing to tidy
+    }
     const staging = join(root, `.new-${input.name}-${randomBytes(6).toString('hex')}`)
     mkdirSync(staging)
     try {
@@ -145,8 +173,20 @@ export function createBotHome(
         write(join(staging, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
         write(join(staging, BOT_MEMORY_FILE), '')
         if (command) write(join(staging, BOT_CONFIG_FILE), `${JSON.stringify({ command }, null, 2)}\n`)
-        if (entryExists(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
-        renameSync(staging, home)
+        beforeClaim()
+        try {
+            mkdirSync(home)
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST') return taken
+            throw error
+        }
+        try {
+            const files = [BOT_MEMORY_FILE, ...(command ? [BOT_CONFIG_FILE] : []), BOT_SOUL_FILE]
+            for (const file of files) renameSync(join(staging, file), join(home, file))
+        } catch (error) {
+            rmSync(home, { recursive: true, force: true })
+            throw error
+        }
     } finally {
         rmSync(staging, { recursive: true, force: true })
     }

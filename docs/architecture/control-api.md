@@ -406,7 +406,7 @@ A bot is a **home folder** — decision [0027](../decisions/0027-a-bot-is-its-ho
 | Method | Path | Body | Result |
 |---|---|---|---|
 | GET | `/v1/bots` | — | `{ root, bots: [{ name, home, sessionId, openItems, needsYou, memory }] }`, by name — `memory` as below, null when the home's files cannot be read (a link) |
-| POST | `/v1/bots` | `{ name, soul?, command? }` | `201 { bot }` — the files are written in a hidden folder beside it and renamed into place, so a failure leaves no half home. `400 bad_name` · `400 bad_request` (soul > 20,000, a command that is not one program and plain arguments ≤ 200) · `409 bot_exists` (the folder is there) |
+| POST | `/v1/bots` | `{ name, soul?, command? }` | `201 { bot }` — the files are written in a hidden folder beside it (`.new-<name>-<12 hex>`; one left by a creation killed halfway is removed after 10 minutes, by the next list or creation), then the name is claimed with `mkdir` — a folder someone made meanwhile, empty or not, is never taken over (`409 bot_exists`) — and the files moved in, SOUL.md last. `400 bad_name` · `400 bad_request` (soul > 20,000, a command that is not one program and plain arguments ≤ 200) · `409 bot_exists` (the folder is there) |
 | POST | `/v1/bots/:name/wake` | `{ prompt }` | `{ status, sessionId, promptSent, note? }`. `404 bot_not_found` · `400` · the input refusals (`409 awaiting_input`, `409 input_busy`, `exited`, …) · `409 not_started` |
 | POST | `/v1/sessions/:id/bot` | `{ bot: "<name>" \| null }` | The session. `409 bot_has_session` · `404 bot_not_found` · `404 not_found` |
 | GET | `/v1/bots/:name/memory` | — | `{ memory: { lines, tidiedAt, canUndo, changedSinceTidy, lastRefusal } }` — `lines` are MEMORY.md's non-blank lines; `tidiedAt` the last tidy-up still in place |

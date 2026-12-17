@@ -640,12 +640,12 @@ test.describe('T570 bots', () => {
         const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
         const written: string[] = []
         let flushes = 0
-        let onSecondFlush: () => void = () => {}
+        let onThirdFlush: () => void = () => {}
         let typed = ''
         const mirror = new Proxy({
             flush: async () => {
                 flushes++
-                if (flushes === 2) onSecondFlush()
+                if (flushes === 3) onThirdFlush()
             },
             inputBox: () => ({ typed, suggestion: '' }),
             showsAwaitingInput: () => false,
@@ -660,8 +660,9 @@ test.describe('T570 bots', () => {
         } as unknown as ControlApiDeps)
         const typeAndSubmit = (input: Record<string, unknown>): Promise<boolean> => api['typeAndSubmit'](sessionId, { text: 'wake up', submit: true, ...input })
 
+        // flushes: 1 the first look · 2 paste placeholders · 3 the last look, right before the keys
         // someone types while the wake waits (after the first look): nothing is typed
-        onSecondFlush = () => { typed = 'half typed' }
+        onThirdFlush = () => { typed = 'half typed' }
         await expect(typeAndSubmit({ refuseDraft: true })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
         expect(written).toEqual([])
 
@@ -669,13 +670,13 @@ test.describe('T570 bots', () => {
         flushes = 0
         typed = ''
         let wanted = true
-        onSecondFlush = () => { wanted = false }
+        onThirdFlush = () => { wanted = false }
         await expect(typeAndSubmit({ refuseDraft: true, stillWanted: () => wanted })).rejects.toMatchObject({ status: 409, code: 'superseded' })
         expect(written).toEqual([])
 
         // nothing changed: typed and Enter pressed
         flushes = 0
-        onSecondFlush = () => {}
+        onThirdFlush = () => {}
         expect(await typeAndSubmit({ refuseDraft: true, stillWanted: () => true })).toBe(true)
         expect(written).toEqual(['wake up', '\r'])
     })
@@ -702,5 +703,75 @@ test.describe('T570 bots', () => {
             expect(createBotHome(tempDir(), { name: 'ops', command }), JSON.stringify(command)).toMatchObject({ ok: false, code: 'bad_request' })
         }
         expect(isBotCommand('  claude   --model opus  ')).toBe(true)
+    })
+
+    test('review 3-① — a home someone makes right after the last check is never taken over: 409 bot_exists, empty or full', () => {
+        for (const fill of [false, true]) {
+            const root = tempDir()
+            const home = path.join(root, 'ops')
+            let claimed = false
+            const result = createBotHome(root, { name: 'ops', soul: 'mine' }, undefined, () => {
+                claimed = true
+                fs.mkdirSync(home)
+                if (fill) fs.writeFileSync(path.join(home, 'theirs.txt'), 'theirs\n')
+            })
+            expect(claimed).toBe(true)
+            expect(result).toMatchObject({ ok: false, code: 'bot_exists' })
+            expect(fs.readdirSync(home)).toEqual(fill ? ['theirs.txt'] : [])
+            expect(fs.readdirSync(root)).toEqual(['ops'])
+        }
+    })
+
+    test('review 3-② — a mark change that took a stale lane looks again: a session a wake is typing into is not moved under it', async () => {
+        const h = harness()
+        for (const name of ['alpha', 'beta', 'gamma']) createBotHome(h.root, { name })
+        h.sessions.push({ id: 's', bot: 'alpha' })
+        const send = h.bots['deps'].send
+        const botWhileTyping: Array<string | undefined> = []
+        h.bots['deps'].send = async (...args) => {
+            await new Promise((r) => setTimeout(r, 40))
+            botWhileTyping.push(h.sessions.find((x) => x.id === args[0])?.bot)
+            return send(...args)
+        }
+        const waking = h.bots.wake('alpha', 'one', 'api', { client: 't570' })
+        const toBeta = h.bots.setSessionBot('s', 'beta')
+        const wakeBeta = h.bots.wake('beta', 'two', 'api', { client: 't570' })
+        const toGamma = h.bots.setSessionBot('s', 'gamma')
+        expect(await waking).toMatchObject({ status: 'typed', sessionId: 's' })
+        expect(await toBeta).toEqual({ sessionId: 's', bot: 'beta' })
+        expect(await wakeBeta).toMatchObject({ status: 'typed', sessionId: 's' })
+        expect(await toGamma).toEqual({ sessionId: 's', bot: 'gamma' })
+        expect(botWhileTyping).toEqual(['alpha', 'beta'])
+        expect(h.sessions.find((x) => x.id === 's')?.bot).toBe('gamma')
+    })
+
+    test('review 3-③ — a working folder left by a creation that never finished is removed once stale; nothing else is touched', () => {
+        const root = tempDir()
+        const outside = tempDir()
+        fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep\n')
+        const stale = path.join(root, '.new-ops-0123456789ab')
+        const fresh = path.join(root, '.new-ops-ba9876543210')
+        const linked = path.join(root, '.new-lnk-aaaaaaaaaaaa')
+        const other = path.join(root, '.new-notours')
+        for (const dir of [stale, fresh, other]) {
+            fs.mkdirSync(dir)
+            fs.writeFileSync(path.join(dir, 'SOUL.md'), 'x\n')
+        }
+        fs.symlinkSync(outside, linked)
+        const old = new Date(Date.now() - 11 * 60 * 1000)
+        for (const dir of [stale, other]) fs.utimesSync(dir, old, old)
+        fs.lutimesSync(linked, old, old)
+        expect(listBotNames(root)).toEqual([])
+        expect(fs.existsSync(stale)).toBe(false)
+        expect(fs.existsSync(fresh)).toBe(true)
+        expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true)
+        expect(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf-8')).toBe('keep\n')
+        expect(fs.existsSync(other)).toBe(true)
+        // making a bot tidies the same way
+        const old2 = new Date(Date.now() - 11 * 60 * 1000)
+        fs.utimesSync(fresh, old2, old2)
+        expect(createBotHome(root, { name: 'ops' })).toMatchObject({ ok: true })
+        expect(fs.existsSync(fresh)).toBe(false)
+        expect(fs.readdirSync(root).sort()).toEqual(['.new-lnk-aaaaaaaaaaaa', '.new-notours', 'ops'])
     })
 })

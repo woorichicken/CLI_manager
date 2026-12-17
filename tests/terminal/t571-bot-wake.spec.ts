@@ -21,10 +21,13 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, toggleSideb
  *    session then gets «[Item #1 «Pick» answered] blue» and the answer's wake reads `typed`.
  * 7. The bot's shell exited: a wake closes that session and resumes the bot in a new one (no 409).
  * 8. Text someone left in the bot's input box: a wake refuses with 409 input_busy and types nothing.
+ * 9. A new or resumed bot session whose box starts with text (CHAT_MOCK_DRAFT_FILE): the wake is 409 input_busy over HTTP and
+ *    an error from the MCP tool; the first message is not typed.
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const BOT = 'scout'
+const DRAFT_CONVERSATION = '7d3c2b1a-0f9e-4d8c-9b7a-6e5f4d3c2b1a'
 const PREAMBLE_START = `You are ${BOT}, a bot in CLI Manager.`
 
 interface Discovery { url: string; token: string }
@@ -89,11 +92,12 @@ test.describe('T571 bot wake', () => {
         const transcripts = path.join(claudeDir, 'projects', botHome.replace(/[^A-Za-z0-9]/g, '-'))
         fs.mkdirSync(transcripts, { recursive: true })
         const agent = path.join(bin, 'claude')
+        const draftFile = path.join(bin, 'draft.txt')
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
 
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T571WS', path: person, sessions: [{ id: 't571-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000' }
+            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000', CHAT_MOCK_DRAFT_FILE: draftFile }
         })
         const c = ctx
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
@@ -205,5 +209,35 @@ test.describe('T571 bot wake', () => {
         await expect.poll(() => outputOf(last), { timeout: 15_000 }).not.toContain('half typed')
         expect((await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'do not mix' })).json).toMatchObject({ status: 'typed', sessionId: last })
         await expect.poll(() => outputOf(last), { timeout: 30_000 }).toContain('ANSWER[2]: do not mix')
+
+        // 9. a new session whose input box already holds text (the agent starts with a draft): its first message is
+        //    refused, and the wake answers 409 input_busy — over HTTP and as an MCP tool error; the same on resume
+        fs.writeFileSync(draftFile, 'held\n')
+        const drafty = await api('POST', '/v1/bots', { name: 'drafty', command: agent })
+        expect(drafty.status).toBe(201)
+        const fresh = await api('POST', '/v1/bots/drafty/wake', { prompt: 'first words' })
+        expect(fresh.status).toBe(409)
+        expect(fresh.json).toMatchObject({ error: { code: 'input_busy', message: expect.stringContaining('its first message was not sent') } })
+        const freshSession = sessionsIn(c.userDataDir).find((s) => s.bot === 'drafty')!
+        expect(freshSession.cwd).toBe(path.join(home, 'bots', 'drafty'))
+        expect(await outputOf(freshSession.id)).not.toContain('first words')
+        const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf-8')) as Discovery & { mcpUrl: string }
+        const mcp = async (name: string, args: Record<string, unknown>): Promise<{ isError?: boolean; content: Array<{ text: string }> }> => {
+            const res = await fetch(discovery.mcpUrl, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+            })
+            return ((await res.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } }).result
+        }
+        expect((await api('DELETE', `/v1/sessions/${freshSession.id}`)).status).toBe(200)
+        fs.mkdirSync(path.join(home, 'bots', 'drafty', '.climanager'), { recursive: true })
+        fs.writeFileSync(path.join(home, 'bots', 'drafty', '.climanager', 'session.json'), JSON.stringify({ agent: 'claude', conversationId: DRAFT_CONVERSATION, at: 1 }))
+        const resumedDraft = await mcp('bot_wake', { name: 'drafty', prompt: 'again-T571' })
+        expect(resumedDraft.isError, JSON.stringify(resumedDraft)).toBe(true)
+        expect(resumedDraft.content[0].text).toContain('input_busy')
+        const resumedSession = sessionsIn(c.userDataDir).find((s) => s.bot === 'drafty')!
+        expect(resumedSession.initialCommand).toContain(`--resume ${DRAFT_CONVERSATION}`)
+        expect(await outputOf(resumedSession.id)).not.toContain('again-T571')
     })
 })

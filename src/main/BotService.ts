@@ -66,6 +66,8 @@ export interface BotServiceDeps {
 /** A conversation the app knows how to resume (agentResumeCommand). */
 const RESUMABLE_AGENTS = new Set(['claude', 'codex'])
 const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+/** A mark change that found the session's bot changed under it takes the new bot's lane and tries again. */
+const SET_BOT_ATTEMPTS = 5
 /** A wake that found a session appear while it waited looks again — this many times at most. */
 const WAKE_RECHECKS = 3
 
@@ -181,22 +183,33 @@ export class BotService {
      * lane (the old bot's to clear, the new one's to set), so it never races a wake that is opening a session.
      */
     async setSessionBot(sessionId: string, name: unknown): Promise<{ sessionId: string; bot: string | null }> {
-        const before = this.deps.sessions().find((s) => s.id === sessionId)
-        if (!before) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
-        if (name === null || name === '' || name === 'none') {
-            if (!before.bot) return { sessionId, bot: null }
-            return this.onLane(before.bot, () => {
+        const clear = name === null || name === '' || name === 'none'
+        const bot = clear ? null : this.requireBot(name)
+        const found = this.deps.sessions().find((s) => s.id === sessionId)
+        if (!found) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+        let held: BotSessionInfo = found
+        for (let attempt = 0; attempt < SET_BOT_ATTEMPTS; attempt++) {
+            const expected: string | undefined = held.bot
+            if (clear && !expected) return { sessionId, bot: null }
+            const lanes: string[] = [...(expected ? [expected] : []), ...(bot ? [bot] : [])]
+            type Outcome = { sessionId: string; bot: string | null } | { stale: BotSessionInfo }
+            const outcome: Outcome = await this.onLanes(lanes, (): Outcome => {
                 const session = this.deps.sessions().find((s) => s.id === sessionId)
-                if (session?.bot) {
-                    this.noteSession(session)
-                    this.deps.assign(sessionId, null)
+                if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+                if (session.bot && session.bot !== expected && session.bot !== bot) return { stale: session }
+                if (!bot) {
+                    if (session.bot) {
+                        this.noteSession(session)
+                        this.deps.assign(sessionId, null)
+                    }
+                    return { sessionId, bot: null }
                 }
-                return { sessionId, bot: null }
+                return this.setSessionBotNow(sessionId, bot)
             })
+            if (!('stale' in outcome)) return outcome
+            held = outcome.stale
         }
-        const bot = this.requireBot(name)
-        const set = (): { sessionId: string; bot: string | null } => this.setSessionBotNow(sessionId, bot)
-        return this.onLanes(before.bot ? [before.bot, bot] : [bot], set)
+        throw new ControlApiError(409, 'busy', `The session's bot kept changing while ${sessionId} was being marked. Try again.`)
     }
 
     private setSessionBotNow(sessionId: string, bot: string): { sessionId: string; bot: string | null } {

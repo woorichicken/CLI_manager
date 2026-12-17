@@ -13,14 +13,18 @@ interface BotsFolderSettingProps {
 export function BotsFolderSetting({ value, onChange }: BotsFolderSettingProps) {
     const [draft, setDraft] = useState(value ?? '')
     const typing = useRef(false)
+    const editedSinceFocus = useRef(false)
+    const latest = useRef(value)
 
     useEffect(() => {
+        latest.current = value
         if (!typing.current) setDraft(value ?? '')
     }, [value])
     const trimmed = draft.trim()
     const valid = !trimmed || isBotsFolder(trimmed)
 
     const take = (next: string): void => {
+        if (typing.current) editedSinceFocus.current = true
         setDraft(next)
         const chosen = next.trim()
         if (!chosen) onChange(undefined)
@@ -41,8 +45,14 @@ export function BotsFolderSetting({ value, onChange }: BotsFolderSettingProps) {
                 <input
                     value={draft}
                     onChange={(e) => take(e.target.value)}
-                    onFocus={() => (typing.current = true)}
-                    onBlur={() => (typing.current = false)}
+                    onFocus={() => {
+                        typing.current = true
+                        editedSinceFocus.current = false
+                    }}
+                    onBlur={() => {
+                        typing.current = false
+                        if (!editedSinceFocus.current) setDraft(latest.current ?? '')
+                    }}
                     placeholder="~/.climanager/bots"
                     aria-label="Bots folder"
                     aria-invalid={!valid}

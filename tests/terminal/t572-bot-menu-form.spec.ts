@@ -145,5 +145,25 @@ test.describe('T572 bot menu and form', () => {
             body: JSON.stringify({ botsFolder: 'relative/bots' })
         })
         expect(refused.status).toBe(400)
+
+        // the field has the keyboard when the API changes it: it keeps showing what it had, then follows on blur
+        // (nothing was typed there); Save keeps the API's value
+        await page.locator('button[title^="Settings"]').first().click()
+        await settings.getByTestId('settings-category-agents').click()
+        await expect(input).toHaveValue('~/t572-api-bots')
+        await input.focus()
+        const focused = await fetch(`${discovery.url}/v1/settings`, {
+            method: 'PATCH',
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ botsFolder: '~/t572-while-focused' })
+        })
+        expect(focused.status).toBe(200)
+        await page.waitForTimeout(500)
+        await expect(input).toHaveValue('~/t572-api-bots')
+        await input.blur()
+        await expect(input).toHaveValue('~/t572-while-focused')
+        await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':not([data-testid])')).click()
+        await expect(settings).toHaveCount(0)
+        expect(JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).settings?.botsFolder).toBe('~/t572-while-focused')
     })
 })

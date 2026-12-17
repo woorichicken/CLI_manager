@@ -162,7 +162,14 @@ const cols = () => Math.max(40, Math.min(process.stdout.columns || 100, 200))
 const rows = () => Math.max(12, process.stdout.rows || 30)
 
 let history = [] // lines above the input area
-let input = ''
+/** CHAT_MOCK_DRAFT_FILE: when that file exists, the input box starts holding its text, as if someone left it there */
+let input = (() => {
+    try {
+        return process.env.CHAT_MOCK_DRAFT_FILE ? fs.readFileSync(process.env.CHAT_MOCK_DRAFT_FILE, 'utf8').trim() : ''
+    } catch {
+        return ''
+    }
+})()
 let inPaste = false
 let pasteBuffer = ''
 let submitted = 0
