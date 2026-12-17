@@ -14,7 +14,7 @@ export interface AgentCommandDecision {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ONE_VALUE: Record<ConversationAgent, Set<string>> = {
-    codex: new Set(['-c', '--config', '-m', '--model', '-p', '--profile', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--add-dir', '--remote', '--remote-auth-token-env', '--local-provider']),
+    codex: new Set(['-c', '--config', '-m', '--model', '-p', '--profile', '-C', '--cd', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--add-dir', '--remote', '--remote-auth-token-env', '--local-provider', '--env']),
     claude: new Set(['--plugin-dir', '--model', '--fallback-model', '-n', '--name', '--max-budget-usd', '--output-format', '--input-format', '--permission-mode', '--effort', '--agent', '--agents', '--settings', '--setting-sources', '--append-system-prompt', '--append-system-prompt-file', '--system-prompt', '--system-prompt-file'])
 }
 const MANY_VALUES: Record<ConversationAgent, Set<string>> = {
@@ -22,11 +22,11 @@ const MANY_VALUES: Record<ConversationAgent, Set<string>> = {
     claude: new Set(['--tools', '--file', '--add-dir', '--mcp-config', '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--betas'])
 }
 const BOOLEAN: Record<ConversationAgent, Set<string>> = {
-    codex: new Set(['--dangerously-bypass-approvals-and-sandbox', '--yolo', '--full-auto', '--oss', '--search', '--no-alt-screen']),
+    codex: new Set(['--dangerously-bypass-approvals-and-sandbox', '--yolo', '--full-auto', '--oss', '--search', '--no-alt-screen', '--no-daemon', '--approve-for-me', '--worktree', '--strict-config', '--dangerously-bypass-hook-trust', '--cloud']),
     claude: new Set(['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--verbose', '--chrome', '--no-chrome', '--ide', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--include-partial-messages'])
 }
 const NONINTERACTIVE: Record<ConversationAgent, Set<string>> = {
-    codex: new Set(['exec', 'e', 'login', 'logout', 'mcp', 'mcp-server', 'app-server', 'completion', 'sandbox', 'debug', 'apply', 'a', 'cloud', 'features', 'fork', 'help']),
+    codex: new Set(['exec', 'e', 'login', 'logout', 'mcp', 'mcp-server', 'app-server', 'completion', 'sandbox', 'debug', 'apply', 'a', 'cloud', 'features', 'fork', 'help', 'agents', 'review', 'plugin', 'remote-control', 'app', 'update', 'doctor', 'queue', 'archive', 'delete', 'migrate-rollouts', 'migrate-nfs-db', 'unarchive', 'exec-server']),
     claude: new Set(['install', 'uninstall', 'update', 'config', 'mcp', 'doctor', 'api-key'])
 }
 
