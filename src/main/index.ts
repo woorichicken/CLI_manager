@@ -1058,6 +1058,7 @@ const botService: BotService = new BotService({
         return result.submitted !== false
     },
     open: async (input) => {
+        const homeRegistered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => path.resolve(w.path) === path.resolve(input.path))
         const result = await controlApiService.openSession({
             path: input.path,
             command: input.command,
@@ -1065,7 +1066,7 @@ const botService: BotService = new BotService({
             prompt: input.prompt,
             bot: input.bot,
             role: 'lead',
-            folder: 'Bots',
+            ...(homeRegistered ? {} : { folder: 'Bots' }),
             focus: false,
             client: input.client,
             ...(input.caller ? { caller: input.caller } : {}),

@@ -271,7 +271,7 @@ export class BotService {
         const command = readBotCommand(home)
         const last = readBotSession(home)
         const resumable = last && RESUMABLE_AGENTS.has(last.agent) && CONVERSATION_ID.test(last.conversationId)
-        const startCommand = resumable ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, last.command ?? command) : command
+        const startCommand = resumable ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, resumeBase(command, last.command)) : command
         if (this.sessionOf(bot) && rechecks > 0) return this.wakeNow(bot, prompt, why, origin, guard, rechecks - 1)
         if (guard.stillWanted && !guard.stillWanted()) {
             throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before a session was opened.')
@@ -300,4 +300,9 @@ export class BotService {
             ...(opened.note ? { note: opened.note } : {})
         }
     }
+}
+
+export function resumeBase(command: string, lastProgram: string | undefined): string {
+    if (!lastProgram || botCommandProgram(command) === lastProgram) return command
+    return lastProgram
 }
