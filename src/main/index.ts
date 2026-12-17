@@ -1033,8 +1033,15 @@ const botService: BotService = new BotService({
         const open = checklists.items({ assignee: { kind: 'bot', name }, open: true })
         return { open: open.length, needsYou: open.filter(({ item }) => item.status === 'needs_you').length }
     },
-    send: async (sessionId, text, client, caller) => {
-        const result = await controlApiService.sendInput(sessionId, { text, submit: true, client, ...(caller ? { caller } : {}) })
+    send: async (sessionId, text, client, caller, guard) => {
+        const result = await controlApiService.sendInput(sessionId, {
+            text,
+            submit: true,
+            client,
+            ...(caller ? { caller } : {}),
+            refuseDraft: true,
+            ...(guard.stillWanted ? { stillWanted: guard.stillWanted } : {})
+        })
         return result.submitted !== false
     },
     open: async (input) => {
@@ -1048,7 +1055,8 @@ const botService: BotService = new BotService({
             folder: 'Bots',
             focus: false,
             client: input.client,
-            ...(input.caller ? { caller: input.caller } : {})
+            ...(input.caller ? { caller: input.caller } : {}),
+            promptGuard: { refuseDraft: true, ...(input.guard.stillWanted ? { stillWanted: input.guard.stillWanted } : {}) }
         })
         return { sessionId: result.session.id, terminalStarted: result.terminalStarted, promptSent: result.promptSent, note: result.note }
     },
@@ -4804,9 +4812,14 @@ app.whenReady().then(async () => {
             return { root: '', bots: [] }
         }
     })
-    ipcMain.handle('set-session-bot', (_e, sessionId: unknown, bot: unknown) =>
-        noticeCall(() => controlApiService.setSessionBot(String(sessionId), bot === null ? null : String(bot)))
-    )
+    ipcMain.handle('set-session-bot', async (_e, sessionId: unknown, bot: unknown) => {
+        try {
+            await controlApiService.setSessionBot(String(sessionId), bot === null ? null : String(bot))
+            return { ok: true as const }
+        } catch (error) {
+            return { ok: false as const, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()
     ipcMain.handle('dictation-status', () => dictation.status())

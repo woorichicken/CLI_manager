@@ -77,6 +77,7 @@ const SETTINGS_ROWS: SettingsEntry[] = [
     { category: 'agents', title: 'AI Control API', keywords: 'api mcp token port control ai' },
     { category: 'agents', title: 'Agent Skill', keywords: 'skill skills install npx climanager-session claude codex antigravity opencode' },
     { category: 'agents', title: 'Claude account on this Mac', keywords: 'claude account login token setup-token keychain oauth mac mini' },
+    { category: 'agents', title: 'Bots folder', keywords: 'bot bots folder soul home autocron wake' },
     { category: 'agents', title: 'Official Agent Hooks', keywords: 'hooks integration claude codex' },
     { category: 'agents', title: 'Usage Alerts', keywords: 'usage limit alert alerts rate notification' },
     { category: 'agents', title: 'Session Monitoring', keywords: 'monitoring status badge' },

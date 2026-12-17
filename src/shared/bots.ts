@@ -5,9 +5,11 @@ import type { ChecklistAssignee, ChecklistItem } from './types'
  * of its home folder, so it stays to lowercase letters, digits and dashes.
  */
 export const BOT_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
+/** «none» clears a session's bot and an item's assignee — it cannot also name a bot. */
+export const RESERVED_BOT_NAMES: ReadonlySet<string> = new Set(['none'])
 
 export function isBotName(value: unknown): value is string {
-    return typeof value === 'string' && BOT_NAME_PATTERN.test(value)
+    return typeof value === 'string' && BOT_NAME_PATTERN.test(value) && !RESERVED_BOT_NAMES.has(value)
 }
 
 /** The six states of a checklist item, the same words as Orca's bot items. */
@@ -96,6 +98,36 @@ export const BOT_CONFIG_FILE = 'bot.json'
 export const BOT_SESSION_FILE = '.climanager/session.json'
 export const BOT_DEFAULT_COMMAND = 'claude'
 export const BOT_COMMAND_MAX = 200
+export const BOTS_FOLDER_MAX = 1000
+
+/** A Settings `botsFolder` the app can use: an absolute path, `~` or `~/…`, one line. Anything else is refused. */
+export function isBotsFolder(value: unknown): value is string {
+    if (typeof value !== 'string') return false
+    const chosen = value.trim()
+    return chosen.length <= BOTS_FOLDER_MAX && !/[\r\n\0]/.test(chosen) && (chosen === '~' || chosen.startsWith('~/') || chosen.startsWith('/'))
+}
+/**
+ * One word of a bot's command: letters, digits and `_ . / ~ @ % + = : , -` — nothing a shell reads as a
+ * second command, a substitution, a redirection, a glob or a quote. The command is typed into a shell.
+ */
+const BOT_COMMAND_WORD = /^[A-Za-z0-9_./~@%+=:,-]+$/
+
+/**
+ * A command a wake may type: one program and plain arguments, one line, at most BOT_COMMAND_MAX. Refused:
+ * `;` `&&` `||` `|` `$(…)` backticks `>` `<` quotes and the like, and a leading `NAME=value` (an
+ * environment assignment — often a key).
+ */
+export function isBotCommand(value: unknown): value is string {
+    if (typeof value !== 'string' || value.length > BOT_COMMAND_MAX) return false
+    const words = value.trim().split(/[ \t]+/)
+    if (!words[0] || words[0].includes('=')) return false
+    return words.every((word) => BOT_COMMAND_WORD.test(word))
+}
+
+/** The program of a command (its first word), when the command passes isBotCommand — what session.json keeps. */
+export function botCommandProgram(value: unknown): string | undefined {
+    return isBotCommand(value) ? value.trim().split(/[ \t]+/)[0] : undefined
+}
 export const BOT_SOUL_MAX = 20_000
 /** An item title quoted in a wake line is cut to this many characters (the full text is in the checklist). */
 export const BOT_ITEM_TITLE_QUOTE_MAX = 80
@@ -152,6 +184,7 @@ export interface BotWakeResult {
 export interface BotSessionRecord {
     agent: string
     conversationId: string
+    /** The program only (botCommandProgram) — options and environment assignments can carry secrets. */
     command?: string
     at: number
 }

@@ -1,4 +1,4 @@
-import { isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { botCommandProgram, isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 
@@ -11,6 +11,11 @@ export interface BotSessionInfo {
     cliCommand?: string
 }
 
+/** What a wake's typing goes by: the input box must be empty, and (stillWanted) the request still current. */
+export interface BotTypeGuard {
+    stillWanted?: () => boolean
+}
+
 export interface BotOpenInput {
     path: string
     command: string
@@ -19,6 +24,7 @@ export interface BotOpenInput {
     bot: string
     client: string
     caller?: string
+    guard: BotTypeGuard
 }
 
 export interface BotOpened {
@@ -33,8 +39,11 @@ export interface BotServiceDeps {
     sessions(): BotSessionInfo[]
     /** Open items and needs_you items assigned to `bot:<name>`. */
     itemCounts(name: string): { open: number; needsYou: number }
-    /** Types a line and presses Enter the Control API's way (its refusals — a question on screen — are thrown). */
-    send(sessionId: string, text: string, client: string, caller?: string): Promise<boolean>
+    /**
+     * Types a line and presses Enter the Control API's way. Its refusals are thrown: a question on screen
+     * (awaiting_input), text someone left in the input box (input_busy), a request no longer wanted (superseded).
+     */
+    send(sessionId: string, text: string, client: string, caller: string | undefined, guard: BotTypeGuard): Promise<boolean>
     /** Opens a session the Control API's way, carrying the bot mark and the lead role. */
     open(input: BotOpenInput): Promise<BotOpened>
     resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined): Promise<string>
@@ -52,6 +61,8 @@ export interface BotServiceDeps {
 /** A conversation the app knows how to resume (agentResumeCommand). */
 const RESUMABLE_AGENTS = new Set(['claude', 'codex'])
 const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+/** A wake that found a session appear while it waited looks again — this many times at most. */
+const WAKE_RECHECKS = 3
 
 /**
  * Bots: list, create, mark a session as a bot's, and wake one — the one way a bot is woken, whoever asks
@@ -60,7 +71,8 @@ const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
  * Waking types into the bot's session when it has one (the Control API's input rules: a question on screen
  * refuses with 409 awaiting_input); a session whose shell has exited is closed first. Without one it opens a session in the bot's home: resuming the last
  * conversation from `.climanager/session.json`, or a new conversation whose first message starts with the
- * bot preamble. Wakes of one bot run one at a time, so two at once never open two sessions.
+ * bot preamble. Wakes of one bot, and marking a session as that bot's, run one at a time on the bot's lane,
+ * so a wake never opens a second session for a bot that got one meanwhile.
  */
 export class BotService {
     private readonly lanes = new Map<string, Promise<unknown>>()
@@ -102,18 +114,44 @@ export class BotService {
         return name
     }
 
-    /** Marks a session as the bot's, or (null) clears its mark. A bot has at most one session. */
-    setSessionBot(sessionId: string, name: unknown): { sessionId: string; bot: string | null } {
-        const session = this.deps.sessions().find((s) => s.id === sessionId)
-        if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+    /** Runs `work` after every earlier wake or mark change of this bot has settled. */
+    private onLane<T>(bot: string, work: () => Promise<T> | T): Promise<T> {
+        const previous = this.lanes.get(bot) ?? Promise.resolve()
+        const run = previous.catch(() => undefined).then(work)
+        this.lanes.set(bot, run)
+        void run.finally(() => {
+            if (this.lanes.get(bot) === run) this.lanes.delete(bot)
+        }).catch(() => undefined)
+        return run
+    }
+
+    /**
+     * Marks a session as the bot's, or (null) clears its mark. A bot has at most one session. Waits on the bot's
+     * lane (the old bot's to clear, the new one's to set), so it never races a wake that is opening a session.
+     */
+    async setSessionBot(sessionId: string, name: unknown): Promise<{ sessionId: string; bot: string | null }> {
+        const before = this.deps.sessions().find((s) => s.id === sessionId)
+        if (!before) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
         if (name === null || name === '' || name === 'none') {
-            if (session.bot) {
-                this.noteSession(session)
-                this.deps.assign(sessionId, null)
-            }
-            return { sessionId, bot: null }
+            if (!before.bot) return { sessionId, bot: null }
+            return this.onLane(before.bot, () => {
+                const session = this.deps.sessions().find((s) => s.id === sessionId)
+                if (session?.bot) {
+                    this.noteSession(session)
+                    this.deps.assign(sessionId, null)
+                }
+                return { sessionId, bot: null }
+            })
         }
         const bot = this.requireBot(name)
+        const set = (): { sessionId: string; bot: string | null } => this.setSessionBotNow(sessionId, bot)
+        if (before.bot && before.bot !== bot) return this.onLane(before.bot, () => this.onLane(bot, set))
+        return this.onLane(bot, set)
+    }
+
+    private setSessionBotNow(sessionId: string, bot: string): { sessionId: string; bot: string | null } {
+        const session = this.deps.sessions().find((s) => s.id === sessionId)
+        if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
         if (session.bot === bot) return { sessionId, bot }
         const other = this.sessionOf(bot)
         if (other) throw new ControlApiError(409, 'bot_has_session', `${bot} already has a session (${other.id}). Close it or clear its bot first.`)
@@ -129,10 +167,11 @@ export class BotService {
     noteSession(session: BotSessionInfo | undefined): void {
         if (!session?.bot || !session.cliSessionId || !session.cliToolName) return
         if (!this.exists(session.bot)) return
+        const program = botCommandProgram(session.cliCommand)
         const record: BotSessionRecord = {
             agent: session.cliToolName,
             conversationId: session.cliSessionId,
-            ...(session.cliCommand ? { command: session.cliCommand } : {}),
+            ...(program ? { command: program } : {}),
             at: this.now()
         }
         const home = botHome(this.deps.root(), session.bot)
@@ -145,19 +184,22 @@ export class BotService {
         }
     }
 
-    async wake(name: unknown, prompt: unknown, why: BotWakeWhy, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
+    /**
+     * `guard.stillWanted` is asked when the wake's turn comes and again right before anything is typed; false
+     * refuses with 409 superseded (a newer answer to the same item replaced this one).
+     */
+    async wake(name: unknown, prompt: unknown, why: BotWakeWhy, origin: { client: string; caller?: string }, guard: BotTypeGuard = {}): Promise<BotWakeResult> {
         const bot = this.requireBot(name)
         if (typeof prompt !== 'string' || !prompt.trim()) throw new ControlApiError(400, 'bad_request', 'prompt is required.')
-        const previous = this.lanes.get(bot) ?? Promise.resolve()
-        const run = previous.catch(() => undefined).then(() => this.wakeNow(bot, prompt.trim(), why, origin))
-        this.lanes.set(bot, run)
-        void run.finally(() => {
-            if (this.lanes.get(bot) === run) this.lanes.delete(bot)
-        }).catch(() => undefined)
-        return run
+        return this.onLane(bot, () => {
+            if (guard.stillWanted && !guard.stillWanted()) {
+                throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before its turn came.')
+            }
+            return this.wakeNow(bot, prompt.trim(), why, origin, guard, WAKE_RECHECKS)
+        })
     }
 
-    private async wakeNow(bot: string, prompt: string, why: BotWakeWhy, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
+    private async wakeNow(bot: string, prompt: string, why: BotWakeWhy, origin: { client: string; caller?: string }, guard: BotTypeGuard, rechecks: number): Promise<BotWakeResult> {
         console.log(`[bots] wake ${bot} (${why}, ${origin.client})`)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
@@ -166,7 +208,7 @@ export class BotService {
             live = this.sessionOf(bot)
         }
         if (live) {
-            const submitted = await this.deps.send(live.id, prompt, origin.client, origin.caller)
+            const submitted = await this.deps.send(live.id, prompt, origin.client, origin.caller, guard)
             return {
                 status: 'typed',
                 sessionId: live.id,
@@ -179,14 +221,20 @@ export class BotService {
         const command = readBotCommand(home)
         const last = readBotSession(home)
         const resumable = last && RESUMABLE_AGENTS.has(last.agent) && CONVERSATION_ID.test(last.conversationId)
+        const startCommand = resumable ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, last.command ?? command) : command
+        if (this.sessionOf(bot) && rechecks > 0) return this.wakeNow(bot, prompt, why, origin, guard, rechecks - 1)
+        if (guard.stillWanted && !guard.stillWanted()) {
+            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before a session was opened.')
+        }
         const opened = await this.deps.open({
             path: home,
-            command: resumable ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, last.command ?? command) : command,
+            command: startCommand,
             name: bot,
             prompt: resumable ? prompt : withBotPreamble(bot, prompt),
             bot,
             client: origin.client,
-            ...(origin.caller ? { caller: origin.caller } : {})
+            ...(origin.caller ? { caller: origin.caller } : {}),
+            guard
         })
         if (!opened.terminalStarted) {
             throw new ControlApiError(409, 'not_started', opened.note ?? `The session for ${bot} was added but its terminal did not start.`)

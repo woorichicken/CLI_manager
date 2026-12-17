@@ -166,6 +166,13 @@ export function compareChecklists(a: Checklist, b: Checklist): number {
  * Closing a session leaves them alone. Kept in electron-store; every change is
  * announced with `onChange`, which main broadcasts to every window.
  */
+/** Which answer a wake belongs to: its id, or (answers saved before ids) its time. */
+export type AnswerRef = { id?: string; at: number }
+
+export function sameAnswer(current: AnswerRef, wanted: AnswerRef): boolean {
+    return wanted.id !== undefined ? current.id === wanted.id : current.id === undefined && current.at === wanted.at
+}
+
 export class ChecklistStore {
     constructor(
         private readonly store: RelationStore,
@@ -319,15 +326,15 @@ export class ChecklistStore {
 
     /**
      * What came of telling the item's assignee about its answer (a bot woken, a line typed). Kept on the
-     * answer, so a failed wake shows beside it. Null when the item or its answer is gone, or (`answerAt`) the
+     * answer, so a failed wake shows beside it. Null when the item or its answer is gone, or (`answer`) the
      * item was answered again since — that answer's own wake is kept instead.
      */
-    noteAnswerWake(id: string, itemId: string, wake: ChecklistAnswerWake, answerAt?: number): Checklist | null {
+    noteAnswerWake(id: string, itemId: string, wake: ChecklistAnswerWake, answer?: AnswerRef): Checklist | null {
         let found = false
         const updated = this.change(id, wake.at, (c) => {
             const item = c.items.find((i) => i.id === itemId)
             if (!item?.answer) return false
-            if (answerAt !== undefined && item.answer.at !== answerAt) return false
+            if (answer && !sameAnswer(item.answer, answer)) return false
             item.answer = { ...item.answer, wake }
             found = true
             return true

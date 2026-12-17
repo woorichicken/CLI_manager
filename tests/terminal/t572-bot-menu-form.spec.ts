@@ -95,4 +95,33 @@ test.describe('T572 bot menu and form', () => {
         expect(config.autocrons).toEqual([expect.objectContaining({ name: 'T572 wake', mode: 'bot', bot: 'scout', prompt: 'morning round', createdBy: 'app' })])
         expect(config.autocrons[0].cwd).toBeUndefined()
     })
+
+    test('Settings › Agents «Bots folder»: a relative path is refused on screen, an absolute one is saved and lists its bots', async () => {
+        test.setTimeout(120_000)
+        const home = tempDir('climanger-t572-home-')
+        const folder = tempDir('climanger-t572-ws-')
+        const elsewhere = tempDir('climanger-t572-bots-')
+        fs.mkdirSync(path.join(elsewhere, 'ranger'))
+        fs.writeFileSync(path.join(elsewhere, 'ranger', 'SOUL.md'), '# ranger\n')
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-a', name: 'T572 A' }] }], {
+            settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: home }
+        })
+        const { page, userDataDir } = ctx
+        await page.locator('button[title^="Settings"]').first().click()
+        const settings = page.locator('.w-\\[800px\\]')
+        await settings.getByTestId('settings-category-agents').click()
+        const row = settings.getByTestId('bots-folder-setting')
+        await expect(row).toContainText('Bots folder')
+        const input = row.getByTestId('bots-folder-input')
+        await input.fill('relative/bots')
+        await expect(row.getByTestId('bots-folder-error')).toBeVisible()
+        await input.fill(elsewhere)
+        await expect(row.getByTestId('bots-folder-error')).toHaveCount(0)
+        await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':not([data-testid])')).click()
+        await expect.poll(() => JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8')).settings?.botsFolder).toBe(elsewhere)
+        const listed = await page.evaluate(() => (window as unknown as { api: { listBots(): Promise<{ root: string; bots: Array<{ name: string }> }> } }).api.listBots())
+        expect(listed.root).toBe(elsewhere)
+        expect(listed.bots.map((b) => b.name)).toEqual(['ranger'])
+    })
 })

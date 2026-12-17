@@ -20,6 +20,7 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, toggleSideb
  * 6. A needs_you item assigned to the bot, answered: the answer returns at once with the wake `pending`; the bot's
  *    session then gets «[Item #1 «Pick» answered] blue» and the answer's wake reads `typed`.
  * 7. The bot's shell exited: a wake closes that session and resumes the bot in a new one (no 409).
+ * 8. Text someone left in the bot's input box: a wake refuses with 409 input_busy and types nothing.
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
@@ -190,5 +191,19 @@ test.describe('T571 bot wake', () => {
         expect(sessionsIn(c.userDataDir).some((s) => s.id === resumedId)).toBe(false)
         expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).map((s) => s.id)).toEqual([after.json.sessionId])
         await expect.poll(() => outputOf(after.json.sessionId), { timeout: 30_000 }).toContain('ANSWER[1]: still there?')
+
+        // 8. text someone left in the input box: a wake refuses (input_busy) and types nothing; cleared, it goes
+        const last = after.json.sessionId as string
+        expect((await api('POST', `/v1/sessions/${last}/input`, { text: 'half typed', submit: false })).status).toBe(200)
+        await expect.poll(() => outputOf(last), { timeout: 15_000 }).toContain('❯ half typed')
+        const busy = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'do not mix' })
+        expect(busy.status).toBe(409)
+        expect(busy.json).toMatchObject({ error: { code: 'input_busy' } })
+        await new Promise((r) => setTimeout(r, 1500))
+        expect(await outputOf(last)).not.toContain('do not mix')
+        await api('POST', `/v1/sessions/${last}/input`, { keys: ['ctrl-u'] })
+        await expect.poll(() => outputOf(last), { timeout: 15_000 }).not.toContain('half typed')
+        expect((await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'do not mix' })).json).toMatchObject({ status: 'typed', sessionId: last })
+        await expect.poll(() => outputOf(last), { timeout: 30_000 }).toContain('ANSWER[2]: do not mix')
     })
 })
