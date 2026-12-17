@@ -144,8 +144,19 @@ test.describe('T561 bot items in the header', () => {
         const byBot = await api<{ items: Array<{ text: string; checklistTitle: string; n: number }> }>('GET', '/v1/checklist-items?assignee=bot:docs-bot&open=1')
         expect(byBot.json.items.map((i) => [i.checklistTitle, i.n, i.text])).toEqual([['v1.53 release', 1, 'Write release notes']])
         for (const bad of ['open=tru', 'open=', 'status=', 'status=later', 'assignee=', 'assignee=robot:x']) {
-            expect((await api<{ error: { code: string } }>('GET', `/v1/checklist-items?${bad}`)).json, bad).toMatchObject({ error: { code: 'bad_request' } })
+            const answer = await api<{ error: { code: string } }>('GET', `/v1/checklist-items?${bad}`)
+            expect(answer.status, bad).toBe(400)
+            expect(answer.json, bad).toMatchObject({ error: { code: 'bad_request' } })
         }
-        expect((await api('GET', '/v1/checklist-items?open=0')).status).toBe(200)
+        // open=0 is "every item": a canceled one is in it, and out of open=1.
+        expect((await api('POST', '/v1/checklists/v1.53%20release/items/2', { status: 'canceled' })).status).toBe(200)
+        const texts = async (query: string): Promise<string[]> => {
+            const answer = await api<{ items: Array<{ text: string; status: string }> }>('GET', `/v1/checklist-items?${query}`)
+            expect(answer.status, query).toBe(200)
+            return answer.json.items.map((i) => `${i.text}:${i.status}`)
+        }
+        expect(await texts('open=0')).toEqual(['Write release notes:working', 'Build & notarize:canceled'])
+        expect(await texts('open=false')).toEqual(['Write release notes:working', 'Build & notarize:canceled'])
+        expect(await texts('open=1')).toEqual(['Write release notes:working'])
     })
 })
