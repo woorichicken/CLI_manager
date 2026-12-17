@@ -7,6 +7,7 @@ import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
+import type { BotView } from '../shared/bots'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -336,6 +337,8 @@ declare global {
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
             setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
             answerChecklistItem: (id: string, itemId: string, text: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            listBots: () => Promise<{ root: string; bots: BotView[] }>
+            setSessionBot: (sessionId: string, bot: string | null) => Promise<{ ok: true } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>
             setPhoneEnabled: (enabled: boolean) => Promise<PhoneState>

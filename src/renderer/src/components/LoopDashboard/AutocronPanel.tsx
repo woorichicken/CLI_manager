@@ -7,6 +7,7 @@ import { AutocronChat, useOpenSessionIds } from './AutocronChat'
 import { useLoopPageActive } from './loopPageActive'
 import type { LoopLayout } from './loopLayout'
 import { NarrowListDrawer } from './NarrowListDrawer'
+import { AutocronBotField } from './AutocronBotField'
 
 /**
  * Loop tab › Autocron: jobs CLI Manager starts on a schedule — open a new agent session,
@@ -94,6 +95,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     const [template, setTemplate] = useState(initial?.template ?? '')
     const [cwd, setCwd] = useState(initial?.cwd ?? '')
     const [loopProjectId, setLoopProjectId] = useState(initial?.loopProjectId ?? loopProjects[0]?.id ?? '')
+    const [bot, setBot] = useState(initial?.bot ?? '')
     const [prompt, setPrompt] = useState(initial?.prompt ?? '')
     const [schedule, setSchedule] = useState(initial?.schedule ?? '0 8 * * *')
     const [policy, setPolicy] = useState<MissedPolicy>(initial?.missed.policy ?? DEFAULT_MISSED.policy)
@@ -104,7 +106,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
     // Clear a stale save error as soon as any form field changes (fb-1205b 6cb4e8d5).
     useEffect(() => {
         setError(null)
-    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, prompt, schedule, policy, withinHours])
+    }, [name, mode, agentKind, agent, template, cwd, loopProjectId, bot, prompt, schedule, policy, withinHours])
 
     const preview = useMemo(() => {
         const parsed = parseCron(schedule)
@@ -131,7 +133,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
             missed: { policy, withinMinutes },
             ...(mode === 'new'
                 ? { cwd, ...(agentKind === 'template' ? { template, agent: '' } : { agent, template: '' }) }
-                : { loopProjectId })
+                : mode === 'attach' ? { loopProjectId } : { bot })
         }
         const result = initial ? await window.api.updateCron(initial.id, input) : await window.api.createCron(input)
         setSaving(false)
@@ -156,7 +158,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                 <div>
                     <span className={label}>What runs</span>
                     <div className="flex flex-wrap gap-2">
-                        {(['new', 'attach'] as const).map((m) => (
+                        {(['new', 'attach', 'bot'] as const).map((m) => (
                             <button
                                 key={m}
                                 type="button"
@@ -164,7 +166,7 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                                 className={`px-3 py-1.5 rounded text-xs border ${mode === m ? 'border-purple-400/70 bg-purple-500/15 text-purple-200' : 'border-white/10 text-gray-400 hover:text-gray-200'}`}
                                 data-testid={`autocron-mode-${m}`}
                             >
-                                {m === 'new' ? 'New session each time' : 'Type into a loop'}
+                                {m === 'new' ? 'New session each time' : m === 'attach' ? 'Type into a loop' : 'Wake a bot'}
                             </button>
                         ))}
                     </div>
@@ -208,6 +210,8 @@ function CronForm({ initial, loopProjects, onCancel, onSaved }: FormProps) {
                             </div>
                         </div>
                     </>
+                ) : mode === 'bot' ? (
+                    <AutocronBotField value={bot} onChange={setBot} label={label} field={field} />
                 ) : (
                     <div>
                         <span className={label}>Loop</span>
@@ -343,7 +347,9 @@ function CronDetail({ cron, runs, onEdit, runOnOpen, onRanOnOpen, onShowLoop }: 
     const chatSession = chatSessionId ?? newestSessionRun(runs, openSessionIds)?.sessionId ?? null
     const tabClass = (active: boolean) => `px-2 py-0.5 rounded text-xs ${active ? 'bg-white/10 text-gray-200' : 'text-gray-500 hover:text-gray-300'}`
 
-    const what = cron.mode === 'new' ? `New ${cron.template ? `"${cron.template}"` : cron.agent} session in ${cron.cwd}` : 'Types into a loop'
+    const what = cron.mode === 'new'
+        ? `New ${cron.template ? `"${cron.template}"` : cron.agent} session in ${cron.cwd}`
+        : cron.mode === 'bot' ? `Wakes the bot "${cron.bot}"` : 'Types into a loop'
     const btn = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 text-xs text-gray-300 hover:text-white hover:border-white/25 disabled:opacity-50'
 
     // the job's name, buttons, problem line and the Details · Chat switch — shown above either view

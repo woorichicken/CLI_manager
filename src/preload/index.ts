@@ -12,6 +12,7 @@ import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPush
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
+import type { BotView } from '../shared/bots'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -526,6 +527,9 @@ const api = {
         ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
     answerChecklistItem: (id: string, itemId: string, text: string): Promise<{ ok: true } | { ok: false; message: string }> =>
         ipcRenderer.invoke('answer-checklist-item', id, itemId, text),
+    listBots: (): Promise<{ root: string; bots: BotView[] }> => ipcRenderer.invoke('list-bots'),
+    setSessionBot: (sessionId: string, bot: string | null): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('set-session-bot', sessionId, bot),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
     // Chat view (ConversationService) — wrapped as a ChatTransport by renderer/src/utils/electronChatTransport.ts
     // Phone connection (Settings › Phone)
