@@ -244,7 +244,7 @@ What the person wants sessions to know for a while — 「today Claude runs on t
 target agent session while it rests ([decision 0025](../decisions/0025-session-notices.md)). Code: `src/main/NoticeStore.ts`
 (store, checks, the line) · `src/main/NoticeDelivery.ts` (the timer) · `ConversationService.deliverNotice` (one try) ·
 `ControlApiService.listNotices/createNotice/…` · renderer `components/Notices/` (the Notices tab). Tests:
-`t499-session-notices-unit.spec.ts`, `t500-session-notices.spec.ts`.
+`t544-session-notices-unit.spec.ts`, `t545-session-notices.spec.ts`, `t541-notice-starting-agent-unit.spec.ts`, `t542-notice-starting-agent.spec.ts`, `t543-notice-ended-rows-unit.spec.ts`.
 
 | Piece | Contract |
 |---|---|
