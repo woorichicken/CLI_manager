@@ -24,6 +24,7 @@ export function PromptCard({
     transport,
     onOpenTerminal,
     onAnswered,
+    customInComposer = false,
     picked = null,
     onConfirmPick,
     onCancelPick,
@@ -34,6 +35,8 @@ export function PromptCard({
     transport: ChatTransport
     onOpenTerminal: () => void
     onAnswered: () => void
+    /** the chat box below takes the typed answer (a phone's question): the card leaves its own field out */
+    customInComposer?: boolean
     /** an option number typed in the composer, waiting for Enter (ovis "type its number") */
     picked?: number | null
     onConfirmPick?: () => void
@@ -170,7 +173,7 @@ export function PromptCard({
                             </pre>
                         </figure>
                     )}
-                    {custom && prompt.answerable && (
+                    {custom && prompt.answerable && !customInComposer && (
                         <form
                             className="chat-prompt-custom"
                             onSubmit={(event) => {

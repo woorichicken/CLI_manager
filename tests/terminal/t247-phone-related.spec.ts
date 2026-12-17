@@ -173,26 +173,21 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
         return
     }
 
-    // the header still fits: title, memo, Related and Chat | Terminal side by side, inside 390
+    // the header still fits (mobile-ux-1217): ‹ · the name · ⋯ · Chat | Terminal, memo and Related under ⋯
     const header = await phone.evaluate(() => {
         const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect()
         const title = box('[data-testid="phone-session-title"]')
-        const memo = box('[data-testid="phone-memo-button"]')
-        const related = box('[data-testid="phone-related-button"]')
+        const more = box('[data-testid="phone-session-more"]')
         const lens = box('.phone-lens')
-        return { titleWidth: title.width, memoLeft: memo.left, memoRight: memo.right, relatedLeft: related.left, relatedRight: related.right, lensLeft: lens.left, lensRight: lens.right, width: window.innerWidth }
+        return { titleWidth: title.width, moreLeft: more.left, moreRight: more.right, lensLeft: lens.left, lensRight: lens.right, width: window.innerWidth }
     })
-    // Chat | Terminal as icons (d5efaf86's way): Memo and Related a finger wide, and the name more room than the
-    // 92px it had before the Related button (memo 36 + labelled Chat | Terminal)
     console.log(`[T247] header title width ${header.titleWidth.toFixed(1)}px`)
-    expect(header.titleWidth, 'the name keeps room').toBeGreaterThanOrEqual(92)
-    expect(header.relatedRight - header.relatedLeft, 'a finger').toBeGreaterThanOrEqual(44)
-    expect(header.memoRight - header.memoLeft, 'a finger').toBeGreaterThanOrEqual(44)
+    expect(header.titleWidth, 'the name keeps room').toBeGreaterThanOrEqual(150)
+    expect(header.moreRight - header.moreLeft, 'a finger').toBeGreaterThanOrEqual(44)
     expect(header.lensRight - header.lensLeft, 'two finger-wide tabs').toBeGreaterThanOrEqual(88)
     await expect(phone.getByTestId('phone-lens-chat')).toHaveAttribute('aria-label', 'Chat')
     await expect(phone.getByTestId('phone-lens-terminal')).toHaveAttribute('title', 'Terminal')
-    expect(header.relatedLeft).toBeGreaterThanOrEqual(header.memoRight - 0.5)
-    expect(header.lensLeft).toBeGreaterThanOrEqual(header.relatedRight - 0.5)
+    expect(header.lensLeft).toBeGreaterThanOrEqual(header.moreRight - 0.5)
     expect(header.lensRight).toBeLessThanOrEqual(header.width)
 
     // the Mac's list around lead A — Newest first, every group (the defaults)
@@ -204,6 +199,7 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     expect(mac.flatMap((g) => g.rows)).toContain(THREAD)
     const macWithoutThread = mac.map((g) => ({ ...g, rows: g.rows.filter((id) => id !== THREAD) })).filter((g) => g.rows.length > 0)
 
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     const sheet = phone.getByTestId('phone-related-sheet')
     await expect(sheet).toBeVisible()
@@ -248,6 +244,7 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     await expect(sheet).toHaveCount(0)
     await shot(phone, 'C-after-tap-390')
     // the worker's own sheet; the phone's Back closes it and the worker stays
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows)).toContain(HELPER)
@@ -259,6 +256,7 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
 
     // ✕ closes it too — once the rows are in: the sheet grows up from the bottom as they come, moving ✕
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
@@ -269,6 +267,7 @@ test('T247 phone Related sheet: the Mac\'s Around › List, a row opens that ses
     // a session with no relation says so
     await phone.goto(`${base}/?session=${SOLO}&view=terminal`)
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${SOLO}"]`)).toBeVisible({ timeout: 15_000 })
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(phone.getByTestId('phone-related-empty')).toBeVisible()
     await expect(phone.getByTestId('phone-related-group')).toHaveCount(0)
@@ -282,6 +281,7 @@ test('T247 wide screen (1024): the sheet sits beside the list; ✕ and Back clos
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false })
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
     await expect(phone.getByTestId('phone-sidebar')).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     const sheet = phone.getByTestId('phone-related-sheet')
     await expect(sheet).toBeVisible()
@@ -301,12 +301,14 @@ test('T247 wide screen (1024): the sheet sits beside the list; ✕ and Back clos
     await tap(cdp, phone, '[data-testid="phone-related-close"]')
     await expect(sheet).toHaveCount(0)
     // Back closes it, the session stays
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(sheet).toBeVisible()
     await phone.goBack()
     await expect(sheet).toHaveCount(0)
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
     // a row still opens its session here
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await tap(cdp, phone, `[data-related-row="${CHIEF}"]`)
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${CHIEF}"]`)).toBeVisible()
@@ -328,6 +330,7 @@ test('T247 a view-only device: the sheet opens and a row goes to that session, w
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
     // a view-only header: the name is not a rename button
     await expect(phone.getByTestId('phone-session-rename')).toHaveCount(0)
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(phone.getByTestId('phone-related-sheet')).toBeVisible()
     await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
@@ -367,7 +370,7 @@ test('T247 wide: Board, Dock or Usage opened over the sheet take its place — o
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false })
         const leadA = phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)
         await expect(leadA).toBeVisible({ timeout: 15_000 })
-        await expect(phone.getByTestId('phone-dock-entry')).toBeVisible({ timeout: 15_000 })
+        await expect(phone.getByTestId('phone-list-more')).toBeVisible({ timeout: 15_000 })
         const depth = await phone.evaluate(() => window.history.length)
         const onTop = (testId: string): Promise<boolean> =>
             phone.evaluate((id) => {
@@ -389,6 +392,8 @@ test('T247 wide: Board, Dock or Usage opened over the sheet take its place — o
         for (const order of orders) {
             const name = order.join(' → ')
             for (const step of order) {
+                if (step === 'dock' || step === 'usage') await tap(cdp, phone, '[data-testid="phone-list-more"]')
+                if ((step as string) === 'related') await tap(cdp, phone, '[data-testid="phone-session-more"]')
                 await tap(cdp, phone, `[data-testid="${ENTRIES[step]}"]`)
                 await expect(phone.getByTestId(PANELS[step]), name).toBeVisible()
                 for (const other of Object.keys(PANELS) as Panel[]) {
@@ -405,6 +410,7 @@ test('T247 wide: Board, Dock or Usage opened over the sheet take its place — o
             await expect(leadA).toBeVisible()
             await expect.poll(() => phone.evaluate(() => window.history.state), `${name}: state after ✕`).toBeNull()
             // the sheet opens again, and its ✕ closes it in one press
+            await tap(cdp, phone, '[data-testid="phone-session-more"]')
             await tap(cdp, phone, '[data-testid="phone-related-button"]')
             await expect(phone.getByTestId('phone-related-sheet'), `${name}: reopened`).toBeVisible()
             await expect.poll(async () => (await phoneGroups(phone)).flatMap((g) => g.rows).length).toBe(7)
@@ -415,6 +421,7 @@ test('T247 wide: Board, Dock or Usage opened over the sheet take its place — o
         }
 
         // a list row tapped beside the sheet takes the sheet's entry too: Back then leaves the session the sheet was over
+        await tap(cdp, phone, '[data-testid="phone-session-more"]')
         await tap(cdp, phone, '[data-testid="phone-related-button"]')
         await expect(phone.getByTestId('phone-related-sheet')).toBeVisible()
         await tap(cdp, phone, `[data-testid="phone-session-row"][data-session-id="${CHIEF}"]`)
@@ -437,6 +444,7 @@ test('T247 keyboard: focus goes into the sheet, Tab stays in it, Escape closes t
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
     const inSheet = (): Promise<boolean> => phone.evaluate(() => document.activeElement?.closest('[data-testid="phone-related-sheet"]') !== null)
 
+    await phone.getByTestId('phone-session-more').click()
     await phone.getByTestId('phone-related-button').focus()
     await phone.keyboard.press('Enter')
     const sheet = phone.getByTestId('phone-related-sheet')
@@ -469,7 +477,7 @@ test('T247 keyboard: focus goes into the sheet, Tab stays in it, Escape closes t
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible()
     await expect.poll(() => phone.evaluate(() => window.history.state)).toBeNull()
     // focus back where the sheet was opened from
-    await expect.poll(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('phone-related-button')
+    await expect.poll(() => phone.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('phone-session-more')
 })
 
 test('T247 wide: End session asked over the sheet keeps the keys — Escape closes only it, Tab stays in it, the sheet stays', async () => {
@@ -480,6 +488,7 @@ test('T247 wide: End session asked over the sheet keeps the keys — Escape clos
     await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${LEAD_A}"]`)).toBeVisible({ timeout: 15_000 })
     const related = phone.getByTestId('phone-related-sheet')
     const end = phone.getByTestId('phone-end-sheet')
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-related-button"]')
     await expect(related).toBeVisible()
     // the list beside the sheet: a row's ⋯ → End session, a second sheet over the first

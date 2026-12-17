@@ -7,8 +7,8 @@
     padding: 6px 12px;
     flex-shrink: 0;
     font-size: 12px;
-    color: #fbbf24;
-    background: rgba(251, 191, 36, 0.1);
+    color: var(--ph-fg-fbbf24);
+    background: var(--ph-bg-251-191-36-01);
 }
 .phone-doc-body {
     position: relative;
@@ -23,7 +23,7 @@
     min-height: 0;
     border: 0;
     /* most reports are written for a light page, and this frame has none of the app's colours */
-    background: #fff;
+    background: var(--ph-bg-fff);
 }
 .phone-doc-frame[inert] {
     pointer-events: none;
@@ -31,7 +31,7 @@
 .phone-doc-scrim {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--ph-bg-0-0-0-045);
 }
 .phone-doc-sheet {
     position: absolute;
@@ -44,7 +44,7 @@
     gap: 10px;
     padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
     background: var(--background-color);
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    border-top: 1px solid var(--ph-ln-255-255-255-014);
     border-radius: 14px 14px 0 0;
 }
 .phone-doc-sheet-head {
@@ -71,8 +71,8 @@
     padding: 4px 8px;
     color: inherit;
     font-size: 16px; /* under 16 iOS zooms the page in on focus */
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: var(--ph-bg-255-255-255-008);
+    border: 1px solid var(--ph-ln-255-255-255-018);
     border-radius: 8px;
 }
 .phone-doc-text {
@@ -87,7 +87,7 @@
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--ph-bg-255-255-255-006);
     border-radius: 8px;
 }
 .phone-doc-sheet-note {
@@ -95,7 +95,7 @@
     font-size: 12px;
 }
 .phone-doc-sheet-note.is-error {
-    color: #fca5a5;
+    color: var(--ph-fg-fca5a5);
 }
 .phone-doc-sheet-note svg {
     display: inline;
@@ -121,14 +121,14 @@
     color: inherit;
     font-size: 14px;
     text-decoration: none;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: var(--ph-bg-255-255-255-008);
+    border: 1px solid var(--ph-ln-255-255-255-018);
     border-radius: 8px;
 }
 .phone-doc-button.is-primary {
-    color: #fff;
-    background: #2563eb;
-    border-color: #2563eb;
+    color: var(--ph-fg-fff);
+    background: var(--ph-bg-2563eb);
+    border-color: var(--ph-ln-2563eb);
 }
 .phone-doc-button:disabled {
     opacity: 0.45;
@@ -145,9 +145,9 @@
     gap: 10px;
     padding: 8px 8px 8px 12px;
     font-size: 13px;
-    color: #f4f4f5;
-    background: rgba(24, 24, 27, 0.96);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: var(--ph-fg-f4f4f5);
+    background: var(--ph-bg-24-24-27-096);
+    border: 1px solid var(--ph-ln-255-255-255-016);
     border-radius: 10px;
     /* a few seconds over the page: a finger on the words still reaches what is under them */
     pointer-events: none;

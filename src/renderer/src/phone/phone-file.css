@@ -65,8 +65,8 @@
     min-height: 44px;
     padding: 0 20px;
     border-radius: 10px;
-    background: #2563eb;
-    color: #fff;
+    background: var(--ph-bg-2563eb);
+    color: var(--ph-fg-fff);
     font-size: 14px;
     font-weight: 600;
     text-decoration: none;
@@ -86,7 +86,7 @@
     align-items: center;
     justify-content: center;
     /* a dark or transparent picture needs an edge to read against */
-    background: #18181b;
+    background: var(--ph-bg-18181b);
 }
 .phone-file-picture img {
     display: block;
@@ -127,14 +127,14 @@
     user-select: none;
 }
 .phone-file-code .hl-line.is-target {
-    background: rgba(250, 204, 21, 0.18);
+    background: var(--ph-bg-250-204-21-018);
 }
 .phone-file-stretch {
     display: block;
     width: 100%;
     min-height: 44px;
     font-size: 13px;
-    color: #60a5fa;
+    color: var(--ph-fg-60a5fa);
     border-block: 1px solid var(--border-color);
 }
 .phone-file-code .hl-note {

@@ -12,12 +12,11 @@ Work that was **seen in this repository**, with evidence, and deliberately left 
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
 Any session may append to `## Open` without running a curation skill — the session that found the
-problem is the one holding the evidence. Appending sessions do not reorder or remove other entries.
 
-Remove an entry in the same change that resolves it. If resolving it produced a durable rule, that
-rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into this file.
+### 폰 작업 줄의 「실행 중 카드 + 출력 보기」 (2026-12-17 mobile-ux-1217 M4 남은 것)
 
-## Open
+- 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
+- 트리거: 사람이 폰에서 작업 줄이 길어 못 읽겠다고 할 때.
 
 ### 폰 — 다른 세션 알림(droplet)이 Chat 첫 줄을 6초 덮는다
 - Discovered: 2026-12-17 mobile-ux-1217 — T498 캡처 `before-02-chat-bottom`·`-03-chat-top`·`-15-offline`.

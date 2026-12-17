@@ -267,6 +267,7 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
     expect(fs.existsSync(runs), 'nothing asks agent-swap until the view opens').toBe(false)
 
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await phone.getByTestId('phone-list-more').click()
     await tap(cdp, phone, '[data-testid="phone-usage-entry"]')
     const panel = phone.getByTestId('phone-usage-panel')
     await expect(panel).toBeVisible()
@@ -307,6 +308,7 @@ test('T126 phone: ☰ → Usage shows agent-swap accounts over the chat, read on
 
     // ✕ takes back its own entry: the next Back is not swallowed by an empty one
     await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await phone.getByTestId('phone-list-more').click()
     await tap(cdp, phone, '[data-testid="phone-usage-entry"]')
     await expect(panel).toBeVisible()
     await tap(cdp, phone, '[data-testid="phone-usage-close"]')

@@ -9,9 +9,9 @@
        so a tap on the chip's lower edge is not taken by a pill (phone-gap-1202 r2) */
     margin: 6px 12px 2px;
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--ph-ln-255-255-255-01);
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--ph-bg-255-255-255-003);
     font-size: 12px;
     line-height: 16px;
     overflow: hidden;
@@ -54,32 +54,32 @@
     opacity: 0.4;
 }
 .phone-status-pill[aria-pressed='true'] {
-    color: #fff;
+    color: var(--ph-fg-fff);
 }
 .phone-status-pill[aria-pressed='true']::before {
     border-color: var(--pill-pressed-border);
     background: var(--pill-pressed-bg);
 }
 .phone-status-pill-waiting {
-    --pill-color: #fcd34d;
-    --pill-border: rgba(251, 191, 36, 0.45);
-    --pill-bg: rgba(251, 191, 36, 0.1);
-    --pill-pressed-border: #fcd34d;
-    --pill-pressed-bg: rgba(251, 191, 36, 0.3);
+    --pill-color: var(--ph-vpillcolor-fcd34d);
+    --pill-border: var(--ph-vpillborder-251-191-36-045);
+    --pill-bg: var(--ph-vpillbg-251-191-36-01);
+    --pill-pressed-border: var(--ph-vpillpresse-fcd34d);
+    --pill-pressed-bg: var(--ph-vpillpresse-251-191-36-03);
 }
 .phone-status-pill-error {
-    --pill-color: #fca5a5;
-    --pill-border: rgba(239, 68, 68, 0.45);
-    --pill-bg: rgba(239, 68, 68, 0.1);
-    --pill-pressed-border: #fca5a5;
-    --pill-pressed-bg: rgba(239, 68, 68, 0.3);
+    --pill-color: var(--ph-vpillcolor-fca5a5);
+    --pill-border: var(--ph-vpillborder-239-68-68-045);
+    --pill-bg: var(--ph-vpillbg-239-68-68-01);
+    --pill-pressed-border: var(--ph-vpillpresse-fca5a5);
+    --pill-pressed-bg: var(--ph-vpillpresse-239-68-68-03);
 }
 .phone-status-pill-done {
-    --pill-color: #6ee7b7;
-    --pill-border: rgba(52, 211, 153, 0.4);
-    --pill-bg: rgba(52, 211, 153, 0.08);
-    --pill-pressed-border: #6ee7b7;
-    --pill-pressed-bg: rgba(52, 211, 153, 0.3);
+    --pill-color: var(--ph-vpillcolor-6ee7b7);
+    --pill-border: var(--ph-vpillborder-52-211-153-04);
+    --pill-bg: var(--ph-vpillbg-52-211-153-008);
+    --pill-pressed-border: var(--ph-vpillpresse-6ee7b7);
+    --pill-pressed-bg: var(--ph-vpillpresse-52-211-153-03);
 }
 .phone-status-working {
     flex-shrink: 0;
@@ -93,7 +93,7 @@
     min-height: 44px;
     margin-left: 4px;
     padding: 0 4px;
-    color: #93c5fd;
+    color: var(--ph-fg-93c5fd);
 }
 /* a folded folder heading's «· k waiting» (the Mac's folded-branch summary): after the CSS count (::after, order 0),
    amber, not upper case like the heading */
@@ -102,5 +102,5 @@
     margin-left: 2px;
     text-transform: none;
     letter-spacing: 0;
-    color: #fcd34d;
+    color: var(--ph-fg-fcd34d);
 }

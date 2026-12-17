@@ -206,6 +206,7 @@ test('T498 capture: the phone page, flow by flow (390 touch)', async () => {
     await shot(phone, '04b-tool-output')
     // 04c a file the agent read, in the file panel
     if (await phone.getByTestId('chat-tool-open').count()) {
+        await phone.getByTestId('chat-tool-open').first().evaluate((el) => el.scrollIntoView({ block: 'center' }))
         await tap(cdp, phone, '[data-testid="chat-tool-open"]')
         await expect(phone.getByTestId('phone-file-panel')).toBeVisible({ timeout: 10_000 })
         await shot(phone, '04c-file-panel')

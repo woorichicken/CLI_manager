@@ -1,8 +1,8 @@
 import { PHONE_CHAT_TURN_PAGE, type ChatPreferences } from '../../../shared/conversation'
 import { PhoneHostTag } from './SessionRow'
 import { carryDraft } from '../components/ChatView/draftHandoff'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Menu, MessageSquareText, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ChevronLeft, MessageSquareText, MoreHorizontal, Network, Search, StickyNote, TerminalSquare, X } from 'lucide-react'
 import { sendChatCommand } from '../components/ChatView/chatContext'
 import type { PhoneRole, PhoneSession, PhoneSessionState } from '../../../shared/phone'
 import { ChatView } from '../components/ChatView'
@@ -115,6 +115,16 @@ export function SessionScreen({
     useEffect(() => setFile(null), [session.id])
     // the memo pad (84188aa0): over the view, closed when the page moves to another session
     const [memoOpen, setMemoOpen] = useState(false)
+    const [moreOpen, setMoreOpen] = useState(false)
+    const moreRoot = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (!moreOpen) return
+        const close = (event: PointerEvent): void => {
+            if (!moreRoot.current?.contains(event.target as Node)) setMoreOpen(false)
+        }
+        document.addEventListener('pointerdown', close)
+        return () => document.removeEventListener('pointerdown', close)
+    }, [moreOpen])
     useEffect(() => setMemoOpen(false), [session.id])
     // the Related sheet (Map › Around › List on the Mac): PhoneApp keeps its history entry, so Back closes it
     const closeRelated = onCloseRelated ?? (() => undefined)
@@ -151,7 +161,7 @@ export function SessionScreen({
             <header className="phone-header">
                 {showMenuButton && (
                     <button type="button" className="phone-icon-button" aria-label="Sessions" data-testid="phone-menu-button" onClick={onMenu}>
-                        <Menu size={18} />
+                        <ChevronLeft size={20} />
                         {menuBadge > 0 && (
                             <span className="phone-menu-badge" data-testid="phone-menu-badge" aria-label={`${menuBadge} waiting`}>
                                 {menuBadge}
@@ -159,7 +169,6 @@ export function SessionScreen({
                         )}
                     </button>
                 )}
-                <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" />
                 <span className="phone-header-title">
                     <span className="phone-header-name" data-testid="phone-session-title">
                         {role === 'drive' ? (
@@ -172,36 +181,56 @@ export function SessionScreen({
                     </span>
                     <HeaderStatusLine session={session} />
                 </span>
-                {/* a device that may type gets it always, so an empty session's first memo can be written here */}
-                {(role === 'drive' || session.memoPages !== undefined) && (
+                <div className="phone-alerts phone-session-more" ref={moreRoot}>
                     <button
                         type="button"
-                        className="phone-icon-button phone-memo-button"
-                        data-has-memo={session.memoPages !== undefined ? 'true' : 'false'}
-                        aria-label={session.memoPages === undefined ? 'Memo' : `Memo, ${session.memoPages} ${session.memoPages === 1 ? 'page' : 'pages'}`}
-                        aria-pressed={memoOpen}
-                        data-testid="phone-memo-button"
-                        onClick={() => setMemoOpen((open) => !open)}
+                        className="phone-icon-button"
+                        aria-label="More"
+                        aria-expanded={moreOpen}
+                        data-testid="phone-session-more"
+                        onClick={() => setMoreOpen((open) => !open)}
                     >
-                        <StickyNote size={16} />
+                        <MoreHorizontal size={18} />
+                        {session.memoPages !== undefined && <span className="phone-session-more-dot" aria-hidden="true" />}
                     </button>
-                )}
-                {view === 'chat' && (
-                    // the phone's ⌘F (phone-gap-1202): the chat's own find bar, through the bus the Mac's shortcut uses
-                    <button type="button" className="phone-icon-button" aria-label="Find in this chat" data-testid="phone-chat-find" onClick={() => sendChatCommand(session.id, 'find')}>
-                        <Search size={16} />
-                    </button>
-                )}
-                <button
-                    type="button"
-                    className="phone-icon-button phone-related-button"
-                    aria-label="Related sessions"
-                    aria-pressed={relatedOpen}
-                    data-testid="phone-related-button"
-                    onClick={onOpenRelated}
-                >
-                    <Network size={16} />
-                </button>
+                    {moreOpen && (
+                        <div className="phone-menu" role="menu" data-testid="phone-session-more-menu" onClick={() => setMoreOpen(false)}>
+                            {/* a device that may type gets it always, so an empty session's first memo can be written here */}
+                            {(role === 'drive' || session.memoPages !== undefined) && (
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="phone-menu-item phone-memo-button"
+                                    data-has-memo={session.memoPages !== undefined ? 'true' : 'false'}
+                                    aria-label={session.memoPages === undefined ? 'Memo' : `Memo, ${session.memoPages} ${session.memoPages === 1 ? 'page' : 'pages'}`}
+                                    aria-pressed={memoOpen}
+                                    data-testid="phone-memo-button"
+                                    onClick={() => setMemoOpen((open) => !open)}
+                                >
+                                    <StickyNote size={16} aria-hidden="true" /> Memo
+                                    {session.memoPages !== undefined && <span className="phone-menu-item-count">{session.memoPages}</span>}
+                                </button>
+                            )}
+                            {view === 'chat' && (
+                                // the phone's ⌘F (phone-gap-1202): the chat's own find bar, through the bus the Mac's shortcut uses
+                                <button type="button" role="menuitem" className="phone-menu-item" aria-label="Find in this chat" data-testid="phone-chat-find" onClick={() => sendChatCommand(session.id, 'find')}>
+                                    <Search size={16} aria-hidden="true" /> Find in chat
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className="phone-menu-item phone-related-button"
+                                aria-label="Related sessions"
+                                aria-pressed={relatedOpen}
+                                data-testid="phone-related-button"
+                                onClick={onOpenRelated}
+                            >
+                                <Network size={16} aria-hidden="true" /> Related sessions
+                            </button>
+                        </div>
+                    )}
+                </div>
                 {chatAvailable && (
                     <div className="phone-seg phone-lens" role="group" aria-label="Chat or terminal">
                         {/* icons only, as the Mac header (d5efaf86): the room goes to the name and finger-sized buttons */}
@@ -318,6 +347,7 @@ export function SessionScreen({
 }
 
 const HEADER_STATE_WORDS: Partial<Record<PhoneSessionState, string>> = {
+    idle: 'Idle',
     waiting: 'Needs you',
     working: 'Working…',
     done: 'Finished',
@@ -328,9 +358,9 @@ const HEADER_STATE_WORDS: Partial<Record<PhoneSessionState, string>> = {
 
 export function HeaderStatusLine({ session }: { session: PhoneSession }) {
     const words = HEADER_STATE_WORDS[session.state]
-    if (!words && !session.host) return null
     return (
         <span className="phone-header-sub" data-testid="phone-header-status" data-state={session.state}>
+            <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" />
             {words && <span className={`phone-header-state phone-header-state-${session.state}`}>{words}</span>}
             {session.host && <PhoneHostTag host={session.host} state={session.hostState} />}
         </span>

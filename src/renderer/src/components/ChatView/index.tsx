@@ -702,6 +702,19 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     }, [turns])
     const elapsed = useElapsed(working ? lastUser : null)
     // a multiple choice is ticked on the card, not picked by its number
+    const typedAnswer =
+        touch && prompt && prompt.kind === 'question' && prompt.answerable && !prompt.multi && !(prompt.steps && prompt.steps.length > 1) && prompt.options.some((option) => option.custom)
+            ? async (text: string): Promise<string | null> => {
+                  try {
+                      const result = await transport.answerPrompt(sessionId, { signature: prompt.signature, customText: text })
+                      return result.status === 'rejected' ? result.message : null
+                  } catch (failure) {
+                      return failure instanceof Error ? failure.message : String(failure)
+                  } finally {
+                      refresh()
+                  }
+              }
+            : undefined
     const promptOptions = prompt ? (prompt.answerable && !prompt.multi ? prompt.options.flatMap((option) => (option.number !== null && !option.custom ? [option.number] : [])) : []) : null
 
     // a latch made before the record had the stopped turn: bound by the first person's turn after it, or dropped
@@ -1015,6 +1028,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                                 onConfirmPick={() => void confirmPick()}
                                 onCancelPick={() => setPicked(null)}
                                 readOnly={readOnly}
+                                customInComposer={typedAnswer !== undefined}
                             />
                         )}
                         {readOnly ? (
@@ -1032,6 +1046,7 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                             working={working}
                             promptOptions={promptOptions}
                             pendingPick={picked !== null}
+                            onTypedAnswer={typedAnswer}
                             onPick={setPicked}
                             onConfirmPick={() => void confirmPick()}
                             onCancelPick={() => setPicked(null)}
