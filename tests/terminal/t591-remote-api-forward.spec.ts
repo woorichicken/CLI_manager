@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'child_process'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -243,6 +245,62 @@ test.describe('T591 remote Control API through ssh', () => {
         expect(health.json).toMatchObject({ ok: true, app: 'CLI Manager' })
         const again = await call('GET', '/v1/hosts/real/api/v1/crons')
         expect(again.status).toBe(200)
+    })
+
+    test('a redirect from the host never brings a following client back to this Mac\'s API', async () => {
+        test.setTimeout(120_000)
+        box = sandbox({ tmux: false, apiForward: true })
+        // a host API that answers every call with a relative redirect: back to this Mac's settings, or to a second hop
+        const seen: string[] = []
+        let target = '/v1/settings'
+        const fakeHost = http.createServer((req, res) => {
+            req.resume()
+            req.on('end', () => {
+                seen.push(`${req.method} ${req.url}`)
+                res.writeHead(307, { Location: target, 'Set-Cookie': 'sid=from-host', 'Content-Type': 'application/json' })
+                res.end('{}')
+            })
+        })
+        await new Promise<void>((resolve) => fakeHost.listen(0, '127.0.0.1', resolve))
+        const port = (fakeHost.address() as AddressInfo).port
+        fs.mkdirSync(path.join(box.home, '.climanager'), { recursive: true })
+        fs.writeFileSync(path.join(box.home, '.climanager', 'control-api.json'), JSON.stringify({ url: `http://127.0.0.1:${port}`, token: 'tokenRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR', pid: 1 }))
+        try {
+            const macApiHome = temp('climanager-t591-api-')
+            mac = await launchAppWithWorkspaces(
+                [{ id: 'ws-mac', name: 'Book project', path: temp('climanager-t591-ws-'), sessions: [{ id: 's-t591-mac', name: 'T591 on the book' }] }],
+                {
+                    settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
+                    config: { remoteHosts: [{ id: 'mini', name: 'Mac mini', target: 'fakehost', enabled: true, createdAt: 1 }] },
+                    env: { HOME: temp('climanager-t591-home-'), CLIMANAGER_HOME: macApiHome, CLIMANAGER_TEST_SSH: path.join(box.bin, 'ssh') }
+                }
+            )
+            const { url, token } = await controlApi(macApiHome, 't591')
+            // fetch follows redirects by default and keeps the token on a same-origin one
+            const back = await fetch(`${url}/v1/hosts/mini/api/v1/x`, {
+                method: 'PATCH',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ statusCommand: 't591-redirected' })
+            })
+            expect(back.status).toBe(502)
+            expect(back.redirected).toBe(false)
+            expect(back.headers.get('location')).toBeNull()
+            expect(back.headers.get('set-cookie')).toBeNull()
+            expect((await back.json()).error).toMatchObject({ code: 'remote_redirect', remoteStatus: 307 })
+            const settings = JSON.parse(fs.readFileSync(path.join(mac.userDataDir, 'config.json'), 'utf8')).settings
+            expect(settings.statusCommand).not.toBe('t591-redirected')
+
+            // to a second hop through this Mac: the host is asked once, not twice
+            target = '/v1/hosts/mini/api/v1/health'
+            const hop = await fetch(`${url}/v1/hosts/mini/api/v1/health`, { headers: { Authorization: `Bearer ${token}` } })
+            expect(hop.status).toBe(502)
+            expect(seen).toEqual(['PATCH /v1/x', 'GET /v1/health'])
+        } finally {
+            await new Promise<void>((resolve) => {
+                fakeHost.close(() => resolve())
+                fakeHost.closeAllConnections()
+            })
+        }
     })
 
     test('the other Mac\'s API switched off: a clear 409', async () => {

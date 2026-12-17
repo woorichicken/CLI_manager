@@ -177,18 +177,27 @@ passes one call on to the Control API of CLI Manager on that host — `GET /v1/h
   (either would pass the call on again) and anything else is `400 bad_path`. Methods GET, POST, PATCH, PUT, DELETE
   (`400 bad_method`). A call that itself arrived passed on (`X-Climanager-Forwarded`) is `403 forwarded_call`, here and
   in MCP `host_api`. None of these run ssh.
-- The caller authenticates with **this** Mac's token. The answer is the host's status, headers (hop-by-hop ones dropped)
-  and body, as it gave them — its own errors (`404 cron_not_found`, …) included.
+- The caller authenticates with **this** Mac's token. The answer is the host's status and body as it gave them — its own
+  errors (`404 cron_not_found`, …) included — and its headers less: hop-by-hop ones and those its `Connection` names,
+  `Content-Length` (written again), and `Location`, `Content-Location`, `Refresh`, `Set-Cookie`. A header the host sent
+  twice comes back once, its values joined with `, `.
+- A **3xx** from the host is not passed on: `502 remote_redirect`, with `remoteStatus` (the host's number) in the error. A
+  client that follows redirects re-sends this Mac's token, method and body to the new place — for a relative `Location`,
+  this Mac's own API (`/v1/settings`) or a second hop (`/v1/hosts/…/api`).
+- MCP `host_api` returns `{ status, body }` (the body parsed when it is JSON). An error answer from the host is a tool
+  error `<its error.code>: <host> answered <status>: <its message>`, or `remote_error` when the body has no `error.code`.
 - How: the host's discovery file is read over ssh once (BatchMode, 10 s connect, `ControlMaster=auto` on the
   `/tmp/climanager-ssh-<uid>` ControlPath, persisting 120 s), then each call is `ssh -W 127.0.0.1:<its port>` with
   `ControlMaster=no` (reusing that connection). The request carries `Host: 127.0.0.1:<its port>`, its token, no `Origin`,
   `X-Client-Name: <your client>@<this Mac>` (the client part is cut first), `X-Climanager-Forwarded: 1`,
-  `Connection: close`; `X-Caller-Session` is not passed on. A caller that disconnects before the call is sent sends
-  nothing (`499 aborted`, the token read's ssh ended); a timeout or disconnect ends ssh's process group (SIGTERM, then
-  SIGKILL after 2 s).
-- The host's port and token stay in main's memory, per destination, while its entry is on: editing, turning off or
-  removing the entry (`remote-hosts-changed`) and switching this Mac's API off forget them at once, and a read still
-  under way then is not kept. A `401` from the host reads the file again and retries once (`502 remote_token_rejected` if the fresh
+  `Connection: close`; `X-Caller-Session` is not passed on. A caller that disconnects while the token is read sends
+  nothing (the read's ssh ends). One that disconnects after the call went out gets nothing back: this Mac ends ssh and
+  drops the answer, but the host may already have done what it received (its server sees the connection close, so a
+  `wait` there stops). A timeout or disconnect ends ssh's process group (SIGTERM, then SIGKILL after 2 s).
+- The host's port and token stay in main's memory, per destination, while its entry is on. Turning the entry off,
+  removing it or changing where it points (target, port) and switching this Mac's API off forget them at once; an edit
+  that keeps the destination (name, folder, account) keeps the token. Any change to the list (`remote-hosts-changed`)
+  means a token read still under way is not kept. A `401` from the host reads the file again and retries once (`502 remote_token_rejected` if the fresh
   token is refused too); a refused port does the same (the host app restarted elsewhere).
 - This side's own errors: `409 remote_api_off` (no discovery file there, or nothing listening — the app is not running or
   its API is off), `502 ssh_failed` (ssh's last line, masked), `502 remote_bad_discovery`, `502 remote_too_large`
@@ -381,7 +390,8 @@ against Orca's bot items, MIT @04039cd). Every field is optional; an item saved 
 Error codes of the item calls: `400 bad_request` (a field or a limit), `400 ask_required`, `404 checklist_not_found`,
 `404 item_not_found`, `404 session_not_found` (assignee), `409 ambiguous_checklist`, `409 not_needs_you`, `409 too_many`.
 
-Not in this version: the Bots tab and reaching another Mac's items — the next PRs of the plan.
+Another Mac's items go through its API: `GET /v1/hosts/:host/api/v1/checklist-items`, MCP `host_api`, `clim --on <host>`
+(see «Another Mac's API» under Remote hosts).
 
 ## Bots
 

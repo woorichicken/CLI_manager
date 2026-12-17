@@ -33,10 +33,15 @@ const KILL_GRACE_MS = 2_000
  */
 export const FORWARDED_HEADER = 'X-Climanager-Forwarded'
 
-/** Hop-by-hop headers (RFC 9110 §7.6.1) and the length this side writes again. */
+/**
+ * Hop-by-hop headers (RFC 9110 §7.6.1), the length this side writes again, and what would send the caller somewhere
+ * else or leave state in it: a client that follows `Location` re-sends this Mac's token, method and body to the new
+ * place — this Mac's own API when the path is relative.
+ */
 const DROPPED_RESPONSE_HEADERS = new Set([
     'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection',
-    'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length'
+    'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length',
+    'location', 'content-location', 'refresh', 'set-cookie'
 ])
 
 export interface RemoteApiRequest {
@@ -58,7 +63,7 @@ export interface RemoteApiResponse {
 
 /** A forwarding failure on this side, with the Control API status and code it answers with. */
 export class RemoteApiError extends Error {
-    constructor(readonly status: number, readonly code: string, message: string) {
+    constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>) {
         super(message)
     }
 }
@@ -122,8 +127,10 @@ export function remoteClientName(client: string, thisMac: string): string {
 
 function responseHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
     const headers: Record<string, string> = {}
+    // a header the answer's own Connection names is hop-by-hop too (RFC 9110 §7.6.1)
+    const named = new Set(String(raw.connection ?? '').split(',').map((token) => token.trim().toLowerCase()).filter(Boolean))
     for (const [name, value] of Object.entries(raw)) {
-        if (value === undefined || DROPPED_RESPONSE_HEADERS.has(name)) continue
+        if (value === undefined || DROPPED_RESPONSE_HEADERS.has(name) || named.has(name)) continue
         headers[name] = Array.isArray(value) ? value.join(', ') : value
     }
     return headers
@@ -145,6 +152,12 @@ function endGroup(child: ChildProcess, graceMs: number): void {
     }
     signal('SIGTERM')
     setTimeout(() => signal('SIGKILL'), graceMs).unref()
+}
+
+/** The host's API never redirects; a 3xx from it is not passed on, so no client follows it here (`remote_redirect`). */
+function notRedirect(response: RemoteApiResponse, label: string): RemoteApiResponse {
+    if (response.status < 300 || response.status > 399) return response
+    throw new RemoteApiError(502, 'remote_redirect', `${label} answered with a redirect (${response.status}); it is not passed on.`, { remoteStatus: response.status })
 }
 
 const aborted = (): RemoteApiError => new RemoteApiError(499, 'aborted', 'The caller went away; nothing was sent to the host.')
@@ -169,7 +182,7 @@ export class RemoteControlApi {
         const cached = this.credentials.get(destination)
         let credentials = cached ?? await this.read(destination, label, deadline, request.signal)
         let outcome = await this.send(destination, label, credentials, request, deadline)
-        if (outcome.kind === 'response' && outcome.response.status !== 401) return outcome.response
+        if (outcome.kind === 'response' && outcome.response.status !== 401) return notRedirect(outcome.response, label)
 
         // the host's app restarted (new port) or regenerated its token: read the file once more
         this.credentials.delete(destination)
@@ -185,7 +198,7 @@ export class RemoteControlApi {
             this.credentials.delete(destination)
             throw new RemoteApiError(502, 'remote_token_rejected', `CLI Manager on ${label} refused the token in its own control-api.json.`)
         }
-        return outcome.response
+        return notRedirect(outcome.response, label)
     }
 
     /** Drops every kept token (the Control API was switched off). */

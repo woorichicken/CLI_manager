@@ -317,6 +317,53 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         for (const dropped of ['connection', 'keep-alive', 'transfer-encoding', 'content-length']) expect(answer.headers[dropped]).toBeUndefined()
     })
 
+    test('a redirect from the host is refused; headers that send a client elsewhere or leave state do not come back', async () => {
+        const fake = box()
+        const host = await api()
+        writeDiscovery(fake, host.port, TOKEN_A)
+        const remote = forwarder(fake)
+        for (const status of [301, 302, 303, 307, 308]) {
+            host.reply = (_req, res) => {
+                res.writeHead(status, { Location: '/v1/settings', 'Set-Cookie': 'sid=from-host', 'Content-Type': 'application/json' })
+                res.end('{}')
+            }
+            const refused = await refusedWith(() => remote.forward('fakehost', 'Mac mini', { method: 'PATCH', path: '/v1/x', body: Buffer.from('{"a":1}'), client: 't590' }))
+            expect(refused, String(status)).toMatchObject({ status: 502, code: 'remote_redirect' })
+            expect(refused.message).toContain(String(status))
+        }
+        let thrown: unknown
+        host.reply = (_req, res) => {
+            res.writeHead(307, { Location: '/v1/settings' })
+            res.end()
+        }
+        try {
+            await remote.forward('fakehost', 'Mac mini', get('/v1/health'))
+        } catch (error) {
+            thrown = error
+        }
+        expect((thrown as RemoteApiError).details).toEqual({ remoteStatus: 307 })
+
+        host.reply = (_req, res) => {
+            res.writeHead(200, {
+                'Content-Type': 'application/json',
+                Location: '/v1/settings',
+                'Content-Location': '/v1/settings',
+                Refresh: '0; url=/v1/settings',
+                'Set-Cookie': ['a=1', 'b=2'],
+                Connection: 'close, X-Hop-Secret',
+                'X-Hop-Secret': 'not-for-the-caller',
+                'X-Kept': 'yes'
+            })
+            res.end('{"ok":true}')
+        }
+        const answer = await remote.forward('fakehost', 'Mac mini', get('/v1/health'))
+        expect(answer.status).toBe(200)
+        for (const dropped of ['location', 'content-location', 'refresh', 'set-cookie', 'x-hop-secret', 'connection']) {
+            expect(answer.headers[dropped], dropped).toBeUndefined()
+        }
+        expect(answer.headers['x-kept']).toBe('yes')
+    })
+
     test('401 reads the token file again once; a host app that moved its port is found again', async () => {
         const fake = box()
         const host = await api(TOKEN_A)

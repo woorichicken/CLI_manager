@@ -2053,7 +2053,7 @@ export class ControlApiService {
         try {
             return await this.deps.remoteApi(destination, entry.name, { method, path, body: input.body, contentType: input.contentType, client: input.client, signal: input.signal })
         } catch (error) {
-            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message, error.details)
             throw error
         }
     }

@@ -103,10 +103,14 @@ calling back into this Mac's API; neither needs the other.
   pass the call on to a host in *that* Mac's list, nor `/v1/hosts/…/api`. Every passed-on call carries
   `X-Climanager-Forwarded`, set by this Mac and not by the caller, and a server that sees it refuses to pass the call on
   again (`403 forwarded_call`, route and MCP alike).
-- **A caller that goes away changes nothing there.** A call whose caller disconnected while the token was read is not
-  sent; the read's ssh ends. A timeout or a disconnect ends ssh's process group with SIGTERM and, after 2 s, SIGKILL (a
-  ProxyCommand helper that ignores SIGTERM too). Turning an entry off or removing it drops its token at once; a token
-  read still under way when that happens is not kept.
+- **A caller that goes away.** One that disconnected while the token was read sends nothing; the read's ssh ends. One
+  that disconnects after the call went out gets nothing back — this Mac ends ssh and drops the answer — but the host may
+  already have done what it received. A timeout or a disconnect ends ssh's process group with SIGTERM and, after 2 s,
+  SIGKILL (a ProxyCommand helper that ignores SIGTERM too). Turning an entry off, removing it or pointing it elsewhere
+  drops its token at once; a token read still under way when the list changes is not kept.
+- **Nothing in the answer sends the caller elsewhere.** A 3xx from the host is `502 remote_redirect`, and `Location`,
+  `Content-Location`, `Refresh` and `Set-Cookie` never come back: a client that follows a redirect re-sends this Mac's
+  token, method and body, and a relative `Location` would land on this Mac's own API.
 - **Limits.** 1 MB request body (the server's own), 30 s per call (the token read included — a long `wait` on the
   host is cut there), 16 MB answer.
 
