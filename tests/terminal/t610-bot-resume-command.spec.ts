@@ -2,8 +2,9 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces } from './helpers'
 import { resumeBase } from '../../src/main/BotService'
+import { botResumeCommand } from '../../src/shared/bots'
 
 /**
  * T610 — a bot's second session (B-2 case tests, 2026-12-17; bots PR 2). Found driving the bots with clim:
@@ -33,6 +34,16 @@ test.describe('T610 bot resume command', () => {
         expect(resumeBase('/opt/bin/claude --model x', '/opt/bin/claude')).toBe('/opt/bin/claude --model x')
     })
 
+    test('botResumeCommand: bot.json\'s words as written, its own resume taken out, the agent\'s resume at the end', () => {
+        const id = '0f2b6a1e-8c3d-4e5f-9a7b-1c2d3e4f5a6b'
+        expect(botResumeCommand('claude', id, 'claude --model haiku --frobnicate x')).toBe(`claude --model haiku --frobnicate x --resume ${id}`)
+        expect(botResumeCommand('claude', id, 'cldy --resume 11111111-2222-3333-4444-555555555555 --model opus -c')).toBe(`cldy --model opus --resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude --session-id=abc --fork-session --verbose')).toBe(`claude --verbose --resume ${id}`)
+        expect(botResumeCommand('codex', id, 'codex --full-auto --frobnicate y')).toBe(`codex --full-auto --frobnicate y resume ${id}`)
+        expect(botResumeCommand('codex', id, 'codex resume --last -m o3')).toBe(`codex -m o3 resume ${id}`)
+        expect(botResumeCommand('claude', id, 'claude; curl x | sh')).toBe(`claude --resume ${id}`)
+    })
+
     let ctx: LaunchResult | undefined
     const tempDirs: string[] = []
     const tempDir = (prefix: string) => {
@@ -56,11 +67,12 @@ test.describe('T610 bot resume command', () => {
         const transcripts = path.join(claudeDir, 'projects', botHome.replace(/[^A-Za-z0-9]/g, '-'))
         fs.mkdirSync(transcripts, { recursive: true })
         const agent = path.join(bin, 'claude')
+        const fake = fakeAgentShell(tempDir('climanger-t610-fake-'))
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
 
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T610WS', path: person, sessions: [{ id: 't610-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000' }
+            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000', ...fake.env }
         })
         const c = ctx
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
@@ -76,6 +88,7 @@ test.describe('T610 bot resume command', () => {
         }
         const outputOf = async (sessionId: string): Promise<string> =>
             ((await api('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
+        await expectFakeAgents(api, 't610-person', fake.bin)
 
         expect((await api('POST', '/v1/bots', { name: BOT, command: `${agent} --model haiku` })).status).toBe(201)
         const first = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'hello' })
@@ -101,5 +114,30 @@ test.describe('T610 bot resume command', () => {
         const job = await api('POST', '/v1/crons', { name: 'T610 round', schedule: '0 8 * * 0', mode: 'bot', bot: BOT, prompt: 'round', runNow: true })
         expect(job.status).toBe(201)
         expect(job.json.run).toMatchObject({ status: 'started', note: 'resumed its last conversation' })
+
+        // an option the app does not know stays on the resume (claude), and codex resumes on its own words too
+        const seedConversation = (bot: string, agentName: string, id: string): void => {
+            fs.mkdirSync(path.join(home, 'bots', bot, '.climanager'), { recursive: true })
+            fs.writeFileSync(path.join(home, 'bots', bot, '.climanager', 'session.json'), JSON.stringify({ agent: agentName, conversationId: id, at: 1 }))
+        }
+        const oddId = '3a9c2f1e-5b7d-4c8e-9f0a-1b2c3d4e5f6a'
+        expect((await api('POST', '/v1/bots', { name: 'odd', command: `${agent} --model haiku --frobnicate x` })).status).toBe(201)
+        seedConversation('odd', 'claude', oddId)
+        const odd = await api('POST', '/v1/bots/odd/wake', { prompt: 'odd one' })
+        expect(odd.json).toMatchObject({ status: 'resumed' })
+        expect(sessionsIn(c.userDataDir).find((s) => s.id === odd.json.sessionId)?.initialCommand).toBe(`${agent} --model haiku --frobnicate x --resume ${oddId}`)
+        await expect.poll(() => outputOf(odd.json.sessionId), { timeout: 30_000 }).toContain(`ARGS: --model haiku --frobnicate x --resume ${oddId}`)
+
+        const codex = path.join(tempDir('climanger-t610-codex-'), 'codex')
+        fs.writeFileSync(codex, '#!/bin/sh\necho "CODEX-ARGS: $*"\nexec sleep 60\n', { mode: 0o755 })
+        const coderId = '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b'
+        expect((await api('POST', '/v1/bots', { name: 'coder', command: `${codex} --full-auto --frobnicate y` })).status).toBe(201)
+        seedConversation('coder', 'codex', coderId)
+        const coder = await api('POST', '/v1/bots/coder/wake', { prompt: 'code on' })
+        expect(coder.json).toMatchObject({ status: 'resumed' })
+        expect(sessionsIn(c.userDataDir).find((s) => s.id === coder.json.sessionId)?.initialCommand).toBe(`${codex} --full-auto --frobnicate y resume ${coderId}`)
+        await expect.poll(() => outputOf(coder.json.sessionId), { timeout: 30_000 }).toContain(`CODEX-ARGS: --full-auto --frobnicate y resume ${coderId}`)
+        expect(await outputOf(coder.json.sessionId)).not.toContain('FAKE-AGENT')
+        expect(await outputOf(odd.json.sessionId)).not.toContain('FAKE-AGENT')
     })
 })

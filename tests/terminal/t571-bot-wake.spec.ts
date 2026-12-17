@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, toggleSidebarView } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, toggleSidebarView } from './helpers'
 
 /**
  * T571 — a bot in the app (PR 2 of the bots plan, 2026-12-17; decision 0027). The bot's agent is chat-mock
@@ -93,17 +93,19 @@ test.describe('T571 bot wake', () => {
         fs.mkdirSync(transcripts, { recursive: true })
         const agent = path.join(bin, 'claude')
         const draftFile = path.join(bin, 'draft.txt')
+        const fake = fakeAgentShell(tempDir('climanger-t571-fake-'))
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
 
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T571WS', path: person, sessions: [{ id: 't571-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000', CHAT_MOCK_DRAFT_FILE: draftFile }
+            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000', CHAT_MOCK_DRAFT_FILE: draftFile, ...fake.env }
         })
         const c = ctx
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
         const api = apiFor(home)
         const outputOf = async (sessionId: string): Promise<string> =>
             ((await api<{ lines?: string[] }>('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
+        await expectFakeAgents(api, 't571-person', fake.bin)
 
         // 1. made
         const made = await api('POST', '/v1/bots', { name: BOT, soul: 'I scout venues.', command: agent })

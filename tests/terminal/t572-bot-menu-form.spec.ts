@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
+import { LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
 
 /**
  * T572 — the window's two bot controls (decision 0027): the session menu's «Bot ▸» marks a session as a
@@ -14,6 +14,19 @@ interface StoredSession { id: string; bot?: string }
 function stored(userDataDir: string, id: string): StoredSession | undefined {
     const config = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
     return (config.workspaces ?? []).flatMap((w: { sessions?: StoredSession[] }) => w.sessions ?? []).find((s: StoredSession) => s.id === id)
+}
+
+function apiFor(home: string) {
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf-8')) as { url: string; token: string }
+    return async (method: string, route: string, body?: unknown): Promise<{ status: number; json: any }> => {
+        const res = await fetch(discovery.url + route, {
+            method,
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't572' },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        })
+        const text = await res.text()
+        return { status: res.status, json: text ? JSON.parse(text) : null }
+    }
 }
 
 function makeBot(home: string, name: string): void {
@@ -42,14 +55,17 @@ test.describe('T572 bot menu and form', () => {
         test.setTimeout(120_000)
         const home = tempDir('climanger-t572-home-')
         const folder = tempDir('climanger-t572-ws-')
+        const fake = fakeAgentShell(tempDir('climanger-t572-fake-'))
         makeBot(home, 'scout')
         makeBot(home, 'keeper')
         fs.mkdirSync(path.join(home, 'bots', 'not-a-bot'))
         ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-a', name: 'T572 A' }, { id: 's-b', name: 'T572 B' }] }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home }
+            env: { CLIMANAGER_HOME: home, ...fake.env }
         })
         const { page, userDataDir } = ctx
+        await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        await expectFakeAgents(apiFor(home), 's-a', fake.bin)
         await toggleSidebarView(page)
         const rowA = page.locator('[data-session-item="s-a"]')
         await expect(rowA).toBeVisible()
@@ -100,14 +116,17 @@ test.describe('T572 bot menu and form', () => {
         test.setTimeout(120_000)
         const home = tempDir('climanger-t572-home-')
         const folder = tempDir('climanger-t572-ws-')
+        const fake = fakeAgentShell(tempDir('climanger-t572-fake-'))
         const elsewhere = tempDir('climanger-t572-bots-')
         fs.mkdirSync(path.join(elsewhere, 'ranger'))
         fs.writeFileSync(path.join(elsewhere, 'ranger', 'SOUL.md'), '# ranger\n')
         ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-a', name: 'T572 A' }] }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home }
+            env: { CLIMANAGER_HOME: home, ...fake.env }
         })
         const { page, userDataDir } = ctx
+        await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        await expectFakeAgents(apiFor(home), 's-a', fake.bin)
         await page.locator('button[title^="Settings"]').first().click()
         const settings = page.locator('.w-\\[800px\\]')
         await settings.getByTestId('settings-category-agents').click()

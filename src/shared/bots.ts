@@ -129,6 +129,39 @@ function commandWords(value: string): string[] {
     return value.replace(/^ +| +$/g, '').split(/ +/)
 }
 
+const CLAUDE_RESUME_WITH_VALUE = new Set(['--resume', '-r', '--session-id'])
+const CLAUDE_RESUME_ALONE = new Set(['--continue', '-c', '--fork-session'])
+
+/**
+ * The command that resumes a bot's conversation: bot.json's words as written (they passed isBotCommand) without
+ * any resume of their own, then the agent's — claude `--resume <id>`, codex `resume <id>`. No guessing which options
+ * the agent knows: an option it does not know stays, so the bot never resumes on a different model or account.
+ */
+export function botResumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string): string {
+    const words = isBotCommand(command) ? commandWords(command) : [agent]
+    const kept = [words[0]]
+    const takesValue = (next: string | undefined): boolean => next !== undefined && !next.startsWith('-')
+    for (let i = 1; i < words.length; i++) {
+        const word = words[i]
+        if (agent === 'claude') {
+            const flag = word.split('=')[0]
+            if (CLAUDE_RESUME_WITH_VALUE.has(flag)) {
+                if (!word.includes('=') && takesValue(words[i + 1])) i++
+                continue
+            }
+            if (CLAUDE_RESUME_ALONE.has(word)) continue
+        } else {
+            if (word === 'resume') {
+                if (takesValue(words[i + 1])) i++
+                continue
+            }
+            if (word === '--last') continue
+        }
+        kept.push(word)
+    }
+    return [...kept, ...(agent === 'codex' ? ['resume', conversationId] : ['--resume', conversationId])].join(' ')
+}
+
 /** The program of a command (its first word), when the command passes isBotCommand — what session.json keeps. */
 export function botCommandProgram(value: unknown): string | undefined {
     return isBotCommand(value) ? commandWords(value)[0] : undefined

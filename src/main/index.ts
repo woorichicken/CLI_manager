@@ -63,6 +63,7 @@ import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
 import { BotService } from './BotService'
 import { botsRoot } from './botHomes'
+import { botResumeCommand } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -1080,7 +1081,7 @@ const botService: BotService = new BotService({
             ...(result.promptRefused ? { promptRefused: result.promptRefused } : {})
         }
     },
-    resumeCommand: (agent, id, command) => agentResumeCommand(agent, id, command),
+    resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),

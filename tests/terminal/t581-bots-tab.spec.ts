@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, resizeMainWindow } from './helpers'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, resizeMainWindow, expectFakeAgents, fakeAgentShell } from './helpers'
 
 /**
  * T581 — the Bots tab (PR 3 of the bots plan, 2026-12-17; decision 0027). Two bots made over the Control API, each
@@ -88,6 +88,7 @@ test.describe('T581 Bots tab', () => {
         const person = tempDir('climanger-t581-person-')
         const claudeDir = tempDir('climanger-t581-claude-')
         const bin = tempDir('climanger-t581-bin-')
+        const fake = fakeAgentShell(tempDir('climanger-t581-fake-'))
         const agentFor = (bot: string): string => {
             const transcripts = path.join(claudeDir, 'projects', path.join(home, 'bots', bot).replace(/[^A-Za-z0-9]/g, '-'))
             fs.mkdirSync(transcripts, { recursive: true })
@@ -99,7 +100,7 @@ test.describe('T581 Bots tab', () => {
 
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T581WS', path: person, sessions: [{ id: 't581-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
-            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir }
+            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, ...fake.env }
         })
         const c = ctx
         const { page } = c
@@ -108,6 +109,7 @@ test.describe('T581 Bots tab', () => {
         const api = apiFor(home)
         const outputOf = async (sessionId: string): Promise<string> =>
             ((await api<{ lines?: string[] }>('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
+        await expectFakeAgents(api, 't581-person', fake.bin)
 
         // two bots; scribe awake
         expect((await api('POST', '/v1/bots', { name: 'scribe', command: agentFor('scribe') })).status).toBe(201)
