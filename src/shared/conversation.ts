@@ -373,7 +373,7 @@ export type ChatSendResult =
      */
     | {
           status: 'rejected'
-          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed'
+          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed' | 'agent_starting' | 'no_input_line'
           message: string
           /**
            * `input_busy`: the text in the agent's input box, when the chat may offer to clear it — one
