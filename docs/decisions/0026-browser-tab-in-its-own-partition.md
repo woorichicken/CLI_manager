@@ -1,9 +1,9 @@
 ---
 description: When changing the Browser tab (app:browser), its webview gate or partition, who may drive a tab and its CDP endpoint (`/v1/browser`, MCP browser_*), what a pick puts in a session's input box, importing a browser's logins, or how a remote session's Chat opens a file it names
 authority: Rationale for a real browser tab beside the sessions, driven by agents and the person, kept apart from the app and from report frames (0013)
-status: proposed
+status: accepted
 owner: maintainer
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-18
 ---
 
 # 0026. A Browser tab in its own partition, any session drives it one at a time (CDP as Orca), picks go to an input box
