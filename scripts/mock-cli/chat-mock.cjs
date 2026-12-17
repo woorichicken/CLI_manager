@@ -97,7 +97,7 @@ const arg = (name, fallback) => {
     return index > 0 ? process.argv[index + 1] : fallback
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
-const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters'])
+const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--start-delay-ms'])
 const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
@@ -950,13 +950,20 @@ function feed(chunk) {
     }
 }
 
-process.stdin.setRawMode?.(true)
-process.stdin.setEncoding('utf8')
-// Bracketed paste, as Claude Code and Codex ask for it.
-out('\x1b[?2004h')
-say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
-if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
-say('')
-draw()
-process.stdin.on('data', feed)
-process.stdout.on('resize', draw)
+/** --start-delay-ms N: the program is up but takes N ms before its terminal leaves line mode and its screen is drawn — an agent being restored */
+const startDelayAt = process.argv.indexOf('--start-delay-ms')
+const START_DELAY_MS = startDelayAt >= 0 ? Number(process.argv[startDelayAt + 1]) : 0
+function start() {
+    process.stdin.setRawMode?.(true)
+    process.stdin.setEncoding('utf8')
+    // Bracketed paste, as Claude Code and Codex ask for it.
+    out('\x1b[?2004h')
+    say(AGENT === 'codex' ? '>_ OpenAI Codex (mock)' : ' ▐▛███▜▌   Claude Code (mock)')
+    if (process.argv.includes('--show-args')) say(`ARGS: ${START_ARGS.join(' ') || '(none)'}`)
+    say('')
+    draw()
+    process.stdin.on('data', feed)
+    process.stdout.on('resize', draw)
+}
+if (START_DELAY_MS > 0) setTimeout(start, START_DELAY_MS)
+else start()
