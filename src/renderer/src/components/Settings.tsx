@@ -12,6 +12,7 @@ import { KeyboardSettings } from './KeyboardSettings'
 import { AgentIntegrationSettings } from './AgentIntegrationSettings'
 import { AgentSkillSettings } from './AgentSkillSettings'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { BotsFolderSetting } from './BotsFolderSetting'
 import { ControlApiSettings } from './ControlApiSettings'
 import { PluginSettings } from './Plugins/PluginSettings'
 import { PhoneSettings } from './PhoneSettings'
@@ -1413,6 +1414,12 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                                 <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
                             {activeCategory === 'agents' && <LocalClaudeAccountSetting />}
+                            {activeCategory === 'agents' && (
+                                <BotsFolderSetting
+                                    value={settings.botsFolder}
+                                    onChange={(botsFolder) => setSettings(prev => ({ ...prev, botsFolder }))}
+                                />
+                            )}
                             {activeCategory === 'agents' && (
                                 <AgentIntegrationSettings
                                     hooks={settings.agentHooks}

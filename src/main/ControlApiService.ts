@@ -64,7 +64,7 @@ import {
 } from './NoticeStore'
 import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage } from './ApiInputLog'
-import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, type ItemFilter } from './ChecklistStore'
+import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
 import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotService } from './BotService'
@@ -381,6 +381,8 @@ export interface OpenSessionInput {
     hostSession?: RemoteTarget
     /** Internal (BotService): the session is this bot's (TerminalSession.bot). */
     bot?: string
+    /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
+    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>
 }
 
 export interface OpenSessionResult {
@@ -391,6 +393,8 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
+    /** Set only with promptGuard: the refusal that kept the first message from being typed. */
+    promptRefused?: { status: number; code: string; message: string }
 }
 
 export interface SendInputInput {
@@ -400,6 +404,10 @@ export interface SendInputInput {
     force?: boolean
     client?: string
     caller?: string
+    /** Internal (bots): refuse with 409 input_busy while the input box holds text — the Chat's and notices' rule. */
+    refuseDraft?: boolean
+    /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
+    stillWanted?: () => boolean
 }
 
 export interface WaitInput {
@@ -1139,10 +1147,19 @@ export class ControlApiService {
                 )
             } else {
                 const typedAt = Date.now()
-                const submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true })
+                let submitted = false
+                let refused: string | undefined
+                try {
+                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, ...(input.promptGuard ?? {}) })
+                } catch (error) {
+                    if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
+                    refused = `${error.code}: ${error.message}`
+                    result.promptRefused = { status: error.status, code: error.code, message: error.message }
+                }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
-                if (!submitted) {
+                if (refused) addNote(`The prompt was not sent — ${refused}`)
+                else if (!submitted) {
                     addNote(
                         'The prompt was typed but is still in the input box after pressing Enter three times. ' +
                         'Read the screen and press enter with send_input keys.'
@@ -1318,7 +1335,9 @@ export class ControlApiService {
                         'Read the screen and answer with keys, or pass force: true to type text anyway.'
                 )
             }
+            this.refuseUnwanted(sessionId, input, agent)
         }
+        this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         let submitted = true
         if (input.text !== undefined) {
@@ -1327,7 +1346,9 @@ export class ControlApiService {
             const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
             if (text.length > 0) {
                 await this.settleAfterEscape(sessionId)
+                if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
                 stillAllowed()
+                this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
                 this.write(sessionId, this.encodeText(sessionId, text))
             }
             if (submit) {
@@ -1347,6 +1368,20 @@ export class ControlApiService {
         }
 
         return submitted
+    }
+
+    /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
+    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
+        if (input.refuseDraft) {
+            const box = this.promptBox(sessionId, agent)
+            const tool = agent ?? this.findSession(sessionId)?.session.cliToolName
+            if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
+                throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
+            }
+        }
+        if (input.stillWanted && !input.stillWanted()) {
+            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
+        }
     }
 
     private write(sessionId: string, data: string): void {
@@ -1608,8 +1643,8 @@ export class ControlApiService {
         return this.botService().wake(name, prompt, 'api', origin)
     }
 
-    setSessionBot(sessionId: string, bot: unknown): ApiSession {
-        this.botService().setSessionBot(sessionId, bot)
+    async setSessionBot(sessionId: string, bot: unknown): Promise<ApiSession> {
+        await this.botService().setSessionBot(sessionId, bot)
         return this.getSession(sessionId)
     }
 
@@ -1626,7 +1661,7 @@ export class ControlApiService {
         const item = target.items[index]
         if (!item?.assignee || !item.answer) return { wake: null, done: Promise.resolve(null) }
         const pending: ChecklistAnswerWake = { status: 'pending', at: Date.now() }
-        this.deps.checklists.noteAnswerWake(target.id, itemId, pending, item.answer.at)
+        this.deps.checklists.noteAnswerWake(target.id, itemId, pending, { id: item.answer.id, at: item.answer.at })
         const done = this.finishWakeAfterAnswer(target.id, itemId, item, index + 1, client, caller).catch((error) => {
             console.warn('[bots] wake after answer:', error)
             return null
@@ -1643,13 +1678,25 @@ export class ControlApiService {
         return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
     }
 
+    /** The item still holds this answer — not answered again, cleared or deleted since. */
+    private answerIsCurrent(checklistId: string, itemId: string, answer: AnswerRef): boolean {
+        const now = this.deps.checklists.get(checklistId)?.items.find((i) => i.id === itemId)?.answer
+        return Boolean(now && sameAnswer(now, answer))
+    }
+
+    /**
+     * A newer answer to the same item makes this one's wake stale: it is dropped before its turn and checked again
+     * right before anything is typed (stillWanted), so the assignee gets the newest answer only.
+     */
     private async finishWakeAfterAnswer(checklistId: string, itemId: string, item: ChecklistItem, n: number, client: string, caller?: string): Promise<ApiItemWake | null> {
         if (!item.assignee || !item.answer) return null
         const line = itemAnsweredLine(n, item.text, item.answer.text)
+        const answer: AnswerRef = { id: item.answer.id, at: item.answer.at }
+        const stillWanted = (): boolean => this.answerIsCurrent(checklistId, itemId, answer)
         let wake: ChecklistAnswerWake
         try {
             if (item.assignee.kind === 'bot') {
-                const result = await this.botService().wake(item.assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) })
+                const result = await this.botService().wake(item.assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
                 wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
                 if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
             } else {
@@ -1657,7 +1704,7 @@ export class ControlApiService {
                 if (!this.hasSession(sessionId)) {
                     wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', at: Date.now() }
                 } else {
-                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true })
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, refuseDraft: true, stillWanted })
                     if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
                     wake = submitted
                         ? { status: 'typed', sessionId, at: Date.now() }
@@ -1668,7 +1715,7 @@ export class ControlApiService {
             const note = error instanceof ControlApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error)
             wake = { status: 'failed', ...(item.assignee.kind === 'session' ? { sessionId: item.assignee.id } : {}), note, at: Date.now() }
         }
-        this.deps.checklists.noteAnswerWake(checklistId, itemId, wake, item.answer.at)
+        this.deps.checklists.noteAnswerWake(checklistId, itemId, wake, answer)
         return this.describeWake(wake)
     }
 

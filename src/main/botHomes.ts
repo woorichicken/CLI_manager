@@ -1,6 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { randomBytes } from 'crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { dirname, isAbsolute, join } from 'path'
+import { dirname, isAbsolute, join, relative, sep } from 'path'
 import {
     BOT_COMMAND_MAX,
     BOT_CONFIG_FILE,
@@ -9,6 +10,9 @@ import {
     BOT_SESSION_FILE,
     BOT_SOUL_FILE,
     BOT_SOUL_MAX,
+    botCommandProgram,
+    isBotsFolder,
+    isBotCommand,
     isBotName,
     type BotSessionRecord
 } from '../shared/bots'
@@ -22,7 +26,7 @@ const PRIVATE_FILE_MODE = 0o600
  */
 export function botsRoot(botsFolder: string | undefined, env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
     const chosen = botsFolder?.trim()
-    if (chosen) {
+    if (chosen && isBotsFolder(chosen)) {
         if (chosen === '~') return home
         if (chosen.startsWith('~/')) return join(home, chosen.slice(2))
         if (isAbsolute(chosen)) return chosen
@@ -34,25 +38,41 @@ export function botHome(root: string, name: string): string {
     return join(root, name)
 }
 
-function isFile(path: string): boolean {
+/** A plain file — a link is not followed (it could point anywhere). */
+function isPlainFile(path: string): boolean {
     try {
-        return statSync(path).isFile()
+        return lstatSync(path).isFile()
     } catch {
         return false
     }
 }
 
-function isDirectory(path: string): boolean {
+function isPlainDirectory(path: string): boolean {
     try {
-        return statSync(path).isDirectory()
+        return lstatSync(path).isDirectory()
     } catch {
         return false
     }
 }
 
-/** A bot is a folder under the root whose name passes `isBotName` and that holds a SOUL.md. */
+/** The home's real path is inside the root's (the root itself may be a link, as /tmp is on macOS). */
+function insideRoot(root: string, home: string): boolean {
+    try {
+        const from = relative(realpathSync(root), realpathSync(home))
+        return from !== '' && !from.startsWith('..') && !isAbsolute(from) && !from.includes(`..${sep}`)
+    } catch {
+        return false
+    }
+}
+
+/**
+ * A bot is a folder under the root — not a link — whose name passes `isBotName` and that holds a SOUL.md
+ * that is not a link either. `<root>/ops -> /elsewhere` is no bot: its files would be read and written there.
+ */
 export function botExists(root: string, name: string): boolean {
-    return isBotName(name) && isFile(join(botHome(root, name), BOT_SOUL_FILE))
+    if (!isBotName(name)) return false
+    const home = botHome(root, name)
+    return isPlainDirectory(home) && insideRoot(root, home) && isPlainFile(join(home, BOT_SOUL_FILE))
 }
 
 /** Bot names under the root, sorted. A missing root is no bots. */
@@ -63,12 +83,22 @@ export function listBotNames(root: string): string[] {
     } catch {
         return []
     }
-    return names.filter((name) => isDirectory(join(root, name)) && botExists(root, name)).sort()
+    return names.filter((name) => botExists(root, name)).sort()
 }
 
 export type CreateBotResult =
     | { ok: true; home: string }
     | { ok: false; code: 'bad_name' | 'bad_request' | 'bot_exists'; message: string }
+
+/** Anything at the path, a dangling link included. */
+function entryExists(path: string): boolean {
+    try {
+        lstatSync(path)
+        return true
+    } catch {
+        return false
+    }
+}
 
 function soulTemplate(name: string): string {
     return `# ${name}\n\nWho I am and what I do — write it here.\n`
@@ -77,8 +107,14 @@ function soulTemplate(name: string): string {
 /**
  * Makes a bot's home: the folder, SOUL.md (the given text or a short template), an empty MEMORY.md, and
  * bot.json when a command is given. An existing folder of that name is refused — it is the person's.
+ * The files are written in a hidden folder beside it and the folder renamed into place, so a failure halfway
+ * leaves no half home that reads as a bot.
  */
-export function createBotHome(root: string, input: { name: unknown; soul?: unknown; command?: unknown }): CreateBotResult {
+export function createBotHome(
+    root: string,
+    input: { name: unknown; soul?: unknown; command?: unknown },
+    write: (file: string, body: string) => void = (file, body) => writeFileSync(file, body)
+): CreateBotResult {
     if (!isBotName(input.name)) {
         return { ok: false, code: 'bad_name', message: 'name must be lowercase letters, digits and dashes (1–32, starting with a letter or digit).' }
     }
@@ -90,52 +126,80 @@ export function createBotHome(root: string, input: { name: unknown; soul?: unkno
     }
     let command: string | undefined
     if (input.command !== undefined && input.command !== null && input.command !== '') {
-        if (typeof input.command !== 'string' || /[\r\n]/.test(input.command) || !input.command.trim() || input.command.length > BOT_COMMAND_MAX) {
-            return { ok: false, code: 'bad_request', message: `command must be one line of at most ${BOT_COMMAND_MAX} characters.` }
+        if (!isBotCommand(input.command)) {
+            return {
+                ok: false,
+                code: 'bad_request',
+                message: `command must be one program and plain arguments (letters, digits, _ . / ~ @ % + = : , -), at most ${BOT_COMMAND_MAX} characters — no ; && || | $( ) backticks > < quotes or a leading NAME=value.`
+            }
         }
         command = input.command.trim()
     }
     const home = botHome(root, input.name)
-    if (existsSync(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
-    mkdirSync(home, { recursive: true })
-    const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
-    writeFileSync(join(home, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
-    writeFileSync(join(home, BOT_MEMORY_FILE), '')
-    if (command) writeFileSync(join(home, BOT_CONFIG_FILE), `${JSON.stringify({ command }, null, 2)}\n`)
+    if (entryExists(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
+    mkdirSync(root, { recursive: true })
+    const staging = join(root, `.new-${input.name}-${randomBytes(6).toString('hex')}`)
+    mkdirSync(staging)
+    try {
+        const soul = typeof input.soul === 'string' && input.soul.trim() ? input.soul : soulTemplate(input.name)
+        write(join(staging, BOT_SOUL_FILE), soul.endsWith('\n') ? soul : `${soul}\n`)
+        write(join(staging, BOT_MEMORY_FILE), '')
+        if (command) write(join(staging, BOT_CONFIG_FILE), `${JSON.stringify({ command }, null, 2)}\n`)
+        if (entryExists(home)) return { ok: false, code: 'bot_exists', message: `${home} already exists.` }
+        renameSync(staging, home)
+    } finally {
+        rmSync(staging, { recursive: true, force: true })
+    }
     return { ok: true, home }
 }
 
-/** bot.json's `command`, else `claude`. A bot.json that does not read as one line of text counts as absent. */
-export function readBotCommand(home: string): string {
+/** bot.json's `command` when it passes isBotCommand; undefined otherwise (no bot.json, not JSON, a link, a shell line). */
+export function readBotConfigCommand(home: string): string | undefined {
+    const file = join(home, BOT_CONFIG_FILE)
+    if (!isPlainFile(file)) return undefined
     try {
-        const parsed = JSON.parse(readFileSync(join(home, BOT_CONFIG_FILE), 'utf-8')) as { command?: unknown }
-        const command = parsed?.command
-        if (typeof command === 'string' && command.trim() && !/[\r\n]/.test(command) && command.length <= BOT_COMMAND_MAX) return command.trim()
+        const command = (JSON.parse(readFileSync(file, 'utf-8')) as { command?: unknown })?.command
+        return isBotCommand(command) ? command.trim() : undefined
     } catch {
-        // no bot.json, or not JSON
+        return undefined
     }
-    return BOT_DEFAULT_COMMAND
+}
+
+/** bot.json's `command`, else `claude`. */
+export function readBotCommand(home: string): string {
+    return readBotConfigCommand(home) ?? BOT_DEFAULT_COMMAND
 }
 
 export function readBotSession(home: string): BotSessionRecord | null {
+    const file = join(home, BOT_SESSION_FILE)
+    if (!isPlainDirectory(dirname(file)) || !isPlainFile(file)) return null
     try {
-        const raw = JSON.parse(readFileSync(join(home, BOT_SESSION_FILE), 'utf-8')) as Partial<BotSessionRecord>
+        const raw = JSON.parse(readFileSync(file, 'utf-8')) as Partial<BotSessionRecord>
         if (typeof raw.agent !== 'string' || typeof raw.conversationId !== 'string' || !raw.conversationId) return null
-        return {
-            agent: raw.agent,
-            conversationId: raw.conversationId,
-            ...(typeof raw.command === 'string' && raw.command ? { command: raw.command } : {}),
-            at: typeof raw.at === 'number' ? raw.at : 0
-        }
+        const program = botCommandProgram(raw.command)
+        return { agent: raw.agent, conversationId: raw.conversationId, ...(program ? { command: program } : {}), at: typeof raw.at === 'number' ? raw.at : 0 }
     } catch {
         return null
     }
 }
 
+/**
+ * Writes `.climanager/session.json` without following a link: the folder must be a plain folder of the home,
+ * and the file is written beside it under a new name, then renamed over it — a link there is replaced, never
+ * written through. Only the command's program is kept (botCommandProgram).
+ */
 export function writeBotSession(home: string, record: BotSessionRecord): void {
     const file = join(home, BOT_SESSION_FILE)
-    mkdirSync(dirname(file), { recursive: true, mode: PRIVATE_DIR_MODE })
-    writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { mode: PRIVATE_FILE_MODE })
-    // writeFileSync keeps the mode of a file that was already there
-    chmodSync(file, PRIVATE_FILE_MODE)
+    const folder = dirname(file)
+    if (!existsSync(folder)) mkdirSync(folder, { mode: PRIVATE_DIR_MODE })
+    if (!isPlainDirectory(folder)) throw new Error(`${folder} is not a plain folder`)
+    const program = botCommandProgram(record.command)
+    const body = { agent: record.agent, conversationId: record.conversationId, ...(program ? { command: program } : {}), at: record.at }
+    const temp = join(folder, `.session-${randomBytes(6).toString('hex')}.tmp`)
+    try {
+        writeFileSync(temp, `${JSON.stringify(body, null, 2)}\n`, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
+        renameSync(temp, file)
+    } finally {
+        rmSync(temp, { force: true })
+    }
 }

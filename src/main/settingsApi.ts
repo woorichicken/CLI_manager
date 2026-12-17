@@ -7,6 +7,7 @@ import {
     type UserSettings
 } from '../shared/types'
 import { normalizeLinkScheme } from '../renderer/src/utils/terminalLinks'
+import { BOTS_FOLDER_MAX, isBotsFolder } from '../shared/bots'
 
 export type SettingAccess = 'open' | 'locked' | 'read-only'
 
@@ -154,6 +155,12 @@ const regex: Check = (value) => {
     }
 }
 
+const botsFolder: Check = (value, current) => {
+    const checked = text(BOTS_FOLDER_MAX)(value, current)
+    if (!checked.ok || checked.value === undefined) return checked
+    return isBotsFolder(checked.value) ? checked : bad('must be an absolute path, ~ or ~/… (a relative path has no fixed place)')
+}
+
 const email: Check = (value) => {
     const checked = text(320)(value, undefined)
     if (!checked.ok || checked.value === undefined) return checked
@@ -198,7 +205,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     ignoredProcesses: { access: 'open', check: list(text(200)) },
     portActionLogs: { access: 'read-only', reason: 'A log the status bar writes when a port is killed or ignored.' },
     worktreePath: { access: 'open', check: text(1000) },
-    botsFolder: { access: 'open', check: text(1000) },
+    botsFolder: { access: 'open', check: botsFolder },
     showWorktrees: { access: 'open', check: boolean },
     showPlayground: { access: 'open', check: boolean },
     showSourceControl: { access: 'open', check: boolean },

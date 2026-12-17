@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import type { ChecklistAssignee, ChecklistItem } from '../shared/types'
 import { ITEM_STATES, ITEM_WORK_LIMITS, itemState, parseAssignee, parseItemState, type ItemState } from '../shared/bots'
 
@@ -135,7 +136,7 @@ export function applyAnswer(item: ChecklistItem, text: string, client: string, n
     if (itemState(item) !== 'needs_you') {
         return { ok: false, code: 'not_needs_you', message: 'This item is not waiting for an answer (its status is not needs_you).' }
     }
-    item.answer = { text, at: now, client }
+    item.answer = { id: randomUUID(), text, at: now, client }
     item.status = 'working'
     item.updatedAt = now
     return { ok: true }

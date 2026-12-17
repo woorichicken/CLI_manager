@@ -1268,7 +1268,7 @@ async function callTool(
             return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
         case 'set_session_bot': {
             if (!('bot' in args)) throw new InvalidParams('Give bot: a bot name, or null to clear it.')
-            return JSON.stringify(service.setSessionBot(str(args, 'session_id', true)!, args.bot), null, 1)
+            return JSON.stringify(await service.setSessionBot(str(args, 'session_id', true)!, args.bot), null, 1)
         }
         case 'checklist_items':
             return JSON.stringify(service.listChecklistItems({ assignee: args.assignee, status: args.status, open: bool(args, 'open') }), null, 1)
