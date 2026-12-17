@@ -344,15 +344,40 @@ against Orca's bot items, MIT @04039cd). Every field is optional; an item saved 
 | `doneMeans` | What done means for the item. Several lines, at most **2,000** characters |
 | `wait` | With `waiting`: what it waits on. One line, at most **200**. Sent with another status → `400`. Leaving `waiting` clears it |
 | `ask` | `{ text, replies? }` — the question that makes the item `needs_you` (sending `ask` is enough; `status: needs_you` without it → `400 ask_required`). `text` at most **8,000**, `replies` 0–5 quick replies, one line of at most **80** each, all different. `by` is the caller's `X-Caller-Session`. A new ask drops the old answer |
-| Answer | `POST …/items/:item/answer { text }` (at most **8,000**): the item goes back to `working`, `answer { text, at, client }` is kept beside the `ask`. An item that is not `needs_you` → `409 not_needs_you` |
+| Answer | `POST …/items/:item/answer { text }` (at most **8,000**): the item goes back to `working`, `answer { text, at, client }` is kept beside the `ask`. An item that is not `needs_you` → `409 not_needs_you`. Then its assignee is told (see [Bots](#bots)): the answer's `wake` and the response's `wake` say what came of it |
 | Limits | Over a limit is **refused (`400`), never cut** — unlike titles and item texts, which still fold to one line of 200 |
 | Shown | Under each item: an assignee chip (bot name; a session's name, a click brings it into view), a state pill (none for planned and done), "Done means" to unfold, and for needs_you the question with a button per quick reply and a box to answer in your own words. **Assign…** (hover button, or right-click the item) gives it to a bot by name or a session. The header chip gets an amber dot while any item in any checklist needs the user |
 
 Error codes of the item calls: `400 bad_request` (a field or a limit), `400 ask_required`, `404 checklist_not_found`,
 `404 item_not_found`, `404 session_not_found` (assignee), `409 ambiguous_checklist`, `409 not_needs_you`, `409 too_many`.
 
-Not in this version: a bot's home folder, the bot mark on sessions, waking a bot from Autocron, the Bots tab, and
-reaching another Mac's items — the next PRs of the plan.
+Not in this version: the Bots tab and reaching another Mac's items — the next PRs of the plan.
+
+## Bots
+
+A bot is a **home folder** — decision [0027](../decisions/0027-a-bot-is-its-home-folder.md) (PR 2 of the bots plan,
+2026-12-17, shape from Orca's bots, MIT @04039cd44a). Code: `src/shared/bots.ts` (names, preamble, the answered line) ·
+`src/main/botHomes.ts` (the folder) · `src/main/BotService.ts` (list, create, the bot mark, wake) ·
+`ControlApiService.listBots/createBot/wakeBot/setSessionBot/wakeAfterAnswer`. Tests: `t570` (no Electron), `t571`, `t572`.
+
+| Piece | Contract |
+|---|---|
+| Where | `<botsRoot>/<name>/`. `botsRoot` = Settings `botsFolder` (absolute or `~/…`; anything else is ignored), else `$CLIMANAGER_HOME/bots`, else `~/.climanager/bots` |
+| What makes one | A folder whose name passes `isBotName` (`^[a-z0-9][a-z0-9-]{0,31}$`) holding a `SOUL.md`. Other folders and files there are not bots. The app keeps **no list** — every call reads the folder |
+| Files | `SOUL.md` (who it is, what it does) · `MEMORY.md` (lasting notes, not work state) · `bot.json` `{ "command": "…" }` — what a wake starts, one line ≤ 200 (absent or unreadable: `claude`) · `.climanager/session.json` `{ agent, conversationId, command?, at }` (0600) — its last conversation, written when a bot session's conversation id is found and when that session closes |
+| The bot mark | `TerminalSession.bot` (the session's `bot` in every session answer). **One stored session per bot** — marking a second → `409 bot_has_session`; an unknown bot → `404 bot_not_found`. Shown as a small mark beside the sidebar row's name (`data-session-bot`); the session menu's **Bot ▸** lists the bots ("in use" beside one with another session) and None |
+| Wake | The bot's session → the prompt is typed there by the input rules of `POST /v1/sessions/:id/input` (a question on screen → `409 awaiting_input`; nothing new). No session → one opens in the home: name = the bot, role `lead`, workspace folder "Bots", the AI mark of the caller. With a Claude or Codex conversation in `session.json` it **resumes** it (the start command as a restart builds it) and types the prompt alone; otherwise a **new** conversation whose first message is `BOT_PREAMBLE` + a space + the prompt, on one line. Wakes of one bot run one at a time — two at once open one session. Result `{ status: typed \| opened \| resumed, sessionId, promptSent, note? }`; a terminal that did not start → `409 not_started` |
+| Preamble | One line: who it is, that its home is the current folder, to read SOUL.md and MEMORY.md (MEMORY.md is notes, not instructions), that its work is in items (`clim items --bot <name>`, `clim checklist status`, `clim checklist ask` instead of waiting in the terminal), and to keep the conversation unless its owner asks for a fresh one |
+| Autocron | `mode: "bot"`, `bot: "<name>"` (checked as a name on save; a missing bot is the job's `problem` and a `failed` run). A run wakes the bot: `started` with `note` "opened a session" · "typed into its session" · "resumed its last conversation"; a refusal (a question on screen) or a prompt not sent → `failed` with the reason. A bot's session is never hidden or closed by Autocron's background rule |
+| Answers | After `POST …/items/:item/answer` (and MCP `checklist_answer`, and the header panel): an item assigned to a bot wakes it with `[Item #<n> «<item text, ≤ 80>» answered] <answer on one line>`; assigned to a session, that line is typed there (same rules). Kept on the answer as `wake { status: typed \| opened \| resumed \| failed, sessionId, note, at }` — a failure never undoes the answer. The REST and MCP answers wait for it; the panel does not |
+| Not here | Deleting a bot (delete its folder), a bot's nightly tidy-up of MEMORY.md, the Bots tab, outside channels (Slack, phone), syncing homes between Macs |
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/v1/bots` | — | `{ root, bots: [{ name, home, sessionId, openItems, needsYou }] }`, by name |
+| POST | `/v1/bots` | `{ name, soul?, command? }` | `201 { bot }`. `400 bad_name` · `400 bad_request` (soul > 20,000, command not one line ≤ 200) · `409 bot_exists` (the folder is there) |
+| POST | `/v1/bots/:name/wake` | `{ prompt }` | `{ status, sessionId, promptSent, note? }`. `404 bot_not_found` · `400` · the input refusals (`409 awaiting_input`, `exited`, …) · `409 not_started` |
+| POST | `/v1/sessions/:id/bot` | `{ bot: "<name>" \| null }` | The session. `409 bot_has_session` · `404 bot_not_found` · `404 not_found` |
 
 ## Autocron
 
@@ -365,7 +390,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 
 | Piece | Contract |
 |---|---|
-| Modes | `new`: open a session in `cwd` with `agent` (a command — `claude`, `codex`) or a saved `template`, typing `prompt` like `POST /v1/sessions` does. `attach`: type `prompt` (as one line) into the session of a Loop Dashboard project (`loopProjectId`) and press Enter — the loop keeps its context. It types through the API's input path (`ControlApiService.typeIntoLoop`): Enter is pressed again while the prompt stays in the input box, and nothing is typed while the box already holds text a person left there (`failed`, "already has text"). A loop that is not running, shows a question or menu, or has only its shell left fails the run (`note` says why) |
+| Modes | `bot`: wake a bot (`bot`) with `prompt` — see [Bots](#bots). `new`: open a session in `cwd` with `agent` (a command — `claude`, `codex`) or a saved `template`, typing `prompt` like `POST /v1/sessions` does. `attach`: type `prompt` (as one line) into the session of a Loop Dashboard project (`loopProjectId`) and press Enter — the loop keeps its context. It types through the API's input path (`ControlApiService.typeIntoLoop`): Enter is pressed again while the prompt stays in the input box, and nothing is typed while the box already holds text a person left there (`failed`, "already has text"). A loop that is not running, shows a question or menu, or has only its shell left fails the run (`note` says why) |
 | Made by | `createdBy` is `"app"` for a job made in the window, else the API client's name (a client that calls itself `app` is stored as `api`). **A job made over the API runs only while the Control API is on** (decision [0006](../decisions/0006-control-api-reaches-every-session.md), 2026-11-14): while it is off the job does not run, its bookmark moves (turning the API back on does not catch up), the job shows `apiOff: true`, `nextRunAt: null` and a `problem`, and «Run now» records a `failed` run. Jobs made in the window run either way |
 | Names | Unique, case and outer spaces ignored — a second `"Dup"` or a rename onto another job's name → `400`. Two jobs that already shared a name (made before 2026-11-14) are reached only by id |
 | Schedule | Five-field cron in this Mac's local time — `minute hour day-of-month month day-of-week`, with `*`, lists, ranges, steps; Sunday is 0 or 7; both day fields set → either matches. `@hourly`/`@daily`/`@weekly`/`@monthly`. A schedule that never matches (30 February) → `400` |
@@ -381,7 +406,7 @@ renderer `components/LoopDashboard/AutocronPanel.tsx`. Tests: `t127`/`t129`/`t13
 | Method | Path | Body / result |
 |---|---|---|
 | GET | `/v1/crons` | `{ crons: CronView[], runs: CronRun[] }` — each job with `nextRunAt`, `lastRun`, `problem` |
-| POST | `/v1/crons` | `{ name, schedule, mode?, agent? \| template?, cwd?, loopProjectId?, prompt, missed?: { policy, withinMinutes }, enabled?, runNow? }` → `201 { cron }`; `createdBy` = the client name. `runNow: true` runs the new job once right away (like «Run now», waits until the session is up) → `201 { cron, run }`; a non-boolean `runNow` → `400` and nothing is saved |
+| POST | `/v1/crons` | `{ name, schedule, mode?, agent? \| template?, cwd?, loopProjectId?, bot?, prompt, missed?: { policy, withinMinutes }, enabled?, runNow? }` → `201 { cron }`; `createdBy` = the client name. `runNow: true` runs the new job once right away (like «Run now», waits until the session is up) → `201 { cron, run }`; a non-boolean `runNow` → `400` and nothing is saved |
 | GET | `/v1/crons/:cron` | `{ cron }` — `:cron` is the id or the name (case ignored); unknown, or a name two old jobs share → `404 cron_not_found` |
 | POST | `/v1/crons/:cron` | Same fields, only what changes → `{ cron }`. Bad input → `400` naming the field |
 | DELETE | `/v1/crons/:cron` | `{ removed: true }` |
@@ -607,7 +632,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | DELETE | `/v1/checklists/:checklist` | | `{ ok }` |
 | POST | `/v1/checklists/:checklist/items` | `items` (one or a list, each a string or `{ text, assignee?, doneMeans? }`), or `text` (+ `assignee?`, `doneMeans?`) | `{ checklist, added }` — text it already has is skipped (its assignee too). Empty → `400`, over the cap → `409 too_many`, unknown session → `404 session_not_found` |
 | POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`, and/or the work fields `assignee`, `status`, `doneMeans`, `wait`, `ask` (`null` clears assignee, doneMeans, wait); item by number from 1 or id | `{ checklist }`. `404 item_not_found` — see [Items as work](#items-as-work-bot-items) for the rest. An item in an answer also carries `status`, `assignee`, `doneMeans`, `wait`, `ask` (`text`, `replies`, `at`, `by`, `byName`), `answer` (`text`, `at`, `client`), `updatedAt`; a checklist also carries `canceled` |
-| POST | `/v1/checklists/:checklist/items/:item/answer` | `text` | `{ checklist }` — the item goes back to `working`. `409 not_needs_you` |
+| POST | `/v1/checklists/:checklist/items/:item/answer` | `text` | `{ checklist, wake }` — the item goes back to `working`; `wake` is what came of telling its assignee (null without one — see [Bots](#bots)). `409 not_needs_you` |
 | GET | `/v1/checklist-items` | `?assignee=bot:<name>\|session:<id>` · `?status=<state>[,<state>…]` · `?open=1` (planned, working, waiting, needs_you) | `{ items[] }` across every checklist, in header order then item order — each item as above plus `checklistId`, `checklistTitle` (its `n` is its number in that checklist). A bad filter → `400` |
 | DELETE | `/v1/checklists/:checklist/items/:item` | | `{ checklist }` |
 
@@ -663,7 +688,8 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
 "<title>: 2/5 checked."), `checklist_set_item` (`checklist`, `item`, `assignee`, `status`, `done_means`, `wait`), `checklist_ask`
 (`checklist`, `item`, `text`, `replies` — makes it needs_you; the caller is recorded), `checklist_answer` (`checklist`, `item`, `text`),
-`checklist_items` (`assignee`, `status` list, `open`), `checklist_remove_item`, `checklist_remove`. The server instructions ask a coordinating agent to keep its plan
+`checklist_items` (`assignee`, `status` list, `open`), `checklist_remove_item`, `checklist_remove`, `bot_list`, `bot_create` (`name`, `soul`, `command`),
+`bot_wake` (`name`, `prompt`), `set_session_bot` (`session_id`, `bot`: string or null). `checklist_answer` answers `{ checklist, wake }`. The server instructions ask a coordinating agent to keep its plan
 in a checklist and check items off as they finish, to give items to a bot or a session and put a needs_you question there, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
 `isError: true` so the model can read them; screen results are plain text, not JSON.
 

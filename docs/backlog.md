@@ -19,6 +19,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### 폰 — 봇 세션 표지·봇 깨우기 (Mac 짝: 봇 계획 PR 2, 결정 0027)
+- Discovered: 2026-12-17 bots PR 2 — Mac 사이드바 줄에 `data-session-bot` 표지와 우클릭 「Bot ▸」가 생겼다.
+- Evidence: 폰 목록(`phone/SessionList.tsx`·`sessionListLines.ts`)은 따로 그려 `TerminalSession.bot` 을 안 본다. 폰에는 봇을 깨우는 길도 없다(Control API 만).
+- Why deferred: PR 2 범위는 Mac 의 봇·깨우기. 바깥 창구(폰·슬랙)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
+- Trigger: 봇을 폰에서 보거나 깨우고 싶다는 요청, 또는 Bots 탭(PR 3)을 폰에 옮길 때.
+- Fix direction: `GET /api/phone/sessions` 줄에 `bot` 을 싣고 목록 줄에 같은 표지. 깨우기는 결정 0009 범위(drive 기기만)부터 정한다.
+- Owner: 없음
+
 ### 폰 — 다른 세션 알림(droplet)이 Chat 첫 줄을 6초 덮는다
 - Discovered: 2026-12-17 mobile-ux-1217 — T498 캡처 `before-02-chat-bottom`·`-03-chat-top`·`-15-offline`.
 - Evidence: `phone-droplet` 이 머리 바로 아래 위에 떠(오버레이) 대화 맨 위 말풍선·끊김 띠를 `DROPLET_HOLD_MS`(6초) 동안 가린다. 누르면 그 세션으로, ✕ 로 닫힌다.
