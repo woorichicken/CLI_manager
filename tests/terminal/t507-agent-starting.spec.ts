@@ -7,7 +7,7 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
 /**
  * T507 — found-defects «sent before the restored agent is up» (fb-1217-chat W1), in the app: a session with a saved
  * conversation is restored at start; its agent (chat-mock `--start-delay-ms`) is up but keeps its terminal in line
- * mode and draws nothing for 25 s. The Chat shows the transcript at once. A message sent then is refused as
+ * mode and draws nothing for 40 s. The Chat shows the transcript at once. A message sent then is refused as
  * «still starting»; sent again past 20 s with still no input line it is refused as unreadable («Open the Terminal») —
  * no age lets it through. It stays in the Chat box and nothing reaches the terminal; once the agent's box shows, the
  * same message goes once.
@@ -37,7 +37,7 @@ test('T507 a Chat message sent while the restored agent is still starting is ref
     fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcript)
     result = await launchAppWithWorkspaces(
         [{ id: 'w-t507', name: 'T507 project', path: project, sessions: [
-            { id: ID, name: 'T507 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --start-delay-ms 25000` }
+            { id: ID, name: 'T507 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --start-delay-ms 40000` }
         ] }],
         { env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
     )
