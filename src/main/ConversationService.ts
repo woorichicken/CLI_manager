@@ -22,7 +22,7 @@ import type {
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy, screenShowsInputBox } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -180,6 +180,8 @@ export interface ConversationMirror {
     lastOutputAt(id: string): number
     /** TerminalMirror.outputCount — what refreshScreen compares; lastOutputAt without it */
     outputCount?(id: string): number
+    /** TerminalMirror.onParsed — without it an answered question is looked for every ANSWER_WATCH_MS */
+    onParsed?(listener: (id: string) => void): () => void
     hasExited(id: string): boolean
     showsAwaitingInput(id: string): boolean
     /** TerminalMirror.asksQuestion — the Chat's own, stricter test; showsAwaitingInput without it */
@@ -354,7 +356,11 @@ export class ConversationService {
     private timer: NodeJS.Timeout | null = null
     private polling = false
 
-    constructor(private readonly deps: ConversationServiceDeps) {}
+    constructor(private readonly deps: ConversationServiceDeps) {
+        deps.mirror.onParsed?.((id) => {
+            if (this.lastAnswer.has(id)) this.lookForAnsweredQuestion(id)
+        })
+    }
 
     subscribe(sessionId: string): void {
         const entry = this.entry(sessionId)
@@ -1469,16 +1475,31 @@ export class ConversationService {
     private holdAnswer(sessionId: string, menu: PromptMenu): void {
         this.letAnswerGo(sessionId)
         const held: AnsweredQuestion = { question: questionOf(menu), at: Date.now(), seenAt: this.outputMark(sessionId) }
-        held.watch = setInterval(() => {
-            if (this.lastAnswer.get(sessionId) !== held) return
-            const mark = this.outputMark(sessionId)
-            if (mark === held.seenAt) return
-            held.seenAt = mark
-            const shown = readPrompt(this.deps.mirror.screen(sessionId), drivenAgentOf(this.deps.session(sessionId)) ?? 'claude')
-            if (!shown || questionOf(shown) !== held.question) this.letAnswerGo(sessionId)
-        }, ANSWER_WATCH_MS)
-        held.watch.unref?.()
+        if (!this.deps.mirror.onParsed) {
+            held.watch = setInterval(() => {
+                if (this.lastAnswer.get(sessionId) !== held) return
+                const mark = this.outputMark(sessionId)
+                if (mark === held.seenAt) return
+                held.seenAt = mark
+                this.lookForAnsweredQuestion(sessionId)
+            }, ANSWER_WATCH_MS)
+            held.watch.unref?.()
+        }
         this.lastAnswer.set(sessionId, held)
+    }
+
+    /**
+     * Lets the answered question go once the screen shows the agent past it: another question, or no question
+     * with the agent at work or at its input box. A screen with neither is a dialog half redrawn (its frame
+     * split across chunks), not the question gone.
+     */
+    private lookForAnsweredQuestion(sessionId: string): void {
+        const held = this.lastAnswer.get(sessionId)
+        if (!held) return
+        const rows = this.deps.mirror.screen(sessionId)
+        const shown = readPrompt(rows, drivenAgentOf(this.deps.session(sessionId)) ?? 'claude')
+        const gone = shown ? questionOf(shown) !== held.question : screenShowsBusy(rows) || screenShowsInputBox(rows)
+        if (gone) this.letAnswerGo(sessionId)
     }
 
     private stillAnswered(sessionId: string, current: PromptMenu): boolean {

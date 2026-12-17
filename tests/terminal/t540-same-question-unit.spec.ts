@@ -14,6 +14,11 @@ import { readPrompt } from '../../src/main/promptScreen'
  *     key — it was the answered question, still waiting for the agent to read the keys.
  *  b. The question went away (the agent took the answer, worked) and the same words were asked again: answered.
  *  c. The question never went away and no key was taken for ANSWER_HOLD (the keys were lost): answerable again.
+ *  d. Gone for 0, 100 or 300 ms and asked again (T531's re-ask on f40d6dae): answered — the mirror tells each parsed
+ *     chunk, so no gap is too short. 282103ed looked every 250 ms and refused it for 30 s.
+ *  e. A dialog half redrawn (no question, no input box, no spinner) between two of its frames: still the answered one.
+ *
+ * a–c run twice: on a mirror that tells each parsed chunk (the app's) and on one that does not (the 250 ms look).
  */
 
 const QUESTION = fs.readFileSync(path.join(__dirname, 'fixtures', 'prompts', 'claude-2.1.322-askuserquestion.txt'), 'utf8').replace(/\s+$/, '').split('\n')
@@ -21,17 +26,26 @@ const AGENT_ROW = QUESTION.findIndex((line) => line.includes('Backgrounded agent
 const WORKING = ['⏺ Got it.', '', '✻ Thinking… (3s · esc to interrupt)', '', '─'.repeat(40), '❯ ', '─'.repeat(40)]
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-function terminal() {
+const HALF_DRAWN = QUESTION.slice(0, AGENT_ROW + 1)
+
+function terminal(parsed = true) {
     let screen = QUESTION
     let outputAt = 1
     const writes: string[] = []
+    const listeners = new Set<(id: string) => void>()
     return {
         writes,
+        parsed,
         screen: () => screen,
         lastOutputAt: () => outputAt,
+        onParsed: (listener: (id: string) => void) => {
+            listeners.add(listener)
+            return () => listeners.delete(listener)
+        },
         show: (next: string[]) => {
             screen = next
             outputAt += 1
+            for (const listener of listeners) listener('s')
         }
     }
 }
@@ -47,7 +61,8 @@ function serviceOn(t: ReturnType<typeof terminal>, answerHoldMs?: number): Conve
             hasExited: () => false,
             showsAwaitingInput: () => false,
             inputBox: () => ({ typed: '' }),
-            codexInput: () => ({ typed: '' })
+            codexInput: () => ({ typed: '' }),
+            ...(t.parsed ? { onParsed: t.onParsed } : {})
         },
         hasTerminal: () => true,
         writeInput: (_id, data) => void t.writes.push(data),
@@ -58,9 +73,9 @@ function serviceOn(t: ReturnType<typeof terminal>, answerHoldMs?: number): Conve
     return new ConversationService(deps)
 }
 
-test.describe('T540 the same question after an answer', () => {
+for (const parsed of [true, false]) test.describe(`T540 the same question after an answer (${parsed ? 'each parsed chunk' : 'a look every 250 ms'})`, () => {
     test('a. only the rows above the dialog printed: the second tap sends no key', async () => {
-        const t = terminal()
+        const t = terminal(parsed)
         const service = serviceOn(t)
         const menu = readPrompt(t.screen(), 'claude')!
         const answer = { signature: menu.signature, optionIndex: 0 }
@@ -79,7 +94,7 @@ test.describe('T540 the same question after an answer', () => {
     })
 
     test('b. the question went away and the same words were asked again: answered', async () => {
-        const t = terminal()
+        const t = terminal(parsed)
         const service = serviceOn(t)
         const menu = readPrompt(t.screen(), 'claude')!
         const answer = { signature: menu.signature, optionIndex: 0 }
@@ -93,7 +108,7 @@ test.describe('T540 the same question after an answer', () => {
     })
 
     test('c. the question stayed and no key was taken for the hold: answerable again', async () => {
-        const t = terminal()
+        const t = terminal(parsed)
         const service = serviceOn(t, 600)
         const menu = readPrompt(t.screen(), 'claude')!
         const answer = { signature: menu.signature, optionIndex: 0 }
@@ -103,5 +118,37 @@ test.describe('T540 the same question after an answer', () => {
         await sleep(800)
         expect(await service.answerPrompt('s', answer)).toEqual({ status: 'answered' })
         expect(t.writes.length).toBe(keys * 2)
+    })
+})
+
+test.describe('T540 a question asked again soon after its answer', () => {
+    for (const gap of [0, 100, 300]) {
+        test(`d. gone for ${gap} ms, then the same words: answered`, async () => {
+            const t = terminal()
+            const service = serviceOn(t)
+            const menu = readPrompt(t.screen(), 'claude')!
+            const answer = { signature: menu.signature, optionIndex: 0 }
+            expect(await service.answerPrompt('s', answer)).toEqual({ status: 'answered' })
+            const keys = t.writes.length
+            t.show(WORKING)
+            if (gap > 0) await sleep(gap)
+            t.show(QUESTION)
+            expect(await service.answerPrompt('s', answer)).toEqual({ status: 'answered' })
+            expect(t.writes.length).toBe(keys * 2)
+        })
+    }
+
+    test('e. the dialog half redrawn between two frames: still the answered one, no key', async () => {
+        const t = terminal()
+        const service = serviceOn(t)
+        const menu = readPrompt(t.screen(), 'claude')!
+        const answer = { signature: menu.signature, optionIndex: 0 }
+        expect(await service.answerPrompt('s', answer)).toEqual({ status: 'answered' })
+        const keys = t.writes.length
+        expect(readPrompt(HALF_DRAWN, 'claude'), 'no question on the half-drawn screen').toBeNull()
+        t.show(HALF_DRAWN)
+        t.show(QUESTION)
+        expect(await service.answerPrompt('s', answer)).toMatchObject({ status: 'rejected', reason: 'prompt_changed' })
+        expect(t.writes.length).toBe(keys)
     })
 })

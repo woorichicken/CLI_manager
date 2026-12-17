@@ -130,6 +130,10 @@ export function rowsThroughInputBox(rows: readonly string[]): readonly string[] 
     return box ? rows.slice(0, box.bottom + 1) : rows
 }
 
+export function screenShowsInputBox(rows: readonly string[]): boolean {
+    return promptBox(rows) !== null
+}
+
 /**
  * The screen ends in Claude Code's input box (`❯` between its last two rules) with no turn in progress:
  * the agent waits for the next prompt. A dialog replaces the box, so a question never reads as this.
