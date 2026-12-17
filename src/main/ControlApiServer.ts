@@ -659,8 +659,8 @@ export class ControlApiServer {
                 )
             })),
             route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client, caller }) => {
-                service.answerChecklistItem(params.checklist, params.item, body.text, client)
-                const { wake } = service.startWakeAfterAnswer(params.checklist, params.item, client, caller)
+                service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
+                const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
                 return { checklist: service.getChecklist(params.checklist), wake }
             }),
             route('GET', '/v1/checklist-items', ({ query }) => {

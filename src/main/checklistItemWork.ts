@@ -16,11 +16,23 @@ export interface ItemWorkPatch {
     ask?: { text: string; replies: string[] }
 }
 
-export type WorkErrorCode = 'bad_request' | 'ask_required' | 'not_needs_you'
+export type WorkErrorCode = 'bad_request' | 'ask_required' | 'not_needs_you' | 'ask_changed' | 'answer_pending'
 export type WorkCheck<T> = ({ ok: true } & T) | { ok: false; code: WorkErrorCode; message: string }
 
 /** The HTTP status of each refusal (Control API). */
-export const WORK_ERROR_STATUS: Record<WorkErrorCode, number> = { bad_request: 400, ask_required: 400, not_needs_you: 409 }
+export const WORK_ERROR_STATUS: Record<WorkErrorCode, number> = {
+    bad_request: 400,
+    ask_required: 400,
+    not_needs_you: 409,
+    ask_changed: 409,
+    answer_pending: 409
+}
+
+/**
+ * How long a wake still under way holds a new question back. A wake left "pending" by an app that quit
+ * mid-way would otherwise block the item for good; opening a bot's session takes about a minute.
+ */
+export const ANSWER_PENDING_MAX_MS = 10 * 60_000
 
 function bad(message: string): { ok: false; code: 'bad_request'; message: string } {
     return { ok: false, code: 'bad_request', message }
@@ -115,7 +127,12 @@ export function applyItemWork(item: ChecklistItem, patch: ItemWorkPatch, now: nu
     else if (patch.doneMeans !== undefined) item.doneMeans = patch.doneMeans
     if (patch.status) setItemState(item, patch.status, now)
     if (patch.ask) {
-        item.ask = { ...patch.ask, at: now, ...(by ? { by } : {}) }
+        // A new question drops the old answer — but not one still on its way to the assignee.
+        const wake = item.answer?.wake
+        if (wake?.status === 'pending' && now - wake.at < ANSWER_PENDING_MAX_MS) {
+            return { ok: false, code: 'answer_pending', message: 'The last answer is still being passed to the assignee — ask again once it has arrived.' }
+        }
+        item.ask = { id: randomUUID(), ...patch.ask, at: now, ...(by ? { by } : {}) }
         delete item.answer
     }
     if (patch.wait === null) delete item.wait
@@ -132,9 +149,12 @@ export function checkAnswer(value: unknown): WorkCheck<{ text: string }> {
 }
 
 /** The user's answer to a needs_you item: it goes back to working, the question stays beside the answer. */
-export function applyAnswer(item: ChecklistItem, text: string, client: string, now: number): WorkCheck<object> {
+export function applyAnswer(item: ChecklistItem, text: string, client: string, now: number, expectedAskId?: string): WorkCheck<object> {
     if (itemState(item) !== 'needs_you') {
         return { ok: false, code: 'not_needs_you', message: 'This item is not waiting for an answer (its status is not needs_you).' }
+    }
+    if (expectedAskId !== undefined && item.ask?.id !== expectedAskId) {
+        return { ok: false, code: 'ask_changed', message: 'The question changed since you read it — read the new one and answer again.' }
     }
     item.answer = { id: randomUUID(), text, at: now, client }
     item.status = 'working'

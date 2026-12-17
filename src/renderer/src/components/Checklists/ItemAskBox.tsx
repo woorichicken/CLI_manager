@@ -22,7 +22,7 @@ export function ItemAskBox({ checklistId, itemId, ask, askedBy }: ItemAskBoxProp
     const answer = async (words: string): Promise<void> => {
         if (sending || !words.trim()) return
         setSending(true)
-        const result = await window.api.answerChecklistItem(checklistId, itemId, words.trim())
+        const result = await window.api.answerChecklistItem(checklistId, itemId, words.trim(), ask.id)
         setSending(false)
         if (result.ok) setText('')
         else setError(result.message)

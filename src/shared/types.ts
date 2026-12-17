@@ -1599,6 +1599,8 @@ export interface ChecklistAnswerWake {
 }
 
 export interface ChecklistItemAsk {
+    /** Tells one question from the next, so an answer goes to the question it was written for. Asks saved before it have none. */
+    id?: string
     text: string
     /** Quick replies, one line each, at most 5. */
     replies: string[]

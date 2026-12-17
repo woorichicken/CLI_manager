@@ -719,7 +719,9 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 checklist: { type: 'string', description: 'Checklist id or exact title.' },
                 item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
-                text: { type: 'string', description: 'The answer.' }
+                text: { type: 'string', description: 'The answer.' },
+                item_id: { type: 'string', description: 'The item id you read (checklist_items). Sent: refused (item_changed) when the number now names another item.' },
+                ask_id: { type: 'string', description: 'The question id you read (ask.id). Sent: refused (ask_changed) when the question changed since.' }
             },
             required: ['checklist', 'item', 'text']
         }
@@ -1323,8 +1325,9 @@ async function callTool(
         }
         case 'checklist_answer': {
             const ref = str(args, 'checklist', true)!
-            service.answerChecklistItem(ref, args.item, str(args, 'text', true), client)
-            const { wake } = service.startWakeAfterAnswer(ref, args.item, client, caller)
+            const itemId = str(args, 'item_id')
+            service.answerChecklistItem(ref, args.item, str(args, 'text', true), client, { itemId, askId: str(args, 'ask_id') })
+            const { wake } = service.startWakeAfterAnswer(ref, itemId ?? args.item, client, caller)
             return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
         }
         case 'bot_list':

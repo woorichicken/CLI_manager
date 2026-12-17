@@ -51,7 +51,7 @@ function NeedRow({ row }: { row: NeedsYouRow }): React.ReactElement {
         if (sending || !words.trim()) return
         setSending(true)
         setError(null)
-        const result = await window.api.answerChecklistItem(row.checklistId, row.itemId, words.trim())
+        const result = await window.api.answerChecklistItem(row.checklistId, row.itemId, words.trim(), row.askId)
         setSending(false)
         if (result.ok) setText('')
         else setError(result.message)

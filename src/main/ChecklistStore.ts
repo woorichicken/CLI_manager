@@ -320,8 +320,8 @@ export class ChecklistStore {
     }
 
     /** The user's answer to a needs_you item; it goes back to working. */
-    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now()): WorkCheck<{ checklist: Checklist }> | 'missing' {
-        return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now))
+    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now(), expectedAskId?: string): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now, expectedAskId))
     }
 
     /**

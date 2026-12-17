@@ -67,7 +67,7 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -470,7 +470,7 @@ export interface ApiChecklistItem {
         | null
     doneMeans: string | null
     wait: string | null
-    ask: { text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
+    ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
     answer: { text: string; at: string; client: string; wake: ApiItemWake | null } | null
     updatedAt: string | null
 }
@@ -1695,10 +1695,18 @@ export class ControlApiService {
         return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
     }
 
-    /** The item still holds this answer — not answered again, cleared or deleted since. */
-    private answerIsCurrent(checklistId: string, itemId: string, answer: AnswerRef): boolean {
-        const now = this.deps.checklists.get(checklistId)?.items.find((i) => i.id === itemId)?.answer
-        return Boolean(now && sameAnswer(now, answer))
+    /**
+     * Read again by the item's id right before typing: it still holds this answer (not answered again, cleared or
+     * deleted), still has the same assignee and state, and still sits at number `n` — the line names "Item #n" and
+     * goes to that assignee, so a removed item above or a new assignee makes it stale.
+     */
+    private answerIsCurrent(checklistId: string, itemId: string, answer: AnswerRef, sent?: { n: number; assignee: ChecklistAssignee; state: ItemState }): boolean {
+        const items = this.deps.checklists.get(checklistId)?.items ?? []
+        const index = items.findIndex((i) => i.id === itemId)
+        const now = items[index]
+        if (!now?.answer || !sameAnswer(now.answer, answer)) return false
+        if (!sent) return true
+        return index + 1 === sent.n && !!now.assignee && sameAssignee(now.assignee, sent.assignee) && itemState(now) === sent.state
     }
 
     /**
@@ -1709,7 +1717,8 @@ export class ControlApiService {
         if (!item.assignee || !item.answer) return null
         const line = itemAnsweredLine(n, item.text, item.answer.text)
         const answer: AnswerRef = { id: item.answer.id, at: item.answer.at }
-        const stillWanted = (): boolean => this.answerIsCurrent(checklistId, itemId, answer)
+        const sent = { n, assignee: item.assignee, state: itemState(item) }
+        const stillWanted = (): boolean => this.answerIsCurrent(checklistId, itemId, answer, sent)
         let wake: ChecklistAnswerWake
         try {
             if (item.assignee.kind === 'bot') {
@@ -2327,12 +2336,21 @@ export class ControlApiService {
     }
 
     /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
-    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string): ApiChecklist {
+    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown } = {}): ApiChecklist {
         const answer = checkAnswer(text)
         if (!answer.ok) throw this.workError(answer)
+        for (const key of ['itemId', 'askId'] as const) {
+            if (expect[key] !== undefined && (typeof expect[key] !== 'string' || !expect[key])) {
+                throw new ControlApiError(400, 'bad_request', `${key} must be a non-empty string`)
+            }
+        }
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
-        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client)
+        // A number names whatever item is at that place now: an item removed above moves the rest up.
+        if (expect.itemId !== undefined && expect.itemId !== itemId) {
+            throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
+        }
+        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined)
         if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
         if (!result.ok) throw this.workError(result)
         return this.describeChecklist(result.checklist)
@@ -2489,7 +2507,7 @@ export class ControlApiService {
             doneMeans: item.doneMeans ?? null,
             wait: item.wait ?? null,
             ask: item.ask
-                ? { text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
+                ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
                 : null,
             answer: item.answer
                 ? {

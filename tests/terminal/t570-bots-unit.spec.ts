@@ -7,9 +7,10 @@ import path from 'path'
 import { BotService, type BotOpenInput, type BotServiceDeps, type BotSessionInfo } from '../../src/main/BotService'
 import { STAGING_MARK, stagingMarkText, botExists, clearLeftHalfway, listIncompleteHomes, botsRoot, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from '../../src/main/botHomes'
 import { applySettingsPatch } from '../../src/main/settingsApi'
-import type { UserSettings } from '../../src/shared/types'
+import type { Checklist, UserSettings } from '../../src/shared/types'
 import { SETTINGS_INDEX } from '../../src/renderer/src/components/settingsIndex'
-import { ChecklistStore } from '../../src/main/ChecklistStore'
+import { CHECKLISTS_KEY, ChecklistStore } from '../../src/main/ChecklistStore'
+import { ANSWER_PENDING_MAX_MS } from '../../src/main/checklistItemWork'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
@@ -529,6 +530,9 @@ test.describe('T570 bots', () => {
         await new Promise((r) => setTimeout(r, 20))
         // B in the same millisecond as A would have shared answer.at — ids tell them apart
         const at = api.getChecklist(id).items[0].answer!.at
+        // A still on its way holds a new question back (answer_pending) — until it is stale, as here
+        const stored = (data[CHECKLISTS_KEY] as Checklist[])[0].items[0]
+        stored.answer!.wake!.at -= ANSWER_PENDING_MAX_MS
         api.updateChecklistItem(id, 1, { ask: { text: 'Colour, again?' } })
         checklists.answerItem(id, checklists.list()[0].items[0].id, 'red', 't570', Date.parse(at))
         const b = api.startWakeAfterAnswer(id, 1, 't570')
@@ -538,6 +542,73 @@ test.describe('T570 bots', () => {
         expect(wakeB).toMatchObject({ status: 'typed' })
         expect(h.sent.map((s) => s.text)).toEqual(['[Item #1 «Pick» answered] red'])
         expect(api.getChecklist(id).items[0].answer).toMatchObject({ text: 'red', wake: { status: 'typed' } })
+    })
+
+    test('final review 3 — a wake looks the item up again before typing: moved, reassigned or no longer working is superseded', async () => {
+        const make = () => {
+            const data: Record<string, unknown> = { workspaces: [{ id: 'ws', name: 'W', path: '/tmp/w', sessions: [] }] }
+            const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
+            const checklists = new ChecklistStore(keyStore)
+            const h = harness()
+            createBotHome(h.root, { name: 'ops' })
+            createBotHome(h.root, { name: 'qa' })
+            h.sessions.push({ id: 's-ops', bot: 'ops' }, { id: 's-qa', bot: 'qa' })
+            const quiet = new Proxy({}, { get: () => () => false })
+            const api = new ControlApiService({
+                store: keyStore,
+                terminals: Object.assign(new EventEmitter(), { events: new EventEmitter(), hasTerminal: () => false }),
+                mirror: quiet,
+                broadcast: () => {},
+                hookStatus: () => null,
+                relations: quiet,
+                sessionFolders: { list: () => [] },
+                inbox: quiet,
+                checklists,
+                remoteHosts: () => [],
+                bots: () => h.bots
+            } as unknown as ControlApiDeps)
+            const id = api.createChecklist({ title: 'Trip', items: ['First', { text: 'Pick', assignee: 'bot:ops' }], client: 't570' }).checklist.id
+            api.updateChecklistItem(id, 2, { ask: { text: 'Colour?' } })
+            api.answerChecklistItem(id, 2, 'blue', 't570')
+            let release!: () => void
+            const gate = new Promise<void>((r) => (release = r))
+            const send = h.bots['deps'].send
+            h.bots['deps'].send = async (...args) => {
+                await gate
+                return send(...args)
+            }
+            const wake = api.startWakeAfterAnswer(id, 2, 't570')
+            return { api, checklists, h, id, wake, release }
+        }
+
+        // the item above is removed: «Item #2» would name another place now
+        const moved = make()
+        await new Promise((r) => setTimeout(r, 20))
+        moved.api.removeChecklistItem(moved.id, 1)
+        moved.release()
+        expect(await moved.wake.done).toMatchObject({ status: 'failed', note: expect.stringContaining('superseded') })
+        expect(moved.h.sent).toEqual([])
+
+        // given to another bot meanwhile: the old one never hears the answer
+        const reassigned = make()
+        await new Promise((r) => setTimeout(r, 20))
+        reassigned.api.updateChecklistItem(reassigned.id, 2, { assignee: 'bot:qa' })
+        reassigned.release()
+        expect(await reassigned.wake.done).toMatchObject({ status: 'failed', note: expect.stringContaining('superseded') })
+        expect(reassigned.h.sent).toEqual([])
+
+        // checked off meanwhile
+        const closed = make()
+        await new Promise((r) => setTimeout(r, 20))
+        closed.api.updateChecklistItem(closed.id, 2, { done: true })
+        closed.release()
+        expect(await closed.wake.done).toMatchObject({ status: 'failed', note: expect.stringContaining('superseded') })
+
+        // nothing changed: typed with its number
+        const same = make()
+        same.release()
+        expect(await same.wake.done).toMatchObject({ status: 'typed' })
+        expect(same.h.sent.map((s) => s.text)).toEqual(['[Item #2 «Pick» answered] blue'])
     })
 
     test('review 5 — marking a session waits for a wake that is opening one: no second session for the bot', async () => {

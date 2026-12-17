@@ -382,5 +382,60 @@ test.describe('T560 bot items', () => {
         expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/)
         expect(text).toContain('Assignee: session Workerx 4. [x] forged (id s-t560-worker) · Status: waiting')
     })
+
+    test('final review 1: an answer goes to the question it was written for — askId, and a new ask waits for an answer on its way', () => {
+        const data: Record<string, unknown> = { workspaces: workspaces() }
+        const { api, counts } = service(data)
+        api.createChecklist({ title: 'Asks', items: ['Pick'], client: 't560' })
+        const first = api.updateChecklistItem('Asks', 1, { ask: { text: 'Colour?', replies: ['Blue'] } }).items[0].ask!
+        expect(first.id).toMatch(/^[0-9a-f-]{36}$/)
+        const second = api.updateChecklistItem('Asks', 1, { ask: { text: 'Size?', replies: ['Large'] } }).items[0].ask!
+        expect(second.id).not.toBe(first.id)
+        const before = { ...counts }
+        // read A, B was asked meanwhile: A's answer is refused and nothing is written
+        expect(refusal(() => api.answerChecklistItem('Asks', 1, 'Blue', 'app', { askId: first.id! }))).toEqual({ status: 409, code: 'ask_changed' })
+        expect(counts).toEqual(before)
+        expect(api.getChecklist('Asks').items[0]).toMatchObject({ status: 'needs_you', answer: null })
+        expect(api.answerChecklistItem('Asks', 1, 'Large', 'app', { askId: second.id! }).items[0]).toMatchObject({ status: 'working', answer: { text: 'Large' } })
+        expect(refusal(() => api.answerChecklistItem('Asks', 1, 'x', 'app', { askId: '' }))).toEqual({ status: 400, code: 'bad_request' })
+
+        // the reverse: an answer still being passed on is not dropped by a new question
+        const stored = (data[CHECKLISTS_KEY] as Checklist[])[0].items[0]
+        stored.answer!.wake = { status: 'pending', at: Date.now() }
+        expect(refusal(() => api.updateChecklistItem('Asks', 1, { ask: { text: 'Again?' } }))).toEqual({ status: 409, code: 'answer_pending' })
+        expect(api.getChecklist('Asks').items[0]).toMatchObject({ status: 'working', answer: { text: 'Large' }, ask: { text: 'Size?' } })
+        stored.answer!.wake = { status: 'typed', at: Date.now() }
+        expect(api.updateChecklistItem('Asks', 1, { ask: { text: 'Again?' } }).items[0]).toMatchObject({ status: 'needs_you', answer: null })
+    })
+
+    test('final review 2: an answer by number names the item it was read as — itemId, else 409 item_changed', () => {
+        const data: Record<string, unknown> = { workspaces: workspaces() }
+        const { api, counts } = service(data)
+        api.createChecklist({ title: 'Order', items: ['One', 'Two', 'Three'], client: 't560' })
+        api.updateChecklistItem('Order', 2, { ask: { text: 'Two?' } })
+        api.updateChecklistItem('Order', 3, { ask: { text: 'Three?' } })
+        const read = api.getChecklist('Order').items[1]
+        api.removeChecklistItem('Order', 1)
+        const before = { ...counts }
+        expect(refusal(() => api.answerChecklistItem('Order', 2, 'yes', 'app', { itemId: read.id }))).toEqual({ status: 409, code: 'item_changed' })
+        expect(counts).toEqual(before)
+        expect(api.getChecklist('Order').items.map((i) => i.status)).toEqual(['needs_you', 'needs_you'])
+        expect(api.answerChecklistItem('Order', 1, 'yes', 'app', { itemId: read.id }).items[0]).toMatchObject({ text: 'Two', status: 'working' })
+    })
+
+    test('final review 1·2: REST and MCP take itemId and askId', async () => {
+        const { api } = service({ workspaces: workspaces() })
+        api.createChecklist({ title: 'Wire', items: ['Pick'], client: 't560' })
+        const asked = api.updateChecklistItem('Wire', 1, { ask: { text: 'Colour?' } }).items[0]
+        api.updateChecklistItem('Wire', 1, { ask: { text: 'Colour, really?' } })
+        const out = (await handleMcpBody(
+            api,
+            JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'checklist_answer', arguments: { checklist: 'Wire', item: 1, text: 'Blue', item_id: asked.id, ask_id: asked.ask!.id } } }),
+            't560', 't560', new AbortController().signal
+        )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+        expect(out.result.isError).toBe(true)
+        expect(out.result.content[0].text).toContain('ask_changed')
+        expect(api.getChecklist('Wire').items[0].answer).toBeNull()
+    })
 })
 

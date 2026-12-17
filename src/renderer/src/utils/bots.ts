@@ -26,6 +26,8 @@ export interface NeedsYouRow extends BotItemRef {
     question: string
     replies: string[]
     askedAt: number
+    /** The question this row shows; the answer is sent for it and refused if it changed. */
+    askId?: string
 }
 
 /** Every checklist item assigned to a bot, in header order (checklists as given, items as added). */
@@ -64,7 +66,7 @@ export function needsYouRows(checklists: readonly Checklist[]): NeedsYouRow[] {
         .filter((row) => row.state === 'needs_you')
         .map((row, order) => {
             const ask = byKey.get(row.key)?.ask
-            return { row: { ...row, question: firstLine(ask?.text ?? ''), replies: ask?.replies ?? [], askedAt: ask?.at ?? 0 }, order }
+            return { row: { ...row, question: firstLine(ask?.text ?? ''), replies: ask?.replies ?? [], askedAt: ask?.at ?? 0, askId: ask?.id }, order }
         })
     rows.sort((a, b) => a.row.askedAt - b.row.askedAt || a.order - b.order)
     return rows.map(({ row }) => row)
