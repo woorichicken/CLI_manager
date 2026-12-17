@@ -165,6 +165,50 @@ in Settings.
   file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
   carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
 
+## Browser
+
+The Browser tab (decision [0026](../decisions/0026-browser-tab-in-its-own-partition.md)) holds real web pages in their own
+partition. Any session uses any tab, one at a time, through the REST verbs below or — as Orca does — the tab's own CDP endpoint
+with agent-browser or Playwright. Code: `src/main/browser/` (`cdp/` is the proxy) · `ControlApiService.*Browser*` · renderer
+`components/Browser/`. Tests: `t484-browser-tab.spec.ts`, `t485-browser-login-import.spec.ts`, `t487-browser-cdp.spec.ts`.
+
+```sh
+EP=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" \
+  "$URL/v1/browser/tabs/$TAB/cdp" | jq -r .endpoint)
+AGENT_BROWSER_CDP=$EP agent-browser --session "$CLIMANAGER_SESSION_ID" snapshot -i
+AGENT_BROWSER_CDP=$EP agent-browser --session "$CLIMANAGER_SESSION_ID" click @e3
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H "X-Caller-Session: $CLIMANAGER_SESSION_ID" "$URL/v1/browser/tabs/$TAB/claim"
+```
+
+| Rule | |
+|---|---|
+| Who drives | Anyone, one at a time. Opening, reading, acting on or asking CDP for a tab holds it for the caller (`X-Caller-Session`, else the client name); another caller gets `409 tab_in_use` naming the holder. The hold ends on `DELETE …/claim`, after 60 s with no command and no CDP client, when the holder's session closes, or when the person clicks the tab's badge. `inUse` and `yours` on every tab say it. A call that waited for the page and lost the hold meanwhile gets `409 tab_in_use` and does nothing. The holder is named by an unauthenticated header: the hold coordinates agents, it does not wall them off |
+| CDP | `POST …/cdp` → `{ endpoint: ws://127.0.0.1:<port>/<token>, httpEndpoint }` (also `/json/version`, `/json/list`). One client; a new hold gets a new token and drops the old client. Origin or a foreign Host → 403, wrong token → 404. Refused inside: `Page.navigate` to a non-http(s) address, new targets or browser contexts, download behaviour, `Browser.close`, every cookie read or wipe (`Network.getCookies` · `getAllCookies` · `clearBrowserCookies` · `deleteCookies`, `Storage.getCookies` · `clearCookies`), `Target.sendMessageToTarget` |
+| Addresses | http(s) only (`localhost:3000` → `http://`, a bare host → `https://`); others `400 bad_url`. A page's own navigation to `file:`, `javascript:` or a custom scheme is stopped |
+| Refs | `snapshot` numbers the interactive elements (`@e1` …, 300 at most, text 4000 chars, no password values); refs are valid until the next snapshot or navigation (`409 stale_ref`) |
+| Limits | 20 tabs (`409 too_many_tabs`). A tab is a page drawn by the app's Browser tab (opened in the background): reading or driving waits up to 15 s for it to attach |
+| A closed session | Its tabs stay open and belong to nobody |
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/v1/browser/tabs` | — | `{ tabs: Tab[], activeId }` |
+| POST | `/v1/browser/tabs` | `url`, `tags?`, `name?`, `activate?` | `201 Tab` (belongs to the caller's session) |
+| GET | `/v1/browser/tabs/:tab/snapshot` | — | `{ tab, url, title, elements: [{ ref, tag, name, role?, type?, value?, href?, disabled? }], text }` |
+| GET | `/v1/browser/tabs/:tab/screenshot` | — | `{ tab, path, width, height }` — a PNG in `userData/browser-shots` (0600) |
+| POST | `/v1/browser/tabs/:tab/cdp` | — | `{ tab, endpoint, httpEndpoint }` — holds the tab |
+| DELETE | `/v1/browser/tabs/:tab/claim` | — | `Tab` — lets go (only the holder; `409 tab_in_use` for others) |
+| POST | `/v1/browser/tabs/:tab/navigate` | `url` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/click` | `ref` | `Tab` |
+| POST | `/v1/browser/tabs/:tab/fill` | `ref`, `text` | `Tab` — focuses the field, selects it, inserts the text |
+| POST | `/v1/browser/tabs/:tab/press` | `key` (`Enter` `Tab` `Escape` `Backspace` `Delete` arrows `Home` `End` `PageUp` `PageDown` `Space`) | `Tab` |
+| POST | `/v1/browser/tabs/:tab/tags` | `tags` | `Tab` — holds the tab |
+| POST | `/v1/browser/tabs/:tab/name` | `name` (string; `""` clears it) | `Tab` — holds the tab; the person's tab row shows the name |
+| DELETE | `/v1/browser/tabs/:tab` | — | the closed `Tab` |
+
+`Tab` = `{ id, url, title, loading, openedBy, openedByLabel, sessionId, sessionName, tags, name, active, inUse: { by, sessionId, since, cdp } | null, yours }`.
+MCP: `browser_tabs`, `browser_open`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_press`, `browser_navigate`,
+`browser_screenshot`, `browser_cdp`, `browser_rename`, `browser_release`, `browser_close` (`browser_open` takes `name`). The person's Pick does not go through the API: it puts its text in a session's input box and sends nothing.
+
 ## Claude account on this Mac
 
 Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md) (amended 2026-12-15). Settings › Agents «Claude
@@ -237,6 +281,30 @@ checks it off. The popover's Reply sends an answer to the asking session through
 
 No OS notification or sound in this version: twenty sessions asking at once would be noise. With the API
 switched off nothing can be sent (the inbox still shows what is kept).
+
+## Notices
+
+What the person wants sessions to know for a while — 「today Claude runs on the work account」 — typed once into each
+target agent session while it rests ([decision 0025](../decisions/0025-session-notices.md)). Code: `src/main/NoticeStore.ts`
+(store, checks, the line) · `src/main/NoticeDelivery.ts` (the timer) · `ConversationService.deliverNotice` (one try) ·
+`ControlApiService.listNotices/createNotice/…` · renderer `components/Notices/` (the Notices tab). Tests:
+`t544-session-notices-unit.spec.ts`, `t545-session-notices.spec.ts`, `t541-notice-starting-agent-unit.spec.ts`, `t542-notice-starting-agent.spec.ts`, `t543-notice-ended-rows-unit.spec.ts`.
+
+| Piece | Contract |
+|---|---|
+| Create | `POST /v1/notices { text, to, until \| days \| untilReleased }` → `201 { notice }`. `text` required, kept as written (lines too), at most **2000** characters. `to`: `{ all: true }` or any of `sessions` (ids, or an id prefix of 8+ characters naming one session), `folders` (session folder id or name), `tags`, `roles` (lead · work · talk · watch) — a session in any list is a target. Exactly one of `until` (YYYY-MM-DD, today … +366 days), `days` (1 = today only), `untilReleased: true` (or `until: null`). Wrong → `400 bad_request` / `400 bad_target`; two folders of that name → `409 ambiguous_folder`; 100 notices kept → `409 too_many` |
+| Line typed | `[Notice · until MM-DD] <text> (No reply needed — keep doing what you were doing.)` — `[Notice · until released]` for no end. A text of several lines keeps them; the tail goes on its own line. `line` in every answer shows it |
+| Push | Once per session, while the notice is in effect, only into an **agent** session (Claude, Codex, Antigravity, OpenCode — Chat's rule), only while it rests: input drawn, nothing typed in it, no question open, not working, screen quiet 2 s, no Chat message being sent or queued. Otherwise the session waits (`pending.reason`: `working` · `awaiting_input` · `input_busy` · `starting` · `no_agent` · `not_running` · `exited` · `remote_disconnected` · `failed`) and is tried every 3 s. A shell is never typed into (`state: skipped`, `reason: shell`). Typed but not submitted → `state: left` (it is in the box; never typed again). No AI mark |
+| New sessions | A session opened (or whose agent starts) while it lasts is a target like any other |
+| End | After its last day, or once released, nothing more is pushed; a session still waiting does not get it |
+| Read | `GET /v1/notices?mine=1` (with `X-Caller-Session`; without → `400 session_required`) or `?session=<id>` returns only the notices in effect for that session (its own row only) and records the read — first time kept. `GET /v1/notices` (every notice, every target session's row) and `GET /v1/notices/:id` record nothing, header or not |
+| Edit | `PATCH` (or `POST`) `/v1/notices/:id` with any of `text`, `to`, `until`/`days`/`untilReleased`. A session already reached is not typed into again. A released notice → `409 released` |
+| Release | `POST /v1/notices/:id/release { sessions?, text? }` ends it now. `sessions` get one `[Notice released] <text>` line (default `This notice no longer applies: <text>`), typed the same careful way; none → nothing typed. Twice → `409 released` |
+| Delete | `DELETE /v1/notices/:id` → `{ removed: true }`. Lines already typed stay in the sessions |
+| Rows | `sessions[]`: `sessionId · name · workspaceName · state` (`read` · `sent` · `left` · `pending` · `skipped`) `· at · sentAt · readAt · reason · release` (`{ state, at, reason? }` or null). A session the notice reached stays listed after the target changes; a closed session's record goes |
+| Kept | electron-store `notices`, owned by main. Ended ones (expired or released) are dropped at startup **7 days** later |
+| MCP | `list_notices { mine?, session_id? }` · `add_notice { text, all?, sessions?, folders?, tags?, roles?, until? \| days? \| until_released? }` · `update_notice` · `release_notice { notice_id, sessions?, text? }` · `remove_notice` |
+| Shown | Header megaphone (Settings › Sidebar › Header buttons «Notices») opens the Notices tab (`app:notices`): New notice (text · To: All / Sessions / Session folder / Tag / Role · For: Today / Days / Until released, with the prefix it will carry), and per notice its status, target, and a row per session — Sent · time / Waiting · why / Read · time / Skipped · shell / Left in its input box — with Release… (pick sessions to tell, optional text) and Delete (two clicks). In Chat the line shows as «Session notice», faded with its answer |
 
 ## Checklists
 
@@ -504,6 +572,12 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
+| GET | `/v1/notices` | `?mine=1` (with `X-Caller-Session`) or `?session=<id>` | `{ notices[] }` — every notice with each target session's row; with `mine`/`session` only the notices in effect for that session, and the read is recorded. See [Notices](#notices) |
+| POST | `/v1/notices` | `text`, `to`, one of `until` · `days` · `untilReleased` | `201 { notice }`. `400 bad_request` / `bad_target`, `409 too_many` |
+| GET | `/v1/notices/:id` | | `{ notice }`. `404 notice_not_found` |
+| PATCH | `/v1/notices/:id` | any of `text`, `to`, `until` · `days` · `untilReleased` (`POST` works too) | `{ notice }`. `409 released` |
+| POST | `/v1/notices/:id/release` | `sessions?`, `text?` | `{ notice }` — ended; the release line goes to `sessions`. `409 released` |
+| DELETE | `/v1/notices/:id` | | `{ removed: true }` |
 | GET | `/v1/checklists` | `?status=open\|done\|all` (default `open`) · `?project=` | `{ checklists[] }` in header order — see [Checklists](#checklists). A checklist carries `id`, `title`, `workspaceId`, `workspaceName`, `due`, `overdue`, `done`, `total`, `complete`, `items[]` (`id`, `n`, `text`, `done`, `doneAt`), `client`, `createdBy`, `createdByName`, `createdAt`, `updatedAt` (ISO; absent values are `null`) |
 | POST | `/v1/checklists` | `title`, `items?` (string or list), `due?`, `project?` | `201 { checklist, created: true }`; an open checklist of that title → `200 { checklist, created: false }`. `400`, `404 workspace_not_found`, `409 ambiguous_project`, `409 too_many` |
 | GET | `/v1/checklists/:checklist` | id or title | `{ checklist }`. `404 checklist_not_found`, `409 ambiguous_checklist` |

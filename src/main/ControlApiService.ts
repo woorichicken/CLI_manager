@@ -48,9 +48,23 @@ import { TerminalMirror } from './TerminalMirror'
 import { SessionRelations } from './SessionRelations'
 import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
+import {
+    checkNoticeTarget,
+    checkNoticeText,
+    checkNoticeUntil,
+    noticeActive,
+    noticeLine,
+    targetMatches,
+    viewNotice,
+    type NoticeSessionInfo,
+    type NoticeStore
+} from './NoticeStore'
+import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
 import { hookSaysRunning } from './hookRunning'
+import { BrowserError, type BrowserService } from './browser/BrowserService'
+import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
 
 const DEFAULT_QUIET_MS = 1500
@@ -79,6 +93,12 @@ const KEY_GAP_MS = 60
 const SUBMIT_CONFIRM_MS = 3_000
 const SUBMIT_CONFIRM_POLL_MS = 250
 const SUBMIT_RETRIES = 2
+/**
+ * How often the input is looked at right after an Enter. OpenCode 2.5.1 empties its input on Enter and, when the
+ * turn ends before an answer (a provider limit, a stop), puts the prompt back about 300ms later (QA 12-17 e901c83a:
+ * 281–329ms turns). Two looks 250ms apart missed the empty input, and the prompt back in it read as a lost Enter.
+ */
+const SUBMIT_GONE_POLL_MS = 50
 const SUBMIT_HEAD_CHARS = 16
 
 /**
@@ -390,6 +410,22 @@ export interface NotifyInboxInput {
     caller?: string
 }
 
+/** A session notice as the API reads it (decision 0025): times as ISO strings, the line typed into sessions. */
+export interface ApiNotice extends Omit<NoticeView, 'createdAt' | 'updatedAt' | 'releasedAt' | 'sessions'> {
+    line: string
+    createdAt: string
+    updatedAt: string
+    releasedAt: string | null
+    sessions: ApiNoticeSession[]
+}
+
+export interface ApiNoticeSession extends Omit<NoticeSessionView, 'at' | 'sentAt' | 'readAt' | 'release'> {
+    at: string | null
+    sentAt: string | null
+    readAt: string | null
+    release: { state: 'sent' | 'left' | 'pending'; at: string; reason?: string } | null
+}
+
 export interface ApiInboxRequest extends Omit<InboxRequest, 'at' | 'createdAt' | 'readAt'> {
     sessionName: string
     workspaceName: string
@@ -439,7 +475,29 @@ export function localDateKey(date = new Date()): string {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
+export interface ApiBrowserTab {
+    id: string
+    url: string
+    title: string
+    loading: boolean
+    openedBy: BrowserOpener
+    openedByLabel: string
+    /** The session the tab is for (where a pick goes first); any session may use the tab while nobody else is. */
+    sessionId: string | null
+    sessionName: string | null
+    tags: string[]
+    /** The tab's name in the tab row (null: the page title is shown). */
+    name: string | null
+    active: boolean
+    /** Who is using it now; others are refused (409 tab_in_use) until it is released or idles. */
+    inUse: { by: string; sessionId: string | null; since: string; cdp: boolean } | null
+    /** The caller is the one using it. */
+    yours: boolean
+}
+
 export interface ControlApiDeps {
+    /** The in-app Browser (decision 0026); absent in builds without it. */
+    browser?: () => BrowserService | null
     resolveAlias?: (name: string) => string | undefined
     /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
     aliasesReady?: () => Promise<void>
@@ -452,6 +510,9 @@ export interface ControlApiDeps {
     sessionFolders: SessionFolders
     inbox: InboxStore
     checklists: ChecklistStore
+    /** Session notices (decision 0025): the store, and every session as a notice target sees it. */
+    notices?: NoticeStore
+    noticeSessions?: () => NoticeSessionInfo[]
     conversations?: () => AgentConversations
     onSessionForgotten?: (sessionId: string) => void
     watchCodexStart?: (sessionId: string, baseCommand: string) => void
@@ -696,6 +757,126 @@ export class ControlApiService {
             total: masked.length,
             lines: masked.slice(-limit)
         }
+    }
+
+    private browserService(): BrowserService {
+        const browser = this.deps.browser?.()
+        if (!browser) throw new ControlApiError(503, 'browser_unavailable', 'The Browser tab is not available in this build.')
+        return browser
+    }
+
+    private async browserCall<T>(work: (browser: BrowserService) => T | Promise<T>): Promise<T> {
+        const browser = this.browserService()
+        try {
+            return await work(browser)
+        } catch (error) {
+            if (error instanceof BrowserError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
+    }
+
+    private browserHolder(browser: BrowserService, caller: string | undefined, client: string): BrowserHolder {
+        if (caller && this.findSession(caller)) return { key: `session:${caller}`, label: browser.sessionLabel(caller), sessionId: caller }
+        return { key: `api:${client}`, label: client, sessionId: null }
+    }
+
+    private describeBrowserTab(browser: BrowserService, tab: BrowserTab, activeId: string | null, holder: BrowserHolder): ApiBrowserTab {
+        return {
+            id: tab.id,
+            url: tab.url,
+            title: tab.title,
+            loading: tab.loading,
+            openedBy: tab.openedBy,
+            openedByLabel: openerLabel(tab.openedBy),
+            sessionId: tab.sessionId,
+            sessionName: tab.sessionId ? browser.sessionLabel(tab.sessionId) : null,
+            tags: [...tab.tags],
+            name: tab.name,
+            active: tab.id === activeId,
+            inUse: tab.inUse ? { by: tab.inUse.label, sessionId: tab.inUse.sessionId, since: new Date(tab.inUse.since).toISOString(), cdp: tab.inUse.cdp } : null,
+            yours: tab.inUse?.key === holder.key
+        }
+    }
+
+    listBrowserTabs(caller: string | undefined, client = 'api'): Promise<{ tabs: ApiBrowserTab[]; activeId: string | null }> {
+        return this.browserCall((browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const state = browser.state()
+            return { tabs: state.tabs.map((tab) => this.describeBrowserTab(browser, tab, state.activeId, holder)), activeId: state.activeId }
+        })
+    }
+
+    openBrowserTab(input: { url: unknown; tags?: unknown; name?: unknown; activate?: unknown; client: string; caller?: string }): Promise<ApiBrowserTab> {
+        return this.browserCall((browser) => {
+            if (typeof input.url !== 'string') throw new ControlApiError(400, 'bad_request', 'url is required.')
+            const holder = this.browserHolder(browser, input.caller, input.client)
+            const opener: BrowserOpener = holder.sessionId
+                ? { kind: 'session', sessionId: holder.sessionId, name: holder.label }
+                : { kind: 'api', client: input.client }
+            if (input.name !== undefined && typeof input.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name must be a string.')
+            const tab = browser.open({ url: input.url, opener, tags: input.tags, name: input.name, activate: input.activate === true })
+            browser.claim(tab.id, holder)
+            return this.describeBrowserTab(browser, tab, browser.state().activeId, holder)
+        })
+    }
+
+    browserTabAction(
+        id: string,
+        action: { kind: 'navigate'; url: unknown } | { kind: 'click'; ref: unknown } | { kind: 'fill'; ref: unknown; text: unknown } | { kind: 'press'; key: unknown } | { kind: 'close' } | { kind: 'tags'; tags: unknown } | { kind: 'name'; name: unknown } | { kind: 'release' },
+        caller: string | undefined,
+        client = 'api'
+    ): Promise<ApiBrowserTab> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const text = (value: unknown, name: string): string => {
+                if (typeof value !== 'string') throw new ControlApiError(400, 'bad_request', `${name} is required.`)
+                return value
+            }
+            if (action.kind === 'tags') {
+                browser.claim(id, holder)
+                browser.setTags(id, action.tags)
+            } else if (action.kind === 'name') {
+                if (typeof action.name !== 'string') throw new ControlApiError(400, 'bad_request', 'name is required (an empty string clears it).')
+                browser.claim(id, holder)
+                browser.rename(id, action.name)
+            } else if (action.kind === 'release') browser.release(id, holder.key)
+            else if (action.kind === 'navigate') await browser.navigate(id, text(action.url, 'url'), holder)
+            else if (action.kind === 'click') await browser.click(id, text(action.ref, 'ref'), holder)
+            else if (action.kind === 'fill') await browser.fill(id, text(action.ref, 'ref'), text(action.text, 'text'), holder)
+            else if (action.kind === 'press') await browser.press(id, text(action.key, 'key'), holder)
+            else {
+                browser.claim(id, holder)
+                const tab = this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
+                browser.close(id)
+                return tab
+            }
+            return this.describeBrowserTab(browser, browser.tab(id), browser.state().activeId, holder)
+        })
+    }
+
+    browserSnapshot(id: string, caller: string | undefined, client = 'api'): Promise<unknown> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, ...snapshot } = await browser.snapshot(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...snapshot }
+        })
+    }
+
+    browserScreenshot(id: string, caller: string | undefined, client = 'api'): Promise<unknown> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, ...shot } = await browser.screenshot(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), ...shot }
+        })
+    }
+
+    /** Orca's way in: the tab's own CDP endpoint, for agent-browser (`AGENT_BROWSER_CDP`) or Playwright `connectOverCDP`. */
+    browserCdp(id: string, caller: string | undefined, client = 'api'): Promise<{ tab: ApiBrowserTab; endpoint: string; httpEndpoint: string }> {
+        return this.browserCall(async (browser) => {
+            const holder = this.browserHolder(browser, caller, client)
+            const { tab, endpoint, httpEndpoint } = await browser.cdp(id, holder)
+            return { tab: this.describeBrowserTab(browser, tab, browser.state().activeId, holder), endpoint, httpEndpoint }
+        })
     }
 
     async listPluginFeedback(id: string, options: { open?: boolean } = {}): Promise<ApiPluginFeedbackList> {
@@ -1005,8 +1186,8 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
-        return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id))
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string): Promise<boolean> {
+        return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id), agent)
     }
 
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
@@ -1035,7 +1216,8 @@ export class ControlApiService {
         sessionId: string,
         input: SendInputInput,
         allowed?: () => boolean,
-        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id)
+        asks: (id: string) => boolean = (id) => this.deps.mirror.showsAwaitingInput(id),
+        agent?: string
     ): Promise<boolean> {
         this.requireSession(sessionId)
         if (input.text === undefined && (input.keys ?? []).length === 0) {
@@ -1044,14 +1226,15 @@ export class ControlApiService {
         if (input.text !== undefined && input.text.length > MAX_TEXT_LENGTH) {
             return Promise.reject(new ControlApiError(413, 'too_large', `text is limited to ${MAX_TEXT_LENGTH} characters.`))
         }
-        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks))
+        return this.inTypingLane(sessionId, () => this.typeAndSubmitNow(sessionId, input, allowed, asks, agent))
     }
 
     private async typeAndSubmitNow(
         sessionId: string,
         input: SendInputInput,
         allowed: (() => boolean) | undefined,
-        asks: (id: string) => boolean
+        asks: (id: string) => boolean,
+        agent?: string
     ): Promise<boolean> {
         const stillAllowed = (): void => {
             if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
@@ -1091,7 +1274,7 @@ export class ControlApiService {
         if (input.text !== undefined) {
             const submit = input.submit !== false
             const text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
-            const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId) : 0
+            const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
             if (text.length > 0) {
                 await this.settleAfterEscape(sessionId)
                 stillAllowed()
@@ -1101,7 +1284,7 @@ export class ControlApiService {
                 await sleep(submitDelay(text.length))
                 stillAllowed()
                 this.write(sessionId, '\r')
-                if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore)
+                if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
             }
         }
 
@@ -1134,24 +1317,29 @@ export class ControlApiService {
         return this.deps.mirror.inputBox(sessionId)
     }
 
-    private async pastePlaceholders(sessionId: string): Promise<number> {
+    private async pastePlaceholders(sessionId: string, agent?: string): Promise<number> {
         await this.deps.mirror.flush(sessionId)
-        return countPastePlaceholders(this.promptBox(sessionId)?.typed ?? '')
+        return countPastePlaceholders(this.promptBox(sessionId, agent)?.typed ?? '')
     }
 
+    /** The prompt left the input after Enter; if it never did, Enter is pressed again (a lost Enter, T19 · T305). */
     private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
-        const stillInBox = async (): Promise<boolean> => {
+        const input = async (): Promise<ReturnType<TerminalMirror['inputBox']>> => {
             await this.deps.mirror.flush(sessionId)
-            const box = this.promptBox(sessionId, agent)
-            return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
+            return this.promptBox(sessionId, agent)
+        }
+        const holds = (box: ReturnType<TerminalMirror['inputBox']>): boolean =>
+            box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
+        if ((agent ?? this.findSession(sessionId)?.session.cliToolName) === 'opencode') {
+            return this.confirmOpencodeSubmitted(sessionId, input, holds, beforeEnter)
         }
 
         const goneTwice = async (): Promise<boolean> => {
-            if (await stillInBox()) return false
+            if (holds(await input())) return false
             await sleep(SUBMIT_CONFIRM_POLL_MS)
-            return !(await stillInBox())
+            return !holds(await input())
         }
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
@@ -1165,6 +1353,51 @@ export class ControlApiService {
             this.write(sessionId, '\r')
         }
         return goneTwice()
+    }
+
+    /**
+     * OpenCode 2.5.1 empties its input on Enter and, when the turn ends before an answer, puts the prompt back about
+     * 300ms later (QA 12-17 e901c83a): an input seen drawn and empty twice in a row took the Enter, and the prompt
+     * coming back is not a lost Enter — pressing again sent it once more. No input drawn (null, a redraw) is not
+     * «empty»; a window with no input drawn at all ends as the general rule does, with the prompt gone.
+     */
+    private async confirmOpencodeSubmitted(
+        sessionId: string,
+        input: () => Promise<ReturnType<TerminalMirror['inputBox']>>,
+        holds: (box: ReturnType<TerminalMirror['inputBox']>) => boolean,
+        beforeEnter: () => void
+    ): Promise<boolean> {
+        let emptyLooks = 0
+        let taken = false
+        for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
+            const deadline = Date.now() + SUBMIT_CONFIRM_MS
+            let emptySince: number | null = null
+            let drawn = false
+            while (Date.now() < deadline) {
+                const box = await input()
+                if (box === null) {
+                    emptySince = null
+                } else if (holds(box)) {
+                    drawn = true
+                    if (taken) return true
+                    emptyLooks = 0
+                    emptySince = null
+                } else {
+                    drawn = true
+                    emptyLooks++
+                    if (emptyLooks >= 2) taken = true
+                    emptySince ??= Date.now()
+                    if (Date.now() - emptySince >= SUBMIT_CONFIRM_POLL_MS) return true
+                }
+                await sleep(SUBMIT_GONE_POLL_MS)
+            }
+            if (taken || !drawn) return true
+            if (attempt === SUBMIT_RETRIES) break
+            console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
+            beforeEnter()
+            this.write(sessionId, '\r')
+        }
+        return !holds(await input())
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
@@ -1582,6 +1815,149 @@ export class ControlApiService {
         const destination = remoteHostDestination(entry.target)
         if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
         return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
+    }
+
+    listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
+        const store = this.noticeStore()
+        const sessions = this.noticeSessionList()
+        if (options.session === undefined) return { notices: store.list().map((n) => this.describeNotice(n.id, sessions)!) }
+        const session = sessions.find((s) => s.id === options.session)
+        if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${options.session}. It may have been closed.`)
+        const now = new Date()
+        const mine = store.list().filter((n) => noticeActive(n, now) && targetMatches(n.target, session))
+        store.noteRead(mine.map((n) => n.id), session.id)
+        return {
+            notices: mine.map((n) => {
+                const notice = this.describeNotice(n.id, sessions)!
+                return { ...notice, sessions: notice.sessions.filter((row) => row.sessionId === session.id) }
+            })
+        }
+    }
+
+    getNotice(id: string): ApiNotice {
+        return this.describeNotice(this.requireNotice(id))!
+    }
+
+    createNotice(body: Record<string, unknown>, client: string, caller?: string): { notice: ApiNotice } {
+        const store = this.noticeStore()
+        const text = checkNoticeText(body.text)
+        if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
+        const until = checkNoticeUntil({ until: body.until, days: body.days, untilReleased: body.untilReleased }, { required: true })
+        if (!until.ok) throw new ControlApiError(400, 'bad_request', until.message)
+        const target = this.checkTarget(body.to ?? body.target)
+        const notice = store.create({
+            text: text.text,
+            target,
+            until: until.until ?? null,
+            client,
+            ...(caller && this.hasSession(caller) ? { createdBy: caller } : {})
+        })
+        if (!notice) throw new ControlApiError(409, 'too_many', 'Too many notices. Remove ended ones first.')
+        return { notice: this.describeNotice(notice.id)! }
+    }
+
+    updateNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+        const store = this.noticeStore()
+        const notice = store.get(this.requireNotice(id))!
+        if (notice.releasedAt !== undefined) throw new ControlApiError(409, 'released', 'This notice was released; make a new one.')
+        const patch: { text?: string; target?: NoticeTarget; until?: string | null } = {}
+        if (body.text !== undefined) {
+            const text = checkNoticeText(body.text)
+            if (!text.ok) throw new ControlApiError(400, 'bad_request', text.message)
+            patch.text = text.text
+        }
+        const until = checkNoticeUntil({ until: body.until, days: body.days, untilReleased: body.untilReleased }, { required: false })
+        if (!until.ok) throw new ControlApiError(400, 'bad_request', until.message)
+        if (until.until !== undefined) patch.until = until.until
+        if (body.to !== undefined || body.target !== undefined) patch.target = this.checkTarget(body.to ?? body.target)
+        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Give text, to, until, days or untilReleased to change.')
+        store.update(notice.id, patch)
+        return { notice: this.describeNotice(notice.id)! }
+    }
+
+    releaseNotice(id: string, body: Record<string, unknown>): { notice: ApiNotice } {
+        const store = this.noticeStore()
+        const noticeId = this.requireNotice(id)
+        const refs = body.sessions === undefined || body.sessions === null ? [] : body.sessions
+        if (!Array.isArray(refs) || refs.some((r) => typeof r !== 'string')) throw new ControlApiError(400, 'bad_request', 'sessions must be a list of session ids')
+        if (body.text !== undefined && body.text !== null && typeof body.text !== 'string') throw new ControlApiError(400, 'bad_request', 'text must be a string')
+        const releaseText = typeof body.text === 'string' && body.text.trim() ? checkNoticeText(body.text) : null
+        if (releaseText && !releaseText.ok) throw new ControlApiError(400, 'bad_request', releaseText.message)
+        const to: string[] = []
+        for (const ref of refs as string[]) {
+            const sessionId = this.resolveSessionRef(ref)
+            if (!sessionId) throw new ControlApiError(404, 'not_found', `No session "${ref}".`)
+            if (!to.includes(sessionId)) to.push(sessionId)
+        }
+        const result = store.release(noticeId, { to, ...(releaseText?.ok ? { text: releaseText.text } : {}) })
+        if (result === 'already') throw new ControlApiError(409, 'released', 'This notice was already released.')
+        return { notice: this.describeNotice(noticeId)! }
+    }
+
+    removeNotice(id: string): { removed: true } {
+        this.noticeStore().remove(this.requireNotice(id))
+        return { removed: true }
+    }
+
+    private noticeStore(): NoticeStore {
+        if (!this.deps.notices) throw new ControlApiError(404, 'not_found', 'Session notices are not available in this build.')
+        return this.deps.notices
+    }
+
+    private requireNotice(id: string): string {
+        if (!this.noticeStore().get(id)) throw new ControlApiError(404, 'notice_not_found', `No notice with id ${id}.`)
+        return id
+    }
+
+    private checkTarget(value: unknown): NoticeTarget {
+        const checked = checkNoticeTarget(value, {
+            session: (ref) => this.resolveSessionRef(ref),
+            folder: (ref) => {
+                const found = this.deps.sessionFolders.resolve(ref)
+                if (found === 'ambiguous') throw this.ambiguousFolder(ref)
+                return found ? found.id : null
+            }
+        })
+        if (!checked.ok) throw new ControlApiError(400, 'bad_target', checked.message)
+        return checked.target
+    }
+
+    /** A session's id, or a prefix of it of 8 characters or more that names one session (what a session link shows). */
+    private resolveSessionRef(ref: string): string | null {
+        const ids = [...this.sessionIds()]
+        if (ids.includes(ref)) return ref
+        if (ref.length < 8) return null
+        const matches = ids.filter((id) => id.startsWith(ref))
+        return matches.length === 1 ? matches[0] : null
+    }
+
+    private noticeSessionList(): NoticeSessionInfo[] {
+        return this.deps.noticeSessions?.() ?? []
+    }
+
+    private describeNotice(id: string, sessions = this.noticeSessionList()): ApiNotice | null {
+        const notice = this.noticeStore().get(id)
+        if (!notice) return null
+        const names = this.nameIndex()
+        const view = viewNotice(notice, sessions, {
+            folder: (folderId) => this.deps.sessionFolders.list().find((f) => f.id === folderId)?.name,
+            session: (sessionId) => names.sessions.get(sessionId)
+        })
+        const iso = (at: number | undefined | null): string | null => (typeof at === 'number' ? new Date(at).toISOString() : null)
+        return {
+            ...view,
+            line: noticeLine(notice),
+            createdAt: iso(view.createdAt)!,
+            updatedAt: iso(view.updatedAt)!,
+            releasedAt: iso(view.releasedAt),
+            sessions: view.sessions.map(({ at, sentAt, readAt, release, ...row }) => ({
+                ...row,
+                at: iso(at),
+                sentAt: iso(sentAt),
+                readAt: iso(readAt),
+                release: release ? { ...release, at: iso(release.at)! } : null
+            }))
+        }
     }
 
     listInbox(options: { unreadOnly?: boolean } = {}): { unreadCount: number; requests: ApiInboxRequest[] } {

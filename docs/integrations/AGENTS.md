@@ -106,6 +106,7 @@ invariants live in the root [`AGENTS.md`](../../AGENTS.md).
 - Recording without touching the person's store: `XDG_DATA_HOME`/`XDG_STATE_HOME` → a temp folder, with
   `auth.json` copied in (0600, removed after). The v2 full-screen TUI accepts `--session` and
   `--standalone`. Set its model with `OPENCODE_CONFIG_CONTENT`; the v1 TUI takes `-m <model>`.
+- 2.5.1 (2026-12-17): when a turn ends before any answer (a provider limit — «You've used today's free messages», turns of 281–329ms), the TUI puts the prompt back into the input about 300ms after Enter. A lost-Enter check that looks every 250ms misses the empty input and reads the returned prompt as a lost Enter — each extra Enter sent it again (QA e901c83a: one notice submitted three times). The app's check for OpenCode is `confirmOpencodeSubmitted` (T305 · T545 · T546). The returned line stays in the input, so the next notice waits with `input_busy`. 2.5.1 also rejects `-m` on the root command (`Unrecognized flag: -m in command opencode`).
 - Re-verify with `REAL_OPENCODE=1 [REAL_OPENCODE_MODEL=opencode/<free model>]` (T196) whenever OpenCode updates.
 
 ### Claude Code as a driven TUI — AI Control API (verified 2026-09-22, v2.1.278)

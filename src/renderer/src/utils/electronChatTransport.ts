@@ -62,6 +62,7 @@ export const electronChatTransport: ChatTransport = {
     discardQueued: (sessionId, id) => window.api.discardQueuedChat(sessionId, id),
     sendQueuedNow: (sessionId, id) => window.api.sendQueuedChatNow(sessionId, id),
     placeDraftInTerminal: (sessionId, text) => window.api.placeChatDraftInTerminal(sessionId, text),
+    fetchRemoteFile: (sessionId, path) => window.api.fetchRemoteChatFile(sessionId, path),
     takeTerminalDraft: (sessionId, returned) => window.api.takeTerminalDraft(sessionId, returned),
     interrupt: (sessionId) => window.api.interruptChat(sessionId),
     fork: (sessionId, request) => window.api.forkChat(sessionId, request),

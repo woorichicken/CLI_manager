@@ -361,10 +361,11 @@ test.describe('T237 remote sessions', () => {
         await expect.poll(() => fs.existsSync(copyFile) && fs.readFileSync(copyFile, 'utf8') === fs.readFileSync(hostFile, 'utf8'), { timeout: 10_000 }).toBe(true)
         expect(fs.statSync(copyFile).mode & 0o777).toBe(0o600)
 
-        // Nothing that would act on this Mac: no Reply in thread, the host's paths are words, not links.
+        // Nothing that would act on this Mac: no Reply in thread. The host's paths are links that copy the file from the
+        // host first (decision 0026 — T486), never a file of the same name here.
         await view.locator('[data-testid="chat-answer"]').first().hover()
         await expect(view.getByTestId('chat-fork')).toHaveCount(0)
-        await expect(view.getByTestId('chat-file-link')).toHaveCount(0)
+        await expect(view.getByTestId('chat-file-link').first()).toBeVisible()
         await shot(page, 'remote-chat')
 
         // Ending the session drops the copy.

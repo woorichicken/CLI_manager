@@ -219,6 +219,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
     const [now, setNow] = useState(() => Date.now())
     const [picked, setPicked] = useState<number | null>(null)
     const [gallery, setGallery] = useState<{ images: GalleryImage[]; index: number } | null>(null)
+    const [remoteFileNotice, setRemoteFileNotice] = useState<string | null>(null)
+    useEffect(() => {
+        if (!remoteFileNotice) return
+        const timer = setTimeout(() => setRemoteFileNotice(null), 8000)
+        return () => clearTimeout(timer)
+    }, [remoteFileNotice])
     /** the reply the Fork dialog is open on, and where the keyboard was before it opened */
     const [forkTarget, setForkTarget] = useState<ForkTarget | null>(null)
     const [forkProgress, setForkProgress] = useState<ForkProgress | null>(null)
@@ -524,12 +530,26 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
             transport,
             openPath: (target: string, mode?: ChatOpenMode) => {
                 const { path, line } = fileLineTarget(target)
+                if (remoteHost && transport.fetchRemoteFile) {
+                    // the host's path: copied here first (decision 0026), then shown like a file of this Mac
+                    setRemoteFileNotice(`Copying ${path} from ${remoteHost}…`)
+                    void transport.fetchRemoteFile(sessionId, path).then((result) => {
+                        if (result.status === 'ok') {
+                            setRemoteFileNotice(null)
+                            transport.openFile(sessionId, result.path, line ?? undefined, mode)
+                        } else {
+                            setRemoteFileNotice(result.message)
+                        }
+                    }).catch(() => setRemoteFileNotice(`Could not copy ${path} from ${remoteHost}.`))
+                    return
+                }
                 transport.openFile(sessionId, resolveChatPath(path, cwd, home), line ?? undefined, mode)
             },
             // a touch screen has no ⌘ or ⌥ to press: its links say only what they open
             openTitle: (target: string) => (touch ? `Open ${target}` : chatOpenTitle(target, isMac)),
             // a remote session's paths are the host's: words, not links to a file of the same name here
-            canOpenPaths: canOpenFiles && !remoteHost,
+            // a remote session's paths are the host's: copied from there when the app can (fetchRemoteFile), else words
+            canOpenPaths: canOpenFiles && (!remoteHost || Boolean(transport.fetchRemoteFile)),
             openSessionLink: onSessionLink,
             openGallery: (images, index) => setGallery({ images, index })
         }),
@@ -1071,6 +1091,12 @@ export function ChatView({ sessionId, transport: baseTransport, onOpenTerminal, 
                 </div>
                 {chatMenu && <ChatContextMenu target={chatMenu} sessionId={sessionId} transport={transport} onClose={closeChatMenu} onComment={commentInBox} />}
                 {gallery && <ImageLightbox images={gallery.images} start={gallery.index} onClose={() => setGallery(null)} />}
+                {remoteFileNotice && (
+                    <div data-remote-file-notice role="status" className="absolute left-1/2 -translate-x-1/2 bottom-24 z-30 max-w-[80%] flex items-start gap-2 pl-3 pr-1.5 py-1.5 rounded-md bg-[#1b1d24] border border-white/15 shadow-xl text-xs text-gray-200">
+                        <span className="pt-0.5">{remoteFileNotice}</span>
+                        <button type="button" aria-label="Dismiss" title="Dismiss" className="shrink-0 px-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10" onClick={() => setRemoteFileNotice(null)}>×</button>
+                    </div>
+                )}
                 {forkTarget && snapshot && (
                     <ForkDialog
                         agent={agent === 'codex' ? 'codex' : 'claude'}

@@ -34,6 +34,42 @@ Any session may append to `## Open` without running a curation skill — the ses
 - Fix direction: 빈 위쪽을 접고(마지막 내용 줄까지만 높이) 셸 세션은 확대 모드를 기본으로. 크기 자체는 결정부터.
 - Owner: 없음
 
+### Control API — 작업 세션을 연 팀장과 Tree에 표시할 부모를 구분
+- Discovered: 2026-12-17 Chat 피드백을 대화 세션에서 팀장에게 맡김. 작업 세션 6개가 요청 대화와 같은 깊이에 놓여 대화 아래에서는 보이지 않았다.
+- Evidence: `src/main/ControlApiService.ts`의 세션 생성은 `X-Caller-Session`으로 연 쪽을 기록한다. 결정 0020에 따라 입력·조회는 관계를 만들지 않는다. 지금은 생성 뒤 `POST /v1/sessions/:id/relations`로 부모를 추가하고 자식 쪽을 다시 읽어야 한다. 중간에 실패하면 세션만 열릴 수 있다. 호출자 환경변수가 없는 Codex에서는 대화 ID로 앱 세션을 찾을 방법도 필요하다.
+- Why deferred: 사용자 요청으로 이번에는 로컬 스킬에서 기존 관계 API를 사용하고 앱 API 변경은 보류한다.
+- Trigger: 다음 Control API 세션 생성·관계 계약 변경 또는 위임 도중 연결이 누락되는 사례가 다시 발생할 때.
+- Fix direction: REST와 MCP에서 선택적으로 표시 부모를 받아 생성과 연결을 함께 처리하고, 실제 생성자와 Tree 부모를 구분해 반환한다. 부모 생략 시 기존 동작을 유지한다. 없는 부모·순환·사용자가 제거한 관계·응답 유실 후 재시도에 대해 잘못된 연결과 중복 생성이 없는지 시험한다. 대화 ID로 세션을 찾는 읽기 경로는 단일 일치만 허용하고 연결 표시나 관계를 바꾸지 않는다.
+- Owner: 없음
+
+### Browser 탭 다음 조각 — 링크 연결·다운로드·탭 저장·폰
+- Discovered: 2026-12-15 Browser 탭 1차(결정 0026)를 만들며 범위 밖으로 둔 것.
+- Evidence: 터미널·Chat 의 http 링크는 여전히 기본 브라우저(`shell.openExternal`)로 간다 · 다운로드는 Electron 기본 저장 창(`will-download` 처리 없음 — `browserSetup.ts`) · 탭 목록은 메모리만(`BrowserService`, 재시작하면 없음 — 쿠키는 파티션에 남음) · 탭 태그는 API(`/tags`)로만 바뀌고 사람이 고치는 칸이 없다 · 폰엔 Browser 가 없고 원격 Chat 파일은 폰에서 글 그대로(`phoneChatTransport` 에 `fetchRemoteFile` 없음).
+- Why deferred: 1차는 「앱 안에서 보고·에이전트가 쓰고·세션에 넘긴다」만. 링크를 가로채면 지금 습관(⌘-클릭 = 바깥 브라우저)이 바뀐다 — 사람이 정할 것.
+- Trigger: 사람이 Browser 탭을 써 보고 링크를 앱 안으로 열고 싶다고 할 때 · 다운로드가 필요한 사이트를 열 때 · 재시작 뒤 탭이 사라져 불편하다는 말이 나올 때.
+- Orca 에서 아직 안 옮긴 것(12-15 CDP 2회차): 스크린캐스트(폰·원격 보기) · 에이전트 포인터 표시 · 다른 사이트 iframe 입력 길 · 사람 입력 보호(에이전트가 치는 동안 사람 키 막기) · 페이지 명령 줄 세우기(한 페이지 명령을 하나씩) — 근거 `~/Downloads/opensource/orca/src/main/browser/cdp/`.
+- UX 리뷰(12-16, 별도 세션)에서 안 한 것: 원격 파일 미리보기 머리가 앱 사본 경로(`remote-files/<세션>/…`)를 보인다 — 호스트 경로를 보이려면 `ChatTransport.openFile` 에 보일 이름을 넘겨야 해 폰까지 닿음 · Pick 시트에 잡은 요소 썸네일(렌더러 CSP 가 `file:` 그림을 막음 — data URL 로 넘겨야) · 로딩은 2px 막대뿐(진행률 없음).
+- 독립 리뷰(12-15, CLI Manager 별도 세션 둘)가 남긴 것 — 고친 것은 커밋에, 아래는 아직: 시험이 없는 약속(탭 20개 `too_many_tabs` · `stale_ref` · `bad_url` 코드 · `press`·`activate` · `/json/list` · MCP `browser_*` 도구 · 에이전트 탭의 팝업 → 탭 · 15초 붙기 대기 · 잡힌 탭이 뒤에서 opacity 0 으로 그려짐 · 날 CDP 로 친 글자(`Input.insertText`)) · 하위 프레임 이동은 `will-navigate` 가 안 본다(`will-frame-navigate` 없음 — Chromium 이 file:·앱 스킴은 막음) · T486 의 ssh ControlPath 가 실제 앱과 같은 `/tmp/climanager-ssh-<uid>`(가짜 ssh 라 무해) · T485 「실제 Chrome 안 읽음」은 Chrome 이 깔린 맥에서만 뜻이 있다.
+- PR #390 독립 보안 리뷰(12-17, 팀장 a34daa55 판정 「낮은 항목은 백로그」 — 전문 맥북 `~/Downloads/_batches/inapp-browser-1215/review/independent-diff-review-390.md`): ① 팝업 가드가 늦음 — `setWindowOpenHandler`·`will-navigate` 가 guest 의 attach 보고(dom-ready) 뒤에 붙어, 그 사이 `window.open` 이면 주소창 없는 창이 뜰 수 있다(고칠 곳: `web-contents-created` 에서 `getType()==='webview'` 일 때 바로) · ② 홀드 주인은 `X-Caller-Session` 헤더라 인증이 아니다(다른 세션 id 를 대면 홀드를 넘겨받음) · 사람이 연 탭도 아무 세션이 닫을 수 있고 20개 한도로 사람의 + 를 막을 수 있다 · ③ `browser-shots`·`browser-picks` PNG 와 `remote-files` 사본을 지우는 곳이 없다(기한 정리) · ④ 픽 초안의 `url`·`selector` 길이 제한 없음(`text` 만 80자) · ⑤ 쿠키 가져오기가 프로필 `Cookies` DB 를 통째로 tmp 에 복사(크래시 땐 남음, `-wal` 만 복사·`-shm` 없음) · ⑥ 문서 어긋남 — 이 항목 위 줄과 `AGENTS.md` 의 「에이전트는 자기 탭만」·단일 `app:browser` 서술이 결정 0026(아무 세션이 아무 탭, 페이지마다 탭)과 다름.
+- Fix direction: 링크 — 설정 「Open web links in the Browser tab」(기본 끔) · 다운로드 — `will-download` 로 `~/Downloads` 에 저장하고 탭 줄에 알림 · 탭 저장 — 주소·연 쪽·세션·태그만(쿠키는 이미 파티션) · 태그 — 탭 우클릭 「Edit Tags…」(세션 태그 창 재사용) · 폰 원격 파일 — 0010 의 보기 전용 규칙 뒤에서 `fetchRemoteFile`.
+- Owner: 없음
+
+### 안드로이드 화면을 앱 안에서 보기·조작 (scrcpy)
+- Discovered: 2026-12-15 standup 메모 19b30c3f 「브라우저, 안드로이드 등을 앱 내에서 보고 싶음」 기획. 사람 결정(같은 날): 「안드로이드는 백로그」.
+- Evidence: Orca(stablyai/orca @04039cd, MIT)는 scrcpy-server 2.4 를 adb 로 올리고 H.264 를 WebCodecs `VideoDecoder` 로 그린다 · ws-scrcpy·Tango(MIT)도 같은 길. 기획 페이지 `~/Downloads/_batches/inapp-browser-1215/eli5-inapp-browser.html`.
+- Why deferred: 웹 페이지가 먼저(사람 결정). adb·scrcpy-server 배포(라이선스 Apache-2.0, 바이너리 동봉)와 기기 권한을 따로 정해야 한다.
+- Trigger: 사람이 안드로이드 미러를 시작하자고 할 때 · Expo/RN 저장소 QA 를 앱 안에서 하고 싶다는 말이 다시 나올 때.
+- Fix direction: 앱 탭 `app:android` 하나 · adb 는 사람 PATH 의 것(로그인 셸) · scrcpy-server 는 받은 판 고정 · 그림은 WebCodecs · 에이전트는 Browser 와 같은 소유 규칙(자기가 연 기기 칸만) · Pick 은 Browser 의 시트 재사용. 결정 기록 먼저.
+- Owner: 없음
+
+### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
+- Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
+- Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
+- Why deferred: QA 범위(제보만)라 손대지 않았다. 사람 화면에는 영향이 없다.
+- Trigger: 에이전트가 인박스 링크를 잘못된 이름으로 보내 링크 없는 요청이 쌓인 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
+- Fix direction: 경로마다 받는 필드 목록을 두고 모르는 필드는 400 `unknown_field`(이름 포함) — settingsApi 의 `SETTING_RULES` 처럼 한 표로.
+- Owner: 없음
+
 ### Chat 질문 카드 — 질문이 8줄을 넘으면 키 안내가 질문 자리에 온다
 - Discovered: 2026-12-16 fb-1216(PR #384) — 2.1.348 질문 화면을 읽게 고치며 본 `promptScreen.ts` `claudeQuestionRows`.
 - Evidence: 머리(탭줄·`Ask · …`) 아래 질문 줄이 `QUESTION_WRAP_ROWS * 2`(8)를 넘으면 -1 을 돌려, 4611b9d2 와 같은 증상(카드 질문 = 키 안내)이 된다. 좁은 칸이나 긴 질문에서 난다. 실제로 본 적은 없다.
@@ -459,6 +495,62 @@ Any session may append to `## Open` without running a curation skill — the ses
 - Fix direction: ☰ 서랍에 Threads 줄 → 대화 위 패널(Board·Dock 과 같은 틀), 데이터는 main `chat-threads-all`(`allChatThreads` + 인용)을 폰 라우트로. 줄을 누르면 칩과 같은 길(`onOpenThreadSession` — 그 스레드 Chat 으로 push).
 - Owner: 없음
 
+### 폰 ↔ Mac 격차 — 세션 공지 보기(결정 0025)
+- Discovered: 2026-12-16 세션 공지(`feat/session-notices-1216`).
+- Evidence: Mac 은 헤더 확성기 → Notices 탭(`components/Notices/`)에서 공지와 세션마다 보냄·대기·읽음을 본다. 폰(`phone.html`)에는 공지 목록도 만들기도 없다 — 폰 Chat 에는 친 줄이 「Session notice」 표지로 보일 뿐.
+- Why deferred: PLAN(clim-notice-1216 §2)이 폰을 이번 범위 밖으로 정했다.
+- Trigger: 밖에서 폰으로 공지를 올리거나 확인하고 싶다는 말이 나올 때.
+- Fix direction: 읽기는 폰 서버에 `GET /api/phone/notices`(Mac `noticeViews()` 그대로, 보기 전용도 읽음), 만들기·해제는 drive 기기만(0009 고침 필요 — 폰이 세션에 글을 치게 하는 길이다).
+- Owner: 없음
+
+### 세션 공지를 매 턴 훅으로 붙이기(결정 0025 의 뒤집기 조건)
+- Discovered: 2026-12-16 세션 공지 대화(785305ac) — 사람 결정 「훅은 백로그」.
+- Evidence: 공지는 쉴 때 한 번 친다. `/clear`·압축 뒤 에이전트가 잊을 수 있고, 「읽음」은 에이전트가 `clim notices` 를 불렀을 때만 찍힌다. UserPromptSubmit 훅으로 매 턴 붙이는 길은 Claude 만 실측됐다(Codex·agy 는 바이너리 문자열만).
+- Why deferred: 사람 결정(PLAN §1 「보류」).
+- Trigger: 공지를 잊은 세션 제보, 또는 Codex·agy 훅이 실측될 때.
+- Fix direction: Claude → Codex → agy 순. 훅 스크립트는 앱 불변식(파일 스풀·`exit 0`·출력 없음)과 따로 둔 스크립트가 `~/.climanager` 의 공지 사본을 읽어 내보낸다 — 앱이 공지가 바뀔 때 그 사본을 쓴다.
+- Owner: 없음
+
+### 세션 공지 전달 — 동시성 상한 없음 · 기록마다 config.json 전체를 다시 씀
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `NoticeDelivery.tick` 이 대상 세션 모두를 `Promise.all` 로 한 번에 시도하고, `noteSent`·`noteWaiting`·`noteSeen` 이 쓸 때마다 electron-store 가 config.json 전체를 다시 쓴다. 세션 수십 개에 공지 하나면 첫 틱에 세션 수만큼 동시 타자 시도 + 그만큼의 전체 쓰기.
+- Why deferred: 실측 세션 수(수십)에서 문제를 본 적이 없다. 칠 수 있는 세션은 쉬는 것뿐이라 실제 동시 타자는 적다.
+- Trigger: 세션 50개 이상에서 공지 하나가 앱을 멈칫하게 했다는 제보, 또는 config.json 쓰기 시간을 잴 일.
+- Fix direction: 틱당 동시 시도 상한(예: 4) + 한 틱의 기록을 모아 한 번에 쓰기(`NoticeStore` 에 묶음 쓰기).
+- Owner: 없음
+
+### 세션 공지 — 「until released」 공지가 있으면 3초 타이머가 해제까지 계속 돈다
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `NoticeDelivery.live()` 는 살아 있는 공지가 하나라도 있으면 참이라 해제까지(며칠이어도) 3초마다 틱이 돌고, 틱마다 저장소(`store.list()`·세션 목록)를 몇 번 읽는다. 보낼 게 없어도 돈다 — 새로 열린 세션을 알려 주는 사건이 없어서(결정 0025).
+- Why deferred: 틱 하나는 읽기뿐이라 싸다고 봤고, 비용 실측은 안 했다.
+- Trigger: 「until released」 공지를 둔 채 앱 CPU·전력 소비 제보, 또는 세션 생성 사건이 생길 때.
+- Fix direction: 보낼 세션이 없으면 간격을 늘리고(예: 30초), 세션이 열리거나 에이전트가 붙는 사건(`add-session`·`cli-session-detected`)에서 `poke()`.
+- Owner: 없음
+
+### 세션 공지 글의 제어 문자를 거르지 않는다 · bracketed paste 를 안 켠 프로그램엔 줄마다 제출
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `checkNoticeText` 는 길이·빈 글만 본다. 글에 ESC·`ESC[201~` 가 있으면 그대로 터미널에 들어가 붙여넣기 끝을 속이거나 화면을 바꿀 수 있다. 여러 줄 글은 `encodeText` 가 bracketed paste 를 안 켠 프로그램에 줄마다 `\r` 로 보내 줄마다 제출된다.
+- Why deferred: 공지를 쓰는 건 이 Mac 의 사람이나 토큰을 가진 API 호출자뿐이다(같은 신뢰 경계).
+- Trigger: 제어 문자가 든 공지가 화면을 깨뜨린 사례, 또는 Control API 글 입력 검사를 손볼 때.
+- Fix direction: 공지 글에서 C0·C1 제어 문자(줄바꿈 빼고)를 거절하거나 지움, 여러 줄은 한 줄로 접기(줄은 ` · `).
+- Owner: 없음
+
+### 세션 공지 저장값 — `isNotice` 가 최상위 모양만 본다
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `NoticeStore.all()` 의 `isNotice` 는 id·text·target 정도만 확인한다. 사람이 config.json 을 손으로 고쳐 `target`·`sessions` 안쪽 모양이 틀리면 `targetMatches`·`viewNotice` 가 틱마다 예외를 던질 수 있다.
+- Why deferred: 앱만 쓰는 값이고 손으로 고친 사례가 없다.
+- Trigger: 공지 틱 예외 로그(`[notices] tick failed`) 한 건.
+- Fix direction: 읽을 때 `checkNoticeTarget` 으로 대상까지 검사하고, 틀린 공지는 버리거나 그 칸만 고친다(다른 저장소의 방어 읽기처럼).
+- Owner: 없음
+
+### 세션 공지 — 확인과 타자 사이에 에이전트가 끝나면 셸로 들어갈 틈
+- Discovered: 2026-12-17 PR #392 독립 리뷰(낮음).
+- Evidence: `deliverNotice` 는 화면·앞 프로그램(`agentInFront`)을 본 뒤 `typeForChat` 으로 친다. 그 사이(수십 ms)에 에이전트가 끝나면 공지 줄이 셸 명령으로 들어갈 수 있다. Chat 보내기도 같은 틈이 있다.
+- Why deferred: 틈이 짧고, 줄이 `[Notice · …]` 로 시작해 셸에선 대개 「command not found」로 끝난다.
+- Trigger: 공지 줄이 셸에서 실행된 사례 한 건.
+- Fix direction: 타자 직전 `foregroundProgram` 을 한 번 더 보거나, 셸 앞이면 쓰지 않는 쓰기 경로(pty 앞 프로세스 그룹 확인)를 둔다. 결정 0025 「Never」 줄에도 적었다.
+- Owner: 없음
+
 ### 폰 ↔ Mac 격차 — Map 탭(지도 그리기)이 폰에 없다(에이전트 시각화 ④)
 - Discovered: 2026-12-02 에이전트 시각화 ④ PR(`feat/agent-viz-map`).
 - Evidence: 2026-12-03 r3 PR4(`feat/agent-viz-phone-related`)로 「Around 이 세션」 List 는 폰에 들어갔다 — 세션 헤더 Related 버튼 → 시트(`phone/PhoneRelatedSheet.tsx`, `GET /api/phone/related/<id>`, T246·T247). 남은 것은 Map 탭의 지도 그리기(`components/Map/MapCanvas.tsx` · `utils/sessionMap.ts`)와 「All sessions」 지도 — 폰은 Tree 목록 들여쓰기(T153)로만 본다. Mac 과 다른 점 하나: 폰 시트는 폰 목록이 보내는 세션으로 나무를 만들어 답 스레드가 줄로 안 나온다(Mac Around 는 Below 에 보임).
@@ -785,6 +877,7 @@ Any session may append to `## Open` without running a curation skill — the ses
   - 끝 조건: 925KB 보고서가 A·B 둘 다에서 그려짐 · 문서 안 스크립트가 앱 IPC·네트워크에 닿지 않음(폰 T102 탐침과 같은 판정을 Mac 에서) · B 칸 옆 세션에 바로 입력 가능 · Esc/닫기 뒤 포커스가 Chat 으로.
   - 시험: E2E — chat-mock 답에 `.html` 경로 → 클릭 → 창 iframe 이 그려짐(`shell.openPath` 0번, main 에서 가로챔) · Source 전환 · `:줄` 은 Source · Side by side → 분할 칸 2개(세션 + 문서) · 4칸이면 버튼 꺼짐 · 탐침 페이지의 fetch·beacon·폼이 main `webRequest` 에 안 잡힘 · Browser 버튼은 지금처럼 `shell.openPath`. 1280 캡처.
 - Update 2026-11-16: A·B 구현(`feat/html-preview-1116` — 결정 [0013](decisions/0013-mac-documents-on-a-custom-scheme.md), T146 유닛·T147 앱). 남은 것: (b) 진짜 브라우저 탭, 문서 칸 저장 여부(써 보고 정함), Source 의 500KB 한도(큰 문서는 「File too large」), 문서 칸 끌어 옮기기·⌘W 로 닫기는 없음.
+- Update 2026-12-15: (b) 진짜 브라우저 탭을 만들었다(`feat/inapp-browser-1215`, 결정 [0026](decisions/0026-browser-tab-in-its-own-partition.md) proposed, T484·T485·T486) — 앱 탭 `app:browser`·자기 파티션의 webview·에이전트는 자기 탭만(`/v1/browser`)·Pick → 세션 입력칸·Chromium 로그인 복사·원격 Chat 파일 링크. 사람 확인 전(기획 권장안으로 진행, 21시 이후 확인). 남은 것은 아래 「Browser 탭 다음 조각」.
 - Update 2026-11-17: 세션 탭 줄(`feat/session-tabs-1117`, T149 유닛·앱). 사람이 정한 것: ① 화면 맨 위(메인 칸 첫 줄, 사이드바 머리와 같은 높이) ② ⌘W 는 지금처럼 세션 종료 + 탭도 닫히고 옆 탭(오른쪽, 없으면 왼쪽)으로 ③ ⌘> ⌘<(⌘⇧. ⌘⇧,)로 탭 이동, 끝에서 돌아 감 ④ 재시작하면 탭·보던 탭 그대로. 사이드바와 별개 — 화면에 뜬 세션(분할 칸 포함)이 지금 탭 오른쪽에 탭으로 열리고, 탭 ×·가운데 클릭은 탭만 닫는다(세션·사이드바는 그대로). 끌어서 순서 바꿈. Settings › General 「Show Session Tabs」(기본 켬). 저장 키 `sessionTabs`(`{ ids, activeId }`). 문서 칸(`doc:`)은 탭이 아니다. 남은 것: 문서도 탭으로 둘지, 탭을 끌어 분할 칸으로, 탭 메뉴의 Rename·Pin·Copy(사이드바 메뉴에 있음 — 복사 알림이 사이드바 안에만 있어 이번엔 뺐다).
 - Update 2026-11-17 리뷰 1회차(T-1 코멘트 「설정 등 부분보다 내려가야」·「여러 개면 작아지는 부분」·「우클릭 & 어디까지」): ① 탭 줄을 헤더(경로·설정 버튼 줄) **아래**로 옮겼다 — 헤더는 예전처럼 사이드바 머리와 같은 줄, 탭 줄은 창 끌기 영역이 아니다. ② 탭이 많으면 VS Code 「shrink」처럼 이름 폭(최대 200px)에서 80px 까지 줄고, 그래도 넘치면 가로 스크롤(보던 탭은 보이게). ③ 우클릭 메뉴: Close Tab · Close Other Tabs · Close Tabs to the Right · Close All Tabs · Open Side by Side · End Session(⌘W 와 같은 착지, 프로세스가 돌면 묻는다).
 - Decided 2026-11-17(사람, PR #152 머지 승인 때): 문서 칸은 재시작 뒤 **남기지 않는다** — 기본값(메모리만, `useDocPanes`) 그대로. 재시작 뒤 다시 여는 일이 불편하다는 말이 나오면 다시 정한다.

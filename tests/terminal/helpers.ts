@@ -103,6 +103,9 @@ export interface LaunchOptions {
     config?: Record<string, unknown>
     /** No session is seeded, so no terminal mounts and there is no terminal instrumentation to wait for (T159 first run). */
     noTerminals?: boolean
+    /** Another Electron binary (a copy with fuses flipped — T485) and switches before the main script. */
+    executablePath?: string
+    electronArgs?: string[]
 }
 
 /** Production recognizes agent executables, so mocks use the same executable names. */
@@ -204,7 +207,8 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
     fs.writeFileSync(path.join(userDataDir, 'config.json'), JSON.stringify(config))
 
     const app = await electron.launch({
-        args: [path.join(APP_ROOT, 'out/main/index.js')],
+        args: [...(options.electronArgs ?? []), path.join(APP_ROOT, 'out/main/index.js')],
+        ...(options.executablePath ? { executablePath: options.executablePath } : {}),
         ...appLocale(),
         env: {
             ...process.env,

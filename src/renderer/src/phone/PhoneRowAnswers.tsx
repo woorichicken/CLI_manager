@@ -1,33 +1,57 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConversationSnapshot, PromptAnswerResult, PromptMenu } from '../../../shared/conversation'
 import type { PhoneSession } from '../../../shared/phone'
 import { chatPath, getJson, postJson } from './api'
 import { rowAnswerChoices, rowAnswerText } from './rowAnswer'
 
+type ReadMenu = { menu: PromptMenu | null; startedAt: number }
+type Answered = { signature: string; at: number }
+
+const ANSWER_SETTLE_MS = 1_000
+
 export function PhoneRowAnswers({ session }: { session: PhoneSession }) {
-    const [prompt, setPrompt] = useState<PromptMenu | null>(null)
+    const [shown, setShown] = useState<ReadMenu | null>(null)
     const [sending, setSending] = useState<number | null>(null)
-    const [answered, setAnswered] = useState<string | null>(null)
+    const [answered, setAnswered] = useState<Answered | null>(null)
     const [refusal, setRefusal] = useState<string | null>(null)
+    const reading = useRef(false)
+    const readAgain = useRef(false)
 
     const read = useCallback(async (): Promise<void> => {
+        if (reading.current) {
+            readAgain.current = true
+            return
+        }
+        reading.current = true
         try {
-            const snapshot = await getJson<ConversationSnapshot>(`${chatPath(session.id, 'conversation')}?limit=1`)
-            setPrompt(snapshot.prompt ?? null)
-        } catch {
-            setPrompt(null)
+            do {
+                readAgain.current = false
+                const startedAt = Date.now()
+                const next = await getJson<ConversationSnapshot>(`${chatPath(session.id, 'conversation')}?limit=1`).then(
+                    (snapshot): ReadMenu => ({ menu: snapshot.prompt ?? null, startedAt }),
+                    () => null
+                )
+                setShown(next)
+            } while (readAgain.current)
+        } finally {
+            reading.current = false
         }
     }, [session.id])
 
     useEffect(() => {
         setAnswered(null)
         setRefusal(null)
-        void read()
-    }, [read, session.question])
+    }, [session.id, session.question])
 
+    const listRow = session
+    useEffect(() => {
+        void read()
+    }, [read, listRow])
+
+    const prompt = shown?.menu ?? null
     const choices = rowAnswerChoices(prompt)
-    if (choices.length === 0 || !prompt) return null
-    const done = answered === prompt.signature
+    if (choices.length === 0 || !prompt || !shown) return null
+    const done = answered !== null && answered.signature === prompt.signature && shown.startedAt < answered.at + ANSWER_SETTLE_MS
 
     const answer = async (optionIndex: number): Promise<void> => {
         if (sending !== null || done) return
@@ -38,7 +62,7 @@ export function PhoneRowAnswers({ session }: { session: PhoneSession }) {
         )
         setSending(null)
         if (result.status === 'answered') {
-            setAnswered(prompt.signature)
+            setAnswered({ signature: prompt.signature, at: Date.now() })
             return
         }
         setRefusal(result.reason === 'prompt_changed' ? 'The question changed on the Mac — here it is again.' : result.message)
