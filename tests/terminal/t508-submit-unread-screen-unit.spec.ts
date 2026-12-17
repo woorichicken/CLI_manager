@@ -16,7 +16,7 @@ const COLS = 100
 const RULE = '─'.repeat(COLS - 3)
 const BANNER = [' ▐▛███▛█   Claude Code v2.1.351', '']
 
-function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel') {
+function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel' | 'dropped') {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: 30 }), hasTerminal: () => true } as never)
     events.emit('created', SESSION, COLS, 30)
@@ -24,7 +24,7 @@ function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel') {
     let entered = false
     const draw = (): void => {
         let rows: string[]
-        if (!entered) rows = [...BANNER, RULE, `❯ ${draft}`, RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+        if (!entered || afterEnter === 'dropped') rows = [...BANNER, RULE, `❯ ${draft}`, RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
         else if (afterEnter === 'blank') rows = ['']
         else if (afterEnter === 'panel') rows = [' Settings', '', '  Theme      Dark', '', ' Esc to close']
         else if (afterEnter === 'working') rows = [...BANNER, `❯ ${draft}`, '', '✻ Working… (1s · ↓ 12 tokens)', RULE, '❯ ', RULE, '  esc to interrupt']
@@ -58,7 +58,8 @@ function claudeScreen(afterEnter: 'box' | 'blank' | 'working' | 'panel') {
         inbox: quiet,
         checklists: quiet
     } as unknown as ControlApiDeps)
-    return { service, writes }
+    const blank = (): void => void events.emit('output', SESSION, '\x1b[2J\x1b[H')
+    return { service, writes, mirror, blank }
 }
 
 test.describe('T508 a send whose agent box is gone from an unread screen is not counted as sent', () => {
@@ -83,5 +84,34 @@ test.describe('T508 a send whose agent box is gone from an unread screen is not 
     test('a `/` command opens its panel (no box): sent', async () => {
         const { service } = claudeScreen('panel')
         expect(await service.typeForChat(SESSION, '/config')).toBe(true)
+    })
+
+    test('the screen goes unread between the last look and the retry at the deadline: no second Enter', async () => {
+        test.setTimeout(30_000)
+        const { service, writes, mirror, blank } = claudeScreen('dropped')
+        const realNow = Date.now
+        let skew = 0
+        Date.now = () => realNow() + skew
+        const flush = mirror.flush.bind(mirror)
+        let reads = 0
+        let switched = false
+        mirror.flush = async (id: string) => {
+            await flush(id)
+            reads += 1
+            if (!switched && writes.includes('\r') && reads >= 4) {
+                switched = true
+                setTimeout(() => {
+                    blank()
+                    skew += 10_000
+                }, 40)
+            }
+        }
+        try {
+            expect(await service.typeForChat(SESSION, 'are you there')).toBe(false)
+        } finally {
+            Date.now = realNow
+        }
+        expect(switched).toBe(true)
+        expect(writes.filter((data) => data === '\r').length).toBe(1)
     })
 })

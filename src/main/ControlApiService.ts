@@ -1155,13 +1155,10 @@ export class ControlApiService {
             if (box === null) return !boxRead || head.startsWith('/') || this.screenMovedOn(sessionId) ? 'gone' : 'unread'
             return box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore ? 'in' : 'gone'
         }
-        let last: 'in' | 'gone' | 'unread' = 'in'
         const goneTwice = async (): Promise<boolean> => {
-            last = await readBox()
-            if (last !== 'gone') return false
+            if ((await readBox()) !== 'gone') return false
             await sleep(SUBMIT_CONFIRM_POLL_MS)
-            last = await readBox()
-            return last === 'gone'
+            return (await readBox()) === 'gone'
         }
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
@@ -1170,7 +1167,8 @@ export class ControlApiService {
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
             }
             if (attempt === SUBMIT_RETRIES) break
-            if (last !== 'in') continue
+            // read again: the screen may have gone unread or asked since the last look
+            if ((await readBox()) !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             beforeEnter()
             this.write(sessionId, '\r')
