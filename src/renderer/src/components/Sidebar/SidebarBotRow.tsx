@@ -162,7 +162,7 @@ export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, ne
                 <div className="ml-4 pl-2 border-l border-white/5 space-y-0.5" data-sidebar-bot-sessions>
                     {sessions.length > 0 ? (
                         <SidebarSessionList entries={sessions} {...rowProps} />
-                    ) : (
+                    ) : waking && !sessionId ? null : (
                         <p className="py-1 px-2 text-[11px] text-gray-500" data-sidebar-bot-empty>Asleep — right-click › Wake…</p>
                     )}
                 </div>

@@ -81,6 +81,12 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
         onOpenRequestDone()
     }, [openRequest, setOpen, onOpenRequestDone])
 
+    // the form opens at the section's foot: bring it into view, Create and Cancel with it
+    useEffect(() => {
+        if (!creating) return
+        sectionRef.current?.querySelector<HTMLElement>('[data-bots-new-create]')?.closest('form')?.scrollIntoView({ block: 'nearest' })
+    }, [creating])
+
     // What's new «Show me» / Settings › Guide: the section scrolls into view
     useEffect(() => {
         const reveal = (): void => {

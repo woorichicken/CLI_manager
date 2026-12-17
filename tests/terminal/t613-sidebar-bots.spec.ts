@@ -23,7 +23,8 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * Codex review (2026-12-18): Home folder and Open MEMORY.md reach main's shell; ⌘] in triage's row walks it as drawn
  * (its own session first, though a plain one was made before it); a search lists no bot home as a project; Go to Folder
  * on a session of scribe's home opens scribe's closed row and marks the session; with triage off the sidebar, ⌘] in
- * All sessions still reaches its sessions in the list's order.
+ * All sessions still reaches its sessions in the list's order. Captures r2: Wake…'s box hides «Asleep — …», the New bot
+ * form scrolls into the section's box, Show Bots' words match what off does.
  *
  * Fails on the code before this change: there is no `[data-sidebar-bots]`, and the Playground shows by default. The
  * review's checks are soft, so a run on the build before them (CLIMANAGER_TEST_APP_ROOT) reports each one.
@@ -283,6 +284,30 @@ test.describe('T613 sidebar Bots section', () => {
         await page.keyboard.press('Meta+BracketLeft')
         await softly.poll(visibleSession).toBe(triagePlain2)
 
+        // Wake…'s box open on an asleep bot's row: no «Asleep — right-click › Wake…» under it
+        await row('helper').locator('[data-sidebar-bot-row]').click()
+        await expect(row('helper').locator('[data-sidebar-bot-empty]')).toBeVisible()
+        await row('helper').locator('[data-sidebar-bot-row]').click({ button: 'right' })
+        await page.locator('[data-sidebar-bot-menu="helper"] [data-sidebar-bot-wake]').click()
+        await expect(row('helper').locator('[data-sidebar-bot-wake-input]')).toBeFocused()
+        await expect(row('helper').locator('[data-sidebar-bot-empty]')).toHaveCount(0)
+        await page.keyboard.press('Escape')
+        await expect(row('helper').locator('[data-sidebar-bot-wake-input]')).toHaveCount(0)
+        await expect(row('helper').locator('[data-sidebar-bot-empty]')).toBeVisible()
+        await row('helper').locator('[data-sidebar-bot-row]').click()
+
+        // with the rows full, «+ New bot» brings its form into view: Create inside the section's scroll box
+        await section.locator('[data-sidebar-bots-new]').click()
+        await expect(section.locator('[data-bots-new-name]')).toBeFocused()
+        await expect.poll(() => section.evaluate((box) => {
+            const outer = box.getBoundingClientRect()
+            const create = box.querySelector('[data-bots-new-create]')!.getBoundingClientRect()
+            return { scrolls: box.scrollHeight > box.clientHeight, inside: create.top >= outer.top - 1 && create.bottom <= outer.bottom + 1 }
+        })).toEqual({ scrolls: true, inside: true })
+        await shot(page, 'new-form-full')
+        await section.locator('[data-bots-new-form]').getByRole('button', { name: 'Cancel' }).click()
+        await expect(section.locator('[data-bots-new-form]')).toHaveCount(0)
+
         // New session in scribe's home: a plain session (no bot mark) under scribe
         const before = new Set(readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions.map((s: any) => s.id)))
         await row('scribe').locator('[data-sidebar-bot-row]').click({ button: 'right' })
@@ -402,6 +427,9 @@ test.describe('T613 sidebar Bots section', () => {
         // Settings › Sidebar «Show Bots» off → no section, saved
         await page.locator('button[title^="Settings"]').first().click()
         await page.getByTestId('settings-category-sidebar').click()
+        // its words say what off does now: the homes go with the section, the sessions stay in All sessions
+        await expect(page.getByTestId('settings-sidebar-bots')).toContainText('stay in All sessions')
+        await expect(page.getByTestId('settings-sidebar-bots')).not.toContainText('among your folders')
         const toggle = page.getByTestId('settings-show-bots')
         await expect(toggle).toHaveAttribute('aria-checked', 'true')
         await toggle.click()
