@@ -308,7 +308,15 @@ for (const agent of AGENTS) {
                 await page.getByTestId('view-toggle-chat').click()
                 await expect(composer()).toBeVisible({ timeout: 10_000 })
                 await send('What is 17 times 3? Reply with exactly ALPHA- followed by the number, nothing else.')
-                await expectAnswer('ALPHA-51')
+                try {
+                    await expectAnswer('ALPHA-51')
+                } catch (error) {
+                    const unsent = await main().getByTestId('chat-unsent-item').allTextContents().catch(() => [])
+                    const notes = await main().getByTestId('chat-composer-note').allTextContents().catch(() => [])
+                    const bubbles = await main().getByTestId('chat-sent-bubble').count().catch(() => 0)
+                    const box = await composer().inputValue().catch(() => '')
+                    throw new Error(`no answer — Chat shows: unsent=${JSON.stringify(unsent)} notes=${JSON.stringify(notes)} sentBubbles=${bubbles} composer=${JSON.stringify(box.slice(0, 60))} · user turns with ALPHA in the record=${turnsWith(agent, cwd, 'ALPHA-')} | ${String((error as Error).message).split('\n')[0]}`)
+                }
                 await expect.poll(() => turnsWith(agent, cwd, 'ALPHA-'), { timeout: 15_000 }).toBe(1)
                 await expect.poll(() => savedSession()?.cliSessionId ?? '', { timeout: 20_000 }).not.toBe('')
                 return `cliToolName=${savedSession()?.cliToolName} cliCommand=${savedSession()?.cliCommand}`
