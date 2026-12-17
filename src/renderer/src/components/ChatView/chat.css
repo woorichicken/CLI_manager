@@ -721,3 +721,4 @@ button.chat-attachment-chip:hover { background: rgba(255, 255, 255, 0.16); }
 /* a turn shown from elsewhere (Mine, a thread's reply), lit a moment */
 .chat-turn-found { animation: chat-turn-found 1.6s ease-out; border-radius: 10px; }
 @keyframes chat-turn-found { 0%, 40% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.85); } 100% { box-shadow: 0 0 0 2px rgba(96, 165, 250, 0); } }
+
