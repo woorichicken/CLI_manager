@@ -991,6 +991,11 @@ export class TerminalManager {
         return { snapshot: snapshot?.data ?? null, cols: size.cols, rows: size.rows, detach }
     }
 
+    /** Pid of this Mac's shell of terminal `id`, or undefined (none, or it runs in another Mac's daemon). */
+    shellPid(id: string): number | undefined {
+        return this.remotePtys.has(id) ? undefined : this.terminals.get(id)?.pid
+    }
+
     /** Pid of each terminal's shell → terminal id. */
     listPtyPids(): Map<number, string> {
         const pids = new Map<number, string>()

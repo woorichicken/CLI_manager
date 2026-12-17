@@ -19,7 +19,7 @@ const RULE = '─'.repeat(COLS - 3)
 const BANNER = [' ▐▛███▛█   Claude Code v2.1.351', '▝▜██████▀  Opus 5.5 with high effort', ' ▝▝   ▝▝   /tmp/fixture/work', '']
 const BOX = [RULE, '❯ ', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
 
-async function chat(options: { rows: string[]; front: string | null; age: number | null; agent?: string; conversation?: string }) {
+async function chat(options: { rows: string[]; front: string | null; age: number | null; agent?: string; conversation?: string; shellAge?: number | null }) {
     const events = new EventEmitter()
     const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: 30 }), hasTerminal: () => true } as never)
     events.emit('created', 's1', COLS, 30)
@@ -39,24 +39,31 @@ async function chat(options: { rows: string[]; front: string | null; age: number
         type: async (_id, text) => (typed.push(text), true),
         agentProcess: async () => state.front,
         agentAgeSeconds: async () => state.age,
+        shellAgeSeconds: async () => options.shellAge ?? null,
         onChange: () => undefined
     })
     return { service, typed, show, state }
 }
 
 test.describe('T506 a Chat message sent before the restored agent is up', () => {
-    test('the shell still in front of a session to resume: refused as starting, nothing typed', async () => {
-        const { service, typed } = await chat({ rows: ['Restored from previous session', '$ '], front: null, age: null, conversation: 'c-1' })
+    test('the shell, just started, in front of a session to resume: refused as starting, nothing typed', async () => {
+        const { service, typed } = await chat({ rows: ['Restored from previous session', '$ '], front: null, age: null, conversation: 'c-1', shellAge: 3 })
         const result = await service.send('s1', 'continue please')
         expect(result).toMatchObject({ status: 'rejected', reason: 'no_agent' })
         expect(result.status === 'rejected' && result.message).toContain('still starting')
         expect(typed).toEqual([])
     })
 
-    test('a session with no conversation keeps the plain «not running»', async () => {
-        const { service } = await chat({ rows: ['$ '], front: null, age: null })
-        const result = await service.send('s1', 'hello')
-        expect(result.status === 'rejected' && result.message).toContain('Start it in the terminal first')
+    test('no conversation, or an agent the person quit long ago (shell older than 20 s): the plain «not running»', async () => {
+        const fresh = await chat({ rows: ['$ '], front: null, age: null, shellAge: 2 })
+        const none = await fresh.service.send('s1', 'hello')
+        expect(none.status === 'rejected' && none.message).toContain('Start it in the terminal first')
+        const quit = await chat({ rows: ['$ '], front: null, age: null, conversation: 'c-1', shellAge: 3600 })
+        const ended = await quit.service.send('s1', 'hello')
+        expect(ended.status === 'rejected' && ended.message).toContain('Start it in the terminal first')
+        const unknown = await chat({ rows: ['$ '], front: null, age: null, conversation: 'c-1', shellAge: null })
+        const unread = await unknown.service.send('s1', 'hello')
+        expect(unread.status === 'rejected' && unread.message).toContain('Start it in the terminal first')
     })
 
     test('Claude started 2 s ago, its box not drawn yet: refused as starting, nothing typed; once the box shows it goes', async () => {

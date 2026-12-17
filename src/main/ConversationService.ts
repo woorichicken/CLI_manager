@@ -95,7 +95,7 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     reason: 'conversation_changed',
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
-/** The shell is in front of a session that has a conversation to resume: after a restart, before the agent is up. */
+/** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
 const NO_AGENT_YET: ChatSendResult = {
     status: 'rejected',
     reason: 'no_agent',
@@ -219,6 +219,8 @@ export interface ConversationServiceDeps {
     agentProcess?(id: string): Promise<string | null>
     /** Seconds since the program in front (`agentProcess`'s process group) started, or null when `ps` cannot tell. */
     agentAgeSeconds?(id: string, group: string): Promise<number | null>
+    /** Seconds since the terminal's shell started, or null when it cannot be read. */
+    shellAgeSeconds?(id: string): Promise<number | null>
     onChange(sessionId: string, revision: number): void
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
     listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
@@ -724,7 +726,7 @@ export class ConversationService {
         const process = await this.agentInFront(sessionId)
         if (process === null) {
             this.dropIfIdle(sessionId, entry)
-            return info.cliSessionId ? NO_AGENT_YET : NO_AGENT
+            return (await this.shellJustStarted(sessionId, info.cliSessionId)) ? NO_AGENT_YET : NO_AGENT
         }
         if (await this.stillStarting(sessionId, entry, process)) {
             this.dropIfIdle(sessionId, entry)
@@ -1358,6 +1360,12 @@ export class ConversationService {
         const mirror = this.deps.mirror
         if ((agent === 'codex' ? mirror.codexInput(sessionId) : mirror.inputBox(sessionId)) !== null) return false
         const age = await this.deps.agentAgeSeconds(sessionId, front)
+        return age !== null && age < AGENT_STARTING_SECONDS
+    }
+
+    private async shellJustStarted(sessionId: string, conversation: string | undefined): Promise<boolean> {
+        if (!conversation || !this.deps.shellAgeSeconds) return false
+        const age = await this.deps.shellAgeSeconds(sessionId)
         return age !== null && age < AGENT_STARTING_SECONDS
     }
 

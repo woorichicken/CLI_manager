@@ -1139,6 +1139,10 @@ const conversationService = new ConversationService({
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
     agentAgeSeconds: (id, group) => (sessionById(id)?.remote ? Promise.resolve(null) : processAgeSeconds(group)),
+    shellAgeSeconds: (id) => {
+        const pid = sessionById(id)?.remote ? undefined : terminalManager.shellPid(id)
+        return pid === undefined ? Promise.resolve(null) : processAgeSeconds(String(pid))
+    },
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
