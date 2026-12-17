@@ -756,7 +756,7 @@ export class ConversationService {
         }
         // working, others waiting, or another message still being typed: it waits its turn,
         // so two sends never type into the terminal at once
-        if (entry.working || entry.queue.length > 0 || entry.sending || this.lanes.has(sessionId)) {
+        if (entry.working || entry.queue.length > 0 || entry.sending) {
             entry.queue.push({
                 id: `q${++queueSequence}`,
                 text,
@@ -772,6 +772,10 @@ export class ConversationService {
         return this.inLane(sessionId, async () => {
             try {
                 if (sender && !sender.allowed()) return REVOKED
+                // a draft moved between the terminal and the Chat while this waited for the lane: look again
+                await this.refreshScreen(sessionId, entry, true)
+                const now = this.blockedReason(sessionId, entry)
+                if (now) return now
                 const submitted = await this.typeChat(sessionId, text, sender?.allowed)
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
@@ -1689,17 +1693,18 @@ export class ConversationService {
         if (this.lanes.has(sessionId)) return
         await this.inLane(sessionId, async () => {
             await this.refreshScreen(sessionId, entry, true)
-            const blocked = entry.queue.length === 0 || entry.working || entry.prompt ? null : this.blockedReason(sessionId, entry)
-            this.holdQueue(sessionId, entry, blocked?.status === 'rejected' ? { reason: blocked.reason, message: blocked.message } : undefined)
-            if (entry.queue.length === 0 || entry.working || entry.prompt || blocked) return
-            // the agent exited (only its shell left) or another program took its place: what was
-            // written for it would run as a command there — dropped, never typed
-            const front = await this.agentInFront(sessionId)
-            const unread = await this.noInputLine(sessionId, entry, front)
-            if (unread?.status === 'rejected') {
-                this.holdQueue(sessionId, entry, { reason: unread.reason, message: unread.message })
+            if (entry.queue.length === 0 || entry.working || entry.prompt) {
+                this.holdQueue(sessionId, entry, undefined)
                 return
             }
+            // one verdict per round: cleared and set again within it, the Chat's notice would blink on every poll
+            const blocked = this.blockedReason(sessionId, entry)
+            // the agent exited (only its shell left) or another program took its place: what was
+            // written for it would run as a command there — dropped, never typed
+            const front = blocked ? null : await this.agentInFront(sessionId)
+            const held = blocked ?? (await this.noInputLine(sessionId, entry, front))
+            this.holdQueue(sessionId, entry, held?.status === 'rejected' ? { reason: held.reason, message: held.message } : undefined)
+            if (held) return
             // also what a device sent and lost access to since (revoked after its revoke hook ran)
             // (one that lost its sender's access is dropped, not kept for others to send)
             const kept: QueueItem[] = []

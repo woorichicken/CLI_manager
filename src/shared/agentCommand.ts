@@ -235,6 +235,22 @@ export function decideAgentCommand(command: string | undefined, agent: Conversat
     return { storedCommand: base, inputCommand: base.trim(), recognized: true, confident: true, stripped }
 }
 
+/**
+ * Codex flags that only start a new session. `codex --worktree … resume <id>` exits with «`--worktree` supports new
+ * interactive sessions, `codex fork`, `codex exec`, and `codex exec fork`» (0.178.0, run 2026-12-17), so a restart
+ * typed with it would not resume at all.
+ */
+const NEW_SESSION_ONLY: Record<ConversationAgent, Set<string>> = { codex: new Set(['--worktree']), claude: new Set() }
+
+/** The command a restart types to resume conversation `id`: the person's start command, without what only starts a new one. */
+export function agentResumeInput(inputCommand: string, agent: ConversationAgent, id: string): string {
+    const { tokens, complete } = lex(inputCommand)
+    const drop = complete ? tokens.filter((token) => token.kind === 'word' && NEW_SESSION_ONLY[agent].has(token.text)) : []
+    let command = inputCommand
+    for (const token of [...drop].reverse()) command = (command.slice(0, token.start).trimEnd() + ' ' + command.slice(token.end).trimStart()).trim()
+    return `${command} ${agent === 'codex' ? 'resume' : '--resume'} ${id}`
+}
+
 /** Compatibility entry point: a command safe to type, never a storage repair. */
 export function normalizeAgentCommand(command: string | undefined, agent: ConversationAgent, resolveAlias?: AliasResolver): string {
     return decideAgentCommand(command, agent, resolveAlias).inputCommand

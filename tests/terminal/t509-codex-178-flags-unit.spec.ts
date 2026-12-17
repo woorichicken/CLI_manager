@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { decideAgentCommand } from '../../src/shared/agentCommand'
+import { agentResumeInput, decideAgentCommand } from '../../src/shared/agentCommand'
 
 /**
  * T509 — fb-1217-chat W3 measured: a Codex saved as `codex --no-daemon -c model_reasoning_effort=low -a on-request
@@ -34,5 +34,14 @@ test.describe('T509 Codex 0.178 flags survive a restart', () => {
         for (const sub of ['agents', 'review', 'plugin', 'remote-control', 'app', 'update', 'doctor', 'queue', 'archive', 'delete', 'unarchive', 'migrate-rollouts', 'migrate-nfs-db', 'exec-server']) {
             expect(decideAgentCommand(`codex -a on-request ${sub}`, 'codex'), sub).toMatchObject({ inputCommand: 'codex', confident: false })
         }
+    })
+
+    test('a restart resumes without --worktree: Codex 0.178 refuses it with resume and exits (run 2026-12-17); the rest kept', () => {
+        const saved = 'codex --no-daemon --worktree -c model_reasoning_effort=low -a never -s read-only'
+        const decision = decideAgentCommand(saved, 'codex')
+        expect(decision).toMatchObject({ storedCommand: saved, confident: true })
+        expect(agentResumeInput(decision.inputCommand, 'codex', UUID)).toBe(`codex --no-daemon -c model_reasoning_effort=low -a never -s read-only resume ${UUID}`)
+        expect(agentResumeInput('codex --no-daemon --strict-config --dangerously-bypass-hook-trust', 'codex', UUID)).toBe(`codex --no-daemon --strict-config --dangerously-bypass-hook-trust resume ${UUID}`)
+        expect(agentResumeInput('claude --model opus', 'claude', UUID)).toBe(`claude --model opus --resume ${UUID}`)
     })
 })

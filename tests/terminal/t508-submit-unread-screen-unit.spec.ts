@@ -114,4 +114,47 @@ test.describe('T508 a send whose agent box is gone from an unread screen is not 
         expect(switched).toBe(true)
         expect(writes.filter((data) => data === '\r').length).toBe(1)
     })
+
+    test('the agent exited and the shell is in front (cliToolName still claude): a command is the shell\'s — sent once, at once', async () => {
+        const events = new EventEmitter()
+        const mirror = new TerminalMirror({ events, getSize: () => ({ cols: COLS, rows: 30 }), hasTerminal: () => true } as never)
+        events.emit('created', SESSION, COLS, 30)
+        let line = ''
+        const shown: string[] = ['Claude exited.', '$ ']
+        const draw = (): void => void events.emit('output', SESSION, `\x1b[2J\x1b[H${[...shown.slice(0, -1), `$ ${line}`].join('\r\n')}`)
+        draw()
+        const writes: string[] = []
+        const terminals = Object.assign(new EventEmitter(), {
+            events: new EventEmitter(),
+            hasTerminal: (id: string) => id === SESSION,
+            foregroundProgram: async () => null,
+            writeInput: (_id: string, data: string) => {
+                writes.push(data)
+                if (data === '\r') {
+                    shown.splice(-1, 1, `$ ${line}`, 'hello', '$ ')
+                    line = ''
+                } else line += data
+                draw()
+            }
+        })
+        const data: Record<string, unknown> = {
+            workspaces: [{ id: 'w1', name: 'W1', path: '/work/w1', sessions: [{ id: SESSION, name: 'Claude', cwd: '/work/w1', cliToolName: 'claude' }] }]
+        }
+        const quiet = new Proxy({}, { get: () => () => false })
+        const service = new ControlApiService({
+            store: { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) },
+            terminals,
+            mirror,
+            broadcast: () => {},
+            hookStatus: () => null,
+            relations: quiet,
+            sessionFolders: { list: () => [] },
+            inbox: quiet,
+            checklists: quiet
+        } as unknown as ControlApiDeps)
+        const started = Date.now()
+        expect(await service.typeForChat(SESSION, 'echo hello')).toBe(true)
+        expect(Date.now() - started).toBeLessThan(2_000)
+        expect(writes.filter((write) => write === '\r').length).toBe(1)
+    })
 })
