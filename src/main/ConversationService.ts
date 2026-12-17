@@ -102,12 +102,18 @@ const NO_AGENT_YET: ChatSendResult = {
     reason: 'no_agent',
     message: 'The agent is not running yet — if the app just restarted it is still starting. Send again in a moment; your message stays here. (Typed now, it would go to the shell.)'
 }
-/** An agent that started this recently and shows no input line yet is still drawing its screen (restored, resumed). */
+/** An agent that started this recently and shows no input line yet is still drawing its screen (restored, resumed): the wording of the refusal. */
 const AGENT_STARTING_SECONDS = 20
 const AGENT_STARTING = {
     status: 'rejected',
     reason: 'agent_starting',
     message: 'The agent is still starting — its input line is not on screen yet. Send again in a moment; your message stays here.'
+} as const satisfies ChatSendResult
+/** Claude or Codex in front, its input line not on screen and the program not fresh: a screen this app cannot read. */
+const NO_INPUT_LINE = {
+    status: 'rejected',
+    reason: 'no_input_line',
+    message: "The agent's input line is not on screen, so the message cannot be typed safely. Open the Terminal to see what it shows; your message stays here."
 } as const satisfies ChatSendResult
 const NO_AGENT: ChatSendResult = {
     status: 'rejected',
@@ -737,9 +743,10 @@ export class ConversationService {
             this.dropIfIdle(sessionId, entry)
             return (await this.shellJustStarted(sessionId, info.cliSessionId)) ? NO_AGENT_YET : NO_AGENT
         }
-        if (await this.stillStarting(sessionId, entry, process)) {
+        const unread = await this.noInputLine(sessionId, entry, process)
+        if (unread) {
             this.dropIfIdle(sessionId, entry)
-            return AGENT_STARTING
+            return unread
         }
         // disconnected during the checks above: the revoke hook has already cleared this device's
         // queue, so what is put there now would outlive it
@@ -1357,19 +1364,19 @@ export class ConversationService {
     }
 
     /**
-     * The agent in front started moments ago and its input line is not drawn yet: what is typed now reaches a program
-     * whose terminal still reads lines (Enter becomes a line break, the words stay — found-defects «sent before the
-     * restored agent is up»). Bounded by the program's age, so a screen whose input line is never recognised does not
-     * hold a message for good.
+     * Claude or Codex is in front but its input line is not on screen: what is typed now reaches a program whose screen
+     * is not read — still starting (its terminal may still read lines: Enter becomes a line break, the words stay —
+     * found-defects «sent before the restored agent is up»), or a layout not recognised. Refused whatever its age;
+     * the Chat keeps the words and the person looks in the terminal. Only the wording tells a fresh program.
      */
-    private async stillStarting(sessionId: string, entry: Watched, front: string | null | true): Promise<boolean> {
-        if (typeof front !== 'string' || entry.working || entry.prompt || !this.deps.agentAgeSeconds) return false
+    private async noInputLine(sessionId: string, entry: Watched, front: string | null | true): Promise<ChatSendResult | null> {
+        if (typeof front !== 'string' || entry.working || entry.prompt) return null
         const agent = agentOf(this.deps.session(sessionId))
-        if (agent !== 'claude' && agent !== 'codex') return false
+        if (agent !== 'claude' && agent !== 'codex') return null
         const mirror = this.deps.mirror
-        if ((agent === 'codex' ? mirror.codexInput(sessionId) : mirror.inputBox(sessionId)) !== null) return false
-        const age = await this.deps.agentAgeSeconds(sessionId, front)
-        return age !== null && age < AGENT_STARTING_SECONDS
+        if ((agent === 'codex' ? mirror.codexInput(sessionId) : mirror.inputBox(sessionId)) !== null) return null
+        const age = this.deps.agentAgeSeconds ? await this.deps.agentAgeSeconds(sessionId, front) : null
+        return age !== null && age < AGENT_STARTING_SECONDS ? AGENT_STARTING : NO_INPUT_LINE
     }
 
     private async shellJustStarted(sessionId: string, conversation: string | undefined): Promise<boolean> {
@@ -1688,8 +1695,9 @@ export class ConversationService {
             // the agent exited (only its shell left) or another program took its place: what was
             // written for it would run as a command there — dropped, never typed
             const front = await this.agentInFront(sessionId)
-            if (await this.stillStarting(sessionId, entry, front)) {
-                this.holdQueue(sessionId, entry, { reason: AGENT_STARTING.reason, message: AGENT_STARTING.message })
+            const unread = await this.noInputLine(sessionId, entry, front)
+            if (unread?.status === 'rejected') {
+                this.holdQueue(sessionId, entry, { reason: unread.reason, message: unread.message })
                 return
             }
             // also what a device sent and lost access to since (revoked after its revoke hook ran)

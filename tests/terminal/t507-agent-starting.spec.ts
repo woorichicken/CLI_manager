@@ -7,9 +7,10 @@ import { closeApp, launchAppWithWorkspaces, LaunchResult, REPO_ROOT, resizeMainW
 /**
  * T507 — found-defects «sent before the restored agent is up» (fb-1217-chat W1), in the app: a session with a saved
  * conversation is restored at start; its agent (chat-mock `--start-delay-ms`) is up but keeps its terminal in line
- * mode and draws nothing for 12 s. The Chat shows the transcript at once. A message sent then is refused as
- * «still starting», stays in the Chat box and nothing reaches the terminal; once the agent's box shows, the same
- * message goes once.
+ * mode and draws nothing for 40 s. The Chat shows the transcript at once. A message sent then is refused as
+ * «still starting»; sent again past 20 s with still no input line it is refused as unreadable («Open the Terminal») —
+ * no age lets it through. It stays in the Chat box and nothing reaches the terminal; once the agent's box shows, the
+ * same message goes once.
  */
 
 const ID = 't507-claude'
@@ -26,7 +27,7 @@ test.afterEach(async () => {
 })
 
 test('T507 a Chat message sent while the restored agent is still starting is refused, kept, then goes once', async () => {
-    test.setTimeout(150_000)
+    test.setTimeout(180_000)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t507-'))
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
@@ -36,7 +37,7 @@ test('T507 a Chat message sent while the restored agent is still starting is ref
     fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcript)
     result = await launchAppWithWorkspaces(
         [{ id: 'w-t507', name: 'T507 project', path: project, sessions: [
-            { id: ID, name: 'T507 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --start-delay-ms 12000` }
+            { id: ID, name: 'T507 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --start-delay-ms 40000` }
         ] }],
         { env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
     )
@@ -53,6 +54,14 @@ test('T507 a Chat message sent while the restored agent is still starting is ref
     await expect(note).toContainText('still starting', { timeout: 10_000 })
     await expect(composer).toHaveValue('continue from where we stopped')
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 't507-starting.png') })
+    expect(await termText(page, ID)).not.toContain('continue from where we stopped')
+
+    await page.waitForTimeout(21_000)
+    expect(await termText(page, ID)).not.toContain('Claude Code (mock)')
+    await composer.press('Enter')
+    await expect(note).toContainText('Open the Terminal', { timeout: 10_000 })
+    await expect(composer).toHaveValue('continue from where we stopped')
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 't507-past-20s.png') })
     expect(await termText(page, ID)).not.toContain('continue from where we stopped')
 
     await waitForBufferText(page, ID, 'Claude Code (mock)', 30_000)

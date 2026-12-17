@@ -1144,16 +1144,24 @@ export class ControlApiService {
     private async confirmSubmitted(sessionId: string, text: string, beforeEnter: () => void = () => undefined, placeholdersBefore = 0, agent?: string): Promise<boolean> {
         const head = text.replace(/\s+/g, ' ').trim().slice(0, SUBMIT_HEAD_CHARS)
         if (!head) return true
-        const stillInBox = async (): Promise<boolean> => {
+        const kind = agent ?? this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)
+        const boxRead = kind === 'claude' || kind === 'codex'
+        const readBox = async (): Promise<'in' | 'gone' | 'unread'> => {
             await this.deps.mirror.flush(sessionId)
-            const box = this.promptBox(sessionId, agent)
-            return box !== null && (box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore)
+            const box = this.promptBox(sessionId, kind)
+            // An agent whose box this app reads and that shows none now: gone only when the screen moved on — a turn
+            // working, a question, or a `/` command's panel. A blank or unread screen proves nothing, and Enter is not
+            // pressed into it again.
+            if (box === null) return !boxRead || head.startsWith('/') || this.screenMovedOn(sessionId) ? 'gone' : 'unread'
+            return box.typed.includes(head) || countPastePlaceholders(box.typed) > placeholdersBefore ? 'in' : 'gone'
         }
-
+        let last: 'in' | 'gone' | 'unread' = 'in'
         const goneTwice = async (): Promise<boolean> => {
-            if (await stillInBox()) return false
+            last = await readBox()
+            if (last !== 'gone') return false
             await sleep(SUBMIT_CONFIRM_POLL_MS)
-            return !(await stillInBox())
+            last = await readBox()
+            return last === 'gone'
         }
         for (let attempt = 0; attempt <= SUBMIT_RETRIES; attempt++) {
             const deadline = Date.now() + SUBMIT_CONFIRM_MS
@@ -1162,11 +1170,17 @@ export class ControlApiService {
                 await sleep(SUBMIT_CONFIRM_POLL_MS)
             }
             if (attempt === SUBMIT_RETRIES) break
+            if (last !== 'in') continue
             console.warn(`[control-api] prompt still in the input box of ${sessionId}; pressing Enter again`)
             beforeEnter()
             this.write(sessionId, '\r')
         }
         return goneTwice()
+    }
+
+    private screenMovedOn(sessionId: string): boolean {
+        const status = this.deps.mirror.screenStatus(sessionId)
+        return status.busy || status.question !== null
     }
 
     async waitForIdle(sessionId: string, input: WaitInput = {}): Promise<ApiWaitResult> {
