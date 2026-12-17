@@ -73,6 +73,26 @@ test.describe('T504 a Codex draft that starts with an empty line is text in the 
         expect((await codexMirror(plain, { row: 4, col: 28 })).codexInput('s1')?.typed).toBe('words after an empty line')
     })
 
+    test('the draft\'s own words are never taken for the box edge or the hint: a rule, «? for shortcuts», wide letters', async () => {
+        const rows = ['• Done.', '', RULE, '›', '', '', '  ────────', '  ? for shortcuts', '', '  한글 전각 ＡＢＣ 초안', RULE, ...footer]
+        const mirror = await codexMirror(rows, { row: 9, col: 20 })
+        expect(mirror.codexInput('s1')).toEqual({ typed: '──────── ? for shortcuts 한글 전각 ＡＢＣ 초안', typedRows: 3, suggestion: '' })
+        const onlyHint = await codexMirror(['• Done.', '', RULE, '›', '', '  ? for shortcuts', RULE, ...footer], { row: 5, col: 17 })
+        expect(onlyHint.codexInput('s1')?.typed).toBe('? for shortcuts')
+        const onlyRule = await codexMirror(['• Done.', '', RULE, '›', '', '  ────────', RULE, ...footer], { row: 5, col: 10 })
+        expect(onlyRule.codexInput('s1')?.typed).toBe('────────')
+        const { service, sent } = codexChat(onlyRule)
+        expect(await service.send('s1', 'hello')).toMatchObject({ status: 'rejected', reason: 'input_busy' })
+        expect(sent).toEqual([])
+    })
+
+    test('no box: «? for shortcuts» typed on the cursor\'s row after an empty line is the draft; the hint right under an empty `›` is not', async () => {
+        const typed = await codexMirror(['• Done.', '', '›', '', '  ? for shortcuts', '', DIM('  GPT-6.1-Sol xhigh · Context 97% left')], { row: 4, col: 17 })
+        expect(typed.codexInput('s1')?.typed).toBe('? for shortcuts')
+        const hint = await codexMirror(['• Done.', '', '› ', '  ? for shortcuts'], { row: 3, col: 17 })
+        expect(hint.codexInput('s1')?.typed).toBe('')
+    })
+
     test('an empty composer stays empty: its placeholder, the hint right under it, the model row after the rule', async () => {
         const boxed = await codexMirror(['• Done.', '', RULE, `› ${DIM('Ask Codex to do anything')}`, RULE, ...footer])
         expect(boxed.codexInput('s1')).toEqual({ typed: '', typedRows: 0, suggestion: '' })

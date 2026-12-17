@@ -792,6 +792,7 @@ let pluginManager: PluginManager | null = null
 
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
     store,
     terminals: terminalManager,

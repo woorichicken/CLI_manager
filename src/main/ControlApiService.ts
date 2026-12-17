@@ -476,6 +476,8 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
+    /** An agent the session runs before its conversation is stored: a Codex awaiting its first message (index.ts). */
+    pendingAgent?: (sessionId: string) => string | undefined
 }
 
 export interface ForkSessionInput {
@@ -1128,7 +1130,7 @@ export class ControlApiService {
         if (since < ESCAPE_SETTLE_MS) await sleep(ESCAPE_SETTLE_MS - since)
     }
 
-    private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName): ReturnType<TerminalMirror['inputBox']> {
+    private promptBox(sessionId: string, agent = this.findSession(sessionId)?.session.cliToolName ?? this.deps.pendingAgent?.(sessionId)): ReturnType<TerminalMirror['inputBox']> {
         if (agent === 'opencode') return this.deps.mirror.opencodeInput(sessionId)
         if (agent === 'codex') return this.deps.mirror.codexInput(sessionId)
         return this.deps.mirror.inputBox(sessionId)

@@ -614,9 +614,11 @@ export class TerminalMirror {
      * Codex's input line (fb-1117 1d15e1c2). Codex draws no box: its composer is the lowest row that
      * starts with a bright `›` at the left edge (a past prompt's `›` in the transcript is dim). Only
      * bright cells count as typed — its placeholder ("Ask Codex to do anything") is dim. A draft's further
-     * rows are indented under it and read too: in 0.178's box (a rule over the `›` row) every row down to its bottom
-     * rule, blank ones skipped — the draft keeps its empty lines (Ctrl+J twice, recorded 2026-12-17); with no box
-     * (0.166, the mock agents) down to a blank row past the cursor, an unindented row or the `? for shortcuts` hint.
+     * rows are indented under it and read too: in 0.178's box (a rule from the first column over the `›` row) every
+     * row down to the next such rule, blank ones skipped — the draft keeps its empty lines (Ctrl+J twice, recorded
+     * 2026-12-17), and whatever the person typed in it (a rule, «? for shortcuts») is indented, so no edge. With no box
+     * (0.166, the mock agents) rows down to the cursor's, which sits on the draft while it is typed; the mock leaves it
+     * on its `? for shortcuts` hint right under an empty `›` row, which is no draft.
      * A draft started with an empty line shows a bare `›` over its words (found-defects «Codex multi-line draft»). Reading
      * Codex by Claude's box rules took a table's `────────  ────────` separators for the box and the
      * table row between them for typed text — every Chat send was refused (codex-cli 0.166.0, recorded).
@@ -634,19 +636,23 @@ export class TerminalMirror {
             if (cell.isDim()) continue
             const rowText = (at: number): string => buffer.getLine(buffer.viewportY + at)?.translateToString(true) ?? ''
             let boxBottom = -1
-            if (row > 0 && isInputBoxRule(rowText(row - 1).trim())) {
-                for (let below = row + 1; below < mirror.term.rows && boxBottom < 0; below++) if (isInputBoxRule(rowText(below).trim())) boxBottom = below
+            if (row > 0 && CODEX_BOX_EDGE.test(rowText(row - 1))) {
+                for (let below = row + 1; below < mirror.term.rows && boxBottom < 0; below++) if (CODEX_BOX_EDGE.test(rowText(below))) boxBottom = below
             }
             const cursorRow = buffer.cursorY
             const rowsTyped: string[] = []
             for (let next = row; next < (boxBottom >= 0 ? boxBottom : mirror.term.rows); next++) {
                 const current = next === row ? line : buffer.getLine(buffer.viewportY + next)
                 const text = current?.translateToString(true) ?? ''
-                if (next > row && text.trim() === '') {
-                    if (boxBottom >= 0 || next < cursorRow) continue
-                    break
+                if (next > row && boxBottom < 0) {
+                    const pastCursor = next > cursorRow
+                    if (text.trim() === '') {
+                        if (pastCursor) break
+                        continue
+                    }
+                    if (!/^\s/.test(text) || (pastCursor && CODEX_HINT_ROW.test(text)) || (next === cursorRow && next === row + 1 && CODEX_HINT_ROW.test(text))) break
+                    if (pastCursor) break
                 }
-                if (next > row && (!/^\s/.test(text) || isInputBoxRule(text.trim()) || CODEX_HINT_ROW.test(text))) break
                 let typed = ''
                 for (let col = next === row ? 1 : 0; col < (current?.length ?? 0); col++) {
                     current?.getCell(col, cell)
@@ -929,6 +935,8 @@ const BOX_BORDER = /[│┃╭╮╰╯─━┌┐└┘]/g
 
 /** Codex's key hint under its composer (0.166 and the mock agents draw it right under the `›` row, no blank between). */
 const CODEX_HINT_ROW = /^\s+\? for shortcuts/
+/** An edge of Codex 0.178's composer box: a rule from the row's first column (a draft's rows are indented under `›`). */
+const CODEX_BOX_EDGE = /^[─━]{8,}\s*$/
 
 /** The bottom edge of OpenCode's composer: `╹` and a heavy half-block rule. */
 const OPENCODE_COMPOSER_END = /^\s*╹▀{8,}\s*$/
