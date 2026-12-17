@@ -166,7 +166,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     /** when the box last sent, and when an IME composition last ended: the send key right after is not «send now» */
     const lastBoxSendAt = useRef(0)
     const compositionEndAt = useRef(0)
-    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null)
+    const [notice, setNotice] = useState<{ tone: 'info' | 'error'; text: string; queued?: true } | null>(null)
+    const queueSeen = useRef(false)
+    useEffect(() => {
+        if (!notice?.queued) return
+        if (queuedCount > 0) {
+            queueSeen.current = true
+            return
+        }
+        if (queueSeen.current || !working) setNotice(null)
+    }, [notice, queuedCount, working])
     /** a send refused for text left in the terminal's input box, which main can clear (C-1) */
     const [busyDraft, setBusyDraft] = useState<string | null>(null)
     const [attachments, setAttachments] = useState<Attachment[]>([])
@@ -525,7 +534,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         dictation.sent(dictated, taken?.text ?? outgoing)
-        if (result.status === 'queued') setNotice({ tone: 'info', text: `${agentName} is working — it gets this when the turn ends.` })
+        if (result.status === 'queued') {
+            queueSeen.current = false
+            setNotice({ tone: 'info', text: `${agentName} is working — it gets this when the turn ends.`, queued: true })
+        }
     }
 
     /** one quick reply at a time: taps on any chip wait until the Mac has answered the first */

@@ -274,7 +274,8 @@ test('T513 found-defects 12-04: text dragged right after the Chat opens stays se
     const target = (await answers.first().boundingBox())!
     const toggle = (await page.getByTestId('view-toggle-chat').boundingBox())!
     await page.evaluate(() => {
-        const marks = ((window as unknown as { __t513: Record<string, number> }).__t513 = {})
+        const marks: Record<string, number> = {}
+        ;(window as unknown as { __t513: Record<string, number> }).__t513 = marks
         document.addEventListener('click', (event) => { if ((event.target as Element).closest?.('[data-testid="view-toggle-chat"]')) marks.open = performance.now() }, true)
         document.addEventListener('mouseup', () => { marks.up = performance.now() }, true)
     })
