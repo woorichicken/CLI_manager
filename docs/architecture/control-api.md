@@ -314,7 +314,9 @@ Titled lists with a deadline, usually for one project, shown in the main header 
 A checklist belongs to **no session**: the lead hands the work out with `send_input` as before, and whoever
 finishes an item checks it. Code: `src/main/ChecklistStore.ts` (store, checks, order) ·
 `ControlApiService.listChecklists/createChecklist/…` · renderer `hooks/useChecklists.ts`,
-`components/Checklists/`, `utils/dueDate.ts`. Tests: `t70-checklists-unit.spec.ts`, `t71-checklists.spec.ts`.
+`components/Checklists/`, `utils/dueDate.ts`. Item work (assignee, state, question): `src/shared/bots.ts`,
+`src/main/checklistItemWork.ts`. Tests: `t70-checklists-unit.spec.ts`, `t71-checklists.spec.ts`,
+`t560-bot-items-unit.spec.ts`, `t561-bot-items.spec.ts`.
 
 | Piece | Contract |
 |---|---|
@@ -323,14 +325,34 @@ finishes an item checks it. Code: `src/main/ChecklistStore.ts` (store, checks, o
 | Deadline (`due`) | One per checklist, optional local date `YYYY-MM-DD` (a real date — `2026-02-30` → `400`). `null` or `""` clears it. `overdue` compares with this Mac's local date and is false once every item is checked |
 | Project | Optional workspace, given as id, name (case ignored) or absolute path. Unknown → `404 workspace_not_found`, two of that name → `409 ambiguous_project`. Removing the workspace keeps the checklist and drops only the link. A checklist made in the panel starts with the project of the session in view |
 | Repeats | Creating with the title of an open checklist reuses it (`200`, `created: false`): items it lacks are added, a `due` or `project` sent with the repeat replaces the old one. Adding an item text the checklist already has (checked or not) is skipped |
-| Done | A checklist is finished when every item is checked (an empty one is open). Finished ones go to the end of the header order and stay until removed by hand — nothing is deleted on its own |
+| Done | A checklist is finished when every item is checked or canceled (an empty one is open). Finished ones go to the end of the header order and stay until removed by hand — nothing is deleted on its own |
 | Order | Open first, nearest deadline on top, undated ones after in the order made; then finished ones, the most recently finished first. This is the order ‹ › pages through |
 | Sessions | Closing or deleting a session does not touch checklists. `createdBy` keeps the maker's id (`X-Caller-Session`); `createdByName` is `null` once that session is gone |
 | AI mark | Reading or editing checklists does **not** set `aiControl` — a checklist is not a terminal |
 | Kept | electron-store `checklists`, owned by main (survives restarts; every window sees the same). At most **100** checklists and **100** items each — more is refused (`409 too_many`), never trimmed |
 | Shown | A chip at the left end of the main header's right-hand buttons — the checklist looked at last — moving to a session of another project brings up that project's first checklist in header order, a project without one keeps what is shown, and one picked by hand stays while the project does not change — its done/total and deadline; it stays in split view. Its panel: ‹ › (and ← → when no field has focus) through checklists, double-click the title to rename, project select, deadline (a picked date saves after 0.6 s), a progress bar, the items (check, double-click to rename, × to delete), "Add an item…", "+ New checklist", Delete (two clicks), and "by <session>" — the maker, a button that brings that session into view. Shortcut **⌘⇧J** (`toggleChecklists`). Below 640 px the chip shows only the icon and done/total |
 
-Not in this version (backlog): assigning an item to a session.
+### Items as work (bot items)
+
+An item can be work for a **bot** or a **session** — the first step of the bots plan (2026-12-17, shape checked
+against Orca's bot items, MIT @04039cd). Every field is optional; an item saved before reads as planned or done.
+
+| Piece | Contract |
+|---|---|
+| `assignee` | `"bot:<name>"` or `"session:<id>"` (also the stored `{ kind, name \| id }`); `null` / `"none"` clears. A bot name is `^[a-z0-9][a-z0-9-]{0,31}$` (it becomes a folder name in a later version) — else `400`. A session must exist — else `404 session_not_found`. A session that closes later stays as the assignee: the answer says `closed: true`, the panel shows "closed" |
+| `status` | One of **planned · working · waiting · needs_you · done · canceled** (Orca's six; `needs-you` is read the same). Stored: no status and no `doneAt` is planned, `doneAt` is done — checking an item is `done`, unchecking it is `planned`, and `done: true` with a `status` in one call is `400`. `canceled` closes the item: a checklist whose items are all done or canceled is complete, and canceled items drop out of the header's done/total. `done` keeps its first `doneAt` |
+| `doneMeans` | What done means for the item. Several lines, at most **2,000** characters |
+| `wait` | With `waiting`: what it waits on. One line, at most **200**. Sent with another status → `400`. Leaving `waiting` clears it |
+| `ask` | `{ text, replies? }` — the question that makes the item `needs_you` (sending `ask` is enough; `status: needs_you` without it → `400 ask_required`). `text` at most **8,000**, `replies` 0–5 quick replies, one line of at most **80** each, all different. `by` is the caller's `X-Caller-Session`. A new ask drops the old answer |
+| Answer | `POST …/items/:item/answer { text }` (at most **8,000**): the item goes back to `working`, `answer { text, at, client }` is kept beside the `ask`. An item that is not `needs_you` → `409 not_needs_you` |
+| Limits | Over a limit is **refused (`400`), never cut** — unlike titles and item texts, which still fold to one line of 200 |
+| Shown | Under each item: an assignee chip (bot name; a session's name, a click brings it into view), a state pill (none for planned and done), "Done means" to unfold, and for needs_you the question with a button per quick reply and a box to answer in your own words. **Assign…** (hover button, or right-click the item) gives it to a bot by name or a session. The header chip gets an amber dot while any item in any checklist needs the user |
+
+Error codes of the item calls: `400 bad_request` (a field or a limit), `400 ask_required`, `404 checklist_not_found`,
+`404 item_not_found`, `404 session_not_found` (assignee), `409 ambiguous_checklist`, `409 not_needs_you`, `409 too_many`.
+
+Not in this version: a bot's home folder, the bot mark on sessions, waking a bot from Autocron, the Bots tab, and
+reaching another Mac's items — the next PRs of the plan.
 
 ## Autocron
 
@@ -583,8 +605,10 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | GET | `/v1/checklists/:checklist` | id or title | `{ checklist }`. `404 checklist_not_found`, `409 ambiguous_checklist` |
 | POST | `/v1/checklists/:checklist` | any of `title`, `due` (`null` clears), `project` (`null` clears) | `{ checklist }`. Nothing to change → `400` |
 | DELETE | `/v1/checklists/:checklist` | | `{ ok }` |
-| POST | `/v1/checklists/:checklist/items` | `items` (string or list) or `text` | `{ checklist, added }` — text it already has is skipped. Empty → `400`, over the cap → `409 too_many` |
-| POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`; item by number from 1 or id | `{ checklist }`. `404 item_not_found` |
+| POST | `/v1/checklists/:checklist/items` | `items` (one or a list, each a string or `{ text, assignee?, doneMeans? }`), or `text` (+ `assignee?`, `doneMeans?`) | `{ checklist, added }` — text it already has is skipped (its assignee too). Empty → `400`, over the cap → `409 too_many`, unknown session → `404 session_not_found` |
+| POST | `/v1/checklists/:checklist/items/:item` | `done` (boolean) and/or `text`, and/or the work fields `assignee`, `status`, `doneMeans`, `wait`, `ask` (`null` clears assignee, doneMeans, wait); item by number from 1 or id | `{ checklist }`. `404 item_not_found` — see [Items as work](#items-as-work-bot-items) for the rest. An item in an answer also carries `status`, `assignee`, `doneMeans`, `wait`, `ask` (`text`, `replies`, `at`, `by`, `byName`), `answer` (`text`, `at`, `client`), `updatedAt`; a checklist also carries `canceled` |
+| POST | `/v1/checklists/:checklist/items/:item/answer` | `text` | `{ checklist }` — the item goes back to `working`. `409 not_needs_you` |
+| GET | `/v1/checklist-items` | `?assignee=bot:<name>\|session:<id>` · `?status=<state>[,<state>…]` · `?open=1` (planned, working, waiting, needs_you) | `{ items[] }` across every checklist, in header order then item order — each item as above plus `checklistId`, `checklistTitle` (its `n` is its number in that checklist). A bad filter → `400` |
 | DELETE | `/v1/checklists/:checklist/items/:item` | | `{ checklist }` |
 
 The three read-only gap routes (`turns`, `loops`, `usage`; MCP `read_turns`, `list_loops`, `get_usage`) are code in `ControlApiService.readTurns`·`listLoops`·`getUsage`, wired in `index.ts` from `ConversationService`, `LoopManager` and `UsageTracker`. Tests: `t213-control-api-gap-unit.spec.ts` (no Electron), `t214-control-api-gap.spec.ts` (the app). Not on the phone: it holds no API token ([`0009`](../decisions/0009-phone-connection-second-server.md)).
@@ -636,9 +660,11 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
-`checklist_add_items` (`checklist`, `items`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
-"<title>: 2/5 checked."), `checklist_remove_item`, `checklist_remove`. The server instructions ask a coordinating agent to keep its plan
-in a checklist and check items off as they finish, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
+`checklist_add_items` (`checklist`, `items` — strings or `{ text, assignee?, done_means? }`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers
+"<title>: 2/5 checked."), `checklist_set_item` (`checklist`, `item`, `assignee`, `status`, `done_means`, `wait`), `checklist_ask`
+(`checklist`, `item`, `text`, `replies` — makes it needs_you; the caller is recorded), `checklist_answer` (`checklist`, `item`, `text`),
+`checklist_items` (`assignee`, `status` list, `open`), `checklist_remove_item`, `checklist_remove`. The server instructions ask a coordinating agent to keep its plan
+in a checklist and check items off as they finish, to give items to a bot or a session and put a needs_you question there, and to call `fork_session` when the user explicitly asks to split a conversation. Domain errors come back as tool results with
 `isError: true` so the model can read them; screen results are plain text, not JSON.
 
 ## MCP 없이 쓰기 (REST + 셸)
@@ -733,4 +759,5 @@ The inbox has its own channel `inbox` (the whole list on every change) and `get-
 `mark-inbox-all-read`; `hooks/useInbox.ts` holds it in one module-level store, so each sidebar row reads it
 without its own IPC listener. Checklists likewise: channel `checklists` (the whole list in header order on every change)
 and `get-checklists`, `create-checklist`, `update-checklist`, `remove-checklist`, `add-checklist-item`,
-`update-checklist-item`, `remove-checklist-item`; `hooks/useChecklists.ts` holds it the same way.
+`update-checklist-item`, `remove-checklist-item`, `set-checklist-item-work` (assignee · status, through `ControlApiService`
+so the checks are the API's) and `answer-checklist-item`; `hooks/useChecklists.ts` holds it the same way.
