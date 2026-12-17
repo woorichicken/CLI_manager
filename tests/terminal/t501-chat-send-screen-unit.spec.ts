@@ -175,6 +175,13 @@ test.describe('T501 «esc to interrupt» quoted above Codex\'s idle composer is 
         expect(screenShowsBusy(['◦ Working (0s • esc to interrupt)', '', '› draft', '  ? for shortcuts'])).toBe(true)
     })
 
+    test('a narrow pane: Codex cuts its row with «…» after the bracket (34 columns) or inside it (30) — still work', () => {
+        expect(screenShowsBusy(codex178('working-queued-44cols.txt'))).toBe(true)
+        expect(screenShowsBusy(codex178('working-34cols.txt'))).toBe(true)
+        expect(screenShowsBusy(codex178('working-30cols.txt'))).toBe(true)
+        expect(screenShowsBusy(['• Done. It printed (7s • esc to interrupt)… and then stopped.', '', ...codexBox])).toBe(false)
+    })
+
     test('Codex\'s question (0.166) is no work, its options are no composer', () => {
         for (const name of ['codex-0.166-question-q1.txt', 'codex-0.166-question-single.txt', 'codex-0.166-exec-approval.txt']) {
             expect(screenShowsBusy(prompts(name)), name).toBe(false)

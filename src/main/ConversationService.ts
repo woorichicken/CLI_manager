@@ -689,7 +689,15 @@ export class ConversationService {
                 this.dropIfIdle(sessionId, entry)
                 return REVOKED
             }
-            blocked = await this.clearDraft(sessionId, entry, options.clearDraft, blocked)
+            const expected = options.clearDraft
+            blocked = await this.inLane(sessionId, async () => {
+                if ((await this.agentInFront(sessionId)) === null) return NO_AGENT
+                await this.refreshScreen(sessionId, entry, true)
+                const now = this.blockedReason(sessionId, entry)
+                if (now?.status !== 'rejected' || now.reason !== 'input_busy') return now
+                if (sender && !sender.allowed()) return REVOKED
+                return this.clearDraft(sessionId, entry, expected, now, sender ? () => sender.allowed() : undefined)
+            })
         }
         if (blocked) {
             this.dropIfIdle(sessionId, entry)
@@ -1351,10 +1359,11 @@ export class ConversationService {
      * CLAUDE_CLEAR_INPUT_KEYS, measured on 2.1.295; Ctrl+Y puts it back). Returns what still
      * blocks the send, or null once the box reads empty.
      */
-    private async clearDraft(sessionId: string, entry: Watched, expected: string, refused: ChatSendResult): Promise<ChatSendResult | null> {
+    private async clearDraft(sessionId: string, entry: Watched, expected: string, refused: ChatSendResult, allowed?: () => boolean): Promise<ChatSendResult | null> {
         const draft = clearableDraft(this.deps.mirror.inputBox(sessionId))
         if (draft === null || draft !== expected) return refused
-        if (!(await this.emptyBox(sessionId))) {
+        if (!(await this.emptyBox(sessionId, 1, allowed))) {
+            if (allowed && !allowed()) return REVOKED
             return { status: 'rejected', reason: 'input_busy', message: 'The terminal input line did not empty. Clear it in the terminal.' }
         }
         await this.refreshScreen(sessionId, entry, true)
@@ -1366,14 +1375,15 @@ export class ConversationService {
      * `rounds`: a box of several lines takes Ctrl+K·Ctrl+U per line, and a Backspace to join it to the one above —
      * repeated, each round only while text is left (Stop's returned prompt, f49af50a r2). One round otherwise.
      */
-    private async emptyBox(sessionId: string, rounds = 1): Promise<boolean> {
+    private async emptyBox(sessionId: string, rounds = 1, allowed?: () => boolean): Promise<boolean> {
+        const refused = (): boolean => this.refusal(sessionId) !== null || (allowed !== undefined && !allowed())
         for (let round = 0; round < rounds; round++) {
-            if (this.refusal(sessionId)) return false
+            if (refused()) return false
             if (round > 0) {
                 await this.deps.mirror.flush(sessionId)
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
                 // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
-                if (this.refusal(sessionId)) return false
+                if (refused()) return false
                 this.deps.writeInput(sessionId, BACKSPACE)
             }
             for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
@@ -1426,22 +1436,27 @@ export class ConversationService {
         const sender = senderOf(from)
         if (agentOf(this.deps.session(sessionId)) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
+        return this.inLane(sessionId, () => this.takeTerminalDraftInLane(sessionId, sender, returned))
+    }
+
+    private async takeTerminalDraftInLane(sessionId: string, sender: ChatSender | null, returned?: string): Promise<DraftFromTerminalResult> {
         await this.deps.mirror.flush(sessionId)
         const box = this.deps.mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
         // when the box holds just them, the box empties and the whole message comes back.
         // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
         if (returned?.trim() && (holdsReturnedPrompt(box, returned) || holdsReturnedPrompt(box, withThreadBrief(returned)))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
-            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS))) return { status: 'left', reason: 'not_cleared' }
+            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
             return { status: 'moved', text: returned.replace(/\s+$/, '') }
         }
         const draft = clearableDraft(box)
         if (draft === null) return { status: 'left', reason: box.clipped || (box.typedRows ?? 0) > 1 ? 'several_lines' : 'kept' }
         if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
-        if (!(await this.emptyBox(sessionId))) return { status: 'left', reason: 'not_cleared' }
+        if (!(await this.emptyBox(sessionId, 1, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
         return { status: 'moved', text: draft }
     }
 

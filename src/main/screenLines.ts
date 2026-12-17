@@ -117,11 +117,12 @@ function claudeBoxShowsBusy(rows: readonly string[], box: { top: number; bottom:
 
 /**
  * Codex's status row over its composer: `• Working (6s • esc to interrupt)`, then ` · 1 background terminal running · …`
- * while a command runs (0.178, recorded 2026-12-17); the mock
- * agents' `✻ Working… (Esc to interrupt)`. Between it and the composer Codex may list queued messages under
+ * while a command runs (0.178, recorded 2026-12-17). A narrow pane cuts the row with `…`: after the bracket at 34
+ * columns, inside it at 30 (recorded) — the hint is then gone from the row. The mock agents draw
+ * `✻ Working… (Esc to interrupt)`. Between it and the composer Codex may list queued messages under
  * `• Queued follow-up inputs`. An answer quoting the words has them mid-sentence, not as this whole row.
  */
-const CODEX_STATUS_ROW = /^[•◦·✢✳✶✻✽∗*]\s+\S[^()]*\([^()]*esc to interrupt\)(?:\s+·\s.*)?\s*$/i
+const CODEX_STATUS_ROW = /^[•◦·✢✳✶✻✽∗*]\s+\S[^()]*\((?:[^()]*esc to interrupt\)(?:…|\s+·\s.*)?|\d+[hms][^()]*…)\s*$/i
 const CODEX_QUEUED_HEADER = /^•\s+Queued follow-up inputs\s*$/
 const CODEX_PROMPT_ROW = /^›(?!\s*\d+\.\s)/
 
@@ -138,7 +139,7 @@ function codexComposerShowsBusy(rows: readonly string[], composer: { top: number
     for (let row = composer.top - 1; row >= 0; row--) {
         const text = rows[row]
         if (text.trim() === '' || /^\s/.test(text) || CODEX_QUEUED_HEADER.test(text)) continue
-        return CODEX_STATUS_ROW.test(text) && isBusyRow(text)
+        return CODEX_STATUS_ROW.test(text)
     }
     return false
 }
