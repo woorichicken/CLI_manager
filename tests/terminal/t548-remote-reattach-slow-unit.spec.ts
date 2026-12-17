@@ -326,7 +326,13 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
 
         const first = (tm as any).terminals.get('r1') as DaemonPty
         first.emitExit({ exitCode: -1 })
+        // Typed while the host is asked: not sent to the old pty (it would reach the agent unseen, as on 12-17).
+        tm.writeInput('r1', 'LEAKED-KEYS')
         await expect.poll(() => (tm as any).terminals.get('r1') !== first, { timeout: 10_000 }).toBe(true)
+        const seenByHost = await host.attach('r1')
+        expect(seenByHost?.attach.snapshot, 'keys typed during the check never reached the host').not.toContain('LEAKED-KEYS')
+        seenByHost?.pty.confirmAttached()
+        if (seenByHost) host.detach(seenByHost.pty)
         expect(mirror.hasExited('r1'), 'the session never reads as exited').toBe(false)
         tm.writeInput('r1', 'echo TWO-$((6+6))\r')
         await until(out, 'TWO-12')

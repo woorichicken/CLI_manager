@@ -626,11 +626,19 @@ export class TerminalManager {
         const last = this.remoteRechecked.get(id) ?? 0
         const recheck = target !== undefined && Date.now() - last > REMOTE_RECHECK_WINDOW_MS
         if (recheck) this.remoteRechecked.set(id, Date.now())
-        const listed = recheck ? await this.remoteClient(target).list().catch(() => null) : null
-        if (this.terminals.get(id) !== lost) return
+        // From here keys are not sent to the old pty: Enter reconnects (an attach first), the rest is not sent.
         this.hostLost.add(id)
+        const listed = recheck ? await this.remoteClient(target).list().catch(() => null) : null
+        if (this.terminals.get(id) !== lost || !this.hostLost.has(id)) return
         if (listed?.some((t) => t.id === id && !t.exited)) {
             await this.restartAfterHostLoss(id)
+            // An open view still shows the frame from before: draw it again from the mirror the attach refilled.
+            if (this.remotePtys.has(id)) {
+                this.flushOutput(id)
+                for (const win of BrowserWindow.getAllWindows()) {
+                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
+                }
+            }
             return
         }
         this.deliverOutput(id, remoteLostTrackLine(target ?? 'the host'))
