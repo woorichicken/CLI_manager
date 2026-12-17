@@ -278,16 +278,22 @@ test.describe('T487 Browser tab CDP', () => {
         expect((await client.send('Page.navigate', { url: 'file:///etc/hosts' }, sessionId)).error?.message).toContain('Only http and https')
         expect((await client.send('Target.createTarget', { url: server.url })).error?.message).toContain('not available on an in-app Browser tab')
         expect((await client.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' })).error?.message).toContain('not available on an in-app Browser tab')
-        for (const method of ['Browser.close', 'Target.createBrowserContext', 'Network.getAllCookies', 'Storage.getCookies']) {
+        for (const method of ['Browser.close', 'Target.createBrowserContext', 'Target.exposeDevToolsProtocol', 'Storage.getCookies', 'Storage.clearCookies']) {
             expect((await client.send(method)).error?.message, method).toContain('not available on an in-app Browser tab')
         }
         expect((await client.send('Page.navigate', { url: 'javascript:alert(1)' }, sessionId)).error?.message).toContain('Only http and https')
-        // another site's cookies in the partition (an imported login) are not read through a named `urls`; the page's own are
+        // the partition's cookies (an imported login) are not read or wiped over CDP — on the page session either
         expect((await client.send('Network.setCookie', { name: 'other476', value: 'x', url: 'http://other.example/' }, sessionId)).result?.success).toBe(true)
-        expect((await client.send('Network.setCookie', { name: 'own476', value: 'y', url: server.url }, sessionId)).result?.success).toBe(true)
-        const cookieNames = (await client.send('Network.getCookies', { urls: ['http://other.example/', server.url] }, sessionId)).result.cookies.map((cookie: { name: string }) => cookie.name)
-        expect(cookieNames).toContain('own476')
-        expect(cookieNames).not.toContain('other476')
+        for (const method of ['Network.getCookies', 'Network.getAllCookies', 'Network.clearBrowserCookies']) {
+            expect((await client.send(method, {}, sessionId)).error?.message, method).toContain('not available on an in-app Browser tab')
+        }
+        expect((await client.send('Network.deleteCookies', { name: 'other476', url: 'http://other.example/' }, sessionId)).error?.message).toContain('not available on an in-app Browser tab')
+        // a command wrapped in Target.sendMessageToTarget does not get past the list
+        const wrapped = JSON.stringify({ id: 9, method: 'Network.getAllCookies' })
+        expect((await client.send('Target.sendMessageToTarget', { message: wrapped, sessionId }, sessionId)).error?.message).toContain('not available on an in-app Browser tab')
+        expect((await client.send('Target.sendMessageToTarget', { message: wrapped, targetId: 'page' })).error?.message).toContain('not available on an in-app Browser tab')
+        expect(await ctx.app.evaluate(async ({ session }) =>
+            (await session.fromPartition('persist:climanager-browser').cookies.get({ name: 'other476' })).length)).toBe(1)
 
         // the person sees who is using it, over CDP
         await expect.poll(async () => (await agent('GET', '/v1/browser/tabs')).json.tabs[0].inUse, { timeout: 5_000 }).toMatchObject({ by: 'T487 agent', cdp: true })

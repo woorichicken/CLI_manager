@@ -3,7 +3,7 @@ description: When changing the Browser tab (app:browser), its webview gate or pa
 authority: Rationale for a real browser tab beside the sessions, driven by agents and the person, kept apart from the app and from report frames (0013)
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-15
+last-reviewed: 2026-12-17
 ---
 
 # 0026. A Browser tab in its own partition, any session drives it one at a time (CDP as Orca), picks go to an input box
@@ -52,9 +52,12 @@ The same day the person asked that a remote session's Chat open the files it nam
   discovery Playwright needs, routes root events to the attached session id, captures with `capturePage` (a guest's raw
   screenshot can hang), enables focus emulation and inserts text with the editor's `insertText` (a tab in the back has no
   native focus). It refuses what the attach gate refuses — `Page.navigate` to a non-http(s) address — and browser-level
-  commands a tab has no business with (new targets, browser contexts, the download folder, closing the browser). It does not read
-  other sites' cookies: `Network.getAllCookies` and `Storage.getCookies` are refused and `Network.getCookies` answers for the
-  page's own addresses (a named `urls` is dropped) — imported logins stay with their sites. A page going away drops its client.
+  commands a tab has no business with (new targets, browser contexts, the download folder, closing the browser). Cookie commands
+  that read or wipe the partition's cookies are refused — `Network.getCookies` (a navigate would put any site's HttpOnly login in
+  it), `Network.getAllCookies`, `Network.clearBrowserCookies`, `Network.deleteCookies`, `Storage.getCookies`, `Storage.clearCookies`
+  — and so is `Target.sendMessageToTarget`, which carries a command inside a string past the list. A page's own script still sees
+  its own non-HttpOnly cookies (`document.cookie`) and still sends the site's cookies with its requests: an agent acts as the
+  person there; it does not carry the cookies off. A page going away drops its client.
 - **A tab in use stays drawn.** Chromium composites only a sized, onscreen guest (Orca's paint retention): a held tab in the
   back is visible at opacity 0 with clicks passing through; a tab nobody holds is `visibility: hidden`.
 - The REST verbs (snapshot with refs, click, fill, press, screenshot) stay for callers without agent-browser; they run in an
@@ -67,6 +70,9 @@ The same day the person asked that a remote session's Chat open the files it nam
   Arc, Chromium); the person names sites; main reads the profile's `Cookies` from a copy, takes the key from the Keychain (`security
   find-generic-password` — macOS asks the person), decrypts (PBKDF2 «saltysalt» 1003 · AES-128-CBC · the schema-24 host hash) and
   sets those cookies in the partition. google.com is never moved (its cookies are bound to the device and break the account).
+  The panel says that every agent session can then use those sites as the person. **The cookie file is encrypted**: the shipped
+  build flips Electron's `EnableCookieEncryption` fuse (`electron-builder.yml`), so the partition's `Cookies` holds values sealed
+  with this Mac's Keychain key («CLI Manager Safe Storage») — a copy read without the Keychain is no easier than Chrome's own.
   «Clear cookies» signs the tab out of everything. No password, no Safari, no syncing (Orca `cookies/` and Paradev `import-login`
   do the same; Orca keeps the same Google exclusion).
 - **A remote session's file links copy the file from the host first.** `RemoteFiles` asks over the kept ssh connection (the
@@ -90,6 +96,8 @@ The same day the person asked that a remote session's Chat open the files it nam
   The hold keeps cooperating agents from colliding; it is not a wall between them.
 - Not ported from Orca yet: screencast, the agent pointer overlay, cross-site frame input routing, the person-input guard.
 - Imported cookies are a copy: a site that signs out in Chrome stays signed in here until cleared or expired.
+- The fuse covers the whole app's cookie store, and it is one-way: an older build without it cannot read the cookies a fused
+  build wrote, so going back signs the Browser tab out (the person imports again). Unpackaged dev runs have no fuse.
 - What the host file was at the click is what the preview shows; a newer version needs another click.
 
 ## Reversal

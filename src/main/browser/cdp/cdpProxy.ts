@@ -36,25 +36,29 @@ function insertTextScript(text: string): string {
 })()`
 }
 
-/** Browser-level commands a tab's client has no business with: other targets, the download folder. */
-const REFUSED_METHODS = new Set([
+/**
+ * Browser-level commands a tab's client has no business with: other targets, the download folder, and the partition's
+ * cookies — reading them (a navigate puts any site's HttpOnly login in `Network.getCookies`) or wiping an imported
+ * login. `Target.sendMessageToTarget` carries a command inside a string, past this list, so it goes too.
+ */
+export const REFUSED_CDP_METHODS: ReadonlySet<string> = new Set([
     'Target.createTarget',
     'Target.createBrowserContext',
     'Target.disposeBrowserContext',
     'Target.closeTarget',
+    'Target.sendMessageToTarget',
+    'Target.exposeDevToolsProtocol',
     'Browser.close',
     'Browser.crash',
     'Browser.setDownloadBehavior',
     'Page.setDownloadBehavior',
+    'Network.getCookies',
     'Network.getAllCookies',
-    'Storage.getCookies'
+    'Network.clearBrowserCookies',
+    'Network.deleteCookies',
+    'Storage.getCookies',
+    'Storage.clearCookies'
 ])
-
-/** Network.getCookies answers for the page's own addresses; named `urls` would read any site in the partition. */
-function withoutUrls(params: Record<string, unknown>): Record<string, unknown> {
-    const { urls: _urls, ...rest } = params
-    return rest
-}
 
 function parseCommand(value: unknown): { command: ClientCommand } | { command: null; invalidId: number | null } {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return { command: null, invalidId: null }
@@ -359,12 +363,10 @@ export class CdpProxy {
             case 'Page.captureScreenshot':
                 return void this.screenshot(id, params)
         }
-        if (REFUSED_METHODS.has(method)) return this.error(id, `${method} is not available on an in-app Browser tab.`)
+        if (REFUSED_CDP_METHODS.has(method)) return this.error(id, `${method} is not available on an in-app Browser tab.`)
         if (method === 'Page.navigate' && !isAllowedBrowserUrl(String(params.url ?? ''))) return this.error(id, 'Only http and https addresses open in the Browser tab.')
         if (method === 'Input.insertText' && !this.sessions.debuggerSession(sessionId)) return void this.insertText(id, String(params.text ?? ''))
-        const forwarded = method === 'Target.setAutoAttach'
-            ? { ...params, waitForDebuggerOnStart: false }
-            : method === 'Network.getCookies' ? withoutUrls(params) : params
+        const forwarded = method === 'Target.setAutoAttach' ? { ...params, waitForDebuggerOnStart: false } : params
         void this.forward(id, method, forwarded, this.sessions.debuggerSession(sessionId))
     }
 

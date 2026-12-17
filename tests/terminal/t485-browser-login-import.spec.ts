@@ -5,6 +5,8 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import type { AddressInfo } from 'net'
+import { createRequire } from 'module'
+import { execFileSync } from 'child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
 import { cleanDomains, decryptCookieValue, listCookieSources } from '../../src/main/browser/cookieImport'
@@ -101,6 +103,7 @@ test.describe('T485 in the app', () => {
         const panel = page.locator('[data-browser-logins-panel]')
         await expect(panel.locator('[data-browser-logins-source] option')).toHaveText(['Google Chrome — Work'])
         await expect(panel.locator('[data-browser-logins-domains]')).toHaveValue('127.0.0.1')
+        await expect(panel.locator('[data-browser-logins-scope]')).toHaveText('Every agent session can then use these sites as you, in any Browser tab.')
         await panel.locator('[data-browser-logins-domains]').fill('127.0.0.1, google.com, nothing.example')
         await panel.locator('[data-browser-logins-import]').click()
         await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1. None for nothing.example. Google', { timeout: 10_000 })
@@ -139,6 +142,70 @@ test.describe('T485 in the app', () => {
         await expect(panel.locator('[data-browser-logins-message]')).toContainText('Signed out')
         await page.locator('[data-browser-toolbar] button[title="Reload"]').click()
         await expect(title).toHaveText('cookies:none', { timeout: 15_000 })
+    })
+
+    test('an imported login is not plain text on disk: the shipped fuse encrypts the cookie file', async () => {
+        test.setTimeout(240_000)
+        const builderConfig = fs.readFileSync(path.join(__dirname, '../../electron-builder.yml'), 'utf-8')
+        expect(builderConfig).toMatch(/^electronFuses:\n\s+enableCookieEncryption: true$/m)
+
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-root-'))
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-ws-'))
+        const fusedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'climanager-t485-fused-'))
+        temps.push(root, folder, fusedDir)
+        fakeChrome(root)
+        const stock = require('electron') as unknown as string
+        const stockApp = stock.slice(0, stock.indexOf('.app/') + 4)
+        execFileSync('cp', ['-cR', stockApp, fusedDir])
+        const fusedApp = path.join(fusedDir, path.basename(stockApp))
+        const fromBuilder = createRequire(require.resolve('app-builder-lib/package.json', { paths: [path.dirname(require.resolve('electron-builder'))] }))
+        const fuses = fromBuilder('@electron/fuses') as {
+            flipFuses: (app: string, config: Record<string | number, unknown>) => Promise<unknown>
+            FuseVersion: { V1: string }
+            FuseV1Options: { EnableCookieEncryption: number }
+        }
+        await fuses.flipFuses(fusedApp, { version: fuses.FuseVersion.V1, resetAdHocDarwinSignature: true, [fuses.FuseV1Options.EnableCookieEncryption]: true })
+        const fused = path.join(fusedApp, stock.slice(stock.indexOf('.app/') + 5))
+        const keychainItems = (): string => {
+            try { return execFileSync('security', ['find-generic-password', '-s', 'Electron Safe Storage'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString() } catch { return 'none' }
+        }
+        const keychainBefore = keychainItems()
+
+        const importOnce = async (executablePath?: string): Promise<{ bytes: Buffer; value: string; encrypted: Buffer }> => {
+            ctx = await launchAppWithWorkspaces([{ id: 'ws-t485', name: 'T485', path: folder, sessions: [{ id: 's-t485', name: 'T485 shell' }] }], {
+                settings: { showHomeWorkspace: false },
+                env: { CLIMANAGER_TEST_BROWSER_COOKIE_ROOT: root, CLIMANAGER_TEST_BROWSER_KEY: STORAGE_WORD },
+                ...(executablePath ? { executablePath, electronArgs: ['--use-mock-keychain'] } : {})
+            })
+            const { page, app, userDataDir } = ctx
+            await page.locator('[data-browser-button]').click()
+            await page.locator('[data-browser-logins]').click()
+            const panel = page.locator('[data-browser-logins-panel]')
+            await panel.locator('[data-browser-logins-domains]').fill('127.0.0.1')
+            await panel.locator('[data-browser-logins-import]').click()
+            await expect(panel.locator('[data-browser-logins-message]')).toContainText('Imported 1 cookie for 127.0.0.1', { timeout: 10_000 })
+            await app.evaluate(async ({ session }) => session.fromPartition('persist:climanager-browser').cookies.flushStore())
+            await app.close()
+            ctx = undefined
+            const file = path.join(userDataDir, 'Partitions', 'climanager-browser', 'Cookies')
+            const bytes = Buffer.concat(['', '-journal', '-wal'].filter((end) => fs.existsSync(file + end)).map((end) => fs.readFileSync(file + end)))
+            const db = new DatabaseSync(file, { readOnly: true })
+            const row = db.prepare("SELECT value, encrypted_value FROM cookies WHERE name = 'sid'").get() as { value: string; encrypted_value: Uint8Array }
+            db.close()
+            fs.rmSync(userDataDir, { recursive: true, force: true })
+            return { bytes, value: row.value, encrypted: Buffer.from(row.encrypted_value) }
+        }
+
+        // the control: without the fuse the login sits in the file as text — so the check below can see it
+        const plain = await importOnce()
+        expect(plain.value).toBe('logged-in-42')
+        expect(plain.bytes.includes('logged-in-42')).toBe(true)
+
+        const sealed = await importOnce(fused)
+        expect(sealed.value).toBe('')
+        expect(sealed.encrypted.subarray(0, 3).toString()).toBe('v10')
+        expect(sealed.bytes.includes('logged-in-42')).toBe(false)
+        expect(keychainItems()).toBe(keychainBefore)
     })
 
     test('test mode without a fake browser folder reads none of the real ones', async () => {

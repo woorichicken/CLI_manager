@@ -105,6 +105,7 @@ export function LoginImport({ currentUrl, onReload }: { currentUrl?: string; onR
                                 className="h-7 rounded bg-black/30 border border-white/10 px-2 outline-none focus:border-blue-500/60"
                             />
                             <p className="text-gray-500">Copied once, only for these sites. macOS asks for your Keychain first. Google sign-in does not move.</p>
+                            <p data-browser-logins-scope className="text-amber-300/90">Every agent session can then use these sites as you, in any Browser tab.</p>
                             <button
                                 type="button"
                                 data-browser-logins-import
