@@ -769,6 +769,8 @@ test.describe('QA-01 (qa round 9): the earlier daemon reads the shared token fil
         // Protocol 2 apps wrote the token themselves.
         fs.writeFileSync(paths.token, 'P2-TOKEN-0123456789\n', { mode: 0o600 })
         const p2Socket = path.join(path.dirname(paths.socket), protocol.socketFileName(2))
+        fs.mkdirSync(path.dirname(p2Socket), { recursive: true, mode: 0o700 })
+        dirs.push(path.dirname(p2Socket))
         const daemon = spawn(electronBinary, [path.join(oldP2, 'out/main/ptyDaemon.js')], {
             stdio: 'ignore',
             detached: true,
