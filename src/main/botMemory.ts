@@ -651,7 +651,8 @@ function applyPlan(
     home: string,
     { result, plan, memory, draft, now, id: givenId }: { result: BotTidyResult; plan: BotTidyPlan; memory: string; draft: BotTidyDraft; now: number; id?: string }
 ): BotTidyResult {
-    const id = givenId !== undefined && TIDY_ID.test(givenId) ? givenId : tidyId(now)
+    if (givenId !== undefined && !TIDY_ID.test(givenId)) throw new ControlApiError(400, 'bad_request', 'A tidy-up id is YYYYMMDDTHHMMSSZ-<6 hex>.')
+    const id = givenId ?? tidyId(now)
     const history = `${BOT_TIDY_HISTORY_FOLDER}/${id}.md`
     const today = localDate(now)
     const archivedLines = [...plan.retired.map((line) => `${line} · retired ${today}`), ...plan.mergedAway.map((line) => `${line} · merged ${today}`)]
@@ -735,7 +736,13 @@ function applyPlan(
  * (409 memory_changed), when the archive's part before or of the tidy-up's lines changed (409 archive_changed), and
  * when the last thing done was no tidy-up (409 nothing_to_undo — one step only).
  */
-export function undoBotMemoryTidy(home: string, now = Date.now(), hooks: { afterCheck?: () => void } = {}): BotUndoResult {
+/** Tests: undo's two moments an edit can slip in — after its first look, and after MEMORY.md moved. */
+interface UndoHooks {
+    afterCheck?: () => void
+    afterMemoryMoved?: () => void
+}
+
+export function undoBotMemoryTidy(home: string, now = Date.now(), hooks: UndoHooks = {}): BotUndoResult {
     return withTidyLock(home, () => undoNow(home, now, hooks))
 }
 
@@ -743,7 +750,7 @@ function archiveChangedDuringUndo(): ControlApiError {
     return new ControlApiError(409, 'archive_changed', 'memory/archive.md changed during the undo — nothing was written.')
 }
 
-function undoNow(home: string, now: number, hooks: { afterCheck?: () => void }): BotUndoResult {
+function undoNow(home: string, now: number, hooks: UndoHooks): BotUndoResult {
     const last = undoable(readLog(home))
     if (!last) throw new ControlApiError(409, 'nothing_to_undo', 'There is no tidy-up to undo (Undo goes back one tidy-up).')
     const memory = readMemory(home)
@@ -794,6 +801,7 @@ function undoNow(home: string, now: number, hooks: { afterCheck?: () => void }):
         try {
             renameSync(memoryTemp, memoryPath)
             memoryMoved = true
+            hooks.afterMemoryMoved?.()
             if (archive !== null && !archiveAsChecked()) throw archiveChangedDuringUndo()
             if (archiveTemp) {
                 renameSync(archiveTemp, archivePath)

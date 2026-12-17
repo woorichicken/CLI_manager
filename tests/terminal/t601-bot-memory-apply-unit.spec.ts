@@ -805,3 +805,82 @@ test.describe('T601 docs ↔ code review', () => {
         expect(tidyBotMemory(home, { draft: DRAFT, now: NOW, id }).id).toBe(id)
     })
 })
+
+test.describe('T601 last review', () => {
+    /** Every file and folder under `root`, relative — to see that nothing appeared anywhere. */
+    function tree(root: string): string[] {
+        const out: string[] = []
+        const walk = (dir: string, rel: string) => {
+            for (const name of fs.readdirSync(dir).sort()) {
+                const full = path.join(dir, name)
+                out.push(path.join(rel, name))
+                if (fs.lstatSync(full).isDirectory()) walk(full, path.join(rel, name))
+            }
+        }
+        walk(root, '')
+        return out
+    }
+
+    test('review4 2 — the archive edited right after undo moved MEMORY.md: 409 archive_changed, MEMORY.md back as the tidy-up left it, the edit kept', () => {
+        const home = makeBot()
+        tidyBotMemory(home, { draft: DRAFT, now: NOW })
+        const tidied = read(home, 'MEMORY.md')
+        const edited = `${read(home, 'memory/archive.md')}- 2026-12-17 Filed by hand as undo wrote\n`
+        let movedTo = ''
+        const hooks = {
+            afterMemoryMoved: () => {
+                movedTo = read(home, 'MEMORY.md')
+                fs.writeFileSync(path.join(home, 'memory/archive.md'), edited)
+            }
+        }
+        expect(codeOf(() => undoBotMemoryTidy(home, NOW + 1, hooks))).toBe('409 archive_changed')
+        expect(movedTo).toBe(MEMORY)
+        expect(read(home, 'MEMORY.md')).toBe(tidied)
+        expect(read(home, 'memory/archive.md')).toBe(edited)
+        expect(logLines(home).map((entry) => entry.kind)).toEqual(['apply'])
+        expect(fs.readdirSync(home).filter((name) => name.startsWith('.tidy-'))).toEqual([])
+        expect(fs.readdirSync(path.join(home, 'memory')).filter((name) => name.startsWith('.tidy-'))).toEqual([])
+    })
+
+    test('review4 3 — applied/<id>.json already there, or a link there: 409 tidy_id_taken / not_plain, the file and the link left as they were', () => {
+        const id = '20261217T030000Z-def456'
+        const outside = tempDir()
+        const home = makeBot()
+        const applied = path.join(home, '.climanager/tidy/applied')
+        fs.mkdirSync(applied, { recursive: true })
+        fs.writeFileSync(path.join(applied, `${id}.json`), 'someone else\'s\n')
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW, id }))).toBe('409 tidy_id_taken')
+        expect(read(home, `.climanager/tidy/applied/${id}.json`)).toBe('someone else\'s\n')
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(fs.readdirSync(path.join(home, '.climanager/tidy/history'))).toEqual([])
+
+        fs.rmSync(path.join(applied, `${id}.json`))
+        const target = path.join(outside, 'target.json')
+        fs.writeFileSync(target, 'outside\n')
+        fs.symlinkSync(target, path.join(applied, `${id}.json`))
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW, id }))).toBe('409 not_plain')
+        expect(fs.readlinkSync(path.join(applied, `${id}.json`))).toBe(target)
+        expect(fs.readFileSync(target, 'utf-8')).toBe('outside\n')
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(fs.existsSync(path.join(home, 'memory'))).toBe(false)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/log.jsonl'))).toBe(false)
+    })
+
+    test('review4 4 — an id with a path in it (../x, a/b, a\\b, a∕b, a／b, a⧸b) is refused before anything is written, inside the home or out', () => {
+        const parent = tempDir()
+        const made = createBotHome(parent, { name: 'scout', soul: 'I scout.' })
+        if (!made.ok) throw new Error(made.message)
+        const home = made.home
+        fs.writeFileSync(path.join(home, 'MEMORY.md'), MEMORY)
+        const before = tree(parent)
+        for (const id of ['../x', '../../x', 'a/b', 'a\\b', 'a∕b', 'a／b', 'a⧸b', '20261217T030000Z-abc123/../../x', '20261217T030000Z-abc12∕']) {
+            expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW, id })), id).toBe('400 bad_request')
+            const lockFolders = [path.join('scout', '.climanager'), path.join('scout', '.climanager', 'tidy')]
+            expect(tree(parent).filter((entry) => !before.includes(entry) && !lockFolders.includes(entry))).toEqual([])
+            expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        }
+        expect(fs.existsSync(path.join(home, 'memory'))).toBe(false)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/history'))).toBe(false)
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/applied'))).toBe(false)
+    })
+})
