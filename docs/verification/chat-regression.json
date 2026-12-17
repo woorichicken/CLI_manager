@@ -10,7 +10,8 @@
     {"agent":"claude","version":"2.1.348","file":"claude-2.1.348-ask-two-tabs-q1.txt","spec":495},
     {"agent":"claude","version":"2.1.351","file":"claude-2.1.351-permission-report-hint.txt","spec":503},
     {"agent":"codex","version":"0.166","file":"codex-0.166-typed.ans","spec":88},
-    {"agent":"codex","version":"0.166","file":"codex-0.166-question-q1.txt","spec":501}
+    {"agent":"codex","version":"0.166","file":"codex-0.166-question-q1.txt","spec":501},
+    {"agent":"codex","version":"0.178.0","directory":"codex-178","file":"idle.txt","spec":501}
   ],
   "scenarios": [
     {"id":"send","expect":"입력 중인 초안을 보존하고 같은 글이 두 번 가지 않는다","routes":{"mac":[74,93,305,522],"phone":[93,522],"api":[19],"autocron":[130],"notice":[545],"core":[88,501,502,504,505,508,546]}},
