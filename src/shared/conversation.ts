@@ -316,6 +316,11 @@ export interface ConversationSnapshot {
     suggestion?: string | null
     /** messages sent from the chat while the agent worked, waiting for the turn to end, oldest first */
     queued: QueuedMessage[]
+    /**
+     * Why the queue waits although the agent neither works nor asks: what blocks its first message now (the terminal's
+     * input line holds text, a question with no card, …). Absent once it can go.
+     */
+    queueHeld?: { reason: string; message: string }
     /** queued messages that did not go, oldest first (absent from a Mac that predates them) */
     unsent?: UnsentMessage[]
     /** model · effort · context, from the transcript; null before the first answer records them */
@@ -352,7 +357,7 @@ export type ChatSendResult =
      */
     | {
           status: 'rejected'
-          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed'
+          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed' | 'agent_starting'
           message: string
           /**
            * `input_busy`: the text in the agent's input box, when the chat may offer to clear it — one

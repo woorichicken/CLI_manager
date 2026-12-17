@@ -91,12 +91,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: fb-1204 62653864(T292 작성 중 — 시험은 1초 기다린 뒤 끈다).
 - Fix direction: 포커스 직전에 `window.getSelection()` 이 Chat 글 안에 펼쳐져 있으면(접힌 선택 아님) 포커스를 건너뛴다.
 
-### 🐛 Chat — 복원된 에이전트가 뜨기 전에 보내면 거절되거나 글이 입력칸에 남는다
-- Date: 2026-12-04
-- Where: `ConversationService` 보내기(`agentInFront` → `TerminalManager.foregroundProgram`) · `ControlApiService.typeAndSubmit`.
-- What: 앱 재시작 뒤 Chat 은 대화 기록 파일로 턴을 바로 보여 주지만, 터미널의 에이전트는 아직 뜨는 중일 수 있다. 그때 보내면 (1) 셸이 아직 앞이면 「The agent in this session is not running…」으로 거절되고, (2) 프로그램이 뜨는 중(tty 가 cooked)이면 글과 Enter 가 줄 단위로 넘어가 Enter 가 줄바꿈이 된다 — chat-mock 은 그 줄바꿈을 버려 글이 입력칸에 남았다(node-pty 로 재현). 실제 Claude·Codex 가 그 줄바꿈을 어떻게 받는지는 보지 않았다. 사람에게는 「한 번 더 보내면 됨」 수준이라 이번엔 시험(T160)만 기다리게 했다.
-- Surfaced by: v1.45 릴리즈 전체 시험의 T160(부하 23–39). 같은 모양의 시험 경쟁이 T19 「4. text sent right after Escape arrives whole」에서도 부하 27 에서 한 번 났다 — 모의 에이전트가 뜨기 전에 Escape·글이 셸로 갔다(`zsh: command not found: fter`).
-
 ### 🐛 Settings › Plugins 「Open in a tab」 — 아무것도 안 바꿨는데 「Save or Cancel your other changes」 로 Settings 가 남는다
 - Date: 2026-12-03
 - Where: `src/renderer/src/components/Settings.tsx` 「Open in a tab」 처리(loaded ↔ 현재 settings·templates·loop JSON 비교).
@@ -146,33 +140,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Surfaced by: fb-1128 chat 갈래 실측(팀장 세션). 이번 범위(Chat 말풍선 접기) 밖이라 안 고쳤다.
 - Fix direction: 돌아온 글이 든 입력 상자를 「쉼」으로 읽는지, busy 를 정하는 신호(최근 출력·스피너 줄)가 무엇인지 먼저 잰다.
 
-### 🐛 Chat 「일하는 중」 — 대화 글 속 `(esc to interrupt)` 를 진행 중인 턴으로 읽는다(대화 상자가 없을 때)
-- Date: 2026-11-23
-- Where: `src/main/ConversationService.ts` `refreshScreen`(`entry.working = prompt === null && screen.some(isBusyRow)`) · `TerminalMirror.showsBusy`/`screenStatus`(사이드바 상태 점).
-- What: 화면 어디든 `esc to interrupt` 나 스피너처럼 읽히는 줄(`* 정리 중… (2개 남음)`)이 있으면 쉬는 세션도 「working」이다 — Chat 은 「Claude is working…」을 띄우고 보낸 글은 대기열에서 안 빠진다. 대화 상자가 그려진 동안은 fb-1123 f7bff999 에서 막았다(`readPrompt` 가 상자 자기 줄만 본다). 상자에 답한 뒤 그 대화 글이 화면에 남아 있으면 다시 생긴다.
-- Surfaced by: fb-1123 2회차 f7bff999(`t164-fb1123-r2-chat` FORM4 — 상자 위에 그 말을 둔다).
-- Fix direction: 스피너 줄은 입력 상자 윗선 바로 위(몇 줄 안)에만 그려진다 — 입력 상자가 있으면 그 위 몇 줄만 보게. 사이드바 점·Stop·대기열이 같은 판정을 쓰므로 T66·T94·T67 과 함께.
-
 ### 🐛 탭 이름 칸 — 칸 안에서 마우스로 끌어도 글자가 선택되지 않는다
 - Date: 2026-11-20
 - Where: `src/renderer/src/components/SessionTabs/SessionTabBar.tsx` `TabNameInput`(탭 우클릭 Rename… · 탭 더블클릭, 13968765).
 - What: mousedown 은 input 에 닿고 막히지 않는데(defaultPrevented false · dragstart·selectstart 없음), 끄는 동안 선택이 늘지 않고 커서만 마우스를 따라간다(`0-13 → 8-8 → 13-13`). 같은 앱의 Related 거르기 칸·사이드바 이름 칸은 같은 Playwright 끌기로 선택된다. 탭의 `select-none`·`draggable`·줄의 `overflow-x` 를 바꿔도 같았다.
 - Surfaced by: fb-1120b T155 작성 중(시험은 이 단언을 빼고 0.8초 포커스 유지만 본다). 칸은 열릴 때 글 전체가 선택돼 바로 덮어쓸 수는 있다.
 - Fix direction: 원인부터 — 탭 줄 위 다른 요소의 mousemove 처리·창 끌기 영역(app-region) 계산을 의심. 이름 칸 공용화(사이드바·Threads 줄 칸과 같은 부품)는 사람 컨펌 뒤.
-
-### 🐛 화면 줄 읽기 — Codex(및 답 속) 표 구분선 `────  ────` 을 입력 상자 윗선으로 읽는다
-- Date: 2026-11-17
-- Where: `src/main/screenLines.ts` `BOX_LABELED_RULE`(`^─{2,}\s.*─$`, /rename 한 Claude 상자 윗선용) — `linesUnderInputBox`(사이드바 상태 점의 질문 판정 범위) · `screenBackground` · `screenSummary`(Related 마지막 줄) · `screenAgentMode` 가 같은 규칙을 쓴다.
-- What: Codex 0.166 은 답의 표 행 사이에 `────────  ────────` 를 그리고, 이 줄이 「이름 붙은 상자 윗선」에 맞는다. Chat 보내기·Autocron 붙기는 #161 에서 Codex 를 상자 리더에서 빼 고쳤지만(제보 1d15e1c2), 나머지 화면 읽기는 Codex 화면의 표 구분선을 여전히 상자 선으로 본다.
-- Surfaced by: fb-1117 2회차 작업 세션 D(`_batches/fb-1117/reports/D.md` 발견 1). 재현 fixture `tests/terminal/fixtures/prompts/codex-0.166-table-idle.ans`.
-- Fix direction: 레이블 뒤 첫 글자가 `─` 가 아니게(`^─{2,}\s+[^─\s].*─$`) — 표 구분선은 빠지고 `──── 이름 ─` 줄은 남는다.
-
-### 🐛 Codex 여러 줄 초안 — 첫 줄이 빈칸이면 입력줄이 빈 것으로 읽힌다
-- Date: 2026-11-17
-- Where: `src/main/TerminalMirror.ts` `codexInput()` — 맨 아래 밝은 `›` 줄 하나만 읽는다(#161).
-- What: Shift+Enter 로 빈 줄에서 시작한 Codex 초안(첫 줄 공백, 둘째 줄부터 글)은 typed 가 `''` 라 Chat 보내기·Autocron 붙기가 통과해 초안과 섞일 수 있다.
-- Surfaced by: #161 독립 diff 리뷰 · 작업 세션 D.
-- Fix direction: `›` 줄부터 커서 행까지(빈 줄 전) 읽는다 — 실제 Codex 는 입력 중 커서가 입력줄에 있다(녹화 확인). chat-mock 은 커서가 hint 줄에 남아 같이 고친다.
 
 ### 🐛 앱 안 HTML 미리보기 — 닫으면 페이지에 남긴 코멘트가 사라진다
 - Date: 2026-11-17
@@ -234,15 +207,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - Impact: 감싼 명령을 쓰는 사람은 재시작에서 그 명령을 잃고 맨 CLI 가 뜬다.
 - Workaround: 터미널에서 감싼 명령으로 직접 resume 한다.
 - Fix direction: D4 N2 의 계약(모르는 명령을 다시 치지 않음)과 맞물려 사람이 정한다. 맨 CLI 로 칠지, 저장값을 칠지, 치지 않고 안내할지.
-
-### 🐛 Claude 로그인 메뉴가 떠 있어도 Chat 전송이 「Sent」로 끝난다
-- Date: 2026-11-08
-- Where: `AWAITING_INPUT_PATTERNS`(`src/main/TerminalMirror.ts` 쪽 판정) · `ConversationService` 보내기 확인. 격리 Claude 2.1.319 의 `Select login method` 메뉴.
-- What: 그 메뉴에 문서 코멘트 120자를 보냈는데 시트는 `Sent to …` 를 보이고 대화 기록은 0건이었다. `phone-input` 은 1건 남았고 메뉴는 그대로였다.
-- Surfaced by: 합친 판 실기기 시험(위 결함으로 실제 CLI 가 뜬 세션).
-- Impact: 로그인 전 세션에서만 생긴다. 보낸 글이 사라지는데 성공으로 보인다.
-- Workaround: 터미널에서 로그인한 뒤 다시 보낸다.
-- Fix direction: 이 메뉴를 질문 대기로 읽거나, 보낸 뒤 기록에 글이 들어왔는지로 판정한다.
 
 ### 🐛 모드 칩 — shift+tab 으로 기본 모드로 돌려도 다음 프롬프트까지 옛 칩이 남는다
 - Date: 2026-11-07

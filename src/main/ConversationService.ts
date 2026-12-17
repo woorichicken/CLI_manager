@@ -95,6 +95,19 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     reason: 'conversation_changed',
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
+/** The shell, started moments ago, is in front of a session with a conversation to resume: the app is restoring it. */
+const NO_AGENT_YET: ChatSendResult = {
+    status: 'rejected',
+    reason: 'no_agent',
+    message: 'The agent is not running yet — if the app just restarted it is still starting. Send again in a moment; your message stays here. (Typed now, it would go to the shell.)'
+}
+/** An agent that started this recently and shows no input line yet is still drawing its screen (restored, resumed). */
+const AGENT_STARTING_SECONDS = 20
+const AGENT_STARTING = {
+    status: 'rejected',
+    reason: 'agent_starting',
+    message: 'The agent is still starting — its input line is not on screen yet. Send again in a moment; your message stays here.'
+} as const satisfies ChatSendResult
 const NO_AGENT: ChatSendResult = {
     status: 'rejected',
     reason: 'no_agent',
@@ -204,6 +217,10 @@ export interface ConversationServiceDeps {
      * text would be a shell command. Without it (tests of other parts) messages are not bound.
      */
     agentProcess?(id: string): Promise<string | null>
+    /** Seconds since the program in front (`agentProcess`'s process group) started, or null when `ps` cannot tell. */
+    agentAgeSeconds?(id: string, group: string): Promise<number | null>
+    /** Seconds since the terminal's shell started, or null when it cannot be read. */
+    shellAgeSeconds?(id: string): Promise<number | null>
     onChange(sessionId: string, revision: number): void
     /** The `/` commands an agent offers in a folder (chatCommands.ts). */
     listCommands?(agent: CommandAgent, cwd: string | undefined): ChatCommand[]
@@ -253,6 +270,8 @@ interface Watched {
     /** Claude's dim next-prompt suggestion the box may show (chatSuggestion), or null */
     suggestion?: string | null
     queue: QueueItem[]
+    /** what keeps the queue's first message from going while the agent is idle (ConversationSnapshot.queueHeld) */
+    queueHeld?: { reason: string; message: string }
     sending: boolean
     /** the last queued message typed that only the terminal can show (ConversationSnapshot.terminalOpened) */
     terminalOpened: { id: string; command: string } | null
@@ -413,6 +432,7 @@ export class ConversationService {
             prompt: entry.prompt,
             suggestion: entry.suggestion ?? null,
             queued: entry.queue.map(({ id, text }) => ({ id, text })),
+            ...(entry.queueHeld && entry.queue.length > 0 ? { queueHeld: entry.queueHeld } : {}),
             unsent: (this.unsent.get(sessionId) ?? []).map(({ id, text, reason, message }) => ({ id, text, reason, message })),
             revision: entry.revision,
             meta: null,
@@ -689,7 +709,15 @@ export class ConversationService {
                 this.dropIfIdle(sessionId, entry)
                 return REVOKED
             }
-            blocked = await this.clearDraft(sessionId, entry, options.clearDraft, blocked)
+            const expected = options.clearDraft
+            blocked = await this.inLane(sessionId, async () => {
+                if ((await this.agentInFront(sessionId)) === null) return NO_AGENT
+                await this.refreshScreen(sessionId, entry, true)
+                const now = this.blockedReason(sessionId, entry)
+                if (now?.status !== 'rejected' || now.reason !== 'input_busy') return now
+                if (sender && !sender.allowed()) return REVOKED
+                return this.clearDraft(sessionId, entry, expected, now, sender ? () => sender.allowed() : undefined)
+            })
         }
         if (blocked) {
             this.dropIfIdle(sessionId, entry)
@@ -698,7 +726,11 @@ export class ConversationService {
         const process = await this.agentInFront(sessionId)
         if (process === null) {
             this.dropIfIdle(sessionId, entry)
-            return NO_AGENT
+            return (await this.shellJustStarted(sessionId, info.cliSessionId)) ? NO_AGENT_YET : NO_AGENT
+        }
+        if (await this.stillStarting(sessionId, entry, process)) {
+            this.dropIfIdle(sessionId, entry)
+            return AGENT_STARTING
         }
         // disconnected during the checks above: the revoke hook has already cleared this device's
         // queue, so what is put there now would outlive it
@@ -1315,6 +1347,28 @@ export class ConversationService {
         }
     }
 
+    /**
+     * The agent in front started moments ago and its input line is not drawn yet: what is typed now reaches a program
+     * whose terminal still reads lines (Enter becomes a line break, the words stay — found-defects «sent before the
+     * restored agent is up»). Bounded by the program's age, so a screen whose input line is never recognised does not
+     * hold a message for good.
+     */
+    private async stillStarting(sessionId: string, entry: Watched, front: string | null | true): Promise<boolean> {
+        if (typeof front !== 'string' || entry.working || entry.prompt || !this.deps.agentAgeSeconds) return false
+        const agent = agentOf(this.deps.session(sessionId))
+        if (agent !== 'claude' && agent !== 'codex') return false
+        const mirror = this.deps.mirror
+        if ((agent === 'codex' ? mirror.codexInput(sessionId) : mirror.inputBox(sessionId)) !== null) return false
+        const age = await this.deps.agentAgeSeconds(sessionId, front)
+        return age !== null && age < AGENT_STARTING_SECONDS
+    }
+
+    private async shellJustStarted(sessionId: string, conversation: string | undefined): Promise<boolean> {
+        if (!conversation || !this.deps.shellAgeSeconds) return false
+        const age = await this.deps.shellAgeSeconds(sessionId)
+        return age !== null && age < AGENT_STARTING_SECONDS
+    }
+
     private blockedReason(sessionId: string, entry: Watched): ChatSendResult | null {
         const mirror = this.deps.mirror
         const asks = mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId)
@@ -1351,10 +1405,11 @@ export class ConversationService {
      * CLAUDE_CLEAR_INPUT_KEYS, measured on 2.1.295; Ctrl+Y puts it back). Returns what still
      * blocks the send, or null once the box reads empty.
      */
-    private async clearDraft(sessionId: string, entry: Watched, expected: string, refused: ChatSendResult): Promise<ChatSendResult | null> {
+    private async clearDraft(sessionId: string, entry: Watched, expected: string, refused: ChatSendResult, allowed?: () => boolean): Promise<ChatSendResult | null> {
         const draft = clearableDraft(this.deps.mirror.inputBox(sessionId))
         if (draft === null || draft !== expected) return refused
-        if (!(await this.emptyBox(sessionId))) {
+        if (!(await this.emptyBox(sessionId, 1, allowed))) {
+            if (allowed && !allowed()) return REVOKED
             return { status: 'rejected', reason: 'input_busy', message: 'The terminal input line did not empty. Clear it in the terminal.' }
         }
         await this.refreshScreen(sessionId, entry, true)
@@ -1366,14 +1421,15 @@ export class ConversationService {
      * `rounds`: a box of several lines takes Ctrl+K·Ctrl+U per line, and a Backspace to join it to the one above —
      * repeated, each round only while text is left (Stop's returned prompt, f49af50a r2). One round otherwise.
      */
-    private async emptyBox(sessionId: string, rounds = 1): Promise<boolean> {
+    private async emptyBox(sessionId: string, rounds = 1, allowed?: () => boolean): Promise<boolean> {
+        const refused = (): boolean => this.refusal(sessionId) !== null || (allowed !== undefined && !allowed())
         for (let round = 0; round < rounds; round++) {
-            if (this.refusal(sessionId)) return false
+            if (refused()) return false
             if (round > 0) {
                 await this.deps.mirror.flush(sessionId)
                 if (!this.deps.mirror.inputBox(sessionId)?.typed.trim()) return true
                 // asked again after the await: a drop during the flush must not send these keys to this Mac (review)
-                if (this.refusal(sessionId)) return false
+                if (refused()) return false
                 this.deps.writeInput(sessionId, BACKSPACE)
             }
             for (const key of CLEAR_INPUT_KEYS) this.deps.writeInput(sessionId, key)
@@ -1402,20 +1458,28 @@ export class ConversationService {
         if (agentOf(info) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
         const entry = this.entry(sessionId)
+        const conversation = info?.cliSessionId ?? null
         try {
-            await this.refreshScreen(sessionId, entry, true)
-            const blocked = this.blockedReason(sessionId, entry)
-            if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
-            if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
-            if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
-            if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
-            if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
-            const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
-            this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
-            return { status: 'placed' }
+            return await this.inLane(sessionId, () => this.placeDraftInLane(sessionId, entry, text, sender, conversation))
         } finally {
             this.dropIfIdle(sessionId, entry)
         }
+    }
+
+    private async placeDraftInLane(sessionId: string, entry: Watched, text: string, sender: ChatSender | null, conversation: string | null): Promise<DraftToTerminalResult> {
+        if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'refused', reason: 'not_running' }
+        const info = this.deps.session(sessionId)
+        if (agentOf(info) !== 'claude' || !sameStoredConversation(conversation, info?.cliSessionId ?? null)) return { status: 'refused', reason: 'no_agent' }
+        await this.refreshScreen(sessionId, entry, true)
+        const blocked = this.blockedReason(sessionId, entry)
+        if (blocked?.status === 'rejected' && blocked.reason === 'awaiting_input') return { status: 'refused', reason: 'awaiting_input' }
+        if (blocked?.status === 'rejected' && blocked.reason === 'input_busy') return { status: 'busy', ...(blocked.draft !== undefined ? { draft: blocked.draft } : {}) }
+        if ((await this.agentInFront(sessionId)) === null) return { status: 'refused', reason: 'no_agent' }
+        if (sender && !sender.allowed()) return { status: 'refused', reason: 'revoked' }
+        if (this.refusal(sessionId)) return { status: 'refused', reason: 'not_running' }
+        const paste = text.includes('\n') || text.length > TYPED_LINE_MAX
+        this.deps.writeInput(sessionId, paste ? `\x1b[200~${text}\x1b[201~` : text)
+        return { status: 'placed' }
     }
 
     /**
@@ -1426,22 +1490,31 @@ export class ConversationService {
         const sender = senderOf(from)
         if (agentOf(this.deps.session(sessionId)) !== 'claude') return { status: 'unsupported' }
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
+        const conversation = this.deps.session(sessionId)?.cliSessionId ?? null
+        return this.inLane(sessionId, () => this.takeTerminalDraftInLane(sessionId, sender, conversation, returned))
+    }
+
+    private async takeTerminalDraftInLane(sessionId: string, sender: ChatSender | null, conversation: string | null, returned?: string): Promise<DraftFromTerminalResult> {
+        const info = this.deps.session(sessionId)
+        if (agentOf(info) !== 'claude' || !this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) return { status: 'empty' }
+        if (!sameStoredConversation(conversation, info?.cliSessionId ?? null) || (await this.agentInFront(sessionId)) === null) return { status: 'left', reason: 'kept' }
         await this.deps.mirror.flush(sessionId)
         const box = this.deps.mirror.inputBox(sessionId)
         if (!box || (!box.typed.trim() && !box.clipped)) return { status: 'empty' }
+        const allowed = sender ? () => sender.allowed() : undefined
         // Stop's prompt back in the box (f49af50a r2): a long one wraps over rows, a pasted one shows as «[Pasted text
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
         // when the box holds just them, the box empties and the whole message comes back.
         // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
         if (returned?.trim() && (holdsReturnedPrompt(box, returned) || holdsReturnedPrompt(box, withThreadBrief(returned)))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
-            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS))) return { status: 'left', reason: 'not_cleared' }
+            if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
             return { status: 'moved', text: returned.replace(/\s+$/, '') }
         }
         const draft = clearableDraft(box)
         if (draft === null) return { status: 'left', reason: box.clipped || (box.typedRows ?? 0) > 1 ? 'several_lines' : 'kept' }
         if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
-        if (!(await this.emptyBox(sessionId))) return { status: 'left', reason: 'not_cleared' }
+        if (!(await this.emptyBox(sessionId, 1, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
         return { status: 'moved', text: draft }
     }
 
@@ -1505,14 +1578,15 @@ export class ConversationService {
         // agent waits on, whatever its words above it say (f7bff999 — «(esc to interrupt)» in them hid the card).
         // agy's and OpenCode's dialogs have no card reader yet: none, and the chat says to answer in the terminal.
         entry.prompt = readsOnly(reading) ? null : readPrompt(screen, agent ?? 'claude')
-        entry.working = entry.prompt === null && screenShowsBusy(screen)
+        const asked = mirror.asksQuestion?.(sessionId)
+        entry.working = entry.prompt === null && asked !== true && screenShowsBusy(screen)
         entry.screenMode = screenAgentMode(screen)
         entry.background = screenBackground(screen)
         entry.suggestion = chatSuggestion(mirror.inputBox(sessionId), {
             agent,
             working: entry.working,
             // a question without a card (one the Chat cannot read) still has no box to fill
-            asking: entry.prompt !== null || (mirror.asksQuestion ? mirror.asksQuestion(sessionId) : mirror.showsAwaitingInput(sessionId))
+            asking: entry.prompt !== null || (asked ?? mirror.showsAwaitingInput(sessionId))
         })
         // any read can be the one a view gets (getConversation reads too): a change it sees is announced
         // here, or the next poll compares two equal states and the view keeps a card already answered
@@ -1523,7 +1597,7 @@ export class ConversationService {
     /** Bumps the revision when what views show (conversation id, working, mode, menu, suggestion, queue) changed. */
     private noteState(sessionId: string, entry: Watched): void {
         const unsent = (this.unsent.get(sessionId) ?? []).map((row) => `${row.id}:${row.message}`)
-        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent])
+        const key = JSON.stringify([this.deps.session(sessionId)?.cliSessionId ?? null, entry.working, entry.screenMode ?? null, entry.background ?? null, entry.prompt?.signature ?? null, entry.suggestion ?? null, entry.queue.map((message) => message.id), unsent, entry.queue.length > 0 ? (entry.queueHeld?.reason ?? null) : null])
         if (key === entry.lastKey) return
         entry.lastKey = key
         this.bump(sessionId, entry)
@@ -1575,8 +1649,15 @@ export class ConversationService {
         if (this.watched.size === 0) this.stopTimer()
     }
 
+    private holdQueue(sessionId: string, entry: Watched, held: { reason: string; message: string } | undefined): void {
+        if (entry.queueHeld?.reason === held?.reason && entry.queueHeld?.message === held?.message) return
+        entry.queueHeld = held
+        this.noteState(sessionId, entry)
+    }
+
     /** Sends the first queued message once the turn is over and the screen has been quiet. */
     private async drainQueue(sessionId: string, entry: Watched): Promise<void> {
+        if (entry.queueHeld && (entry.queue.length === 0 || entry.working || entry.prompt)) this.holdQueue(sessionId, entry, undefined)
         if (entry.queue.length === 0 || entry.sending || entry.working || entry.prompt) return
         if (Date.now() - (entry.shownChangedAt ?? this.deps.mirror.lastOutputAt(sessionId)) < QUEUE_QUIET_MS) return
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) {
@@ -1587,10 +1668,16 @@ export class ConversationService {
         if (this.lanes.has(sessionId)) return
         await this.inLane(sessionId, async () => {
             await this.refreshScreen(sessionId, entry, true)
-            if (entry.queue.length === 0 || entry.working || entry.prompt || this.blockedReason(sessionId, entry)) return
+            const blocked = entry.queue.length === 0 || entry.working || entry.prompt ? null : this.blockedReason(sessionId, entry)
+            this.holdQueue(sessionId, entry, blocked?.status === 'rejected' ? { reason: blocked.reason, message: blocked.message } : undefined)
+            if (entry.queue.length === 0 || entry.working || entry.prompt || blocked) return
             // the agent exited (only its shell left) or another program took its place: what was
             // written for it would run as a command there — dropped, never typed
             const front = await this.agentInFront(sessionId)
+            if (await this.stillStarting(sessionId, entry, front)) {
+                this.holdQueue(sessionId, entry, { reason: AGENT_STARTING.reason, message: AGENT_STARTING.message })
+                return
+            }
             // also what a device sent and lost access to since (revoked after its revoke hook ran)
             // (one that lost its sender's access is dropped, not kept for others to send)
             const kept: QueueItem[] = []
@@ -1693,6 +1780,11 @@ function holdsReturnedPrompt(box: { typed: string; clipped?: boolean }, returned
     if (!typed) return false
     if (typed === squash(returned)) return true
     return DRAFT_PLACEHOLDER_ONLY.test(typed)
+}
+
+/** The conversation a draft was meant for is still the session's: an id found meanwhile (none stored yet) is the same one. */
+function sameStoredConversation(before: string | null, now: string | null): boolean {
+    return before === null || now === null || before === now
 }
 
 function clearableDraft(box: { typed: string; clipped?: boolean; typedRows?: number } | null): string | null {

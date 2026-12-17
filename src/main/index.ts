@@ -16,7 +16,7 @@ import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
-import { TerminalManager } from './TerminalManager'
+import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
@@ -792,6 +792,7 @@ let pluginManager: PluginManager | null = null
 
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
     store,
     terminals: terminalManager,
@@ -1137,6 +1138,11 @@ const conversationService = new ConversationService({
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
+    agentAgeSeconds: (id, group) => (sessionById(id)?.remote ? Promise.resolve(null) : processAgeSeconds(group)),
+    shellAgeSeconds: (id) => {
+        const pid = sessionById(id)?.remote ? undefined : terminalManager.shellPid(id)
+        return pid === undefined ? Promise.resolve(null) : processAgeSeconds(String(pid))
+    },
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
