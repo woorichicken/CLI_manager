@@ -148,6 +148,9 @@ test.describe('T19 Control API input and discovery', () => {
         const { api, open, wait } = await connect()
         const plain = await open('mock-plain')
         await wait(plain.session.id)
+        // A quiet login shell can satisfy /wait before the mock has put the PTY in raw mode.
+        await expect.poll(async () => screenOf(await api<ApiOutput>('GET', `/v1/sessions/${plain.session.id}/output`)),
+            { timeout: 15_000 }).toContain('agent-mock ready')
         await api('POST', `/v1/sessions/${plain.session.id}/input`, { keys: ['escape'] })
         await api('POST', `/v1/sessions/${plain.session.id}/input`, { text: 'after escape' })
         expect(screenOf(await wait(plain.session.id))).toContain('ANSWER[1]: after escape')
