@@ -981,5 +981,9 @@ function start() {
     process.stdin.on('data', feed)
     process.stdout.on('resize', draw)
 }
-if (START_DELAY_MS > 0) setTimeout(start, START_DELAY_MS)
-else start()
+if (START_DELAY_MS > 0) {
+    // T507 needs the agent to own the terminal, before it has drawn even one row.
+    const signal = process.env.CHAT_MOCK_STARTING_FILE
+    if (signal) fs.writeFileSync(signal, String(process.pid), { flag: 'wx' })
+    setTimeout(start, START_DELAY_MS)
+} else start()

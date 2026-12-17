@@ -284,19 +284,30 @@ for (const agent of ['claude', 'codex'] as const) {
             await runCase('question-card', async () => {
                 await idle()
                 const card = root().getByTestId('chat-prompt-card')
+                const customAnswer = async (text: string): Promise<void> => {
+                    if (screen === 'phone') {
+                        // These two mocks offer a single choice with an optional custom answer.
+                        await expect(card.getByTestId('chat-prompt-custom-input')).toHaveCount(0)
+                        await expect(composer()).toHaveAttribute('placeholder', 'Tap an option, or type your answer')
+                        await expect(composer()).toHaveValue('')
+                        await send(text)
+                        await expect(composer()).toHaveValue('')
+                    } else {
+                        await card.getByTestId('chat-prompt-custom-input').fill(text)
+                        await press(card.getByTestId('chat-prompt-custom-send'))
+                    }
+                }
                 if (agent === 'claude') {
                     await send('QUESTION')
                     await expect(card).toHaveAttribute('data-kind', 'question', { timeout: 10_000 })
-                    await card.getByTestId('chat-prompt-custom-input').fill('초록')
-                    await press(card.getByTestId('chat-prompt-custom-send'))
+                    await customAnswer('초록')
                     await waitForBufferText(page, id, 'CHOSE: custom 초록', 10_000)
                 } else {
                     await send('ASKCX')
                     await expect(card.getByTestId('chat-prompt-question')).toHaveText('Which color?', { timeout: 10_000 })
                     await press(card.getByTestId('chat-prompt-option').filter({ hasText: /Blue/ }))
                     await expect(card.getByTestId('chat-prompt-question')).toHaveText('Which size?', { timeout: 10_000 })
-                    await card.getByTestId('chat-prompt-custom-input').fill('Medium please')
-                    await press(card.getByTestId('chat-prompt-custom-send'))
+                    await customAnswer('Medium please')
                     await waitForBufferText(page, id, 'CHOSE: ask color=Blue; size=None of the above (note: Medium please)', 10_000)
                 }
                 await expect(card).toHaveCount(0, { timeout: 10_000 })
@@ -308,10 +319,11 @@ for (const agent of ['claude', 'codex'] as const) {
                 await send(agent === 'claude' ? 'ASK' : 'APPROVE')
                 await expect(card).toBeVisible({ timeout: 10_000 })
                 await expect(card).toHaveAttribute('data-answerable', 'true')
+                const kind = await card.getAttribute('data-kind')
                 await press(card.locator('[data-testid="chat-prompt-option"][data-index="0"]'))
                 await waitForBufferText(page, id, agent === 'claude' ? 'CHOSE: Yes' : 'CHOSE: option y', 10_000)
                 await expect(card).toHaveCount(0, { timeout: 10_000 })
-                return `card kind ${await card.getAttribute('data-kind').catch(() => 'gone')}`
+                return `card kind ${kind}`
             })
 
             await runCase('slash-menu', async () => {
