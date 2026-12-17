@@ -92,12 +92,20 @@ function codexRollouts(cwd: string): string[] {
 function codexUserTexts(cwd: string): string[] {
     const texts: string[] = []
     for (const file of codexRollouts(cwd)) {
+        const events: string[] = []
+        const items: string[] = []
         for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
             if (!line) continue
-            let record: { type?: string; payload?: { type?: string; message?: string } }
+            let record: { type?: string; payload?: { type?: string; role?: string; message?: unknown; content?: Array<{ type?: string; text?: string }> } }
             try { record = JSON.parse(line) } catch { continue }
-            if (record.type === 'event_msg' && record.payload?.type === 'user_message' && typeof record.payload.message === 'string') texts.push(record.payload.message)
+            const payload = record.payload
+            if (record.type === 'event_msg' && payload?.type === 'user_message' && typeof payload.message === 'string') events.push(payload.message)
+            if (record.type === 'response_item' && payload?.type === 'message' && payload.role === 'user') {
+                const text = (payload.content ?? []).filter((part) => part.type === 'input_text' && part.text).map((part) => part.text).join('\n')
+                if (text && !text.trimStart().startsWith('<')) items.push(text)
+            }
         }
+        texts.push(...(events.length ? events : items))
     }
     return texts
 }
