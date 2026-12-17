@@ -13,6 +13,8 @@ import { APP_ROOT } from './helpers'
 import { serializeTerminal } from '../../src/shared/terminalSnapshot'
 import { restoredHistoryMarker } from '../../src/main/restoredHistoryMarker'
 
+const SOCKET_NAME_LIMIT = 103
+
 /**
  * T404 — the eighth follow-up of the terminal daemon (12-07): the decisions a person left open, made (Orca 04039cd —
  * MIT, Copyright (c) 2026 Lovecast Inc.). Electron-less, as T401.
@@ -638,9 +640,17 @@ test.describe('QA-06: the socket folder removed while the daemon runs (qa G20d �
         const userData = path.join(tempDir('long'), 'x'.repeat(60), 'y'.repeat(40))
         fs.mkdirSync(userData, { recursive: true })
         const paths = ptyDaemonPaths(userData)
-        expect(paths.socket.startsWith(os.tmpdir()), 'relocated').toBe(true)
-        dirs.push(path.dirname(paths.socket))
+        const folder = path.dirname(paths.socket)
+        expect(paths.socket.startsWith(userData), 'moved out of the user data folder').toBe(false)
+        expect(Buffer.byteLength(paths.socket), 'within the socket name limit').toBeLessThanOrEqual(SOCKET_NAME_LIMIT)
+        const tmpFits = Buffer.byteLength(path.join(os.tmpdir(), 'climanager-pty-000000000000', protocol.socketFileName())) <= SOCKET_NAME_LIMIT
+        if (tmpFits) expect(path.dirname(folder), 'a temp directory that fits keeps the socket there').toBe(os.tmpdir())
+        dirs.push(folder)
         await removeFolderAndTakeOver(userData, (p) => path.dirname(p.socket))
+        const stat = fs.lstatSync(folder)
+        expect(stat.isDirectory() && !stat.isSymbolicLink(), 'a real folder').toBe(true)
+        expect(stat.uid).toBe(process.getuid!())
+        expect(stat.mode & 0o777).toBe(0o700)
     })
 
     test('the whole daemon folder removed (socket, token, daemon.pid): put back, same shell', async () => {
