@@ -134,14 +134,6 @@
     background: var(--ph-bg-59-130-246-025);
     color: var(--text-white);
 }
-/*
- * The session header at 390 (talk-agent-viz decision, 12-03): Chat | Terminal are icons only, as the Mac header (d5efaf86),
- * so Memo and Related get a finger's width and the name keeps its room. Kept here, beside the button that needed it.
- */
-.phone-header .phone-memo-button,
-.phone-header .phone-related-button {
-    width: 44px;
-}
 .phone-header .phone-lens button {
     width: 44px;
     height: 34px;

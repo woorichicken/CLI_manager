@@ -185,6 +185,19 @@ test('T497 app: the header says the state in words, and «Reconnecting» stays i
     await expect(phone.getByTestId('phone-header-status')).toHaveText('Needs you', { timeout: 10_000 })
 
     await tapAt(cdp, phone, phone.getByTestId('phone-menu-button'))
+    // the settings menu opened in the drawer (86vw over a session) stays inside the drawer — on a borrowed Galaxy M15 it
+    // ran off the left edge, cutting the Light/Dark switch and the checkboxes
+    await tapAt(cdp, phone, phone.getByTestId('phone-settings-button'))
+    const inDrawer = await phone.getByTestId('phone-settings-menu').evaluate((menu) => {
+        const box = menu.getBoundingClientRect()
+        const drawer = document.querySelector('[data-testid="phone-sidebar"]')!.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.left + 6, box.top + box.height / 2)
+        return { left: box.left >= drawer.left, right: box.right <= drawer.right + 1, onTop: hit !== null && menu.contains(hit) }
+    })
+    expect(inDrawer).toEqual({ left: true, right: true, onTop: true })
+    await shot(phone, 'drawer-settings')
+    await tapAt(cdp, phone, phone.getByTestId('phone-settings-button'))
+    await expect(phone.getByTestId('phone-settings-menu')).toHaveCount(0)
     await tapAt(cdp, phone, phone.locator(row(LONG)))
     await expect(phone.getByTestId('phone-session')).toHaveAttribute('data-session-id', LONG, { timeout: 10_000 })
     await expect(phone.getByTestId('phone-session-title')).toHaveText(LONG_NAME)

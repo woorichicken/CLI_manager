@@ -1828,3 +1828,15 @@ html[data-phone-theme='light'] .chat-view[data-touch] [data-testid='chat-work-bl
 html[data-phone-theme='light'] .chat-view[data-touch] [data-testid='chat-work-block'] .chat-tool-head {
     min-height: 40px;
 }
+
+.phone-sidebar-head {
+    position: relative;
+}
+.phone-sidebar-head .phone-alerts {
+    position: static;
+}
+.phone-sidebar-head .phone-menu {
+    right: 8px;
+    top: calc(100% - 4px);
+    max-width: calc(100% - 16px);
+}

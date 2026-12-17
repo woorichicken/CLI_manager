@@ -226,6 +226,20 @@ test('T500 app: the tab bar, the session header, and the Map (Around · All)', a
     await expect(phone.getByTestId('phone-session-more-menu')).toBeVisible()
     await expect(phone.getByTestId('phone-memo-button')).toBeVisible()
     await expect(phone.getByTestId('phone-related-button')).toBeVisible()
+    // every item is one line at the menu's width with its icon drawn — the header's old 44px button rule once squeezed them
+    const items = await phone.getByTestId('phone-session-more-menu').locator('[role="menuitem"]').evaluateAll((nodes) =>
+        nodes.map((node) => {
+            const box = node.getBoundingClientRect()
+            const icon = node.querySelector('svg')?.getBoundingClientRect()
+            return { width: box.width, height: box.height, icon: icon ? icon.width : 0 }
+        })
+    )
+    expect(items.length).toBe(2)
+    for (const item of items) {
+        expect(item.width).toBeGreaterThan(150)
+        expect(item.height).toBeLessThan(60)
+        expect(item.icon).toBeGreaterThan(10)
+    }
     await shot(phone, 'session-more')
     await tap(cdp, phone, '[data-testid="phone-memo-button"]')
     await expect(phone.getByTestId('phone-session-more-menu')).toHaveCount(0)
