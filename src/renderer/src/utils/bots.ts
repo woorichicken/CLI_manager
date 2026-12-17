@@ -1,5 +1,5 @@
 import type { Checklist, ChecklistItem, SessionScreenState } from '../../../shared/types'
-import { isBotName, itemState, type BotView, type ItemState } from '../../../shared/bots'
+import { isBotName, itemState, OPEN_ITEM_STATES, type BotView, type ItemState } from '../../../shared/bots'
 
 /** Needs you rows shown before «Show N more» (Orca's needs-you-fold, MIT @04039cd44a). */
 export const NEEDS_YOU_CAP = 5
@@ -79,11 +79,9 @@ export function foldNeedsYou<T>(rows: readonly T[], expanded: boolean): { visibl
     return { visible: rows.slice(0, NEEDS_YOU_CAP), hidden: rows.length - NEEDS_YOU_CAP }
 }
 
-const OPEN_COUNTED: readonly ItemState[] = ['working', 'waiting', 'planned']
-
-/** A bot's open work: working · waiting · planned (needs_you is in Needs you; done and canceled are closed). */
+/** A bot's open items — the API's count (`BotView.openItems`, OPEN_ITEM_STATES): all but done and canceled. */
 export function openItemCount(items: readonly BotItemRef[], bot: string): number {
-    return items.filter((row) => row.bot === bot && OPEN_COUNTED.includes(row.state)).length
+    return items.filter((row) => row.bot === bot && OPEN_ITEM_STATES.includes(row.state)).length
 }
 
 /** A bot's Up next: what it is working on, then what is planned — each in checklist order. */

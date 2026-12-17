@@ -13,6 +13,8 @@ import { BotNeedsYou } from './BotNeedsYou'
 import { BotCard, type BotCardModel } from './BotCard'
 import { NewBotForm } from './NewBotForm'
 
+const CARD_MIN_WIDTH_PX = 260
+
 interface BotsPageProps {
     /** In front of the sessions; behind, it stays mounted and reads nothing. */
     active: boolean
@@ -43,6 +45,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
     const { bots, root: botsRoot, reload } = useBots(active)
     const { statuses } = useAllSessionScreenStatuses(active)
     const [creating, setCreating] = useState(false)
+    const newButton = useRef<HTMLButtonElement>(null)
 
     const sessions = useMemo(() => workspaces.flatMap((workspace) => workspace.sessions ?? []), [workspaces])
     const sessionById = useMemo(() => new Map<string, TerminalSession>(sessions.map((session) => [session.id, session])), [sessions])
@@ -77,9 +80,21 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
         }
     }, [])
     const peekSession = peekId ? sessionById.get(peekId) ?? null : null
+    const closePeek = useCallback(() => {
+        setPeekId((current) => {
+            if (current) {
+                const id = CSS.escape(current)
+                window.requestAnimationFrame(() => {
+                    const opener = root.current?.querySelector<HTMLElement>(`[data-bot-card-session="${id}"] [data-bot-card-session-name]`)
+                    ;(opener ?? root.current)?.focus()
+                })
+            }
+            return null
+        })
+    }, [])
     useEffect(() => {
-        if (peekId && !peekSession) setPeekId(null)
-    }, [peekId, peekSession])
+        if (peekId && !peekSession) closePeek()
+    }, [peekId, peekSession, closePeek])
     useEffect(() => {
         if (!active) setPeekId(null)
     }, [active])
@@ -93,7 +108,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
 
     usePageTabFocus(root, active)
     // Esc on the page: the panel first, then back to the session tab (a layer open elsewhere keeps its Esc)
-    usePageTabEscape(root, active, () => (peekId ? setPeekId(null) : onBack()))
+    usePageTabEscape(root, active, () => (peekId ? closePeek() : onBack()))
 
     return (
         <div
@@ -113,6 +128,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
                 </div>
                 <button
                     type="button"
+                    ref={newButton}
                     data-bots-new
                     onClick={() => setCreating(true)}
                     disabled={creating}
@@ -134,6 +150,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
                                 onDone={(made) => {
                                     setCreating(false)
                                     if (made) reload()
+                                    window.requestAnimationFrame(() => newButton.current?.focus())
                                 }}
                             />
                         )}
@@ -146,7 +163,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
                             </div>
                         )}
                         {cards.length > 0 && (
-                            <section data-bots-cards className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
+                            <section data-bots-cards className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${CARD_MIN_WIDTH_PX}px, 100%), 1fr))` }}>
                                 {cards.map((card) => <BotCard key={card.name} bot={card} onSession={onSession} />)}
                             </section>
                         )}
@@ -158,7 +175,7 @@ export function BotsPage({ active, workspaces, onShowSession, onClose, onBack, f
                         state={stateOf(peekSession.id) ?? 'idle'}
                         fontSize={fontSize}
                         preferences={chatPreferences}
-                        onClose={() => setPeekId(null)}
+                        onClose={closePeek}
                         onGoToSession={(id) => onSession(id, true)}
                         onRename={onRenameSession}
                         onSessionLink={onSessionLink}

@@ -32,6 +32,12 @@ export function NewBotForm({ root, taken, onDone }: NewBotFormProps): React.Reac
         <form
             data-bots-new-form
             onSubmit={(event) => { event.preventDefault(); void create() }}
+            onKeyDown={(event) => {
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                event.stopPropagation()
+                onDone(false)
+            }}
             className="rounded-[7px] border border-blue-400/30 bg-blue-500/[0.04] p-3 space-y-2"
         >
             <div className="text-xs text-gray-200">New bot</div>

@@ -64,10 +64,10 @@ test.describe('items', () => {
         expect(botItems([])).toEqual([])
     })
 
-    test('open counts working, waiting and planned — not needs_you, done or canceled', () => {
+    test('open is the API\'s count (OPEN_ITEM_STATES): working, waiting, planned and needs_you — not done or canceled', () => {
         const rows = botItems(lists)
-        expect(openItemCount(rows, 'scribe')).toBe(6)
-        expect(openItemCount(rows, 'triage')).toBe(0)
+        expect(openItemCount(rows, 'scribe')).toBe(7)
+        expect(openItemCount(rows, 'triage')).toBe(1)
         expect(openItemCount(rows, 'nobody')).toBe(0)
     })
 

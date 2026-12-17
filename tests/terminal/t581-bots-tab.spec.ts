@@ -163,7 +163,11 @@ test.describe('T581 Bots tab', () => {
         const triage = bots.locator('[data-bot-card="triage"]')
         await expect(scribe.locator('[data-bot-card-session]')).toHaveAttribute('data-bot-card-session', scribeSession)
         await expect(scribe).not.toHaveAttribute('data-state', 'asleep')
-        await expect(scribe.locator('[data-bot-card-open]')).toHaveText('5 open')
+        // open is the API's count (OPEN_ITEM_STATES — needs_you included): five of work and four questions
+        await expect(scribe.locator('[data-bot-card-open]')).toHaveText('9 open')
+        await expect(triage.locator('[data-bot-card-open]')).toHaveText('3 open')
+        const listed = (await api<{ bots: Array<{ name: string; openItems: number }> }>('GET', '/v1/bots')).json.bots
+        expect(Object.fromEntries(listed.map((b) => [b.name, b.openItems]))).toEqual({ scribe: 9, triage: 3 })
         await expect(scribe.locator('[data-bot-card-needs]')).toHaveText('4 needs you')
         expect(await scribe.locator('[data-bot-up-next]').evaluateAll((rows) => rows.map((row) => row.textContent))).toEqual(['Write notes#1', 'Plan release#2', 'Tidy docs#3'])
         await expect(triage).toHaveAttribute('data-state', 'asleep')
@@ -199,7 +203,13 @@ test.describe('T581 Bots tab', () => {
         await expect(bots.locator('[data-bots-need]')).toHaveCount(6)
         await expect.poll(() => outputOf(scribeSession), { timeout: 30_000 }).toContain('[Item #3 «Q3 item» answered] Yes')
 
-        // Wake… on triage: one line, not empty
+        // Wake… on triage: one line, not empty; Esc with words in it closes the form, not the tab
+        await triage.locator('[data-bot-wake]').click()
+        await triage.locator('[data-bot-wake-input]').fill('never mind')
+        await page.keyboard.press('Escape')
+        await expect(triage.locator('[data-bot-wake-form]')).toHaveCount(0)
+        await expect(bots).toHaveAttribute('data-active', 'true')
+        expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-bot-wake'))).toBe(true)
         await triage.locator('[data-bot-wake]').click()
         await expect(triage.locator('[data-bot-wake-send]')).toBeDisabled()
         await triage.locator('[data-bot-wake-input]').fill('look at the queue')
@@ -216,14 +226,32 @@ test.describe('T581 Bots tab', () => {
         await expect.poll(() => readConfig(c.userDataDir).checklists.find((l: any) => l.id === questionsId).items[1].answer?.text, { timeout: 10_000 }).toBe('the red one')
         await expect.poll(() => outputOf(triageSession), { timeout: 60_000 }).toContain('[Item #2 «Q2 item» answered] the red one')
 
-        // a click on scribe's session: beside the tab; Esc closes the panel first, then leaves the tab
+        // a click on scribe's session: beside the tab; Esc closes the panel first and the keys go back to the name
+        const opener = async (id: string): Promise<boolean> =>
+            page.evaluate((sid) => document.activeElement?.closest(`[data-bot-card-session="${sid}"]`) !== null && document.activeElement?.hasAttribute('data-bot-card-session-name') === true, id)
         await scribe.locator('[data-bot-card-session-name]').click()
         await expect(page.locator(`[data-session-peek="${scribeSession}"]`)).toBeVisible({ timeout: 10_000 })
         await expect(bots).toHaveAttribute('data-active', 'true')
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `t581-${LABEL}-peek-1280.png`) })
-        await scribe.locator('[data-bot-card-name]').click()
         await page.keyboard.press('Escape')
         await expect(page.locator(`[data-session-peek="${scribeSession}"]`)).toHaveCount(0)
+        await expect(bots).toHaveAttribute('data-active', 'true')
+        await expect.poll(() => opener(scribeSession)).toBe(true)
+        // ✕ in the panel: the same
+        await scribe.locator('[data-bot-card-session-name]').click()
+        await page.locator(`[data-session-peek="${scribeSession}"] [data-testid="chat-thread-panel-close"]`).click()
+        await expect(page.locator(`[data-session-peek="${scribeSession}"]`)).toHaveCount(0)
+        await expect.poll(() => opener(scribeSession)).toBe(true)
+        // the session behind the panel ends: the panel goes and the keys stay on the page, not the body
+        await triage.locator('[data-bot-card-session-name]').click()
+        await expect(page.locator(`[data-session-peek="${triageSession}"]`)).toBeVisible({ timeout: 10_000 })
+        expect((await api('DELETE', `/v1/sessions/${triageSession}`)).status).toBe(200)
+        await expect(page.locator(`[data-session-peek="${triageSession}"]`)).toHaveCount(0, { timeout: 10_000 })
+        await expect(triage).toHaveAttribute('data-state', 'asleep')
+        await expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement?.closest('[data-bots-page]') !== null)).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(bots).not.toHaveAttribute('data-active', 'true')
+        await page.locator('[data-page-tab="app:bots"]').click()
         await expect(bots).toHaveAttribute('data-active', 'true')
 
         // Open session: the session in front, the tab behind — and behind it lists nothing
@@ -258,18 +286,36 @@ test.describe('T581 Bots tab', () => {
         expect(c.pageErrors).toEqual([])
     })
 
-    test('no bots: the empty state and New bot… make one in the bots folder', async () => {
+    test('no bots: the empty state and New bot…; 390 wide without overflow; the status poller follows the tab as the Board\'s', async () => {
         test.setTimeout(120_000)
         const home = tempDir('climanger-t581e-home-')
         const person = tempDir('climanger-t581e-person-')
         ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T581E', path: person, sessions: [{ id: 't581e', name: 'Shell' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: home }
         })
-        const { page } = ctx
+        const { page, app } = ctx
+        const c = ctx
+        await resizeMainWindow(app, 1280, 800)
+        const ticks = () => c.app.evaluate(() => ((globalThis as { __sessionScreenStatusTicks?: unknown[] }).__sessionScreenStatusTicks ?? []).length)
+        const before = await ticks()
+        await page.waitForTimeout(2200)
+        expect(await ticks(), 'no poller before the tab (the sidebar setting is off)').toBe(before)
         await page.locator('[data-bots-button]').click()
         const bots = page.locator('[data-bots-page]')
         await expect(bots.locator('[data-bots-empty]')).toBeVisible({ timeout: 10_000 })
         await expect(bots.locator('[data-bots-needs-you]')).toHaveCount(0)
+        // Esc with a name typed closes the form (not the tab) and the keys go back to New bot…
+        await bots.locator('[data-bots-new]').click()
+        await bots.locator('[data-bots-new-name]').fill('draft')
+        await page.keyboard.press('Escape')
+        await expect(bots.locator('[data-bots-new-form]')).toHaveCount(0)
+        await expect(bots).toHaveAttribute('data-active', 'true')
+        await expect.poll(() => page.evaluate(() => document.activeElement?.hasAttribute('data-bots-new'))).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(bots).not.toHaveAttribute('data-active', 'true')
+        await page.locator('[data-bots-button]').click()
+        await expect(bots).toHaveAttribute('data-active', 'true')
         await bots.locator('[data-bots-new]').click()
         const name = bots.locator('[data-bots-new-name]')
         await name.fill('Bad Name')
@@ -280,6 +326,43 @@ test.describe('T581 Bots tab', () => {
         await expect(bots.locator('[data-bot-card="helper"]')).toBeVisible({ timeout: 10_000 })
         await expect(bots.locator('[data-bots-empty]')).toHaveCount(0)
         expect(fs.existsSync(path.join(home, 'bots', 'helper', 'SOUL.md'))).toBe(true)
+
+        // a question for helper, then 390 wide with the sidebar closed: nothing runs off the right
+        await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        const api = apiFor(home)
+        const made = await api('POST', '/v1/checklists', { title: 'T581 narrow', items: [{ text: 'A long item title that has to fit a narrow window', assignee: 'bot:helper' }] })
+        expect((await api('POST', `/v1/checklists/${made.json.checklist.id}/items/1`, { ask: { text: 'Which of the two?', replies: ['The first', 'The second'] } })).status).toBe(200)
+        await expect(bots.locator('[data-bots-need]')).toHaveCount(1, { timeout: 10_000 })
+        await resizeMainWindow(app, 390, 800)
+        await page.locator('button[title^="Close Sidebar"]').first().click()
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(390)
+        const narrow = await page.evaluate(() => {
+            const scroll = document.querySelector<HTMLElement>('[data-bots-scroll]')!
+            const box = scroll.getBoundingClientRect()
+            const parts = Array.from(document.querySelectorAll<HTMLElement>('[data-bot-card], [data-bots-need], [data-bots-cards]'))
+            return { scroll: scroll.scrollWidth <= scroll.clientWidth + 1, inside: parts.every((el) => el.getBoundingClientRect().right <= box.right + 1), page: document.documentElement.scrollWidth <= innerWidth }
+        })
+        expect(narrow).toEqual({ scroll: true, inside: true, page: true })
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `t581-${LABEL}-bots-390.png`) })
+
+        // the poller runs while the tab is open — in front and behind, the Board's and the Map's rule (decision 0017:
+        // a turn that ends while it is off is never seen ending) — and stops when the tab closes
+        const open = await ticks()
+        await page.waitForTimeout(2200)
+        expect(await ticks(), 'runs in front').toBeGreaterThan(open)
+        await bots.locator('[data-bots-count]').click()
+        await page.keyboard.press('Escape')
+        await expect(bots).not.toHaveAttribute('data-active', 'true')
+        const behind = await ticks()
+        await page.waitForTimeout(2200)
+        expect(await ticks(), 'runs behind, as the Board and the Map').toBeGreaterThan(behind)
+        await resizeMainWindow(app, 1280, 800)
+        await page.locator('[data-page-tab-close="app:bots"]').click()
+        await expect(page.locator('[data-page-tab="app:bots"]')).toHaveCount(0)
+        await page.waitForTimeout(1200)
+        const closed = await ticks()
+        await page.waitForTimeout(2200)
+        expect(await ticks(), 'stops with the tab').toBe(closed)
         expect(ctx.pageErrors).toEqual([])
     })
 })

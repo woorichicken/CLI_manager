@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Bot, FolderOpen, Moon, SquareArrowOutUpRight, Sunrise } from 'lucide-react'
 import { pressAction } from '../../utils/sessionPeek'
 import { hasPrimaryModifier } from '../../utils/platform'
@@ -35,6 +35,13 @@ export function BotCard({ bot, onSession }: BotCardProps): React.ReactElement {
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState<string | null>(null)
+    const wakeButton = useRef<HTMLButtonElement>(null)
+    const closeForm = (): void => {
+        setWaking(false)
+        setPrompt('')
+        setMessage(null)
+        window.requestAnimationFrame(() => wakeButton.current?.focus())
+    }
 
     const wake = async (): Promise<void> => {
         const problem = wakePromptProblem(prompt)
@@ -103,7 +110,7 @@ export function BotCard({ bot, onSession }: BotCardProps): React.ReactElement {
                         <SquareArrowOutUpRight size={11} /> Open session
                     </button>
                 ) : (
-                    <button type="button" data-bot-wake className={BUTTON} disabled={busy} onClick={() => { setWaking((open) => !open); setMessage(null) }} aria-expanded={waking}>
+                    <button ref={wakeButton} type="button" data-bot-wake className={BUTTON} disabled={busy} onClick={() => { setWaking((open) => !open); setMessage(null) }} aria-expanded={waking}>
                         <Sunrise size={11} /> Wake…
                     </button>
                 )}
@@ -119,6 +126,12 @@ export function BotCard({ bot, onSession }: BotCardProps): React.ReactElement {
                         value={prompt}
                         onChange={(event) => { setPrompt(event.target.value); setMessage(null) }}
                         onKeyDown={(event) => {
+                            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                                event.preventDefault()
+                                event.stopPropagation()
+                                closeForm()
+                                return
+                            }
                             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                                 event.preventDefault()
                                 void wake()
