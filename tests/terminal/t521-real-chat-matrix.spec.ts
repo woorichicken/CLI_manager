@@ -1,4 +1,5 @@
 import { test, expect, _electron as electron, type CDPSession, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -13,9 +14,19 @@ const OUT = process.env.T521_OUT ?? path.join(__dirname, 'results', LABEL)
 const OWNER = 'owner-t521@example.com'
 const ANSWER_MS = 90_000
 
+const BIN = { claude: process.env.T521_CLAUDE_BIN || 'claude', codex: process.env.T521_CODEX_BIN || 'codex' }
+const quoted = (file: string): string => file.includes('/') ? `'${file.replace(/'/g, `'\\''`)}'` : file
 const COMMAND = {
-    claude: `claude --model haiku --setting-sources project --permission-mode default --strict-mcp-config`,
-    codex: `codex -c model_reasoning_effort=low -a untrusted -s workspace-write`
+    claude: `${quoted(BIN.claude)} --model haiku --setting-sources project --permission-mode default --strict-mcp-config`,
+    codex: `${quoted(BIN.codex)} -c model_reasoning_effort=low -a on-request -s read-only`
+}
+
+function versionOf(agent: 'claude' | 'codex'): string {
+    try {
+        return execFileSync(BIN[agent], ['--version'], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n')[0]
+    } catch (error) {
+        return `unknown (${String((error as Error).message).split('\n')[0]})`
+    }
 }
 
 for (const key of Object.keys(process.env)) {
@@ -112,6 +123,26 @@ async function tap(cdp: CDPSession, page: Page, locator: Locator): Promise<void>
 
 const SIGN_IN = /Sign in with|Finish signing in|Welcome to Codex|Not logged in|Invalid API key|Please run \/login|Select login method/i
 
+async function pickYes(page: Page, id: string, tail: string): Promise<void> {
+    const numbered = tail.match(/(\d)\.\s*Yes/)
+    if (numbered) {
+        await writeToTerminal(page, id, numbered[1])
+        return
+    }
+    const lines = tail.split('\n')
+    const cursor = lines.findIndex((line) => /^\s*[❯›>]\s/.test(line))
+    const yes = lines.findIndex((line) => /^\s*[❯›>]?\s*Yes\b/.test(line))
+    if (cursor < 0 || yes < 0) throw new Error(`trust menu not read\n${tail}`)
+    const key = yes > cursor ? '\x1b[B' : '\x1b[A'
+    for (let i = 0; i < Math.abs(yes - cursor); i++) {
+        await writeToTerminal(page, id, key)
+        await page.waitForTimeout(300)
+    }
+    const after = (await termText(page, id)).split('\n').filter((l) => l.trim()).slice(-25).join('\n')
+    if (!/^\s*[❯›>]\s*Yes\b/m.test(after)) throw new Error(`the cursor did not reach Yes\n${after}`)
+    await writeToTerminal(page, id, '\r')
+}
+
 async function getReady(page: Page, id: string, agent: 'claude' | 'codex'): Promise<string | null> {
     const ready = agent === 'claude' ? /Claude Code v\d/ : /OpenAI Codex/
     for (let round = 0; round < 6; round++) {
@@ -120,9 +151,10 @@ async function getReady(page: Page, id: string, agent: 'claude' | 'codex'): Prom
         const screen = await termText(page, id)
         const tail = screen.split('\n').filter((l) => l.trim()).slice(-25).join('\n')
         if (SIGN_IN.test(tail)) return `sign-in screen — nothing pressed\n${tail}`
-        const trust = /trust/i.test(tail) && tail.match(/(\d)\.\s*Yes/)
         const update = /Update now/i.test(tail) && tail.match(/(\d)\.\s*Skip(?!\s+until)/)
-        if (trust) await writeToTerminal(page, id, trust[1])
+        if (/trust/i.test(tail) && /Yes/.test(tail)) {
+            try { await pickYes(page, id, tail) } catch (error) { return String((error as Error).message) }
+        }
         else if (update) await writeToTerminal(page, id, update[1])
         else if (ready.test(screen)) { await page.waitForTimeout(3000); return null }
         else return `unknown start-up screen\n${tail}`
@@ -153,9 +185,10 @@ for (const agent of AGENTS) {
         const name = `T521 ${agent}`
         const rows: Row[] = []
         let calls = 0
+        const version = versionOf(agent)
         fs.mkdirSync(OUT, { recursive: true })
         const flush = () => fs.writeFileSync(path.join(OUT, `t521-${agent}.json`), JSON.stringify({
-            schema: 1, agent, command: COMMAND[agent], startedAt: new Date(started).toISOString(), calls, rows
+            schema: 1, agent, command: COMMAND[agent], bin: BIN[agent], version, startedAt: new Date(started).toISOString(), calls, rows
         }, null, 2) + '\n')
 
         let ctx: LaunchResult | null = await launchAppWithWorkspaces(
