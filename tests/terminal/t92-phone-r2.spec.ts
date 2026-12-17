@@ -140,7 +140,7 @@ test('T92 the drawer is opaque and opens where it was scrolled (ede4906a · b85f
     })
     await shot(phone, 't92-drawer-390')
     const background = await phone.getByTestId('phone-sidebar').evaluate((el) => getComputedStyle(el).backgroundColor)
-    expect(background, 'no see-through drawer').toBe('rgb(15, 15, 20)')
+    expect(background, 'no see-through drawer').toBe('rgb(252, 252, 252)')
 
     // close (the scrim) and open again: the same place, not the top
     await tapScrim(cdp, phone)
@@ -185,7 +185,7 @@ test('T92 a wide table scrolls sideways; a skill reads blue and the most used on
     await shot(phone, 't92-skill-menu-390')
     await box.fill('/progress-report')
     await expect(box).toHaveAttribute('data-command', 'true')
-    expect(await phone.getByTestId('chat-composer-token').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(147, 197, 253)')
+    expect(await phone.getByTestId('chat-composer-token').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(0, 100, 212)')
     await box.fill('plain words')
     await expect(box).not.toHaveAttribute('data-command', 'true')
 })

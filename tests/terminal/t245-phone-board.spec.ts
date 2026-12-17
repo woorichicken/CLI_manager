@@ -174,7 +174,7 @@ test('T245 app: ☰ → Board groups the sessions as the Mac Board does; a row o
     // the yellow question line, from the list's `question`
     const question = phone.locator(boardRow(ASK)).getByTestId('phone-board-question')
     await expect(question).toBeVisible()
-    await expect(question).toHaveCSS('color', 'rgb(251, 191, 36)')
+    await expect(question).toHaveCSS('color', 'rgb(161, 92, 7)')
     await expect(phone.locator(boardRow(ASK)).locator('.phone-dot')).toHaveClass(/phone-dot-waiting/)
     await expect(phone.locator(boardRow(DONE)).locator('.phone-dot')).toHaveAttribute('title', 'Finished — not viewed yet')
     await expect(phone.locator(boardRow(ASK))).toContainText('T245 phone board')

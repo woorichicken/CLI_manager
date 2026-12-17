@@ -651,7 +651,7 @@ export function PhoneApp() {
                                 <MessageSquareWarning size={17} />
                             </button>
                         )}
-                        {me.role === 'drive' && <PhoneSettingsMenu quickReplies={me.quickReplies ?? []} quickRepliesOn={quickRepliesOn} pinLastOn={pinLastOn} />}
+                        <PhoneSettingsMenu quickReplies={me.quickReplies ?? []} quickRepliesOn={quickRepliesOn} pinLastOn={pinLastOn} drives={me.role === 'drive'} />
                         {me.push && <AlertsMenu publicKey={me.push.publicKey} />}
                     </div>
                     {offline && (fallbackMac ? <MacFallbackBanner currentMacName={currentMacName} nextMac={fallbackMac} /> : <div className="phone-offline">Reconnecting to the Mac…</div>)}

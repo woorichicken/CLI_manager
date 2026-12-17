@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Settings2 } from 'lucide-react'
 import { setPhoneChatSetting, usePhoneChatSettings } from './phoneChatSettings'
+import { setPhoneTheme, usePhoneTheme } from './phoneTheme'
 
 /**
  * Settings for this phone only (b6b1b6b6): what the chat box does with Return (69340cc2), the one-tap
  * phrases over it (847da0aa — the Mac's list), my last message on top (edf2aef3), and the notices.
  * `quickRepliesOn` / `pinLastOn`: what is in force now, the Mac's say until this phone chose.
  */
-export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn }: { quickReplies: string[]; quickRepliesOn: boolean; pinLastOn: boolean }) {
+export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn, drives }: { quickReplies: string[]; quickRepliesOn: boolean; pinLastOn: boolean; drives: boolean }) {
+    const theme = usePhoneTheme()
     const [open, setOpen] = useState(false)
     const settings = usePhoneChatSettings()
     const root = useRef<HTMLDivElement>(null)
@@ -29,6 +31,23 @@ export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn }: {
             {open && (
                 <div className="phone-menu" role="menu" data-testid="phone-settings-menu">
                     <div className="phone-menu-title">This phone</div>
+                    <div className="phone-menu-segment" role="radiogroup" aria-label="Look">
+                        {(['light', 'dark'] as const).map((value) => (
+                            <button
+                                key={value}
+                                type="button"
+                                role="radio"
+                                aria-checked={theme === value}
+                                data-testid={`phone-setting-theme-${value}`}
+                                className={theme === value ? 'phone-menu-segment-on' : ''}
+                                onClick={() => setPhoneTheme(value)}
+                            >
+                                {value === 'light' ? 'Light' : 'Dark'}
+                            </button>
+                        ))}
+                    </div>
+                    {drives && (
+                        <>
                     <label className="phone-menu-switch">
                         <input
                             type="checkbox"
@@ -71,6 +90,8 @@ export function PhoneSettingsMenu({ quickReplies, quickRepliesOn, pinLastOn }: {
                         <span>Notices from other sessions</span>
                     </label>
                     <p className="phone-menu-note">The banner and the number on ☰. Off: only the session dots stay.</p>
+                        </>
+                    )}
                 </div>
             )}
         </div>

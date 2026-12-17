@@ -56,7 +56,7 @@ body.phone-body #root {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    background: var(--glass-sidebar-bg, #0f0f14);
+    background: var(--glass-sidebar-bg, var(--ph-bg-0f0f14));
     border-right: 1px solid var(--border-color);
 }
 .phone-narrow .phone-sidebar {
@@ -69,20 +69,20 @@ body.phone-body #root {
 }
 .phone-narrow .phone-sidebar.phone-drawer {
     /* opaque over the session (ede4906a): the glass sidebar colour is 85% and the chat showed through */
-    background: #0f0f14;
+    background: var(--ph-bg-0f0f14);
     position: absolute;
     top: env(safe-area-inset-top);
     bottom: 0;
     left: 0;
     width: min(86vw, 340px);
     z-index: 60;
-    box-shadow: 8px 0 30px rgba(0, 0, 0, 0.5);
+    box-shadow: 8px 0 30px var(--ph-sh-0-0-0-05);
 }
 .phone-scrim {
     position: absolute;
     inset: 0;
     z-index: 55;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--ph-bg-0-0-0-045);
 }
 .phone-sidebar-logo {
     flex-shrink: 0;
@@ -113,8 +113,8 @@ body.phone-body #root {
 .phone-offline {
     padding: 6px 12px;
     font-size: 12px;
-    color: #fbbf24;
-    background: rgba(251, 191, 36, 0.08);
+    color: var(--ph-fg-fbbf24);
+    background: var(--ph-bg-251-191-36-008);
 }
 .phone-mac-fallback {
     display: flex;
@@ -124,9 +124,9 @@ body.phone-body #root {
     flex-wrap: wrap;
     padding: 8px 12px;
     font-size: 12px;
-    color: #fbbf24;
-    background: rgba(251, 191, 36, 0.12);
-    border-bottom: 1px solid rgba(251, 191, 36, 0.22);
+    color: var(--ph-fg-fbbf24);
+    background: var(--ph-bg-251-191-36-012);
+    border-bottom: 1px solid var(--ph-ln-251-191-36-022);
 }
 .phone-mac-fallback-text {
     flex: 1 1 auto;
@@ -138,8 +138,8 @@ body.phone-body #root {
     min-height: 44px;
     padding: 0 12px;
     border-radius: 8px;
-    background: rgba(251, 191, 36, 0.22);
-    color: #fef3c7;
+    background: var(--ph-bg-251-191-36-022);
+    color: var(--ph-fg-fef3c7);
     font-weight: 600;
     text-decoration: none;
     white-space: nowrap;
@@ -193,7 +193,7 @@ body.phone-body #root {
     border: 1px solid var(--border-color);
     border-radius: 8px;
     color: var(--text-tertiary);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--ph-bg-255-255-255-004);
 }
 .phone-list-search input {
     flex: 1;
@@ -245,8 +245,8 @@ body.phone-body #root {
     color: var(--text-primary);
 }
 .phone-list-view-chip[aria-expanded='true']::before {
-    border-color: rgba(96, 165, 250, 0.5);
-    background: rgba(59, 130, 246, 0.15);
+    border-color: var(--ph-ln-96-165-250-05);
+    background: var(--ph-bg-59-130-246-015);
 }
 .phone-list-view-menu {
     /* portaled to body over .phone-drawer (60) so the 86vw drawer's scroll box does not clip it (fb-1206 dcaf18b6) */
@@ -257,9 +257,9 @@ body.phone-body #root {
     padding: 4px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: #1a1a22;
+    background: var(--ph-bg-1a1a22);
     color: var(--text-primary);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 24px var(--ph-sh-0-0-0-05);
 }
 .phone-list-view-label {
     padding: 4px 10px 2px;
@@ -349,7 +349,7 @@ body.phone-body #root {
 }
 .phone-row[aria-current='true'],
 .phone-row-wrap:has(> .phone-row[aria-current='true']) {
-    background: rgba(59, 130, 246, 0.15);
+    background: var(--ph-bg-59-130-246-015);
 }
 /* a row and its ⋯ side by side; a Tree row is moved right by its depth (inline padding) */
 .phone-row-wrap {
@@ -389,8 +389,8 @@ body.phone-body #root {
     padding: 4px;
     border: 1px solid var(--border-color);
     border-radius: 8px;
-    background: #1a1a22;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    background: var(--ph-bg-1a1a22);
+    box-shadow: 0 8px 24px var(--ph-sh-0-0-0-05);
 }
 .phone-row-menu-list button {
     width: 100%;
@@ -426,7 +426,7 @@ body.phone-body #root {
     text-align: left;
 }
 .phone-row-menu-list svg.is-pinned {
-    color: rgb(96, 165, 250);
+    color: var(--ph-fg-96-165-250);
 }
 .phone-row-menu-folders {
     margin: 2px 0 2px 12px;
@@ -442,7 +442,7 @@ body.phone-body #root {
 .phone-row-menu-error {
     padding: 6px 10px;
     font-size: 12px;
-    color: rgb(248, 113, 113);
+    color: var(--ph-fg-248-113-113);
 }
 .phone-row:active {
     background: var(--button-hover-bg);
@@ -460,19 +460,19 @@ body.phone-body #root {
 /* the Mac row's colours for the same marks (SessionItem roleIcon) */
 /* a session's role (decision 0015), the Mac row's SESSION_ROLE_COLORS */
 .phone-row-role-lead {
-    color: #fb7185;
+    color: var(--ph-fg-fb7185);
 }
 .phone-row-role-work {
-    color: #60a5fa;
+    color: var(--ph-fg-60a5fa);
 }
 .phone-row-role-talk {
-    color: #fbbf24;
+    color: var(--ph-fg-fbbf24);
 }
 .phone-row-role-watch {
-    color: #2dd4bf;
+    color: var(--ph-fg-2dd4bf);
 }
 .phone-row-icon-ai {
-    color: #34d399;
+    color: var(--ph-fg-34d399);
 }
 .phone-row-text {
     flex: 1;
@@ -505,14 +505,14 @@ body.phone-body #root {
 }
 .phone-row-question {
     font-size: 12px;
-    color: #fbbf24;
+    color: var(--ph-fg-fbbf24);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
 .phone-row-error {
-    color: #f87171;
+    color: var(--ph-fg-f87171);
 }
 .phone-dot {
     width: 8px;
@@ -524,28 +524,28 @@ body.phone-body #root {
     border: 1px solid var(--text-muted);
 }
 .phone-dot-working {
-    background: #3b82f6;
-    border-color: #3b82f6;
+    background: var(--ph-bg-3b82f6);
+    border-color: var(--ph-ln-3b82f6);
 }
 .phone-dot-waiting {
-    background: #f59e0b;
-    border-color: #f59e0b;
-    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+    background: var(--ph-bg-f59e0b);
+    border-color: var(--ph-ln-f59e0b);
+    box-shadow: 0 0 0 3px var(--ph-sh-245-158-11-02);
 }
 .phone-dot-idle {
     border-color: var(--text-tertiary);
 }
 /* the sidebar's green dot (bg-emerald-400): the turn ended while the Mac was not looking at it */
 .phone-dot-done {
-    background: #34d399;
-    border-color: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2);
+    background: var(--ph-bg-34d399);
+    border-color: var(--ph-ln-34d399);
+    box-shadow: 0 0 0 3px var(--ph-sh-52-211-153-02);
 }
 /* the sidebar's red dot: the last turn ended on an API error */
 .phone-dot-error {
-    background: #ef4444;
-    border-color: #ef4444;
-    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2);
+    background: var(--ph-bg-ef4444);
+    border-color: var(--ph-ln-ef4444);
+    box-shadow: 0 0 0 3px var(--ph-sh-239-68-68-02);
 }
 .phone-dot-exited,
 .phone-dot-stopped {
@@ -564,8 +564,8 @@ body.phone-body #root {
     margin-top: 12px;
     padding: 8px 14px;
     border-radius: 8px;
-    background: #2563eb;
-    color: #fff;
+    background: var(--ph-bg-2563eb);
+    color: var(--ph-fg-fff);
     font-size: 13px;
 }
 
@@ -594,7 +594,7 @@ body.phone-body #root {
     justify-content: center;
 }
 .phone-seg button[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.25);
+    background: var(--ph-bg-59-130-246-025);
     color: var(--text-white);
 }
 .phone-seg button:disabled {
@@ -609,7 +609,7 @@ body.phone-body #root {
     outline: none;
 }
 .phone-seg button:focus-visible {
-    outline: 2px solid rgba(96, 165, 250, 0.9);
+    outline: 2px solid var(--ph-ln-96-165-250-09);
     outline-offset: -2px;
 }
 @media (pointer: coarse) {
@@ -645,7 +645,7 @@ body.phone-body #root {
     border-radius: 10px;
     background: var(--glass-panel-bg);
     border: 1px solid var(--border-color);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 10px 30px var(--ph-sh-0-0-0-05);
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -677,7 +677,7 @@ body.phone-body #root {
 .phone-menu-switch input {
     width: 18px;
     height: 18px;
-    accent-color: #3b82f6;
+    accent-color: var(--ph-fg-3b82f6);
 }
 .phone-menu-note {
     font-size: 11px;
@@ -686,7 +686,7 @@ body.phone-body #root {
 }
 .phone-menu-result {
     font-size: 12px;
-    color: #93c5fd;
+    color: var(--ph-fg-93c5fd);
     padding: 2px 6px;
 }
 
@@ -710,7 +710,7 @@ body.phone-body #root {
     height: 48px;
     padding: 0 8px;
     border-bottom: 1px solid var(--border-color);
-    background: var(--glass-sidebar-bg, #0f0f14);
+    background: var(--glass-sidebar-bg, var(--ph-bg-0f0f14));
     flex-shrink: 0;
 }
 .phone-header .phone-dot {
@@ -741,7 +741,7 @@ body.phone-body #root {
     font-size: 11px;
     font-weight: 400;
     line-height: 14px;
-    color: var(--text-secondary, #9ca3af);
+    color: var(--text-secondary, var(--ph-fg-9ca3af));
     white-space: nowrap;
     overflow: hidden;
 }
@@ -760,12 +760,12 @@ body.phone-body #root {
     /* over the chat (45), the memo (46) and the rename bar (47); under the file panel (65) */
     z-index: 48;
     pointer-events: none;
-    background: rgba(12, 22, 40, 0.92);
+    background: var(--ph-bg-12-22-40-092);
 }
-.phone-header-state-waiting { color: #fbbf24; }
-.phone-header-state-working { color: #60a5fa; }
-.phone-header-state-done { color: #34d399; }
-.phone-header-state-error { color: #f87171; }
+.phone-header-state-waiting { color: var(--ph-fg-fbbf24); }
+.phone-header-state-working { color: var(--ph-fg-60a5fa); }
+.phone-header-state-done { color: var(--ph-fg-34d399); }
+.phone-header-state-error { color: var(--ph-fg-f87171); }
 .phone-session-body {
     position: relative;
     flex: 1;
@@ -819,7 +819,7 @@ body.phone-body #root {
     inset: 0;
     display: flex;
     flex-direction: column;
-    background: #0f0f12;
+    background: var(--ph-bg-0f0f12);
 }
 .phone-term-toolbar {
     display: flex;
@@ -899,7 +899,7 @@ body.phone-body #root {
     top: 0;
     left: 0;
     transform-origin: 0 0;
-    color: #e0e0e0;
+    color: var(--ph-fg-e0e0e0);
     white-space: pre;
     font-kerning: none;
     font-variant-ligatures: none;
@@ -921,7 +921,7 @@ body.phone-body #root {
     padding: 4px 10px;
     border-radius: 999px;
     font-size: 12px;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--ph-bg-0-0-0-06);
     color: var(--text-secondary);
 }
 .phone-toast {
@@ -933,14 +933,14 @@ body.phone-body #root {
     padding: 8px 12px;
     border-radius: 8px;
     font-size: 12px;
-    background: rgba(239, 68, 68, 0.15);
-    border: 1px solid rgba(239, 68, 68, 0.4);
-    color: #fecaca;
+    background: var(--ph-bg-239-68-68-015);
+    border: 1px solid var(--ph-ln-239-68-68-04);
+    color: var(--ph-fg-fecaca);
 }
 .phone-term-input {
     flex-shrink: 0;
     border-top: 1px solid var(--border-color);
-    background: var(--glass-sidebar-bg, #0f0f14);
+    background: var(--glass-sidebar-bg, var(--ph-bg-0f0f14));
     padding-bottom: env(safe-area-inset-bottom);
 }
 :root[data-keyboard] .phone-term-input {
@@ -963,18 +963,18 @@ body.phone-body #root {
     height: 36px;
     padding: 0 1px;
     border-radius: 7px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--ph-bg-255-255-255-008);
     border: 1px solid var(--border-color);
     font-size: 12.5px;
     white-space: nowrap;
     color: var(--text-primary);
 }
 .phone-key[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.45);
-    border-color: #3b82f6;
+    background: var(--ph-bg-59-130-246-045);
+    border-color: var(--ph-ln-3b82f6);
 }
 .phone-key:active {
-    background: rgba(255, 255, 255, 0.18);
+    background: var(--ph-bg-255-255-255-018);
 }
 .phone-line {
     display: flex;
@@ -988,7 +988,7 @@ body.phone-body #root {
     padding: 0 10px;
     border-radius: 8px;
     border: 1px solid var(--border-color);
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--ph-bg-0-0-0-035);
     color: var(--text-primary);
     /* 16px keeps iOS from zooming the page when the field takes focus */
     font-size: 16px;
@@ -998,8 +998,8 @@ body.phone-body #root {
     width: 40px;
     height: 36px;
     border-radius: 8px;
-    background: #2563eb;
-    color: #fff;
+    background: var(--ph-bg-2563eb);
+    color: var(--ph-fg-fff);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1024,10 +1024,10 @@ body.phone-body #root {
 }
 .phone-secret-error {
     font-size: 12px;
-    color: #f87171;
+    color: var(--ph-fg-f87171);
 }
 .phone-line button:disabled {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--ph-bg-255-255-255-012);
     color: var(--text-tertiary);
 }
 
@@ -1053,7 +1053,7 @@ body.phone-body #root {
     gap: 12px;
 }
 .phone-pair-icon {
-    color: #60a5fa;
+    color: var(--ph-fg-60a5fa);
 }
 .phone-pair-card h1 {
     font-size: 18px;
@@ -1081,7 +1081,7 @@ body.phone-body #root {
     padding: 0 12px;
     border-radius: 8px;
     border: 1px solid var(--border-color);
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--ph-bg-0-0-0-035);
     color: var(--text-primary);
     font-size: 16px;
 }
@@ -1093,8 +1093,8 @@ body.phone-body #root {
 .phone-pair-card button {
     height: 42px;
     border-radius: 8px;
-    background: #2563eb;
-    color: #fff;
+    background: var(--ph-bg-2563eb);
+    color: var(--ph-fg-fff);
     font-weight: 600;
 }
 .phone-pair-card button:disabled {
@@ -1102,7 +1102,7 @@ body.phone-body #root {
 }
 .phone-pair-error {
     font-size: 12px;
-    color: #fca5a5;
+    color: var(--ph-fg-fca5a5);
 }
 
 /* --- in-app alert (droplet) and the ☰ badge — droplets.ts / DropletPill.tsx --- */
@@ -1117,9 +1117,9 @@ body.phone-body #root {
     display: flex;
     align-items: stretch;
     border-radius: 14px;
-    background: rgba(24, 24, 30, 0.96);
+    background: var(--ph-bg-24-24-30-096);
     border: 1px solid var(--border-color);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 8px 24px var(--ph-sh-0-0-0-045);
     animation: phone-droplet-in 180ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1134,7 +1134,7 @@ body.phone-body #root {
     }
 }
 .phone-droplet[data-kind='waiting'] {
-    border-color: rgba(245, 158, 11, 0.55);
+    border-color: var(--ph-ln-245-158-11-055);
 }
 .phone-droplet-open {
     flex: 1;
@@ -1162,7 +1162,7 @@ body.phone-body #root {
     max-width: 100%;
 }
 .phone-droplet-kind {
-    color: #f59e0b;
+    color: var(--ph-fg-f59e0b);
 }
 .phone-droplet[data-kind='finished'] .phone-droplet-kind {
     color: var(--text-secondary);
@@ -1194,8 +1194,8 @@ body.phone-body #root {
     height: 16px;
     padding: 0 4px;
     border-radius: 999px;
-    background: #f59e0b;
-    color: #111;
+    background: var(--ph-bg-f59e0b);
+    color: var(--ph-fg-111);
     font-size: 10px;
     font-weight: 700;
     line-height: 16px;
@@ -1220,8 +1220,8 @@ body.phone-body #root {
     overscroll-behavior: contain;
     touch-action: pan-y;
     padding: 6px 8px 10px;
-    background: #0f0f12;
-    color: #e0e0e0;
+    background: var(--ph-bg-0f0f12);
+    color: var(--ph-fg-e0e0e0);
     font-family: Menlo, 'SF Mono', Monaco, 'Courier New', monospace;
     font-size: 13px;
     line-height: 1.35;
@@ -1239,7 +1239,7 @@ body.phone-body #root {
     overflow: hidden;
 }
 .phone-term-toolbar > button[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.25);
+    background: var(--ph-bg-59-130-246-025);
     color: var(--text-white);
 }
 
@@ -1249,7 +1249,7 @@ body.phone-body #root {
     gap: 6px;
     padding: 6px 12px;
     font-size: 12px;
-    color: #60a5fa;
+    color: var(--ph-fg-60a5fa);
 }
 .phone-spinner {
     display: inline-block;
@@ -1286,7 +1286,7 @@ body.phone-body #root {
     bottom: calc(-1 * clamp(14px, 4vw, 22px));
     padding: 10px 0 clamp(14px, 4vw, 22px);
     margin-bottom: calc(-1 * clamp(14px, 4vw, 22px));
-    background-color: #fff;
+    background-color: var(--ph-bg-fff);
     z-index: 1;
 }
 
@@ -1304,7 +1304,7 @@ body.phone-body #root {
     z-index: 46;
     display: flex;
     flex-direction: column;
-    background: #0f0f14;
+    background: var(--ph-bg-0f0f14);
 }
 .phone-memo-head {
     display: flex;
@@ -1338,8 +1338,8 @@ body.phone-body #root {
     opacity: 0.35;
 }
 .phone-memo .phone-icon-button.is-danger {
-    color: rgb(248, 113, 113);
-    background: rgba(239, 68, 68, 0.15);
+    color: var(--ph-fg-248-113-113);
+    background: var(--ph-bg-239-68-68-015);
 }
 .phone-memo-tools {
     display: flex;
@@ -1360,7 +1360,7 @@ body.phone-body #root {
     text-overflow: ellipsis;
 }
 .phone-memo-status[data-state='failed'] {
-    color: rgb(248, 113, 113);
+    color: var(--ph-fg-248-113-113);
 }
 .phone-memo-retry,
 .phone-memo-conflict-actions button {
@@ -1369,7 +1369,7 @@ body.phone-body #root {
     border-radius: 8px;
     font-size: 13px;
     color: var(--text-white);
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--ph-bg-255-255-255-008);
 }
 .phone-memo-conflict {
     display: flex;
@@ -1378,9 +1378,9 @@ body.phone-body #root {
     gap: 6px 10px;
     padding: 8px 12px;
     font-size: 13px;
-    color: rgb(253, 230, 138);
-    background: rgba(245, 158, 11, 0.12);
-    border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+    color: var(--ph-fg-253-230-138);
+    background: var(--ph-bg-245-158-11-012);
+    border-bottom: 1px solid var(--ph-ln-245-158-11-03);
 }
 .phone-memo-conflict-actions {
     display: flex;
@@ -1394,7 +1394,7 @@ body.phone-body #root {
     padding: 8px 12px;
     font-size: 12px;
     color: var(--text-secondary);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--ph-bg-255-255-255-004);
     border-bottom: 1px solid var(--border-color);
 }
 .phone-memo-input {
@@ -1430,14 +1430,14 @@ body.phone-body #root {
     color: var(--text-white);
 }
 .phone-memo-body a {
-    color: rgb(96, 165, 250);
+    color: var(--ph-fg-96-165-250);
     text-decoration: underline;
 }
 .phone-memo-empty {
     color: var(--text-secondary);
 }
 .phone-memo-button[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.25);
+    background: var(--ph-bg-59-130-246-025);
     color: var(--text-white);
 }
 
@@ -1463,7 +1463,7 @@ body.phone-body #root {
     align-items: center;
     gap: 4px;
     padding: 8px 8px 8px 12px;
-    background: #0f0f14;
+    background: var(--ph-bg-0f0f14);
     border-bottom: 1px solid var(--border-color);
 }
 .phone-rename-inline {
@@ -1471,7 +1471,7 @@ body.phone-body #root {
     position: static;
     z-index: auto;
     padding: 6px 8px 6px 12px;
-    background: rgba(59, 130, 246, 0.08);
+    background: var(--ph-bg-59-130-246-008);
 }
 .phone-rename-input {
     flex: 1;
@@ -1479,8 +1479,8 @@ body.phone-body #root {
     height: 36px;
     padding: 0 10px;
     border-radius: 8px;
-    border: 1px solid rgba(96, 165, 250, 0.6);
-    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--ph-ln-96-165-250-06);
+    background: var(--ph-bg-255-255-255-004);
     color: var(--text-white);
     /* 16px: iOS zooms the page into a smaller box */
     font-size: 16px;
@@ -1489,12 +1489,12 @@ body.phone-body #root {
     flex-basis: 100%;
     margin: 4px 0 0;
     font-size: 12px;
-    color: rgb(248, 113, 113);
+    color: var(--ph-fg-248-113-113);
 }
 
 /* End session (f683eafe r2): a sheet over the whole page, the red button the only loud thing */
 .phone-row-menu-list button.is-danger {
-    color: #fca5a5;
+    color: var(--ph-fg-fca5a5);
 }
 .phone-end-layer {
     position: fixed;
@@ -1505,7 +1505,7 @@ body.phone-body #root {
 .phone-end-scrim {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--ph-bg-0-0-0-05);
 }
 .phone-end-sheet {
     position: absolute;
@@ -1517,7 +1517,7 @@ body.phone-body #root {
     gap: 10px;
     padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
     background: var(--background-color);
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    border-top: 1px solid var(--ph-ln-255-255-255-014);
     border-radius: 14px 14px 0 0;
     color: var(--text-primary);
 }
@@ -1540,12 +1540,12 @@ body.phone-body #root {
 .phone-end-warning {
     margin: 0;
     font-size: 13px;
-    color: #fcd34d;
+    color: var(--ph-fg-fcd34d);
 }
 .phone-end-error {
     margin: 0;
     font-size: 12px;
-    color: #fca5a5;
+    color: var(--ph-fg-fca5a5);
 }
 .phone-end-foot {
     display: flex;
@@ -1559,18 +1559,18 @@ body.phone-body #root {
     padding: 0 16px;
     color: inherit;
     font-size: 15px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: var(--ph-bg-255-255-255-008);
+    border: 1px solid var(--ph-ln-255-255-255-018);
     border-radius: 10px;
 }
 .phone-end-button:focus-visible {
-    outline: 2px solid #60a5fa;
+    outline: 2px solid var(--ph-ln-60a5fa);
     outline-offset: 2px;
 }
 .phone-end-button.is-danger {
-    color: #fff;
-    background: #dc2626;
-    border-color: #dc2626;
+    color: var(--ph-fg-fff);
+    background: var(--ph-bg-dc2626);
+    border-color: var(--ph-ln-dc2626);
 }
 .phone-end-button:disabled {
     opacity: 0.6;
@@ -1588,14 +1588,14 @@ body.phone-body #root {
     border-radius: 4px;
     font-size: 10px;
     line-height: 15px;
-    border: 1px solid rgba(45, 212, 191, 0.3);
-    background: rgba(20, 184, 166, 0.1);
-    color: rgb(94, 234, 212);
+    border: 1px solid var(--ph-ln-45-212-191-03);
+    background: var(--ph-bg-20-184-166-01);
+    color: var(--ph-fg-94-234-212);
     vertical-align: middle;
 }
 .phone-host-connecting { opacity: 0.7; }
-.phone-host-waiting { border-color: rgba(251, 191, 36, 0.4); background: rgba(245, 158, 11, 0.1); color: rgb(252, 211, 77); }
-.phone-host-failing { border-color: rgba(248, 113, 113, 0.4); background: rgba(239, 68, 68, 0.1); color: rgb(252, 165, 165); }
+.phone-host-waiting { border-color: var(--ph-ln-251-191-36-04); background: rgba(245, 158, 11, 0.1); color: rgb(252, 211, 77); }
+.phone-host-failing { border-color: var(--ph-ln-248-113-113-04); background: rgba(239, 68, 68, 0.1); color: rgb(252, 165, 165); }
 .phone-header-sub .phone-host-tag { margin-left: 0; margin-right: 0; flex-shrink: 0; }
 
 /*
@@ -1611,7 +1611,7 @@ body.phone-body #root {
     height: 4px;
     margin: 0 auto;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.28);
+    background: var(--ph-bg-255-255-255-028);
 }
 .phone-related-sheet .phone-sheet-handle {
     margin-top: 6px;
@@ -1633,9 +1633,9 @@ body.phone-body #root {
     min-width: 0;
     max-width: 100%;
     padding: 6px 14px;
-    border: 1px solid rgba(251, 191, 36, 0.45);
+    border: 1px solid var(--ph-ln-251-191-36-045);
     border-radius: 10px;
-    background: rgba(251, 191, 36, 0.08);
+    background: var(--ph-bg-251-191-36-008);
     color: var(--text-primary);
     font-size: 13px;
     line-height: 16px;
@@ -1648,20 +1648,42 @@ body.phone-body #root {
     overflow: hidden;
 }
 .phone-row-answer:active:not(:disabled) {
-    background: rgba(251, 191, 36, 0.22);
+    background: var(--ph-bg-251-191-36-022);
 }
 .phone-row-answer:disabled {
     opacity: 0.5;
 }
 .phone-row-answer[aria-busy='true'] {
     opacity: 1;
-    border-color: #fbbf24;
+    border-color: var(--ph-ln-fbbf24);
 }
 .phone-row-answer-note {
     flex-basis: 100%;
     font-size: 12px;
-    color: #34d399;
+    color: var(--ph-fg-34d399);
 }
 .phone-row-answer-refused {
-    color: #f87171;
+    color: var(--ph-fg-f87171);
+}
+
+.phone-menu-segment {
+    display: flex;
+    gap: 4px;
+    padding: 3px;
+    margin: 4px 0 10px;
+    border-radius: 9999px;
+    background: var(--button-hover-bg);
+}
+.phone-menu-segment button {
+    flex: 1;
+    min-height: 36px;
+    border-radius: 9999px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+.phone-menu-segment button.phone-menu-segment-on {
+    background: var(--glass-panel-bg);
+    color: var(--text-primary);
+    font-weight: 500;
+    box-shadow: 0 2px 8px rgba(17, 17, 18, 0.08);
 }
