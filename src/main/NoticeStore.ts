@@ -255,7 +255,7 @@ export function viewNotice(
     const rows: NoticeSessionView[] = []
     for (const session of sessions) {
         const record = notice.sessions[session.id]
-        if (!record && !targetMatches(notice.target, session)) continue
+        if (!record && (status !== 'active' || !targetMatches(notice.target, session))) continue
         const row: NoticeSessionView = { sessionId: session.id, name: session.name, workspaceName: session.workspaceName, state: 'pending' }
         const push = pushState(record)
         if (record?.readAt !== undefined) {
@@ -387,6 +387,16 @@ export class NoticeStore {
 
     noteLeft(id: string, sessionId: string, now = Date.now()): void {
         this.notePush(id, sessionId, 'notice', { leftAt: now })
+    }
+
+    /** Target sessions open while the notice is in effect, shells included; one write for all the new ones. */
+    noteSeen(id: string, sessionIds: string[], now = Date.now()): void {
+        const fresh = sessionIds.filter((sessionId) => !this.get(id)?.sessions[sessionId])
+        if (fresh.length === 0) return
+        this.change(id, (notice) => {
+            for (const sessionId of fresh) notice.sessions[sessionId] = { ...(notice.sessions[sessionId] ?? {}), seenAt: now }
+            return true
+        })
     }
 
     /** Saved only when the reason changed, so a session that stays busy is not a write on every tick. */

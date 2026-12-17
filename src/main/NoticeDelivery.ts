@@ -66,6 +66,7 @@ export class NoticeDelivery {
         this.running = true
         let typed = 0
         try {
+            this.noteSeen()
             const bySession = new Map<string, Job>()
             for (const job of this.jobs()) if (!bySession.has(job.sessionId)) bySession.set(job.sessionId, job)
             const results = await Promise.all([...bySession.values()].map((job) => this.run(job)))
@@ -100,6 +101,16 @@ export class NoticeDelivery {
             }
         }
         return jobs
+    }
+
+    private noteSeen(): void {
+        const now = this.now()
+        const sessions = this.deps.sessions()
+        for (const notice of this.deps.store.list()) {
+            if (!noticeActive(notice, now)) continue
+            const unseen = sessions.filter((s) => !notice.sessions[s.id] && targetMatches(notice.target, s)).map((s) => s.id)
+            if (unseen.length) this.deps.store.noteSeen(notice.id, unseen, now.getTime())
+        }
     }
 
     /** A notice in effect, or a release line not typed yet. */

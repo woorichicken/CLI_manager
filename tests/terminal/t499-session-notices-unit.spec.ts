@@ -247,7 +247,7 @@ test.describe('T499 session notices', () => {
         expect(after.busy.sentAt).toBeDefined()
         expect(after.busy.pending).toBeUndefined()
         expect(after.stuck.leftAt).toBeDefined()
-        expect(after.shell).toBeUndefined()
+        expect(after.shell).toEqual({ seenAt: NOW.getTime() })
     })
 
     test('delivery: a session opened while it lasts gets it; after it ends, no session does', async () => {

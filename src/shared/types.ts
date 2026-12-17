@@ -1446,6 +1446,8 @@ export interface NoticePush {
 }
 
 export interface NoticeSessionRecord extends NoticePush {
+    /** Epoch ms the delivery first saw this session while the notice was in effect: an ended notice lists only these. */
+    seenAt?: number
     /** First time the session read its notices through the Control API (GET /v1/notices?mine=1). */
     readAt?: number
     /** The release line, for a session the person chose when releasing. */

@@ -234,7 +234,7 @@ test('T500 after a restart: a session already reached is not typed again, a new 
             config: {
                 notices: [
                     { id: 'n-live', text: 'Still in effect', target: { all: true }, until: null, createdAt: now - 1000, updatedAt: now - 1000, client: 'app', sessions: { old: { sentAt: now - 500 } } },
-                    { id: 'n-ended', text: 'Ended yesterday', target: { all: true }, until: dayKey(yesterday), createdAt: now - 2000, updatedAt: now - 2000, client: 'app', sessions: {} }
+                    { id: 'n-ended', text: 'Ended yesterday', target: { all: true }, until: dayKey(yesterday), createdAt: now - 2000, updatedAt: now - 2000, client: 'app', sessions: { old: { pending: { reason: 'working', since: now - 1500 } } } }
                 ]
             }
         }
@@ -249,12 +249,17 @@ test('T500 after a restart: a session already reached is not typed again, a new 
     const call = await api(box.home)
     const list = (await call('GET', '/v1/notices')).json.notices as Array<{ id: string; status: string }>
     expect(list.map((n) => [n.id, n.status])).toEqual([['n-live', 'active'], ['n-ended', 'expired']])
+    // ended before «fresh» was ever seen: only the session it was in effect for has a row (12-17 Q1)
+    const ended = (await call('GET', '/v1/notices/n-ended')).json.notice.sessions as Array<{ sessionId: string; state: string }>
+    expect(ended.map((r) => [r.sessionId, r.state])).toEqual([['old', 'pending']])
 
     // an ended card offers no Release (the API still answers for it); a live one does
     await page.locator('[data-notices-button]').click()
     const tab = page.locator('[data-notices-page][data-active="true"]')
     await expect(tab.locator('[data-notice="n-ended"]')).toHaveAttribute('data-notice-status', 'expired')
     await expect(tab.locator('[data-notice="n-ended"] [data-notice-release-open]')).toHaveCount(0)
+    await expect(tab.locator('[data-notice="n-ended"] [data-notice-session]')).toHaveCount(1)
+    await expect(tab.locator('[data-notice="n-ended"] [data-notice-session="old"] [data-notice-session-state]')).toHaveText('Not sent · ended first')
     await expect(tab.locator('[data-notice="n-live"] [data-notice-release-open]')).toHaveCount(1)
 })
 
