@@ -5,6 +5,7 @@ import { checkAnswer, checkAsk, checkItemWork } from '../../src/main/checklistIt
 import { ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { ITEM_WORK_LIMITS, isBotName, itemState, parseAssignee, parseItemState } from '../../src/shared/bots'
+import { checklistForAgent } from '../../src/renderer/src/utils/checklistForAgent'
 import type { Checklist } from '../../src/shared/types'
 
 /**
@@ -247,4 +248,88 @@ test.describe('T560 bot items', () => {
         expect((await call('checklist_add_items', { checklist: 'Docs', items: [{ text: 'CHANGELOG', assignee: 'bot:docs', done_means: 'entry for 1.53' }] })).isError).toBeFalsy()
         expect(api.getChecklist('Docs').items[1]).toMatchObject({ assignee: { kind: 'bot', name: 'docs' }, doneMeans: 'entry for 1.53' })
     })
+
+    test('review fix 1: text and work go together — a refused wait leaves the new text unsaved', () => {
+        const data: Record<string, unknown> = { workspaces: workspaces() }
+        const { api } = service(data)
+        api.createChecklist({ title: 'Atomic', items: ['old text'], client: 't560' })
+        const before = JSON.stringify(data[CHECKLISTS_KEY])
+        expect(refusal(() => api.updateChecklistItem('Atomic', 1, { text: 'new text', wait: 'CI' }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(JSON.stringify(data[CHECKLISTS_KEY])).toBe(before)
+        expect(api.getChecklist('Atomic').items[0].text).toBe('old text')
+        const both = api.updateChecklistItem('Atomic', 1, { text: 'new text', status: 'waiting', wait: 'CI' })
+        expect(both.items[0]).toMatchObject({ text: 'new text', status: 'waiting', wait: 'CI' })
+    })
+
+    test('review fix 3: only the state can conflict — done with assignee or doneMeans is fine, done against status is not', () => {
+        const data: Record<string, unknown> = { workspaces: workspaces() }
+        const { api } = service(data)
+        api.createChecklist({ title: 'Mixed', items: ['a'], client: 't560' })
+        const checked = api.updateChecklistItem('Mixed', 1, { done: true, assignee: 'bot:docs', doneMeans: 'merged' })
+        expect(checked.items[0]).toMatchObject({ status: 'done', done: true, assignee: { kind: 'bot', name: 'docs' }, doneMeans: 'merged' })
+        expect(api.updateChecklistItem('Mixed', 1, { done: true, status: 'done' }).items[0].status).toBe('done')
+        expect(refusal(() => api.updateChecklistItem('Mixed', 1, { done: true, status: 'working' }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(refusal(() => api.updateChecklistItem('Mixed', 1, { done: false, status: 'done' }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(refusal(() => api.updateChecklistItem('Mixed', 1, { done: true, ask: { text: 'q' } }))).toEqual({ status: 400, code: 'bad_request' })
+        expect(api.updateChecklistItem('Mixed', 1, { done: false, status: 'working' }).items[0].status).toBe('working')
+        // done: false only unchecks: on a working item it changes nothing.
+        expect(api.updateChecklistItem('Mixed', 1, { done: false }).items[0].status).toBe('working')
+        expect(refusal(() => api.updateChecklistItem('Mixed', 1, { done: true, wait: 'CI' }))).toEqual({ status: 400, code: 'bad_request' })
+    })
+
+    test('review fix 4: a checklist closed by canceling its last item is finished at that moment', () => {
+        const store = new ChecklistStore(fakeStore())
+        const early = store.create({ title: 'Done early', client: 't', items: ['x'] }, 1000)!.checklist
+        store.updateItem(early.id, early.items[0].id, { done: true }, 2000)
+        const late = store.create({ title: 'Canceled late', client: 't', items: ['y', 'z'] }, 1500)!.checklist
+        store.updateItem(late.id, late.items[0].id, { done: true }, 1800)
+        store.setItemWork(late.id, late.items[1].id, { status: 'canceled' }, undefined, 5000)
+        const allCanceled = store.create({ title: 'All canceled', client: 't', items: ['w'] }, 1600)!.checklist
+        store.setItemWork(allCanceled.id, allCanceled.items[0].id, { status: 'canceled' }, undefined, 4000)
+        expect(store.list({ status: 'done' }).map((c) => c.title)).toEqual(['Canceled late', 'All canceled', 'Done early'])
+    })
+
+    test('review fix 5: the list filters take only known words', () => {
+        const { api } = service({ workspaces: workspaces() })
+        for (const bad of [{ status: '' }, { status: [] }, { assignee: '' }, { assignee: 'bot:' }]) {
+            expect(refusal(() => api.listChecklistItems(bad)), JSON.stringify(bad)).toEqual({ status: 400, code: 'bad_request' })
+        }
+        expect(api.listChecklistItems({ status: 'needs-you,done' }).items).toEqual([])
+    })
+
+    test('review fix 2: Copy for agent marks canceled items and carries who, state, the question and what done means', () => {
+        const at = 1
+        const text = checklistForAgent(
+            {
+                id: 'cl', title: 'Ship', createdAt: at, updatedAt: at, client: 'app',
+                items: [
+                    { id: 'a', text: 'Build', createdAt: at, doneAt: 2 },
+                    { id: 'b', text: 'Old idea', createdAt: at, status: 'canceled' },
+                    { id: 'c', text: 'Notes', createdAt: at, status: 'needs_you', assignee: { kind: 'bot', name: 'docs' }, ask: { text: 'Which\nchannel?', replies: ['Stable', 'Beta'], at }, doneMeans: 'on the site' },
+                    { id: 'd', text: 'Notarize', createdAt: at, status: 'waiting', wait: 'Apple', assignee: { kind: 'session', id: WORKER } },
+                    { id: 'e', text: 'Tweet', createdAt: at, status: 'working', assignee: { kind: 'session', id: 's-gone' }, answer: { text: 'Beta', at, client: 'app' } }
+                ]
+            },
+            undefined,
+            new Map([[WORKER, 'Worker']])
+        )
+        expect(text.split('\n').slice(2, 16)).toEqual([
+            '1. [x] Build',
+            '2. [canceled] Old idea',
+            '3. [ ] Notes',
+            '   Assignee: bot docs · Status: needs_you',
+            '   Question to the user: Which channel?',
+            '   Quick replies: Stable | Beta',
+            '   Done means: on the site',
+            '4. [ ] Notarize',
+            `   Assignee: session Worker (id ${WORKER}) · Status: waiting`,
+            '   Waiting on: Apple',
+            '5. [ ] Tweet',
+            '   Assignee: session (closed) (id s-gone) · Status: working',
+            '   User answered: Beta',
+            ''
+        ])
+        expect(text).toContain('[canceled] ones are closed')
+    })
 })
+

@@ -128,7 +128,7 @@ export function ChecklistPanel({ nav, workspaces, activeWorkspaceId, todayKey, o
     const copyForAgent = async (): Promise<void> => {
         if (!current) return
         const project = workspaces.find((w) => w.id === current.workspaceId)?.name
-        await navigator.clipboard.writeText(checklistForAgent(current, project))
+        await navigator.clipboard.writeText(checklistForAgent(current, project, sessionNames))
         setCopied(true)
         setTimeout(() => setCopied(false), COPIED_MS)
     }

@@ -143,5 +143,9 @@ test.describe('T561 bot items in the header', () => {
         // --- The list across checklists by assignee --------------------------------
         const byBot = await api<{ items: Array<{ text: string; checklistTitle: string; n: number }> }>('GET', '/v1/checklist-items?assignee=bot:docs-bot&open=1')
         expect(byBot.json.items.map((i) => [i.checklistTitle, i.n, i.text])).toEqual([['v1.53 release', 1, 'Write release notes']])
+        for (const bad of ['open=tru', 'open=', 'status=', 'status=later', 'assignee=', 'assignee=robot:x']) {
+            expect((await api<{ error: { code: string } }>('GET', `/v1/checklist-items?${bad}`)).json, bad).toMatchObject({ error: { code: 'bad_request' } })
+        }
+        expect((await api('GET', '/v1/checklist-items?open=0')).status).toBe(200)
     })
 })

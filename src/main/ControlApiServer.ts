@@ -41,6 +41,8 @@ class Created {
 }
 const created = (value: unknown): Created => new Created(value)
 
+const OPEN_FILTER_WORDS = new Set(['1', 'true', '0', 'false'])
+
 function route(method: string, template: string, handler: JsonHandler): Route {
     const keys: string[] = []
     const pattern = new RegExp(
@@ -612,6 +614,9 @@ export class ControlApiServer {
             })),
             route('GET', '/v1/checklist-items', ({ query }) => {
                 const open = query.get('open')
+                if (open !== null && !OPEN_FILTER_WORDS.has(open)) {
+                    throw new ControlApiError(400, 'bad_request', 'open must be 1, true, 0 or false')
+                }
                 return service.listChecklistItems({
                     assignee: query.get('assignee') ?? undefined,
                     status: query.get('status') ?? undefined,

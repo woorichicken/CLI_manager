@@ -136,8 +136,9 @@ export function isComplete(checklist: Checklist): boolean {
     return checklist.items.length > 0 && checklist.items.every(isItemClosed)
 }
 
+/** When the last item closed: its check, or — for a canceled item — its last change. */
 function completedAt(checklist: Checklist): number {
-    return Math.max(...checklist.items.map((i) => i.doneAt ?? 0))
+    return Math.max(...checklist.items.map((i) => i.doneAt ?? (itemState(i) === 'canceled' ? i.updatedAt ?? 0 : 0)))
 }
 
 /**
@@ -286,12 +287,7 @@ export class ChecklistStore {
             const item = c.items.find((i) => i.id === itemId)
             if (!item) return false
             found = true
-            if (patch.text !== undefined) item.text = patch.text
-            // Checking is done; unchecking is planned (the work state goes with it).
-            if (patch.done !== undefined && (patch.done ? 'done' : 'planned') !== itemState(item)) {
-                setItemState(item, patch.done ? 'done' : 'planned', now)
-                item.updatedAt = now
-            }
+            applyTextAndCheck(item, patch, now)
             return true
         })
         return found ? updated : null
@@ -301,8 +297,19 @@ export class ChecklistStore {
      * Assignee, status, doneMeans, wait or a question (needs_you) of one item. `by` is the asking
      * session. "missing" when the checklist or the item is not there.
      */
-    setItemWork(id: string, itemId: string, patch: ItemWorkPatch, by?: string, now = Date.now()): WorkCheck<{ checklist: Checklist }> | 'missing' {
-        return this.editItem(id, itemId, now, (item) => applyItemWork(item, patch, now, by))
+    setItemWork(
+        id: string,
+        itemId: string,
+        patch: ItemWorkPatch,
+        by?: string,
+        now = Date.now(),
+        edit: { text?: string; done?: boolean } = {}
+    ): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        // Text, check and work go on one copy: a refused work field leaves the text unsaved too.
+        return this.editItem(id, itemId, now, (item) => {
+            applyTextAndCheck(item, edit, now)
+            return applyItemWork(item, patch, now, by)
+        })
     }
 
     /** The user's answer to a needs_you item; it goes back to working. */
@@ -405,6 +412,19 @@ function appendItems(items: ChecklistItem[], texts: Array<string | NewChecklistI
         next.push({ id: randomUUID(), ...added, createdAt: now })
     }
     return next.length > CHECKLIST_ITEMS_MAX ? null : next
+}
+
+/** Renames, checks (done) or unchecks (planned — only a done item) one item copy. */
+function applyTextAndCheck(item: ChecklistItem, patch: { text?: string; done?: boolean }, now: number): void {
+    if (patch.text !== undefined) item.text = patch.text
+    if (patch.done === true && itemState(item) !== 'done') {
+        setItemState(item, 'done', now)
+        item.updatedAt = now
+    }
+    if (patch.done === false && itemState(item) === 'done') {
+        setItemState(item, 'planned', now)
+        item.updatedAt = now
+    }
 }
 
 function withoutWorkspace(checklist: Checklist, now: number): Checklist {
