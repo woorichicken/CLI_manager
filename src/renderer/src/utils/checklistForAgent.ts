@@ -2,13 +2,24 @@ import type { Checklist, ChecklistItem } from '../../../shared/types'
 import { itemState } from '../../../shared/bots'
 
 const INDENT = '   '
+// Control characters (C0, DEL, C1 — NEL U+0085 among them) and the Unicode line and paragraph
+// separators, which some readers break lines on.
+const LINE_BREAKERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
+
+/**
+ * Any text that goes into the copy, as one line. The copy is read by an agent line by line: a
+ * name or an answer with a line break in it could otherwise write a fake item line.
+ */
+export function oneLineForAgent(value: string): string {
+    return value.replace(LINE_BREAKERS, ' ').replace(/\s+/g, ' ').trim()
+}
 
 function box(item: ChecklistItem): string {
     const state = itemState(item)
     return state === 'done' ? '[x]' : state === 'canceled' ? '[canceled]' : '[ ]'
 }
 
-/** Who does it and its state, then what it waits on, the open question, the answer — one line each. */
+/** Who does it and its state, then what it waits on, the question and its answer, what done means — one line each. */
 function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): string[] {
     const state = itemState(item)
     const lines: string[] = []
@@ -21,13 +32,14 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
     if (who || status) lines.push([who && `Assignee: ${who}`, status && `Status: ${status}`].filter(Boolean).join(' · '))
     if (state === 'waiting' && item.wait) lines.push(`Waiting on: ${item.wait}`)
     if (state === 'needs_you' && item.ask) {
-        lines.push(`Question to the user: ${item.ask.text.replace(/\s+/g, ' ').trim()}`)
-        if (item.ask.replies.length > 0) lines.push(`Quick replies: ${item.ask.replies.join(' | ')}`)
+        lines.push(`Question to the user: ${item.ask.text}`)
+        if (item.ask.replies.length > 0) lines.push(`Quick replies: ${item.ask.replies.map(oneLineForAgent).join(' | ')}`)
     } else if (item.answer) {
-        lines.push(`User answered: ${item.answer.text.replace(/\s+/g, ' ').trim()}`)
+        if (item.ask) lines.push(`Asked the user: ${item.ask.text}`)
+        lines.push(`User answered: ${item.answer.text}`)
     }
-    if (item.doneMeans) lines.push(`Done means: ${item.doneMeans.replace(/\s+/g, ' ').trim()}`)
-    return lines.map((line) => INDENT + line)
+    if (item.doneMeans) lines.push(`Done means: ${item.doneMeans}`)
+    return lines.map((line) => INDENT + oneLineForAgent(line))
 }
 
 /**
@@ -37,13 +49,16 @@ function workLines(item: ChecklistItem, sessionNames?: Map<string, string>): str
  */
 export function checklistForAgent(checklist: Checklist, projectName?: string, sessionNames?: Map<string, string>): string {
     const about = [projectName ? `Project: ${projectName}` : null, checklist.due ? `Due: ${checklist.due}` : null].filter(Boolean).join(' · ')
-    const items = checklist.items.flatMap((item, index) => [`${index + 1}. ${box(item)} ${item.text}`, ...workLines(item, sessionNames)])
+    const items = checklist.items.flatMap((item, index) => [
+        oneLineForAgent(`${index + 1}. ${box(item)} ${item.text}`),
+        ...workLines(item, sessionNames)
+    ])
     return [
-        `Checklist "${checklist.title}" (id ${checklist.id})`,
-        ...(about ? [about] : []),
+        oneLineForAgent(`Checklist "${checklist.title}" (id ${checklist.id})`),
+        ...(about ? [oneLineForAgent(about)] : []),
         '',
         ...items,
         '',
-        `Work through the open items ([ ]); [canceled] ones are closed. When one is done, check it off with the CLI Manager MCP tool checklist_check (checklist: "${checklist.id}", item: its number). If an item needs the user's decision, ask with checklist_ask.`
+        `Work through the open items ([ ]); [canceled] ones are closed. When one is done, check it off with the CLI Manager MCP tool checklist_check (checklist: "${oneLineForAgent(checklist.id)}", item: its number). If an item needs the user's decision, ask with checklist_ask.`
     ].join('\n')
 }
