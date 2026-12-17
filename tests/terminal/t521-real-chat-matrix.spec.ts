@@ -16,9 +16,22 @@ const ANSWER_MS = 90_000
 
 const BIN = { claude: process.env.T521_CLAUDE_BIN || 'claude', codex: process.env.T521_CODEX_BIN || 'codex' }
 const quoted = (file: string): string => /^[\w./-]+$/.test(file) ? file : `'${file.replace(/'/g, `'\\''`)}'`
+const CODEX_NO_DAEMON = process.env.T521_CODEX_NO_DAEMON === '1'
+const CODEX_QUESTIONS = process.env.T521_CODEX_QUESTIONS === '1'
 const COMMAND = {
     claude: `${quoted(BIN.claude)} --model haiku --setting-sources project --permission-mode default --strict-mcp-config`,
-    codex: `${quoted(BIN.codex)} -c model_reasoning_effort=low -a on-request -s read-only`
+    codex: [quoted(BIN.codex), CODEX_NO_DAEMON && '--no-daemon', CODEX_QUESTIONS && '--enable default_mode_request_user_input', '-c model_reasoning_effort=low -a on-request -s read-only'].filter(Boolean).join(' ')
+}
+
+function helpLine(agent: 'claude' | 'codex', flag: string): string {
+    try {
+        const text = execFileSync(BIN[agent], ['--help'], { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] })
+        const lines = text.split('\n')
+        const at = lines.findIndex((line) => line.trim().startsWith(flag))
+        return at < 0 ? `${flag}: not in --help` : `--help line ${at + 1}: ${lines[at].trim()} — ${(lines[at + 1] ?? '').trim()}`
+    } catch (error) {
+        return `--help failed: ${String((error as Error).message ?? error).split('\n')[0]}`
+    }
 }
 
 function codexHome(): string {
@@ -215,10 +228,12 @@ for (const agent of AGENTS) {
         const rows: Row[] = []
         let calls = 0
         const version = versionOf(agent)
+        const help = agent === 'codex' && CODEX_NO_DAEMON ? helpLine('codex', '--no-daemon') : undefined
         let probe = ''
+        let startScreen = ''
         fs.mkdirSync(OUT, { recursive: true })
         const flush = () => fs.writeFileSync(path.join(OUT, `t521-${agent}.json`), JSON.stringify({
-            schema: 1, agent, command: COMMAND[agent], bin: BIN[agent], version, runner: { codexHome: agent === 'codex' ? env.CODEX_HOME : undefined, authJson: agent === 'codex' ? fs.existsSync(path.join(env.CODEX_HOME, 'auth.json')) : undefined }, appShell: probe, startedAt: new Date(started).toISOString(), calls, rows
+            schema: 1, agent, command: COMMAND[agent], bin: BIN[agent], version, help, noDaemon: agent === 'codex' ? CODEX_NO_DAEMON : undefined, questions: agent === 'codex' ? CODEX_QUESTIONS : undefined, startScreen, runner: { codexHome: agent === 'codex' ? env.CODEX_HOME : undefined, authJson: agent === 'codex' ? fs.existsSync(path.join(env.CODEX_HOME, 'auth.json')) : undefined }, appShell: probe, startedAt: new Date(started).toISOString(), calls, rows
         }, null, 2) + '\n')
 
         let ctx: LaunchResult | null = await launchAppWithWorkspaces(
@@ -304,6 +319,9 @@ for (const agent of AGENTS) {
             flush()
             await page.getByText(name, { exact: true }).first().click()
             const blocked = await getReady(page, id, agent)
+            startScreen = (await termText(page, id).catch(() => '')).split('\n').filter((l) => l.trim()).slice(-30).join('\n')
+            fs.writeFileSync(path.join(OUT, `t521-${agent}-start-screen.txt`), startScreen + '\n')
+            flush()
             if (blocked) {
                 rows.push({ agent, case: 'start-up', result: 'unverified', ms: Date.now() - started, calls: 0, note: blocked.split('\n')[0], tail: blocked })
                 flush()
@@ -416,9 +434,11 @@ for (const agent of AGENTS) {
             })
 
             await runCase('question-card', async () => {
-                if (agent === 'codex') return 'n/a — Codex asks only behind --enable default_mode_request_user_input (mock T113 covers the card)'
+                if (agent === 'codex' && !CODEX_QUESTIONS) return 'n/a — Codex asks only behind --enable default_mode_request_user_input (mock T113 covers the card; T521_CODEX_QUESTIONS=1 runs it)'
                 await expect(working()).toHaveCount(0, { timeout: 60_000 })
-                await send('Use the AskUserQuestion tool to ask me exactly one question, "Which colour?", with two options: Red and Blue. After I answer, reply with exactly COLOR- followed by my answer in capitals.')
+                await send(agent === 'claude'
+                    ? 'Use the AskUserQuestion tool to ask me exactly one question, "Which colour?", with two options: Red and Blue. After I answer, reply with exactly COLOR- followed by my answer in capitals.'
+                    : 'Use the request_user_input tool to ask me exactly one question, "Which colour?", with two options: Red and Blue. Do not run any command. After I answer, reply with exactly COLOR- followed by my answer in capitals.')
                 const card = main().getByTestId('chat-prompt-card')
                 await expect(card).toBeVisible({ timeout: 45_000 })
                 const kind = await card.getAttribute('data-kind')
@@ -489,7 +509,8 @@ for (const agent of AGENTS) {
                 await resizeMainWindow(app, 1280, 860)
                 await page.getByText(name, { exact: true }).first().click()
                 const blockedAgain = await getReady(page, id, agent)
-                if (blockedAgain) throw new Error(`after the relaunch: ${blockedAgain.split('\n')[0]}`)
+                const typed = (await termText(page, id).catch(() => '')).split('\n').map((l) => l.trim()).filter((l) => agent === 'codex' ? /\bcodex\b.*\bresume\b/.test(l) : /\bclaude\b.*--resume/.test(l)).pop() ?? '(no resume line on screen)'
+                if (blockedAgain) throw new Error(`after the relaunch (typed: ${typed}): ${blockedAgain.split('\n')[0]}`)
                 await expect(page.getByTestId('view-toggle')).toBeVisible({ timeout: 45_000 })
                 if (await page.getByTestId('view-toggle').getAttribute('data-mode') !== 'chat') await page.getByTestId('view-toggle-chat').click()
                 await expect(answer('ALPHA-51').first()).toBeAttached({ timeout: 30_000 })
@@ -497,7 +518,7 @@ for (const agent of AGENTS) {
                 await expectAnswer('INDIA-16')
                 await expect.poll(() => turnsWith(agent, cwd, 'INDIA-'), { timeout: 15_000 }).toBe(1)
                 expect(savedSession()?.cliSessionId).toBe(before)
-                return `resumed with ${savedSession()?.cliCommand}`
+                return `stored ${savedSession()?.cliCommand} · typed on relaunch: ${typed}`
             })
             await runCase('quoted-busy-hint-stays-idle', async () => {
                 await expect(working()).toHaveCount(0, { timeout: 30_000 })
