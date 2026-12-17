@@ -3,9 +3,10 @@ import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
-import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
+import type { BrowserState, BrowserWindowApi } from '../shared/browser'
+import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
-import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
+import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
 import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
@@ -18,7 +19,32 @@ import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../s
 import type { DictationCancelReason, DictationEvent, DictationOutcome, DictationStartContext, DictationStartResult, DictationStatus } from '../shared/dictation'
 
 // Custom APIs for renderer
+const browser: BrowserWindowApi = {
+    state: () => ipcRenderer.invoke('browser-state'),
+    onState: (listener) => {
+        const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state)
+        ipcRenderer.on('browser-state', wrapped)
+        return () => ipcRenderer.removeListener('browser-state', wrapped)
+    },
+    open: (url) => ipcRenderer.invoke('browser-open', url),
+    close: (id) => ipcRenderer.invoke('browser-close', id),
+    select: (id) => ipcRenderer.invoke('browser-select', id),
+    navigate: (id, url) => ipcRenderer.invoke('browser-navigate', id, url),
+    history: (id, direction) => ipcRenderer.invoke('browser-history', id, direction),
+    assign: (id, sessionId) => ipcRenderer.invoke('browser-assign', id, sessionId),
+    release: (id) => ipcRenderer.invoke('browser-release', id),
+    setTags: (id, tags) => ipcRenderer.invoke('browser-tags', id, tags),
+    rename: (id, name) => ipcRenderer.invoke('browser-rename', id, name),
+    attach: (id, webContentsId) => ipcRenderer.invoke('browser-attach', id, webContentsId),
+    pick: (id) => ipcRenderer.invoke('browser-pick', id),
+    cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id),
+    cookieSources: () => ipcRenderer.invoke('browser-cookie-sources'),
+    importCookies: (sourceId, domains) => ipcRenderer.invoke('browser-import-cookies', sourceId, domains),
+    clearCookies: () => ipcRenderer.invoke('browser-clear-cookies')
+}
+
 const api = {
+    browser,
     getWorkspaces: (): Promise<Workspace[]> => ipcRenderer.invoke('get-workspaces'),
     syncWorktreeWorkspaces: (): Promise<IPCResult<{ imported: number; removed: number; updated: number }>> =>
         ipcRenderer.invoke('sync-worktree-workspaces'),
@@ -474,6 +500,16 @@ const api = {
     markInboxRead: (id: string): Promise<void> => ipcRenderer.invoke('mark-inbox-read', id),
     markInboxAllRead: (): Promise<void> => ipcRenderer.invoke('mark-inbox-all-read'),
     clearInboxRead: (): Promise<number> => ipcRenderer.invoke('clear-inbox-read'),
+    getNotices: (): Promise<NoticeView[]> => ipcRenderer.invoke('get-notices'),
+    onNoticesChanged: (callback: () => void) => {
+        const listener = () => callback()
+        ipcRenderer.on('notices', listener)
+        return () => ipcRenderer.removeListener('notices', listener)
+    },
+    createNotice: (draft: NoticeDraft): Promise<NoticeCallResult> => ipcRenderer.invoke('create-notice', draft),
+    updateNotice: (id: string, draft: Partial<NoticeDraft>): Promise<NoticeCallResult> => ipcRenderer.invoke('update-notice', id, draft),
+    releaseNotice: (id: string, sessionIds: string[], text?: string): Promise<NoticeCallResult> => ipcRenderer.invoke('release-notice', id, sessionIds, text),
+    removeNotice: (id: string): Promise<NoticeCallResult> => ipcRenderer.invoke('remove-notice', id),
     getChecklists: (): Promise<Checklist[]> => ipcRenderer.invoke('get-checklists'),
     onChecklists: (callback: (checklists: Checklist[]) => void) => {
         const listener = (_e: unknown, checklists: Checklist[]) => callback(checklists)
@@ -519,6 +555,7 @@ const api = {
     sendChatMessage: (sessionId: string, text: string, options?: ChatSendOptions): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send', sessionId, text, options),
     cancelQueuedChat: (sessionId: string): Promise<void> => ipcRenderer.invoke('chat-cancel-queued', sessionId),
     placeChatDraftInTerminal: (sessionId: string, text: string): Promise<DraftToTerminalResult> => ipcRenderer.invoke('chat-draft-to-terminal', sessionId, text),
+    fetchRemoteChatFile: (sessionId: string, path: string): Promise<RemoteFileResult> => ipcRenderer.invoke('chat-fetch-remote-file', sessionId, path),
     takeTerminalDraft: (sessionId: string, returned?: string): Promise<DraftFromTerminalResult> => ipcRenderer.invoke('chat-draft-from-terminal', sessionId, returned),
     discardQueuedChat: (sessionId: string, id: string): Promise<boolean> => ipcRenderer.invoke('chat-discard-queued', sessionId, id),
     sendQueuedChatNow: (sessionId: string, id: string): Promise<ChatSendResult> => ipcRenderer.invoke('chat-send-queued-now', sessionId, id),

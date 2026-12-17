@@ -610,7 +610,10 @@ test.describe('T149 session tabs', () => {
         for (const id of ['s-2', 's-3']) {
             await sidebarRow(page, id).click()
             await expect.poll(() => visibleSession(page)).toBe(id)
+            // the session shows before its tab becomes the preview tab: ⌘⇧P pressed in between keeps the old one
+            await expect.poll(() => previewTabs(page)).toEqual([id])
             await page.keyboard.press('Meta+Shift+KeyP')
+            await expect.poll(() => previewTabs(page)).toEqual([])
         }
         await expect.poll(() => tabOrder(page)).toEqual(['s-1', 's-2', 's-3'])
         await expect.poll(() => previewTabs(page)).toEqual([])

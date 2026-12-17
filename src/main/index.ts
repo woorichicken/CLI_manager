@@ -55,6 +55,8 @@ import { SessionFolders } from './SessionFolders'
 import { RecentSessions } from './RecentSessions'
 import { SessionTabs } from './SessionTabs'
 import { INBOX_CHANNEL, InboxStore } from './InboxStore'
+import { NOTICES_CHANNEL, NoticeStore, viewNotice, type NoticeSessionInfo } from './NoticeStore'
+import { NoticeDelivery } from './NoticeDelivery'
 import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
@@ -71,26 +73,29 @@ import { ConversationService } from './ConversationService'
 import { createChatCommandLister } from './chatCommands'
 import { saveChatAttachment } from './chatAttachments'
 import type { ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ConversationSnapshot, PromptAnswer } from '../shared/conversation'
-import { MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
+import { chatAgentOf, MAX_CHAT_TEXT_LENGTH } from '../shared/conversation'
 import { relayFeedbackRequest } from './FeedbackRelay'
 import { FeedbackModeState } from './feedbackMode'
 import { setupPhone, phoneConversationListeners, type PhoneSetup } from './phone/phoneSetup'
 import { runAgentSwapInLoginShell } from './phone/phoneUsage'
 import { PHONE_ENDED_SESSION_CHANNEL } from '../shared/phone'
 import { workspacesInLoadOrder } from './workspaceLoadOrder'
-import type { FeedbackRelayRequest } from '../shared/types'
+import type { FeedbackRelayRequest, NoticeDraft, NoticeView } from '../shared/types'
 import { net } from 'electron'
 import { DictationService } from './Dictation'
 import { DictationLog } from './DictationLog'
 import { openInDock } from './dockOpen'
 import { AgentCliChecker, GettingStarted, checkAgentClis, isSkillInstalled, parseAgentCliFake } from './GettingStarted'
-import { BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
+import { agentOfCommand, BUILTIN_AGENT_TEMPLATES, gettingStartedVisible, isProjectFolder } from '../shared/gettingStarted'
 import { OnboardingStore, SkillInstaller } from './Onboarding'
 import { isAgentCli, skillInstallFailure, type OnboardingFinish } from '../shared/onboarding'
 import { dockLocation } from './phone/phoneDock'
 import { BROWSER_PAGE_EXTENSIONS } from '../shared/fileKinds'
 import { guardDocPreviewFrames, registerDocPreviewScheme, setupDocPreview } from './docPreviewProtocol'
 import { setupPlugins } from './plugins/pluginsSetup'
+import { setupBrowser } from './browser/browserSetup'
+import { RemoteFiles } from './RemoteFiles'
+import type { BrowserService } from './browser/BrowserService'
 import type { PluginManager } from './plugins/PluginManager'
 import { PLUGIN_SCHEME } from '../shared/plugins'
 import { RemoteSessions, STALE_AFTER_SLEEP_MS, listProcesses, type RemoteRetryReason } from './RemoteSessions'
@@ -280,6 +285,20 @@ function setCodexAwaitingFirstMessage(id: string, waiting: boolean): void {
     if (waiting) codexAwaitingFirstMessage.add(id)
     else codexAwaitingFirstMessage.delete(id)
     broadcast('agent-pending', { sessionId: id, agent: waiting ? 'codex' : null })
+}
+/**
+ * The agent a local session runs, as the notices and the conversation service read it: its stored `cliToolName`, a
+ * Codex waiting for its first message, or — before AgySessionSync / OpencodeSessionSync have found the conversation
+ * and stored the name — the agy or OpenCode its start command runs.
+ */
+function sessionAgentName(session: TerminalSession): string | undefined {
+    if (session.cliToolName) return session.cliToolName
+    if (codexAwaitingFirstMessage.has(session.id)) return 'codex'
+    const command = session.initialCommand?.trim()
+    if (!command || session.remote) return undefined
+    const word = command.split(/\s+/)[0]
+    const agent = agentOfCommand(command) ?? agentOfCommand(cliSessionTracker.resolveAlias(word))
+    return agent === 'agy' || agent === 'opencode' ? agent : undefined
 }
 const pendingSessionRestores = new Set<string>()
 let forgetClaudeSession = (_id: string): void => {}
@@ -626,6 +645,39 @@ const inbox = new InboxStore(store, (requests) => {
 
 const checklists = new ChecklistStore(store, (all) => broadcast(CHECKLISTS_CHANNEL, all))
 
+// Session notices (decision 0025): what the person wants sessions to know for a while, typed once into each target
+// agent session while it rests. The windows re-read the views on the channel's signal; the delivery looks again.
+let noticeDelivery: NoticeDelivery | null = null
+const notices = new NoticeStore(store, () => {
+    broadcast(NOTICES_CHANNEL, null)
+    noticeDelivery?.poke()
+})
+/** Every stored session as a notice target sees it: an agent session (Chat's rule), or a shell that is never typed into. */
+function noticeSessionInfos(): NoticeSessionInfo[] {
+    return ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((workspace) =>
+        (workspace.sessions ?? []).map((session): NoticeSessionInfo => {
+            const tool = session.remote ? session.remote.conversation?.agent : sessionAgentName(session)
+            return {
+                id: session.id,
+                name: session.name,
+                workspaceName: workspace.name,
+                ...(session.sessionFolderId ? { folderId: session.sessionFolderId } : {}),
+                ...(session.tags?.length ? { tags: session.tags } : {}),
+                ...(session.role ? { role: session.role } : {}),
+                agent: chatAgentOf(tool) !== null
+            }
+        })
+    )
+}
+function noticeViews(): NoticeView[] {
+    const sessions = noticeSessionInfos()
+    const folders = sessionFolders.list()
+    return notices.list().map((notice) => viewNotice(notice, sessions, {
+        folder: (id) => folders.find((f) => f.id === id)?.name,
+        session: sessionNameOf
+    }))
+}
+
 /** What the Control API typed into each session — Chat's «Mine» hides it, and marks it (fb-1128 efa3932b). */
 const apiInputs = new ApiInputLog(path.join(app.getPath('userData'), 'api-inputs.json'))
 const sessionNameOf = (id: string): string | undefined =>
@@ -790,7 +842,10 @@ const sessionById = (sessionId: string): TerminalSession | undefined =>
 
 let pluginManager: PluginManager | null = null
 
+let browserService: BrowserService | null = null
+
 const controlApiService = new ControlApiService({
+    browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     aliasesReady: () => ensureShellAliases(),
     store,
@@ -802,6 +857,8 @@ const controlApiService = new ControlApiService({
     sessionFolders,
     inbox,
     checklists,
+    notices,
+    noticeSessions: noticeSessionInfos,
     conversations: () => agentConversations,
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
@@ -843,6 +900,8 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        browserService?.forgetSession(sessionId)
+        remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
         hostSessions.noteForgotten(sessionById(sessionId))
@@ -860,6 +919,7 @@ const controlApiService = new ControlApiService({
         recentSessions.forget(sessionId)
         sessionTabs.forget(sessionId)
         inbox.forget(sessionId)
+        notices.forget(sessionId)
         conversationService.forget(sessionId)
         apiInputs.forget(sessionId)
         stopCodexCapture(sessionId)
@@ -1098,6 +1158,17 @@ const agyConversationExists = (id: string): boolean =>
     /^[0-9a-f-]{36}$/i.test(id) && existsSync(path.join(agyHome(), 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'))
 /** OpenCode's store, as OpenCode resolves it from the app's environment (OPENCODE_DB · XDG_DATA_HOME). */
 const opencodeStore = (): string | null => opencodeDatabasePath(process.env, os.homedir())
+const remoteFiles = new RemoteFiles({
+    dir: path.join(app.getPath('userData'), 'remote-files'),
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    ...(process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? { sshBinary: process.env.CLIMANAGER_TEST_SSH } : {}),
+    session: (sessionId) => {
+        const remote = sessionById(sessionId)?.remote
+        return remote ? { host: remote.host, ...(remote.cwd ? { cwd: remote.cwd } : {}) } : null
+    },
+    mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
+})
+
 const conversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
@@ -1109,8 +1180,7 @@ const conversationService = new ConversationService({
                 return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
             }
             if (session) {
-                const cliToolName = session.cliToolName ?? (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined)
-                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName, cliCommand: session.cliCommand, name: session.name }
+                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName: sessionAgentName(session), cliCommand: session.cliCommand, name: session.name }
             }
         }
         return null
@@ -1133,7 +1203,7 @@ const conversationService = new ConversationService({
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed) => controlApiService.typeForChat(id, text, allowed),
+    type: (id, text, allowed, agent) => controlApiService.typeForChat(id, text, allowed, agent),
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
@@ -1146,6 +1216,19 @@ const conversationService = new ConversationService({
         broadcast('conversation-changed', { sessionId, revision })
         phoneConversationListeners.emit(sessionId, revision)
     }
+})
+noticeDelivery = new NoticeDelivery({
+    store: notices,
+    sessions: noticeSessionInfos,
+    attempt: (sessionId, text, quietMs) => conversationService.deliverNotice(sessionId, text, quietMs),
+    // the Chat shows the line as a notice, not as something the person typed there
+    onTyped: (sessionId, text, at) => {
+        apiInputs.note(sessionId, text, { client: 'notice' }, at)
+        conversationService.marksChanged(sessionId)
+    },
+    ...(process.env.CLIMANGER_TEST_USERDATA && Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) > 0
+        ? { tickMs: Number(process.env.CLIMANAGER_TEST_NOTICE_TICK_MS) }
+        : {})
 })
 
 // First-run checklist: its own store key, not `settings` (the welcome screen and Settings write that back whole)
@@ -1732,6 +1815,8 @@ function createWindow(options: { hidden?: boolean } = {}): void {
             sandbox: false,
             contextIsolation: true,
             nodeIntegration: false,
+            // the Browser tab (decision 0026); main's will-attach-webview decides what each <webview> may be
+            webviewTag: true,
             zoomFactor: 1,  // 줌 팩터를 1로 고정
             backgroundThrottling: !isTestHeadless
         }
@@ -1975,6 +2060,10 @@ app.whenReady().then(async () => {
     // Fix PATH for packaged app (must be first!)
     await fixPath()
     setupDocPreview()
+    browserService = setupBrowser({
+        mainContents: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null),
+        sessionName: sessionNameOf
+    })
     // plugins (decision 0016): nothing runs unless Settings › Plugins is on
     pluginManager = setupPlugins(store as unknown as { get(key: string): unknown; set(key: string, value: unknown): void }, (id) => {
         for (const ws of store.get('workspaces') as Workspace[]) {
@@ -4586,6 +4675,26 @@ app.whenReady().then(async () => {
         inbox.markAllRead()
     })
     ipcMain.handle('clear-inbox-read', (): number => inbox.clearRead())
+    // Session notices (NoticeStore): the Notices tab reads views and edits through the same checks as the Control API
+    ipcMain.handle('get-notices', (): NoticeView[] => noticeViews())
+    const noticeCall = (work: () => unknown): { ok: true } | { ok: false; message: string } => {
+        try {
+            work()
+            return { ok: true }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    }
+    const noticeBody = (draft: unknown): Record<string, unknown> => {
+        const d = (draft && typeof draft === 'object' ? draft : {}) as Partial<NoticeDraft>
+        return { text: d.text, to: d.target, ...(d.until === null ? { untilReleased: true } : { until: d.until }) }
+    }
+    ipcMain.handle('create-notice', (_e, draft: unknown) => noticeCall(() => controlApiService.createNotice(noticeBody(draft), 'app')))
+    ipcMain.handle('update-notice', (_e, id: unknown, draft: unknown) =>
+        noticeCall(() => controlApiService.updateNotice(String(id), noticeBody(draft))))
+    ipcMain.handle('release-notice', (_e, id: unknown, sessions: unknown, text: unknown) =>
+        noticeCall(() => controlApiService.releaseNotice(String(id), { sessions, text })))
+    ipcMain.handle('remove-notice', (_e, id: unknown) => noticeCall(() => controlApiService.removeNotice(String(id))))
     // Header checklists (ChecklistStore): the panel edits here, the Control API edits the same
     // store, and every change is broadcast on CHECKLISTS_CHANNEL.
     ipcMain.handle('get-checklists', () => checklists.list())
@@ -4866,6 +4975,12 @@ app.whenReady().then(async () => {
         conversationService.unsubscribe(sessionId)
     })
     // the view switch carries what was being written (4b9cb0c2)
+    // a remote session's chat opens a file it names: copied from the host first (decision 0026)
+    ipcMain.handle('chat-fetch-remote-file', (_e, sessionId: unknown, filePath: unknown) =>
+        typeof sessionId === 'string' && typeof filePath === 'string'
+            ? remoteFiles.fetch(sessionId, filePath)
+            : { status: 'refused', reason: 'bad_path', message: 'No path.' }
+    )
     ipcMain.handle('chat-draft-to-terminal', (_e, sessionId: unknown, text: unknown) =>
         typeof sessionId === 'string' && typeof text === 'string'
             ? conversationService.placeDraftInTerminal(sessionId, text)
@@ -4988,6 +5103,8 @@ app.whenReady().then(async () => {
     recentSessions.prune(existingSessionIds)
     sessionTabs.prune(existingSessionIds)
     inbox.prune(existingSessionIds)
+    notices.prune(existingSessionIds)
+    noticeDelivery?.poke()
     checklists.prune(new Set(((store.get('workspaces') as Workspace[] | undefined) ?? []).map((w) => w.id)))
     // prune() only announces a change; the badge must show what survived the restart either way.
     updateInboxBadge(inbox.unreadCount())
@@ -5128,6 +5245,7 @@ app.on('window-all-closed', () => {
 
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
+    noticeDelivery?.stop()
     foreignSessions.stop()
     hostSessions.stop()
     cronService.stop()

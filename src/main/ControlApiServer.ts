@@ -411,6 +411,22 @@ export class ControlApiServer {
             route('GET', '/v1/loops', () => service.listLoops()),
             route('GET', '/v1/usage', () => service.getUsage()),
             route('GET', '/v1/plugins', () => service.listPlugins()),
+            // the in-app Browser (decision 0026): any session uses any tab, one at a time
+            route('GET', '/v1/browser/tabs', ({ caller, client }) => service.listBrowserTabs(caller, client)),
+            route('POST', '/v1/browser/tabs', async ({ body, client, caller }) =>
+                created(await service.openBrowserTab({ url: body.url, tags: body.tags, name: body.name, activate: body.activate, client, caller }))
+            ),
+            route('GET', '/v1/browser/tabs/:tab/snapshot', ({ params, caller, client }) => service.browserSnapshot(params.tab, caller, client)),
+            route('GET', '/v1/browser/tabs/:tab/screenshot', ({ params, caller, client }) => service.browserScreenshot(params.tab, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/cdp', ({ params, caller, client }) => service.browserCdp(params.tab, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/navigate', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'navigate', url: body.url }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/click', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'click', ref: body.ref }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/fill', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'fill', ref: body.ref, text: body.text }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/press', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'press', key: body.key }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/tags', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'tags', tags: body.tags }, caller, client)),
+            route('POST', '/v1/browser/tabs/:tab/name', ({ params, body, caller, client }) => service.browserTabAction(params.tab, { kind: 'name', name: body.name }, caller, client)),
+            route('DELETE', '/v1/browser/tabs/:tab/claim', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'release' }, caller, client)),
+            route('DELETE', '/v1/browser/tabs/:tab', ({ params, caller, client }) => service.browserTabAction(params.tab, { kind: 'close' }, caller, client)),
             route('GET', '/v1/plugins/:id/log', ({ params, query }) =>
                 service.getPluginLog(params.id, { lines: optionalNumber(query.get('lines'), 'lines') })
             ),
@@ -534,6 +550,23 @@ export class ControlApiServer {
                 return service.listInbox({ unreadOnly: unread === '1' || unread === 'true' })
             }),
             route('POST', '/v1/inbox/:id/read', ({ params }) => service.readInbox(params.id)),
+            route('GET', '/v1/notices', ({ query, caller }) => {
+                const mine = query.get('mine')
+                const session = query.get('session') ?? undefined
+                if (mine === '1' || mine === 'true') {
+                    if (!caller) {
+                        throw new ControlApiError(400, 'session_required', 'mine=1 reads the notices of the session that calls: send X-Caller-Session (the CLIMANAGER_SESSION_ID of your terminal), or pass session=<id>.')
+                    }
+                    return service.listNotices({ session: caller })
+                }
+                return service.listNotices(session !== undefined ? { session } : {})
+            }),
+            route('POST', '/v1/notices', ({ body, client, caller }) => created(service.createNotice(body, client, caller))),
+            route('GET', '/v1/notices/:notice', ({ params }) => ({ notice: service.getNotice(params.notice) })),
+            route('PATCH', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
+            route('POST', '/v1/notices/:notice', ({ params, body }) => service.updateNotice(params.notice, body)),
+            route('POST', '/v1/notices/:notice/release', ({ params, body }) => service.releaseNotice(params.notice, body)),
+            route('DELETE', '/v1/notices/:notice', ({ params }) => service.removeNotice(params.notice)),
             route('GET', '/v1/checklists', ({ query }) => {
                 const status = query.get('status') ?? undefined
                 if (status !== undefined && status !== 'open' && status !== 'done' && status !== 'all') {

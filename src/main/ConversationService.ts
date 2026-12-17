@@ -29,7 +29,7 @@ import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
 import { BackgroundTaskReader, settleBackground } from './transcript/backgroundTasks'
 import type { AliasResolver } from '../shared/agentCommand'
 import { remoteHostLabel } from '../shared/remoteSession'
-import type { SessionRelationAnchor } from '../shared/types'
+import type { NoticeWaitReason, SessionRelationAnchor } from '../shared/types'
 import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, forkSessionName, withPermissionMode } from './chatFork'
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
@@ -104,6 +104,9 @@ const CONVERSATION_CHANGED: ChatSendResult = {
     reason: 'conversation_changed',
     message: 'The agent moved to another conversation (/resume or /clear), so the waiting message was dropped.'
 }
+/** One try at typing a notice into a session (deliverNotice). */
+export type NoticeAttempt = { status: 'sent' } | { status: 'left' } | { status: 'gone' } | { status: 'waiting'; reason: NoticeWaitReason }
+
 const NO_AGENT: ChatSendResult = {
     status: 'rejected',
     reason: 'no_agent',
@@ -206,9 +209,10 @@ export interface ConversationServiceDeps {
     inputRefusal?(id: string): string | null
     /**
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
-     * before the text and before each Enter; false throws `revoked` (F02).
+     * before the text and before each Enter; false throws `revoked` (F02). `agent`: whose input to read when the
+     * session has no stored `cliToolName` yet.
      */
-    type(id: string, text: string, allowed?: () => boolean): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -1123,6 +1127,28 @@ export class ConversationService {
         return paths
     }
 
+    /**
+     * A remote session's linked paths (decision 0026): written against the host folder with `~` kept, as RemoteFiles
+     * asks for them — never compared with this Mac's files.
+     */
+    async remoteMentionedPaths(sessionId: string, remoteCwd: string | undefined): Promise<ReadonlySet<string>> {
+        const info = this.deps.session(sessionId)
+        const agent = agentOf(info)
+        if (!info?.remoteHost || !info.cliSessionId || !agent) return new Set()
+        const entry = this.entry(sessionId)
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (!read) return new Set()
+            if (read.changed) this.bump(sessionId, entry)
+            return mentionedPaths(read.turns, remoteCwd, '~')
+        } catch (error) {
+            console.error('[conversation] remote mentions failed', sessionId, error)
+            return new Set()
+        } finally {
+            this.dropIfIdle(sessionId, entry)
+        }
+    }
+
     async mentionedPaths(sessionId: string): Promise<{ paths: ReadonlySet<string>; cwd?: string }> {
         const info = this.deps.session(sessionId)
         const agent = agentOf(info)
@@ -1401,6 +1427,59 @@ export class ConversationService {
             if (Date.now() >= deadline) return false
             await sleep(CLEAR_POLL_MS)
         }
+    }
+
+    /**
+     * A session notice (decision 0025) typed once, only when the agent rests: its input drawn, nothing typed in it,
+     * no question, not working, quiet for `quietMs`, and nothing of the Chat's own being typed or queued. Anything
+     * else is a reason to come back later — the delivery keeps its own retries, never the Chat queue (a queued
+     * message that does not go is never typed again). Typed but not submitted is `left`: the line is in the box for
+     * the person, and typing it again would put it there twice.
+     */
+    async deliverNotice(sessionId: string, text: string, quietMs: number): Promise<NoticeAttempt> {
+        const wait = (reason: NoticeWaitReason): NoticeAttempt => ({ status: 'waiting', reason })
+        if (!this.deps.session(sessionId)) return { status: 'gone' }
+        if (!this.deps.hasTerminal(sessionId)) return wait('not_running')
+        if (this.deps.mirror.hasExited(sessionId)) return wait('exited')
+        if (this.refusal(sessionId)) return wait('remote_disconnected')
+        const entry = this.entry(sessionId)
+        try {
+            await this.refreshScreen(sessionId, entry, true)
+            const blocked = this.blockedReason(sessionId, entry)
+            if (blocked?.status === 'rejected') return wait(blocked.reason === 'input_busy' ? 'input_busy' : 'awaiting_input')
+            if (entry.working || entry.queue.length > 0 || entry.sending || this.lanes.has(sessionId)) return wait('working')
+            if (Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs) return wait('working')
+            if (!this.agentInputShown(sessionId)) return wait('starting')
+            if ((await this.agentInFront(sessionId)) === null) return wait('no_agent')
+            if (this.refusal(sessionId)) return wait('remote_disconnected')
+            entry.sending = true
+            return await this.inLane(sessionId, async () => {
+                try {
+                    return (await this.deps.type(sessionId, text, undefined, agentOf(this.deps.session(sessionId)) ?? undefined)) ? ({ status: 'sent' } as const) : ({ status: 'left' } as const)
+                } catch (error) {
+                    const code = (error as { code?: string }).code
+                    if (code === 'awaiting_input') return wait('awaiting_input')
+                    if (code === 'exited') return wait('exited')
+                    if (code === 'remote_disconnected') return wait('remote_disconnected')
+                    if (code === 'not_started') return wait('not_running')
+                    console.warn('[notices] typing failed', sessionId, error)
+                    return wait('failed')
+                } finally {
+                    entry.sending = false
+                }
+            })
+        } finally {
+            this.dropIfIdle(sessionId, entry)
+        }
+    }
+
+    /** The agent has drawn the place its prompt goes: Claude's and agy's box, Codex's `›` line, OpenCode's input. */
+    private agentInputShown(sessionId: string): boolean {
+        const agent = agentOf(this.deps.session(sessionId))
+        const mirror = this.deps.mirror
+        if (agent === 'codex') return mirror.codexInput(sessionId) !== null
+        if (agent === 'opencode') return (mirror.opencodeInput?.(sessionId) ?? null) !== null
+        return mirror.inputBox(sessionId) !== null
     }
 
     /**
