@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConversationSnapshot, PromptAnswerResult, PromptMenu } from '../../../shared/conversation'
 import type { PhoneSession } from '../../../shared/phone'
 import { chatPath, getJson, postJson } from './api'
@@ -9,21 +9,26 @@ export function PhoneRowAnswers({ session }: { session: PhoneSession }) {
     const [sending, setSending] = useState<number | null>(null)
     const [answered, setAnswered] = useState<string | null>(null)
     const [refusal, setRefusal] = useState<string | null>(null)
+    const latestRead = useRef(0)
 
     const read = useCallback(async (): Promise<void> => {
-        try {
-            const snapshot = await getJson<ConversationSnapshot>(`${chatPath(session.id, 'conversation')}?limit=1`)
-            setPrompt(snapshot.prompt ?? null)
-        } catch {
-            setPrompt(null)
-        }
+        const ticket = ++latestRead.current
+        const next = await getJson<ConversationSnapshot>(`${chatPath(session.id, 'conversation')}?limit=1`).then(
+            (snapshot) => snapshot.prompt ?? null,
+            () => null
+        )
+        if (ticket === latestRead.current) setPrompt(next)
     }, [session.id])
 
     useEffect(() => {
         setAnswered(null)
         setRefusal(null)
+    }, [session.id, session.question])
+
+    const listRow = session
+    useEffect(() => {
         void read()
-    }, [read, session.question])
+    }, [read, listRow])
 
     const choices = rowAnswerChoices(prompt)
     if (choices.length === 0 || !prompt) return null
