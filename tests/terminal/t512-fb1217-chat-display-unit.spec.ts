@@ -56,6 +56,23 @@ test.describe('T512 retry rows (b9d3e230)', () => {
         expect(screenRetry(noDetail)).toEqual({ reason: 'Reconnecting', attempt: 2, of: 5 })
     })
 
+    test('a narrow pane wraps the row (Claude 2.1.351 at 70 columns) and a long Codex reason: still the same retry', async () => {
+        const narrow = read('claude-2.1.351-retrying-70.txt')
+        expect(screenRetry(narrow)).toEqual({ reason: "Can't reach the API server — check your internet or DNS (ENOTFOUND)", attempt: 6, of: 10 })
+        const codex = read('codex-0.177.3-reconnecting.txt').flatMap((row) =>
+            row.includes('└ Connection failed') ? ['  └ Connection failed: error sending request for url', '    (http://api.example.invalid/v1/responses)'] : [row]
+        )
+        expect(screenRetry(codex)).toEqual({ reason: 'Connection failed: error sending request for url (http://api.example.invalid/v1/responses)' })
+        const quotedWrapped = ['⏺ It printed this while it retried:', "  ✻ Can't reach the API server — check your internet or DNS (ENOTFOUND)", '  · retrying in 15s · attempt 6/10', '', '✻ Thinking… (4s · esc to interrupt)', '', RULE, '❯ ', RULE]
+        expect(screenRetry(quotedWrapped)).toBeNull()
+        const terminals = { events: new EventEmitter(), getSize: () => ({ cols: 70, rows: 30 }), hasTerminal: () => true }
+        const mirror = new TerminalMirror(terminals as never)
+        terminals.events.emit('created', 's1', 70, 30)
+        terminals.events.emit('output', 's1', narrow.join('\r\n'))
+        await mirror.flush('s1')
+        expect(mirror.screenStatus('s1').retry).toEqual({ reason: "Can't reach the API server — check your internet or DNS (ENOTFOUND)", attempt: 6, of: 10 })
+    })
+
     test('the turn that ended on the error is no retry: Claude prints its API Error over an idle box', () => {
         const rows = read('claude-2.1.351-retry-failed.txt')
         expect(screenShowsBusy(rows)).toBe(false)

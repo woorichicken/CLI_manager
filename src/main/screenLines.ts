@@ -132,34 +132,47 @@ const CLAUDE_RETRY_ROW = /^\s*[·✢✳✶✻✽*]\s+(.+?)\s+·\s+retrying in [^
  */
 const CODEX_RECONNECT_ROW = /^\s*[•◦]\s+Reconnecting\.\.\.\s*(?:(\d+)\/(\d+))?(.*)$/
 const CODEX_DETAIL_ROW = /^\s+└\s+(.+?)\s*$/
-const CODEX_DETAIL_ROWS = 4
+/** How many rows a wrapped retry row or reason may take in a narrow pane (Claude 2.1.351 at 70 columns: two). */
+const RETRY_WRAP_ROWS = 4
+
+/** A row an agent wrapped from the one above: indented (its spinner and status rows start at the edge), not a `└` row. */
+function continuesAbove(row: string): boolean {
+    return /^\s+\S/.test(row) && !CODEX_DETAIL_ROW.test(row)
+}
 
 /**
  * The agent retries its API request: read only from the rows right above its input box, where the spinner sits — the
- * same words quoted in an answer further up are no retry. The caller asks only while the screen shows a turn at work.
- * The countdown is left out: it changes every second, and a reader would announce each one.
+ * same words quoted in an answer further up are no retry. A narrow pane wraps the row (Claude 2.1.351 at 70 columns
+ * puts `· retrying in 15s · attempt 6/10` on an indented second row), so a few indented rows are read as one. The
+ * caller asks only while the screen shows a turn at work. The countdown is left out: it changes every second, and a
+ * reader would announce each one.
  */
 export function screenRetry(rows: readonly string[]): AgentRetry | null {
     const box = promptBox(rows)
     if (!box) return null
     let row = box.top - 1
     while (row >= 0 && rows[row].trim() === '') row--
-    const claude = CLAUDE_RETRY_ROW.exec(rows[row] ?? '')
+    const joinedFrom = (first: number, last: number): string => rows.slice(first, last + 1).map((text, at) => (at === 0 ? text.trimEnd() : text.trim())).join(' ')
+    let first = row
+    while (first > 0 && row - first < RETRY_WRAP_ROWS - 1 && continuesAbove(rows[first])) first--
+    const claude = CLAUDE_RETRY_ROW.exec(joinedFrom(first, row))
     if (claude) return { reason: claude[1].trim(), attempt: Number(claude[2]), of: Number(claude[3]) }
     const details: string[] = []
-    while (row >= 0 && details.length < CODEX_DETAIL_ROWS) {
-        const detail = CODEX_DETAIL_ROW.exec(rows[row])
+    let end = row
+    while (end >= 0 && details.length < RETRY_WRAP_ROWS) {
+        let start = end
+        while (start > 0 && end - start < RETRY_WRAP_ROWS - 1 && continuesAbove(rows[start])) start--
+        const detail = CODEX_DETAIL_ROW.exec(joinedFrom(start, end))
         if (!detail) break
         details.unshift(detail[1])
-        row--
+        end = start - 1
     }
-    const codex = CODEX_RECONNECT_ROW.exec(rows[row] ?? '')
+    const codex = CODEX_RECONNECT_ROW.exec(rows[end] ?? '')
     if (!codex) return null
     const said = codex[3].replace(/\([^()]*\)\s*$/, '').trim()
     const reason = details[0] ?? (said || 'Reconnecting')
     return { reason, ...(codex[1] ? { attempt: Number(codex[1]), of: Number(codex[2]) } : {}) }
 }
-
 
 /**
  * The screen down to the agent's input box, or all of it when it shows none (a dialog's rule is no box). What
