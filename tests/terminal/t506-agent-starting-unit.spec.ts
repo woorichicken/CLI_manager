@@ -10,8 +10,8 @@ import { TranscriptReader } from '../../src/main/TranscriptReader'
  * shell (refused as «not running … start it in the terminal», wrong while the app itself starts it) or reached a
  * program whose terminal still read lines, so Enter became a line break and the words stayed. Now: the shell in front
  * of a session with a conversation to resume says it is starting; an agent that started under 20 s ago and shows no
- * input line yet is refused as starting (bounded by its age, never held for good) — the Chat keeps the words either
- * way. Real Claude 2.1.351 typed to at 0.3 s took the prompt (recorded 2026-12-17): the refusal costs one resend there.
+ * input line yet is refused as starting, and one with no input line at any age as unreadable (no wait at all — the
+ * person opens the Terminal) — the Chat keeps the words either way. Real Claude 2.1.351 typed to at 0.3 s took the prompt (recorded 2026-12-17): the refusal costs one resend there.
  */
 
 const COLS = 100
@@ -75,16 +75,21 @@ test.describe('T506 a Chat message sent before the restored agent is up', () => 
         expect(typed).toEqual(['continue please'])
     })
 
-    test('no box recognised, but the agent is older than 20 s: it goes as before (never held for good)', async () => {
-        const { service, typed } = await chat({ rows: BANNER, front: '4242', age: 21 })
+    test('no input line on screen and the agent older than 20 s (a slow start, an unread layout): refused anyway, nothing typed, the words kept', async () => {
+        const { service, typed, show } = await chat({ rows: BANNER, front: '4242', age: 25 })
+        const late = await service.send('s1', 'hello')
+        expect(late).toMatchObject({ status: 'rejected', reason: 'no_input_line' })
+        expect(late.status === 'rejected' && late.message).toContain('Open the Terminal')
+        expect(typed).toEqual([])
+        await show([...BANNER, ...BOX])
         expect(await service.send('s1', 'hello')).toEqual({ status: 'sent' })
         expect(typed).toEqual(['hello'])
     })
 
-    test('age unknown (ps failed): it goes as before', async () => {
+    test('age unknown (ps failed) and no input line: refused, nothing typed', async () => {
         const { service, typed } = await chat({ rows: BANNER, front: '4242', age: null })
-        expect(await service.send('s1', 'hello')).toEqual({ status: 'sent' })
-        expect(typed).toEqual(['hello'])
+        expect(await service.send('s1', 'hello')).toMatchObject({ status: 'rejected', reason: 'no_input_line' })
+        expect(typed).toEqual([])
     })
 
     test('Codex started 1 s ago with no `›` composer yet: starting; with its composer it goes', async () => {
