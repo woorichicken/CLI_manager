@@ -480,7 +480,7 @@ const TOOLS: ToolDefinition[] = [
             properties: {
                 host: { type: 'string', description: "The host's id or name in Settings › Remote hosts." },
                 method: { type: 'string', description: 'GET (default), POST, PATCH, PUT or DELETE.' },
-                path: { type: 'string', description: 'The route on that Mac, starting with /v1/ — e.g. /v1/crons or /v1/sessions?scope=all.' },
+                path: { type: 'string', description: 'The route on that Mac, starting with /v1/ — e.g. /v1/crons or /v1/sessions?scope=all. Not /mcp, and not that Mac\'s own /v1/hosts/…/api.' },
                 body: { type: 'object', description: 'JSON body for POST, PATCH and PUT.' }
             },
             required: ['host', 'path']
@@ -991,7 +991,8 @@ async function callTool(
     args: Record<string, unknown>,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<string> {
     switch (name) {
         case 'list_workspaces':
@@ -1198,7 +1199,8 @@ async function callTool(
                 body: payload,
                 contentType: payload ? 'application/json' : undefined,
                 client,
-                signal
+                signal,
+                forwarded
             })
             const text = answer.body.toString('utf-8')
             let parsed: unknown = text
@@ -1342,7 +1344,8 @@ async function handleOne(
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<Record<string, unknown> | null> {
     if (!request || typeof request !== 'object' || request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
         return rpcError(request?.id, JSONRPC_INVALID_REQUEST, 'Invalid JSON-RPC request')
@@ -1379,7 +1382,7 @@ async function handleOne(
                 return rpcError(id, JSONRPC_INVALID_PARAMS, 'tools/call needs name and an arguments object')
             }
             try {
-                const text = await callTool(service, name, args, client, signal, caller)
+                const text = await callTool(service, name, args, client, signal, caller, forwarded)
                 return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } }
             } catch (error) {
                 if (error instanceof InvalidParams) return rpcError(id, JSONRPC_INVALID_PARAMS, error.message)
@@ -1400,7 +1403,8 @@ export async function handleMcpBody(
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<unknown | null> {
     let parsed: unknown
     try {
@@ -1412,12 +1416,12 @@ export async function handleMcpBody(
     // Batches were removed in 2025-06-18 but older clients may still send them.
     if (Array.isArray(parsed)) {
         const responses = (
-            await Promise.all(parsed.map((r) => handleOne(service, r as JsonRpcRequest, appVersion, client, signal, caller)))
+            await Promise.all(parsed.map((r) => handleOne(service, r as JsonRpcRequest, appVersion, client, signal, caller, forwarded)))
         ).filter((r) => r !== null)
         return responses.length > 0 ? responses : null
     }
 
-    return handleOne(service, parsed as JsonRpcRequest, appVersion, client, signal, caller)
+    return handleOne(service, parsed as JsonRpcRequest, appVersion, client, signal, caller, forwarded)
 }
 
 export const MCP_TOOL_NAMES = TOOLS.map((t) => t.name)

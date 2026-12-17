@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import { EventEmitter } from 'events'
 import fs from 'fs'
 import http from 'http'
@@ -88,13 +89,14 @@ function writeDiscovery(box: Sandbox, port: number, token: string): void {
     fs.writeFileSync(path.join(dir, 'control-api.json'), JSON.stringify({ url: `http://127.0.0.1:${port}`, mcpUrl: `http://127.0.0.1:${port}/mcp`, token, pid: 1 }))
 }
 
-function forwarder(box: Sandbox, options: { timeoutMs?: number; maxResponseBytes?: number; sshBinary?: string } = {}): RemoteControlApi {
+function forwarder(box: Sandbox, options: { timeoutMs?: number; maxResponseBytes?: number; sshBinary?: string; killGraceMs?: number } = {}): RemoteControlApi {
     return new RemoteControlApi({
         sshBinary: options.sshBinary ?? path.join(box.bin, 'ssh'),
         controlDir: path.join(box.root, 'ssh-control'),
         thisMac: 'Test Mac',
         ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
-        ...(options.maxResponseBytes ? { maxResponseBytes: options.maxResponseBytes } : {})
+        ...(options.maxResponseBytes ? { maxResponseBytes: options.maxResponseBytes } : {}),
+        ...(options.killGraceMs ? { killGraceMs: options.killGraceMs } : {})
     })
 }
 
@@ -108,6 +110,15 @@ async function refusedWith(run: () => Promise<unknown>): Promise<{ status: numbe
         return { status: e.status, code: e.code, message: e.message }
     }
     throw new Error('expected a refusal')
+}
+
+/** The fake ssh processes of this sandbox still running. */
+function fakeSshCount(box: Sandbox): number {
+    try {
+        return execFileSync('pgrep', ['-f', path.join(box.bin, 'ssh')], { encoding: 'utf8' }).split('\n').filter(Boolean).length
+    } catch {
+        return 0
+    }
 }
 
 const tokenReads = (box: Sandbox): number => fs.readFileSync(box.log, 'utf8').split('\n').filter((line) => line.startsWith('ssh-argv') && line.includes(REMOTE_API_SENTINEL)).length
@@ -133,7 +144,8 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
     test('paths, discovery and client names', () => {
         expect(remoteApiPath('/v1/health')).toBe('/v1/health')
         expect(remoteApiPath('/v1/crons?status=open')).toBe('/v1/crons?status=open')
-        expect(remoteApiPath('/mcp')).toBe('/mcp')
+        // the host's MCP would pass a call on again (host_api): never a forwarded path
+        expect(remoteApiPath('/mcp')).toBeNull()
         expect(remoteApiPath('/v1/sessions/../crons')).toBe('/v1/crons')
         for (const bad of ['', 'v1/health', '/', '/v1', '/v2/x', '/v1/../etc', '//evil/v1/x', '/v1/a b', '/v1/hosts/mini/api/v1/health', '/v1/hosts/mini/api', 7]) {
             expect(remoteApiPath(bad), String(bad)).toBeNull()
@@ -150,7 +162,11 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
 
         expect(remoteClientName('clim', 'MacBook-Pro')).toBe('clim@MacBook-Pro')
         expect(remoteClientName('', 'Mac:<b>')).toBe('api@Macb')
-        expect(remoteClientName('x'.repeat(60), 'Mac').length).toBeLessThanOrEqual(40)
+        // a long client name gives way: who called from where stays readable
+        const long = remoteClientName('x'.repeat(60), 'MacBook-Pro')
+        expect(long.length).toBeLessThanOrEqual(40)
+        expect(long.endsWith('@MacBook-Pro')).toBe(true)
+        expect(remoteClientName('clim', 'y'.repeat(60))).toBe(`clim@${'y'.repeat(24)}`)
     })
 
     test('the service refuses unlisted, off and broken entries and bad paths without running ssh', async () => {
@@ -195,6 +211,15 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(await refusal('mini', 'GET', '/v2/x')).toBe('400 bad_path')
         expect(await refusal('mini', 'GET', '/v1/hosts/mini/api/v1/health')).toBe('400 bad_path')
         expect(await refusal('mini', 'TRACE', '/v1/health')).toBe('400 bad_method')
+        expect(await refusal('mini', 'POST', '/mcp')).toBe('400 bad_path')
+        // a call this Mac got passed on from another Mac is not passed on again
+        let forwardedRefusal = ''
+        try {
+            await service.forwardToHost('mini', { method: 'GET', path: '/v1/health', client: 't590', forwarded: true })
+        } catch (error) {
+            forwardedRefusal = `${(error as { status: number }).status} ${(error as { code: string }).code}`
+        }
+        expect(forwardedRefusal).toBe('403 forwarded_call')
         expect(calls).toEqual([])
 
         // id, name (any case) and target all name the entry
@@ -216,6 +241,12 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(calls.at(-1)?.request).toMatchObject({ method: 'POST', path: '/v1/crons', contentType: 'application/json', client: 'mcp-t590' })
         expect(calls.at(-1)?.request.body?.toString()).toBe('{"name":"x"}')
         expect(await mcp({ host: 'Old box', path: '/v1/health' })).toMatchObject({ isError: true, text: expect.stringContaining('host_disabled') })
+        // MCP that reached this Mac as a forwarded call: host_api refuses, nothing goes on
+        const before = calls.length
+        const passedOn = await handleMcpBody(service, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'host_api', arguments: { host: 'Mac mini', path: '/v1/health' } } }), 'test', 'mcp-t590', new AbortController().signal, undefined, true) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+        expect(passedOn.result.isError).toBe(true)
+        expect(passedOn.result.content[0].text).toContain('forwarded_call')
+        expect(calls.length).toBe(before)
     })
 
     test('GET through ssh -W: the host sees its own Host, the token, a client name — and the token is in no argv or log', async () => {
@@ -244,6 +275,7 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(seen.headers.origin).toBeUndefined()
         expect(seen.headers['x-caller-session']).toBeUndefined()
         expect(seen.headers['x-client-name']).toBe('t590@Test Mac')
+        expect(seen.headers['x-climanager-forwarded']).toBe('1')
 
         const log = fs.readFileSync(fake.log, 'utf8')
         expect(log).toContain(`ssh-W fakehost 127.0.0.1:${host.port}`)
@@ -346,7 +378,7 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         expect(option).toMatchObject({ status: 409, code: 'bad_remote' })
     })
 
-    test('an entry that is turned off or removed drops its kept token', async () => {
+    test('a host turned off or removed drops its token at once; a read that ends after clear() is not kept', async () => {
         const fake = box()
         const host = await api()
         writeDiscovery(fake, host.port, TOKEN_A)
@@ -360,12 +392,101 @@ test.describe('T590 remote Control API forwarding (unit)', () => {
         await remote.forward('fakehost', 'Mac mini', get('/v1/health'))
         await remote.forward('fakehost', 'Mac mini', get('/v1/health'))
         expect(tokenReads(fake)).toBe(1)
+        expect(remote.heldDestinations()).toEqual(['fakehost'])
+
+        // the list changed (main calls retainLive on remote-hosts-changed): gone without another call
         live = []
+        remote.retainLive()
+        expect(remote.heldDestinations()).toEqual([])
+        // an entry that is off is not kept even by a call already under way
         await remote.forward('fakehost', 'Mac mini', get('/v1/health'))
-        expect(tokenReads(fake)).toBe(2)
-        remote.clear()
+        expect(remote.heldDestinations()).toEqual([])
+
+        // the API switched off while a token read is under way: what it reads is used once, not kept
         live = ['fakehost']
+        const hold = path.join(fake.root, 'ssh-hold')
+        fs.writeFileSync(hold, '')
+        const pending = remote.forward('fakehost', 'Mac mini', get('/v1/health'))
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        remote.clear()
+        fs.rmSync(hold)
+        expect((await pending).status).toBe(200)
+        expect(remote.heldDestinations()).toEqual([])
+        const reads = tokenReads(fake)
         await remote.forward('fakehost', 'Mac mini', get('/v1/health'))
-        expect(tokenReads(fake)).toBe(3)
+        expect(tokenReads(fake)).toBe(reads + 1)
+        expect(remote.heldDestinations()).toEqual(['fakehost'])
+    })
+
+    test('a caller gone while the token is read: the read ssh ends, nothing reaches the host', async () => {
+        const fake = box()
+        const host = await api()
+        writeDiscovery(fake, host.port, TOKEN_A)
+        const hold = path.join(fake.root, 'ssh-hold')
+        fs.writeFileSync(hold, '')
+        const controller = new AbortController()
+        const pending = refusedWith(() => forwarder(fake, { killGraceMs: 300 }).forward('fakehost', 'Mac mini', {
+            method: 'POST', path: '/v1/crons', body: Buffer.from('{"name":"never"}'), client: 't590', signal: controller.signal
+        }))
+        await expect.poll(() => fakeSshCount(fake), { timeout: 5_000 }).toBeGreaterThan(0)
+        controller.abort()
+        expect(await pending).toMatchObject({ status: 499, code: 'aborted' })
+        fs.rmSync(hold)
+        await expect.poll(() => fakeSshCount(fake), { timeout: 5_000 }).toBe(0)
+        await new Promise((resolve) => setTimeout(resolve, 1_000))
+        expect(host.seen).toEqual([])
+
+        // already gone before the call: no ssh at all
+        const gone = new AbortController()
+        gone.abort()
+        const before = fs.readFileSync(fake.log, 'utf8')
+        expect(await refusedWith(() => forwarder(fake).forward('fakehost', 'Mac mini', { ...get('/v1/health'), signal: gone.signal }))).toMatchObject({ code: 'aborted' })
+        expect(fs.readFileSync(fake.log, 'utf8')).toBe(before)
+    })
+
+    test('a timeout ends ssh and a helper that ignore SIGTERM', async () => {
+        const fake = box()
+        const pids = path.join(fake.root, 'pids')
+        const stubborn = path.join(fake.bin, 'ssh-stubborn')
+        fs.writeFileSync(stubborn, [
+            '#!/bin/sh',
+            "trap '' TERM",
+            "(trap '' TERM; exec sleep 30) &",
+            `echo "$$ $!" > '${pids}'`,
+            'wait',
+            ''
+        ].join('\n'), { mode: 0o755 })
+        const slow = await refusedWith(() => forwarder(fake, { sshBinary: stubborn, timeoutMs: 800, killGraceMs: 300 }).forward('fakehost', 'Mac mini', get('/v1/health')))
+        expect(slow).toMatchObject({ status: 504, code: 'remote_timeout' })
+        const [sshPid, helperPid] = fs.readFileSync(pids, 'utf8').trim().split(' ').map(Number)
+        const alive = (pid: number): boolean => {
+            try {
+                process.kill(pid, 0)
+                return true
+            } catch {
+                return false
+            }
+        }
+        await expect.poll(() => [alive(sshPid), alive(helperPid)], { timeout: 5_000 }).toEqual([false, false])
+    })
+
+    test('ssh that cannot be started for the call itself is an error answer, not a crash', async () => {
+        const fake = box()
+        const host = await api()
+        writeDiscovery(fake, host.port, TOKEN_A)
+        const ssh = path.join(fake.root, 'ssh-gone')
+        fs.copyFileSync(path.join(fake.bin, 'ssh'), ssh)
+        fs.chmodSync(ssh, 0o755)
+        const remote = forwarder(fake, { sshBinary: ssh })
+        expect((await remote.forward('fakehost', 'Mac mini', get('/v1/health'))).status).toBe(200)
+        // the token is kept; the next call's `ssh -W` cannot start (EACCES)
+        fs.chmodSync(ssh, 0o000)
+        const failed = await refusedWith(() => remote.forward('fakehost', 'Mac mini', get('/v1/health')))
+        expect(failed).toMatchObject({ status: 502, code: 'ssh_failed' })
+        fs.rmSync(ssh)
+        const missing = await refusedWith(() => remote.forward('fakehost', 'Mac mini', get('/v1/health')))
+        expect(missing).toMatchObject({ status: 502, code: 'ssh_failed' })
+        // this process is still here and still answers
+        expect((await forwarder(fake).forward('fakehost', 'Mac mini', get('/v1/health'))).status).toBe(200)
     })
 })

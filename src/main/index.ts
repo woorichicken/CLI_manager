@@ -688,7 +688,11 @@ const sessionNameOf = (id: string): string | undefined =>
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
-const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
+const remoteHostStore = new RemoteHostStore(store, (hosts) => {
+    broadcast(REMOTE_HOSTS_CHANNEL, hosts)
+    // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
+    remoteControlApi.retainLive()
+})
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'

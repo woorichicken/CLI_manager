@@ -10,6 +10,7 @@ import { CRON_MADE_IN_WINDOW, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
+import { FORWARDED_HEADER } from './RemoteControlApi'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -276,6 +277,7 @@ export class ControlApiServer {
             const url = new URL(req.url ?? '/', `http://${HOST}`)
             const method = req.method ?? 'GET'
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
+            const forwarded = req.headers[FORWARDED_HEADER.toLowerCase()] !== undefined
             if (caller) this.options.service.noteCaller(caller)
 
             const hostApi = HOST_API_PATTERN.exec(url.pathname)
@@ -294,7 +296,8 @@ export class ControlApiServer {
                     body: raw.length ? raw : undefined,
                     contentType: typeof contentType === 'string' ? contentType : undefined,
                     client: sanitizeClient(req.headers['x-client-name'], 'api'),
-                    signal: abort.signal
+                    signal: abort.signal,
+                    forwarded
                 })
                 if (res.headersSent || res.writableEnded) return
                 res.writeHead(answer.status, { ...answer.headers, 'Content-Length': String(answer.body.length) })
@@ -306,7 +309,7 @@ export class ControlApiServer {
                 if (method !== 'POST') return send(405, undefined, { Allow: 'POST' })
                 const raw = await this.readBody(req)
                 const client = sanitizeClient(req.headers['x-client-name'], 'mcp')
-                const response = await handleMcpBody(this.options.service, raw, this.options.appVersion, client, abort.signal, caller)
+                const response = await handleMcpBody(this.options.service, raw, this.options.appVersion, client, abort.signal, caller, forwarded)
                 return response === null ? send(202) : send(200, response)
             }
 

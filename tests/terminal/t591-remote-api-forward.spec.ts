@@ -5,6 +5,7 @@ import os from 'os'
 import path from 'path'
 import { launchAppWithWorkspaces, closeApp, LaunchResult } from './helpers'
 import { sandbox, type Sandbox } from './fixtures/fake-ssh-host'
+import { remoteClientName } from '../../src/main/RemoteControlApi'
 
 /**
  * T591 — this Mac's Control API calls CLI Manager's Control API on a host from Settings › Remote hosts (decision 0005,
@@ -154,8 +155,8 @@ test.describe('T591 remote Control API through ssh', () => {
         // an Autocron job made from here is saved by the Mac mini, marked with who called
         const made = await call('POST', '/v1/hosts/Mac%20mini/api/v1/crons', { name: 'T591 nightly', schedule: '0 3 * * *', agent: 'claude', cwd: hostFolder, prompt: 'p', enabled: false })
         expect(made.status).toBe(201)
-        const thisMac = os.hostname().replace(/\.local$/, '').replace(/[^\w .@-]/g, '').trim()
-        const expectedClient = `t591@${thisMac}`.slice(0, 40)
+        // the name rules are T590's; here: main gives it this Mac's name and the host stores what arrives
+        const expectedClient = remoteClientName('t591', os.hostname().replace(/\.local$/, ''))
         expect(made.json.cron).toMatchObject({ name: 'T591 nightly', createdBy: expectedClient })
         const hostConfig = JSON.parse(fs.readFileSync(path.join(host.userDataDir, 'config.json'), 'utf8'))
         expect((hostConfig.autocrons as Array<{ name: string }>).map((c) => c.name)).toEqual(['T591 nightly'])
@@ -180,9 +181,32 @@ test.describe('T591 remote Control API through ssh', () => {
         const nested = await call('GET', '/v1/hosts/mini/api/v1/hosts/mini/api/v1/health')
         expect(nested.status).toBe(400)
         expect(nested.json.error.code).toBe('bad_path')
+        // the host's MCP is not a way to pass a call on (host_api there would reach hosts not in this Mac's list)
+        const viaMcp = await call('POST', '/v1/hosts/mini/api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'host_api', arguments: { host: 'x', path: '/v1/health' } } })
+        expect(viaMcp.status).toBe(400)
+        expect(viaMcp.json.error.code).toBe('bad_path')
         const noToken = await fetch(`${(await controlApi(macApiHome, 't591')).url}/v1/hosts/mini/api/v1/health`)
         expect(noToken.status).toBe(401)
         expect(sshCalls()).toBe(callsBefore)
+
+        // what the Mac mini does with a call it got passed on: never passes it on again, by route or by MCP
+        const forwardedHeader = { 'X-Climanager-Forwarded': '1' }
+        const again = await hostApi.call('GET', '/v1/hosts/anything/api/v1/health', undefined, forwardedHeader)
+        expect(again.status).toBe(403)
+        expect(again.json.error.code).toBe('forwarded_call')
+        const againMcp = await hostApi.call('POST', '/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'host_api', arguments: { host: 'anything', path: '/v1/health' } } }, forwardedHeader)
+        expect(againMcp.json.result.isError).toBe(true)
+        expect(againMcp.json.result.content[0].text).toContain('forwarded_call')
+
+        // turning the entry off drops the kept token at once: off and on again, the next call reads the file again
+        const reads = (): number => fs.readFileSync(box!.log, 'utf8').split('\n').filter((line) => line.startsWith('ssh-argv') && line.includes('__CLIM_REMOTE_API__')).length
+        const readsBefore = reads()
+        expect((await call('GET', '/v1/hosts/mini/api/v1/health')).status).toBe(200)
+        expect(reads()).toBe(readsBefore)
+        expect((await call('POST', '/v1/hosts/mini', { enabled: false })).status).toBe(200)
+        expect((await call('POST', '/v1/hosts/mini', { enabled: true })).status).toBe(200)
+        expect((await call('GET', '/v1/hosts/mini/api/v1/health')).status).toBe(200)
+        expect(reads()).toBe(readsBefore + 1)
 
         // MCP host_api
         const mcp = await call('POST', '/mcp', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'host_api', arguments: { host: 'Mac mini', path: '/v1/crons' } } })

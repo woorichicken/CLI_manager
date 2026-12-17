@@ -24,6 +24,14 @@ const REMOTE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
 /** ssh's words when the host has no listener on the forwarded port (`-W` implies ExitOnForwardFailure). */
 const FORWARD_REFUSED = /open failed|stdio forwarding failed/i
 const CLIENT_NAME_MAX = 40
+const CLIENT_MAC_MAX = 24
+/** How long ssh's process group has after SIGTERM before SIGKILL. */
+const KILL_GRACE_MS = 2_000
+/**
+ * Set on every call this Mac passes on. The host's server refuses to pass such a call on again (no second hop, no
+ * loop); a caller cannot set it on the call it makes here, and cannot keep it from being set.
+ */
+export const FORWARDED_HEADER = 'X-Climanager-Forwarded'
 
 /** Hop-by-hop headers (RFC 9110 §7.6.1) and the length this side writes again. */
 const DROPPED_RESPONSE_HEADERS = new Set([
@@ -72,6 +80,8 @@ export interface RemoteControlApiOptions {
     maxResponseBytes?: number
     /** The destinations a token may stay in memory for (entries that are on); others are forgotten. */
     liveDestinations?: () => string[]
+    /** SIGTERM → SIGKILL grace for ssh's process group. */
+    killGraceMs?: number
 }
 
 /** The script the host runs to hand over its discovery file — `none` when its Control API is off. */
@@ -103,10 +113,11 @@ export function parseRemoteDiscovery(stdout: string): Credentials | 'off' | 'mis
     }
 }
 
-/** `<client>@<this Mac>`, in the characters the host's API keeps in a client name. */
+/** `<client>@<this Mac>`, in the characters the host's API keeps in a client name — the Mac's name is kept whole first. */
 export function remoteClientName(client: string, thisMac: string): string {
     const clean = (value: string): string => value.replace(/[^\w .@-]/g, '').trim()
-    return `${clean(client) || 'api'}@${clean(thisMac) || 'mac'}`.slice(0, CLIENT_NAME_MAX)
+    const tail = `@${clean(thisMac).slice(0, CLIENT_MAC_MAX).trim() || 'mac'}`
+    return `${clean(client).slice(0, CLIENT_NAME_MAX - tail.length).trim() || 'api'}${tail}`
 }
 
 function responseHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
@@ -118,15 +129,25 @@ function responseHeaders(raw: http.IncomingHttpHeaders): Record<string, string> 
     return headers
 }
 
-/** SIGTERM to the child's process group: ssh and a ProxyCommand helper it started (as the host Check does). */
-function endGroup(child: ChildProcess): void {
-    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
-    try {
-        process.kill(-child.pid, 'SIGTERM')
-    } catch {
-        child.kill('SIGTERM')
+/**
+ * Ends ssh's process group — ssh and a ProxyCommand helper it started: SIGTERM, then SIGKILL after a grace for
+ * whatever ignored it (as the host Check does).
+ */
+function endGroup(child: ChildProcess, graceMs: number): void {
+    const pid = child.pid
+    if (!pid) return
+    const signal = (name: NodeJS.Signals): void => {
+        try {
+            process.kill(-pid, name)
+        } catch {
+            // the group is gone already
+        }
     }
+    signal('SIGTERM')
+    setTimeout(() => signal('SIGKILL'), graceMs).unref()
 }
+
+const aborted = (): RemoteApiError => new RemoteApiError(499, 'aborted', 'The caller went away; nothing was sent to the host.')
 
 /**
  * Calls CLI Manager's Control API on another Mac over ssh, with no port listening on either side: the host's port
@@ -135,23 +156,25 @@ function endGroup(child: ChildProcess): void {
  */
 export class RemoteControlApi {
     private readonly credentials = new Map<string, Credentials>()
-    private readonly reading = new Map<string, Promise<Credentials>>()
+    /** Bumped whenever kept tokens are dropped: a read that started before is not kept when it ends. */
+    private generation = 0
 
     constructor(private readonly options: RemoteControlApiOptions) {}
 
     async forward(destination: string, label: string, request: RemoteApiRequest): Promise<RemoteApiResponse> {
         if (!isValidRemoteHost(destination)) throw new RemoteApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
-        this.forgetDropped()
+        if (request.signal?.aborted) throw aborted()
+        this.retainLive()
         const deadline = Date.now() + (this.options.timeoutMs ?? REMOTE_API_TIMEOUT_MS)
         const cached = this.credentials.get(destination)
-        let credentials = cached ?? await this.read(destination, label, deadline)
+        let credentials = cached ?? await this.read(destination, label, deadline, request.signal)
         let outcome = await this.send(destination, label, credentials, request, deadline)
         if (outcome.kind === 'response' && outcome.response.status !== 401) return outcome.response
 
         // the host's app restarted (new port) or regenerated its token: read the file once more
         this.credentials.delete(destination)
         if (cached || outcome.kind === 'response') {
-            credentials = await this.read(destination, label, deadline)
+            credentials = await this.read(destination, label, deadline, request.signal)
             outcome = await this.send(destination, label, credentials, request, deadline)
         }
         if (outcome.kind === 'refused') {
@@ -165,35 +188,51 @@ export class RemoteControlApi {
         return outcome.response
     }
 
-    /** Drops every kept token (the Control API was switched off, or tests). */
+    /** Drops every kept token (the Control API was switched off). */
     clear(): void {
+        this.generation++
         this.credentials.clear()
     }
 
-    private forgetDropped(): void {
+    /** Drops the tokens of hosts no longer on (`liveDestinations`) — call it when the host list changes. */
+    retainLive(): void {
         if (!this.options.liveDestinations) return
         const live = new Set(this.options.liveDestinations())
+        let dropped = false
         for (const destination of this.credentials.keys()) {
-            if (!live.has(destination)) this.credentials.delete(destination)
+            if (!live.has(destination)) {
+                this.credentials.delete(destination)
+                dropped = true
+            }
         }
+        if (dropped) this.generation++
     }
 
-    /** One read per destination at a time; callers that come meanwhile share it (it ends at its own deadline). */
-    private read(destination: string, label: string, deadline: number): Promise<Credentials> {
-        const pending = this.reading.get(destination)
-        if (pending) return pending
-        const reading = this.readOnce(destination, label, deadline).finally(() => this.reading.delete(destination))
-        this.reading.set(destination, reading)
-        return reading
+    /** The destinations a token is kept for (never the tokens). */
+    heldDestinations(): string[] {
+        return [...this.credentials.keys()]
     }
 
-    private readOnce(destination: string, label: string, deadline: number): Promise<Credentials> {
+    private isLive(destination: string): boolean {
+        return !this.options.liveDestinations || this.options.liveDestinations().includes(destination)
+    }
+
+    private killGraceMs(): number {
+        return this.options.killGraceMs ?? KILL_GRACE_MS
+    }
+
+    private spawnSsh(args: string[], stdin: 'ignore' | 'pipe'): ChildProcess {
+        return spawn(this.options.sshBinary ?? 'ssh', args, { stdio: [stdin, 'pipe', 'pipe'], detached: true })
+    }
+
+    private read(destination: string, label: string, deadline: number, signal?: AbortSignal): Promise<Credentials> {
         mkdirSync(this.options.controlDir, { recursive: true, mode: 0o700 })
+        const generation = this.generation
         return new Promise((resolve, reject) => {
             let stdout = ''
             let stderr = ''
             let settled = false
-            const child = spawn(this.options.sshBinary ?? 'ssh', [
+            const child = this.spawnSsh([
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${REMOTE_API_CONNECT_TIMEOUT_SECONDS}`,
                 '-o', 'ControlMaster=auto',
@@ -201,17 +240,20 @@ export class RemoteControlApi {
                 '-o', `ControlPersist=${REMOTE_API_CONTROL_PERSIST_SECONDS}`,
                 destination,
                 remoteDiscoveryCommand()
-            ], { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
-            const settle = (run: () => void): void => {
+            ], 'ignore')
+            const settle = (run: () => void, end = false): void => {
                 if (settled) return
                 settled = true
                 clearTimeout(timer)
+                signal?.removeEventListener('abort', onAbort)
+                if (end) endGroup(child, this.killGraceMs())
                 run()
             }
-            const timer = setTimeout(() => {
-                endGroup(child)
-                settle(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`)))
-            }, Math.max(0, deadline - Date.now()))
+            const onAbort = (): void => settle(() => reject(aborted()), true)
+            const timer = setTimeout(() => settle(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`)), true), Math.max(0, deadline - Date.now()))
+            child.once('error', (error) => settle(() => reject(new RemoteApiError(502, 'ssh_failed', `Could not run ssh: ${lastStderrLine(error.message)}`)), true))
+            if (!child.stdout || !child.stderr) return
+            signal?.addEventListener('abort', onAbort, { once: true })
             child.stdout.setEncoding('utf8')
             child.stdout.on('data', (chunk: string) => {
                 if (stdout.length < DISCOVERY_MAX_BYTES * 2) stdout += chunk
@@ -220,7 +262,6 @@ export class RemoteControlApi {
             child.stderr.on('data', (chunk: string) => {
                 stderr = (stderr + chunk).slice(-STDERR_TAIL_BYTES)
             })
-            child.on('error', (error) => settle(() => reject(new RemoteApiError(502, 'ssh_failed', `Could not run ssh: ${lastStderrLine(error.message)}`))))
             child.on('close', (code) => {
                 const parsed = parseRemoteDiscovery(stdout)
                 if (parsed === 'off') {
@@ -230,7 +271,7 @@ export class RemoteControlApi {
                 } else if (parsed === 'missing') {
                     settle(() => reject(this.sshFailure(label, stderr, code)))
                 } else {
-                    this.credentials.set(destination, parsed)
+                    if (generation === this.generation && this.isLive(destination)) this.credentials.set(destination, parsed)
                     settle(() => resolve(parsed))
                 }
             })
@@ -245,9 +286,16 @@ export class RemoteControlApi {
 
     private send(destination: string, label: string, credentials: Credentials, request: RemoteApiRequest, deadline: number): Promise<SendOutcome> {
         return new Promise((resolve, reject) => {
+            // the caller may have gone while the token was read: then nothing reaches the host
+            if (request.signal?.aborted) {
+                reject(aborted())
+                return
+            }
             let stderr = ''
             let settled = false
-            const child = spawn(this.options.sshBinary ?? 'ssh', [
+            let req: http.ClientRequest | undefined
+            let pipe: Duplex | undefined
+            const child = this.spawnSsh([
                 '-o', 'BatchMode=yes',
                 '-o', `ConnectTimeout=${REMOTE_API_CONNECT_TIMEOUT_SECONDS}`,
                 // a client of the kept connection when there is one; never a master itself
@@ -255,38 +303,35 @@ export class RemoteControlApi {
                 '-o', `ControlPath=${join(this.options.controlDir, '%C')}`,
                 '-W', `127.0.0.1:${credentials.port}`,
                 destination
-            ], { stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-            const closed = new Promise<number | null>((done) => child.once('close', (code) => done(code)))
-            const pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })
-            pipe.on('error', () => undefined)
-            child.stderr.setEncoding('utf8')
-            child.stderr.on('data', (chunk: string) => {
-                stderr = (stderr + chunk).slice(-STDERR_TAIL_BYTES)
-            })
-
+            ], 'pipe')
             const finish = (run: () => void): void => {
                 if (settled) return
                 settled = true
                 clearTimeout(timer)
                 request.signal?.removeEventListener('abort', onAbort)
-                pipe.destroy()
-                endGroup(child)
+                req?.destroy()
+                pipe?.destroy()
+                endGroup(child, this.killGraceMs())
                 run()
             }
-            const onAbort = (): void => {
-                req.destroy()
-                finish(() => reject(new RemoteApiError(499, 'aborted', 'The caller went away.')))
-            }
-            const timer = setTimeout(() => {
-                req.destroy()
-                finish(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`)))
-            }, Math.max(0, deadline - Date.now()))
+            const onAbort = (): void => finish(() => reject(aborted()))
+            const timer = setTimeout(() => finish(() => reject(new RemoteApiError(504, 'remote_timeout', `No answer from ${label} in time.`))), Math.max(0, deadline - Date.now()))
+            child.once('error', (error) => finish(() => reject(new RemoteApiError(502, 'ssh_failed', `Could not run ssh: ${lastStderrLine(error.message)}`))))
+            if (!child.stdout || !child.stdin || !child.stderr) return
+            pipe = Duplex.from({ readable: child.stdout, writable: child.stdin })
+            pipe.on('error', () => undefined)
+            const closed = new Promise<number | null>((done) => child.once('close', (code) => done(code)))
+            child.stderr.setEncoding('utf8')
+            child.stderr.on('data', (chunk: string) => {
+                stderr = (stderr + chunk).slice(-STDERR_TAIL_BYTES)
+            })
 
             const headers: Record<string, string> = {
                 // the host's server takes only its own address (decision 0005's DNS-rebinding check); no Origin
                 Host: `127.0.0.1:${credentials.port}`,
                 Authorization: `Bearer ${credentials.token}`,
                 'X-Client-Name': remoteClientName(request.client, this.options.thisMac),
+                [FORWARDED_HEADER]: '1',
                 Accept: 'application/json',
                 Connection: 'close'
             }
@@ -294,18 +339,18 @@ export class RemoteControlApi {
                 headers['Content-Type'] = request.contentType ?? 'application/json'
                 headers['Content-Length'] = String(request.body.length)
             }
-            const req = http.request({
+            const connection = pipe
+            req = http.request({
                 method: request.method,
                 path: request.path,
                 headers,
-                createConnection: () => pipe as unknown as import('net').Socket
+                createConnection: () => connection as unknown as import('net').Socket
             }, (res) => {
                 const chunks: Buffer[] = []
                 let size = 0
                 res.on('data', (chunk: Buffer) => {
                     size += chunk.length
                     if (size > (this.options.maxResponseBytes ?? REMOTE_API_MAX_RESPONSE_BYTES)) {
-                        req.destroy()
                         finish(() => reject(new RemoteApiError(502, 'remote_too_large', `The answer from ${label} is larger than this API passes on.`)))
                         return
                     }
@@ -336,7 +381,7 @@ const NESTED_FORWARD = /^\/v1\/hosts\/[^/]+\/api(\/|$)/
 
 /**
  * The path a forwarded call may take on the host, normalized (`..` resolved), with its query — or null. Only the
- * host's own API (`/v1/…`, `/mcp`); a path that would forward again from the host (`/v1/hosts/:host/api/…`) is refused.
+ * host's REST API (`/v1/…`): not `/mcp`, whose `host_api` would pass the call on again, and not `/v1/hosts/:host/api/…`.
  */
 export function remoteApiPath(raw: unknown): string | null {
     if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || /[\s\0]/.test(raw)) return null
@@ -347,7 +392,7 @@ export function remoteApiPath(raw: unknown): string | null {
         return null
     }
     const path = url.pathname
-    if (path !== '/mcp' && !path.startsWith('/v1/')) return null
+    if (!path.startsWith('/v1/')) return null
     if (NESTED_FORWARD.test(path)) return null
     return path + url.search
 }

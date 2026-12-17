@@ -2020,7 +2020,10 @@ export class ControlApiService {
      * Settings › Remote hosts. Only an entry that is on; a destination in no entry is refused (unlike open_session's
      * `host`). Refusals here run no ssh.
      */
-    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal }): Promise<RemoteApiResponse> {
+    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean }): Promise<RemoteApiResponse> {
+        if (input.forwarded) {
+            throw new ControlApiError(403, 'forwarded_call', 'This call was passed on from another Mac; it is not passed on again. Call that host from the Mac that has it in its list.')
+        }
         const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
         if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
         if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `The host "${entry.name}" is turned off in Settings › Remote hosts.`)
@@ -2030,7 +2033,7 @@ export class ControlApiService {
         if (!REMOTE_API_METHODS.has(method)) throw new ControlApiError(400, 'bad_method', `${input.method} is not forwarded: use GET, POST, PATCH, PUT or DELETE.`)
         const path = remoteApiPath(input.path)
         if (!path) {
-            throw new ControlApiError(400, 'bad_path', "The path on the host must be its own API's: /v1/… (not /v1/hosts/…/api, which would forward again) or /mcp.")
+            throw new ControlApiError(400, 'bad_path', "The path on the host must be one of its REST routes, /v1/… — not /mcp or /v1/hosts/…/api, which would pass the call on again.")
         }
         if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
         try {
