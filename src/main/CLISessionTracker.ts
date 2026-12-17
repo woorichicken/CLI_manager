@@ -344,12 +344,16 @@ export class CLISessionTracker {
         }
     }
 
+    /** The shell expands an alias only for a bare command word: unquoted, unescaped, no path (`/tmp/cldy` · `./cx` run that file). */
+    private aliasOf(word: string, bare: boolean): string | undefined {
+        return bare && !word.includes('/') ? this.aliases.get(word) : undefined
+    }
+
     /** True when the command line (aliases resolved) starts an interactive Codex conversation. */
     isCodexStart(commandLine: string): boolean {
         const { tokens, aliasable } = lastCommandTokens(commandLine)
         if (tokens.length === 0) return false
-        const name = tokens[0].split('/').pop() || tokens[0]
-        const expansion = aliasable ? this.aliases.get(name) : undefined
+        const expansion = this.aliasOf(tokens[0], aliasable)
         const effective = expansion ? `${expansion} ${tokens.slice(1).join(' ')}`.trim().split(/\s+/) : tokens
         return isInteractiveCodex(effective)
     }
@@ -359,8 +363,7 @@ export class CLISessionTracker {
         const last = lastCommandWords(commandLine)
         if (!last) return null
         const tokens = last.words.map((word) => word.text)
-        const name = tokens[0].split('/').pop() || tokens[0]
-        const expansion = last.words[0].raw === last.words[0].text ? this.aliases.get(name) : undefined
+        const expansion = this.aliasOf(tokens[0], last.words[0].raw === last.words[0].text)
         const effective = expansion ? [...expansion.trim().split(/\s+/), ...tokens.slice(1)] : tokens
         const result = parseCodexResumePosition(effective)
         if (!result) return null
@@ -412,8 +415,7 @@ export class CLISessionTracker {
         // Find matching CLI tool by command name
         // Handle both bare command and full path (e.g., /usr/local/bin/claude)
         // An alias is resolved first: `cldy` is claude wearing a hat.
-        const commandName = baseCommand.split('/').pop() || baseCommand
-        const expansion = aliasable ? this.aliases.get(commandName) : undefined
+        const expansion = this.aliasOf(baseCommand, aliasable)
         const effectiveTokens = expansion ? `${expansion} ${tokens.slice(1).join(' ')}`.trim().split(/\s+/) : tokens
         const effectiveName = (effectiveTokens[0] ?? '').split('/').pop() || ''
         const config = this.cliTools.find((t) =>
