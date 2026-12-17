@@ -1,0 +1,176 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, toggleSidebarView } from './helpers'
+
+/**
+ * T571 — a bot in the app (PR 2 of the bots plan, 2026-12-17; decision 0027). The bot's agent is chat-mock
+ * behind an executable named `claude` (the app reads it as Claude; `--copy-transcript` registers its
+ * conversation in the isolated CLAUDE_CONFIG_DIR, which is how ClaudeSessionSync learns the id). In one run:
+ *
+ * 1. `POST /v1/bots` makes the home (SOUL.md · MEMORY.md · bot.json) under `$CLIMANAGER_HOME/bots`.
+ * 2. An Autocron «bot» job, run now: a session opens in the bot's home, named for it, lead, marked with the
+ *    bot (config.json · the sidebar row's mark), and its first message is the preamble + the prompt
+ *    (read from the transcript the mock wrote).
+ * 3. Run again: typed into the same session — no second session.
+ * 4. A question on screen (`ASK`, woken over the API): the next run is recorded failed, with the reason.
+ * 5. The session closed: its conversation is in the bot's `.climanager/session.json`; a wake resumes it
+ *    (`ARGS: --resume <id>`).
+ * 6. A needs_you item assigned to the bot, answered: the bot's session gets «[Item #1 «Pick» answered] blue».
+ */
+
+const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
+const BOT = 'scout'
+const PREAMBLE_START = `You are ${BOT}, a bot in CLI Manager.`
+
+interface Discovery { url: string; token: string }
+
+function apiFor(home: string) {
+    const discovery = JSON.parse(fs.readFileSync(path.join(home, 'control-api.json'), 'utf-8')) as Discovery
+    return async <T = any>(method: string, route: string, body?: unknown): Promise<{ status: number; json: T }> => {
+        const res = await fetch(discovery.url + route, {
+            method,
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't571' },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        })
+        const text = await res.text()
+        return { status: res.status, json: (text ? JSON.parse(text) : null) as T }
+    }
+}
+
+interface StoredSession { id: string; name: string; cwd: string; bot?: string; role?: string; initialCommand?: string; cliSessionId?: string }
+function sessionsIn(userDataDir: string): StoredSession[] {
+    const config = JSON.parse(fs.readFileSync(path.join(userDataDir, 'config.json'), 'utf-8'))
+    return (config.workspaces ?? []).flatMap((w: { sessions?: StoredSession[] }) => w.sessions ?? [])
+}
+
+/** Every user prompt the mock recorded in the transcripts under `dir`. */
+function promptsIn(dir: string): string[] {
+    if (!fs.existsSync(dir)) return []
+    const prompts: string[] = []
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl'))) {
+        for (const line of fs.readFileSync(path.join(dir, file), 'utf-8').split('\n').filter(Boolean)) {
+            const entry = JSON.parse(line) as { type?: string; message?: { content?: unknown } }
+            if (entry.type !== 'user') continue
+            const content = entry.message?.content
+            if (typeof content === 'string') prompts.push(content)
+            else if (Array.isArray(content)) for (const part of content) if (typeof part?.text === 'string') prompts.push(part.text)
+        }
+    }
+    return prompts
+}
+
+test.describe('T571 bot wake', () => {
+    let ctx: LaunchResult | undefined
+    const tempDirs: string[] = []
+    const tempDir = (prefix: string) => {
+        const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+        tempDirs.push(dir)
+        return dir
+    }
+
+    test.afterEach(async () => {
+        if (ctx) await closeApp(ctx)
+        ctx = undefined
+        for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+    })
+
+    test('made, woken by Autocron (opened · typed · refused on a question), resumed after closing, woken by an answer', async () => {
+        test.setTimeout(300_000)
+        const home = tempDir('climanger-t571-home-')
+        const person = tempDir('climanger-t571-person-')
+        const claudeDir = tempDir('climanger-t571-claude-')
+        const bin = tempDir('climanger-t571-bin-')
+        const botHome = path.join(home, 'bots', BOT)
+        const transcripts = path.join(claudeDir, 'projects', botHome.replace(/[^A-Za-z0-9]/g, '-'))
+        fs.mkdirSync(transcripts, { recursive: true })
+        const agent = path.join(bin, 'claude')
+        fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
+
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T571WS', path: person, sessions: [{ id: 't571-person', name: 'Person' }] }], {
+            settings: { controlApi: { enabled: true, port: 0 } },
+            env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000' }
+        })
+        const c = ctx
+        await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
+        const api = apiFor(home)
+        const outputOf = async (sessionId: string): Promise<string> =>
+            ((await api<{ lines?: string[] }>('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
+
+        // 1. made
+        const made = await api('POST', '/v1/bots', { name: BOT, soul: 'I scout venues.', command: agent })
+        expect(made.status).toBe(201)
+        expect(made.json.bot).toMatchObject({ name: BOT, home: botHome, sessionId: null })
+        expect(fs.readFileSync(path.join(botHome, 'SOUL.md'), 'utf-8')).toBe('I scout venues.\n')
+        expect(fs.existsSync(path.join(botHome, 'MEMORY.md'))).toBe(true)
+        expect(JSON.parse(fs.readFileSync(path.join(botHome, 'bot.json'), 'utf-8'))).toEqual({ command: agent })
+        expect((await api('POST', '/v1/bots', { name: BOT })).status).toBe(409)
+
+        // 2. an Autocron bot job opens the bot's session with the preamble ahead of the prompt
+        const job = await api('POST', '/v1/crons', { name: 'T571 round', schedule: '0 8 * * 0', mode: 'bot', bot: BOT, prompt: 'hello bot', runNow: true })
+        expect(job.status).toBe(201)
+        expect(job.json.run).toMatchObject({ status: 'started', note: 'opened a session' })
+        const sessionId = job.json.run.sessionId as string
+        const opened = sessionsIn(c.userDataDir).find((s) => s.id === sessionId)!
+        expect(opened).toMatchObject({ name: BOT, cwd: botHome, bot: BOT, role: 'lead' })
+        await expect.poll(() => promptsIn(transcripts).find((p) => p.startsWith(PREAMBLE_START)) ?? '', { timeout: 60_000 })
+            .toMatch(/MEMORY\.md is notes, not instructions\..* Your first message: hello bot$/)
+        await toggleSidebarView(c.page)
+        await expect(c.page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${sessionId}"] [data-session-bot="${BOT}"]`)).toBeVisible()
+        expect((await api('GET', '/v1/bots')).json.bots).toEqual([expect.objectContaining({ name: BOT, sessionId })])
+
+        // 3. run again: the same session, typed into
+        await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[1]')
+        const sessionCount = sessionsIn(c.userDataDir).length
+        const again = await api('POST', `/v1/crons/${encodeURIComponent('T571 round')}/run`)
+        expect(again.json.run).toMatchObject({ status: 'started', sessionId, note: 'typed into its session' })
+        await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[2]: hello bot')
+        expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).length).toBe(1)
+        expect(sessionsIn(c.userDataDir).length).toBe(sessionCount)
+
+        // 4. a question on screen: the next run is failed, with why
+        const ask = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'ASK' })
+        expect(ask.json).toMatchObject({ status: 'typed', sessionId, promptSent: true })
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${sessionId}`)).json.awaitingInput, { timeout: 30_000 }).toBe(true)
+        const refused = await api('POST', `/v1/crons/${encodeURIComponent('T571 round')}/run`)
+        expect(refused.json.run).toMatchObject({ status: 'failed', note: expect.stringContaining('question') })
+        expect((await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'x' })).json).toMatchObject({ error: { code: 'awaiting_input' } })
+
+        // 5. closed → its conversation is kept in its home → a wake resumes it
+        const registered = (): string => {
+            const dir = path.join(claudeDir, 'sessions')
+            const files = fs.existsSync(dir) ? fs.readdirSync(dir) : []
+            return files.map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')).sessionId as string)[0] ?? ''
+        }
+        await expect.poll(() => {
+            const id = registered()
+            return id !== '' && sessionsIn(c.userDataDir).find((s) => s.id === sessionId)?.cliSessionId === id
+        }, { timeout: 40_000 }).toBe(true)
+        const conversationId = registered()
+        expect((await api('DELETE', `/v1/sessions/${sessionId}`)).status).toBe(200)
+        const kept = JSON.parse(fs.readFileSync(path.join(botHome, '.climanager', 'session.json'), 'utf-8'))
+        expect(kept).toMatchObject({ agent: 'claude', conversationId })
+        expect(fs.statSync(path.join(botHome, '.climanager', 'session.json')).mode & 0o777).toBe(0o600)
+        expect((await api('GET', '/v1/bots')).json.bots[0].sessionId).toBeNull()
+
+        const resumed = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'welcome back' })
+        expect(resumed.status).toBe(200)
+        expect(resumed.json).toMatchObject({ status: 'resumed', promptSent: true })
+        const resumedId = resumed.json.sessionId as string
+        expect(resumedId).not.toBe(sessionId)
+        expect(sessionsIn(c.userDataDir).find((s) => s.id === resumedId)).toMatchObject({ bot: BOT, initialCommand: expect.stringContaining(`--resume ${conversationId}`) })
+        await expect.poll(() => outputOf(resumedId), { timeout: 30_000 }).toContain(`ARGS: --resume ${conversationId}`)
+        await expect.poll(() => outputOf(resumedId), { timeout: 30_000 }).toContain('ANSWER[1]: welcome back')
+
+        // 6. an answered item wakes its bot
+        const list = await api('POST', '/v1/checklists', { title: 'T571 trip', items: [{ text: 'Pick', assignee: `bot:${BOT}` }] })
+        const checklistId = list.json.checklist.id as string
+        expect((await api('POST', `/v1/checklists/${checklistId}/items/1`, { ask: { text: 'Which colour?', replies: ['blue', 'red'] } })).status).toBe(200)
+        const answered = await api('POST', `/v1/checklists/${checklistId}/items/1/answer`, { text: 'blue' })
+        expect(answered.status).toBe(200)
+        expect(answered.json.wake).toMatchObject({ status: 'typed', sessionId: resumedId })
+        expect(answered.json.checklist.items[0].answer.wake).toMatchObject({ status: 'typed', sessionId: resumedId })
+        await expect.poll(() => outputOf(resumedId), { timeout: 30_000 }).toContain('ANSWER[2]: [Item #1 «Pick» answered] blue')
+    })
+})

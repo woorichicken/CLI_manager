@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
 import { DEFAULT_MISSED, MISSED_POLICIES, MissedPolicy, parseCron, WITHIN_MINUTES_MAX } from '../shared/cron'
+import { isBotName } from '../shared/bots'
 
 export const CRONS_KEY = 'autocrons'
 export const CRON_RUNS_KEY = 'autocronRuns'
@@ -73,11 +74,11 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
 
     let mode: CronMode = base?.mode ?? 'new'
     if (input.mode !== undefined) {
-        if (input.mode !== 'new' && input.mode !== 'attach') return { ok: false, message: 'mode must be "new" or "attach"' }
+        if (input.mode !== 'new' && input.mode !== 'attach' && input.mode !== 'bot') return { ok: false, message: 'mode must be "new", "attach" or "bot"' }
         mode = input.mode
     }
 
-    const optional = (key: 'agent' | 'template' | 'cwd' | 'loopProjectId', max: number): Checked<{ value?: string }> => {
+    const optional = (key: 'agent' | 'template' | 'cwd' | 'loopProjectId' | 'bot', max: number): Checked<{ value?: string }> => {
         if (!(key in input) || input[key] === undefined) return { ok: true, value: base?.[key] }
         return text(input[key], key, max, false)
     }
@@ -89,6 +90,8 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
     if (!cwd.ok) return cwd
     const loopProjectId = optional('loopProjectId', 200)
     if (!loopProjectId.ok) return loopProjectId
+    const bot = optional('bot', 40)
+    if (!bot.ok) return bot
 
     let missed = base?.missed ?? { ...DEFAULT_MISSED }
     if (input.missed !== undefined) {
@@ -107,8 +110,10 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
         if (!agent.value && !template.value) return { ok: false, message: 'a "new" job needs agent (e.g. "claude") or template' }
         if (agent.value && template.value) return { ok: false, message: 'pass either agent or template, not both' }
         if (!cwd.value) return { ok: false, message: 'a "new" job needs cwd (the folder to open the session in)' }
-    } else if (!loopProjectId.value) {
-        return { ok: false, message: 'an "attach" job needs loopProjectId (a project in the Loop Dashboard)' }
+    } else if (mode === 'attach') {
+        if (!loopProjectId.value) return { ok: false, message: 'an "attach" job needs loopProjectId (a project in the Loop Dashboard)' }
+    } else if (!bot.value || !isBotName(bot.value)) {
+        return { ok: false, message: 'a "bot" job needs bot (a bot\'s name: lowercase letters, digits and dashes)' }
     }
 
     return {
@@ -120,7 +125,7 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
             mode,
             ...(mode === 'new'
                 ? { ...(agent.value ? { agent: agent.value } : {}), ...(template.value ? { template: template.value } : {}), cwd: cwd.value }
-                : { loopProjectId: loopProjectId.value }),
+                : mode === 'attach' ? { loopProjectId: loopProjectId.value } : { bot: bot.value }),
             prompt: prompt.value ?? base!.prompt,
             missed
         }
@@ -191,9 +196,14 @@ export class CronStore {
         // the other mode's fields, and the agent or template the form switched away from.
         if (job.mode === 'new') {
             delete job.loopProjectId
+            delete job.bot
             if (!checked.job.agent) delete job.agent
             if (!checked.job.template) delete job.template
-        } else { delete job.agent; delete job.template; delete job.cwd }
+        } else {
+            delete job.agent; delete job.template; delete job.cwd
+            if (job.mode === 'attach') delete job.bot
+            else delete job.loopProjectId
+        }
         const next = [...all]
         next[index] = job
         this.store.set(CRONS_KEY, next)

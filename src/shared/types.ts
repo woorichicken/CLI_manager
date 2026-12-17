@@ -102,6 +102,11 @@ export interface TerminalSession {
      * wait in flight (the sidebar's Disconnect AI item was removed 2026-11-28).
      */
     aiControl?: AiControlInfo
+    /**
+     * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
+     * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
+     */
+    bot?: string
 }
 
 export interface TerminalTemplate {
@@ -265,6 +270,8 @@ export interface UserSettings {
     portActionLogs?: PortActionLog[]
     // Git Worktree 설정
     worktreePath?: string  // 커스텀 worktree 저장 경로 (없으면 기본 경로 사용)
+    /** The folder bots live in, one home folder each (src/shared/bots.ts). Unset: `$CLIMANAGER_HOME/bots`, else `~/.climanager/bots`. */
+    botsFolder?: string
     /**
      * Show worktree workspaces in the sidebar (default: true). Off also skips the
      * startup worktree scan — one `git worktree list` per parent workspace — and
@@ -1571,12 +1578,23 @@ export interface ChecklistItem {
     /** The question set with needs_you. Kept after it is answered, so the answer reads against it. */
     ask?: ChecklistItemAsk
     /** The answer to `ask`; answering moves the item back to working. */
-    answer?: { text: string; at: number; client: string }
+    answer?: { text: string; at: number; client: string; wake?: ChecklistAnswerWake }
     /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
     updatedAt?: number
 }
 
 export type ChecklistAssignee = { kind: 'bot'; name: string } | { kind: 'session'; id: string }
+
+/**
+ * What became of telling the assignee about an answer: the bot was woken (typed into its session, or a
+ * session opened or resumed for it), the line was typed into the assignee session, or it failed (`note`).
+ */
+export interface ChecklistAnswerWake {
+    status: 'typed' | 'opened' | 'resumed' | 'failed'
+    sessionId?: string
+    note?: string
+    at: number
+}
 
 export interface ChecklistItemAsk {
     text: string

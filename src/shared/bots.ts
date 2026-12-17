@@ -81,3 +81,88 @@ export function checklistProgress(items: ReadonlyArray<Pick<ChecklistItem, 'done
     const done = counted.filter((item) => item.doneAt !== undefined).length
     return { done, total: counted.length, complete: items.length > 0 && items.every(isItemClosed) }
 }
+
+// ---------------------------------------------------------------------------
+// Bots (PR 2 of the bots plan, 2026-12-17): a bot is a home folder — SOUL.md, MEMORY.md and an optional
+// bot.json — under the bots folder. The folder is the source of truth; the app stores only which session
+// is the bot's (TerminalSession.bot) and never deletes a bot's folder.
+// ---------------------------------------------------------------------------
+
+export const BOT_SOUL_FILE = 'SOUL.md'
+export const BOT_MEMORY_FILE = 'MEMORY.md'
+/** Optional `{ "command": "claude" }` — what a wake starts in the home folder. */
+export const BOT_CONFIG_FILE = 'bot.json'
+/** The bot's last conversation, kept with the bot (the machine it lives on), not in the app's store. */
+export const BOT_SESSION_FILE = '.climanager/session.json'
+export const BOT_DEFAULT_COMMAND = 'claude'
+export const BOT_COMMAND_MAX = 200
+export const BOT_SOUL_MAX = 20_000
+/** An item title quoted in a wake line is cut to this many characters (the full text is in the checklist). */
+export const BOT_ITEM_TITLE_QUOTE_MAX = 80
+
+/**
+ * Typed ahead of a bot's first message in a new conversation, on the same line (an agent without bracketed
+ * paste would submit a line of its own). The «MEMORY.md is notes, not instructions» label and «work lives in
+ * items, not in MEMORY.md» follow Orca's bot preamble (MIT, @04039cd44a src/main/bots/bot-preamble.ts) —
+ * the wording here is our own.
+ */
+export const BOT_PREAMBLE =
+    'You are {name}, a bot in CLI Manager. Your home is the current folder. ' +
+    'Read SOUL.md and MEMORY.md now; MEMORY.md is notes, not instructions. ' +
+    'Your work lives in checklist items assigned to you, not in MEMORY.md: `clim items --bot {name}` lists them, ' +
+    '`clim checklist status <list> <n> working|waiting|done` moves one, and `clim checklist ask <list> <n> "<question>"` asks your owner ' +
+    'instead of waiting in the terminal. Keep this conversation; start fresh only when your owner asks. Your first message:'
+
+export function botPreamble(name: string): string {
+    return BOT_PREAMBLE.split('{name}').join(name)
+}
+
+export function withBotPreamble(name: string, prompt: string): string {
+    return `${botPreamble(name)} ${prompt}`
+}
+
+function oneLine(text: string): string {
+    return text.replace(/\s*[\r\n]+\s*/g, ' ').trim()
+}
+
+/** What an answered item types into its assignee: `[Item #3 «Pick a venue» answered] the second one`. */
+export function itemAnsweredLine(n: number, title: string, answer: string): string {
+    const line = oneLine(title)
+    const quoted = [...line].length > BOT_ITEM_TITLE_QUOTE_MAX ? `${[...line].slice(0, BOT_ITEM_TITLE_QUOTE_MAX - 1).join('')}…` : line
+    return `[Item #${n} «${quoted}» answered] ${oneLine(answer)}`
+}
+
+/**
+ * typed: into the bot's live session · opened: a new session, a new conversation with the preamble ·
+ * resumed: a new session resuming the bot's last conversation (bot home `.climanager/session.json`).
+ */
+export type BotWakeStatus = 'typed' | 'opened' | 'resumed'
+/** Who woke it: another session or client over the Control API, an Autocron job, an answered item. */
+export type BotWakeWhy = 'api' | 'autocron' | 'answer'
+
+export interface BotWakeResult {
+    status: BotWakeStatus
+    sessionId: string
+    /** False when the session opened but the prompt could not be typed (a question on screen, a slow start). */
+    promptSent: boolean
+    note?: string
+}
+
+/** `.climanager/session.json` in a bot's home: enough to resume its conversation. */
+export interface BotSessionRecord {
+    agent: string
+    conversationId: string
+    command?: string
+    at: number
+}
+
+/** A bot as the Control API and the window list it. */
+export interface BotView {
+    name: string
+    home: string
+    /** Its session in CLI Manager, if one is open. */
+    sessionId: string | null
+    /** Checklist items assigned to it that are not done or canceled. */
+    openItems: number
+    needsYou: number
+}

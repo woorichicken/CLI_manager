@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto'
-import { Checklist, ChecklistAssignee, ChecklistItem } from '../shared/types'
+import { Checklist, ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
 import { isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
 import type { RelationStore } from './SessionRelations'
 import { applyAnswer, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
@@ -308,6 +308,22 @@ export class ChecklistStore {
     /** The user's answer to a needs_you item; it goes back to working. */
     answerItem(id: string, itemId: string, text: string, client: string, now = Date.now()): WorkCheck<{ checklist: Checklist }> | 'missing' {
         return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now))
+    }
+
+    /**
+     * What came of telling the item's assignee about its answer (a bot woken, a line typed). Kept on the
+     * answer, so a failed wake shows beside it. Null when the item or its answer is gone.
+     */
+    noteAnswerWake(id: string, itemId: string, wake: ChecklistAnswerWake): Checklist | null {
+        let found = false
+        const updated = this.change(id, wake.at, (c) => {
+            const item = c.items.find((i) => i.id === itemId)
+            if (!item?.answer) return false
+            item.answer = { ...item.answer, wake }
+            found = true
+            return true
+        })
+        return found ? updated : null
     }
 
     /** Items across every checklist, in header order then item order. */

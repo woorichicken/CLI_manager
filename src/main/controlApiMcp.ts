@@ -27,7 +27,7 @@ Reaching a session is not a relation: reading, typing into or waiting on a sessi
 
 Name a session for its work ("Fix the sidebar overlap"), not for its role or batch. Put those in open_session's role (lead · work · talk · watch) and tags (the batch, the project) — or set_session_labels later — and find them again with list_sessions role / tag.
 
-When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone. An item can be work for a bot or a session: checklist_set_item gives it an assignee, a status and what done means, and checklist_items lists the work across checklists (your own: assignee "session:" plus $CLIMANAGER_SESSION_ID). When an item needs the user's decision, checklist_ask puts the question with up to five quick replies in the header; their answer moves it back to working.
+When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone. An item can be work for a bot or a session: checklist_set_item gives it an assignee, a status and what done means, and checklist_items lists the work across checklists (your own: assignee "session:" plus $CLIMANAGER_SESSION_ID). When an item needs the user's decision, checklist_ask puts the question with up to five quick replies in the header; their answer moves it back to working and wakes the assignee. A bot (bot_list) is a lasting agent with a home folder and one session: give it work as an item assigned to "bot:<name>" and bot_wake it.
 
 When the user explicitly asks to split the conversation — to move one topic into a new session and keep going here ("split this off", "fork this into a new session", "세션 나눠줘") — call fork_session on the session the conversation is in (your own: $CLIMANAGER_SESSION_ID), not open_session with the context retyped. scope "whole" (the default) gives the new session the agent's own fork of the whole conversation (Claude --fork-session, Codex fork); "excerpt" starts a fresh agent whose first message is the last few turns, copied. Put what the new session should work on in message. The new session opens in the background under this one in Related; tell the user its name. Do not split on your own initiative.
 
@@ -698,7 +698,7 @@ const TOOLS: ToolDefinition[] = [
     },
     {
         name: 'checklist_answer',
-        description: 'Answer the question on a needs_you checklist item (as the user asked you to). The item goes back to working.',
+        description: 'Answer the question on a needs_you checklist item (as the user asked you to). The item goes back to working, and its assignee is told: a bot is woken with "[Item #n «…» answered] <answer>", a session gets that line typed. The result says what came of it (wake).',
         inputSchema: {
             type: 'object',
             properties: {
@@ -707,6 +707,48 @@ const TOOLS: ToolDefinition[] = [
                 text: { type: 'string', description: 'The answer.' }
             },
             required: ['checklist', 'item', 'text']
+        }
+    },
+    {
+        name: 'bot_list',
+        description:
+            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'bot_create',
+        description:
+            'Make a bot: a home folder with SOUL.md (who it is and what it does), an empty MEMORY.md and, with command, bot.json (the program a wake starts; claude by default). Refused when the folder exists.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'Lowercase letters, digits and dashes (up to 32) — the folder name.' },
+                soul: { type: 'string', description: 'SOUL.md text. A short template when omitted.' },
+                command: { type: 'string', description: 'The program to start, one line (e.g. "claude", "codex").' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_wake',
+        description:
+            "Wake a bot with a message. Typed into its session when it has one (refused like send_input while a question is on screen); otherwise a session opens in its home — resuming its last conversation, or a new one that first reads SOUL.md and MEMORY.md. Returns status typed · opened · resumed and the session id.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot.' },
+                prompt: { type: 'string', description: 'What to tell it.' }
+            },
+            required: ['name', 'prompt']
+        }
+    },
+    {
+        name: 'set_session_bot',
+        description: "Mark a session as a bot's session (one session per bot), or clear the mark with bot null. Separate from set_session_labels.",
+        inputSchema: {
+            type: 'object',
+            properties: { ...sessionIdProperty, bot: { type: ['string', 'null'], description: 'A bot name, or null.' } },
+            required: ['session_id', 'bot']
         }
     },
     {
@@ -1212,8 +1254,22 @@ async function callTool(
             )
             return JSON.stringify(checklist, null, 1)
         }
-        case 'checklist_answer':
-            return JSON.stringify(service.answerChecklistItem(str(args, 'checklist', true)!, args.item, str(args, 'text', true), client), null, 1)
+        case 'checklist_answer': {
+            const ref = str(args, 'checklist', true)!
+            service.answerChecklistItem(ref, args.item, str(args, 'text', true), client)
+            const wake = await service.wakeAfterAnswer(ref, args.item, client, caller)
+            return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
+        }
+        case 'bot_list':
+            return JSON.stringify(service.listBots(), null, 1)
+        case 'bot_create':
+            return JSON.stringify(service.createBot({ name: str(args, 'name', true), soul: str(args, 'soul'), command: str(args, 'command') }), null, 1)
+        case 'bot_wake':
+            return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
+        case 'set_session_bot': {
+            if (!('bot' in args)) throw new InvalidParams('Give bot: a bot name, or null to clear it.')
+            return JSON.stringify(service.setSessionBot(str(args, 'session_id', true)!, args.bot), null, 1)
+        }
         case 'checklist_items':
             return JSON.stringify(service.listChecklistItems({ assignee: args.assignee, status: args.status, open: bool(args, 'open') }), null, 1)
         case 'checklist_check': {

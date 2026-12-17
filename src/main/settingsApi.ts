@@ -198,6 +198,7 @@ export const SETTING_RULES: { [K in keyof Required<UserSettings>]: SettingRule }
     ignoredProcesses: { access: 'open', check: list(text(200)) },
     portActionLogs: { access: 'read-only', reason: 'A log the status bar writes when a port is killed or ignored.' },
     worktreePath: { access: 'open', check: text(1000) },
+    botsFolder: { access: 'open', check: text(1000) },
     showWorktrees: { access: 'open', check: boolean },
     showPlayground: { access: 'open', check: boolean },
     showSourceControl: { access: 'open', check: boolean },

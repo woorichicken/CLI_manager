@@ -61,6 +61,8 @@ import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
+import { BotService } from './BotService'
+import { botsRoot } from './botHomes'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -863,6 +865,7 @@ const controlApiService = new ControlApiService({
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
+    bots: () => botService,
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
@@ -900,6 +903,8 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        // still stored here: a bot's last conversation goes to its home for the next wake to resume
+        botService.noteSession(sessionById(sessionId))
         browserService?.forgetSession(sessionId)
         remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
@@ -1017,8 +1022,46 @@ function bringMainWindowForward(): void {
     mainWindow.show()
     mainWindow.focus()
 }
+// ---------------------------------------------------------------------------
+// Bots (decision 0027): a home folder each under the bots folder; the app keeps only which session is a
+// bot's. Waking one types into that session, or opens one in its home (resume or a new conversation).
+// ---------------------------------------------------------------------------
+const botService: BotService = new BotService({
+    root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
+    sessions: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
+    itemCounts: (name) => {
+        const open = checklists.items({ assignee: { kind: 'bot', name }, open: true })
+        return { open: open.length, needsYou: open.filter(({ item }) => item.status === 'needs_you').length }
+    },
+    send: async (sessionId, text, client, caller) => {
+        const result = await controlApiService.sendInput(sessionId, { text, submit: true, client, ...(caller ? { caller } : {}) })
+        return result.submitted !== false
+    },
+    open: async (input) => {
+        const result = await controlApiService.openSession({
+            path: input.path,
+            command: input.command,
+            name: input.name,
+            prompt: input.prompt,
+            bot: input.bot,
+            role: 'lead',
+            folder: 'Bots',
+            focus: false,
+            client: input.client,
+            ...(input.caller ? { caller: input.caller } : {})
+        })
+        return { sessionId: result.session.id, terminalStarted: result.terminalStarted, promptSent: result.promptSent, note: result.note }
+    },
+    resumeCommand: (agent, id, command) => agentResumeCommand(agent, id, command),
+    assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
+    ensureWindow: () => ensureMainWindowForCron()
+})
 const cronService: CronService = new CronService({
     store: cronStore,
+    bots: {
+        wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
+        exists: (name) => botService.exists(name)
+    },
     openSession: async (input) => {
         const result = await controlApiService.openSession({ ...input, focus: false, client: 'autocron' })
         return { sessionId: result.session.id, terminalStarted: result.terminalStarted, promptSent: result.promptSent, note: result.note }
@@ -1316,6 +1359,7 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
             if (decision.recognized) session.cliCommand = decision.storedCommand
         }
         store.set('workspaces', workspaces)
+        botService.noteSession(session)
         broadcast('cli-session-detected', {
             workspaceId: ws.id, sessionId: info.terminalId,
             cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, cliCommand: session.cliCommand
@@ -2563,6 +2607,7 @@ app.whenReady().then(async () => {
         session.cliToolName = cliToolName
         if (cliCommand) session.cliCommand = cliCommand
         store.set('workspaces', workspaces)
+        botService.noteSession(session)
         // The window's own copy of the session learns it too: the Chat button reads it, and a session
         // started from a template (`cldy` …) showed no Chat until the app restarted (fb a0699080 · fcd92be3).
         broadcast('cli-session-detected', { workspaceId, sessionId, cliSessionId, cliToolName, cliCommand: session.cliCommand })
@@ -4738,8 +4783,21 @@ app.whenReady().then(async () => {
             controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
         )
     })
-    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown) =>
-        noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app'))
+    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown) => {
+        const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app'))
+        // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
+        if (answered.ok) void controlApiService.wakeAfterAnswer(String(id), String(itemId), 'app').catch((error) => console.warn('[bots] wake after answer:', error))
+        return answered
+    })
+    ipcMain.handle('list-bots', () => {
+        try {
+            return controlApiService.listBots()
+        } catch {
+            return { root: '', bots: [] }
+        }
+    })
+    ipcMain.handle('set-session-bot', (_e, sessionId: unknown, bot: unknown) =>
+        noticeCall(() => controlApiService.setSessionBot(String(sessionId), bot === null ? null : String(bot)))
     )
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()

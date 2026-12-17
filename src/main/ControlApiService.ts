@@ -29,6 +29,7 @@ import { v4 as uuidv4 } from 'uuid'
 import {
     AgentStatusUpdate,
     Checklist,
+    ChecklistAnswerWake,
     ChecklistAssignee,
     ChecklistItem,
     InboxRequest,
@@ -65,7 +66,8 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { isItemClosed, itemState, parseAssignee, parseItemState, type ItemState } from '../shared/bots'
+import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import type { BotService } from './BotService'
 import { hookSaysRunning } from './hookRunning'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
@@ -200,6 +202,8 @@ export interface ApiSession {
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
+    /** The bot this session is (decision 0027), or null. */
+    bot: string | null
 }
 
 export interface ApiSessionFolder {
@@ -375,6 +379,8 @@ export interface OpenSessionInput {
     fromOtherMac?: TerminalSession['fromOtherMac']
     /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
     hostSession?: RemoteTarget
+    /** Internal (BotService): the session is this bot's (TerminalSession.bot). */
+    bot?: string
 }
 
 export interface OpenSessionResult {
@@ -454,8 +460,16 @@ export interface ApiChecklistItem {
     doneMeans: string | null
     wait: string | null
     ask: { text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
-    answer: { text: string; at: string; client: string } | null
+    answer: { text: string; at: string; client: string; wake: ApiItemWake | null } | null
     updatedAt: string | null
+}
+
+/** What came of telling an item's assignee about its answer (ChecklistAnswerWake, times as ISO). */
+export interface ApiItemWake {
+    status: 'typed' | 'opened' | 'resumed' | 'failed'
+    sessionId: string | null
+    note: string | null
+    at: string
 }
 
 /** An item in the list across checklists, with the checklist it is on. */
@@ -570,6 +584,8 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
+    /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
+    bots?: () => BotService | null
 }
 
 export interface ForkSessionInput {
@@ -1057,7 +1073,8 @@ export class ControlApiService {
             ...(input.aiMark === false ? {} : { aiControl: { client: input.client, since: Date.now() } }),
             ...(input.fromOtherMac ? { fromOtherMac: input.fromOtherMac } : {}),
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
-            ...(input.hidden ? { hidden: true } : {})
+            ...(input.hidden ? { hidden: true } : {}),
+            ...(input.bot ? { bot: input.bot } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -1555,6 +1572,83 @@ export class ControlApiService {
             return this.describe(workspace, session)
         }
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+    }
+
+    /** Writes the bot mark (BotService checks the name and that the bot has no other session). */
+    assignSessionBot(sessionId: string, bot: string | null): void {
+        const workspaces = this.workspaces()
+        for (const workspace of workspaces) {
+            const session = workspace.sessions.find((s) => s.id === sessionId)
+            if (!session) continue
+            if ((session.bot ?? null) === bot) return
+            if (bot) session.bot = bot
+            else delete session.bot
+            this.deps.store.set('workspaces', workspaces)
+            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            return
+        }
+        throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+    }
+
+    private botService(): BotService {
+        const bots = this.deps.bots?.()
+        if (!bots) throw new ControlApiError(503, 'unavailable', 'Bots are not available in this build.')
+        return bots
+    }
+
+    listBots(): { root: string; bots: BotView[] } {
+        return this.botService().list()
+    }
+
+    createBot(body: { name?: unknown; soul?: unknown; command?: unknown }): { bot: BotView } {
+        return { bot: this.botService().create({ name: body.name, soul: body.soul, command: body.command }) }
+    }
+
+    wakeBot(name: string, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
+        return this.botService().wake(name, prompt, 'api', origin)
+    }
+
+    setSessionBot(sessionId: string, bot: unknown): ApiSession {
+        this.botService().setSessionBot(sessionId, bot)
+        return this.getSession(sessionId)
+    }
+
+    /**
+     * After an answer: tells the item's assignee — a bot is woken (wakeBot), a session gets the same line typed
+     * (the Control API's input rules). Null when the item has no assignee. Whatever happens is kept on the
+     * answer (`answer.wake`); a failed wake never undoes the answer.
+     */
+    async wakeAfterAnswer(ref: string, itemRef: unknown, client: string, caller?: string): Promise<ApiItemWake | null> {
+        const target = this.requireChecklist(ref)
+        const itemId = this.requireItem(target, itemRef)
+        const index = target.items.findIndex((i) => i.id === itemId)
+        const item = target.items[index]
+        if (!item?.assignee || !item.answer) return null
+        const line = itemAnsweredLine(index + 1, item.text, item.answer.text)
+        let wake: ChecklistAnswerWake
+        try {
+            if (item.assignee.kind === 'bot') {
+                const result = await this.botService().wake(item.assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) })
+                wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
+                if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
+            } else {
+                const sessionId = item.assignee.id
+                if (!this.hasSession(sessionId)) {
+                    wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', at: Date.now() }
+                } else {
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true })
+                    if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
+                    wake = submitted
+                        ? { status: 'typed', sessionId, at: Date.now() }
+                        : { status: 'failed', sessionId, note: 'The line is in the input box but was not submitted.', at: Date.now() }
+                }
+            }
+        } catch (error) {
+            const note = error instanceof ControlApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error)
+            wake = { status: 'failed', ...(item.assignee.kind === 'session' ? { sessionId: item.assignee.id } : {}), note, at: Date.now() }
+        }
+        this.deps.checklists.noteAnswerWake(target.id, itemId, wake)
+        return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
     }
 
     checkRole(value: unknown): SessionWorkRole | null {
@@ -2283,7 +2377,16 @@ export class ControlApiService {
             ask: item.ask
                 ? { text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
                 : null,
-            answer: item.answer ? { text: item.answer.text, at: iso(item.answer.at), client: item.answer.client } : null,
+            answer: item.answer
+                ? {
+                    text: item.answer.text,
+                    at: iso(item.answer.at),
+                    client: item.answer.client,
+                    wake: item.answer.wake
+                        ? { status: item.answer.wake.status, sessionId: item.answer.wake.sessionId ?? null, note: item.answer.wake.note ?? null, at: iso(item.answer.wake.at) }
+                        : null
+                }
+                : null,
             updatedAt: item.updatedAt !== undefined ? iso(item.updatedAt) : null
         }
     }
@@ -2614,7 +2717,8 @@ export class ControlApiService {
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
-            tags: session.tags ?? []
+            tags: session.tags ?? [],
+            bot: session.bot ?? null
         }
     }
 

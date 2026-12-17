@@ -2,6 +2,7 @@ import { CronInput, CronJob, CronOpenTerminal, CronRun, CronRunConversation, Cro
 import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { Checked, CronStore } from './CronStore'
+import type { BotWakeResult } from '../shared/bots'
 
 /** How often the scheduler looks. A run is «on time» within ON_TIME_GRACE_MS (2 min) of its minute. */
 export const CRON_TICK_MS = 30_000
@@ -97,6 +98,11 @@ export interface CronServiceDeps {
     focusSession(sessionId: string, terminal?: CronOpenTerminal): boolean
     /** Background sessions for «new» runs: opened hidden, closed when done, resumed on «Open session». */
     background?: CronBackgroundDeps
+    /** «bot» jobs: BotService.wake (its refusals are thrown), and whether the bot's home is there. Absent: bot jobs fail. */
+    bots?: {
+        wake(name: string, prompt: string): Promise<BotWakeResult>
+        exists(name: string): boolean
+    }
     /** Tests only (CLIMANGER_TEST_USERDATA): a shorter tick and idle close, so an app test can watch one. */
     timing?: { tickMs?: number; idleCloseMs?: number }
     now?: () => number
@@ -208,7 +214,7 @@ export class CronService {
         this.inFlight.add(job.id)
         if (job.mode === 'new') this.startingNew++
         try {
-            const result = job.mode === 'attach' ? await this.runAttach(job) : await this.runNew(job)
+            const result = job.mode === 'attach' ? await this.runAttach(job) : job.mode === 'bot' ? await this.runBot(job) : await this.runNew(job)
             const run = this.deps.store.addRun({ ...base, at: this.now(), ...result })
             if (run.status === 'failed') {
                 this.deps.notify(`Autocron failed: ${job.name}`, run.note ?? '')
@@ -245,6 +251,16 @@ export class CronService {
             return { status: 'failed', sessionId: opened.sessionId, note: opened.note ?? 'the prompt was not sent' }
         }
         return { status: 'started', sessionId: opened.sessionId, ...(opened.note ? { note: opened.note } : {}) }
+    }
+
+    private async runBot(job: CronJob): Promise<Pick<CronRun, 'status' | 'sessionId' | 'note'>> {
+        const bots = this.deps.bots
+        if (!bots) return { status: 'failed', note: 'bots are not available in this build' }
+        if (!job.bot || !bots.exists(job.bot)) return { status: 'failed', note: `there is no bot "${job.bot ?? ''}"` }
+        const woke = await bots.wake(job.bot, job.prompt)
+        if (!woke.promptSent) return { status: 'failed', sessionId: woke.sessionId, note: woke.note ?? 'the prompt was not sent' }
+        const how = woke.status === 'typed' ? 'typed into its session' : woke.status === 'resumed' ? 'resumed its last conversation' : 'opened a session'
+        return { status: 'started', sessionId: woke.sessionId, note: woke.note ? `${how} — ${woke.note}` : how }
     }
 
     private async runAttach(job: CronJob): Promise<Pick<CronRun, 'status' | 'sessionId' | 'note'>> {
@@ -332,6 +348,8 @@ export class CronService {
         else if (apiOff) problem = API_OFF_NOTE
         else if (job.mode === 'attach' && !this.deps.loops().projects.some((p) => p.id === job.loopProjectId)) {
             problem = 'the Loop project was removed'
+        } else if (job.mode === 'bot' && !(job.bot && this.deps.bots?.exists(job.bot))) {
+            problem = `there is no bot "${job.bot ?? ''}"`
         }
         return {
             ...job,

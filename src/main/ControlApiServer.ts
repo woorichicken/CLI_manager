@@ -477,6 +477,13 @@ export class ControlApiServer {
                 }
                 return service.setSessionLabels(params.id, { role: body.role, tags: body.tags })
             }),
+            route('POST', '/v1/sessions/:id/bot', ({ params, body }) => {
+                if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: a bot name, or null to clear it.')
+                return service.setSessionBot(params.id, body.bot)
+            }),
+            route('GET', '/v1/bots', () => service.listBots()),
+            route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
+            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
             route('POST', '/v1/sessions/:id/release', ({ params }) => {
                 service.releaseSession(params.id)
                 return { ok: true }
@@ -607,9 +614,11 @@ export class ControlApiServer {
                     caller
                 )
             })),
-            route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client }) => ({
-                checklist: service.answerChecklistItem(params.checklist, params.item, body.text, client)
-            })),
+            route('POST', '/v1/checklists/:checklist/items/:item/answer', async ({ params, body, client, caller }) => {
+                service.answerChecklistItem(params.checklist, params.item, body.text, client)
+                const wake = await service.wakeAfterAnswer(params.checklist, params.item, client, caller)
+                return { checklist: service.getChecklist(params.checklist), wake }
+            }),
             route('GET', '/v1/checklist-items', ({ query }) => {
                 const open = query.get('open')
                 return service.listChecklistItems({
@@ -642,7 +651,7 @@ export class ControlApiServer {
         }
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
-            cwd: body.cwd, loopProjectId: body.loopProjectId, prompt: body.prompt, missed: body.missed, enabled: body.enabled
+            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),

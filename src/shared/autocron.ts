@@ -7,8 +7,10 @@ import type { MissedPolicy } from './cron'
  * Two modes for an agent job:
  * - new:    open a fresh session with `agent` (or a saved template) in `cwd` and type `prompt`
  * - attach: type `prompt` into a promoted /loop session (Loop Dashboard), keeping its context
+ * - bot:    wake a bot with `prompt` (BotService.wake — its session, or one opened in its home). A bot's
+ *           session is a person's lead: it is never hidden or closed by Autocron.
  */
-export type CronMode = 'new' | 'attach'
+export type CronMode = 'new' | 'attach' | 'bot'
 
 export interface CronMissed {
     policy: MissedPolicy
@@ -31,6 +33,8 @@ export interface CronJob {
     cwd?: string
     /** mode attach: the Loop project whose session receives the prompt. */
     loopProjectId?: string
+    /** mode bot: the bot to wake (its home folder's name). */
+    bot?: string
     prompt: string
     missed: CronMissed
     createdAt: number
@@ -104,6 +108,7 @@ export interface CronInput {
     template?: unknown
     cwd?: unknown
     loopProjectId?: unknown
+    bot?: unknown
     prompt?: unknown
     missed?: unknown
     enabled?: unknown
