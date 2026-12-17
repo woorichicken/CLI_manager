@@ -157,8 +157,8 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     // Esc empties the box: the full grouped list again; Settings stays open
     await search.press('Escape')
     await expect(search).toHaveValue('')
-    await expect(modal.locator('[data-settings-group]')).toHaveCount(4)
-    expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'phone', 'remote-hosts', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor'])
+    await expect(modal.locator('[data-settings-group]')).toHaveCount(5)
+    expect(await listed()).toEqual(['general', 'keyboard', 'sidebar', 'terminal', 'chat', 'templates', 'agents', 'phone', 'remote-hosts', 'git', 'github', 'port-monitoring', 'loop', 'plugins', 'editor', 'guide'])
     await expect(modal).toBeVisible()
 
     // shortcuts are a group of their own after the settings tabs (fb-1201 16b8be39 r2): «finder» leaves no tab, one shortcut with its keys

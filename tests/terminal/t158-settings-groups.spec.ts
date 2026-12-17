@@ -19,6 +19,7 @@ const GROUPS: [string, string[]][] = [
     ['Sessions', ['terminal', 'chat', 'templates', 'agents']],
     ['Connections', ['phone', 'remote-hosts', 'git', 'github', 'port-monitoring', 'loop', 'plugins']],
     ['Editor', ['editor']],
+    ['Help', ['guide']],
 ]
 
 const SHOTS = process.env.T158_SHOTS

@@ -88,8 +88,9 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
    the left. The container query below lays the card over the content when the row is narrow, as in a chat. */
 .session-peek-row { position: relative; display: flex; flex-direction: row; gap: 10px; container-type: inline-size; container-name: chat-layout; color: var(--chat-fg); }
 .session-peek-row > .chat-thread-panel { z-index: 5; }
-.session-peek-tail { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.5; color: var(--chat-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
-.session-peek-tail-note { margin-bottom: 8px; font-family: inherit; color: var(--chat-faint); }
+.session-peek-tail { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.78em; line-height: 1.35; color: #e0e0e0; background: rgba(0, 0, 0, 0.28); white-space: pre; }
+.session-peek-tail-line { width: max-content; min-width: 100%; }
+.session-peek-tail-note { font-family: inherit; color: var(--chat-faint); }
 @container chat-layout (max-width: 759px) {
     .chat-thread-panel, .chat-thread-panel[data-resized] { position: absolute; inset: 0; width: 100%; min-width: 0; max-width: none; margin: 0; border: none; border-radius: 0; z-index: 33; }
     .chat-thread-body { border-radius: 0; }

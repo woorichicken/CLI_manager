@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import { existsSync, readFileSync } from 'fs'
-import { parseTailscaleDnsName, parseTailscaleOwner, parseTailscaleStopped } from './phoneAccess'
+import { parseTailscaleDnsName, parseTailscaleMacPeers, parseTailscaleOwner, parseTailscaleStopped, type TailscaleMacPeer } from './phoneAccess'
 
 /**
  * What Tailscale on this Mac says about itself — read only: `tailscale status --json`.
@@ -17,6 +17,8 @@ export interface TailscaleInfo {
     dnsName: string | null
     /** installed but switched off: phones cannot reach the Mac (the cause of «why can't my phone connect?») */
     stopped: boolean
+    selfMac: TailscaleMacPeer | null
+    peers: TailscaleMacPeer[]
 }
 
 const CACHE_MS = 5 * 60_000
@@ -91,7 +93,15 @@ export class TailscaleStatus {
             return this.cached.info
         }
         this.misses = json === null ? this.misses : 0
-        const info: TailscaleInfo = { found: json !== null, owner: parseTailscaleOwner(json), dnsName: parseTailscaleDnsName(json), stopped: parseTailscaleStopped(json) }
+        const { self: selfMac, peers } = parseTailscaleMacPeers(json)
+        const info: TailscaleInfo = {
+            found: json !== null,
+            owner: parseTailscaleOwner(json),
+            dnsName: parseTailscaleDnsName(json),
+            stopped: parseTailscaleStopped(json),
+            selfMac,
+            peers
+        }
         this.cached = { at: Date.now(), info }
         return info
     }

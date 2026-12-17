@@ -1,10 +1,11 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, WorkspaceFolder, LoopState, LoopUpdatePayload, LoopSession, LoopDetectionConfig, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, AppPageTabWithStatus } from '../shared/types'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
-import type { PhoneState } from '../shared/types'
+import type { PhoneMacOrderEntry, PhoneState } from '../shared/types'
 import type { CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
+import type { ShellPeek } from '../shared/terminalStyle'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -25,6 +26,9 @@ declare global {
             getSessionsFromOtherMacs: () => Promise<{ enabled: boolean; dismissed: string[] }>
             setSessionsFromOtherMacs: (enabled: boolean) => Promise<{ enabled: boolean; dismissed: string[] }>
             onSessionsFromOtherMacsChanged: (callback: (enabled: boolean) => void) => () => void
+            getLocalClaudeAccount: () => Promise<import('../shared/localClaudeAccount').LocalClaudeAccountView>
+            setLocalClaudeAccount: (input: { mode: 'none' } | { mode: 'fixed'; name: string }) => Promise<{ ok: true; view: import('../shared/localClaudeAccount').LocalClaudeAccountView } | { ok: false }>
+            onLocalClaudeAccountChanged: (callback: (view: import('../shared/localClaudeAccount').LocalClaudeAccountView) => void) => () => void
             addRemoteHost: (input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             updateRemoteHost: (id: string, input: import('../shared/remoteHosts').RemoteHostInput) => Promise<import('../shared/remoteHosts').RemoteHostSaveResult>
             removeRemoteHost: (id: string) => Promise<boolean>
@@ -59,6 +63,7 @@ declare global {
             // Settings
             getSettings: () => Promise<UserSettings>
             saveSettings: (settings: UserSettings) => Promise<boolean>
+            onSettingsChanged: (callback: (event: import('../shared/types').SettingsChangedEvent) => void) => () => void
             ptyDaemonKeptCount: () => Promise<number | null>
             onTerminalHostWaiting: (id: string, callback: (waiting: boolean) => void) => () => void
             startFreshTerminal: (id: string) => Promise<void>
@@ -189,6 +194,8 @@ declare global {
             getAppVersion: () => Promise<string>
             feedbackRelay: (request: FeedbackRelayRequest) => Promise<FeedbackRelayResponse>
             feedbackTerminalContext: (sessionId: string | null) => Promise<FeedbackTerminalContext>
+            /** A shell's last lines with colours, masked (the Board's and the Map's session panel). */
+            shellPeek: (sessionId: string) => Promise<ShellPeek>
             /** Tells main whether the feedback widget is shown here; the phone page follows it */
             reportFeedbackMode: (on: boolean) => void
             /** macOS main window: the header row is the short split-view one — main re-centres the traffic lights. */
@@ -283,6 +290,7 @@ declare global {
             getSessionRelations: () => Promise<SessionRelation[]>
             onSessionRelations: (callback: (relations: SessionRelation[]) => void) => () => void
             clearOpenInChat: (sessionId: string) => Promise<boolean>
+            sessionShellInFront: (sessionId: string) => Promise<boolean>
             addSessionRelation: (from: string, to: string) => Promise<boolean>
             removeSessionRelation: (a: string, b: string) => Promise<boolean>
             // Sidebar "All sessions" session folders
@@ -322,6 +330,7 @@ declare global {
             cancelPhonePairing: () => Promise<PhoneState>
             revokePhoneDevice: (id: string) => Promise<PhoneState>
             revokeAllPhoneDevices: () => Promise<PhoneState>
+            setPhoneMacOrder: (macOrder: PhoneMacOrderEntry[]) => Promise<PhoneState>
             testPhonePush: () => Promise<PhoneTestPushResult>
             onPhoneStateChanged: (callback: (state: PhoneState) => void) => () => void
             /** a phone ended a session (f683eafe r2): the sidebar's notice */
@@ -390,6 +399,7 @@ declare global {
             capturePluginFeedback: (rect: { x: number; y: number; width: number; height: number }) => Promise<string | null>
             onPluginsChanged: (callback: () => void) => () => void
             onPluginFrameCloseKey: (callback: () => void) => () => void
+            onPluginFrameShortcut: (callback: (press: import('../shared/shortcutKeys').KeyPress & { repeat: boolean }) => void) => () => void
         }
     }
 }

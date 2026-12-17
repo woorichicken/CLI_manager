@@ -62,6 +62,7 @@ last-reviewed: 2026-12-06
 | gate | `t15`(토큰·Host·Origin) · `t141`(깨진 `%` 경로 400) | — |
 | plugins (`GET /v1/plugins` · `GET /v1/plugins/:id/log` · MCP `list_plugins` · `plugin_log`) | 유닛 `t371-plugin-log-api-unit`(401/404/400/503 · `maskSecrets` 가림 · 200줄 상한 · 초당 20줄 상한 · MCP) · 앱 E2E `t371-plugin-log-api`(실제 `climanager-plugin://` iframe `console.error` + `throw` → `[panel]` 두 줄 · 토큰 주소 미노출) + 기존 `t218-plugins-unit` · `t219-plugins` | — |
 | plugin feedback (`GET /v1/plugins/:id/feedback` · `POST …/:fid/working` · `POST …/:fid/done` · MCP `plugin_feedback_list` · `plugin_feedback_working` · `plugin_feedback_done`) | 유닛 `t372-plugin-feedback-unit`(0600·0700 저장 · 401/404/400/409/503 · 상태 전이 · `maskSecrets` · 경로 조각 id 거절 · MCP · 다리 지목) · 앱 E2E `t373-plugin-feedback`(탭 머리 버튼 → 실제 마우스로 패널 요소 지목 → 한 줄 → 파일·`GET …/feedback` → 목록 Edit·working·done 메모·Delete → `feedback.open()`) | 2026-12-06 이 워크트리에서 둘 다 통과 · 폰 없음(0009) |
+| settings (`GET`/`PATCH /v1/settings` · MCP `get_settings` · `update_settings`) | 유닛 `t488-settings-api-unit`(키 표 = `UserSettings` 키 · 통째 검사 · 403 `setting_locked` · 400 `bad_setting` · 실제 HTTP PATCH·POST · MCP) · 앱 E2E `t489-settings-api`(Keep Sessions → 새 pty 가 데몬 자식 · 열린 Settings 가 따라오고 그 Save 가 값을 지킴 · 상태 막대 Ignore Port 뒤에도 PATCH 값) | 2026-12-16 이 워크트리에서 둘 다 통과 · 옛 코드 404 · 렌더러 따라오기를 뺀 빌드에서 T489 둘 다 실패 |
 | 손 증명 | 2026-12-05 하네스로 open→input→config→거절→close(증거 19개) | — |
 | 주석 정리(no-comments, 2026-12-06) | 맥미니에서 typecheck·build 0 · `t15`·`t21`·`t213` 8 passed(31.4s) · 이름 바꾼 곳 `t19`·`t22`·`t128`·`t288` 8 passed(1.1m) — 지우기 커밋은 파서 토큰 동일(`same-tokens` SAME) | 주석이 말하던 제약 중 시험이 없는 것: Origin 없는 요청 (나머지 셋 — 시험 모드 `CLIMANAGER_HOME` 거부 · `/v1/crons` 의 `X-Client-Name: app` 위장 · 기존 발견 파일 chmod — 은 유닛 `t374-control-api-constraints-unit`, 각각 그 줄을 깬 빌드에서 실패) |
 
@@ -75,3 +76,4 @@ last-reviewed: 2026-12-06
 - `clim` 은 기본으로 `~/.climanager/control-api.json`(실사용 앱)을 본다. 격리 앱을 몰 때는 **명령마다** `CLIMANAGER_HOME=<격리 폴더>` 를 앞에 붙이고 `export` 하지 않는다
 - 앱 터미널 안에서 `clim send` 를 부르면 「[세션 A → 세션 B] · 」 봉투 머리가 붙는다 — 셸 세션에는 `zsh: bad pattern` 이 된다. 셸을 몰 때는 `--no-envelope` + `env -u CLIMANAGER_SESSION_ID`
 - 시험 모드(`CLIMANGER_TEST_USERDATA`)에서는 `CLIMANAGER_HOME` 격리가 없으면 서버가 시작을 거부한다(불변식 6) — 실사용 토큰 보호
+- 세션 응답(`describe`)이 `deps.terminals`·`deps.mirror` 의 새 메서드를 부르면, 그 메서드가 없는 가짜로 `ControlApiService` 를 만든 유닛이 `is not a function` 으로 깨진다(2026-12-16 `hostLost` — T213). 가짜는 `grep -ln 'new ControlApiService' tests/terminal` 로 찾아 같은 PR 에서 고친다

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import * as mod from '../../src/renderer/src/hooks/useSessionViewMode'
-import { templateOpensInChat } from '../../src/shared/agentCommand'
+import { newSessionOpensInChat } from '../../src/shared/agentCommand'
 
 /**
  * T171 (unit, no Electron) — the open-in-Chat hint (fbe10f54).
@@ -8,8 +8,8 @@ import { templateOpensInChat } from '../../src/shared/agentCommand'
  *  - `applyOpenInChat` switches a flagged session to Chat once and returns its id (the caller has main delete the
  *    flag); an unflagged session is never touched, and a Terminal choice made right after is not undone by the
  *    flag still sitting in the renderer's copy
- *  - `templateOpensInChat`: only a template that asks for Chat AND starts Claude Code / Codex (aliases count) flags
- *    its sessions — a shell command never does, so a `claude` typed into it later cannot flip it
+ *  - `newSessionOpensInChat` with a template on Chat: only a command that starts Claude Code / Codex (aliases count)
+ *    flags its sessions — a shell command never does, so a `claude` typed into it later cannot flip it
  */
 
 test('T171 applyOpenInChat switches a flagged session once and hands back its id', () => {
@@ -30,12 +30,13 @@ test('T171 applyOpenInChat switches a flagged session once and hands back its id
 
 test('T171 only a Chat template that starts Claude Code or Codex flags its sessions', () => {
     const alias = (name: string): string | undefined => (name === 'cld' ? 'claude --dangerously-skip-permissions' : undefined)
-    expect(templateOpensInChat({ openIn: 'chat', command: 'claude' })).toBe(true)
-    expect(templateOpensInChat({ openIn: 'chat', command: 'codex --model x' })).toBe(true)
-    expect(templateOpensInChat({ openIn: 'chat', command: 'cld' }, alias)).toBe(true)
-    expect(templateOpensInChat({ openIn: 'chat', command: 'cld' })).toBe(false)
-    expect(templateOpensInChat({ openIn: 'chat', command: 'npm run dev' }, alias)).toBe(false)
-    expect(templateOpensInChat({ openIn: 'chat', command: '' })).toBe(false)
-    expect(templateOpensInChat({ openIn: 'terminal', command: 'claude' })).toBe(false)
-    expect(templateOpensInChat({ command: 'claude' })).toBe(false)
+    const chat = (command: string, resolveAlias?: typeof alias): boolean => newSessionOpensInChat({ command, templateOpenIn: 'chat', appView: 'terminal', resolveAlias })
+    expect(chat('claude')).toBe(true)
+    expect(chat('codex --model x')).toBe(true)
+    expect(chat('cld', alias)).toBe(true)
+    expect(chat('cld')).toBe(false)
+    expect(chat('npm run dev', alias)).toBe(false)
+    expect(chat('')).toBe(false)
+    expect(newSessionOpensInChat({ command: 'claude', templateOpenIn: 'terminal', appView: 'chat' })).toBe(false)
+    expect(newSessionOpensInChat({ command: 'claude', appView: 'terminal' })).toBe(false)
 })

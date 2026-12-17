@@ -11,8 +11,10 @@ import { join } from 'path'
 import { SESSION_ID_ENV, TerminalAttachResult } from '../shared/types'
 import { SCREEN_WIPE_HOLD_MS, ScreenWipeGuard } from './screenWipeGuard'
 import type { DaemonPty, DaemonPtyExit, PtyDaemonClient } from './ptyDaemon/PtyDaemonClient'
-import type { PtyDaemonRemoteState, PtyDaemonSessionMeta } from './ptyDaemon/protocol'
+import type { PtyDaemonRemoteState, PtyDaemonSessionMeta, PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteDaemonRefusalLine } from './ptyDaemon/remoteTransport'
+import { remoteDaemonAccountShell, type RemoteClaudeAccount } from '../shared/remoteSession'
+import { localClaudeAccountShell } from '../shared/localClaudeAccount'
 const pty = require('node-pty')
 
 /** A login shell's own name, as `ps` shows it (without the leading `-`). */
@@ -131,6 +133,8 @@ export interface TerminalEvents {
 const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
+const hostSessionGoneLine = (host: string): string =>
+    `\r\n\x1b[2m[This session is no longer running on ${host.replace(/[\u0000-\u001f\u007f]/g, '')} — it was ended there.]\x1b[0m\r\n`
 
 /** Where a remote session in another Mac's terminal daemon runs (decision 0024). */
 export interface RemoteDaemonRoute {
@@ -140,6 +144,13 @@ export interface RemoteDaemonRoute {
     cwd?: string
     /** What the host's app shows it as. */
     meta: PtyDaemonSessionMeta
+    /** The session's Claude account (decision 0021): only the name crosses; the host's pty reads the token. */
+    claudeAccount?: RemoteClaudeAccount
+    /**
+     * The host's own session (0024 slice 3b): this Mac only attaches to it — never starts one in its place — and closing
+     * or quitting lets go of it. Its size is the host's: this Mac's view does not resize it.
+     */
+    attachOnly?: true
 }
 
 /** The terminal variables a remote spawn carries — the bridge keeps only these and the session id. */
@@ -227,8 +238,13 @@ export class TerminalManager {
     private readonly remoteFailed = new Set<string>()
     /** Another Mac's sessions this app shows from its own daemon — never ended by this app's quit. */
     private readonly foreignPtys = new Set<string>()
+    /** Another Mac's own sessions this app shows from that Mac's daemon (0024 slice 3b): let go of, never ended. */
+    private readonly attachOnlyPtys = new Set<string>()
+    /** What this app's own daemon ptys carry (feature `meta`): a name, and the session that opened it. */
+    private localMeta: ((id: string) => PtyDaemonSessionMeta | undefined) | null = null
     /** Sessions another Mac opened in this Mac's daemon (decision 0024): shown here from the daemon, never started here. */
     private foreignRoute: ((id: string) => boolean) | null = null
+    private localClaudeAccount: ((id: string) => string | null) | null = null
     /** A remote daemon's connection changed — for the host mark and the 409 on input (index.ts). */
     onRemoteConnection?: (id: string, connected: boolean) => void
     /** Ids of ptys the daemon held when this run started, asked once — each is adopted by the first view that opens it. */
@@ -467,9 +483,18 @@ export class TerminalManager {
         this.remoteClientFactory = options.client
     }
 
+    /** Names this app's daemon ptys carry, so another Mac listing the daemon can show them (0024 slice 3b). */
+    setLocalSessionMeta(meta: (id: string) => PtyDaemonSessionMeta | undefined): void {
+        this.localMeta = meta
+    }
+
     /** Sessions shown from this Mac's daemon that another Mac opened there (decision 0024). */
     setForeignSessions(isForeign: (id: string) => boolean): void {
         this.foreignRoute = isForeign
+    }
+
+    setLocalClaudeAccount(accountFor: (id: string) => string | null): void {
+        this.localClaudeAccount = accountFor
     }
 
     /**
@@ -537,15 +562,27 @@ export class TerminalManager {
             if (taken && !taken.attach.exited) {
                 await this.history?.adopt?.(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows, title: taken.attach.title ?? null }).catch(() => undefined)
                 if (this.cancelledStarts.has(id)) {
-                    taken.pty.kill()
+                    if (route.attachOnly) client.detach(taken.pty)
+                    else taken.pty.kill()
                     return true
                 }
                 this.remotePtys.set(id, route.target)
+                if (route.attachOnly) this.attachOnlyPtys.add(id)
                 this.registerPty(id, taken.pty, taken.attach.cols, taken.attach.rows, false)
                 taken.pty.confirmAttached()
                 this.onRemoteConnection?.(id, true)
                 this.events.emit('restoreInputFinished', id)
                 return true
+            }
+            if (route.attachOnly) {
+                // The host's own session: nothing is started in its place, here or there.
+                if (taken) {
+                    taken.pty.confirmAttached()
+                    client.detach(taken.pty)
+                }
+                this.remoteFailed.add(id)
+                this.deliverOutput(id, hostSessionGoneLine(route.target))
+                return false
             }
             if (taken?.attach.exited) {
                 this.lastScreens.set(id, { data: taken.attach.snapshot, cols: taken.attach.cols, rows: taken.attach.rows })
@@ -554,7 +591,8 @@ export class TerminalManager {
             const lastScreen = this.lastScreens.get(id)
             this.lastScreens.delete(id)
             await this.history?.prepare(id, cols, rows, lastScreen).catch(() => undefined)
-            const remotePty = await client.spawn({ id, file: '', args: [], cwd: route.cwd ?? '~', cols, rows, env: remoteSpawnEnv(id), meta: route.meta })
+            const shell = remoteDaemonAccountShell(route.claudeAccount) ?? { file: '', args: [] }
+            const remotePty = await client.spawn({ id, ...shell, cwd: route.cwd ?? '~', cols, rows, env: remoteSpawnEnv(id), meta: route.meta })
             if (this.cancelledStarts.has(id) || this.terminals.has(id)) {
                 remotePty.kill()
                 return false
@@ -583,7 +621,7 @@ export class TerminalManager {
         }
         this.remoteFailed.delete(id)
         const route = this.remoteRoute?.(id)
-        if (!route) return
+        if (!route || route.attachOnly) return
         const client = this.remoteClient(route.target)
         void client
             .list()
@@ -592,6 +630,17 @@ export class TerminalManager {
                 if (held) client.killDetached(id, held.gen)
             })
             .catch((e) => console.warn(`[TerminalManager] could not end remote session ${id} on ${route.target}:`, e))
+    }
+
+    /**
+     * A host's daemon's ptys, read through that host's one client (0024 slice 3b). Null when it does not answer, or when
+     * its daemon is from before the `host-sessions` feature (it does not list the host's own ptys to another Mac).
+     */
+    async listRemoteDaemon(target: string): Promise<PtyDaemonTerminalInfo[] | null> {
+        if (!this.remoteClientFactory) return null
+        const client = this.remoteClient(target)
+        const listed = await client.list()
+        return listed && client.features.includes('host-sessions') ? listed : null
     }
 
     /** Settings › Remote hosts «Sessions from other Macs»: on, the daemon is started now and kept connected. */
@@ -758,6 +807,8 @@ export class TerminalManager {
             // An exited program's pty fd is closed: resizing it throws EBADF into the renderer every time the
             // ended session is shown or the window resized (qa-1203 346e0c05). There is nothing left to resize.
             if (!ptyProcess || this.exitedPtys.has(ptyProcess)) return
+            // Another Mac's own session keeps that Mac's size (its daemon refuses this one): the mirror stays at the pty's.
+            if (this.attachOnlyPtys.has(id)) return
             const { cols, rows } = clampPtySize(requestedCols, requestedRows)
             // Before the program can answer: its next wipe is the repaint for this size.
             this.wipeGuards.get(id)?.guard.resized(rows)
@@ -862,7 +913,9 @@ export class TerminalManager {
             return
         }
         // Another Mac's session: let go of it here, the other Mac's session runs on (decision 0024).
+        const host = this.remotePtys.get(id)
         if (this.foreignPtys.has(id) && this.daemon) this.daemon.detach(ptyProcess as DaemonPty)
+        else if (this.attachOnlyPtys.has(id) && host) this.remoteClient(host).detach(ptyProcess as DaemonPty)
         else ptyProcess.kill()
         this.terminals.delete(id)
         if ((ptyProcess as { owner?: string }).owner === 'daemon') this.releaseIdleDaemon()
@@ -871,6 +924,7 @@ export class TerminalManager {
         this.remotePtys.delete(id)
         this.remoteFailed.delete(id)
         this.foreignPtys.delete(id)
+        this.attachOnlyPtys.delete(id)
         this.openedIn.delete(id)
         this.keysRefusedTold.delete(id)
         this.endedWithHost.delete(id)
@@ -1192,7 +1246,9 @@ export class TerminalManager {
         try {
             // The daemon's copy of the history starts where main's does (a previous run's saved scrollback).
             const history = (await this.history?.snapshot(id).catch(() => null))?.data
-            const daemonPty = await this.daemon!.spawn({ id, file, args, cwd, cols, rows, env, ...(history ? { history } : {}) })
+            // Never `from`: that marks another Mac's pty, which this app's quit keeps and does not take over.
+            const { from: _from, ...meta } = this.localMeta?.(id) ?? {}
+            const daemonPty = await this.daemon!.spawn({ id, file, args, cwd, cols, rows, env, ...(history ? { history } : {}), ...(Object.keys(meta).length ? { meta } : {}) })
             if (this.terminals.has(id) || this.cancelledStarts.has(id)) {
                 daemonPty.kill()
                 return
@@ -1501,10 +1557,11 @@ export class TerminalManager {
         // when app is launched from Finder/Spotlight (which doesn't inherit shell PATH)
         // Windows shells (PowerShell, cmd) don't use --login flag
         const shellArgs = os.platform() === 'win32' ? [] : ['--login']
+        const withAccount = os.platform() === 'win32' ? null : localClaudeAccountShell(this.localClaudeAccount?.(id) ?? null, shell, shellArgs)
 
         return {
-            file: shell,
-            args: shellArgs,
+            file: withAccount?.file ?? shell,
+            args: withAccount?.args ?? shellArgs,
             env: {
                 ...process.env,
                 TERM_PROGRAM: 'CLImanger',

@@ -6,7 +6,8 @@ import { autoUpdater } from 'electron-updater'
 import icon from '../../resources/icon.png?asset'
 import logoIcon from '../../resources/logo-final.png?asset'
 import Store from 'electron-store'
-import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL } from '../shared/types'
+import { AppConfig, Workspace, TerminalSession, TerminalTemplate, UserSettings, IPCResult, WorkspaceFolder, LOOP_CHANNELS, LoopDetectionConfig, LoopState, LoopSession, PromoteToLoopRequest, OpenLoopTerminalRequest, RestartLoopRequest, RemoveLoopProjectRequest, HookIntegrationSettings, UsageAlertSettings, UsageSnapshot, HookInstallState, AgentStatusUpdate, DEFAULT_HOOK_INTEGRATION, DEFAULT_USAGE_ALERTS, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, DEFAULT_CONTROL_API, SESSION_SCREEN_STATUS_CHANNEL, APP_PAGE_TAB_OPEN_CHANNEL, effectiveShortcuts, DEFAULT_LOOP_DETECTION, SETTINGS_CHANGED_CHANNEL } from '../shared/types'
+import { CHORD_TIMEOUT_MS, chordDigit, frameShortcutFor, type KeyPress } from '../shared/shortcutKeys'
 import { v4 as uuidv4 } from 'uuid'
 import { simpleGit } from 'simple-git'
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync } from 'fs'
@@ -19,6 +20,7 @@ import { TerminalManager } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
+import { HostSessions, hostSessionsHosts } from './HostSessions'
 import type { PtyDaemonRemoteState } from './ptyDaemon/protocol'
 import { PortManager } from './PortManager'
 import { SystemMonitor } from './SystemMonitor'
@@ -27,7 +29,7 @@ import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { decideAgentCommand, templateOpensInChat } from '../shared/agentCommand'
+import { decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -40,6 +42,7 @@ import { TerminalMirror } from './TerminalMirror'
 import { ScrollbackStore } from './ScrollbackStore'
 import { TerminalEventLog } from './TerminalEventLog'
 import { buildFeedbackTerminalContext } from './feedbackTerminalContext'
+import { buildShellPeek } from './shellPeek'
 import { ClaudeSessionSync } from './ClaudeSessionSync'
 import { AgySessionSync, agyStartCommand } from './AgySessionSync'
 import { OpencodeSessionSync, opencodeStartCommand } from './OpencodeSessionSync'
@@ -99,6 +102,8 @@ import { normalizeRemoteTarget } from '../shared/remoteSession'
 import { importableSshAliases, remoteHostDestination, resolveNewSessionHost, REMOTE_HOST_ERROR_TEXT, type RemoteHostClaudeAccount, type RemoteHostInput } from '../shared/remoteHosts'
 import { chooseRemoteClaudeAccount } from './remoteClaudeAccount'
 import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
+import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
+import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
@@ -113,6 +118,34 @@ let pluginFrameCloseKeyAt = 0
 function pluginFrameFocused(contents: Electron.WebContents): boolean {
     const frame = contents.focusedFrame
     return Boolean(frame && frame !== contents.mainFrame && frame.url.startsWith(`${PLUGIN_SCHEME}:`))
+}
+let pluginFrameChordUntil = 0
+/**
+ * The app's shortcuts with the keys inside a plugin's frame (147a14f2): the renderer never sees those presses either, so
+ * main hands it the ones its shortcut table names and leaves every other key to the page.
+ */
+function sendPluginFrameShortcut(event: Electron.Event, contents: Electron.WebContents, input: Electron.Input): void {
+    if (input.type !== 'keyDown') return
+    const press: KeyPress = { key: input.key, code: input.code, metaKey: input.meta, ctrlKey: input.control, altKey: input.alt, shiftKey: input.shift }
+    const inChord = Date.now() < pluginFrameChordUntil && chordDigit(press)
+    if (!inChord && !isPrimaryModifier(input)) return
+    if (!pluginFrameFocused(contents)) return
+    if (inChord) {
+        pluginFrameChordUntil = 0
+        event.preventDefault()
+        contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
+        return
+    }
+    const settings = store.get('settings') as UserSettings | undefined
+    const action = frameShortcutFor(press, effectiveShortcuts(settings?.keyboard?.shortcuts), process.platform === 'darwin')
+    if (!action) return
+    event.preventDefault()
+    if (action === 'closeSession') {
+        sendPluginFrameClose(contents, 'key')
+        return
+    }
+    pluginFrameChordUntil = action === 'newSession' ? Date.now() + CHORD_TIMEOUT_MS : 0
+    contents.send('plugin-frame-shortcut', { ...press, repeat: input.isAutoRepeat })
 }
 function sendPluginFrameClose(contents: Electron.WebContents, from: 'key' | 'menu'): void {
     if (from === 'menu' && Date.now() - pluginFrameCloseKeyAt < PLUGIN_FRAME_CLOSE_DEDUPE_MS) return
@@ -601,6 +634,7 @@ apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).fla
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
 const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
+const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
 const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
@@ -628,16 +662,23 @@ const remoteSessions = new RemoteSessions({
 // Remote sessions in another Mac's CLI Manager (decision 0024): one client per host, over `ssh <host> <bridge>`. Tests
 // run the bridge through `sh -c` (CLIMANAGER_TEST_REMOTE_BRIDGE, test mode only), as the fake ssh runs a command.
 const remoteDaemonBridge = process.env.CLIMANGER_TEST_USERDATA ? process.env.CLIMANAGER_TEST_REMOTE_BRIDGE : undefined
+/** The session that opened this one, carried with its pty (decision 0024 — relations are read-only on the other Mac). */
+function openedByMeta(id: string): { openedBy?: { id: string; name?: string } } {
+    const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
+    if (!opener) return {}
+    const openerName = sessionById(opener.from)?.name
+    return { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } }
+}
 terminalManager.setRemoteDaemons({
     route: (id) => {
         const session = sessionById(id)
         if (session?.remote?.via !== 'daemon') return null
-        const opener = sessionRelations.list().find((relation) => relation.to === id && relation.kind === 'opened' && !relation.dismissed)
-        const openerName = opener ? sessionById(opener.from)?.name : undefined
         return {
             target: session.remote.host,
             ...(session.remote.cwd ? { cwd: session.remote.cwd } : {}),
-            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...(opener ? { openedBy: { id: opener.from, ...(openerName ? { name: openerName } : {}) } } : {}) }
+            ...(session.remote.claudeAccount ? { claudeAccount: session.remote.claudeAccount } : {}),
+            ...(session.remote.hostOwned ? { attachOnly: true as const } : {}),
+            meta: { name: session.name, from: os.hostname().replace(/\.local$/, ''), ...openedByMeta(id) }
         }
     },
     client: (target) =>
@@ -646,6 +687,11 @@ terminalManager.setRemoteDaemons({
         })
 })
 terminalManager.onRemoteConnection = (id, connected) => remoteSessions.noteDaemonConnection(id, connected)
+// This Mac's own daemon ptys carry their name and opener too, so another Mac listing this daemon can show them (0024 3b).
+terminalManager.setLocalSessionMeta((id) => {
+    const session = sessionById(id)
+    return session && !session.remote && !session.fromOtherMac ? { name: session.name, ...openedByMeta(id) } : undefined
+})
 terminalManager.events.on('output', (id: string, data: string) => remoteSessions.noteOutput(id, data))
 terminalManager.events.on('exited', (id: string) => remoteSessions.noteExited(id))
 // A remote terminal the daemon kept across a restart printed its connection markers to the previous app (QA-07).
@@ -746,6 +792,7 @@ let pluginManager: PluginManager | null = null
 
 const controlApiService = new ControlApiService({
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    aliasesReady: () => ensureShellAliases(),
     store,
     terminals: terminalManager,
     mirror: terminalMirror,
@@ -773,7 +820,19 @@ const controlApiService = new ControlApiService({
             return next
         }
     },
+    localClaudeAccount,
     remoteClaudeAccount: remoteClaudeAccountFor,
+    settings: {
+        get: () => store.get('settings') as UserSettings | undefined,
+        commit: (next, changed, previous) => {
+            commitSettings(next)
+            if (changed.includes('loopDetection')) loopManager.setConfig({ ...DEFAULT_LOOP_DETECTION, ...(next.loopDetection ?? {}) })
+            // Settings › Agents hands alerts to the tracker at once (set-usage-alerts), not on Save
+            if (changed.includes('usageAlerts')) usageTracker.setAlertSettings(getUsageAlertSettings())
+            // window-made saves are not echoed back; this one is, so the windows' copies of the settings follow it
+            broadcast(SETTINGS_CHANGED_CHANNEL, { changed, settings: store.get('settings'), previous })
+        }
+    },
     noteApiInput: (sessionId, text, origin, at) => {
         apiInputs.note(sessionId, text, { callerId: origin.caller, callerName: origin.caller ? sessionNameOf(origin.caller) : undefined, client: origin.client }, at)
         // the Chat may have read the turn before this note: it reads again, now marked
@@ -786,6 +845,7 @@ const controlApiService = new ControlApiService({
     onSessionForgotten: (sessionId) => {
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
         foreignSessions.noteForgotten(sessionById(sessionId))
+        hostSessions.noteForgotten(sessionById(sessionId))
         const remote = sessionById(sessionId)?.remote
         if (remote?.via === 'daemon') {
             // its pty is in the host's daemon (decision 0024): ended there, through its client
@@ -835,6 +895,34 @@ const foreignSessions = new ForeignSessions({
     }
 })
 terminalManager.setForeignSessions((id) => Boolean(sessionById(id)?.fromOtherMac))
+// The other way (0024 slice 3b): the own sessions of each Remote host that runs CLI Manager, read from its daemon and
+// shown here under the same id, in a session folder named after the host. Closing one here lets go of it.
+const hostSessions = new HostSessions({
+    store,
+    hosts: () => hostSessionsHosts(remoteHostStore.list()),
+    list: (target) => terminalManager.listRemoteDaemon(target),
+    pollMs: process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS ? Number(process.env.CLIMANAGER_TEST_FOREIGN_SESSIONS_MS) : undefined,
+    open: async (info, host) => {
+        const input = {
+            path: os.homedir(),
+            name: info.meta?.name || `Session on ${host.name}`,
+            focus: false,
+            aiMark: false,
+            fixedId: info.id,
+            hostSession: { host: host.target, hostId: host.hostId, via: 'daemon' as const, hostOwned: true as const },
+            client: 'other-macs'
+        }
+        // two session folders with the host's name: shown outside a folder rather than not at all
+        await controlApiService.openSession({ ...input, sessionFolder: host.name }).catch((error) => {
+            if ((error as { code?: string })?.code !== 'ambiguous_folder') throw error
+            return controlApiService.openSession(input)
+        })
+    },
+    close: (sessionId) => {
+        controlApiService.closeSession(sessionId)
+    }
+})
+terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
 // ---------------------------------------------------------------------------
 // Autocron (Loop tab › Autocron, Control API /v1/crons): jobs CLI Manager starts on a
 // schedule — a new agent session, or a prompt typed into a promoted /loop. See CronService.
@@ -1262,6 +1350,14 @@ function applySessionStatusReasons(): void {
 function applySessionStatusSetting(settings: UserSettings | undefined): void {
     statusPollerReasons.setSidebar(settings?.showSessionStatus === true)
     applySessionStatusReasons()
+}
+
+/** What Settings › Save does with the settings it is given — also the Control API's `PATCH /v1/settings`. */
+function commitSettings(settings: UserSettings): void {
+    store.set('settings', settings)
+    applySessionStatusSetting(settings)
+    terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
+    if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
 }
 
 const getControlApiSettings = (): ControlApiSettings => {
@@ -1701,7 +1797,9 @@ function createWindow(options: { hidden?: boolean } = {}): void {
         if (isModifier && input.type === 'keyDown' && (input.code === 'KeyW' || input.key.toLowerCase() === 'w') && !input.shift && mainWindow && pluginFrameFocused(mainWindow.webContents)) {
             event.preventDefault()
             sendPluginFrameClose(mainWindow.webContents, 'key')
+            return
         }
+        if (mainWindow && !event.defaultPrevented) sendPluginFrameShortcut(event, mainWindow.webContents, input)
     })
 
     mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -2232,6 +2330,8 @@ app.whenReady().then(async () => {
     // Settings › Remote hosts «Sessions from other Macs» (decision 0024) — saved at once, like the host list.
     ipcMain.handle('sessions-from-other-macs-get', () => foreignSessions.settings())
     ipcMain.handle('sessions-from-other-macs-set', (_e, enabled: unknown) => foreignSessions.setEnabled(enabled === true))
+    ipcMain.handle('local-claude-account-get', () => localClaudeAccount.view())
+    ipcMain.handle('local-claude-account-set', (_e, input: unknown) => localClaudeAccount.set(input))
 
     // Settings › Remote hosts (decision 0021). `list-ssh-hosts` now feeds only «Import from ssh config».
     ipcMain.handle('list-ssh-hosts', (): string[] => importableSshAliases(remoteSessions.hosts(), remoteHostStore.list()))
@@ -2473,7 +2573,7 @@ app.whenReady().then(async () => {
             if (target.tmux && remoteTmuxHeld(target.host).some((ref) => ref.socket === target.tmux!.socket && ref.name === target.tmux!.name)) {
                 return { success: false, error: 'Another session already shows that tmux session', errorType: 'UNKNOWN_ERROR' }
             }
-            if (!target.tmux && target.via !== 'daemon') {
+            if (!target.tmux) {
                 const account = await remoteClaudeAccountFor(resolved.claudeAccount)
                 if (account) target.claudeAccount = account
             }
@@ -2507,9 +2607,14 @@ app.whenReady().then(async () => {
             type,
             ...(remote ? { remote } : { initialCommand }),
             ...(knownTemplateId ? { templateId: knownTemplateId } : {}),
-            // a template that opens in Chat: the renderer switches this new session once (fbe10f54) — not a
-            // remote one yet: its conversation is on the host, and Chat reads this Mac's files
-            ...(!remote && templates.some(t => t.id === knownTemplateId && templateOpensInChat(t, (name) => cliSessionTracker.resolveAlias(name))) ? { openInChat: true } : {})
+            // the renderer switches this new session to Chat once (fbe10f54)
+            ...(newSessionOpensInChat({
+                command: initialCommand,
+                templateOpenIn: templates.find(t => t.id === knownTemplateId)?.openIn,
+                appView: (store.get('settings') as UserSettings | undefined)?.newSessionView,
+                remote: Boolean(remote),
+                resolveAlias: (name) => cliSessionTracker.resolveAlias(name)
+            }) ? { openInChat: true } : {})
         }
 
         workspace.sessions.push(newSession)
@@ -2535,6 +2640,10 @@ app.whenReady().then(async () => {
         if (cleared) store.set('workspaces', workspaces)
         return cleared
     })
+
+    // A session opened on Chat whose agent never started goes back to its terminal: only the shell is in front.
+    ipcMain.handle('session-shell-in-front', async (_, sessionId: string): Promise<boolean> =>
+        (await terminalManager.foregroundAgent(sessionId).catch(() => null))?.kind === 'shell')
 
     // Create worktree as a separate workspace
     ipcMain.handle('add-worktree-workspace', async (_, parentWorkspaceId: string, branchName: string): Promise<IPCResult<Workspace>> => {
@@ -2948,10 +3057,7 @@ app.whenReady().then(async () => {
         // badge); a Settings window opened before that must not save its old value back.
         const savedPhone = (store.get('settings') as UserSettings | undefined)?.phone
         if (savedPhone) settings = { ...settings, phone: savedPhone }
-        store.set('settings', settings)
-        applySessionStatusSetting(settings)
-        terminalManager.setDaemonSpawnsNew(Boolean(settings.keepSessionsAcrossRestarts))
-        if (settings.keepSessionsAcrossRestarts) claimSingleInstance()
+        commitSettings(settings)
         return true
     })
 
@@ -3032,6 +3138,11 @@ app.whenReady().then(async () => {
     ipcMain.handle('feedback-relay', (_, request: FeedbackRelayRequest) => relayFeedbackRequest(request))
     // What a feedback report carries about the terminal it is about (see feedbackTerminalContext)
     ipcMain.handle('feedback-terminal-context', (_, sessionId: unknown) => feedbackTerminalContext(sessionId))
+    // A shell beside the Board or the Map: its last lines with colours, read from the mirror — never a view on its pty
+    ipcMain.handle('shell-peek', (_, sessionId: unknown) => buildShellPeek(sessionId, {
+        mirror: terminalMirror,
+        mask: { homeDir: os.homedir(), username: currentUsername() }
+    }))
     // Whether this Mac shows the widget — the renderer knows (build values, password unlock); the
     // phone page asks main through /api/phone/me (see feedbackMode.ts)
     ipcMain.on('feedback-mode', (_, on: unknown) => feedbackMode.report(on))
@@ -4888,6 +4999,7 @@ app.whenReady().then(async () => {
         if (state.error) console.error('[control-api]', state.error)
     })
     foreignSessions.apply()
+    hostSessions.start()
 
     phone = setupPhone({
         store,
@@ -5017,6 +5129,7 @@ app.on('window-all-closed', () => {
 // Remove the discovery file so tools do not try a server that is gone.
 app.on('will-quit', () => {
     foreignSessions.stop()
+    hostSessions.stop()
     cronService.stop()
     void controlApiServer.stop()
     void phone?.server.stop()

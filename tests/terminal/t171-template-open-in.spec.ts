@@ -8,9 +8,10 @@ import type { TerminalSession, TerminalTemplate, Workspace } from '../../src/sha
 /**
  * T171 — each template says how its new sessions first show: Terminal or Chat (fbe10f54).
  *
- *  - Settings › Templates › edit has «Open in» (Terminal default); Chat is stored as `openIn: 'chat'`
+ *  - Settings › Templates › edit has «Open in» (Default · Chat · Terminal); Chat is stored as `openIn: 'chat'`
  *  - a session made from that template afterwards opens on Chat — from the folder menu, ⌘T + number and the
- *    Control API alike; a template without it still opens on the terminal
+ *    Control API alike; a template on Default follows the app setting, which the helpers seed as Terminal (T490 · T491
+ *    cover the app default)
  *  - a session that already existed keeps its view, even if it came from the same template
  *  - a Chat with no conversation yet shows its empty state, not a broken view
  *
@@ -117,7 +118,7 @@ test('T171 a template that opens in Chat starts its new sessions on Chat — and
         await page.waitForTimeout(300)
         await page.screenshot({ path: path.join(process.env.T171_SHOTS, `template-dialog-${LABEL}.png`) })
     }
-    await expect(dialog.getByTestId('template-open-in-terminal')).toHaveAttribute('aria-checked', 'true')
+    await expect(dialog.getByTestId('template-open-in-default')).toHaveAttribute('aria-checked', 'true')
     await dialog.getByTestId('template-open-in-chat').click()
     await expect(dialog.getByTestId('template-open-in-chat')).toHaveAttribute('aria-checked', 'true')
     await dialog.getByRole('button', { name: 'Save Template' }).click()

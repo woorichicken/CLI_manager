@@ -1,0 +1,41 @@
+ ▐▛███▛█   Claude Code v2.1.345
+▝▜██████▀  Sonnet 5.5 with high effort · Claude API
+ ▝▝   ▝▝   /tmp/fixture/work
+
+
+❯ Run the bash command: sleep 40 ; then reply DONE.                                                             
+
+⏺ Bash(sleep 40)
+  ⎿  Error: Blocked: standalone sleep 40. To wait for a condition, use Monitor with an until-loop (e.g. `until 
+     <check>; do sleep 2; done`). To wait for a command you started, use run_in_background: true. Do not chain 
+     shorter sleeps to work around this block.
+
+∷ Interrupted · What should Claude do instead?
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  /tmp/fixture/work
+  [API 429] | session:0m | ctx:[###-------]30%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent
+                                          Advisor Tool (experimental) is on and may use more tokens · /advisor
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -23,6 +23,18 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 설정 API — 열린 Settings 창의 Save 와 같은 순간에 온 PATCH 는 되돌려질 수 있다
+- Date: 2026-12-16
+- Where: `src/renderer/src/components/Settings.tsx` `handleSave` → IPC `save-settings`(설정을 통째로 씀). PATCH 쪽은 `src/main/index.ts` `commitSettings`.
+- What: 창은 `settings-changed` 로 바뀐 키를 합치지만(T489), 창이 저장할 객체를 만든 뒤 main 이 그것을 쓰기 전 몇 ms 안에 PATCH 가 커밋되면 그 키는 창의 옛 값으로 덮인다. 고치려면 창도 키 단위로 저장해야 한다(지금은 통째로).
+- Surfaced by: PR #373 Codex 리뷰 1(경쟁을 ref 로 좁혔고 이 구간만 남음) — 사람 결정 대기.
+
+### ❓ 설정 API — Keep Sessions Across Restarts 를 켜도 단일 인스턴스 잠금 실패는 200 이다
+- Date: 2026-12-16
+- Where: `src/main/index.ts` `commitSettings` → `claimSingleInstance`.
+- What: 같은 userData 로 앱이 이미 둘 떠 있어 잠금을 못 얻어도 PATCH 는 200 이다. Settings › Save 도 같다(그대로 맞췄다). 실패를 답에 실을지는 안 정했다.
+- Surfaced by: PR #373 자체 검토.
+
 ### 🐛 터미널 데몬 — 「Waiting for the terminal host」 띠가 세션 오른쪽 위 메모 버튼을 덮는다
 - Date: 2026-12-07
 - Where: `src/renderer/src/components/HostWaitingNotice.tsx`(`absolute inset-x-0 top-0 z-10 m-3` — 터미널 칸 위쪽 전체 폭).
@@ -126,13 +138,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: 폰에서 새 줄에 `[REDACTED]` 글자를 치면 「Mac 이 숨긴 줄을 바꿨다」로 읽혀 거절되고, Retry 도 같은 거절이다. 다른 쪽 편집도 함께 막힌다.
 - Surfaced by: PR #248 독립 검토.
 - Fix direction: 쪽 id 가 생기면 「그 쪽 원문에 마스크로 바뀐 비밀이 있었나」로 판정해, 비밀 없던 쪽의 `[REDACTED]` 글자는 글로 저장한다.
-
-### 🐛 플러그인 탭 — 포커스가 플러그인 프레임 안이면 ⌘⇧W(Close Tab)가 아무 일도 안 한다
-- Date: 2026-12-01
-- Where: `src/main/index.ts` 의 플러그인 프레임 키 전달(`before-input-event`, ⌘W 만 — `!input.shift`) · App `handleTabShortcut`.
-- What: 렌더러는 프레임 안의 키를 못 받는다. ⌘W 는 main 이 대신 받아 플러그인 탭을 닫지만 ⌘⇧W 는 넘기지 않는다. 포커스가 프레임 밖이면 `handleTabShortcut` 이 플러그인 탭을 닫는다(시험 없음).
-- Surfaced by: fb-1201 r2 탭 단축키(79e0a2f) 검토. 이번 범위 밖이라 안 고쳤다.
-- Fix direction: main 의 프레임 키 전달에 Close Tab 바인딩(사람이 바꾼 키 포함)을 더하고 T219 에 프레임 포커스 ⌘⇧W 를 단언한다.
 
 ### 🐛 Control API state — 답 전에 Esc 로 멈춘 Claude 세션이 15초 넘게 `busy` 로 남는다
 - Date: 2026-11-28

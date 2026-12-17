@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { MessageSquareText, SquareTerminal } from 'lucide-react'
 import type { ChatPreferences } from '../../../shared/conversation'
 import type { SessionScreenState, TerminalSession } from '../../../shared/types'
+import type { StyledLine, StyledRun } from '../../../shared/terminalStyle'
 import { ChatView } from './ChatView'
 import { ThreadPanel } from './ChatView/ThreadPanel'
 import { electronChatTransport } from '../utils/electronChatTransport'
@@ -13,14 +15,17 @@ import { RemoteHostMark } from './RemoteHostMark'
 /**
  * A session beside the Board or the Map (fb-1203 cd60f1da · b943c54c): clicking a card or a pill opens it here instead
  * of leaving the page. The same card as Chat's reply-thread panel — resize, ✕, Esc — with «Go to session» for the old
- * move. An agent session shows its Chat, which can send too; a shell shows its last lines and nothing more: a terminal
- * here would resize the session's pty while its own view is hidden (Terminal Rendering Invariant 2).
+ * move. An agent session shows its Chat, which can send too; a shell shows a read-only copy of its last lines, colours
+ * kept, drawn as text: a terminal view here would resize the session's pty while its own view is hidden (Terminal
+ * Rendering Invariant 2).
  */
 
 /** How often a shell's last lines are read again while the panel shows them. */
 const SHELL_TAIL_REFRESH_MS = 3000
 /** How near the bottom still counts as reading the newest line. */
 const STICK_TO_BOTTOM_PX = 24
+/** Faint text (SGR 2), as xterm.js draws it. */
+const DIM_OPACITY = 0.5
 
 interface SessionPeekPanelProps {
     session: TerminalSession
@@ -52,6 +57,9 @@ export function SessionPeekPanel({ session, state, forkedAt, lastOutputAt, fontS
             onClose={onClose}
             onOpenSession={() => onGoToSession(session.id)}
             onRename={onRename ? (name) => onRename(session.id, name) : undefined}
+            icon={agent
+                ? <MessageSquareText size={15} aria-hidden="true" data-session-peek-icon="chat" />
+                : <SquareTerminal size={15} aria-hidden="true" data-session-peek-icon="terminal" />}
             // where it runs, as its sidebar row says (fb-1205 2081d033)
             titleExtra={session.remote ? <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} compact /> : undefined}
             statusExtra={<LastActivity sessionId={session.id} lastOutputAt={lastOutputAt} />}
@@ -102,19 +110,20 @@ function LastActivity({ sessionId, lastOutputAt }: { sessionId: string; lastOutp
 }
 
 /**
- * A shell's last lines, masked as a feedback report masks them (secrets, the home folder), read again every few seconds.
- * Drawn only while its page is in front (the page unmounts it behind), so the reading stops with it. Kept at the bottom,
- * where the newest line is, unless the person scrolled up to read (#262 review 7).
+ * A shell's last lines as its terminal drew them — colours and marks kept — masked in main as a feedback report is
+ * masked, read again every few seconds. Text only, never a terminal on the pty. Drawn only while its page is in front
+ * (the page unmounts it behind), so the reading stops with it. Kept at the bottom, where the newest line is, unless
+ * the person scrolled up to read.
  */
 function ShellTail({ sessionId }: { sessionId: string }): React.ReactElement {
-    const [lines, setLines] = useState<string[] | null>(null)
+    const [lines, setLines] = useState<StyledLine[] | null>(null)
     const box = useRef<HTMLDivElement>(null)
     const atBottom = useRef(true)
     useEffect(() => {
         let gone = false
         const read = (): void => {
-            void window.api.feedbackTerminalContext(sessionId).then(
-                (context) => { if (!gone) setLines(shellTailLines(context.terminal?.recentLines ?? [])) },
+            void window.api.shellPeek(sessionId).then(
+                (peek) => { if (!gone) setLines(shellTailLines(peek.lines)) },
                 () => { if (!gone) setLines([]) }
             )
         }
@@ -134,9 +143,43 @@ function ShellTail({ sessionId }: { sessionId: string }): React.ReactElement {
         if (element) atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_TO_BOTTOM_PX
     }
     return (
-        <div ref={box} className="session-peek-tail" data-session-peek-tail={sessionId} onScroll={onScroll}>
-            <div className="session-peek-tail-note">No chat for this session — its last lines. Go to session to type in it.</div>
-            {lines === null ? 'Reading…' : lines.length === 0 ? 'Nothing printed yet.' : lines.join('\n')}
+        <div
+            ref={box}
+            className="session-peek-tail"
+            data-session-peek-tail={sessionId}
+            role="log"
+            aria-label="Terminal output, read only — Go to session to type in it"
+            onScroll={onScroll}
+        >
+            {lines === null
+                ? <div className="session-peek-tail-note">Reading…</div>
+                : lines.length === 0
+                    ? <div className="session-peek-tail-note">Nothing printed yet.</div>
+                    : lines.map((line, i) => <TailLine key={i} line={line} />)}
         </div>
+    )
+}
+
+function TailLine({ line }: { line: StyledLine }): React.ReactElement {
+    return <div className="session-peek-tail-line">{line.length === 0 ? '\u00a0' : line.map((run, i) => <TailRun key={i} run={run} />)}</div>
+}
+
+function TailRun({ run }: { run: StyledRun }): React.ReactElement {
+    const plain = !run.fg && !run.bg && !run.bold && !run.italic && !run.dim && !run.underline && !run.strike
+    if (plain) return <>{run.text}</>
+    const decoration = [run.underline ? 'underline' : '', run.strike ? 'line-through' : ''].filter(Boolean).join(' ')
+    return (
+        <span
+            style={{
+                color: run.fg,
+                backgroundColor: run.bg,
+                fontWeight: run.bold ? 700 : undefined,
+                fontStyle: run.italic ? 'italic' : undefined,
+                opacity: run.dim ? DIM_OPACITY : undefined,
+                textDecoration: decoration || undefined
+            }}
+        >
+            {run.text}
+        </span>
     )
 }

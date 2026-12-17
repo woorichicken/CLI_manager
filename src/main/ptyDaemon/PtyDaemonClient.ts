@@ -238,6 +238,8 @@ export class DaemonPty {
     unsentClear = false
     /** @internal Killed by this app: a recovery does not attach to it again. */
     killed = false
+    /** @internal Let go of by this app (`detach`): a recovery does not attach to it again either. */
+    detached = false
     readonly owner = 'daemon' as const
 
     constructor(
@@ -707,6 +709,7 @@ export class PtyDaemonClient {
 
     /** Stop getting a pty's output and leave it running (feature `foreign` — another Mac's session, decision 0024). */
     detach(p: DaemonPty): void {
+        p.detached = true
         this.forget(p.id, p)
         if (this.features.includes('foreign')) this.send({ t: 'detach', id: p.id, ...(p.gen ? { gen: p.gen } : {}) })
     }
@@ -1048,7 +1051,7 @@ export class PtyDaemonClient {
             return
         }
         for (const p of lost) {
-            if (p.killed) continue
+            if (p.killed || p.detached) continue
             if (this.ptys.has(p.id)) {
                 // Something else took the id meanwhile (this app started it again): the old one is over.
                 p.emitExit({ exitCode: -1 })
@@ -1071,7 +1074,13 @@ export class PtyDaemonClient {
             for (;;) {
                 p.sendUnsentClear()
                 const reply = await this.request({ t: 'attach', rid: 0, id: p.id })
-                if (this.ptys.get(p.id) !== p) return
+                if (this.ptys.get(p.id) !== p) {
+                    // Let go of while this attach was on its way: the daemon subscribed this client again — undo it.
+                    if (p.detached && reply.ok && reply.attach && this.features.includes('foreign')) {
+                        this.send({ t: 'detach', id: p.id, gen: reply.attach.gen })
+                    }
+                    return
+                }
                 // Slow is not ended (Orca: only an endpoint that is gone is death): ask our daemon again while it runs.
                 if (!reply.ok && reply.error === 'timeout' && this.daemonAlive()) continue
                 if (!reply.ok || !reply.attach || reply.attach.gen !== p.gen) {

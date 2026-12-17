@@ -343,7 +343,7 @@ const TOOLS: ToolDefinition[] = [
     {
         name: 'list_hosts',
         description:
-            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow aswap, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each (api or user); update_host and remove_host work on either.",
+            "List the remote hosts in CLI Manager's Settings › Remote hosts: id, name, ssh target and destination, default folder, whether each is on, and which Claude account new sessions there use (none, follow agent-swap on this Mac, or a name — never a token). Pass a host's id or name as open_session's host. Hosts that are off open no new sessions. addedBy says who added each (api or user); update_host and remove_host work on either.",
         inputSchema: { type: 'object', properties: {} }
     },
     {
@@ -406,6 +406,31 @@ const TOOLS: ToolDefinition[] = [
         description:
             "This Mac's «Sessions from other Macs» switch (Settings › Remote hosts): while on, its terminal host stays up for another Mac's CLI Manager to open sessions in over ssh, and those sessions are listed here under «From other Macs». Without enabled it only reads the switch; with enabled true or false it sets it. Turning it off ends nothing: sessions already running stay.",
         inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } } }
+    },
+    {
+        name: 'get_settings',
+        description:
+            "This Mac's CLI Manager settings (the Settings window): each key's saved value (null: the app's default applies), whether the API may change it (`keys[key].access` open · locked · read-only, with the reason), and the settings that have routes of their own (`elsewhere`: remote hosts, «Sessions from other Macs», the Claude account on this Mac). Holds no secret.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'update_settings',
+        description:
+            "Changes CLI Manager settings, like pressing Save in the Settings window: only the keys sent, all or nothing, applied at once and followed by the open windows. An object setting (portFilter, loopDetection, usageAlerts, controlApi …) is merged one level deep; null removes a key so its default applies again. A locked or read-only key refuses the whole change (setting_locked, with the reason); a bad value too (bad_setting). Call get_settings first for the keys.",
+        inputSchema: {
+            type: 'object',
+            properties: { settings: { type: 'object', description: 'Keys to change, e.g. { "portMonitorEnabled": false, "keepSessionsAcrossRestarts": true }.' } },
+            required: ['settings']
+        }
+    },
+    {
+        name: 'claude_account_on_this_mac',
+        description:
+            "The Claude account new local sessions on this Mac start with (Settings › Agents «Claude account on this Mac») — for a Mac whose keychain has no Claude login. The shell of each new session reads ~/.config/climanager-tokens/token-<name> (a setup token from `claude setup-token`); the app keeps only the name. Without account it only reads the choice; account \"none\" sets none (this Mac's own login), any other value sets that name. Open sessions keep what they started with.",
+        inputSchema: {
+            type: 'object',
+            properties: { account: { type: 'string', description: '"none", or a token name: letters, digits, - and _ (at most 64).' } }
+        }
     },
     {
         name: 'inbox_list',
@@ -842,6 +867,18 @@ async function callTool(
         case 'sessions_from_other_macs': {
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
+        }
+        case 'get_settings':
+            return JSON.stringify(service.getSettings(), null, 1)
+        case 'update_settings': {
+            const settings = args.settings
+            if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new InvalidParams('settings must be an object of settings to change')
+            return JSON.stringify(service.updateSettings(settings), null, 1)
+        }
+        case 'claude_account_on_this_mac': {
+            const account = str(args, 'account')
+            if (account === undefined) return JSON.stringify(service.localClaudeAccount(), null, 1)
+            return JSON.stringify(service.setLocalClaudeAccount(account === 'none' ? { mode: 'none' } : { mode: 'fixed', name: account }), null, 1)
         }
         case 'inbox_list':
             return JSON.stringify(service.listInbox({ unreadOnly: bool(args, 'unread_only') }), null, 1)

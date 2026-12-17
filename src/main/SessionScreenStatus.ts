@@ -1,5 +1,6 @@
 import type { AgentStatusUpdate, SessionScreenState, SessionScreenStatus, SessionScreenStatusMessage } from '../shared/types'
 import type { UnseenDone } from './UnseenDone'
+import { hookSaysRunning } from './hookRunning'
 
 /**
  * Sidebar status dots without hooks (Settings > Sidebar "Show Session Status").
@@ -29,6 +30,7 @@ interface ScreenReader {
     hasExited(id: string): boolean
     lastOutputAt(id: string): number
     screenStatus(id: string): { busy: boolean; question: string | null }
+    showsIdleInputBox?(id: string): boolean
 }
 
 interface Deps {
@@ -54,6 +56,7 @@ interface Deps {
 interface ScreenRead {
     busy: boolean
     question: string | null
+    idleBox: boolean
     readAt: number
 }
 
@@ -194,7 +197,7 @@ export class SessionScreenStatusPoller {
 
         let read = this.reads.get(id)
         if (!read || this.deps.mirror.lastOutputAt(id) >= read.readAt - PARSE_SETTLE_MS) {
-            read = { ...this.deps.mirror.screenStatus(id), readAt: now }
+            read = { ...this.deps.mirror.screenStatus(id), idleBox: this.deps.mirror.showsIdleInputBox?.(id) ?? false, readAt: now }
             this.reads.set(id, read)
         }
 
@@ -203,7 +206,7 @@ export class SessionScreenStatusPoller {
             const question = read.question ?? hook?.detail
             return question ? { sessionId: id, state: 'waiting', question } : { sessionId: id, state: 'waiting' }
         }
-        const state: SessionScreenState = read.busy || (hook?.source === 'hook' && hook.status === 'running') ? 'working' : 'idle'
+        const state: SessionScreenState = read.busy || hookSaysRunning(hook, read, now) ? 'working' : 'idle'
         if (state === 'idle') {
             // a turn that ended on an API error (the connection dropped): red until the next turn starts
             const error = this.lastTurnError(id)

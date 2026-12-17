@@ -19,18 +19,108 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 
 ## Open
 
+### Control API 인박스 — 모르는 본문 필드를 조용히 버린다
+- Discovered: 2026-12-17 qa-1217 갈래 A — `POST /v1/inbox` 에 링크를 `link` 로 보냈더니 201 이고 링크만 빠졌다(맞는 이름은 `url`).
+- Evidence: 응답 `request` 에 링크 필드가 없을 뿐 오류·경고 없음. 같은 API 의 `PATCH /v1/settings` 는 모르는 키를 400 으로 막는다(settingsApi) — 본문 검사가 경로마다 다르다.
+- Why deferred: QA 범위(제보만)라 손대지 않았다. 사람 화면에는 영향이 없다.
+- Trigger: 에이전트가 인박스 링크를 잘못된 이름으로 보내 링크 없는 요청이 쌓인 사례 한 건, 또는 Control API 본문 검사를 손볼 때.
+- Fix direction: 경로마다 받는 필드 목록을 두고 모르는 필드는 400 `unknown_field`(이름 포함) — settingsApi 의 `SETTING_RULES` 처럼 한 표로.
+- Owner: 없음
+
+### Chat 질문 카드 — 질문이 8줄을 넘으면 키 안내가 질문 자리에 온다
+- Discovered: 2026-12-16 fb-1216(PR #384) — 2.1.348 질문 화면을 읽게 고치며 본 `promptScreen.ts` `claudeQuestionRows`.
+- Evidence: 머리(탭줄·`Ask · …`) 아래 질문 줄이 `QUESTION_WRAP_ROWS * 2`(8)를 넘으면 -1 을 돌려, 4611b9d2 와 같은 증상(카드 질문 = 키 안내)이 된다. 좁은 칸이나 긴 질문에서 난다. 실제로 본 적은 없다.
+- Why deferred: 제보의 화면은 3줄이었다.
+- Trigger: 긴 질문의 카드가 키 안내를 질문으로 보이는 제보 한 건.
+- Fix direction: 머리와 첫 보기 사이 줄 수 상한을 화면 높이에서 정하거나, 상한을 넘으면 마지막 8줄 + 「…」로. 실제 긴 질문 화면을 녹화해 시험(T494 옆)으로.
+- Owner: 없음
+
+### `record-claude.cjs` 로 메뉴를 한 키씩 밟을 수 없다
+- Discovered: 2026-12-16 fb-1216 — 2.1.348 질문 화면을 녹화하려다 단계마다 Enter 가 두 번 가서(프롬프트 칸이 붙여넣기로 먹는 경우 대비) 질문이 바로 넘어갔다. 세션 스크래치패드에 따로 짠 node-pty 드라이버로 찍었다.
+- Why deferred: 이번엔 한 번 쓰고 버리는 드라이버로 충분했다. 다음 판 화면 녹화가 또 필요하면 같은 걸 다시 짠다.
+- Trigger: Claude Code 판이 바뀌어 질문·권한 화면을 다시 녹화할 일.
+- Fix direction: `record-claude.cjs` 에 `--keys "mark:q1;key:down;text:…;key:enter;mark:after"` 같은 단계와 표식마다 화면 덤프(`@xterm/headless`)를 더한다. `docs/integrations/AGENTS.md` 「question screens change between versions」가 가리킨다.
+- Owner: 없음
+
+### T408 QA-05 — 데몬 셸의 첫 입력을 10초 안에 못 보는 회차가 있다
+- Discovered: 2026-12-16 api-restart-1216(PR #381) 회귀 실행.
+- Evidence: `pnpm exec playwright test tests/terminal/t408-pty-daemon-revert.spec.ts tests/terminal/t421-*.spec.ts --workers=1` 첫 회차에서 T408 이 75행 `expect.poll(() => fs.existsSync(pidFile) && fs.existsSync(tick), { timeout: 10_000 })` 로 실패(Received false) — 터미널 호스트를 건드리기 **전**, `activateSession` 뒤 데몬 셸에 친 첫 `echo $$ > pid; (… date > tick …) &` 가 10초 안에 파일을 못 남겼다. 같은 스펙만 다시 2회는 2/2 통과(9.2s · 8.3s). 그 PR 의 변경(`writeInput` host-lost 분기)은 이 단계에서 타지 않는다. 그때 다른 세션들이 함께 돌았다(load 약 7~10).
+- Why deferred: 한 번뿐이고 재현이 안 됐다. 원인이 셸이 늦게 뜬 것인지(키가 셸 프롬프트 전에 감) 시험의 대기인지 아직 모른다.
+- Trigger: 같은 75행 실패가 한 번 더 — pre-push·CI·회귀 어디서든.
+- Fix direction: `writeToTerminal` 전에 데몬 셸 프롬프트(또는 `termText` 에 첫 출력)를 기다리게 하고, 실패하면 그 터미널의 `termText` 를 남긴다. T405 7 도 같은 모양이다.
+- Owner: 없음
+
+### 설정 API(`/v1/settings`)에서 아직 막아 둔 키 — 하나씩 열지 정한다
+- Discovered: 2026-12-16 — 사람 규칙 「Settings 에서 바꿀 수 있는 것은 API 로도」(팀장 a34daa55)를 `feat/settings-api-1216` 이 지었다: `GET`/`PATCH /v1/settings`·MCP `get_settings`·`update_settings`, 키 표 `src/main/settingsApi.ts`(T488·T489). 연결 쪽(Keep Sessions Across Restarts·포트 넷·Git 둘·Loop·상태 명령 둘)과 표시 설정 대부분·`feedbackEmail` 은 열렸다. 규칙은 루트 AGENTS.md 「AI Control API Invariants」 8 로 옮겼다.
+- 남은 줄(지금 `locked`, 이유는 `GET /v1/settings` `keys`):
+  - `agentHooks` — 사람 설정 파일(`~/.claude/settings.json`·`~/.codex/config.toml`)을 고친다(0002). 사람: 「일단 백로그」(12-16). 열려면 설치 결과(`HookInstallState`)를 답에 싣고 실패를 숨기지 않을 것.
+  - `hooks`(Session Monitoring 화면 추측) — 사람이 훅과 같이 백로그로 둠(12-16). 파일은 안 고친다 — 여는 비용은 객체 검사 하나.
+  - `phone` — 밖으로 듣는 서버를 켠다(0009). 사람: 「일단 백로그」. 열려면 0009 를 먼저 고친다.
+  - `controlApi.enabled`·`controlApi.port` — API 가 자기를 끄거나 옮긴다. 열 계획 없음(`aiFolderName` 은 열림).
+  - `keyboard` — 단축키 바인딩 검사(`KeyBinding` 모양·겹침·`effectiveShortcuts` 규칙)를 아직 안 썼다.
+  - `chat` — 받아쓰기 기록(`dictationLog`·`dictationLogAudio` — 마이크 글·소리를 남김, 0012)이 들어 있어 사람이 정할 것. 나머지 하위 키는 검사만 쓰면 된다.
+- 읽기만(사람이 Settings 에서 고르는 값이 아님): `github`(git config 확인 결과) · `theme`(Dark 뿐) · `fontFamily` · `notifications` · `portActionLogs` · `hasCompletedOnboarding`.
+- Trigger: 위 키를 API 로 바꿔야 하는 일이 생길 때(맥미니를 화면 없이 설정할 때 등), 또는 사람이 막음 목록을 바꿀 때.
+
+### 실행 중인 세션을 다른 맥으로 옮기기·되가져오기 (세션 우클릭 「Move to <host>…」/「Bring back to this Mac」)
+- Discovered: 2026-12-13 night-1213 이어받기 — 사람 요청 「작업 중 빠르게 맥미니로 보내고 가져올 수 있어야 한다」. 앱보다 먼저 개인 스킬 `mac-handoff`(스킬 저장소 `mac-handoff/scripts/handoff.mjs`)로 만들었고, 사람이 그걸 써 본 뒤 앱에 넣을지 정하기로 함(12-14).
+- Evidence: 스킬 실측 17건 — 워크트리+미커밋(스테이지·삭제·미추적·바이너리·한글 경로) git 스냅샷 + 번들 + 대화 jsonl 홈 경로 고쳐 쓰기 → 맥미니 `claude --resume` 이 같은 id 로 이어 씀, 되가져온 맥북 resume 이 양쪽 턴을 다 앎. 받는 쪽 더러움·갈라짐·대화 충돌은 아무것도 안 바꾸고 거부. 결과표는 스킬 `mac-handoff/references/test-results.md`.
+- Design: 초안 결정 0025 — PR #364(브랜치 `docs/0025-move-session-between-macs-n1213`, 닫힘 · 머지 안 함). 단계: 유휴 확인 → 스냅샷 → 번들(받는 쪽이 가진 커밋 제외) → 경로 매핑 → 대화 복사 → 0024 로 그 맥에 resume 세션 → 원래 세션 닫기.
+- 함께 본 것(12-14 실측): 맥미니 Claude 는 키체인 로그인이 비어 있고 셋업 토큰(`~/.config/climanager-tokens/token-*`, 0021)으로 돈다. 그때는 `ControlApiService` 가 `via !== 'daemon'` 일 때만 토큰을 넣어 0024 데몬 세션의 `claude` 가 「Login expired」였다 — v1.51 PR #365(T471·T472)부터 데몬 세션도 호스트 항목의 계정으로 뜬다. 옮기기를 앱에 넣을 때는 그 길(`remoteDaemonAccountShell`)을 쓰면 된다(스킬은 토큰 파일을 명령 앞에 붙여 우회). 호스트 앱이 **스스로 연** 세션은 v1.52.0(PR #371)부터 Settings › Agents 「Claude account on this Mac」으로 토큰을 읽는다.
+- Trigger: 사람이 스킬을 써 보고 「앱에 넣자」고 할 때, 또는 스킬을 주 2회 넘게 쓰게 될 때.
+
+### 문서 칸(`climanager-doc:`)에서도 앱 단축키 — 플러그인 프레임과 같은 규칙으로
+- Discovered: 2026-12-12 fb-1212 147a14f2(플러그인 프레임 단축키, PR #357) 작업 중. 팀장 결정: 이번 릴리즈엔 안 넣음.
+- Evidence: T468 「document pane (measured)」 — 문서 분할 칸 포커스(`focusedFrame` = `climanager-doc:`)에서 ⌘B·⌘4 를 main `before-input-event` 가 안 막고 아무것도 안 넘긴다(고치기 전후 같음). 문서 칸도 OOPIF 라 렌더러가 그 키를 못 받는다.
+- Fix direction: `src/main/index.ts` `pluginFrameFocused` 의 스킴 판정에 문서 스킴을 더해 `sendPluginFrameShortcut` 을 태우고, ⌘W 경로(`plugin-frame-close-key` → 렌더러 `pluginFrameCloseRef` 는 플러그인 탭·칸만 닫음 · 메뉴 Close)를 문서 칸·미리보기 창에서 어떻게 할지 검토. T468 측정 단언을 뒤집어 회귀로.
+- Trigger: 문서 칸에서 단축키가 안 된다는 제보, 또는 다음 키 작업.
+
+### 가림(`maskSecrets` `SECRET_ASSIGNMENT`)이 비밀 이름이 든 긴 한 줄에서 이차 시간
+- Discovered: 2026-12-12 #358(셸 세션 칸) 3회차 리뷰 D — origin/main 부터 있던 것.
+- 고친 것(#358): 줄에 비밀 이름 낱말(password·token·secret…)이 없으면 그 정규식을 안 돌린다(없으면 원래도 못 맞음 — 가림 결과 같음). '1.'×10만 줄 30,908ms → 1ms(T464).
+- 남은 것: 이름이 든 긴 줄은 그대로 이차 — `token ` + '1.'×1만 293ms, 길이 10배면 약 100배. 셸 칸은 긴 줄을 통째로 가리므로 그런 줄이 끝 200줄에 있으면 3초마다 낸다.
+- Trigger: 셸 칸을 연 동안 앱이 멈춘다는 제보, 또는 `maskSecrets` 를 다시 만질 때 — 이름 앞부분 `[A-Za-z0-9_.-]*` 에 길이 상한을 두고, 시험은 이름이 든 1만·10만 줄 시간 비가 선형인지.
+
+### 세션이 `forget` 을 안 거치고 사라지는 자동 정리 둘 — 관계를 잇지도, 탭·인박스를 지우지도 않는다
+- Discovered: 2026-12-12 fb-1212 39d95d19(닫힌 세션의 아래를 위로 잇기) 리뷰 중 — 닫는 길을 거꾸로(세션을 저장소에서 빼는 곳) 훑었다.
+- Evidence:
+  1. `src/main/index.ts` `syncWorktreeWorkspaces` — git 에서 사라진 워크트리의 워크스페이스를 `nextWorkspaces` 에서 빼고 `store.set` 만 한다(그 안 세션에 `controlApiService.forgetSession` 없음).
+  2. 같은 파일 Home 워크스페이스 처리 — Settings 「Home Workspace」를 끄면 `workspaces.filter(w => !w.isHome)` 로 Home 과 그 세션을 빼고 `store.set` 만 한다.
+  3. 두 길 모두 관계는 다음 시작의 `SessionRelations.prune` 이 지우고(잇지 않음), 탭·인박스·스크롤백·최근 본 목록도 그때까지 남는다. 사용자가 「닫는」 길(Delete·⌘W·API·폰·End All·워크스페이스 삭제)은 전부 `forget` 을 탄다.
+- Trigger: 워크트리를 앱 밖에서 지운 뒤 Tree 가 끊겼다는 제보, 또는 Home 끄기 뒤 남은 탭·인박스 제보.
+
+### 백그라운드 에이전트가 도는 동안 Control API 상태가 계속 busy — `clim wait` 가 안 돌아옴
+- Discovered: 2026-12-12 fb-1212 973275a9 조사(실제 claude 2.1.345 녹화 `tests/terminal/fixtures/claude-345/background-wait.jsonl.gz`).
+- Evidence: 메인 턴이 끝난 `✻ Waiting for 1 background agent to finish` 동안 입력 상자 아래 에이전트 패널 타이머·OSC 제목이 매초 출력된다(녹화 12–21.5초 최대 간격 890ms). `ControlApiService.stateOf` 는 `recentOutput`(1.5초) 이면 busy 라 그동안 계속 busy, idle 을 기다리는 `wait` 가 백그라운드 에이전트가 끝날 때까지 안 돌아온다. Claude 는 그때 입력을 바로 받는다(같은 녹화 21.8초에 친 말 → 25초 답).
+- 고친 것과 다른 점: Chat 대기열은 이번에 「상자까지의 화면 변화」로 쟀다(T452). API 의 busy 는 다른 계약(`wait` 의 뜻)이라 손대지 않았다.
+- Trigger: 총괄·팀장이 백그라운드 에이전트를 쓰는 세션에 `wait` 를 걸어 안 돌아올 때, 또는 API 상태 계약을 다시 볼 때.
+
+### agy 의 작업 패널이 입력칸 글로 읽혀 Chat 보내기가 막힘
+- Discovered: 2026-12-12 fb-1212 9ac97de0 녹화(agy 1.5.29, `tests/terminal/fixtures/agy/agy-1.5.29-queued-task.txt`).
+- Evidence: 백그라운드 작업이 있으면 agy 가 입력 상자 아래에 `● [01:02:55] sleep 45 running` 줄과 규칙선 하나를 더 그린다. `TerminalMirror.inputBox` 는 마지막 두 선 사이를 상자로 읽어 `typed: "● [01:02:55] sleep 45 running"` 을 낸다(실측) — Chat 보내기·대기열이 「입력칸에 글이 있다」로 거절될 수 있다.
+- Trigger: agy 세션 Chat 보내기가 작업이 도는 동안 input_busy 로 막힌다는 제보, 또는 agy 입력 읽기를 손볼 때.
+
+### 옛 상태 배지(Session Monitoring)는 Esc 로 멈춘 턴을 30분 Running 으로 둔다
+- Discovered: 2026-12-12 fb-1212 20e528d0.
+- Evidence: Claude 는 중단된 턴에 Stop 훅을 안 부른다(2.1.345 실측). 이번 고침은 화면을 읽는 곳(`hookSaysRunning` — 점·Board·Map·폰·System Monitor·API)만이고, `AgentStatusResolver` 의 hook `running` 은 다음 프롬프트나 `HOOK_AUTHORITY_MS`(30분)까지 남는다 — Settings › Sidebar 「Show Session Status」를 끈 사람의 옛 배지와 제보의 `agentStatus` 가 그 값이다.
+- Trigger: 옛 배지 경로를 다시 손볼 때(또는 「Show Session Status」를 기본 켬으로 바꿀 때 이 항목은 닫는다).
+
 ### 폰 메모 읽기에서도 스킬 칠하기 (Mac 짝: fb-1212 a9d272f2)
 
 - Why: Mac 메모 읽기 보기는 세션이 아는 `/스킬` 을 Chat 입력칸 색으로 칠한다(T457, `memoReadPieces`). 폰 `PhoneMemoPanel` 은 같은 글을 그냥 그린다.
 - Evidence: `src/renderer/src/phone/PhoneMemoPanel.tsx` 는 `splitMemoLinks` 계열만 쓰고 명령 목록을 안 받는다 — 폰은 `GET /api/phone/chat/<id>/commands` 로 같은 목록을 받을 수 있다(T238).
 - Trigger: 폰 메모를 다시 만질 때, 또는 사람이 폰에서도 원할 때.
 
-### 메인서버 — 원격 세션을 호스트 데몬으로 (결정 0024, 조각 1·2·3a 됨)
+### 메인서버 — 원격 세션을 호스트 데몬으로 (결정 0024, 조각 1·2·3a·4 됨)
 
 - Why: 12-08 사람 결정 「맥미니에도 CLI manager 를 설치하고 … 둘다 데몬에서 관리」 · 「평소엔 맥북이고 맥미니인데, 이 순서는 설정에서」 · 12-09 「맥끼리 서로 다리 · 관계는 출처로 읽기만 · 조각 1~3 Preview 로 릴리즈」.
-- 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기.
-- 남음: ③b 맥미니가 맥북 자기 세션 읽기(맥북 sshd + 데몬 스위치) · 관계 읽기만 그리기(`openedBy` 는 실림) · 원격 데몬 세션의 Claude 계정 고르기 · 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게 · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · ④ Settings › Phone 순서 + 폰 「다음 맥으로」 띠 → sw 오프라인 쪽(0009 고침) · ⑤ 맥북↔맥미니 실기(릴리즈 뒤).
-- Trigger: 릴리즈 뒤 맥미니를 올렸을 때 실기 ⑤, 그 결과로 ③b·④ 순서.
+- 됨(`feat/main-server-1208`, T420·T421): 브리지 · 원격 데몬 세션 열기·이어받기·끝내기 · 호스트 「Sessions from other Macs」로 받아 보이기·놓기. v1.51: 원격 데몬 세션의 Claude 계정(PR #365, T471·T472) · ④ 폰 맥 순서 + 오프라인 페이지(PR #366, T469·T470).
+- ⑤ 실기(12-14~15, 팀장 a34daa55 전달): 맥미니 1.51 업데이트 · 맥북이 연 데몬 세션이 맥미니에서 살아남음 · 계정 토큰 해시 일치까지 됨. 남은 것은 폰 실기 전환(맥북 끄고 폰이 맥미니로 넘어가는지)뿐.
+- 됨(v1.52.0, 12-16): ③b(PR #370, T480·T481 — 각 맥이 `runsCliManager` 호스트의 자기 세션을 「<호스트>」 폴더에 읽기·입력, 끝내기·크기·shutdown 은 그 맥만 · 0024 보안 경계 절) · 이 맥 로컬 세션의 Claude 계정(PR #371, T482·T483 — Settings › Agents · `/v1/claude-account`) · aswap 문구 「on this Mac」(PR #368). `clim` 은 (다) 그대로 호스트 API 에 붙는다(12-15 사람 결정).
+- 남음: 다른 맥이 보는 동안 호스트 xterm 이 pty 크기를 따르게(③b 는 resize 를 안 보내 크기가 어긋날 수 있다 — 실기 뒤 판단) · 이름 바꾸기 따라가기 · 관계 읽기만 그리기(`openedBy` 는 실림) · New session 창에서 CLI Manager 호스트에 tmux 「Session」 고르개 숨기기 · 폰 실기 전환 · `clim` 스킬에 `/v1/claude-account` 명령 · 사람 질문(③b 입력 허용 유지 · 폴더 이름 · #371 계정이 다시 뜬 옛 세션 셸에도 붙음 · 로컬 aswap 모드를 둘지).
+- 같이 본 것(12-15): 「Follow aswap」을 호스트의 aswap 으로 읽을 수 있는 문구 둘(행 「Claude: follows aswap」·Remote hosts 도움말) — 제품 PR #368(`fix/aswap-wording-n1215`, 머지 대기 — 사람)로 「on this Mac」을 붙였다. 앱은 원래 **이 맥**의 aswap 을 읽는다(`remoteClaudeAccount.ts`); 맥미니엔 aswap 이 없다(12-15 실측 `command not found`, 팀장 전달) — 맥미니 항목은 「Mac mini · solhun」(One account)으로 새로 만들어 씀.
+- 따로 열린 것: PR #322(`feat/remote-control-api-1206`, 12-06 · tmux 원격 세션(0018)용 맥북 API 역방향 터널, 머지 안 됨 · 시험 번호 T372·T373 이 main 과 겹침) — 이번 배치로 닫히지 않았다. CLI Manager 가 도는 호스트(0024)엔 쓰지 않는다(위 (다)).
+- Trigger: 실기에서 크기·이름 어긋남이 보일 때. 폰 실기는 맥북을 끌 일이 있을 때.
 
 ### Autocron 을 다른 기계(맥미니)에서 돌리기 — 맥북이 꺼져 있어도 같은 목록으로
 - Discovered: 2026-12-09 brand 세션의 사람 요청(「맥미니든 맥북이든 Anthropic 클라우드와 별개로 예약하고, CLI Manager(Autocron · `clim cron`)에서 관리·실행하고 싶다 — 맥미니가 직접 돌리되 지금 cron 목록을 공유」).
@@ -61,6 +151,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: 켜는 순간 앱이 쥔 pty 의 마스터 fd 를 `SCM_RIGHTS` 로 데몬에 넘기고, 데몬이 같은 id·미러 사본으로 이어 쥔다(Stage 2 와 한 번에).
 
 ### 플러그인 로그 API (#318) 리뷰 MINOR 3건 — 로그 이중 보관 · 토큰 끝 `/` 예외 · raw `postMessage` 길이 미제한
+- PR 2026-12-12 night-1212: #355 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-06 PR #318(merge `8f7154a`) 독립 리뷰(harsh-critic, GO).
 - Evidence:
   1. `src/main/plugins/PluginServer.ts:200-204` — 서버 로그가 `PluginServer.logLines` 와 `PluginManager` 의 `Live.log` 두 곳에 200줄씩 이중 저장된다. `PluginServer.log` getter 는 앱 코드에서 더 이상 읽지 않는다(직접 `PluginServer` 유닛 시험 T218 만 사용 — 플러그인당 최대 ~200KB 중복).
@@ -120,6 +211,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### T307 분할 칸 단언이 main 에서 실패한다
+- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-05 fb-1205b 갈래 C(겹치는 스펙으로 돌림).
 - Evidence: `t307-chat-find-button.spec.ts` 「split 1280px」 — 찾기 버튼과 메모 토글 y 차이 2.34px(origin/main af23a47 빌드) · 2.84px(이 브랜치) > 허용 2px. 분할 칸 머리 높이(h-7) 뒤 메모 자리가 소수점만큼 다르다.
 - Why deferred: 이번 변경 밖(옛 빌드에서 이미 실패).
@@ -144,6 +236,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### Control API 의 deprecated `orchestrator` 필드를 뺀다(결정 0020)
+- PR 2026-12-12 night-1212: #346 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-04 release-todos 처리(v1.45.0 설치 뒤 `climanager-session` 스킬에 `clim relate`·`unrelate`·`hosts` 를 넣음).
 - Evidence: `climanager-session` 스킬(clim.mjs·watch-sessions.sh·orch-board 등)은 `orchestrator` 를 읽지 않는다 — `grep -rn orchestrator` 에 걸리는 것은 옛 시범 기록 파일 이름뿐. 연 세션 수는 `openedBy` 와 Related `opened` 짝으로 센다. `docs/architecture/control-api.md` 70줄은 「kept one release for the skill」.
 - Why deferred: 앱 코드 변경이라 문서 PR 과 따로 간다(제품 코드는 그 PR 의 승인으로).
@@ -200,6 +293,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### T150 「sessions show working and waiting」 — 3회 중 1회 working 0
+- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-03 작업 세션 e2b3bf58 보고.
 - Evidence: `t150-system-monitor.spec.ts:60` — 3번 돌려 1번 working 0. WORK 모의 에이전트가 뜨기 전에 시험이 「go」를 보내는 경쟁으로 추정(확인 안 함).
 - Why deferred: 그 회차 범위 밖.
@@ -208,6 +302,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### Board·Map 세션 칸 — #262 리뷰 nit 셋(N2~N4)
+- PR 2026-12-12 night-1212: #351 (N2·N4 — N3 는 남김: 피드백 팀장과 조율해 이번엔 안 함) — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-03 #262 2회차 독립 리뷰(`~/Downloads/_batches/fb-1203-app/reviews/pr262.md`).
 - Evidence: N2 — 메인 Chat 에서 받아쓴 글이 있을 때 칸이 보내면, 알림으로 비워진 메인 입력칸이 `dictation.boxEmptied()` 를 불러 받아쓰기 기록이 「edited-away」가 될 수 있다(드묾). N3 — Map 칸의 답 스레드는 `forkedAt` 만 넘기고 `threadView` 가 꺼져 「Show earlier」가 원본 `truncated` 기준으로 보이고 인용(`ThreadQuote`)이 없다. N4 — `App.tsx` 의 Autocron·Control API 경로가 같은 「terminal 전환 + peek」 코드를 `utils/showSessionTerminal.ts` 대신 직접 쓴다.
 - Why deferred: nit — 머지 판정을 막지 않음(팀장).
@@ -216,6 +311,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### #260 Board·Map 세션 메뉴 — 빠진 시험 셋
+- PR 2026-12-12 night-1212: #351 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-03 #260 1·2회차 독립 리뷰(`reviews/pr260.md` #10).
 - Evidence: 코드는 있으나 시험이 없다 — ① 체크된 채 0개가 된 에이전트를 풀 수 있는 분기(`&& !checked`)와 풀 때 포커스 복구 ② 탭 줄이 켜진 채 Board 메뉴 Delete 뒤 탭 이웃이 활성인지(착지 규칙 `tab`) ③ Map 알약 메뉴의 Delete·Go to Folder(T267 은 Board 카드만).
 - Why deferred: 같은 코드 경로를 Board 쪽 시험이 지나서 이번엔 안 더함.
@@ -223,15 +319,18 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Fix direction: T267 에 ①② · T268 에 ③.
 - Owner: 없음
 
-### CI push 판이 러너를 못 받아 15분 뒤 failure — 같은 커밋 pull_request 판은 통과
+### CI — push 판이든 pull_request 판이든 한쪽이 러너를 못 받아 15분 뒤 끝난다(단계 0개)
 - Discovered: 2026-12-03 #260·#261 머지 전 CI 확인.
 - Evidence: #260 a5d596a push 판 47114480024 failure(13:19→13:34) · PR 판 47114493490 success(4분). #261 push 판 47117946444 failure(13:39→13:54, job `verify` 단계 0개 cancelled) · PR 판 47117961170 success. 같은 커밋인데 push 판만 러너를 못 받고 시간 초과.
+- Evidence(11-14, 옛 따로 된 항목): PR 판 쪽 — #127 두 번·#128 한 번, 단계 0개·`runner_name` 빈 값으로 15분 뒤 cancelled(`actions/jobs/132014364211`·`…/132023831866`), 같은 커밋 push 판은 통과.
+- Evidence(12-16, n1215): 양쪽 다 — #370 push 판 49579449405 두 번 cancelled(단계 0개) · 같은 커밋 PR 판 통과(3분 20초). #371 은 거꾸로 PR 판 49580777838 두 번 cancelled · push 판 통과. 머지 판단은 「그 커밋에 초록 하나」로 했다. `concurrency: ci-${{ github.ref }}` 는 push·PR 의 ref 가 달라 서로 안 끊는다.
 - Why deferred: 이 회차는 제보 고침 — CI 설정은 범위 밖, 머지 판단은 PR 판으로 했다.
 - Trigger: push 판 failure 로 main 이 빨간색이 될 때 · 러너 대기 시간이 또 15분을 채울 때.
 - Fix direction: 브랜치 push 와 PR 이 같은 커밋을 두 번 돌리지 않게(`push` 는 main 만, 브랜치는 `pull_request`) 또는 `concurrency` 로 같은 커밋 하나만 — macOS 러너 동시 한도부터 확인.
 - Owner: 없음
 
 ### T170 `@` 세션 메뉴 — 전체 스위트에서만 간헐 실패(Tab 고른 글이 다음 `fill` 뒤에 끼어듦)
+- PR 2026-12-12 night-1212: #362 (제품 경쟁 확인 — Composer 의 rAF 커서가 그사이 친 글 앞으로 커서를 되돌림, 고치기 전 10/10 실패) — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-03 v1.43.0 릴리즈 빌드의 전체 스위트(2,292 통과 · 1 실패 · 45.4분).
 - Evidence: `t170-session-mentions.spec.ts:159` — Tab 으로 세션을 고른 직후 `composer.fill('@zeta')` 를 했는데 값이 `T170 kid old (climanager://session/170b0002) @zeta`. 같은 커밋(185eb52)에서 그 스펙만 `--workers=1 --repeat-each=3` → 21/21 통과. 부하 아래에서 고른 글을 넣는 처리가 다음 입력보다 늦게 도는 경쟁으로 보인다(제품에서도 빠르게 치면 같은 일이 날 수 있는지는 아직 확인 필요).
 - Why deferred: 릴리즈 중이었고 단독 실행은 통과 — 그 빌드는 같은 트리 전체 실행 뒤 `--skip-tests` 로 진행했다.
@@ -313,6 +412,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### Getting started 「Connect an AI agent」 — 리뷰 nit 3건(#208, 머지 ddd4e34)
+- PR 2026-12-12 night-1212: #350 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-28 PR #208 독립 리뷰(서브에이전트, head 1c85200 — important 0 · nit 4, ship-bar independent-verify).
 - Evidence: ① 스킬 감지(`skillInstallPaths`, `src/shared/gettingStarted.ts` · `src/main/index.ts` `isSkillInstalled()`)가 `homedir()` 아래 `.claude|.agents|.codex/skills` 만 본다 — 앱의 다른 곳은 `CLAUDE_CONFIG_DIR`·`CODEX_HOME` 을 따르므로, 그걸 쓰고 `~/.agents` 에 스킬이 없는 사람은 4번째 칸이 영영 안 체크된다 ② `GettingStartedCard.tsx` 의 시작 실패 문구(`controlApiError`)가 App 상태에 남아, Settings 에서 API 를 켰다 끈 뒤 옛 오류가 다시 보일 수 있다 ③ `src/main/GettingStarted.ts` `check()` 주석은 「그 칸이 열려 있을 때만 읽는다」인데 실제로는 `ai` 가 미완료인 동안 다른 칸이 열려 있어도 3초마다 플래그 1개 + `existsSync` 3번(비용은 무시할 만함, 주석만 어긋남). (리뷰의 넷째 — 다시 보기 직후 한 확인 동안 「API: Off」 깜빡임 — 은 다음 확인이 고쳐서 뺐다.)
 - Why deferred: 머지 기준(T2 GO) 통과 뒤 나온 nit 이고, 기본 설정 사용자에게는 안 보인다.
@@ -336,6 +436,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### OpenCode — 코드 리뷰가 남긴 작은 것 5건 (#210)
+- PR 2026-12-12 night-1212: #348 (①②③⑤ — ④ 는 뺌: 앱 env 만 보면 셸 .zshrc 의 OPENCODE_DB·XDG_DATA_HOME 사용자 연결을 지울 수 있다 · 로그인 셸 env 로 판정할지 사람 결정 · 추천 그대로) — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-28 `/code-review feat/opencode-1127`(중요 2건은 같은 PR 에서 고침 — 이름 겹침 소거 · 보낸 글 확인).
 - Evidence: ① Stop 이 둘째 Esc 를 못 보내도(`esc again to interrupt` 가 1초 안에 안 뜸) `stopped` 를 돌려준다(`ConversationService.ts` `secondEsc`) ② `OpencodeSessionSync.sync()` 가 터미널을 보기 전에 mark·titles·scannedAt 을 저장해, 한 터미널의 SQLite busy 예외가 그 틱 전체를 버리고 30초까지 미룬다 ③ 잘린 제목 비교가 JS UTF-16 `slice(0, 37)` ↔ SQLite `substr` 코드포인트라 37자 근처 이모지 제목은 못 찾는다(`opencodeStore.ts`) ④ `validateCliSessionIds` 가 OpenCode 를 건너뛰어 지운 세션의 묶음이 남는다(재시작마다 `--session ses_gone`) ⑤ 렌더러 `resumeCommand.ts` 의 OpenCode 재시작 명령이 저장된 `cliCommand` 옵션을 빼고 보인다(main 이 치는 것과 다름).
 - Why deferred: 리뷰 등급 nit — 정상 사용에선 안 보이거나 드물다.
@@ -413,6 +514,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - **트리거**: 피드백을 쓰는 플러그인에서 지목이 버벅인다는 제보, 또는 손으로 고친 피드백 파일이 지워지지 않는다는 제보.
 
 ### 플러그인 개발 — 에이전트가 Restart 를 부를 길이 없다 (로그·피드백은 닫음)
+- PR 2026-12-12 night-1212: #354 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-12-06 talk-plugin-dev-feedback-1206 사람 고민 「플러그인을 만들 때 피드백을 어떻게 전달하고, 에이전트와 어떻게 주고받으며 진행해야 하는지 모르겠다」.
 - 닫은 것: ① 로그 API — #318(`8f7154a`, `GET /v1/plugins` · `GET /v1/plugins/:id/log` · 패널 오류 `[panel]`, T371). ② 패널 피드백 — feat/plugin-feedback-1206(탭·분할 칸 머리 버튼 → 지목 → 한 줄 → `userData/plugin-feedback/<id>/` 0600 · `GET /v1/plugins/:id/feedback?open=1` · `POST …/:fid/working` · `POST …/:fid/done` · MCP 셋 · `window.climanager.feedback.open()`, 0016 고침 2026-12-06, T372·T373). 폴더 플러그인은 기본 켬, GitHub 고정은 매니페스트 `"feedback": true` 일 때만(사람 결정 12-06).
 - Evidence(남은 것): 에이전트 혼자 할 수 있는 검증은 `climanager-plugin` 스킬의 `check-plugin.mjs --run` 까지 — 고친 뒤 서버를 다시 띄우는 Restart 와 그려진 패널 보기는 여전히 사람이 탭 머리에서 누른다. 피드백 처리 순서(목록 → 고침 → Restart → done)의 Restart 칸이 사람 손이다.
@@ -451,6 +553,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### `check:publish` 의 「unpushed release commit」이 `docs(release-todos)` 커밋을 릴리즈로 읽는다
+- PR 2026-12-12 night-1212: #342 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-28 fb-1128 팀장 — `git switch -c <브랜치> origin/main` 으로 딴 브랜치(upstream = origin/main)에서 ship-bar `check:publish` 가 exit 1.
 - Evidence: `scripts/prepublish-check.cjs:194-205` — `@{upstream}..HEAD` 커밋 제목을 `/릴리즈|release|chore: v\d/i` 로 보고, `docs(release-todos): …` 한 줄이 걸려 FAIL. upstream 을 제 원격 브랜치로 바꾸자(`git branch -u origin/<브랜치>`) 통과. 같은 회차 sidebar 브랜치는 처음부터 제 원격을 추적해 통과했다.
 - Why deferred: 이번 범위(제보) 밖이고, 우회(upstream 바로잡기)가 한 줄이다.
@@ -480,6 +583,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### agy 동기화의 `lsof` 에 시간 제한이 없다 — 한 번 걸리면 agy 대화 찾기가 멈춘다
+- PR 2026-12-12 night-1212: #343 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-25 v1.38.0 릴리즈 전 독립 리뷰(harsh-critic, v1.37.0..35e7914 전체 diff — `~/Downloads/_batches/rel-1380/review-harsh-critic.md`).
 - Evidence: `src/main/AgySessionSync.ts:201` `readOpenFiles` 의 `execFile('lsof', …)` 에 `timeout` 이 없다. 응답이 안 오면 `running` 래치가 true 로 남아 다음 틱이 모두 건너뛴다. `ClaudeSessionSync` 도 같은 꼴(기존 설계)이라 실제로 걸린 사례는 아직 없음 — lsof 가 멈추는 건 대개 네트워크 마운트.
 - Why deferred: 릴리즈를 막는 결함이 아니고(BLOCK 0) 실측 사례가 없다.
@@ -501,6 +605,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### t170 `@` 세션 태그 시험 — Tab 직후 `fill` 이 앞 글 뒤에 붙는 경합(가끔 실패)
+- PR 2026-12-12 night-1212: #362 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-25 fb-1125 ship-bar 독립 검증(7f57caf).
 - Evidence: 1차 실행 41/42, `t170-session-mentions.spec.ts:157-159` 가 `Received: "T170 kid old (…) @zeta"`. Tab 이 건 `requestAnimationFrame(setSelectionRange)`(`Composer.tsx:212`)가 바로 뒤 `composer.fill('@zeta')` 의 전체 선택을 풀어 값이 이어 붙는다. 단독 2회·전체 재실행 통과. 사람 타이핑 속도로는 안 난다.
 - Why deferred: 시험 쪽 경합이고 GO 판정에 영향 없음.
@@ -515,6 +620,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### t150 디스크 기대값이 10GB 미만 여유에서 틀린다 — 시험의 반올림이 앱과 다르다
+- Update 2026-12-12 night-1212(#361 작업 세션): 10GB 위에서도 흔들린다 — 기대 `49 GB free` · 받음 `50`. 시험이 df 를 읽는 때와 앱이 읽는 때 사이에 여유가 반올림 경계(49.5GB 근처)를 넘었다. 고칠 때는 두 값을 같은 시점에 읽거나 ±1 허용.
 - Discovered: 2026-11-20 fb-1120b 상태 패널(t157) 작업 중 회귀 확인으로 t150 을 돌렸을 때.
 - Evidence: 여유 9.9GB(`df -k /System/Volumes/Data` 사용 가능 9,655,596 KiB)에서 `Expected: "10 GB free" · Received: "9.9 GB free"`. 시험의 `expectedDisk()` 는 늘 `Math.round` 로 정수 GB 를 만들고, 앱 `formatStorage` 는 10GB 미만이면 `toFixed(1)` 이다. 앞선 회차는 사용량이 측정 사이에 1GB 바뀌어 `985 GB` vs `986 GB` 로도 실패했다(다른 세션이 디스크를 쓰는 중).
 - Why deferred: 이번 변경은 디스크 코드를 건드리지 않았다(`git diff origin/main -- src/main/systemMonitorInfo.ts` 0줄). 고칠 때는 시험이 `formatStorage` 와 같은 규칙으로 만들고, 사용량은 ±1GB 를 허용한다.
@@ -587,6 +693,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### T58 「a folder made from the All view menu…」 실제 마우스 끌기 — 묶음 실행에서 간헐 실패
+- PR 2026-12-12 night-1212: #361 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-17 fb-1117 작업 세션 C.
 - Evidence: 묶음 첫 실행에서 1회 `data-drop-state` idle 로 실패, 단독 3회 반복 3/3 통과, 옛 코드 실행에서도 통과.
 - Why deferred: 코드 변경과 무관한 부하 간헐로 판단.
@@ -594,6 +701,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### 시험 하네스 `launchAppWithWorkspaces` 기본 경로가 저장소 루트 — 이 머신의 워크트리를 세션으로 붙인다
+- Trigger hit 2026-12-12 night-1212(#361 작업 세션): 기본 경로가 저장소 루트라 이 맥의 워크트리 약 40개가 실제 zsh 셸로 뜬다 — 세션 수·상태를 세는 시험(T150 등)이 같은 오염을 받는다. 기본값을 임시 폴더로 바꿀 차례.
 - Discovered: 2026-11-17 fb-1117 작업 세션 C(T150 에서 세션 수 14).
 - Evidence: 기본 워크스페이스 경로가 저장소 루트라 시작 때 워크트리 스캔이 이 머신의 git 워크트리를 전부 세션으로 붙인다. 세션 수를 세는 시험은 기대값을 config 에서 읽어야 한다.
 - Why deferred: 지금 시험들은 config 에서 기대값을 읽어 통과한다.
@@ -733,14 +841,6 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Trigger: 데스크톱에서 「줌 뒤 스크롤이 안 된다」 제보, 또는 xterm 업그레이드 때.
 - Owner: Maintainer
 
-### CI — pull_request 실행이 러너를 못 받고 15분 만에 취소된다
-- Discovered: 2026-11-14 fb-1114. PR #127 두 번·#128 한 번, 단계 0개 실행·`runner_name` 빈 값으로 15분 뒤 cancelled(timeout-minutes 25 보다 짧다). 같은 커밋의 push 실행은 통과. rerun 으로 넘어갔다.
-- Evidence: `gh api repos/woorichicken/CLI_manager/actions/jobs/132014364211` · `…/132023831866` — started 16:27:47Z → completed 16:42:48Z, steps [].
-- 제안: 다시 나면 `concurrency` 그룹(`ci-${{ github.ref }}` — push 와 pull_request 의 ref 가 달라 서로 안 끊는다)과 macOS 러너 대기 제한을 본다. push·PR 이 같은 커밋을 두 번 도는 것 자체를 줄이는 안도.
-- Why deferred: 재실행으로 풀렸고 원인이 GitHub 쪽 러너 대기일 수 있다.
-- Trigger: 같은 취소가 한 주에 두 번 더.
-- Owner: Maintainer
-
 ### `scripts/release.cjs --check` — main CI 가 빨간 채로 릴리즈해도 아무도 모른다
 - Discovered: 2026-11-11 회고(PR #117). main CI 는 08-16 부터 11-11 까지 한 번도 끝까지 못 갔고(취소·실패), 그사이 v1.31·v1.32 는 로컬 `--skip-tests` 로 나갔다. 프리플라이트에 CI 상태를 보는 칸이 없어 석 달 동안 아무도 몰랐다.
 - Evidence: `gh run list --branch main --limit 3` — 42857459382 failure(8653ea9) · 42942657150 cancelled(63a918f) · 42950644250 success(7535eff, #117 머지 뒤 처음).
@@ -766,6 +866,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### 받아쓰기 — 듣는 언어를 고르는 설정
+- PR 2026-12-12 night-1212: #359 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-11-08 Chat 받아쓰기 시범.
 - Evidence: 헬퍼는 Mac 의 언어로 듣는다(`SFSpeechRecognizer()`, `native/dictation/main.swift`). `--locale` 은 받지만 앱이 넘기지 않는다.
 - Why deferred: 시범이라 가장 좁게 시작했다. 한국어 Mac 에서 영어로 말하면 한국어로 받아 적힌다.
@@ -933,6 +1034,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### `electron-vite.config.ts` — 이 설정 파일은 읽히지 않는다
+- PR 2026-12-12 night-1212: #344 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-10-13, StrictMode 확인용 개발 번들을 만들다가.
 - Evidence: electron-vite 는 `electron.vite.config.*` 를 찾는다. 같은 내용으로 `--config` 를 주면 `Cannot find package '@vitejs/plugin-react'` 로
   죽는다 — 그 플러그인은 설치돼 있지 않다(`ls node_modules/@vitejs` 없음). 지금 빌드는 기본 설정(esbuild JSX)으로 돌고 `@renderer` alias 도 없다.
@@ -1267,6 +1369,7 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Owner: 없음
 
 ### 터미널 ⌘-클릭 링크는 한글 파일명·이미지 확장자·끊긴 경로를 잡지 않는다
+- PR 2026-12-12 night-1212: #360 — 머지 대기(사람). 머지되면 이 줄을 닫는다.
 - Discovered: 2026-10-29 fb-1028, 제보 09eff960 · 85703148 작업 세션 A(`A-30-options.md`).
 - Evidence: `src/renderer/src/utils/filePathLinkProvider.ts` 정규식은 `\w`·코드 확장자만 본다 — `/private/tmp/…/1-비교표-시안.jpg` 는 링크가 아니다. 1.22.0 은 **선택**(우클릭·⌘⇧O/E·⌘C)만 고쳤다(`terminalPathSelection.ts`).
 - Why deferred: 확장자 목록·문자 집합과 URL 오탐 가드를 같이 손봐야 해서 별도 작업.
@@ -1296,6 +1399,14 @@ rule goes to [`decisions/`](decisions/) or a scoped `AGENTS.md`, never back into
 - Why deferred: 이번 범위 밖이고, 입력칸에서 어떤 단축키를 받을지는 다른 키와 함께 정해야 한다.
 - Trigger: Chat 보기로 분할을 쓰면서 키로 칸을 못 옮긴다는 말.
 - Fix direction: `nextSplitPane`·`prevSplitPane` 을 Chat 단축키 묶음처럼 입력칸 판정 앞으로(⌘` 는 글자를 치지 않는다). T26 에 Chat 입력칸에서 누르는 경우를 더한다.
+- Owner: 없음
+
+### Chat 입력칸 `@`·`/` 메뉴 — 빠르게 ↓ 를 누르면 선택이 첫 줄로 돌아간다
+- Discovered: 2026-12-12 night-1212 흔들리는 시험 작업 세션(#361·#362).
+- Evidence: `Composer.tsx` 의 `useEffect(() => setMenuIndex(0), [trigger?.kind, trigger?.query])` 가 passive effect 라 `@` 를 친 직후의 ↓ 보다 늦게 돌 수 있다 — 옛 빌드 탐침에서 대기 없이 30회 중 16회가 첫 줄을 골랐다(시험은 목록이 다 그려질 때까지 기다리게 고침).
+- Why deferred: #362(같은 파일의 커서 경쟁) 범위 밖.
+- Trigger: 「`@`·`/` 메뉴에서 ↓ 가 안 먹고 첫 줄이 골라진다」 제보, 또는 Composer 를 다시 만질 때.
+- Fix direction: 그 초기화를 `useLayoutEffect` 로(#362 의 커서와 같은 계열) + 빠른 ↓ 탐침 시험.
 - Owner: 없음
 
 ## Blocked

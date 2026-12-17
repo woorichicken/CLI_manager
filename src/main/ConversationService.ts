@@ -22,7 +22,7 @@ import type {
 import { ATTACHMENT_IMAGE_REF, CHAT_TURN_LIMIT, chatAgentOf, drivesChat, listsCommands, MAX_CHAT_TEXT_LENGTH, terminalCommand } from '../shared/conversation'
 // the chat's own functions (pure): a phone may open what the chat shows as a link, by the same reading
 import { addLinkedText, mentionedPaths } from '../renderer/src/components/ChatView/chatMentions'
-import { opencodeAwaitsSecondEsc, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
+import { opencodeAwaitsSecondEsc, rowsThroughInputBox, screenAgentMode, screenBackground, screenShowsBusy } from './screenLines'
 import { answerSteps, confirmTarget, KEYS, PromptAnswerError, readPrompt } from './promptScreen'
 import type { TranscriptReader } from './TranscriptReader'
 import { chatAttachmentRoot, readChatAttachmentImage } from './chatAttachments'
@@ -242,6 +242,8 @@ interface Watched {
     /** what was last reported, to tell a change */
     lastKey: string
     lastScreenAt: number
+    shownKey?: string
+    shownChangedAt?: number
     working: boolean
     /** the mode the screen shows under the input box; null: it shows none */
     screenMode: string | null
@@ -1492,6 +1494,11 @@ export class ConversationService {
         entry.lastScreenAt = outputAt
         this.settleUnsent(sessionId)
         const screen = this.deps.mirror.screen(sessionId)
+        const shownKey = rowsThroughInputBox(screen).join('\n')
+        if (shownKey !== entry.shownKey) {
+            entry.shownKey = shownKey
+            entry.shownChangedAt = mirror.lastOutputAt(sessionId)
+        }
         const reading = agentOf(this.deps.session(sessionId))
         const agent = drivesChat(reading) ? reading : null
         // readPrompt reads a turn in progress only from the dialog's own rows: a dialog drawn last is what the
@@ -1571,7 +1578,7 @@ export class ConversationService {
     /** Sends the first queued message once the turn is over and the screen has been quiet. */
     private async drainQueue(sessionId: string, entry: Watched): Promise<void> {
         if (entry.queue.length === 0 || entry.sending || entry.working || entry.prompt) return
-        if (Date.now() - this.deps.mirror.lastOutputAt(sessionId) < QUEUE_QUIET_MS) return
+        if (Date.now() - (entry.shownChangedAt ?? this.deps.mirror.lastOutputAt(sessionId)) < QUEUE_QUIET_MS) return
         if (!this.deps.hasTerminal(sessionId) || this.deps.mirror.hasExited(sessionId)) {
             for (const message of entry.queue.splice(0)) if (message.allowed?.() ?? true) this.markUnsent(sessionId, message, 'exited')
             this.bump(sessionId, entry)

@@ -1,4 +1,5 @@
 import { normalizeRemoteTarget, REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT, type RemoteClaudeAccount, type RemoteTarget } from '../shared/remoteSession'
+import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import {
     findRemoteHost,
     REMOTE_HOST_ERROR_TEXT,
@@ -12,7 +13,7 @@ import {
 } from '../shared/remoteHosts'
 import type { RemoteHostResult } from './RemoteHostStore'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
-import { templateOpensInChat } from '../shared/agentCommand'
+import { newSessionOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
 import { AgentConversations, AgentConversationError } from './agentConversations'
 import type { LoopTypeResult } from './CronService'
@@ -49,6 +50,8 @@ import { SessionFolders, SESSION_FOLDERS_CHANNEL } from './SessionFolders'
 import { checkInboxInput, InboxStore } from './InboxStore'
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
+import { hookSaysRunning } from './hookRunning'
+import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
 
 const DEFAULT_QUIET_MS = 1500
 
@@ -346,6 +349,8 @@ export interface OpenSessionInput {
     aiMark?: boolean
     /** Internal: another Mac opened it (decision 0024). */
     fromOtherMac?: TerminalSession['fromOtherMac']
+    /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
+    hostSession?: RemoteTarget
 }
 
 export interface OpenSessionResult {
@@ -436,6 +441,8 @@ export function localDateKey(date = new Date()): string {
 
 export interface ControlApiDeps {
     resolveAlias?: (name: string) => string | undefined
+    /** Resolves once the person's shell aliases are read (`cldy` → claude), so a new session's view is decided on them. */
+    aliasesReady?: () => Promise<void>
     store: ControlApiStore
     terminals: TerminalManager
     mirror: TerminalMirror
@@ -460,7 +467,11 @@ export interface ControlApiDeps {
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
     sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
+    /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
+    localClaudeAccount?: { view(): LocalClaudeAccountView; set(input: unknown): { ok: true; view: LocalClaudeAccountView } | { ok: false } }
     remoteClaudeAccount?: (choice: RemoteHostClaudeAccount | undefined) => Promise<RemoteClaudeAccount | undefined>
+    /** The saved UserSettings and the same apply step as Settings › Save (rule 2026-12-16). */
+    settings?: { get(): UserSettings | undefined; commit(next: UserSettings, changed: (keyof UserSettings)[], previous: Partial<UserSettings>): void }
     loops?: () => LoopState
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
@@ -751,8 +762,9 @@ export class ControlApiService {
             throw new ControlApiError(400, 'bad_request', 'tags must be an array of strings.')
         }
         const command = this.resolveCommand(input.template, input.command)
-        let remote: RemoteTarget | undefined
-        if (input.host !== undefined) {
+        let remote: RemoteTarget | undefined = input.hostSession ? normalizeRemoteTarget(input.hostSession) ?? undefined : undefined
+        if (input.hostSession && !remote) throw new ControlApiError(400, 'bad_remote', 'hostSession is not a remote target.')
+        if (input.host !== undefined && !remote) {
             let host: unknown = input.host
             let hostId: string | undefined
             let cwd: unknown = input.remoteCwd
@@ -772,7 +784,7 @@ export class ControlApiService {
             }
             const target = normalizeRemoteTarget({ host, hostId, cwd, command, via })
             if (!target) throw new ControlApiError(400, 'bad_remote', 'host must be a host from Settings › Remote hosts (id or name) or an ssh destination (letters, digits, . _ - @, not starting with -), and remoteCwd one line.')
-            if (accountChoice && target.via !== 'daemon' && this.deps.remoteClaudeAccount) {
+            if (accountChoice && this.deps.remoteClaudeAccount) {
                 const account = await this.deps.remoteClaudeAccount(accountChoice)
                 if (account) target.claudeAccount = account
             }
@@ -780,6 +792,7 @@ export class ControlApiService {
         } else if (input.remoteCwd !== undefined) {
             throw new ControlApiError(400, 'bad_remote', 'remoteCwd needs host.')
         }
+        if (command && !remote) await this.deps.aliasesReady?.().catch(() => undefined)
         const { workspace, created } = this.resolveWorkspace(input.workspaceId, input.path)
         const notes: string[] = []
         if (remote?.claudeAccount?.note) notes.push(`Started without a Claude account: ${REMOTE_CLAUDE_ACCOUNT_NOTE_TEXT[remote.claudeAccount.note]}.`)
@@ -826,7 +839,7 @@ export class ControlApiService {
             type: 'regular',
             ...(remote ? { remote } : command ? { initialCommand: command } : {}),
             ...(template ? { templateId: template.id } : {}),
-            ...(!remote && template && templateOpensInChat(template, this.deps.resolveAlias) ? { openInChat: true } : {}),
+            ...(this.opensInChat(command, template?.openIn, Boolean(remote)) ? { openInChat: true } : {}),
             ...(input.aiMark === false ? {} : { aiControl: { client: input.client, since: Date.now() } }),
             ...(input.fromOtherMac ? { fromOtherMac: input.fromOtherMac } : {}),
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
@@ -924,7 +937,8 @@ export class ControlApiService {
             cliToolName: input.agent,
             cliCommand: input.cliCommand,
             ...(parent.sessionFolderId ? { sessionFolderId: parent.sessionFolderId } : {}),
-            ...(parent.templateId ? { templateId: parent.templateId } : {})
+            ...(parent.templateId ? { templateId: parent.templateId } : {}),
+            ...(this.opensInChat(input.command, parent.templateId ? this.findTemplate(parent.templateId)?.openIn : undefined, false) ? { openInChat: true } : {})
         }
         this.deps.mirror.attach(session.id)
         const workspaces = this.workspaces()
@@ -1302,7 +1316,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
-        this.deps.relations.forget(sessionId)
+        this.deps.relations.forget(sessionId, { present: this.sessionIds(), bridge: handTo === undefined })
 
         const workspaces = this.workspaces()
         const target = workspaces.find((w) => w.id === workspace.id)
@@ -1490,6 +1504,59 @@ export class ControlApiService {
         const enabled = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).enabled : undefined
         if (typeof enabled !== 'boolean') throw new ControlApiError(400, 'bad_request', 'Send { "enabled": true } or { "enabled": false }.')
         return { enabled: this.otherMacsSwitch().set(enabled).enabled }
+    }
+
+    /** `GET /v1/settings`: each setting's saved value (null: the default applies), whether the API may change it, and the settings with routes of their own. */
+    getSettings(): ApiSettingsView {
+        const store = this.settingsStore()
+        return { settings: settingValues(store.get()), keys: settingKeysView(), elsewhere: this.settingsElsewhere() }
+    }
+
+    /** `PATCH /v1/settings`: only the keys sent; all or nothing. Saved and applied as Settings › Save does, and the open windows follow. */
+    updateSettings(body: unknown): ApiSettingsView & { changed: string[] } {
+        const store = this.settingsStore()
+        const result = applySettingsPatch(store.get(), body)
+        if (!result.ok) throw new ControlApiError(result.status, result.code, result.message, result.details)
+        if (result.changed.length > 0) store.commit(result.next, result.changed, result.previous)
+        return { ...this.getSettings(), changed: result.changed }
+    }
+
+    private settingsStore(): NonNullable<ControlApiDeps['settings']> {
+        if (!this.deps.settings) throw new ControlApiError(503, 'unavailable', 'Settings are not available in this build.')
+        return this.deps.settings
+    }
+
+    private settingsElsewhere(): ApiSettingElsewhere[] {
+        const valueOf: Record<string, () => unknown> = {
+            sessionsFromOtherMacs: () => this.sessionsFromOtherMacs(),
+            claudeAccountOnThisMac: () => this.localClaudeAccount(),
+            remoteHosts: () => this.listRemoteHosts()
+        }
+        return SETTINGS_ELSEWHERE.map((entry) => {
+            let value: unknown = null
+            try {
+                value = valueOf[entry.name]?.() ?? null
+            } catch {
+                value = null
+            }
+            return { ...entry, value }
+        })
+    }
+
+    /** `GET /v1/claude-account`: the account new local sessions start with — its name and whether its file is there. */
+    localClaudeAccount(): LocalClaudeAccountView {
+        return this.localAccountSetting().view()
+    }
+
+    setLocalClaudeAccount(body: unknown): LocalClaudeAccountView {
+        const result = this.localAccountSetting().set(body)
+        if (!result.ok) throw new ControlApiError(400, 'bad_account', 'Send { "mode": "none" } or { "mode": "fixed", "name": "<name>" } — a name is letters, digits, - and _ (at most 64).')
+        return result.view
+    }
+
+    private localAccountSetting(): NonNullable<ControlApiDeps['localClaudeAccount']> {
+        if (!this.deps.localClaudeAccount) throw new ControlApiError(503, 'unavailable', '«Claude account on this Mac» is not available in this build.')
+        return this.deps.localClaudeAccount
     }
 
     private otherMacsSwitch(): NonNullable<ControlApiDeps['sessionsFromOtherMacs']> {
@@ -1736,7 +1803,7 @@ export class ControlApiService {
         this.deps.onSessionForgotten?.(sessionId)
         this.lastEscapeAt.delete(sessionId)
         this.forgetOrchestration(sessionId)
-        this.deps.relations.forget(sessionId)
+        this.deps.relations.forget(sessionId, { present: this.sessionIds() })
     }
 
     async peekSessions(sessionIds: string[]): Promise<SessionPeek[]> {
@@ -1917,6 +1984,11 @@ export class ControlApiService {
         }))
     }
 
+    /** Every stored session's id, from one read of the store. */
+    private sessionIds(): Set<string> {
+        return new Set(this.workspaces().flatMap((w) => w.sessions.map((s) => s.id)))
+    }
+
     private hasSession(sessionId: string): boolean {
         return this.workspaces().some((w) => w.sessions.some((s) => s.id === sessionId))
     }
@@ -1949,6 +2021,11 @@ export class ControlApiService {
         const templates = (this.deps.store.get('customTemplates') as TerminalTemplate[] | undefined) ?? []
         const needle = nameOrId.trim().toLowerCase()
         return templates.find((t) => t.id === nameOrId) ?? templates.find((t) => t.name.trim().toLowerCase() === needle)
+    }
+
+    private opensInChat(command: string | undefined, templateOpenIn: string | undefined, remote: boolean): boolean {
+        const appView = (this.deps.store.get('settings') as UserSettings | undefined)?.newSessionView
+        return newSessionOpensInChat({ command, templateOpenIn, appView, remote, resolveAlias: this.deps.resolveAlias })
     }
 
     private resolveCommand(template?: string, command?: string): string | undefined {
@@ -2003,7 +2080,8 @@ export class ControlApiService {
         if (!this.deps.terminals.hasTerminal(sessionId)) return 'starting'
         const hook = this.deps.hookStatus(sessionId)
         const recentOutput = Date.now() - this.deps.mirror.lastOutputAt(sessionId) < quietMs
-        if (recentOutput || this.deps.mirror.showsBusy(sessionId) || (hook?.source === 'hook' && hook.status === 'running')) {
+        const hookRunning = hookSaysRunning(hook, { idleBox: this.deps.mirror.showsIdleInputBox(sessionId) }, Date.now())
+        if (recentOutput || this.deps.mirror.showsBusy(sessionId) || hookRunning) {
             return 'busy'
         }
         return 'idle'
@@ -2196,6 +2274,20 @@ function toApiRemoteHost(host: RemoteHost): ApiRemoteHost {
         addedBy: host.addedBy === 'api' ? 'api' : 'user',
         runsCliManager: host.runsCliManager === true
     }
+}
+
+export interface ApiSettingElsewhere {
+    name: string
+    setting: string
+    path: string
+    mcp: string
+    value: unknown
+}
+
+export interface ApiSettingsView {
+    settings: Record<string, unknown>
+    keys: Record<string, SettingKeyView>
+    elsewhere: ApiSettingElsewhere[]
 }
 
 export interface ApiRemoteClaudeAccount {

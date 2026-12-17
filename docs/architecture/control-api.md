@@ -3,7 +3,7 @@ description: When calling, extending, or debugging the AI Control API (REST unde
 authority: Endpoint, tool, and state contract of the AI Control API
 status: active
 owner: maintainer
-last-reviewed: 2026-12-06
+last-reviewed: 2026-12-15
 ---
 
 # AI Control API
@@ -18,7 +18,7 @@ Code: `src/main/ControlApiServer.ts` (HTTP, auth, routes) · `ControlApiService.
 
 ## Turning it on
 
-Settings > Agents > **AI Control API**. Default port 47821. The panel shows the verified state
+Settings > Agents > **AI Control API**. On by default (decision 0005, 2026-12-15); a saved off stays off. Default port 47821. The panel shows the verified state
 (listening, or why not), the token, and a copy-ready command:
 
 ```bash
@@ -104,7 +104,7 @@ make the tree) until the person removes them.
 | Method | Route | Body | Result |
 |---|---|---|---|
 | POST | `/v1/sessions/:id/relations` | `child`: the session to put under `:id` | `201 { added: true, sessionId, relations[] }` (the list as `GET …/relations` gives it) · `200 { added: false, … }` when the pair is already shown, either direction · `400 bad_request` (no `child`, or `child` = `:id`) · `404 not_found` (either session) · `409 would_loop` (`:id` already sits below `child`) · `409 removed_by_user` (the person removed this pair by hand — only they can add it back) |
-| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Only a pair **the API made** (an API open's `opened`, an old `connected`, one the API added — `source: 'api'`) — decision 0007's rule: `409 added_by_user` for a pair the person dragged in, `409 reply_thread` for a reply thread (a fork's anchored pair). Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
+| DELETE | `/v1/sessions/:id/relations/:other` | | `{ removed, sessionId, relations[] }` — either direction; `removed: false` when no shown pair. Only a pair **the API made** (an API open's `opened`, an old `connected`, one the API added — `source: 'api'`) — decision 0007's rule: `409 added_by_user` for a pair the person dragged in, `409 reply_thread` for a reply thread (a fork's anchored pair, or one moved up when the session between closed — `fromReplyThread`). Leaves **no** marker, so the API can add it again. A pair the person removed keeps its marker. `404 not_found` for `:id` |
 
 The added pair is `manual` with `source: 'api'` (so the API can later take it apart, and only it), like a drag otherwise: the newest hand-added parent of a session wins over the one
 that opened it. No AI mark — an edit, not a touch. MCP: `add_session_relation` (`session_id`, `child_id`) ·
@@ -162,7 +162,58 @@ in Settings.
   Mac which account is active); the session's `remote.claudeAccount` is `{ via, name, note }` — `name` null and `note`
   (`aswap_missing` · `aswap_failed` · `no_active_alias`) when none could be chosen, which also adds a sentence to the
   response's `note`. The session opens either way. A raw destination in no entry has `claudeAccount: null`. The token is a
-  file on the host; no value passes through the API. Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+  file on the host; no value passes through the API. Sessions in the host's CLI Manager (`runsIn: cli-manager`, 0024)
+  carry it too (2026-12-13). Check's answer lists `claudeTokens: [{ name, loggedIn }]`.
+
+## Claude account on this Mac
+
+Decision [0021](../decisions/0021-remote-hosts-are-a-list-in-the-app.md) (amended 2026-12-15). Settings › Agents «Claude
+account on this Mac» — for a Mac whose keychain has no Claude login (one used over ssh, like a Mac mini): each new local
+terminal's shell reads `~/.config/climanager-tokens/token-<name>` and exports `CLAUDE_CODE_OAUTH_TOKEN` before it becomes
+the login shell. The app stores the name only (`localClaudeAccount` in `config.json`).
+
+- `GET /v1/claude-account` → `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — `tokenFileFound`
+  is whether the file is readable; nothing is read from it.
+- `POST /v1/claude-account` with `{ mode: 'none' }` or `{ mode: 'fixed', name }` sets it and answers the same shape; an open
+  Settings page follows. A name is `[A-Za-z0-9_-]{1,64}` (a host entry's rule); anything else is `400 bad_account` and
+  nothing is written. A name with no file is accepted: those sessions start without an account and print one line.
+- It applies to every pty started after the change — a new session, a loop terminal, a session's shell started again
+  (an app restart without the terminal daemon, Enter after the shell ended). A pty that keeps running, and one the daemon
+  hands back (`existed: true`), keep what they started with. Remote sessions use their host entry's account.
+- MCP `claude_account_on_this_mac` (`account`: `none` or a name; none to read).
+
+## Settings
+
+Rule (person, 2026-12-16): what a person can change in Settings, the API can read and change too — a PR that adds a
+setting adds its row in the same change. One table, `src/main/settingsApi.ts` (`SETTING_RULES`), holds every top-level
+key of `UserSettings` with `open`, `locked` or `read-only` and, when closed, the reason; its type makes a new key a type
+error until it has a row, and T488 counts the rows against the interface.
+
+- `GET /v1/settings` → `{ settings, keys, elsewhere }`: `settings` has every key's saved value (null: the app's default
+  applies); `keys[key]` is `{ access, reason?, lockedFields? }`; `elsewhere` points at settings with routes of their own
+  (`/v1/hosts`, `/v1/sessions-from-other-macs`, `/v1/claude-account`) and carries their values from the same functions.
+  `UserSettings` holds no secret — the API token is not in it.
+- `PATCH /v1/settings` (or `POST`) with the keys to change. All or nothing: an unknown key (`400 unknown_setting`), a key
+  with its own route (`400 other_route`, with `path`), a locked or read-only key (`403 setting_locked`, with `key` and
+  `reason`) or a bad value (`400 bad_setting`, with `key`) refuses the whole patch and nothing is written. An object
+  setting is merged one level deep (`{ "portFilter": { "enabled": false } }` keeps the range); `null` removes an optional
+  key so its default applies again, and on a field of an object setting brings that field's default back. `null` on
+  `controlApi` is refused (its defaults would switch the API back on). Answers the `GET` shape plus `changed` (keys whose saved value changed).
+- Saved and applied by the same step as Settings › Save (`commitSettings` in `main/index.ts`: status poller, «Keep
+  Sessions Across Restarts» — the next new pty goes to the terminal daemon —, single-instance lock); loop detection goes
+  through `LoopManager.setConfig`. Main then sends `settings-changed` `{ changed, settings }`: the main window and an open
+  Settings window take in those keys (`withChangedSettings`), so their next whole save keeps them; the open Settings
+  window merges an object setting field by field against its value before the change (`previous`, defaults filled in),
+  so an unsaved edit to another field stays.
+  Left: an API change that lands between the dialog's two saves of one Save (milliseconds) can still be undone by it. Saves made in a window
+  are not echoed back.
+- Locked: `agentHooks` and `hooks` (edit the person's agent config files — decision 0002; kept for later), `phone`
+  (a server that listens beyond this Mac — 0009), `controlApi.enabled` and `controlApi.port` (the API would switch or
+  move itself; `aiFolderName` is open), `keyboard` and `chat` (not opened yet; `chat` holds the dictation log, 0012).
+  `newSessionView` (`"chat"` · `"terminal"`, Settings › Chat «Open new sessions in»; null: Chat) is open.
+  Read-only: `github` (filled from git config by «Check Git Config»), `theme` (only Dark exists), `fontFamily`,
+  `notifications`, `portActionLogs`, `hasCompletedOnboarding`. The live list is `GET /v1/settings` `keys`.
+- MCP `get_settings` and `update_settings` (`settings`: the keys to change).
 
 ## Inbox
 
@@ -421,6 +472,10 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/hosts/:host/check` | `:host` = id, name or target | `{ host, check: { connected, error?, cliManager?, cliManagerSessions?, tmux, claude, codex, claudeLogin, claudeAuthMethod?, tookMs } }` — one ssh (BatchMode, 10 s connect), up to ~25 s. `cliManager`: the version there or null; `cliManagerSessions`: what its bridge answers a probe — `ok` · `no-daemon` (not running, or «Sessions from other Macs» off there) · `daemon-too-old` · `refused` · `no-answer` · `unknown` (too old to ask). `404 unknown_host` |
 | GET | `/v1/sessions-from-other-macs` | | `{ enabled }` — this Mac's «Sessions from other Macs» switch (decision 0024) |
 | POST | `/v1/sessions-from-other-macs` | `{ enabled: true \| false }` | `{ enabled }` — on keeps this Mac's terminal host up for other Macs' sessions and lists them in «From other Macs»; off ends nothing. An open Settings page follows. `400 bad_request` |
+| GET | `/v1/settings` | | `{ settings, keys, elsewhere }` — every Settings value and whether the API may change it ([section](#settings)) |
+| PATCH | `/v1/settings` | `{ <key>: value, … }` (`POST` too) | the same plus `changed` — all or nothing, applied like Settings › Save. `400 unknown_setting` · `400 other_route` · `400 bad_setting` · `403 setting_locked` |
+| GET | `/v1/claude-account` | | `{ mode: 'none' }` or `{ mode: 'fixed', name, tokenFile, tokenFileFound }` — the Claude account new local sessions start with ([section](#claude-account-on-this-mac)) |
+| POST | `/v1/claude-account` | `{ mode: 'none' }` or `{ mode: 'fixed', name }` | the same — new local ptys read `~/.config/climanager-tokens/token-<name>`; open ones keep theirs. `400 bad_account` |
 | GET | `/v1/sessions/:id/output` | `?mode=screen\|tail&lines=` | `{ session, mode, cols, rows, lines[] }` |
 | GET | `/v1/sessions/:id/turns` | `?limit=` (default 20, max 200) | `{ session, agent, conversationId, total, truncated, working, turns[] }` — the last turns of the agent's conversation, oldest first, read through `ConversationService.getConversation` like the phone's Chat (`?limit=` first page): the same turn objects the Chat draws, **not masked** (the Chat shows the transcript as is; only the question card is masked, and it is not returned here). Marks the session AI-touched like a screen read, records no relation (decision 0006). `404 no_conversation` (not a Claude/Codex/agy/opencode session, or none linked yet) · `404 conversation_not_found` (the agent has not written its file yet) · `500 read_failed` · `400 bad_request` (`limit` not a whole number ≥ 1) · `503 unavailable` |
 | GET | `/v1/loops` | | `{ projects[] }` — the Loop tab's projects, each `{ id, name, cwd, running, status, loopCount, lastLoopAt }`. `id` is what an attach cron's `loopProjectId` takes (`running`: a loop terminal is alive for it; `status`: `running\|ready\|stopped`, null without a loop session). Read only — no start/stop. No prompts, no terminal ids |
@@ -445,7 +500,7 @@ All requests: `Authorization: Bearer <token>`. Optional `X-Client-Name` labels t
 | POST | `/v1/session-folders/:folder/rename` | `name` | folder. `409 name_taken`, `409 ambiguous_folder`, `404 folder_not_found` |
 | DELETE | `/v1/session-folders/:folder` | | `{ removed: true, releasedSessions }` — sessions stay open, only their membership goes |
 | POST | `/v1/sessions/:id/release` | | hands it to the user; clears the AI mark |
-| DELETE | `/v1/sessions/:id` | `?handTo=<session id>` | kills the pty and removes the session — any session, including the user's. `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
+| DELETE | `/v1/sessions/:id` | `?handTo=<session id>` | kills the pty and removes the session — any session, including the user's. `{ ok, handedOver }`: with `handTo`, the closing session's shown Related pairs are first copied to that session (same kind, direction and time; skipped: the pair with `handTo` itself and any partner `handTo` already has a record with, removed ones included). Without `handTo`, what hung under the session in the tree hangs under its tree parents (same kind, time and source, no anchor — decision 0020 amendment 2026-12-12); with it, nothing moves up — the heir takes the place. `handTo` equal to the id → `400`, unknown → `404`, and nothing is closed in either case |
 | POST | `/v1/inbox` | `kind`, `text`, `url`; `sessionId` or the `X-Caller-Session` header | `{ request, created }` — see [Inbox](#inbox). `400 session_required`, `404 not_found` |
 | GET | `/v1/inbox` | `?unread=1` | `{ unreadCount, requests[] }`, newest first. A request carries `id`, `sessionId`, `sessionName`, `workspaceName`, `kind`, `text`, `url?`, `client`, `read`, `at`, `createdAt`, `readAt` (ISO) |
 | POST | `/v1/inbox/:id/read` | | the request, marked read. `404 not_found` |
@@ -504,7 +559,7 @@ screen has then been quiet for 2s, and no question is showing. Otherwise `prompt
 `POST /mcp`, JSON-RPC 2.0, stateless, `application/json` responses; `GET` → 405. Protocol versions
 2024-11-05 … 2025-11-25 are echoed. Tools: `list_workspaces`, `list_templates`, `list_sessions`,
 `open_session` (with `folder`, `session_folder`, `ephemeral`), `send_input` (with optional `wait_seconds`), `wait_for_idle`, `read_output`, `read_turns` (`session_id`, `limit`), `list_loops`, `get_usage`, `list_plugins`, `plugin_log` (`plugin_id`, `lines`), `plugin_feedback_list` (`plugin_id`, `open_only`), `plugin_feedback_working` (`plugin_id`, `feedback_id`), `plugin_feedback_done` (`plugin_id`, `feedback_id`, `note`),
-`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `inbox_notify`
+`focus_session`, `rename_session`, `set_session_labels` (`session_id`, `role`: string or null, `tags`), `release_session`, `close_session` (with `hand_to`), `list_session_folders`, `create_session_folder`, `rename_session_folder`, `delete_session_folder`, `move_session_to_folder` (`session_id`, `folder`: string or null), `list_session_relations`, `add_session_relation` (`session_id`, `child_id`), `remove_session_relation` (`session_id`, `other_id`), `fork_session` (`session_id`, `scope`, `message`, `quote`, `turn_index`), `unregister_workspace`, `list_hosts`, `check_host` (`host`), `add_host` (`name`, `target`, `default_cwd`, `enabled`, `claude_account`: `none` · `aswap` · a name, `runs_cli_manager`), `update_host` (`host` + the same, and `runs_cli_manager`), `remove_host` (`host`), `sessions_from_other_macs` (`enabled` to set, none to read), `claude_account_on_this_mac` (`account`: `none` or a name; none to read), `get_settings`, `update_settings` (`settings`), `inbox_notify`
 (`kind`, `text`, `url`, `session_id` — or the caller header), `inbox_list` (`unread_only`), `checklist_list` (`status`, `project`),
 `checklist_create` (`title`, `items`, `due`, `project`), `checklist_update` (`checklist`, `title`, `due`, `project` — null clears),
 `checklist_add_items` (`checklist`, `items`), `checklist_check` (`checklist`, `item` — number from 1 or id, `done` default true; answers

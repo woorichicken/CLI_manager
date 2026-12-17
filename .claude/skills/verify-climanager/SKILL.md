@@ -35,6 +35,8 @@ echo $! > $R/app.pid; disown
 - `controlApi.port: 0` 이라 포트는 매번 다르다 — 실사용 앱(47821)과 안 겹친다. CDP 포트는 위 줄이 9333 부터 비어 있는 것을 고른다(`$R/cdp.port`)
 - 창은 숨김이다 — 사람 화면에 안 뜨고 포커스를 뺏지 않는다. 눈으로 볼 때만 `CLIMANGER_TEST_HEADLESS=0`(사람에게 말하고)
 - 두 개를 나란히 띄울 수 있다 — `R` 는 실행마다 새로, CDP 포트는 비어 있는 것으로. `R` 를 다른 셸에서 쓰려면 경로를 적어 둔다(`echo $R`). 다만 같은 실제 `~/.claude` 를 **읽는다**(대화 기록 검사 — 쓰지는 않는다, 훅 설치는 시험 모드에서 거부된다)
+- 이 방식으로 띄운 앱은 앱 판이 아니라 **Electron 판**(`out/main/index.js` 를 직접 실행 — 예 v39.8.10)을 말한다. `clim doctor` 와 Settings 아래 판 표시가 그렇다 — 결함이 아니다(qa-1217)
+- 에이전트를 진짜로 띄우지 않으려면 T491 처럼 가짜 `claude`·`codex` 를 PATH 맨 앞에 둔다: 앱을 `HOME=$R/fakehome CLAUDE_CONFIG_DIR=… CODEX_HOME=…` 로 띄우고 `$R/fakehome/.zshrc` 에 `export PATH="$R/bin:$PATH"`, `$R/bin/claude` 는 `scripts/mock-cli/chat-mock.cjs` 를 부르는 node 스크립트(`--session-id` 로 기록 파일 이름). 가짜 codex 가 기록을 `$CODEX_HOME/sessions` 밖에 쓰면 대화가 안 묶여 Chat 에 답이 안 뜬다 — 시험 도구 탓이다(qa-1217)
 
 ## 점검
 
@@ -68,6 +70,7 @@ lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트�
   agent-browser --cdp $(cat $R/cdp.port) find text verify-shell click     # 사이드바 세션 줄
   agent-browser --cdp $(cat $R/cdp.port) screenshot <증거 위치>/after.png
   ```
+- 메뉴를 여는 버튼(폴더 줄 + 등)은 `agent-browser … click @ref` 로 누른다 — `eval` 의 `.click()` 은 좌표가 (0,0) 이라 메뉴가 창 왼쪽 위에 뜨고, 뒤에 다른 키를 누를 때 다시 보이기도 한다(실제 마우스로는 재현 안 됨 — 결함으로 올리지 않는다). `screenshot` 경로는 절대 경로로 준다(상대 경로는 데몬 폴더 기준이라 「No such file」)(qa-1217)
 - 거절은 `curl` 로 본다 — 토큰은 `$R/home/control-api.json`(값을 출력·보고서에 옮기지 않는다):
   토큰 없음·틀린 토큰 401 · 맞는 토큰 + `Origin: https://evil.example` 의 input 403
 - 폰 화면은 T76 처럼 앱 안 390×844 창(CDP 터치)으로 — 손으로는 `phone-qa` 스킬. 합성 클릭·스와이프는 터치 증거가 아니다

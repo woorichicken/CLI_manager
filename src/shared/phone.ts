@@ -31,9 +31,15 @@ export type PhoneRefusal =
     /** Host or Origin names another site (DNS rebinding, a page on another origin) */
     | 'bad_origin'
 
+export interface PhoneMac {
+    name: string
+    url: string
+    self?: true
+}
+
 /** GET /api/phone/me — who this request is. */
 export type PhoneMe =
-    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; otherSessionMessages?: 'hide'; dock?: true }
+    | { access: 'full'; role: PhoneRole; via: PhoneVia; login?: string; deviceLabel?: string; macName?: string; macs?: PhoneMac[]; push?: PhonePushInfo; feedback?: PhoneFeedbackInfo; quickReplies?: string[]; quickReplyColors?: Record<string, string>; quickRepliesSet?: boolean; pinLastMessage?: boolean; foldWork?: false; otherSessionMessages?: 'hide'; dock?: true }
     | { access: 'none'; reason: PhoneRefusal }
 
 /** `push` is absent when the Mac's alert key file is malformed: the page shows no bell. */
