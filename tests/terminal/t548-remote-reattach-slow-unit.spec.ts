@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import fs from 'fs'
+import Module from 'module'
 import os from 'os'
 import path from 'path'
 import { Duplex } from 'stream'
@@ -25,6 +26,20 @@ const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
 
 /** Longer than the client's request timeout (REQUEST_TIMEOUT_MS, 10 s). */
 const SLOW_MS = 12_500
+
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+moduleWithLoad._load = function (request, parent, isMain) {
+    if (request === 'node-pty') return {}
+    if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [] } }
+    return realLoad.call(this, request, parent, isMain)
+}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
+moduleWithLoad._load = realLoad
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -275,5 +290,65 @@ test.describe('T548 a slow host does not end a remote daemon session', () => {
         host.killDetached('killed-meanwhile', listed!.gen)
         await expect.poll(() => seen.length, { timeout: 20_000 }).toBe(1)
         expect(seen[0].hostLost).toBeUndefined()
+    })
+
+    /** The app side: TerminalManager (Electron and node-pty stubbed) with the real mirror, its remote route over the bridge. */
+    function macApp(userData: string): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; out: () => string } {
+        const tm = new TerminalManager()
+        const mirror = new TerminalMirror(tm)
+        let out = ''
+        tm.events.on('output', (_id: string, data: string) => {
+            out += data
+        })
+        tm.setHistoryProvider({
+            prepare: async () => undefined,
+            snapshot: async () => null,
+            clear: () => undefined,
+            adopt: (id, snapshot) => mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+        })
+        const home = tempDir('home')
+        tm.setRemoteDaemons({
+            route: () => ({ target: 'macmini-company', meta: { name: '기획', from: 'MacBook' } }),
+            client: () => remoteMac(userData, home, new Gate())
+        })
+        return { tm, mirror, out: () => out }
+    }
+
+    test('the app reads a remote pty as ended without an exit code: still running on the host, it is taken over again', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const { tm, mirror, out } = macApp(userData)
+        await (tm as any).attachView('r1', os.tmpdir(), 90, 24)
+        await expect.poll(() => tm.hasTerminal('r1'), { timeout: 10_000 }).toBe(true)
+        tm.writeInput('r1', 'echo ONE-$((5+5))\r')
+        await until(out, 'ONE-10')
+        const shell = (await host.list())?.find((t) => t.id === 'r1')?.pid
+
+        const first = (tm as any).terminals.get('r1') as DaemonPty
+        first.emitExit({ exitCode: -1 })
+        await expect.poll(() => (tm as any).terminals.get('r1') !== first, { timeout: 10_000 }).toBe(true)
+        expect(mirror.hasExited('r1'), 'the session never reads as exited').toBe(false)
+        tm.writeInput('r1', 'echo TWO-$((6+6))\r')
+        await until(out, 'TWO-12')
+        expect(mirror.hasExited('r1')).toBe(false)
+        expect((await host.list())?.filter((t) => t.id === 'r1').map((t) => t.pid), 'the same shell, not a second one').toEqual([shell])
+        tm.killTerminal('r1')
+    })
+
+    test('control: gone on the host — a line, and Enter starts it again there', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const { tm, mirror, out } = macApp(userData)
+        await (tm as any).attachView('r2', os.tmpdir(), 90, 24)
+        await expect.poll(() => tm.hasTerminal('r2'), { timeout: 10_000 }).toBe(true)
+        const listed = (await host.list())?.find((t) => t.id === 'r2')
+        host.killDetached('r2', listed!.gen)
+        await expect.poll(async () => (await host.list())?.some((t) => t.id === 'r2' && !t.exited), { timeout: 10_000 }).toBe(false)
+        ;((tm as any).terminals.get('r2') as DaemonPty).emitExit({ exitCode: -1 })
+        await until(out, 'Press Enter to reconnect')
+        expect(mirror.hasExited('r2')).toBe(true)
+        tm.writeInput('r2', '\r')
+        await expect.poll(async () => (await host.list())?.some((t) => t.id === 'r2' && !t.exited), { timeout: 15_000 }).toBe(true)
+        tm.killTerminal('r2')
     })
 })

@@ -23,16 +23,10 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
-### 🐛 원격 데몬 세션 — 맨 exit 를 받은 뒤에도 친 키는 호스트 pty 로 가고, Enter 로 다시 붙는 길이 없다
-- Date: 2026-12-18
-- Where: `src/main/TerminalManager.ts` `writeInput`(데몬 pty 가 `exitedPtys` 에 있어도 `terminals` 에 남아 `DaemonPty.write` 가 같은 화신으로 보낸다) · `onExit` 의 `by: 'program'` 분기(원격이면 `hostLost`·`remoteFailed` 가 아니라 다시 attach 할 길이 없다).
-- What: 12-17 macmini-company 세션 셋(497c586e · f76cd824 · 41c712ce)이 맥북에서 exited 인데 호스트 셸은 살아 있었다. 원인(느린 재attach 를 끝으로 읽음)은 T548 로 고쳤지만, 같은 모양의 exit 가 다른 길로 오면 화면은 멈추고 친 글은 보이지 않게 호스트 에이전트에 들어간다(12-17 15:15Z 「결정 0026 승인할게」가 그렇게 들어갔다). 그 세션을 맥북에서 닫으면 `kill` 이 호스트로 가 살아 있는 에이전트가 끝난다. 다시 보는 길은 앱 재시작(attach 로 이어받음 — 종료는 원격 pty 를 놓기만)뿐이다.
-- Surfaced by: remote-exited-1218 조사.
-
 ### 🐛 T421 첫 시험 — origin/main(1fc6708b)에서도 `terminalStarted` 가 false 로 실패한다
 - Date: 2026-12-18
 - Where: `tests/terminal/t421-remote-daemon-sessions.spec.ts:109`.
-- What: 맥북 앱의 원격 attach 는 `unknown_terminal` 로 바로 답받고 spawn 으로 가는데, `POST /v1/sessions` 의 15초 안에 pty 가 안 선다. 고침 전 코드로 다시 빌드해 같은 줄에서 실패함을 확인했다(이 PR 과 무관). 둘째 시험은 통과.
+- What: 맥북 앱의 원격 attach 는 `unknown_terminal` 로 바로 답받고 spawn 으로 가는데, `POST /v1/sessions` 의 15초 안에 pty 가 안 선다. 이 맥북 로컬에서 `PtyDaemonClient.ts` 를 origin/main 판으로 되돌려 빌드해도 같은 줄에서 실패했다(remote-exited-1218). CI 결과로 환경 탓인지 가를 것. 둘째 시험은 통과.
 - Surfaced by: remote-exited-1218 회귀 실행.
 
 ### ❓ 터미널 데몬 — SIGTERM 은 다른 맥의 pty 까지 끝낸다
