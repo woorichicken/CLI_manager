@@ -1,8 +1,9 @@
 import { botCommandProgram, isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
-import { botMemoryView, tidyBotMemory, undoBotMemoryTidy, type BotTidyResult, type BotUndoResult } from './botMemory'
-import type { BotMemoryView } from '../shared/botMemoryTidy'
+import { botMemoryView, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyResult, type BotUndoResult } from './botMemory'
+import { BOT_TIDY_DRAFT_SETTLE_MS, type BotMemoryView } from '../shared/botMemoryTidy'
+import type { TidyRunState } from './CronService'
 
 /** The parts of a stored session a bot needs. */
 export interface BotSessionInfo {
@@ -116,6 +117,11 @@ export class BotService {
     tidyMemory(name: unknown, input: { draft?: unknown; dry?: boolean }): Promise<BotTidyResult> {
         const bot = this.requireBot(name)
         return this.onLane(`${bot}#memory`, () => tidyBotMemory(botHome(this.deps.root(), bot), { ...input, now: this.now() }))
+    }
+
+    /** Where a tidy run stands since it woke the bot (Autocron's tidy task). */
+    tidyRunState(name: string, since: number): TidyRunState {
+        return tidyRunState(botHome(this.deps.root(), this.requireBot(name)), since, BOT_TIDY_DRAFT_SETTLE_MS, this.now())
     }
 
     undoMemoryTidy(name: unknown): Promise<BotUndoResult> {

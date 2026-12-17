@@ -36,6 +36,16 @@ export const BOT_TIDY_DRAFT_MAX_BYTES = 256_000
 export const BOT_TIDY_LINE_MAX = 1_000
 /** Entries in keep / retire, and groups in merge. */
 export const BOT_TIDY_LIST_MAX = 2_000
+/** How long a tidy run waits for the bot's draft before it is a failed run. */
+export const BOT_TIDY_DRAFT_WAIT_MS = 15 * 60_000
+/** How often a tidy run looks for the draft. */
+export const BOT_TIDY_DRAFT_POLL_MS = 2_000
+/** A draft file untouched this long is taken as written (a bot may write it in pieces). */
+export const BOT_TIDY_DRAFT_SETTLE_MS = 1_000
+/** A tidy-up's lock file older than this, or whose process is gone, is taken as left behind. */
+export const BOT_TIDY_LOCK_STALE_MS = 2 * 60_000
+/** A merge joins at least this many lines; rewording one line is a retire and an add (it counts as new). */
+export const BOT_TIDY_MERGE_MIN = 2
 /** Tidy jobs that fail this many times in a row are switched off (Orca's tidy-up failure count). */
 export const BOT_TIDY_FAILURE_LIMIT = 10
 
@@ -76,6 +86,7 @@ export type BotTidyRefusalCode =
     | 'too_long'
     | 'secret'
     | 'readded'
+    | 'mixed_eol'
 
 export interface BotTidyRefusal {
     code: BotTidyRefusalCode
@@ -240,10 +251,12 @@ export function readBotTidyDraft(value: unknown): { ok: true; draft: BotTidyDraf
         if (raw.merge.length > BOT_TIDY_LIST_MAX) return bad(`merge has more than ${BOT_TIDY_LIST_MAX} groups`)
         for (const group of raw.merge) {
             const g = group as { from?: unknown; into?: unknown } | null
-            if (typeof g !== 'object' || g === null) return bad('merge must be a list of { from: [lines], into: "line" }')
+            if (typeof g !== 'object' || g === null || Array.isArray(g)) return bad('merge must be a list of { from: [lines], into: "line" }')
+            const extraKeys = Object.keys(g).filter((key) => key !== 'from' && key !== 'into')
+            if (extraKeys.length > 0) return bad(`a merge has fields it should not: ${extraKeys.join(', ')} (only from, into).`)
             const from = stringList(g.from, 'merge.from')
             if (typeof from === 'string') return bad(from)
-            if (from.length === 0) return bad('a merge needs the lines it merges in from')
+            if (from.length < BOT_TIDY_MERGE_MIN) return bad(`a merge joins at least ${BOT_TIDY_MERGE_MIN} lines — to reword one line, retire it and add the new one`)
             if (typeof g.into !== 'string' || !g.into.trim()) return bad('a merge needs into: the one line it becomes')
             if (/[\r\n]/.test(g.into) || g.into.length > BOT_TIDY_LINE_MAX) return bad(`merge.into is one line of at most ${BOT_TIDY_LINE_MAX} characters`)
             merge.push({ from, into: g.into })
@@ -273,6 +286,14 @@ function newLine(line: string): string | null {
  * something that looks like a secret, or adds back a line retired in the last BOT_TIDY_READD_DAYS.
  */
 export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: BotTidyCheckOptions = {}): BotTidyChecked {
+    if (/\r\n/.test(memory) && /(^|[^\r])\n/.test(memory)) {
+        return refuse('mixed_eol', 'MEMORY.md mixes Windows and Unix line ends — a tidy-up would change lines it does not touch. Make them one kind by hand.')
+    }
+    const draftLines = [...draft.keep, ...draft.retire, ...draft.merge.flatMap((group) => [...group.from, group.into]), ...draft.add]
+    const secret = draftLines.filter((line) => options.looksSecret?.(line))
+    if (secret.length > 0) {
+        return refuse('secret', 'A line in the draft looks like a key, a password or a token. A secret-looking line in MEMORY.md is left for your owner to remove by hand; never write one.', secret)
+    }
     const { lines, eol, trailing } = splitLines(memory)
     const botKeys = new Set<string>()
     const personKeys = new Set<string>()
@@ -333,8 +354,6 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
     }
 
     const fresh = [...addLines, ...intoLines]
-    const secret = fresh.filter((line) => options.looksSecret?.(line))
-    if (secret.length > 0) return refuse('secret', 'A new line looks like a key, a password or a token — never keep secrets in memory.', secret)
 
     const now = options.now ?? Date.now()
     const recent = (options.retired ?? []).filter((entry) => entry.at >= now - BOT_TIDY_READD_MS && entry.at <= now)
@@ -381,13 +400,11 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
 
     if (addLines.length > 0) {
         const first = out.findIndex((line) => isBotLine(line))
-        if (first >= 0) out.splice(first, 0, ...addLines)
-        else {
-            while (out.length > 0 && out[out.length - 1].trim() === '') out.pop()
-            out.push(...addLines)
-        }
+        const afterLastText = out.reduce((at, line, index) => (line.trim() !== '' ? index + 1 : at), 0)
+        out.splice(first >= 0 ? first : afterLastText, 0, ...addLines)
     }
-    const text = out.join(eol) + (trailing || out.length > 0 ? eol : '')
+    const endsWithEol = memory === '' || trailing
+    const text = out.length === 0 ? '' : out.join(eol) + (endsWithEol ? eol : '')
     const linesBefore = countMemoryLines(memory)
     const linesAfter = countMemoryLines(text)
     if (linesAfter > BOT_TIDY_LINE_CAP && linesAfter >= linesBefore) {
@@ -411,20 +428,16 @@ export function checkBotTidyDraft(memory: string, draft: BotTidyDraft, options: 
 }
 
 /**
- * What a tidy run types to the bot, on one line (it is typed into a terminal). It asks for a draft only — the app
- * checks and writes it — and to run `clim bot tidy apply <name>` when the file is written.
+ * What a tidy run types to the bot, on one line (it is typed into a terminal). It asks for a draft and nothing else:
+ * Autocron waits for the file and CLI Manager checks it and writes MEMORY.md (CronService.awaitTidy).
  */
 export const BOT_TIDY_PROMPT =
     '[Memory tidy-up] Read MEMORY.md and write a tidy-up draft to ' +
     BOT_TIDY_DRAFT_FILE +
-    ' as JSON: {"keep": [lines kept as they are], "merge": [{"from": [lines], "into": "YYYY-MM-DD the one line they become"}], ' +
+    ' as JSON: {"keep": [lines kept as they are], "merge": [{"from": [two or more lines], "into": "YYYY-MM-DD the one line they become"}], ' +
     '"retire": [lines moved to memory/archive.md], "add": ["YYYY-MM-DD a new line", at most ' +
     BOT_TIDY_MAX_NEW +
     ']}. Copy lines word for word. Every line that starts with a date goes in exactly one of keep, merge.from or retire; ' +
-    "lines without a date are your owner's — leave them out, the app keeps them. Retire work state (done, in progress, next): " +
-    'it belongs in checklist items. Never write a secret. Do not edit MEMORY.md yourself — the app checks the draft and writes it. ' +
-    'When the file is written, run `clim bot tidy apply {name}` and read what it says.'
-
-export function botTidyPrompt(name: string): string {
-    return BOT_TIDY_PROMPT.split('{name}').join(name)
-}
+    "lines without a date are your owner's — leave them out, they stay. Retire work state (done, in progress, next): " +
+    'it belongs in checklist items. Never write a secret. Write the file once, then stop: do not edit MEMORY.md and do not apply ' +
+    'the draft — CLI Manager checks it and writes MEMORY.md itself.'

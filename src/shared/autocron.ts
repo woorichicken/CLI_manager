@@ -49,6 +49,8 @@ export interface CronJob {
     createdBy: string
     /** Why Autocron switched it off itself (a tidy job that failed BOT_TIDY_FAILURE_LIMIT times in a row); cleared when it is switched on. */
     stoppedReason?: string
+    /** Runs before this time do not count toward the failures that switch a tidy job off — set when it is switched on. */
+    failuresCountFrom?: number
 }
 
 export type CronBotTask = 'tidy'

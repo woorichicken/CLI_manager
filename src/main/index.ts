@@ -1089,7 +1089,11 @@ const cronService: CronService = new CronService({
     store: cronStore,
     bots: {
         wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
-        exists: (name) => botService.exists(name)
+        exists: (name) => botService.exists(name),
+        tidy: {
+            state: (name, since) => botService.tidyRunState(name, since),
+            apply: (name) => botService.tidyMemory(name, {})
+        }
     },
     openSession: async (input) => {
         const result = await controlApiService.openSession({ ...input, focus: false, client: 'autocron' })

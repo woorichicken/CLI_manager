@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test'
 import {
     BOT_TIDY_MAX_NEW,
+    BOT_TIDY_PROMPT,
     BOT_TIDY_READD_MS,
     BOT_TIDY_TARGET_LINES,
-    botTidyPrompt,
     checkBotTidyDraft,
     readBotTidyDraft,
     sameFact,
@@ -194,11 +194,42 @@ test.describe('T600 bot memory tidy-up check', () => {
         expect(empty.ok && empty.plan.text).toBe('')
     })
 
-    test('the tidy prompt is one line, names the draft file and the bot, and says the app writes MEMORY.md', () => {
-        const prompt = botTidyPrompt('scout')
-        expect(prompt).not.toMatch(/[\r\n]/)
-        expect(prompt).toContain('.climanager/tidy/draft.json')
-        expect(prompt).toContain('clim bot tidy apply scout')
-        expect(prompt).toContain('Do not edit MEMORY.md yourself')
+    test('the tidy prompt is one line, names the draft file, and leaves applying to the app (no clim, no API)', () => {
+        expect(BOT_TIDY_PROMPT).not.toMatch(/[\r\n]/)
+        expect(BOT_TIDY_PROMPT).toContain('.climanager/tidy/draft.json')
+        expect(BOT_TIDY_PROMPT).not.toMatch(/\bclim /)
+        expect(BOT_TIDY_PROMPT).toContain('do not edit MEMORY.md and do not apply the draft')
+        expect(BOT_TIDY_PROMPT).toContain('CLI Manager checks it and writes MEMORY.md itself')
     })
+
+    test('review 4 — every draft line is checked for secrets (keep and retire too); a merge with other fields is refused', () => {
+        const key = ['ghp', 'abcdefghijklmnopqrstuvwxyz0123'].join('_')
+        const withKey = memory([...FILLER, `- 2026-12-11 The deploy token is ${key}`])
+        const keyLine = `2026-12-11 The deploy token is ${key}`
+        expect(refusal(check(withKey, draft({ keep: [...FILLER, keyLine] })))).toBe('secret')
+        const retiring = check(withKey, draft({ keep: FILLER, retire: [keyLine] }))
+        expect(refusal(retiring)).toBe('secret')
+        expect(!retiring.ok && retiring.refusal.message).toContain('remove by hand')
+        expect(readBotTidyDraft({ merge: [{ from: ['a', 'b'], into: '2026-12-17 x', note: 'sk-ant-api03-aaaaaaaaaaaaaaaaaaaaaaaa' }] }).ok).toBe(false)
+        expect(readBotTidyDraft({ merge: [['a', 'b']] }).ok).toBe(false)
+    })
+
+    test('review 7 — a merge joins two lines or more, so seven one-line «merges» cannot add seven new sentences', () => {
+        expect(readBotTidyDraft({ merge: [{ from: ['a'], into: '2026-12-17 a reworded' }] }).ok).toBe(false)
+        const seven = Array.from({ length: 7 }, (_, i) => ({ from: [FILLER[i % FILLER.length]], into: `2026-12-17 New sentence ${i}` }))
+        expect(readBotTidyDraft({ merge: seven }).ok).toBe(false)
+    })
+
+    test('review 9 — owner bytes are kept: trailing blank lines, a missing final newline; mixed line ends are refused', () => {
+        const blankEnd = check('Call me Hun\n\n', draft({ add: ['2026-12-17 Likes tables'] }))
+        expect(blankEnd.ok && blankEnd.plan.text).toBe('Call me Hun\n- 2026-12-17 Likes tables\n\n')
+        const noFinal = check('Call me Hun\n- Prefers short replies', draft({ add: ['2026-12-17 Likes tables'] }))
+        expect(noFinal.ok && noFinal.plan.text).toBe('Call me Hun\n- Prefers short replies\n- 2026-12-17 Likes tables')
+        const kept = check(`${BASE.trimEnd()}`, forBase({ keep: DATED }))
+        expect(kept.ok && kept.plan.text).toBe(BASE.trimEnd())
+        expect(refusal(check('Call me Hun\r\n- Prefers\n', draft({ add: ['2026-12-17 x'] })))).toBe('mixed_eol')
+        const empty = check('', draft({ add: ['2026-12-17 First'] }))
+        expect(empty.ok && empty.plan.text).toBe('- 2026-12-17 First\n')
+    })
+
 })

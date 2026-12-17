@@ -7,10 +7,11 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, openLoopTab
 /**
  * T602 — a bot tidies its memory in the app (PR 5 of the bots plan, 2026-12-17; decision 0027 «Tidying»). The bot's
  * agent is tidy-mock: told to tidy, it reads MEMORY.md, writes .climanager/tidy/draft.json (retiring the «in progress»
- * line, adding one) and calls the tidy route the way `clim bot tidy apply` does. In one run:
+ * line, adding one) and stops — it calls no API and no clim. Autocron waits for the draft and applies it. In one run:
  *
  * 1. The Loop tab's Autocron form: Wake a bot · Task «Tidy memory» hides the prompt; Save & run now.
- * 2. The bot gets the tidy prompt (after the preamble — a new conversation), writes the draft, the app applies it:
+ * 2. The bot gets the tidy prompt (after the preamble — a new conversation), writes the draft, the app applies it and
+ *    the run records «tidied: 12 → 12 lines»:
  *    MEMORY.md without the retired line and with the new one, the owner's undated lines byte for byte, the line in
  *    memory/archive.md, history/<id>.md the old file, one log line, the draft moved to applied/.
  * 3. The Bots tab card: «Memory: N lines · tidied just now» and Undo → MEMORY.md and the archive as before, byte for byte.
@@ -105,11 +106,14 @@ test.describe('T602 bot memory tidy-up', () => {
 
         // 2. the bot gets the tidy prompt and the app writes its draft
         await expect.poll(() => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, 'utf-8') : ''), { timeout: 90_000 })
-            .toContain(`run \`clim bot tidy apply ${BOT}\``)
+            .toContain('CLI Manager checks it and writes MEMORY.md itself')
         const prompt = fs.readFileSync(promptLog, 'utf-8')
         expect(prompt.startsWith(`You are ${BOT}, a bot in CLI Manager.`)).toBe(true)
         expect(prompt).toContain('[Memory tidy-up] Read MEMORY.md and write a tidy-up draft to .climanager/tidy/draft.json')
-        expect(prompt).toContain('Do not edit MEMORY.md yourself')
+        expect(prompt).not.toContain('clim bot tidy')
+        const runs = async () => (await api<{ runs: Array<{ status: string; note?: string }> }>('GET', `/v1/crons/${encodeURIComponent('T602 night tidy')}/runs`)).json.runs
+        await expect.poll(async () => (await runs())[0]?.note ?? '', { timeout: 60_000 }).toMatch(/^tidied: 12 → 12 lines/)
+        expect((await runs())[0].status).toBe('started')
         const log = path.join(botHome, '.climanager/tidy/log.jsonl')
         await expect.poll(() => fs.existsSync(log), { timeout: 60_000 }).toBe(true)
         const [entry] = fs.readFileSync(log, 'utf-8').trim().split('\n').map((line) => JSON.parse(line))

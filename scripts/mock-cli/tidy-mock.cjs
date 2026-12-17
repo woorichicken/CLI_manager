@@ -4,10 +4,8 @@
  * `ANSWER[n]: <first 60 characters>`; every prompt is appended whole to $TIDY_MOCK_LOG.
  *
  * A prompt that asks for a tidy-up (it names .climanager/tidy/draft.json) is answered the way a bot should: read
- * MEMORY.md in the current folder, write a draft — every dated line kept except the ones saying «in progress», which
- * are retired, and one new dated line — then do what `clim bot tidy apply <name>` does: POST the Control API's
- * /v1/bots/<name>/memory/tidy (the discovery file in $CLIMANAGER_HOME). Prints `APPLIED: <before> -> <after>` or
- * `REFUSED: <code>`.
+ * MEMORY.md in the current folder and write a draft — every dated line kept except the ones saying «in progress», which
+ * are retired, and one new dated line — then stop. CLI Manager applies it. Prints `DRAFT WRITTEN`.
  *
  * Usage: node scripts/mock-cli/tidy-mock.cjs
  */
@@ -33,9 +31,7 @@ function today() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-async function tidy(text) {
-    const name = /clim bot tidy apply ([a-z0-9-]+)/.exec(text)?.[1]
-    if (!name) return out('REFUSED: no bot name in the prompt\r\n')
+function tidy() {
     const memory = fs.existsSync('MEMORY.md') ? fs.readFileSync('MEMORY.md', 'utf-8') : ''
     const dated = memory.split(/\r?\n/).map((line) => DATED.exec(line)?.[1]).filter(Boolean)
     const draft = {
@@ -46,14 +42,6 @@ async function tidy(text) {
     fs.mkdirSync(path.dirname(DRAFT_FILE), { recursive: true })
     fs.writeFileSync(DRAFT_FILE, JSON.stringify(draft, null, 2))
     out('DRAFT WRITTEN\r\n')
-    const discovery = JSON.parse(fs.readFileSync(path.join(process.env.CLIMANAGER_HOME, 'control-api.json'), 'utf-8'))
-    const response = await fetch(`${discovery.url}/v1/bots/${name}/memory/tidy`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 'tidy-mock' },
-        body: '{}'
-    })
-    const answer = await response.json()
-    out(response.ok ? `APPLIED: ${answer.linesBefore} -> ${answer.linesAfter}\r\n` : `REFUSED: ${answer.error?.code}\r\n`)
 }
 
 function submit() {
@@ -63,8 +51,8 @@ function submit() {
     out('\r\n')
     if (process.env.TIDY_MOCK_LOG) fs.appendFileSync(process.env.TIDY_MOCK_LOG, `${text}\n`)
     out(`ANSWER[${submitted}]: ${text.slice(0, ANSWER_PREVIEW)}\r\n`)
-    const work = text.includes(DRAFT_FILE) ? tidy(text).catch((error) => out(`REFUSED: ${error.message}\r\n`)) : Promise.resolve()
-    void work.then(prompt)
+    if (text.includes(DRAFT_FILE)) tidy()
+    prompt()
 }
 
 function feed(chunk) {

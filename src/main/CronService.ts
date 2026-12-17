@@ -3,7 +3,8 @@ import type { LoopState } from '../shared/types'
 import { nextRun, parseCron, planTick } from '../shared/cron'
 import { Checked, CronStore } from './CronStore'
 import type { BotWakeResult } from '../shared/bots'
-import { BOT_TIDY_FAILURE_LIMIT, botTidyPrompt } from '../shared/botMemoryTidy'
+import { BOT_TIDY_DRAFT_POLL_MS, BOT_TIDY_DRAFT_WAIT_MS, BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_PROMPT } from '../shared/botMemoryTidy'
+import type { BotTidyResult } from './botMemory'
 
 /** How often the scheduler looks. A run is «on time» within ON_TIME_GRACE_MS (2 min) of its minute. */
 export const CRON_TICK_MS = 30_000
@@ -60,6 +61,9 @@ export interface CronBackgroundDeps {
     askPerson(sessionId: string, text: string): void
 }
 
+/** Where a tidy run's bot is since it was woken: a draft written, applied or refused another way, or nothing yet. */
+export type TidyRunState = 'draft' | 'pending' | { applied: number } | { refused: { code: string; message: string } }
+
 export interface OpenedSession {
     sessionId: string
     terminalStarted: boolean
@@ -103,9 +107,14 @@ export interface CronServiceDeps {
     bots?: {
         wake(name: string, prompt: string): Promise<BotWakeResult>
         exists(name: string): boolean
+        /** A tidy task: where the bot's tidy-up stands since a time, and applying its draft (BotService). */
+        tidy?: {
+            state(name: string, since: number): TidyRunState
+            apply(name: string): Promise<BotTidyResult>
+        }
     }
     /** Tests only (CLIMANGER_TEST_USERDATA): a shorter tick and idle close, so an app test can watch one. */
-    timing?: { tickMs?: number; idleCloseMs?: number }
+    timing?: { tickMs?: number; idleCloseMs?: number; tidyWaitMs?: number; tidyPollMs?: number }
     now?: () => number
 }
 
@@ -214,9 +223,15 @@ export class CronService {
         }
         this.inFlight.add(job.id)
         if (job.mode === 'new') this.startingNew++
+        let waitingForTidy = false
         try {
+            const since = this.now()
             const result = job.mode === 'attach' ? await this.runAttach(job) : job.mode === 'bot' ? await this.runBot(job) : await this.runNew(job)
             const run = this.deps.store.addRun({ ...base, at: this.now(), ...result })
+            if (run.status === 'started' && job.mode === 'bot' && job.task === 'tidy') {
+                waitingForTidy = true
+                void this.awaitTidy(job, run, since)
+            }
             if (run.status === 'failed') {
                 this.deps.notify(`Autocron failed: ${job.name}`, run.note ?? '')
                 this.stopAfterFailures(job)
@@ -233,7 +248,55 @@ export class CronService {
             return run
         } finally {
             if (job.mode === 'new') this.startingNew--
+            if (!waitingForTidy) this.inFlight.delete(job.id)
+        }
+    }
+
+    /**
+     * A tidy run after its wake: waits for the bot's draft (BOT_TIDY_DRAFT_WAIT_MS), applies it in the app and
+     * records what came of it on the run — tidied, refused with why, or no draft. The job stays in flight meanwhile.
+     */
+    private async awaitTidy(job: CronJob, run: CronRun, since: number): Promise<void> {
+        let outcome: Pick<CronRun, 'status' | 'note'>
+        try {
+            outcome = await this.tidyOutcome(job.bot!, since)
+        } catch (error) {
+            outcome = { status: 'failed', note: error instanceof Error ? error.message : String(error) }
+        } finally {
             this.inFlight.delete(job.id)
+        }
+        if (!this.deps.store.updateRun(run.id, outcome)) return
+        if (outcome.status === 'failed') {
+            this.deps.notify(`Autocron failed: ${job.name}`, outcome.note ?? '')
+            this.stopAfterFailures(job)
+        }
+    }
+
+    private async tidyOutcome(bot: string, since: number): Promise<Pick<CronRun, 'status' | 'note'>> {
+        const tidy = this.deps.bots?.tidy
+        if (!tidy) return { status: 'failed', note: 'tidy-ups are not available in this build' }
+        const waitMs = this.deps.timing?.tidyWaitMs ?? BOT_TIDY_DRAFT_WAIT_MS
+        const pollMs = this.deps.timing?.tidyPollMs ?? BOT_TIDY_DRAFT_POLL_MS
+        const deadline = this.now() + waitMs
+        for (;;) {
+            const state = tidy.state(bot, since)
+            if (state === 'draft') {
+                try {
+                    const r = await tidy.apply(bot)
+                    return {
+                        status: 'started',
+                        note: `tidied: ${r.linesBefore} → ${r.linesAfter} lines (kept ${r.kept} · merged ${r.merged.lines} · retired ${r.retired.length} · added ${r.added.length})`
+                    }
+                } catch (error) {
+                    const code = (error as { code?: unknown }).code
+                    const why = error instanceof Error ? (typeof code === 'string' ? `${code} — ${error.message}` : error.message) : String(error)
+                    return { status: 'failed', note: `draft refused: ${why}` }
+                }
+            }
+            if (typeof state === 'object' && 'applied' in state) return { status: 'started', note: 'tidied (applied outside the run)' }
+            if (typeof state === 'object' && 'refused' in state) return { status: 'failed', note: `draft refused: ${state.refused.code} — ${state.refused.message}` }
+            if (this.now() >= deadline) return { status: 'failed', note: `no draft within ${Math.round(waitMs / 60_000)} min — the bot did not write ${'.climanager/tidy/draft.json'}` }
+            await new Promise((resolve) => setTimeout(resolve, pollMs))
         }
     }
 
@@ -261,16 +324,20 @@ export class CronService {
         const bots = this.deps.bots
         if (!bots) return { status: 'failed', note: 'bots are not available in this build' }
         if (!job.bot || !bots.exists(job.bot)) return { status: 'failed', note: `there is no bot "${job.bot ?? ''}"` }
-        const woke = await bots.wake(job.bot, job.task === 'tidy' ? botTidyPrompt(job.bot) : job.prompt)
+        if (job.task === 'tidy' && !bots.tidy) return { status: 'failed', note: 'tidy-ups are not available in this build' }
+        const woke = await bots.wake(job.bot, job.task === 'tidy' ? BOT_TIDY_PROMPT : job.prompt)
         if (!woke.promptSent) return { status: 'failed', sessionId: woke.sessionId, note: woke.note ?? 'the prompt was not sent' }
         const how = woke.status === 'typed' ? 'typed into its session' : woke.status === 'resumed' ? 'resumed its last conversation' : 'opened a session'
-        return { status: 'started', sessionId: woke.sessionId, note: woke.note ? `${how} — ${woke.note}` : how }
+        const said = woke.note ? `${how} — ${woke.note}` : how
+        return { status: 'started', sessionId: woke.sessionId, note: job.task === 'tidy' ? `${said} — waiting for its draft` : said }
     }
 
     /** A tidy job whose last BOT_TIDY_FAILURE_LIMIT runs all failed is switched off, with why (Orca's tidy-up does the same). */
     private stopAfterFailures(job: CronJob): void {
-        if (job.task !== 'tidy') return
-        const recent = this.deps.store.runs(job.id).filter((run) => run.status !== 'missed').slice(0, BOT_TIDY_FAILURE_LIMIT)
+        const current = this.deps.store.get(job.id)
+        if (!current?.enabled || current.task !== 'tidy') return
+        const countFrom = current.failuresCountFrom ?? 0
+        const recent = this.deps.store.runs(job.id).filter((run) => run.status !== 'missed' && run.at >= countFrom).slice(0, BOT_TIDY_FAILURE_LIMIT)
         if (recent.length < BOT_TIDY_FAILURE_LIMIT || recent.some((run) => run.status !== 'failed')) return
         const reason = `switched off after ${BOT_TIDY_FAILURE_LIMIT} failed runs in a row — last: ${recent[0].note ?? 'failed'}`
         if (this.deps.store.stop(job.id, reason, this.now())) this.deps.notify(`Autocron switched off: ${job.name}`, reason)

@@ -11,7 +11,9 @@ import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../s
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { CronService, type CronServiceDeps } from '../../src/main/CronService'
 import { CronStore } from '../../src/main/CronStore'
-import { BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_READD_MS, botTidyPrompt } from '../../src/shared/botMemoryTidy'
+import { BOT_TIDY_FAILURE_LIMIT, BOT_TIDY_PROMPT, BOT_TIDY_READD_MS } from '../../src/shared/botMemoryTidy'
+import type { TidyRunState } from '../../src/main/CronService'
+import type { BotTidyResult } from '../../src/main/botMemory'
 
 /**
  * T601 — writing a tidy-up and undoing it (PR 5 of the bots plan, 2026-12-17; decision 0027 «Tidying»), without
@@ -118,7 +120,8 @@ test.describe('T601 bot memory apply and undo', () => {
         expect(fs.existsSync(path.join(home, '.climanager/tidy/draft.json'))).toBe(false)
         expect(JSON.parse(read(home, `.climanager/tidy/applied/${id}.json`))).toEqual(DRAFT)
         const [entry] = logLines(home)
-        expect(entry).toMatchObject({ kind: 'apply', id, at: NOW, kept: 7, merged: 2, added: 2, linesBefore: 12, linesAfter: 11, history: `.climanager/tidy/history/${id}.md` })
+        expect(entry).toMatchObject({ kind: 'apply', id, at: NOW, kept: 7, added: 2, linesBefore: 12, linesAfter: 11, history: `.climanager/tidy/history/${id}.md` })
+        expect(entry.mergedAway).toEqual(['- 2026-12-14 The staging database is called stage-2', '- 2026-12-13 The staging database is named stage-2'])
         expect(entry.retired).toEqual(['- 2026-12-15 Deploy of v1.52 is in progress'])
         expect(fs.statSync(path.join(home, '.climanager/tidy/log.jsonl')).mode & 0o777).toBe(0o600)
         expect(botMemoryView(home)).toEqual({ lines: 11, tidiedAt: NOW, canUndo: true, changedSinceTidy: false, lastRefusal: null })
@@ -275,6 +278,98 @@ test.describe('T601 through the Control API service and MCP', () => {
     })
 })
 
+test.describe('T601 review fixes', () => {
+    test('review 2 — MEMORY.md changed between the check and the write: 409 memory_changed, nothing written', () => {
+        const home = makeBot()
+        const edited = `${MEMORY}- 2026-12-17 Added by hand meanwhile\n`
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW, afterCheck: () => fs.writeFileSync(path.join(home, 'MEMORY.md'), edited) }))).toBe('409 memory_changed')
+        expect(read(home, 'MEMORY.md')).toBe(edited)
+        expect(fs.existsSync(path.join(home, 'memory/archive.md'))).toBe(false)
+        expect(fs.readdirSync(path.join(home, '.climanager/tidy/history'))).toEqual([])
+        expect(fs.readdirSync(path.join(home, '.climanager/tidy/applied'))).toEqual([])
+        expect(fs.existsSync(path.join(home, '.climanager/tidy/log.jsonl'))).toBe(false)
+    })
+
+    test('review 2 — the tidy lock: held by a live process → 409 tidy_busy, nothing written; left by a dead one → taken over and removed after', () => {
+        const home = makeBot()
+        fs.mkdirSync(path.join(home, '.climanager/tidy'), { recursive: true })
+        const lock = path.join(home, '.climanager/tidy/lock')
+        fs.writeFileSync(lock, `${process.pid} ${NOW} other`)
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW }))).toBe('409 tidy_busy')
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+        expect(codeOf(() => undoBotMemoryTidy(home))).toBe('409 tidy_busy')
+        fs.writeFileSync(lock, `999999 ${NOW} gone`)
+        expect(codeOf(() => tidyBotMemory(home, { draft: DRAFT, now: NOW }))).toBe('ok')
+        expect(fs.existsSync(lock)).toBe(false)
+    })
+
+    test('review 3 — a link at applied/ or history/ is found before anything is written', () => {
+        const outside = tempDir()
+        for (const folder of ['applied', 'history']) {
+            const home = makeBot()
+            fs.mkdirSync(path.join(home, '.climanager/tidy'), { recursive: true })
+            fs.mkdirSync(path.join(outside, folder))
+            fs.symlinkSync(path.join(outside, folder), path.join(home, `.climanager/tidy/${folder}`))
+            writeDraft(home, DRAFT)
+            expect(codeOf(() => tidyBotMemory(home, { now: NOW }))).toBe('409 not_plain')
+            expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+            expect(fs.existsSync(path.join(home, 'memory'))).toBe(false)
+            expect(fs.existsSync(path.join(home, '.climanager/tidy/draft.json'))).toBe(true)
+            expect(fs.readdirSync(path.join(outside, folder))).toEqual([])
+        }
+    })
+
+    test('review 4 — what is kept of the draft is the checked draft, not the file as written', () => {
+        const home = makeBot()
+        writeDraft(home, { keep: DRAFT.keep, retire: DRAFT.retire, merge: DRAFT.merge, add: DRAFT.add })
+        const applied = tidyBotMemory(home, { now: NOW })
+        expect(JSON.parse(read(home, `.climanager/tidy/applied/${applied.id}.json`))).toEqual({ keep: DRAFT.keep, merge: DRAFT.merge, retire: DRAFT.retire, add: DRAFT.add })
+        const other = makeBot()
+        writeDraft(other, { ...DRAFT, merge: [{ ...DRAFT.merge[0], note: 'not a field' }] })
+        expect(codeOf(() => tidyBotMemory(other, { now: NOW }))).toBe('400 bad_draft')
+        expect(fs.readdirSync(path.join(other, '.climanager/tidy')).sort()).toEqual(['draft.json', 'log.jsonl'])
+    })
+
+    test('review 6 — undo takes out only the tidy-up\'s stretch of the archive: later lines stay, an earlier identical block stays, an edit inside it is refused', () => {
+        const home = makeBot()
+        const today = (() => {
+            const d = new Date(NOW)
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        })()
+        const block = [`- 2026-12-15 Deploy of v1.52 is in progress · retired ${today}`, `- 2026-12-14 The staging database is called stage-2 · merged ${today}`, `- 2026-12-13 The staging database is named stage-2 · merged ${today}`, ''].join('\n')
+        fs.mkdirSync(path.join(home, 'memory'))
+        const before = `# Archive\n${block}`
+        fs.writeFileSync(path.join(home, 'memory/archive.md'), before)
+        tidyBotMemory(home, { draft: DRAFT, now: NOW })
+        expect(read(home, 'memory/archive.md')).toBe(before + block)
+        const later = '- 2026-12-17 A line the bot filed later\n'
+        fs.appendFileSync(path.join(home, 'memory/archive.md'), later)
+        undoBotMemoryTidy(home, NOW + 1)
+        expect(read(home, 'memory/archive.md')).toBe(before + later)
+        expect(read(home, 'MEMORY.md')).toBe(MEMORY)
+
+        const edited = makeBot()
+        tidyBotMemory(edited, { draft: DRAFT, now: NOW })
+        const archive = read(edited, 'memory/archive.md')
+        const tampered = archive.replace('Deploy of v1.52', 'Deploy of v1.53')
+        fs.writeFileSync(path.join(edited, 'memory/archive.md'), tampered)
+        const tidied = read(edited, 'MEMORY.md')
+        expect(codeOf(() => undoBotMemoryTidy(edited))).toBe('409 archive_changed')
+        expect(read(edited, 'MEMORY.md')).toBe(tidied)
+        expect(read(edited, 'memory/archive.md')).toBe(tampered)
+    })
+
+    test('review 8 — a line a merge took out is guarded against coming back too', () => {
+        const home = makeBot()
+        tidyBotMemory(home, { draft: DRAFT, now: NOW })
+        const back = {
+            keep: [...FILLER, '2026-12-17 Likes a summary table first', '2026-12-16 The release goes out on Fridays', '2026-12-14 Staging database: stage-2'],
+            add: ['2026-12-17 The staging database is called stage-2']
+        }
+        expect(codeOf(() => tidyBotMemory(home, { draft: back, dry: true, now: NOW + 1000 }))).toBe('400 readded')
+    })
+})
+
 function fakeStore(initial: Record<string, unknown> = {}) {
     const data: Record<string, unknown> = { ...initial }
     return { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value), data }
@@ -298,14 +393,22 @@ test.describe('T601 Autocron tidy task', () => {
         expect(away.ok && away.job.task).toBeUndefined()
     })
 
-    test(`a tidy run wakes the bot with the tidy prompt; ${BOT_TIDY_FAILURE_LIMIT} failed runs in a row switch the job off, with why`, async () => {
+    function tidyHarness() {
         const store = new CronStore(fakeStore())
         const made = store.create({ name: 'Night', schedule: '0 3 * * *', mode: 'bot', bot: 'scout', task: 'tidy' }, 'app')
         if (!made.ok) throw new Error(made.message)
         const woken: string[] = []
-        let fail = false
         const notes: string[] = []
-        const deps: CronServiceDeps = {
+        const h = {
+            store,
+            woken,
+            notes,
+            wakeFails: false,
+            state: (): TidyRunState => 'draft',
+            apply: async (): Promise<BotTidyResult> => ({ dry: false, applied: true, id: 'x', linesBefore: 12, linesAfter: 11, kept: 7, merged: { groups: 1, lines: 2 }, retired: ['- a'], added: ['- b'], warnings: [], draftFrom: 'file' }),
+            service: undefined as unknown as CronService
+        }
+        h.service = new CronService({
             store,
             openSession: async () => { throw new Error('never') },
             loops: () => ({ projects: [], sessions: [] }),
@@ -313,34 +416,75 @@ test.describe('T601 Autocron tidy task', () => {
             hasTerminal: () => false,
             loopRefusal: async () => null,
             ensureMainWindow: async () => {},
-            apiOn: () => true,
+            apiOn: () => false,
             notify: (title) => void notes.push(title),
             focusSession: () => true,
+            timing: { tidyWaitMs: 60, tidyPollMs: 5 },
             bots: {
                 wake: async (name, prompt) => {
                     woken.push(`${name}:${prompt}`)
-                    if (fail) throw new ControlApiError(409, 'awaiting_input', 'The screen shows a question or menu.')
+                    if (h.wakeFails) throw new ControlApiError(409, 'awaiting_input', 'The screen shows a question or menu.')
                     return { status: 'typed', sessionId: 's-bot', promptSent: true }
                 },
-                exists: (name) => name === 'scout'
+                exists: (name) => name === 'scout',
+                tidy: { state: () => h.state(), apply: () => h.apply() }
             }
-        }
-        const service = new CronService(deps)
-        expect(await service.runNow('Night')).toMatchObject({ status: 'started' })
-        expect(woken).toEqual([`scout:${botTidyPrompt('scout')}`])
+        })
+        return h
+    }
 
-        fail = true
-        for (let i = 0; i < BOT_TIDY_FAILURE_LIMIT - 1; i++) await service.runNow('Night')
-        expect(store.get('Night')!.enabled).toBe(true)
-        await service.runNow('Night')
-        const stopped = service.get('Night')!
+    /** Runs the job now and waits for the outcome the run records after the wake. */
+    async function runAndSettle(h: ReturnType<typeof tidyHarness>) {
+        const run = await h.service.runNow('Night')
+        await expect.poll(() => h.store.runs()[0]?.note ?? '', { timeout: 5_000 }).not.toContain('waiting for its draft')
+        return h.store.runs().find((r) => r.id === run.id)!
+    }
+
+    test('review 1+5 — the app waits for the draft and applies it; the run says what came of it (tidied, refused, no draft), the API off or not', async () => {
+        const h = tidyHarness()
+        const run = await runAndSettle(h)
+        expect(h.woken).toEqual([`scout:${BOT_TIDY_PROMPT}`])
+        expect(run).toMatchObject({ status: 'started', note: 'tidied: 12 → 11 lines (kept 7 · merged 2 · retired 1 · added 1)' })
+
+        h.apply = async () => { throw new ControlApiError(400, 'person_line', '"Call me Hun" has no date.') }
+        expect(await runAndSettle(h)).toMatchObject({ status: 'failed', note: 'draft refused: person_line — "Call me Hun" has no date.' })
+        h.state = () => ({ refused: { code: 'readded', message: 'came back' } })
+        expect(await runAndSettle(h)).toMatchObject({ status: 'failed', note: 'draft refused: readded — came back' })
+        h.state = () => ({ applied: Date.now() })
+        expect(await runAndSettle(h)).toMatchObject({ status: 'started', note: 'tidied (applied outside the run)' })
+        h.state = () => 'pending'
+        expect((await runAndSettle(h)).note).toContain('no draft within')
+        expect(h.notes.filter((n) => n === 'Autocron failed: Night')).toHaveLength(3)
+    })
+
+    test(`review 1+5, 10 — refused drafts count: ${BOT_TIDY_FAILURE_LIMIT} in a row switch the job off; switched on again, the old ones no longer count`, async () => {
+        const h = tidyHarness()
+        h.apply = async () => { throw new ControlApiError(400, 'unhandled', 'left a line out') }
+        for (let i = 0; i < BOT_TIDY_FAILURE_LIMIT - 1; i++) await runAndSettle(h)
+        expect(h.store.get('Night')!.enabled).toBe(true)
+        await runAndSettle(h)
+        const stopped = h.service.get('Night')!
         expect(stopped.enabled).toBe(false)
         expect(stopped.problem).toContain(`switched off after ${BOT_TIDY_FAILURE_LIMIT} failed runs in a row`)
-        expect(stopped.problem).toContain('question')
-        expect(notes).toContain('Autocron switched off: Night')
-        const resumed = service.update('Night', { enabled: true })
+        expect(stopped.problem).toContain('unhandled')
+        expect(h.notes).toContain('Autocron switched off: Night')
+        const resumed = h.service.update('Night', { enabled: true })
         expect(resumed.ok && resumed.cron.problem).toBeUndefined()
-        expect(store.get('Night')!.stoppedReason).toBeUndefined()
+        expect(h.store.get('Night')!.stoppedReason).toBeUndefined()
+        await runAndSettle(h)
+        expect(h.store.get('Night')!.enabled).toBe(true)
+        h.wakeFails = true
+        expect(await h.service.runNow('Night')).toMatchObject({ status: 'failed', note: 'The screen shows a question or menu.' })
+        expect(h.store.get('Night')!.enabled).toBe(true)
+    })
+
+    test('a run while the last one still waits for its draft fails at once; the waiting one carries on', async () => {
+        const h = tidyHarness()
+        h.state = () => 'pending'
+        const first = await h.service.runNow('Night')
+        expect(first.note).toContain('waiting for its draft')
+        expect(await h.service.runNow('Night')).toMatchObject({ status: 'failed', note: 'the previous run was still starting' })
+        await expect.poll(() => h.store.runs().find((r) => r.id === first.id)?.note ?? '').toContain('no draft within')
     })
 
     test('a prompt job is never switched off by failures', async () => {

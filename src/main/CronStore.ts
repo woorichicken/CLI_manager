@@ -207,6 +207,7 @@ export class CronStore {
         const job: CronJob = { ...before, ...checked.job, updatedAt: now }
         if (!checked.job.task) delete job.task
         if (job.enabled) delete job.stoppedReason
+        if (!before.enabled && job.enabled) job.failuresCountFrom = now
         // checkCronInput returns only the fields the job keeps, so anything else from `before` goes:
         // the other mode's fields, and the agent or template the form switched away from.
         if (job.mode === 'new') {
@@ -272,9 +273,9 @@ export class CronStore {
 
     /**
      * Changes a run already recorded — a background session closed (closedAt · conversation) or resumed
-     * in a new session (sessionId). Null when the run is gone (its job removed, or cut at CRON_RUNS_MAX).
+     * in a new session (sessionId), or a tidy run's outcome (status · note). Null when the run is gone (its job removed, or cut at CRON_RUNS_MAX).
      */
-    updateRun(id: string, patch: Partial<Pick<CronRun, 'sessionId' | 'closedAt' | 'conversation'>>): CronRun | null {
+    updateRun(id: string, patch: Partial<Pick<CronRun, 'sessionId' | 'closedAt' | 'conversation' | 'status' | 'note'>>): CronRun | null {
         const all = this.runs()
         const index = all.findIndex((r) => r.id === id)
         if (index < 0) return null
