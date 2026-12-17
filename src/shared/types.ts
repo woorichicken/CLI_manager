@@ -1586,11 +1586,12 @@ export interface ChecklistItem {
 export type ChecklistAssignee = { kind: 'bot'; name: string } | { kind: 'session'; id: string }
 
 /**
- * What became of telling the assignee about an answer: the bot was woken (typed into its session, or a
- * session opened or resumed for it), the line was typed into the assignee session, or it failed (`note`).
+ * What became of telling the assignee about an answer: still under way (`pending`), the bot was woken (typed
+ * into its session, or a session opened or resumed for it), the line was typed into the assignee session, or
+ * it failed (`note`).
  */
 export interface ChecklistAnswerWake {
-    status: 'typed' | 'opened' | 'resumed' | 'failed'
+    status: 'pending' | 'typed' | 'opened' | 'resumed' | 'failed'
     sessionId?: string
     note?: string
     at: number

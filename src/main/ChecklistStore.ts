@@ -319,13 +319,15 @@ export class ChecklistStore {
 
     /**
      * What came of telling the item's assignee about its answer (a bot woken, a line typed). Kept on the
-     * answer, so a failed wake shows beside it. Null when the item or its answer is gone.
+     * answer, so a failed wake shows beside it. Null when the item or its answer is gone, or (`answerAt`) the
+     * item was answered again since — that answer's own wake is kept instead.
      */
-    noteAnswerWake(id: string, itemId: string, wake: ChecklistAnswerWake): Checklist | null {
+    noteAnswerWake(id: string, itemId: string, wake: ChecklistAnswerWake, answerAt?: number): Checklist | null {
         let found = false
         const updated = this.change(id, wake.at, (c) => {
             const item = c.items.find((i) => i.id === itemId)
             if (!item?.answer) return false
+            if (answerAt !== undefined && item.answer.at !== answerAt) return false
             item.answer = { ...item.answer, wake }
             found = true
             return true

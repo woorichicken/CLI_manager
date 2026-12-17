@@ -1257,7 +1257,7 @@ async function callTool(
         case 'checklist_answer': {
             const ref = str(args, 'checklist', true)!
             service.answerChecklistItem(ref, args.item, str(args, 'text', true), client)
-            const wake = await service.wakeAfterAnswer(ref, args.item, client, caller)
+            const { wake } = service.startWakeAfterAnswer(ref, args.item, client, caller)
             return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
         }
         case 'bot_list':

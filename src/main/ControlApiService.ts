@@ -466,7 +466,7 @@ export interface ApiChecklistItem {
 
 /** What came of telling an item's assignee about its answer (ChecklistAnswerWake, times as ISO). */
 export interface ApiItemWake {
-    status: 'typed' | 'opened' | 'resumed' | 'failed'
+    status: 'pending' | 'typed' | 'opened' | 'resumed' | 'failed'
     sessionId: string | null
     note: string | null
     at: string
@@ -1615,16 +1615,37 @@ export class ControlApiService {
 
     /**
      * After an answer: tells the item's assignee — a bot is woken (wakeBot), a session gets the same line typed
-     * (the Control API's input rules). Null when the item has no assignee. Whatever happens is kept on the
-     * answer (`answer.wake`); a failed wake never undoes the answer.
+     * (the Control API's input rules). Returns at once: `wake` is `pending` (null when the item has no assignee)
+     * and `done` settles with the outcome. Both are kept on the answer (`answer.wake`); a failed wake never undoes
+     * the answer. Callers do not wait — opening a bot's session can take a minute.
      */
-    async wakeAfterAnswer(ref: string, itemRef: unknown, client: string, caller?: string): Promise<ApiItemWake | null> {
+    startWakeAfterAnswer(ref: string, itemRef: unknown, client: string, caller?: string): { wake: ApiItemWake | null; done: Promise<ApiItemWake | null> } {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
         const index = target.items.findIndex((i) => i.id === itemId)
         const item = target.items[index]
-        if (!item?.assignee || !item.answer) return null
-        const line = itemAnsweredLine(index + 1, item.text, item.answer.text)
+        if (!item?.assignee || !item.answer) return { wake: null, done: Promise.resolve(null) }
+        const pending: ChecklistAnswerWake = { status: 'pending', at: Date.now() }
+        this.deps.checklists.noteAnswerWake(target.id, itemId, pending, item.answer.at)
+        const done = this.finishWakeAfterAnswer(target.id, itemId, item, index + 1, client, caller).catch((error) => {
+            console.warn('[bots] wake after answer:', error)
+            return null
+        })
+        return { wake: this.describeWake(pending), done }
+    }
+
+    /** startWakeAfterAnswer, waited for (tests and callers that want the outcome). */
+    wakeAfterAnswer(ref: string, itemRef: unknown, client: string, caller?: string): Promise<ApiItemWake | null> {
+        return this.startWakeAfterAnswer(ref, itemRef, client, caller).done
+    }
+
+    private describeWake(wake: ChecklistAnswerWake): ApiItemWake {
+        return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
+    }
+
+    private async finishWakeAfterAnswer(checklistId: string, itemId: string, item: ChecklistItem, n: number, client: string, caller?: string): Promise<ApiItemWake | null> {
+        if (!item.assignee || !item.answer) return null
+        const line = itemAnsweredLine(n, item.text, item.answer.text)
         let wake: ChecklistAnswerWake
         try {
             if (item.assignee.kind === 'bot') {
@@ -1647,8 +1668,8 @@ export class ControlApiService {
             const note = error instanceof ControlApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error)
             wake = { status: 'failed', ...(item.assignee.kind === 'session' ? { sessionId: item.assignee.id } : {}), note, at: Date.now() }
         }
-        this.deps.checklists.noteAnswerWake(target.id, itemId, wake)
-        return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
+        this.deps.checklists.noteAnswerWake(checklistId, itemId, wake, item.answer.at)
+        return this.describeWake(wake)
     }
 
     checkRole(value: unknown): SessionWorkRole | null {

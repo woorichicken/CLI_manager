@@ -46,6 +46,8 @@ interface Harness {
     resumed: Array<[string, string, string | undefined]>
     sendError: { value: ControlApiError | null }
     openResult: { value: { terminalStarted: boolean; promptSent: boolean; note?: string } }
+    exited: Set<string>
+    closed: string[]
 }
 
 function harness(): Harness {
@@ -56,6 +58,9 @@ function harness(): Harness {
     const resumed: Array<[string, string, string | undefined]> = []
     const sendError = { value: null as ControlApiError | null }
     const openResult = { value: { terminalStarted: true, promptSent: true } as { terminalStarted: boolean; promptSent: boolean; note?: string } }
+    const exited = new Set<string>()
+    const closed: string[] = []
+    let bots: BotService
     const deps: BotServiceDeps = {
         root: () => root,
         sessions: () => sessions,
@@ -80,9 +85,17 @@ function harness(): Harness {
             const session = sessions.find((s) => s.id === sessionId)!
             if (bot) session.bot = bot
             else delete session.bot
+        },
+        exited: (sessionId) => exited.has(sessionId),
+        close: (sessionId) => {
+            const index = sessions.findIndex((s) => s.id === sessionId)
+            bots.noteSession(sessions[index])
+            sessions.splice(index, 1)
+            closed.push(sessionId)
         }
     }
-    return { root, bots: new BotService(deps), sessions, opened, sent, resumed, sendError, openResult }
+    bots = new BotService(deps)
+    return { root, bots, sessions, opened, sent, resumed, sendError, openResult, exited, closed }
 }
 
 test.describe('T570 bots', () => {
@@ -204,6 +217,22 @@ test.describe('T570 bots', () => {
         expect(h2.opened[0].prompt).toBe(withBotPreamble('ag', 'go'))
     })
 
+    test('wake: a bot session whose shell has exited is closed (its conversation kept) and the bot resumed in a new one', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'lead' })
+        h.sessions.push({ id: 's-dead', bot: 'lead', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'cldy' })
+        h.exited.add('s-dead')
+        const woke = await h.bots.wake('lead', 'morning', 'autocron', { client: 'autocron' })
+        expect(h.closed).toEqual(['s-dead'])
+        expect(h.sent).toEqual([])
+        expect(woke).toEqual({ status: 'resumed', sessionId: 's-open-1', promptSent: true })
+        expect(h.opened[0]).toMatchObject({ command: `cldy --resume ${CONVERSATION}`, prompt: 'morning' })
+        expect(readBotSession(path.join(h.root, 'lead'))).toMatchObject({ conversationId: CONVERSATION })
+        // a live session is not closed
+        expect(await h.bots.wake('lead', 'again', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 's-open-1' })
+        expect(h.closed).toEqual(['s-dead'])
+    })
+
     test('one session per bot; the mark clears; a bot session keeps its conversation in its home', () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
@@ -305,7 +334,12 @@ test.describe('T570 bots', () => {
         const id = made.checklist.id
         api.updateChecklistItem(id, 1, { ask: { text: 'Which one?', replies: ['A', 'B'] } })
         api.answerChecklistItem(id, 1, 'B,\nthe one by the sea', 't570')
-        const wake = await api.wakeAfterAnswer(id, 1, 't570')
+        const started = api.startWakeAfterAnswer(id, 1, 't570')
+        // the answer returns at once: the wake is pending, on the item too, until the bot's session is up
+        expect(started.wake).toMatchObject({ status: 'pending', sessionId: null })
+        expect(api.getChecklist(id).items[0].answer).toMatchObject({ wake: { status: 'pending' } })
+        expect(h.opened).toEqual([])
+        const wake = await started.done
         expect(wake).toMatchObject({ status: 'opened', sessionId: 's-open-1', note: null })
         expect(h.opened[0].prompt).toBe(withBotPreamble('ops', '[Item #1 «Pick a venue» answered] B, the one by the sea'))
         expect(api.getChecklist(id).items[0].answer).toMatchObject({ text: 'B,\nthe one by the sea', wake: { status: 'opened', sessionId: 's-open-1' } })
@@ -338,8 +372,15 @@ test.describe('T570 bots', () => {
         }
         const answered = await call('checklist_answer', { checklist: id, item: 1, text: '200' })
         expect(answered.isError).toBe(false)
-        expect(JSON.parse(answered.text).wake).toMatchObject({ status: 'typed', sessionId: 's-open-1' })
+        expect(JSON.parse(answered.text).wake).toMatchObject({ status: 'pending' })
+        await expect.poll(() => api.getChecklist(id).items[0].answer?.wake?.status).toBe('typed')
         expect(h.sent.at(-1)).toEqual({ sessionId: 's-open-1', text: '[Item #1 «Pick a venue» answered] 200' })
+
+        // a wake that finishes after the item was answered again does not land on the newer answer
+        const store = checklists
+        const item = store.list()[0].items[0]
+        expect(store.noteAnswerWake(id, item.id, { status: 'failed', note: 'late', at: Date.now() }, item.answer!.at - 1)).toBeNull()
+        expect(api.getChecklist(id).items[0].answer?.wake?.status).toBe('typed')
         const listed = await call('bot_list', {})
         expect(JSON.parse(listed.text).bots.map((b: { name: string }) => b.name)).toEqual(['ops'])
         expect((await call('bot_wake', { name: 'nobody', prompt: 'x' })).isError).toBe(true)

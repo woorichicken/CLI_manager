@@ -40,6 +40,10 @@ export interface BotServiceDeps {
     resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined): Promise<string>
     /** Writes `TerminalSession.bot` (null clears it) and tells the windows. */
     assign(sessionId: string, bot: string | null): void
+    /** The session's shell has exited — a lead left like that is closed and the bot woken in a new session. */
+    exited(sessionId: string): boolean
+    /** Closes a session the way the Control API does (its conversation reaches the home first — noteSession). */
+    close(sessionId: string): void
     /** New sessions are spawned by the main window, so it has to exist (Autocron's ensureMainWindow). */
     ensureWindow?(): Promise<void>
     now?(): number
@@ -54,7 +58,7 @@ const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
  * (`POST /v1/bots/:name/wake`, an Autocron job, an answered checklist item).
  *
  * Waking types into the bot's session when it has one (the Control API's input rules: a question on screen
- * refuses with 409 awaiting_input). Without one it opens a session in the bot's home: resuming the last
+ * refuses with 409 awaiting_input); a session whose shell has exited is closed first. Without one it opens a session in the bot's home: resuming the last
  * conversation from `.climanager/session.json`, or a new conversation whose first message starts with the
  * bot preamble. Wakes of one bot run one at a time, so two at once never open two sessions.
  */
@@ -155,7 +159,12 @@ export class BotService {
 
     private async wakeNow(bot: string, prompt: string, why: BotWakeWhy, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
         console.log(`[bots] wake ${bot} (${why}, ${origin.client})`)
-        const live = this.sessionOf(bot)
+        let live = this.sessionOf(bot)
+        if (live && this.deps.exited(live.id)) {
+            console.log(`[bots] ${bot}'s session ${live.id} has exited — closing it to open a new one`)
+            this.deps.close(live.id)
+            live = this.sessionOf(bot)
+        }
         if (live) {
             const submitted = await this.deps.send(live.id, prompt, origin.client, origin.caller)
             return {

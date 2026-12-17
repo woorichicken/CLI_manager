@@ -616,9 +616,9 @@ export class ControlApiServer {
                     caller
                 )
             })),
-            route('POST', '/v1/checklists/:checklist/items/:item/answer', async ({ params, body, client, caller }) => {
+            route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client, caller }) => {
                 service.answerChecklistItem(params.checklist, params.item, body.text, client)
-                const wake = await service.wakeAfterAnswer(params.checklist, params.item, client, caller)
+                const { wake } = service.startWakeAfterAnswer(params.checklist, params.item, client, caller)
                 return { checklist: service.getChecklist(params.checklist), wake }
             }),
             route('GET', '/v1/checklist-items', ({ query }) => {

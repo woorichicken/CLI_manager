@@ -17,7 +17,9 @@ import { REPO_ROOT, LaunchResult, closeApp, launchAppWithWorkspaces, toggleSideb
  * 4. A question on screen (`ASK`, woken over the API): the next run is recorded failed, with the reason.
  * 5. The session closed: its conversation is in the bot's `.climanager/session.json`; a wake resumes it
  *    (`ARGS: --resume <id>`).
- * 6. A needs_you item assigned to the bot, answered: the bot's session gets «[Item #1 «Pick» answered] blue».
+ * 6. A needs_you item assigned to the bot, answered: the answer returns at once with the wake `pending`; the bot's
+ *    session then gets «[Item #1 «Pick» answered] blue» and the answer's wake reads `typed`.
+ * 7. The bot's shell exited: a wake closes that session and resumes the bot in a new one (no 409).
  */
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
@@ -169,8 +171,24 @@ test.describe('T571 bot wake', () => {
         expect((await api('POST', `/v1/checklists/${checklistId}/items/1`, { ask: { text: 'Which colour?', replies: ['blue', 'red'] } })).status).toBe(200)
         const answered = await api('POST', `/v1/checklists/${checklistId}/items/1/answer`, { text: 'blue' })
         expect(answered.status).toBe(200)
-        expect(answered.json.wake).toMatchObject({ status: 'typed', sessionId: resumedId })
-        expect(answered.json.checklist.items[0].answer.wake).toMatchObject({ status: 'typed', sessionId: resumedId })
+        // answered at once; the wake is pending until it is typed
+        expect(answered.json.wake).toMatchObject({ status: 'pending' })
+        expect(answered.json.checklist.items[0].answer.wake).toMatchObject({ status: 'pending' })
+        await expect.poll(async () => (await api('GET', `/v1/checklists/${checklistId}`)).json.checklist.items[0].answer.wake, { timeout: 30_000 })
+            .toMatchObject({ status: 'typed', sessionId: resumedId })
         await expect.poll(() => outputOf(resumedId), { timeout: 30_000 }).toContain('ANSWER[2]: [Item #1 «Pick» answered] blue')
+
+        // 7. its shell exited (the agent quit, then the shell): a wake closes it and resumes the bot in a new session
+        await api('POST', `/v1/sessions/${resumedId}/input`, { keys: ['ctrl-c'] })
+        await expect.poll(() => outputOf(resumedId), { timeout: 15_000 }).toMatch(/[%$#]\s*$/m)
+        await api('POST', `/v1/sessions/${resumedId}/input`, { text: 'exit', force: true })
+        await expect.poll(async () => (await api('GET', `/v1/sessions/${resumedId}`)).json.state, { timeout: 15_000 }).toBe('exited')
+        const after = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'still there?' })
+        expect(after.status).toBe(200)
+        expect(after.json).toMatchObject({ status: 'resumed', promptSent: true })
+        expect(after.json.sessionId).not.toBe(resumedId)
+        expect(sessionsIn(c.userDataDir).some((s) => s.id === resumedId)).toBe(false)
+        expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).map((s) => s.id)).toEqual([after.json.sessionId])
+        await expect.poll(() => outputOf(after.json.sessionId), { timeout: 30_000 }).toContain('ANSWER[1]: still there?')
     })
 })

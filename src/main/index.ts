@@ -1054,6 +1054,8 @@ const botService: BotService = new BotService({
     },
     resumeCommand: (agent, id, command) => agentResumeCommand(agent, id, command),
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
+    exited: (sessionId) => terminalMirror.hasExited(sessionId),
+    close: (sessionId) => void controlApiService.closeSession(sessionId),
     ensureWindow: () => ensureMainWindowForCron()
 })
 const cronService: CronService = new CronService({
@@ -4786,7 +4788,13 @@ app.whenReady().then(async () => {
     ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown) => {
         const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app'))
         // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
-        if (answered.ok) void controlApiService.wakeAfterAnswer(String(id), String(itemId), 'app').catch((error) => console.warn('[bots] wake after answer:', error))
+        if (answered.ok) {
+            try {
+                controlApiService.startWakeAfterAnswer(String(id), String(itemId), 'app')
+            } catch (error) {
+                console.warn('[bots] wake after answer:', error)
+            }
+        }
         return answered
     })
     ipcMain.handle('list-bots', () => {
