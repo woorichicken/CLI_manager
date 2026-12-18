@@ -84,20 +84,31 @@ test.describe('T560 Settings footer Save and icon names', () => {
         await expect(dialog(page)).toHaveCount(0)
         await expect.poll(() => stored(userDataDir), { timeout: 5_000 }).toEqual({ mode: 'fixed', name: 'night' })
 
-        // a bad name: nothing saved, Settings stays on Agents and says why
+        // a bad name: nothing saved, Settings comes back to Agents with the name field in view and says why
         await openAgents(page)
         await page.getByTestId('local-claude-account-name').fill('x;rm')
         await dialog(page).getByTestId('settings-category-general').click()
         await footerSave(page).click()
         await expect(dialog(page)).toHaveCount(1)
         await expect(page.getByTestId('local-claude-account-error')).toContainText('Not saved')
+        await expect(page.getByTestId('local-claude-account-name')).toBeFocused()
+        await expect(page.getByTestId('local-claude-account-name')).toBeInViewport()
+        await expect(page.getByTestId('local-claude-account-error')).toBeInViewport()
+        // moving away and back does not pull the focus again
+        await dialog(page).getByTestId('settings-category-general').click()
+        await dialog(page).getByTestId('settings-category-agents').click()
+        await expect(page.getByTestId('local-claude-account-name')).not.toBeFocused()
         await expect(page.getByTestId('local-claude-account-name')).toHaveValue('x;rm')
         expect(stored(userDataDir)).toEqual({ mode: 'fixed', name: 'night' })
 
         // Cancel drops the edit: the next open shows what is saved
         await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click()
         await expect(dialog(page)).toHaveCount(0)
-        await openAgents(page)
+        await page.locator('button[title^="Settings"]').first().click()
+        await dialog(page).getByTestId('settings-category-agents').click()
+        // read at once, not retried: the reopened window must not flash the old edit or its error first
+        expect(await page.getByTestId('local-claude-account-error').count()).toBe(0)
+        expect(await page.getByTestId('local-claude-account-name').inputValue().catch(() => '')).not.toBe('x;rm')
         await expect(page.getByTestId('local-claude-account-name')).toHaveValue('night')
         await expect(page.getByTestId('local-claude-account-error')).toHaveCount(0)
 

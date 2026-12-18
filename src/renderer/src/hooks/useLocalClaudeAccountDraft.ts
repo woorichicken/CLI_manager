@@ -4,6 +4,7 @@ import type { LocalClaudeAccountView } from '../../../shared/localClaudeAccount'
 const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 export const ACCOUNT_NAME_RULE = 'A name is letters, digits, - and _ (at most 64).'
 const NOT_SAVED = 'Not saved: a name is letters, digits, - and _ (at most 64).'
+const NOT_SAVED_FAILED = 'Not saved: the app could not store the account. Try Save again.'
 
 export interface LocalClaudeAccountDraft {
     saved: LocalClaudeAccountView | null
@@ -15,16 +16,18 @@ export interface LocalClaudeAccountDraft {
     nameOk: boolean
     changed: boolean
     error: string | null
-    /** Saves the edit if there is one. False when it was not saved — the error says why. */
+    revealRequest: number
+    reveal: () => void
+    revealed: () => void
     save: () => Promise<boolean>
 }
 
-/** The Settings window's edit of «Claude account on this Mac»: it lives as long as the window, so the footer Save carries it too. */
 export function useLocalClaudeAccountDraft(isOpen: boolean): LocalClaudeAccountDraft {
     const [saved, setSaved] = useState<LocalClaudeAccountView | null>(null)
     const [mode, setMode] = useState<'none' | 'fixed'>('none')
     const [name, setName] = useState('')
     const [error, setError] = useState<string | null>(null)
+    const [revealRequest, setRevealRequest] = useState(0)
 
     const take = (view: LocalClaudeAccountView): void => {
         setSaved(view)
@@ -37,6 +40,9 @@ export function useLocalClaudeAccountDraft(isOpen: boolean): LocalClaudeAccountD
         if (!isOpen) return
         let cancelled = false
         setSaved(null)
+        setMode('none')
+        setName('')
+        setError(null)
         void window.api.getLocalClaudeAccount().then((view) => { if (!cancelled) take(view) }).catch(() => { if (!cancelled) take({ mode: 'none' }) })
         const stop = window.api.onLocalClaudeAccountChanged(take)
         return () => {
@@ -55,12 +61,16 @@ export function useLocalClaudeAccountDraft(isOpen: boolean): LocalClaudeAccountD
             setError(NOT_SAVED)
             return false
         }
-        const result = await window.api.setLocalClaudeAccount(mode === 'fixed' ? { mode: 'fixed', name: trimmed } : { mode: 'none' })
-        if (result.ok) {
-            take(result.view)
-            return true
+        try {
+            const result = await window.api.setLocalClaudeAccount(mode === 'fixed' ? { mode: 'fixed', name: trimmed } : { mode: 'none' })
+            if (result.ok) {
+                take(result.view)
+                return true
+            }
+            setError(NOT_SAVED)
+        } catch {
+            setError(NOT_SAVED_FAILED)
         }
-        setError(NOT_SAVED)
         return false
     }
 
@@ -74,6 +84,9 @@ export function useLocalClaudeAccountDraft(isOpen: boolean): LocalClaudeAccountD
         nameOk,
         changed,
         error,
+        revealRequest,
+        reveal: () => setRevealRequest((n) => n + 1),
+        revealed: () => setRevealRequest(0),
         save
     }
 }

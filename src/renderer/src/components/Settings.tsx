@@ -248,6 +248,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         if (claudeAccount.changed && !claudeAccount.nameOk) {
             void claudeAccount.save()
             setActiveCategory('agents')
+            claudeAccount.reveal()
             return
         }
         // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
@@ -259,6 +260,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         onSave?.({ ...settingsNowRef.current, loopDetection: loopNowRef.current })
         if (!(await claudeAccount.save())) {
             setActiveCategory('agents')
+            claudeAccount.reveal()
             return
         }
         onClose()
