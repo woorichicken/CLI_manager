@@ -3,7 +3,7 @@ description: When a merged change needs work outside this repository that must w
 authority: The list of work that waits for an app release, and what to do once it ships
 status: active
 owner: maintainer
-last-reviewed: 2026-12-17
+last-reviewed: 2026-12-18
 ---
 
 # Release todos — work that waits for the release
@@ -29,37 +29,10 @@ whose version has shipped, then deletes them in a commit that says what was done
 
 ## Open
 
-- **Teach `clim` session notices** (branch `feat/session-notices-1216`, decision 0025)
-  - **Waits for**: the release that carries `GET /v1/notices` (answers 200 with `notices`; an older app answers 404 `no_route`).
-  - **Do**: in the MacBook skills repo `~/skills/macbook-cc` (the Mac mini only pulls), make the patch again on its latest `main` — the old one (`~/Downloads/_batches/clim-notice-1216/skills-clim-notices.patch`) conflicts in `clim.mjs` and `clim.test.mjs` since `clim settings` (13591cfd). It adds `clim notices` · `clim notice new|list|release|rm|mine` with the minimum app version in its help, and one line to `prompts/session-policy.md`. `SKILL.md` is at 14,925 of 15,000 characters, so shorten another line or move one to `references/app.md` before adding the notice line (`check-skill-size` refuses otherwise). Run `node --test climanager-session/scripts/clim.test.mjs`. The public copy (woorichicken/climanager-session) follows that skill's `references/release.md`.
-  - **Not before**: an older app answers 404, and the session-policy line would tell every session to call a route it does not have.
-
-- **Teach `clim --on <host> <command>`** (branch `feat/remote-api-forward-1217`, decision 0005 amended 2026-12-17)
-  - **Waits for**: the release that carries `ANY /v1/hosts/:host/api/…` (an older app answers `404 no_route` with `/v1/hosts/` in its message).
-  - **Do**: in the skills repo, apply `~/Downloads/_batches/bots-talk-1217/patches/pr4-clim.patch` (made on `530c4dac`; `git apply --check` was clean then — remake it on a newer `main` if not). It adds `--on <host>` (anywhere on the line — Orca's `--on <server>`, never `open … --host`, which opens a tmux session there) that prefixes every call with `/v1/hosts/<host>/api`, its usage line (app 1.53+ — set the real version), hints for `remote_api_off` · `ssh_failed` · `remote_token_rejected` · `remote_timeout` · `forwarded_call`, and four tests (`node --test climanager-session/scripts/clim.test.mjs`). Say in SKILL.md, where `--host` is, that `--on` and `open --host` are different things. Sync the public copy the way that skill says.
-  - **Not before**: an older app answers 404 to every `clim --on …`.
-
-- **Teach `clim` the settings API** (branch `feat/settings-api-1216`, rule 2026-12-16)
-  - **Waits for**: the release that carries `GET /v1/settings` (answers 200 with `keys`; an older app answers 404 `no_route`).
-  - **Do**: in the skills repo `climanager-session/scripts/clim.mjs`, add `clim settings` (GET) and `clim settings set <key>=<json> …` (PATCH), with the minimum app version in its help; mention it in that SKILL.md where `other-macs` and `claude-account` are. Sync the public copy the way that skill says.
-  - **Not before**: an older app answers 404 to `/v1/settings`.
-
-- **Publish the `climanager-session` skill's other-Macs commands** (PR #339, decision 0024)
-  - **Waits for**: the release that carries `GET /v1/sessions-from-other-macs` (1.49.0).
-  - **Do**: push the skills repo commits `ed4bd9b` (`clim other-macs`, `hosts --cli-manager|--tmux`) · `ecdd832` (hosts edit/remove reach the person's hosts) and sync the public copy the way that skill says (`OTHER_MACS_MIN_APP` is `[1, 49, 0]`). Then on the Mac mini: update the app → `clim other-macs on` → on the MacBook `clim hosts edit <mini> --cli-manager` → `clim hosts check` → open a real session and turn the MacBook off (0024 slice 5).
-  - **Not before**: an older app answers 404 to `/v1/sessions-from-other-macs`.
-
-- **Publish `clim other-macs` and `clim hosts … --cli-manager|--tmux`** (decision 0024, branch `feat/main-server-1208`)
-  - **Waits for**: the release that carries `GET /v1/sessions-from-other-macs` — `GET /v1/hosts` answers with a `runsCliManager` field.
-  - **Do**: in the skills repo, check `OTHER_MACS_MIN_APP` in `climanager-session/scripts/clim.mjs` equals the released version (written as
-    1.49.0), then push its local commit (clim.mjs + clim.test.mjs) and sync the public copy the way that skill says.
-  - **Not before**: an older app drops `runsCliManager` silently, so the gate must name the version that really has it.
-
-- **Publish the `climanager-plugin` skill's panel-feedback section** (PR #324, plugin panel feedback)
-  - **Waits for**: the release that carries `GET /v1/plugins/:id/feedback` — `GET /v1/plugins` answers with a `feedback` field on each plugin.
-  - **Do**: push the skills repo commits `a1a1e05` · `2c41b07` (「피드백 읽고 처리하는 순서」 + the manifest copy's `feedback` field) and sync its public
-    copy the way that skill says; add «Panel feedback» to the website's `/docs/plugins` (button, `"feedback"` field, `feedback.open()`, the three routes).
-  - **Not before**: the installed app answers 404 to the feedback routes, and the skill's `manifest.test.mjs` fails against a repo without the field.
+- **Finish the other-Macs move on the Mac mini** (PR #339, decision 0024 slice 5 — the skill side shipped with 1.53)
+  - **Waits for**: the Mac mini's CLI Manager updated to 1.53.0 (`clim --on "Mac mini" doctor` answered 1.52.0 on 2026-12-18).
+  - **Do**: on the Mac mini update the app; `other-macs` is already on there and the MacBook's `Mac mini` host already has `--cli-manager` (`clim hosts check "Mac mini"` → «ready to take this Mac's sessions»). Then open a real session for that host from the MacBook and turn the MacBook off — the session must keep running on the Mac mini.
+  - **Not before**: the person is at both Macs; turning the MacBook off is theirs.
 
 - **Check ⌘+ / ⌘- / ⌘0 inside an HTML document with the real keyboard** (fb-1128 5c6ddf8f, branch `fix/fb-1128-composer`)
   - **Waits for**: the release that carries the document zoom.
@@ -70,9 +43,9 @@ whose version has shipped, then deletes them in a commit that says what was done
     has to send the keydown up (one line in decision 0013) — then reopen 5c6ddf8f.
   - **Not before**: an older app has no document zoom at all.
 
+
 - **Check the cookie encryption fuse on the real package** (PR #390, decision 0026 — `electronFuses.enableCookieEncryption`)
-  - **Waits for**: the first release built after #390 (`electron-builder.yml` has `electronFuses`).
-  - **Do**: on the signed, notarized `release/mac-arm64/CLI Manager.app`, run `npx @electron/fuses read --app "release/mac-arm64/CLI Manager.app"` and see `EnableCookieEncryption is Enabled` (only that fuse changed — `RunAsNode` stays on, the terminal daemon and plugins use `ELECTRON_RUN_AS_NODE`).
+  - **Waits for**: done for the fuse itself — the installed 1.53.0 reads `EnableCookieEncryption is Enabled`, `RunAsNode` Enabled (2026-12-18). Two checks need a person.
   - **Do**: on the first launch of that build (the real Keychain, not `--use-mock-keychain`), note whether macOS asks about «CLI Manager Safe Storage»; if it asks, say so in the release notes.
   - **Do**: update from the previous release with a signed-in Browser tab and other app cookies in place, and check they still read after the update (an unencrypted cookie stays readable; only going back to an older build loses them).
   - **Not before**: an unpackaged or unsigned build has no fuse, so none of these show anything there.
