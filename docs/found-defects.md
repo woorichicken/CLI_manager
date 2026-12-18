@@ -23,6 +23,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 
 ---
 
+### 🐛 Browser 탭 CDP — Playwright `connectOverCDP` 가 `Browser.setDownloadBehavior` 거절에서 연결 자체가 실패한다
+- Date: 2026-12-18
+- Where: `src/main/browser/cdp/cdpProxy.ts` `REFUSED_CDP_METHODS`(12-17 보안 리뷰) ↔ [`decisions/0026`](decisions/0026-browser-tab-in-its-own-partition.md) 「— or Playwright `connectOverCDP`」.
+- What: Playwright 의 `connectOverCDP(<endpoint>)` 는 기본 맥락을 세우며 `Browser.setDownloadBehavior` 를 보내고, proxy 가 그것을 거절해 `Protocol error (Browser.setDownloadBehavior): … not available on an in-app Browser tab.` 로 끝난다(12-18 맥북에서 앱 + 탭 하나로 재현). Playwright 를 쓰는 agent-browser 0.8.4 에 `--cdp <endpoint>` 를 줘도 같은 이유로 「Failed to connect via CDP」. 자체 CDP 클라이언트인 agent-browser 0.45.1(`AGENT_BROWSER_CDP`)은 붙는다(T487). 거절을 풀지(적용 없이 성공으로 답하기 등) 결정 문구를 고칠지는 정하지 않았다 — T487:280 이 거절을 지킨다.
+- Surfaced by: release-153-blockers(T487 agent-browser 케이스).
+
 ### 🐛 T421 첫 시험 — origin/main(1fc6708b)에서도 `terminalStarted` 가 false 로 실패한다
 - Date: 2026-12-18
 - Where: `tests/terminal/t421-remote-daemon-sessions.spec.ts:109`.
