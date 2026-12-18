@@ -55,6 +55,11 @@ interface Harness {
     closed: string[]
 }
 
+/** Sessions as main gives them to BotService: a bot's session stored in its home workspace unless the test placed it elsewhere. */
+function atHome(root: string, list: BotSessionInfo[]): BotSessionInfo[] {
+    return list.map((s) => (s.bot && s.workspacePath === undefined ? { ...s, workspacePath: path.join(root, s.bot) } : s))
+}
+
 function harness(): Harness {
     const root = tempDir()
     const sessions: BotSessionInfo[] = []
@@ -68,7 +73,7 @@ function harness(): Harness {
     let bots: BotService
     const deps: BotServiceDeps = {
         root: () => root,
-        sessions: () => sessions,
+        sessions: () => atHome(root, sessions),
         itemCounts: () => ({ open: 0, needsYou: 0 }),
         send: async (sessionId, text, _client, _caller, guard) => {
             if (sendError.value) throw sendError.value

@@ -60,6 +60,11 @@ interface Harness {
     openStarted: { value: boolean }
 }
 
+/** Sessions as main gives them to BotService: a bot's session stored in its home workspace unless the test placed it elsewhere. */
+function atHome(root: string, list: BotSessionInfo[]): BotSessionInfo[] {
+    return list.map((s) => (s.bot && s.workspacePath === undefined ? { ...s, workspacePath: path.join(root, s.bot) } : s))
+}
+
 function harness(): Harness {
     const root = tempDir()
     const sessions: BotSessionInfo[] = []
@@ -69,7 +74,7 @@ function harness(): Harness {
     const openStarted = { value: true }
     const deps: BotServiceDeps = {
         root: () => root,
-        sessions: () => sessions,
+        sessions: () => atHome(root, sessions),
         itemCounts: () => ({ open: 0, needsYou: 0 }),
         send: async (sessionId, text) => (sent.push({ sessionId, text }), true),
         open: async (input) => {
@@ -122,6 +127,24 @@ test.describe('T614 BotService.open', () => {
         expect(await h.bots.open('ops', { client: 't614' })).toEqual({ sessionId: 's-open-1', status: 'opened' })
         expect(h.opened[0]).toMatchObject({ command: 'codex -m o3', prompt: '', preamble: true })
         expect(h.sessions[0].botPreamble).toBe(true)
+    })
+
+    test('round 3: a session marked for the bot outside its home is not its session — asleep; open and wake make one in the home', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 'elsewhere', bot: 'ops', workspacePath: '/p/elsewhere' })
+        expect(h.bots.view('ops').sessionId).toBeNull()
+        expect(await h.bots.open('ops', { client: 't614' })).toEqual({ sessionId: 's-open-1', status: 'opened' })
+        expect(h.opened[0]).toMatchObject({ path: path.join(h.root, 'ops') })
+        expect(await h.bots.wake('ops', 'hi', 'api', { client: 't614' })).toMatchObject({ status: 'typed', sessionId: 's-open-1' })
+        expect(h.sent).toEqual([{ sessionId: 's-open-1', text: 'hi' }])
+        // a session marked for it in another folder under the bots folder is not it either
+        const g = harness()
+        createBotHome(g.root, { name: 'ops' })
+        g.sessions.push({ id: 'old', bot: 'ops', workspacePath: path.join(g.root, 'other') })
+        await g.bots.wake('ops', 'go', 'api', { client: 't614' })
+        expect(g.sent).toEqual([])
+        expect(g.opened).toHaveLength(1)
     })
 
     test('a session whose shell has exited is closed and a new one opened', async () => {
@@ -246,7 +269,7 @@ test.describe('T614 one bot, one session', () => {
             remoteHosts: () => [],
             bots: () => h.bots
         } as unknown as ControlApiDeps)
-        h.deps.sessions = () => ((data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[]).concat(h.sessions)
+        h.deps.sessions = () => atHome(h.root, ((data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[]).concat(h.sessions))
         const call = async (name: string, args: Record<string, unknown>) => {
             const parsed = (await handleMcpBody(api, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), '1.0', 't614', new AbortController().signal)) as { result: { content: Array<{ text: string }>; isError?: boolean } }
             return { text: parsed.result.content[0].text, isError: parsed.result.isError === true }
@@ -363,6 +386,8 @@ interface ChatSetup {
     typed: string[]
     deps: ConversationServiceDeps
     lane: Lane
+    claudeDir: string
+    cwd: string
 }
 
 /** A bot session 'bot' of «ops» in its home; `owed` — a new conversation (TerminalSession.botPreamble). */
@@ -406,7 +431,7 @@ async function chatSetup(options: { owed?: boolean; transcript?: Array<{ role: '
     }
     const service = new ConversationService(deps)
     it.started.value = () => service.holdsPersonWords('bot')
-    return { service, typed: it.submitted, deps, lane: it }
+    return { service, typed: it.submitted, deps, lane: it, claudeDir, cwd }
 }
 
 test.describe('T614 the preamble goes once per new conversation, on the first message typed', () => {
@@ -514,7 +539,7 @@ test.describe('T614 the preamble goes once per new conversation, on the first me
             const h = harness()
             createBotHome(h.root, { name: 'ops' })
             const chat = await chatSetup()
-            h.deps.sessions = () => (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[]
+            h.deps.sessions = () => atHome(h.root, (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[])
             h.deps.send = async (sessionId, text, client, caller, guard) => {
                 const result = await chat.lane.api.sendInput(sessionId, { text, submit: true, client, refuseDraft: true, botPreamble: true, ...(guard.stillWanted ? { stillWanted: guard.stillWanted } : {}) })
                 return result.submitted !== false
@@ -548,13 +573,40 @@ test.describe('T614 the preamble goes once per new conversation, on the first me
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         const chat = await chatSetup({ bots: () => h.bots })
-        h.deps.sessions = () => (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[]
+        h.deps.sessions = () => atHome(h.root, (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[])
         chat.lane.stored().cliSessionId = CONVERSATION
         const file = path.join(h.root, 'ops', '.climanager', 'session.json')
         h.bots.noteSession(chat.lane.stored())
         expect(fs.existsSync(file)).toBe(false)
         await chat.service.send('bot', 'first')
         expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ agent: 'claude', conversationId: CONVERSATION })
+    })
+
+    test('round 3: a `/` command after the first message went from the terminal: sent as written, the mark goes, the conversation is kept', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        const chat = await chatSetup({ bots: () => h.bots, transcript: [{ role: 'user', text: 'typed in the terminal' }, { role: 'assistant', text: 'ok' }] })
+        expect((await chat.service.send('bot', '/model sonnet')).status).toBe('sent')
+        expect(chat.typed).toEqual(['/model sonnet'])
+        expect(chat.lane.stored().botPreamble).toBeUndefined()
+        expect(JSON.parse(fs.readFileSync(path.join(h.root, 'ops', '.climanager', 'session.json'), 'utf8'))).toMatchObject({ conversationId: CONVERSATION })
+    })
+
+    test('round 3: reading the conversation for the person\'s words tells an open Chat what it read', async () => {
+        const chat = await chatSetup({ transcript: [] })
+        const revisions: number[] = []
+        chat.deps.onChange = (_id, revision) => void revisions.push(revision)
+        chat.service.subscribe('bot')
+        try {
+            expect(chat.service.holdsPersonWords('bot')).toBe(false)
+            const before = revisions.length
+            const file = path.join(chat.claudeDir, 'projects', claudeProjectSlug(chat.cwd), `${CONVERSATION}.jsonl`)
+            fs.appendFileSync(file, JSON.stringify({ type: 'user', uuid: 'u-new', parentUuid: null, timestamp: '2026-12-18T10:01:00.000Z', sessionId: CONVERSATION, cwd: chat.cwd, message: { role: 'user', content: 'typed in the terminal' } }) + '\n')
+            expect(chat.service.holdsPersonWords('bot')).toBe(true)
+            expect(revisions.length).toBeGreaterThan(before)
+        } finally {
+            chat.service.unsubscribe('bot')
+        }
     })
 
     test('a conversation that already has the person\'s words (typed in the terminal) owes none, and the mark goes', async () => {

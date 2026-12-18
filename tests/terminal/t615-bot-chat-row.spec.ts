@@ -432,7 +432,8 @@ test.describe('T615 a bot is one row you talk to', () => {
             ;(globalThis as Record<string, unknown>).__t615OpenBot = original
             ;(globalThis as Record<string, unknown>).__t615OpensDone = 0
             handlers.set('open-bot', async (...args: unknown[]) => {
-                await new Promise((resolve) => setTimeout(resolve, 2500))
+                const delays = ((globalThis as Record<string, unknown>).__t615Delays ?? {}) as Record<string, number>
+                await new Promise((resolve) => setTimeout(resolve, delays[String(args[1])] ?? 2500))
                 try {
                     return await original(...args)
                 } finally {
@@ -440,6 +441,9 @@ test.describe('T615 a bot is one row you talk to', () => {
                 }
             })
         })
+        const setDelays = (delays: Record<string, number>): Promise<void> => c.app.evaluate((_electron, given) => {
+            ;(globalThis as Record<string, unknown>).__t615Delays = given
+        }, delays)
         const opensDone = (): Promise<number> => c.app.evaluate(() => (globalThis as unknown as Record<string, number>).__t615OpensDone)
         expect((await api('POST', '/v1/sessions/hid-own/focus')).status).toBe(200)
         await expect.poll(visibleSession).toBe('hid-own')
@@ -458,12 +462,43 @@ test.describe('T615 a bot is one row you talk to', () => {
         await expect.poll(opensDone, { timeout: 30_000 }).toBe(2)
         await page.waitForTimeout(1000)
         expect.soft(await visibleSession()).toBe('t615r-person')
-        // round 2, 1–2: bot rows A → B → A quickly — the last press wins, whatever ends first
+        // round 3, 6: bot row A (slow) then B (quick) — B shows when it answers; A's later answer changes nothing
+        await setDelays({ slow: 3500, hid: 0 })
+        await press('slow').click()
+        await press('hid').click()
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(3)
+        await expect.poll(visibleSession, { timeout: 10_000 }).toBe('hid-own')
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(4)
+        await page.waitForTimeout(1000)
+        expect.soft(await visibleSession()).toBe('hid-own')
+        // and A → B → A: the last press wins, whatever ends first
         await press('slow').click()
         await press('hid').click()
         await press('slow').click()
-        await expect.poll(opensDone, { timeout: 30_000 }).toBe(5)
-        await expect.poll(visibleSession, { timeout: 10_000 }).toBe(botSession('slow').id).catch(softly)
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(7)
+        await page.waitForTimeout(1000)
+        expect.soft(await visibleSession()).toBe(botSession('slow').id)
+        await setDelays({})
+        // round 3, 2: a page tab in front, closed while an open is on its way — the session under it stays
+        await personRow().click()
+        await expect.poll(visibleSession).toBe('t615r-person')
+        await page.keyboard.press('Meta+Digit4')
+        await expect(page.locator('[data-board-page]')).toBeVisible()
+        await press('slow').click()
+        await page.keyboard.press('Meta+KeyW')
+        await expect(page.locator('[data-board-page]')).toHaveCount(0)
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(8)
+        await page.waitForTimeout(1000)
+        expect.soft(await visibleSession()).toBe('t615r-person')
+        // round 3, 3: ⌘, while an open is on its way — Settings in front, the session under it stays
+        await press('slow').click()
+        await page.keyboard.press('Meta+Comma')
+        await expect(page.locator('[data-settings-dialog]')).toBeVisible()
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(9)
+        await page.waitForTimeout(1000)
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-settings-dialog]')).toHaveCount(0)
+        expect.soft(await visibleSession()).toBe('t615r-person')
         await c.app.evaluate(({ ipcMain }) => {
             const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers
             handlers.set('open-bot', (globalThis as Record<string, unknown>).__t615OpenBot)
