@@ -47,6 +47,11 @@ is left pointing at the previous release, which is the safe state.
 | R2 (`R2_*`) | `.env.release` in the repo root — **gitignored**, loaded automatically |
 | `DATABASE_URL` (changelog) | Passed on the command line — the value lives in `~/Downloads/solhun-web-page/.env.local`, never in this repo |
 
+On the Mac minis the same values come from the 1Password `Agents` vault at run time through
+`clim-release-env` (items `CLI Manager release`, `CLI Manager release - DeveloperID.p12`,
+`CLI Manager - Apple 공증 앱 전용 암호`) — see `.claude/commands/release.md` "원격(맥미니)에서 돌릴 때".
+A new app-specific password goes into that item; the Mac minis read it on the next run.
+
 Nothing here belongs in a tracked file. `pnpm check:publish` fails the run if a credential-shaped
 string is ever committed.
 

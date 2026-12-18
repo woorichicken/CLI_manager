@@ -55,6 +55,156 @@ DATABASE_URL=... nohup sh -c 'node scripts/post-release.cjs --version X.Y.Z --no
 disown
 ```
 
+## 원격(맥미니)에서 돌릴 때
+
+맥미니(ssh `macmini-company` · `macmini-june`)에서도 같은 두 스크립트로 릴리즈한다. 한 번에 한 기계만 — 게시가 그 기계의 `main` 에 커밋·태그를 push 하므로
+다른 기계에서 동시에 돌면 둘째가 `local main is behind origin` 으로 멈춘다.
+
+ssh 로 들어가면 `~/.zshrc` 를 안 읽고 로그인 키체인이 잠겨 있다(0024 실측). 그래서 비밀값은 파일·셸 설정에 두지 않고, 명령마다 1Password `Agents` 볼트에서
+서비스 계정(`op-agent`, 기기마다 토큰 하나)으로 읽어 그 프로세스 환경에만 넣는다 — 래퍼 `~/.local/bin/clim-release-env`(아래가 원본):
+
+| 1Password `Agents` 항목 | 들어 있는 것 |
+| --- | --- |
+| `CLI Manager release` | `CSC_KEY_PASSWORD` · `APPLE_TEAM_ID` · `R2_*` 넷 · `VITE_DP_FEEDBACK_URL`·`_KEY` · `DATABASE_URL`(changelog) |
+| `CLI Manager release - DeveloperID.p12` (문서) | 서명 인증서 — 래퍼가 0600 임시 파일로 꺼내 `CSC_LINK` 로 준다. 만료 2027-02-01 |
+| `CLI Manager - Apple 공증 앱 전용 암호` | `APPLE_ID`(username) · `APPLE_APP_SPECIFIC_PASSWORD`(password) |
+
+래퍼는 p12 를 임시 키체인에도 넣는다(`release.cjs` 가 `security find-identity` 로 Developer ID 를 찾는다 — june 로그인 키체인엔 없다).
+끝나면 키체인 검색 목록을 되돌리고 임시 폴더를 지운다. `PYTHON_PATH=/usr/bin/python3`(회사 맥미니 Homebrew python 3.14.7)와 keg-only `libpq` 의 `psql` 도 맞춘다.
+
+```bash
+ssh macmini-company
+cd ~/Downloads/CLImanger && git pull --ff-only origin main
+clim-release-env --selftest                                          # ssh 세션에서 실제 서명(타임스탬프 포함)까지
+clim-release-env node scripts/release.cjs --check --skip-tests       # Preflight passed 여야 빌드한다
+
+nohup sh -c 'clim-release-env node scripts/release.cjs --version X.Y.Z --build > /tmp/build.log 2>&1; \
+  echo "EXIT=$?" >> /tmp/build.log' >/dev/null 2>&1 &
+clim-release-env node scripts/release.cjs --version X.Y.Z --publish --notes /tmp/release-notes.md
+nohup sh -c 'clim-release-env node scripts/post-release.cjs --version X.Y.Z --notes /tmp/changelog.json > /tmp/post.log 2>&1; \
+  echo "EXIT=$?" >> /tmp/post.log' >/dev/null 2>&1 &
+```
+
+- 공증 앱 암호는 Apple ID 암호를 바꾸면 전부 폐기된다. 새로 발급하면 위 항목 하나만 고친다 — 맥미니는 다음 실행부터 새 값을 읽는다.
+- `post-release.cjs` 는 `~/Downloads/solhun-web-page` 체크아웃과 gitignore 된 `.claude/skills/upload-to-r2/scripts/upload-to-r2.js`(값 없음, env 로 읽음)가 그 기계에 있어야 한다. 두 맥미니 모두 있다(2026-12-18).
+- 새 기계에 깔 때는 아래를 `~/.local/bin/clim-release-env`(755)로 둔다. `op-agent` 설정은 `device-onboard` 스킬.
+- 맥북은 지금처럼 `~/.zshrc` 값으로 돈다 — 래퍼는 맥북 키체인용 `op-agent` 로도 돌지만 맥북에서 바꾼 적은 없다.
+
+<details><summary><code>clim-release-env</code> 원본</summary>
+
+```sh
+#!/bin/sh
+# clim-release-env — run a CLI Manager release command with its secrets read from 1Password.
+#
+#   clim-release-env node scripts/release.cjs --check --skip-tests
+#   clim-release-env --selftest          # sign a throwaway binary with the release identity
+#
+# Why: over ssh the login keychain is locked and ~/.zshrc is not read, so the
+# Mac mini has neither the env the release scripts need nor a usable identity.
+# Every value comes from the Agents vault through op-agent (service account,
+# token per command) and lives only in this process's environment:
+#   - CSC_LINK points at a 0600 copy of the .p12 in a private temp directory.
+#   - A temp keychain holds the same identity for the duration of the command,
+#     because release.cjs asks `security find-identity` for a Developer ID and
+#     electron-builder imports CSC_LINK into its own keychain anyway.
+#   - The user keychain search list is restored and the temp dir removed on exit.
+# Nothing is printed except names, lengths and pass/fail lines.
+set -eu
+umask 077
+
+OP=${OP_AGENT:-$HOME/.local/bin/op-agent}
+RELEASE_ITEM=jbcrjrtxgbt3mulycne62csley   # Agents / "CLI Manager release"
+APPLE_ITEM=vkz2jkax2azw33ejjh47scfmmq     # Agents / "CLI Manager - Apple 공증 앱 전용 암호"
+P12_DOC=elrpwdvfgnnk754mdsx73bz7ou        # Agents / "CLI Manager release - DeveloperID.p12"
+
+[ $# -gt 0 ] || { echo 'usage: clim-release-env <command…> | --selftest' >&2; exit 2; }
+[ -x "$OP" ] || { echo "clim-release-env: $OP not found (device-onboard sets it up)" >&2; exit 1; }
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/clim-release.XXXXXX")
+KC="$T/release.keychain-db"
+OLD_LIST="$T/keychains.txt"
+security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//' > "$OLD_LIST"
+
+cleanup() {
+    status=$?
+    trap - EXIT INT TERM HUP
+    if [ -s "$OLD_LIST" ]; then
+        IFS='
+'
+        # Split on newlines only: one keychain path per line.
+        # shellcheck disable=SC2046
+        security list-keychains -d user -s $(cat "$OLD_LIST") 2>/dev/null || true
+        unset IFS
+    fi
+    [ -e "$KC" ] && security delete-keychain "$KC" 2>/dev/null || true
+    rm -rf "${T:?}"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+read_secret() { "$OP" read "op://Agents/$1/$2"; }
+
+for name in CSC_KEY_PASSWORD APPLE_TEAM_ID R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME \
+    VITE_DP_FEEDBACK_URL VITE_DP_FEEDBACK_KEY DATABASE_URL; do
+    value=$(read_secret "$RELEASE_ITEM" "$name") || { echo "clim-release-env: cannot read $name" >&2; exit 1; }
+    [ -n "$value" ] || { echo "clim-release-env: $name is empty" >&2; exit 1; }
+    export "$name=$value"
+done
+APPLE_ID=$(read_secret "$APPLE_ITEM" username) || exit 1
+APPLE_APP_SPECIFIC_PASSWORD=$(read_secret "$APPLE_ITEM" password) || exit 1
+export APPLE_ID APPLE_APP_SPECIFIC_PASSWORD
+unset value
+
+"$OP" document get "$P12_DOC" --out-file "$T/DeveloperID.p12" >/dev/null || { echo 'clim-release-env: cannot read the .p12' >&2; exit 1; }
+chmod 600 "$T/DeveloperID.p12"
+export CSC_LINK="$T/DeveloperID.p12"
+
+KC_PASS=$(openssl rand -hex 24)
+security create-keychain -p "$KC_PASS" "$KC"
+security set-keychain-settings -lut 21600 "$KC"
+security unlock-keychain -p "$KC_PASS" "$KC"
+security import "$CSC_LINK" -k "$KC" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+IFS='
+'
+# shellcheck disable=SC2046
+security list-keychains -d user -s "$KC" $(cat "$OLD_LIST")
+unset IFS KC_PASS
+IDENTITY=$(security find-identity -v -p codesigning "$KC" | awk '/Developer ID Application/ { print $2; exit }')
+[ -n "$IDENTITY" ] || { echo 'clim-release-env: the .p12 holds no valid Developer ID Application identity' >&2; exit 1; }
+
+# Homebrew python can fail to import plistlib (docs/operations/AGENTS.md); the DMG step needs it.
+if [ -z "${PYTHON_PATH:-}" ] && /usr/bin/python3 -c 'import plistlib' 2>/dev/null; then
+    export PYTHON_PATH=/usr/bin/python3
+fi
+
+# post-release.cjs calls psql from PATH; Homebrew's libpq is keg-only.
+if ! command -v psql >/dev/null 2>&1 && [ -x /opt/homebrew/opt/libpq/bin/psql ]; then
+    PATH="/opt/homebrew/opt/libpq/bin:$PATH"
+    export PATH
+fi
+
+if [ "$1" = --selftest ]; then
+    cp /bin/echo "$T/probe"
+    codesign --force --options runtime --timestamp --keychain "$KC" -s "$IDENTITY" "$T/probe"
+    codesign --verify --strict "$T/probe"
+    codesign -dvv "$T/probe" 2>&1 | grep -E '^(Authority=Developer ID Application|TeamIdentifier|Timestamp)'
+    echo 'selftest: signed with the release identity over this session'
+    exit 0
+fi
+
+set +e
+"$@"
+status=$?
+set -e
+exit "$status"
+```
+
+</details>
+
 ## 사용자에게 물을 것
 
 - 버전 번호 (기본 patch, 기능 추가면 minor)
