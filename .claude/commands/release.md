@@ -71,6 +71,7 @@ ssh 로 들어가면 `~/.zshrc` 를 안 읽고 로그인 키체인이 잠겨 있
 
 래퍼는 p12 를 임시 키체인에도 넣는다(`release.cjs` 가 `security find-identity` 로 Developer ID 를 찾는다 — june 로그인 키체인엔 없다).
 끝나면 키체인 검색 목록을 되돌리고 임시 폴더를 지운다. `PYTHON_PATH=/usr/bin/python3`(회사 맥미니 Homebrew python 3.14.7)와 keg-only `libpq` 의 `psql` 도 맞춘다.
+회사 맥미니는 CLT 16(Swift 6.1)이 기본 SDK 26.2 를 못 읽어 받아쓰기 헬퍼(`build-dictation.cjs`) 빌드가 실패한다 — 래퍼가 읽을 수 있는 SDK(15.5)를 `SDKROOT` 로 고른다.
 
 ```bash
 ssh macmini-company
@@ -88,6 +89,7 @@ nohup sh -c 'clim-release-env node scripts/post-release.cjs --version X.Y.Z --no
 - 공증 앱 암호는 Apple ID 암호를 바꾸면 전부 폐기된다. 새로 발급하면 위 항목 하나만 고친다 — 맥미니는 다음 실행부터 새 값을 읽는다.
 - `post-release.cjs` 는 `~/Downloads/solhun-web-page` 체크아웃과 gitignore 된 `.claude/skills/upload-to-r2/scripts/upload-to-r2.js`(값 없음, env 로 읽음)가 그 기계에 있어야 한다. 두 맥미니 모두 있다(2026-12-18).
 - 새 기계에 깔 때는 아래를 `~/.local/bin/clim-release-env`(755)로 둔다. `op-agent` 설정은 `device-onboard` 스킬.
+- 실측 안 된 것: ssh 세션에서 `--build` 의 전체 시험(Electron 창)과 실제 공증 제출 — 첫 원격 빌드 때 확인한다.
 - 맥북은 지금처럼 `~/.zshrc` 값으로 돈다 — 래퍼는 맥북 키체인용 `op-agent` 로도 돌지만 맥북에서 바꾼 적은 없다.
 
 <details><summary><code>clim-release-env</code> 원본</summary>
@@ -185,6 +187,23 @@ fi
 if ! command -v psql >/dev/null 2>&1 && [ -x /opt/homebrew/opt/libpq/bin/psql ]; then
     PATH="/opt/homebrew/opt/libpq/bin:$PATH"
     export PATH
+fi
+
+# The dictation helper is Swift. A Swift 6.1 compiler (CLT 16.x) cannot load the macOS 26 SDK a
+# newer CLT made the default (macmini-company 2026-12-18), so pick the newest SDK it can read.
+if [ -z "${SDKROOT:-}" ]; then
+    printf 'print(1)\n' > "$T/sdk-probe.swift"
+    if ! xcrun swiftc -typecheck "$T/sdk-probe.swift" >/dev/null 2>&1; then
+        # shellcheck disable=SC2012 # SDK folder names are plain
+        for sdk in $(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.*.sdk 2>/dev/null | sort -r -V); do
+            if SDKROOT="$sdk" xcrun swiftc -typecheck "$T/sdk-probe.swift" >/dev/null 2>&1; then
+                SDKROOT=$sdk
+                export SDKROOT
+                echo "clim-release-env: default SDK unusable by swiftc — SDKROOT=$sdk"
+                break
+            fi
+        done
+    fi
 fi
 
 if [ "$1" = --selftest ]; then
