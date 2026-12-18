@@ -1054,6 +1054,7 @@ const botService: BotService = new BotService({
             client,
             ...(caller ? { caller } : {}),
             refuseDraft: true,
+            botPreamble: true,
             ...(guard.stillWanted ? { stillWanted: guard.stillWanted } : {})
         })
         return result.submitted !== false
@@ -1090,7 +1091,6 @@ const botService: BotService = new BotService({
     },
     resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
-    clearPreamble: (sessionId) => controlApiService.clearBotPreamble(sessionId),
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
     ensureWindow: () => ensureMainWindowForCron()
@@ -1297,7 +1297,7 @@ const conversationService = new ConversationService({
     hasTerminal: (id) => terminalManager.hasTerminal(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed, agent) => controlApiService.typeForChat(id, text, allowed, agent),
+    type: (id, text, allowed, agent, options) => controlApiService.typeForChat(id, text, allowed, agent, options),
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
@@ -4862,7 +4862,7 @@ app.whenReady().then(async () => {
     )
     ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
         try {
-            const woke = await controlApiService.wakeBot(String(name), prompt, { client: 'app' })
+            const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' })
             return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
@@ -4871,7 +4871,8 @@ app.whenReady().then(async () => {
     // A bot row's press: the bot's session, opened in its home when it has none (BotService.open — nothing typed).
     ipcMain.handle('open-bot', async (_e, name: unknown): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => {
         try {
-            const opened = await controlApiService.openBot(String(name), { client: 'app' })
+            const opened = await controlApiService.openBot(name, { client: 'app' })
+            controlApiService.revealSession(opened.sessionId)
             return { ok: true, sessionId: opened.sessionId, status: opened.status }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
@@ -4887,7 +4888,7 @@ app.whenReady().then(async () => {
     })
     ipcMain.handle('set-session-bot', async (_e, sessionId: unknown, bot: unknown) => {
         try {
-            await controlApiService.setSessionBot(String(sessionId), bot === null ? null : String(bot))
+            await controlApiService.setSessionBot(String(sessionId), bot)
             return { ok: true as const }
         } catch (error) {
             return { ok: false as const, message: error instanceof ControlApiError ? error.message : String(error) }

@@ -1,4 +1,4 @@
-import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, botCommandProgram, isBotName, withBotPreamble, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, botCommandProgram, isBotName, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
@@ -12,7 +12,7 @@ export interface BotSessionInfo {
     cliToolName?: string
     cliSessionId?: string
     cliCommand?: string
-    /** Opened on a new conversation by its row: the first message still owes the preamble. */
+    /** Opened on a new conversation: the first message still owes the preamble. */
     botPreamble?: boolean
 }
 
@@ -28,7 +28,10 @@ export interface BotOpenInput {
     /** '' for none: the session opens and nothing is typed (BotService.open). */
     prompt: string
     bot: string
-    /** The first message the Chat sends owes the preamble (TerminalSession.botPreamble). */
+    /**
+     * A new conversation: the session owes the preamble (TerminalSession.botPreamble) to its first message — the
+     * prompt here, or the first the Chat sends, whichever is typed first (decided in the session's typing lane).
+     */
     preamble?: boolean
     /** A resume: the conversation the session goes on with, stored once its terminal has started so its Chat reads it at once. */
     conversation?: { agent: 'claude' | 'codex'; id: string; command: string }
@@ -52,8 +55,9 @@ export interface BotServiceDeps {
     /** Open items and needs_you items assigned to `bot:<name>`. */
     itemCounts(name: string): { open: number; needsYou: number }
     /**
-     * Types a line and presses Enter the Control API's way. Its refusals are thrown: a question on screen
-     * (awaiting_input), text someone left in the input box (input_busy), a request no longer wanted (superseded).
+     * Types a line and presses Enter the Control API's way, with the preamble in front while the session owes it.
+     * Its refusals are thrown: a question on screen (awaiting_input), text someone left in the input box
+     * (input_busy), a request no longer wanted (superseded), too long with the preamble (too_long_with_preamble).
      */
     send(sessionId: string, text: string, client: string, caller: string | undefined, guard: BotTypeGuard): Promise<boolean>
     /** Opens a session the Control API's way, carrying the bot mark and the lead role. */
@@ -61,8 +65,6 @@ export interface BotServiceDeps {
     resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined): Promise<string>
     /** Writes `TerminalSession.bot` (null clears it) and tells the windows. */
     assign(sessionId: string, bot: string | null): void
-    /** Deletes `TerminalSession.botPreamble`: the preamble went with a message. */
-    clearPreamble?(sessionId: string): void
     /** The session's shell has exited — a lead left like that is closed and the bot woken in a new session. */
     exited(sessionId: string): boolean
     /** Closes a session the way the Control API does (its conversation reaches the home first — noteSession). */
@@ -165,6 +167,7 @@ export class BotService {
     }
 
     private requireBot(name: unknown): string {
+        if (typeof name !== 'string') throw new ControlApiError(400, 'bad_request', 'name must be a string.')
         if (!isBotName(name)) throw new ControlApiError(400, 'bad_name', 'A bot name is lowercase letters, digits and dashes.')
         if (!this.exists(name)) throw new ControlApiError(404, 'bot_not_found', `No bot "${name}" (no ${name}/SOUL.md in ${this.deps.root()}).`)
         return name
@@ -197,6 +200,7 @@ export class BotService {
      * lane, so it never races an open or a wake of that bot.
      */
     async setSessionBot(sessionId: string, name: unknown): Promise<{ sessionId: string; bot: string | null }> {
+        if (name !== null && typeof name !== 'string') throw new ControlApiError(400, 'bad_request', 'bot must be null (to clear it).')
         const clear = name === null || name === '' || name === 'none'
         if (!clear) throw new ControlApiError(409, BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE)
         const found = this.deps.sessions().find((s) => s.id === sessionId)
@@ -224,10 +228,12 @@ export class BotService {
 
     /**
      * Keeps the bot's last conversation in its home (`.climanager/session.json`) — called when a session's
-     * conversation id is found and when the session closes. Sessions that are no bot's are left alone.
+     * conversation id is found, when its preamble goes and when the session closes. Sessions that are no bot's are
+     * left alone, and so is one still owing the preamble: nothing was said there yet, so the next open starts a new
+     * conversation with the preamble instead of resuming an empty one.
      */
     noteSession(session: BotSessionInfo | undefined): void {
-        if (!session?.bot || !session.cliSessionId || !session.cliToolName) return
+        if (!session?.bot || !session.cliSessionId || !session.cliToolName || session.botPreamble) return
         if (!this.exists(session.bot)) return
         const program = botCommandProgram(session.cliCommand)
         const record: BotSessionRecord = {
@@ -270,9 +276,7 @@ export class BotService {
             live = this.sessionOf(bot)
         }
         if (live) {
-            const owed = live.botPreamble === true
-            const submitted = await this.deps.send(live.id, owed ? withBotPreamble(bot, prompt) : prompt, origin.client, origin.caller, guard)
-            if (owed && submitted) this.deps.clearPreamble?.(live.id)
+            const submitted = await this.deps.send(live.id, prompt, origin.client, origin.caller, guard)
             return {
                 status: 'typed',
                 sessionId: live.id,
@@ -329,8 +333,9 @@ export class BotService {
 
     /**
      * Opens a session in the bot's home: resuming `.climanager/session.json`'s conversation, or a new one on
-     * bot.json's command. `prompt` null types nothing (a new conversation then owes the preamble to its first
-     * message); otherwise it is the first message, with the preamble in front on a new conversation.
+     * bot.json's command — which owes the preamble to its first message, this prompt or a Chat message, whichever
+     * is typed first. `prompt` null types nothing. A session whose terminal did not start is closed (409
+     * not_started), so the next open or wake opens a new one.
      * 'recheck': a session for the bot appeared while the command was made — the caller looks again.
      */
     private async startSession(
@@ -354,16 +359,17 @@ export class BotService {
             path: home,
             command: startCommand,
             name: bot,
-            prompt: prompt === null ? '' : resumable ? prompt : withBotPreamble(bot, prompt),
+            prompt: prompt ?? '',
             bot,
-            ...(prompt === null && !resumable ? { preamble: true } : {}),
+            ...(resumable ? {} : { preamble: true }),
             ...(resumable && last ? { conversation: { agent: last.agent as 'claude' | 'codex', id: last.conversationId, command: base } } : {}),
             client: origin.client,
             ...(origin.caller ? { caller: origin.caller } : {}),
             guard
         })
         if (!opened.terminalStarted) {
-            throw new ControlApiError(409, 'not_started', opened.note ?? `The session for ${bot} was added but its terminal did not start.`)
+            this.deps.close(opened.sessionId)
+            throw new ControlApiError(409, 'not_started', `The session for ${bot} did not start its terminal, so it was closed. Open the bot again.`)
         }
         return { opened, resumed: resumable }
     }

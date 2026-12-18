@@ -35,7 +35,7 @@ import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/comp
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 import { stripBotPreamble } from './botPreamble'
-import { withBotPreamble } from '../shared/bots'
+import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
  * The Chat view's main-process side: one conversation per terminal session,
@@ -216,9 +216,10 @@ export interface ConversationServiceDeps {
     /**
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
      * before the text and before each Enter; false throws `revoked` (F02). `agent`: whose input to read when the
-     * session has no stored `cliToolName` yet.
+     * session has no stored `cliToolName` yet. `botPreamble`: a bot session's message, which carries the preamble while
+     * the session owes it (ControlApiService decides, in its typing lane).
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -257,8 +258,8 @@ export interface ConversationServiceDeps {
      * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
      */
     threadForkedAt?(sessionId: string): number | null
-    /** The bot session's preamble went with a message, or it had words of the person's already: deletes TerminalSession.botPreamble. */
-    clearBotPreamble?(sessionId: string): void
+    /** The bot session's conversation holds words of the person's already (typed in the terminal): deletes TerminalSession.botPreamble. */
+    clearBotPreamble?(sessionId: string): Promise<void>
 }
 
 interface Watched {
@@ -365,8 +366,6 @@ export class ConversationService {
      * before the agent records the first must not get it again. After a restart the transcript says it (`needsBrief`).
      */
     private readonly briefedThreads = new Set<string>()
-    /** Bot sessions whose first message is being typed with the preamble: a second one sent meanwhile goes without. */
-    private readonly preambleSending = new Set<string>()
     private timer: NodeJS.Timeout | null = null
     private polling = false
 
@@ -423,7 +422,6 @@ export class ConversationService {
         this.watched.delete(sessionId)
         this.unsent.delete(sessionId)
         this.briefedThreads.delete(sessionId)
-        this.preambleSending.delete(sessionId)
         this.letAnswerGo(sessionId)
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
@@ -579,46 +577,32 @@ export class ConversationService {
     }
 
     /**
-     * The bot whose preamble goes in front of `text`, typed by the Chat into `sessionId` now, or null: a bot session its
-     * row opened on a new conversation (TerminalSession.botPreamble), the text not a `/` command or `!` line, none being
-     * typed with it now, and the conversation holding no words of the person's yet — typed in the terminal they were its
-     * first message, and the mark goes. Unreadable: it gets the preamble.
+     * A bot session still owing the preamble whose conversation already holds words of the person's (typed in the
+     * terminal, they were its first message): the mark goes. Whether this message carries the preamble is decided
+     * where it is typed (ControlApiService), so a wake typing at the same time never gets it twice.
      */
-    private botPreambleFor(sessionId: string, text: string): string | null {
+    private async settleBotPreamble(sessionId: string): Promise<void> {
         const info = this.deps.session(sessionId)
-        if (!info?.bot || !info.botPreamble || this.preambleSending.has(sessionId) || briefSkips(text)) return null
-        if (withBotPreamble(info.bot, text).length > MAX_TEXT_LENGTH) return null
+        if (!info?.bot || !info.botPreamble || !info.cliSessionId) return
         const agent = drivenAgentOf(info)
-        if (!agent) return null
-        if (!info.cliSessionId) return info.bot
+        if (!agent) return
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            if (read && read.turns.some(holdsOwnWords)) {
-                this.deps.clearBotPreamble?.(sessionId)
-                return null
-            }
+            if (read && read.turns.some(holdsOwnWords)) await this.deps.clearBotPreamble?.(sessionId)
         } catch (error) {
             console.warn('[conversation] bot preamble read failed', sessionId, error)
         }
-        return info.bot
     }
 
     /**
      * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front, a
-     * bot's (opened by its row) with the preamble. A send refused before its keys went (a question came up), or typed
-     * but not submitted, leaves the brief or the preamble for the next one.
+     * bot session's with the preamble while it owes one. A send refused before its keys went (a question came up), or
+     * typed but not submitted, leaves the brief or the preamble for the next one.
      */
     private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
-        const bot = this.botPreambleFor(sessionId, text)
-        if (bot) {
-            this.preambleSending.add(sessionId)
-            try {
-                const submitted = await this.deps.type(sessionId, withBotPreamble(bot, text), allowed)
-                if (submitted) this.deps.clearBotPreamble?.(sessionId)
-                return submitted
-            } finally {
-                this.preambleSending.delete(sessionId)
-            }
+        if (this.deps.session(sessionId)?.bot) {
+            await this.settleBotPreamble(sessionId)
+            return this.deps.type(sessionId, text, allowed, undefined, { botPreamble: true })
         }
         if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
         this.briefedThreads.add(sessionId)
@@ -1932,6 +1916,7 @@ function rejection(error: unknown): ChatSendResult {
     if (code === 'revoked') return REVOKED
     if (code === 'exited') return { status: 'rejected', reason: 'exited', message }
     if (code === 'not_found') return { status: 'rejected', reason: 'unknown_session', message }
+    if (code === BOT_PREAMBLE_TOO_LONG_CODE) return { status: 'rejected', reason: 'too_large', message }
     return { status: 'rejected', reason: 'not_running', message }
 }
 

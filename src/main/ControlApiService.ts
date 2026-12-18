@@ -67,11 +67,12 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { hookSaysRunning } from './hookRunning'
+import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
@@ -413,6 +414,12 @@ export interface SendInputInput {
     refuseDraft?: boolean
     /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
     stillWanted?: () => boolean
+    /**
+     * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
+     * session still owes it (TerminalSession.botPreamble) the preamble goes in front and the mark is taken; a refusal
+     * or an unsubmitted message gives it back. Whoever types first into a new bot conversation carries it.
+     */
+    botPreamble?: boolean
 }
 
 export interface WaitInput {
@@ -1158,7 +1165,7 @@ export class ControlApiService {
                 let submitted = false
                 let refused: string | undefined
                 try {
-                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, ...(input.promptGuard ?? {}) })
+                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, ...(input.promptGuard ?? {}), ...(input.bot ? { botPreamble: true } : {}) })
                 } catch (error) {
                     if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
                     refused = `${error.code}: ${error.message}`
@@ -1261,8 +1268,8 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string): Promise<boolean> {
-        return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id), agent)
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean } = {}): Promise<boolean> {
+        return this.typeAndSubmit(sessionId, { text, submit: true, ...(options.botPreamble ? { botPreamble: true } : {}) }, allowed, (id) => this.deps.mirror.asksQuestion(id), agent)
     }
 
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
@@ -1350,21 +1357,34 @@ export class ControlApiService {
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
-            const text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
-            const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
-            if (text.length > 0) {
-                await this.settleAfterEscape(sessionId)
-                if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
-                stillAllowed()
-                this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
-                this.write(sessionId, this.encodeText(sessionId, text))
+            let text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
+            const bot = input.botPreamble && submit ? this.botOwingPreamble(sessionId, text) : null
+            if (bot) {
+                text = withBotPreamble(bot, text)
+                if (text.length > MAX_TEXT_LENGTH) throw new ControlApiError(413, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong(text.length - MAX_TEXT_LENGTH))
+                this.setBotPreambleMark(sessionId, false)
             }
-            if (submit) {
-                await sleep(submitDelay(text.length))
-                stillAllowed()
-                this.write(sessionId, '\r')
-                if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
+            try {
+                const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
+                if (text.length > 0) {
+                    await this.settleAfterEscape(sessionId)
+                    if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
+                    stillAllowed()
+                    this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
+                    this.write(sessionId, this.encodeText(sessionId, text))
+                }
+                if (submit) {
+                    await sleep(submitDelay(text.length))
+                    stillAllowed()
+                    this.write(sessionId, '\r')
+                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
+                }
+            } catch (error) {
+                if (bot) this.setBotPreambleMark(sessionId, true)
+                throw error
             }
+            if (bot && !submitted) this.setBotPreambleMark(sessionId, true)
+            if (bot && submitted) this.deps.bots?.()?.noteSession(this.findSession(sessionId)?.session)
         }
 
         for (const key of keys) {
@@ -1633,14 +1653,29 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
-    /** Deletes the preamble a bot session owed its first message (TerminalSession.botPreamble): one went. */
-    clearBotPreamble(sessionId: string): void {
+    /**
+     * Deletes the preamble a bot session owed its first message (TerminalSession.botPreamble): its conversation already
+     * holds the person's words. Taken in the typing lane, so it never pulls the mark from under a message being typed.
+     */
+    clearBotPreamble(sessionId: string): Promise<void> {
+        return this.inTypingLane(sessionId, async () => this.setBotPreambleMark(sessionId, false))
+    }
+
+    /** The bot whose preamble `text` carries now, or null: the session owes it and the text is not a `/` command or `!` line. */
+    private botOwingPreamble(sessionId: string, text: string): string | null {
+        const session = this.findSession(sessionId)?.session
+        if (!session?.bot || !session.botPreamble || !text.trim() || briefSkips(text)) return null
+        return session.bot
+    }
+
+    private setBotPreambleMark(sessionId: string, owed: boolean): void {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
             if (!session) continue
-            if (!session.botPreamble) return
-            delete session.botPreamble
+            if (Boolean(session.botPreamble) === owed || (owed && !session.bot)) return
+            if (owed) session.botPreamble = true
+            else delete session.botPreamble
             this.deps.store.set('workspaces', workspaces)
             this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
             return
@@ -1661,11 +1696,11 @@ export class ControlApiService {
         return { bot: this.botService().create({ name: body.name, soul: body.soul, command: body.command }) }
     }
 
-    wakeBot(name: string, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
+    wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
         return this.botService().wake(name, prompt, 'api', origin)
     }
 
-    openBot(name: string, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
+    openBot(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
         return this.botService().open(name, origin)
     }
 

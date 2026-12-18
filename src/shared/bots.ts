@@ -328,4 +328,11 @@ export interface BotOpenResult {
 
 /** One bot, one session (2026-12-18): the app opens it in the home; no other session is made a bot's. */
 export const BOT_SESSION_FROM_ROW_CODE = 'bot_sessions_open_from_the_bot'
+/** A message that, with the bot preamble in front, goes over the input limit: refused, the preamble still owed. */
+export const BOT_PREAMBLE_TOO_LONG_CODE = 'too_long_with_preamble'
+
+export function botPreambleTooLong(over: number): string {
+    return `Too long with the bot's first-message note — shorten it by ${over} characters.`
+}
+
 export const BOT_SESSION_FROM_ROW_MESSAGE = "A bot's session is opened from its row (POST /v1/bots/:name/open or wake), in its home."
