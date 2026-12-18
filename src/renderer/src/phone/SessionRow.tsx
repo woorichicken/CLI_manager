@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Bot, MessageSquareText, Pin, TerminalSquare } from 'lucide-react'
 import type { PhoneSession } from '../../../shared/phone'
 import { SESSION_ROLE_ICONS } from '../components/Sidebar/SessionRoleIcon'
@@ -80,7 +80,8 @@ export function SessionRow({
     onOpen,
     onRename,
     onRenamed,
-    onCancelRename
+    onCancelRename,
+    badge
 }: {
     session: PhoneSession
     /** the template logo for `session.icon === 'logo'` (the response's `templateLogos`) */
@@ -92,6 +93,7 @@ export function SessionRow({
     onRename: (session: PhoneSession) => void
     onRenamed: (session: PhoneSession, kept: string) => void
     onCancelRename: () => void
+    badge?: ReactNode
 }) {
     const actions = useRef({ session, canRename, onRename })
     actions.current = { session, canRename, onRename }
@@ -159,9 +161,12 @@ export function SessionRow({
             <span className={`phone-dot phone-dot-${session.state}`} aria-hidden="true" {...(session.state === 'done' ? { title: 'Finished — not viewed yet' } : {})} />
             <RowIcon session={session} logo={logo} />
             <span className="phone-row-text">
-                <span className="phone-row-name">
-                    {session.pinned && <Pin size={11} className="phone-row-pin" />}
-                    {session.name}
+                <span className="phone-row-name-line">
+                    <span className="phone-row-name">
+                        {session.pinned && <Pin size={11} className="phone-row-pin" />}
+                        {session.name}
+                    </span>
+                    {badge}
                 </span>
                 <span className="phone-row-meta">
                     {session.host && <PhoneHostTag host={session.host} state={session.hostState} />}

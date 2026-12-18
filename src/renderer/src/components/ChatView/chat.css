@@ -484,8 +484,10 @@ button.chat-thread-panel-name:hover { background: var(--chat-soft); }
 .chat-copy-answer button:hover { color: var(--chat-fg); background: var(--chat-soft); }
 /* a touch screen has no hover (fb-1205b, 952d50ec on the phone): the answer foot's buttons show, each a 44px target, on
    one line. The copy button under the person's bubble keeps its size (#302 review) */
-.chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: 2px; }
-.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer { opacity: 1; gap: 0; margin-left: -4px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer + .chat-copy-answer { margin-left: -5px; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0; }
+.chat-view[data-touch] .chat-turn-foot .chat-copy-answer button svg { width: 16px; height: 16px; }
 
 /* Rail of sent messages */
 .chat-rail { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); z-index: 2; display: flex; flex-direction: column; gap: 3px; max-height: 70%; }
