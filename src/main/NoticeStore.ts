@@ -391,18 +391,15 @@ export class NoticeStore {
 
     /** Target sessions open while the notice is in effect, shells included; one write for all the new ones. */
     noteSeen(id: string, sessionIds: string[], now = Date.now()): void {
-        const fresh = sessionIds.filter((sessionId) => !this.get(id)?.sessions[sessionId])
-        if (fresh.length === 0) return
         this.change(id, (notice) => {
+            const fresh = sessionIds.filter((sessionId) => !notice.sessions[sessionId])
             for (const sessionId of fresh) notice.sessions[sessionId] = { ...(notice.sessions[sessionId] ?? {}), seenAt: now }
-            return true
+            return fresh.length > 0
         })
     }
 
     /** Saved only when the reason changed, so a session that stays busy is not a write on every tick. */
     noteWaiting(id: string, sessionId: string, reason: NoticeWaitReason, now = Date.now()): void {
-        const current = this.get(id)?.sessions[sessionId]?.pending
-        if (current?.reason === reason) return
         this.notePush(id, sessionId, 'notice', { pending: { reason, since: now } })
     }
 
@@ -415,8 +412,6 @@ export class NoticeStore {
     }
 
     noteReleaseWaiting(id: string, sessionId: string, reason: NoticeWaitReason, now = Date.now()): void {
-        const current = this.get(id)?.sessions[sessionId]?.release?.pending
-        if (current?.reason === reason) return
         this.notePush(id, sessionId, 'release', { pending: { reason, since: now } })
     }
 
@@ -476,6 +471,7 @@ export class NoticeStore {
             const record: NoticeSessionRecord = { ...(notice.sessions[sessionId] ?? {}) }
             const done = which === 'release' ? record.release : record
             if (done?.sentAt !== undefined || done?.leftAt !== undefined) return false
+            if (push.pending && done?.pending?.reason === push.pending.reason) return false
             if (which === 'release') {
                 record.release = push
             } else {

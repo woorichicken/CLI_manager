@@ -91,6 +91,12 @@ jobs:
           tests/terminal/t8-hook-install.spec.ts
           tests/terminal/t9-agent-modules.spec.ts
           tests/terminal/t31-feedback-gate.spec.ts
+          tests/terminal/t623-hidden-paint.spec.ts
+
+      # Count unnecessary reads and notifications without launching a shell per session.
+      # Timings are diagnostic. Only deterministic invariants should block a merge.
+      - name: Performance regressions
+        run: pnpm test:perf
 
       # !success() rather than failure(): a cancelled job (timeout) uploads too.
       - name: Upload failure artifacts

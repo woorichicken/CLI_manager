@@ -5,84 +5,69 @@ import { promisify } from 'util'
 
 const execAsync = promisify(exec)
 
+function samePorts(previous: PortInfo[], ports: PortInfo[]): boolean {
+    return previous.length === ports.length && ports.every(({ port, pid, command, cwd }, i) => {
+        const prior = previous[i]
+        return prior.port === port && prior.pid === pid && prior.command === command && prior.cwd === cwd
+    })
+}
+
 export class PortManager {
     private interval: NodeJS.Timeout | null = null
-
-    /**
-     * Working directory per pid, remembered across polls.
-     *
-     * Resolving it costs one `lsof` subprocess each time, and the poll runs
-     * every 5 seconds — so without this the app spawned one process per
-     * listening port, forever, to re-answer a question whose answer does not
-     * change. A process cannot change its own working directory in a way that
-     * matters here, so the only invalidation needed is the pid going away.
-     */
-    private cwdByPid = new Map<number, string>()
+    private lastPorts?: PortInfo[]
+    private activeScan?: { force: boolean }
 
     constructor(private readonly isEnabled: () => boolean = () => true) {
-        // Start monitoring
-        this.startMonitoring()
+        ipcMain.on('ports-ready', event => {
+            if (!this.lastPorts || !this.isEnabled()) return
+            if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) return
+            event.reply('port-update', this.lastPorts)
+        })
 
-        // Register IPC handlers
         ipcMain.handle('kill-process', async (_, pid: number) => {
             return this.killProcess(pid)
         })
 
-        // 수동 새로고침 핸들러. Runs even while monitoring is disabled, so the
-        // user can look at ports on demand without paying for a poll loop.
         ipcMain.handle('refresh-ports', async () => {
-            await this.checkPorts()
+            await this.checkPorts(true)
             return true
         })
-    }
 
-    private startMonitoring() {
-        // Run immediately
-        this.checkPorts()
-
-        // Then every 5 seconds
-        this.interval = setInterval(() => {
-            if (!this.isEnabled()) {
-                // Monitoring is off: skip the work but keep the timer so the
-                // setting can be flipped back on without a restart.
-                return
+        let polling = false
+        const poll = () => {
+            const enabled = this.isEnabled()
+            if (polling !== enabled) {
+                this.lastPorts = undefined
+                polling = enabled
             }
-            this.checkPorts()
-        }, 5000)
+            if (!enabled && !this.activeScan?.force) this.activeScan = undefined
+            if (enabled && !this.activeScan) void this.checkPorts()
+        }
+        poll()
+        this.interval = setInterval(poll, 5000)
     }
 
-    private async checkPorts(): Promise<void> {
+    private async checkPorts(force = false): Promise<void> {
+        const scan = { force }
+        this.activeScan = scan
+        let ports: PortInfo[]
         try {
-            // lsof -i -P -n -sTCP:LISTEN
             const { stdout } = await execAsync('lsof -i -P -n -sTCP:LISTEN')
-            const ports = await this.parseLsof(stdout)
-            this.evictDeadPids(ports)
-            this.broadcast(ports)
+            if (this.activeScan !== scan) return
+            ports = await this.parseLsof(stdout, this.lastPorts ?? [])
         } catch (error: any) {
-            // lsof는 결과가 없으면 exit code 1을 반환함
-            if (error.code !== 1) {
-                console.error('lsof error:', error)
-            }
-            this.broadcast([])
+            if (error.code !== 1) console.error('lsof error:', error)
+            ports = []
         }
+        if (this.activeScan !== scan) return
+        this.activeScan = undefined
+        if (!force && this.lastPorts && samePorts(this.lastPorts, ports)) return
+        this.lastPorts = ports
+        this.broadcast(ports)
     }
 
-    /**
-     * Drops cache entries for processes that no longer listen.
-     *
-     * Two reasons this is required rather than nice to have: the map would
-     * otherwise grow for the lifetime of the app, and pids are recycled — a new
-     * process inheriting an old pid would be shown the previous process's
-     * directory.
-     */
-    private evictDeadPids(ports: PortInfo[]): void {
-        const alive = new Set(ports.map((p) => p.pid))
-        for (const pid of this.cwdByPid.keys()) {
-            if (!alive.has(pid)) this.cwdByPid.delete(pid)
-        }
-    }
-
-    private async parseLsof(output: string): Promise<PortInfo[]> {
+    private async parseLsof(output: string, previous: PortInfo[]): Promise<PortInfo[]> {
+        const byPid = new Map(previous.map(info => [info.pid, info]))
         const lines = output.split('\n')
         const ports: PortInfo[] = []
         const seen = new Set<string>()
@@ -113,9 +98,11 @@ export class PortManager {
                 const key = `${port}-${pid}`
 
                 if (!seen.has(key)) {
-                    let cwd = this.cwdByPid.get(pid) ?? ''
+                    const cached = byPid.get(pid)
+                    let cwd = cached?.command === command ? cached.cwd : undefined
 
-                    if (!this.cwdByPid.has(pid)) {
+                    if (cwd === undefined) {
+                        cwd = ''
                         try {
                             // Use -a to ensure we get only the cwd entry for this specific pid
                             const { stdout } = await execAsync(`lsof -a -p ${pid} -d cwd -F n`)
@@ -126,12 +113,11 @@ export class PortManager {
                         } catch (e) {
                             // Ignore error
                         }
-                        // Cached even when empty, so an unreadable process is
-                        // not re-queried every five seconds for the app's life.
-                        this.cwdByPid.set(pid, cwd)
                     }
 
-                    ports.push({ port, pid, command, cwd })
+                    const info = { port, pid, command, cwd }
+                    byPid.set(pid, info)
+                    ports.push(info)
                     seen.add(key)
                 }
             }
@@ -141,17 +127,15 @@ export class PortManager {
     }
 
     private broadcast(ports: PortInfo[]) {
-        const windows = BrowserWindow.getAllWindows()
-        windows.forEach((win: any) => {
-            win.webContents.send('port-update', ports)
-        })
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('port-update', ports)
+        }
     }
 
     public async killProcess(pid: number): Promise<boolean> {
         try {
             process.kill(pid)
-            // Force refresh
-            this.checkPorts()
+            void this.checkPorts(true)
             return true
         } catch (e) {
             console.error(`Failed to kill process ${pid}:`, e)
@@ -160,6 +144,7 @@ export class PortManager {
     }
 
     public stop() {
+        this.activeScan = undefined
         if (this.interval) {
             clearInterval(this.interval)
         }

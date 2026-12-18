@@ -300,7 +300,7 @@ export interface SessionForest {
 
 /**
  * Every listed session as trees, for the sidebar's All sessions view. Each tree
- * is `sessionTreeFor` of its root, so the rules are the Related list's: the
+ * follows the descendant rules of `sessionTreeFor` for its root: the
  * same parents (a hand-added one winning), the depth limit, removed pairs left out.
  *
  * The order does not follow what the user looks at, so a click never moves rows (report d44191ed):
@@ -314,45 +314,40 @@ export function sessionForestFor(
     entries: Array<{ session: TerminalSession; workspace: Workspace }>
 ): SessionForest {
     const listed = new Map(entries.map(entry => [entry.session.id, entry]))
-    // The tree sees only listed sessions: a hidden worktree's session must not appear in it.
-    const visible = new Map<string, Workspace>()
-    for (const { workspace, session } of entries) {
-        const holder = visible.get(workspace.id) ?? { ...workspace, sessions: [] }
-        holder.sessions = [...holder.sessions, session]
-        visible.set(workspace.id, holder)
-    }
-    const workspaces = [...visible.values()]
-
-    const linked = new Set<string>()
+    const children = new Map<string, SessionRelation[]>()
     const hasParent = new Set<string>()
     for (const relation of splitTreeRelations(relations, id => listed.has(id)).tree) {
-        linked.add(relation.from)
-        linked.add(relation.to)
+        const siblings = children.get(relation.from)
+        if (siblings) siblings.push(relation)
+        else children.set(relation.from, [relation])
         hasParent.add(relation.to)
+    }
+    for (const siblings of children.values()) {
+        if (siblings.length > 1) siblings.sort((a, b) => a.at - b.at)
     }
 
     const rows: ForestRow[] = []
     const placed = new Set<string>()
     const plant = (rootId: string): void => {
-        placed.add(rootId)
-        rows.push({ ...listed.get(rootId)!, depth: 0 })
-        let skipBelow = Number.POSITIVE_INFINITY
-        for (const entry of sessionTreeFor(relations, rootId, workspaces, 'oldest').descendants) {
-            if (entry.depth > skipBelow) continue
-            skipBelow = Number.POSITIVE_INFINITY
-            if (placed.has(entry.session.id)) {
-                skipBelow = entry.depth
-                continue
+        const seenFromRoot = new Set<string>()
+        const visit = (id: string, depth: number, underPlaced: boolean): void => {
+            if (seenFromRoot.has(id)) return
+            seenFromRoot.add(id)
+            const skipBranch = underPlaced || placed.has(id)
+            if (!skipBranch) {
+                placed.add(id)
+                rows.push({ ...listed.get(id)!, depth })
             }
-            placed.add(entry.session.id)
-            rows.push({ ...listed.get(entry.session.id)!, depth: entry.depth })
+            if (depth === MAX_TREE_DEPTH) return
+            for (const child of children.get(id) ?? []) visit(child.to, depth + 1, skipBranch)
         }
+        visit(rootId, 0, false)
     }
     for (const { session } of entries) {
-        if (linked.has(session.id) && !hasParent.has(session.id) && !placed.has(session.id)) plant(session.id)
+        if (children.has(session.id) && !hasParent.has(session.id) && !placed.has(session.id)) plant(session.id)
     }
     for (const { session } of entries) {
-        if (linked.has(session.id) && !placed.has(session.id)) plant(session.id)
+        if (hasParent.has(session.id) && !placed.has(session.id)) plant(session.id)
     }
     return { rows, unlinked: entries.filter(entry => !placed.has(entry.session.id)) }
 }

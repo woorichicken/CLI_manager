@@ -315,6 +315,7 @@ const api = {
     onPortUpdate: (callback: (ports: any[]) => void): () => void => {
         const listener = (_: any, ports: any[]) => callback(ports)
         ipcRenderer.on('port-update', listener)
+        ipcRenderer.send('ports-ready')
         return () => ipcRenderer.removeListener('port-update', listener)
     },
     killProcess: (pid: number): Promise<boolean> => ipcRenderer.invoke('kill-process', pid),

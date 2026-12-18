@@ -256,7 +256,6 @@ function entries(list: string[]): Array<{ session: TerminalSession; workspace: W
 
 const forestRows = (forest: ReturnType<typeof sessionForestFor>) => forest.rows.map(r => `${r.session.id}@${r.depth}`)
 
-// The All sessions Tree layout (day-1027): one tree per root, built by sessionTreeFor.
 test.describe('T39 session forest', () => {
     test('T39 forest: roots in list order, children oldest first under their parent, the rest unlinked', () => {
         const relations = [
@@ -298,6 +297,17 @@ test.describe('T39 session forest', () => {
         expect(rows.slice(0, MAX_TREE_DEPTH + 1)).toEqual(chain.slice(0, MAX_TREE_DEPTH + 1).map((id, depth) => `${id}@${depth}`))
         expect(rows[MAX_TREE_DEPTH + 1]).toBe(`n${MAX_TREE_DEPTH + 1}@0`)
         expect(new Set(forest.rows.map(r => r.session.id)).size).toBe(chain.length)
+    })
+
+    test('T39 forest: a skipped branch still visits its child before a second path from the same root', () => {
+        const chain = Array.from({ length: MAX_TREE_DEPTH + 1 }, (_, i) => `n${i}`)
+        const last = chain[chain.length - 1]
+        const relations = [
+            ...chain.slice(1).map((id, i) => rel(chain[i], id)),
+            rel(last, 'child'), rel('second', last), rel('second', 'child')
+        ]
+        const forest = sessionForestFor(relations, entries([...chain, 'second', 'child']))
+        expect(forestRows(forest)).toEqual([...chain.map((id, depth) => `${id}@${depth}`), 'second@0', 'child@0'])
     })
 
     test('T39 forest: the order is fixed — oldest relation first, roots in the order given (d44191ed)', () => {
