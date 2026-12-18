@@ -6,7 +6,7 @@ Deployment runs only when the user explicitly asks for it — "배포", "deploy"
 Everything below is scripted. Do not perform these steps by hand: the scripts carry preconditions
 and verifications that are easy to skip and expensive to miss.
 
-## The two commands
+## The commands
 
 ```bash
 # 1. Build and publish the GitHub release
@@ -17,7 +17,15 @@ node scripts/release.cjs --version X.Y.Z --publish --notes notes.md
 # 2. Distribute: R2, website links, changelog
 node scripts/post-release.cjs --version X.Y.Z --check
 DATABASE_URL=... node scripts/post-release.cjs --version X.Y.Z --notes changelog.json
+
+# 3. Connected Macs (Remote hosts that run CLI Manager) — decision 2026-12-19
+node scripts/update-hosts.cjs --version X.Y.Z --check
+node scripts/update-hosts.cjs --version X.Y.Z
 ```
+
+Step 3 updates the other Macs from here and restarts their app with `kill -9`, never Quit, so their
+sessions survive in the terminal daemon. When it prints «ask a person» (sessions would end), stop and
+ask. This Mac is not a target — the person updates it from the app.
 
 Version bump policy: patch by default. Use minor when the release adds user-facing features.
 
@@ -76,5 +84,5 @@ Two separate artifacts, both written by hand:
 
 ## What the scripts do not do
 
-Nothing after the changelog. There is no Slack or social announcement step; if one is wanted, it is
-manual and happens after `post-release.cjs` reports DONE.
+Nothing after the connected Macs. There is no Slack or social announcement step; if one is wanted, it is
+manual and happens after `update-hosts.cjs` reports DONE.
