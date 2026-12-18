@@ -32,6 +32,7 @@ test('T507 a Chat message sent while the restored agent is still starting is ref
     const project = path.join(home, 'project')
     fs.mkdirSync(project)
     const claudeDir = path.join(home, 'claude')
+    const starting = path.join(home, 'mock-starting')
     const transcript = path.join(claudeDir, 'projects', claudeProjectSlug(project), `${CLAUDE_ID}.jsonl`)
     fs.mkdirSync(path.dirname(transcript), { recursive: true })
     fs.copyFileSync(path.join(FIXTURES, 'claude/tools.jsonl'), transcript)
@@ -39,7 +40,7 @@ test('T507 a Chat message sent while the restored agent is still starting is ref
         [{ id: 'w-t507', name: 'T507 project', path: project, sessions: [
             { id: ID, name: 'T507 Claude', cliSessionId: CLAUDE_ID, cliToolName: 'claude', cliCommand: `node ${MOCK} --transcript ${transcript} --start-delay-ms 40000` }
         ] }],
-        { env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim') } }
+        { env: { CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: path.join(home, 'codex'), CLIMANAGER_HOME: path.join(home, 'clim'), CHAT_MOCK_STARTING_FILE: starting } }
     )
     const { app, page } = result
     await resizeMainWindow(app, 1280, 800)
@@ -48,6 +49,8 @@ test('T507 a Chat message sent while the restored agent is still starting is ref
     const chat = page.locator('[data-testid="chat-view"][data-session-id]:visible')
     const composer = chat.getByTestId('chat-composer')
     await expect(composer).toBeVisible({ timeout: 15_000 })
+    // The restored transcript can appear while the login shell still owns the foreground.
+    await expect.poll(() => fs.existsSync(starting), { timeout: 15_000 }).toBe(true)
     await composer.fill('continue from where we stopped')
     await composer.press('Enter')
     const note = chat.getByTestId('chat-composer-note')

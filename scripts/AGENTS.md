@@ -24,7 +24,7 @@ gains an outward-facing effect belongs there, documented, not here.
 | `sync-node-pty-prebuilds.cjs` | automatic | Runs on `postinstall`. Repairs `node-pty` native binaries when an install leaves wrong-arch `pty.node` / non-executable `spawn-helper`. | Rewrites files under `node_modules/node-pty/build/Release` |
 | `mock-cli/claude-mock.cjs` | manual | Generates Claude-Code-shaped terminal output (fps, history size, full-clear cadence) for the terminal tests | None |
 | `mock-cli/loop-mock.cjs` | manual | Emits burst/silence iterations so the Loop Dashboard counter can be exercised | None |
-| `mock-cli/chat-mock.cjs` | Chat tests | Interactive chat + transcript; `--quiet-stop` records no interrupt marker on Esc (T202); `--wrap-box` word-wraps the input box over rows and Ctrl+U clears one row, as Claude Code 2.1.332 (T202); `--copy-transcript` copies inherited timestamps/UUIDs into a unique child conversation and appends new turns | Explicit test transcript files and, with `--copy-transcript`, the supplied isolated `CLAUDE_CONFIG_DIR/sessions` registry; never defaults to the real registry |
+| `mock-cli/chat-mock.cjs` | Chat tests | Interactive chat + transcript; `--quiet-stop` records no interrupt marker on Esc (T202); `--wrap-box` word-wraps the input box over rows and Ctrl+U clears one row, as Claude Code 2.1.332 (T202); `--copy-transcript` copies inherited timestamps/UUIDs into a unique child conversation and appends new turns | With a delayed start and CHAT_MOCK_STARTING_FILE, creates a fresh PID marker for T507. Explicit test transcript files and, with `--copy-transcript`, the supplied isolated `CLAUDE_CONFIG_DIR/sessions` registry; never defaults to the real registry |
 | `mock-cli/agent-mock.cjs` | T15 | Interactive agent TUI: bracketed paste, an "esc to interrupt" spinner, an approval question — what the AI Control API reads | None |
 | `bench-control-api.mjs` | manual | Measures what the AI Control API costs: event emit with no listener, mirror parse, wait poll, mirror memory. Takes a recording; falls back to synthetic output | None |
 | `mock-cli/record-claude.cjs` | manual | Drives a **real** CLI through a pty and records the byte stream to JSONL | Spends real API tokens; writes to `mock-cli/recordings/` |
@@ -156,6 +156,7 @@ ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/mock-cli/record-clau
 | `pnpm release:check` | `release.cjs --check` — release preflight, changes nothing |
 | `pnpm release` | `release.cjs` — build and publish (pass `--version`) |
 | `pnpm release:post` | `post-release.cjs` — R2, website links, changelog |
+| `pnpm test:chat` | [Chat regression runner](../tests/chat-regression/README.md). Reads the verification catalog. Explicit watch mode polls CLI versions. App runs write isolated test results. |
 | `pnpm test:term` | Playwright terminal + agent suites |
 | `pnpm test:term:baseline` | Same suite, writing metrics under a `baseline` label for before/after comparison |
 

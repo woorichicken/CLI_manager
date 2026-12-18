@@ -189,6 +189,16 @@ test.describe('T501 «esc to interrupt» quoted above Codex\'s idle composer is 
     })
 })
 
+test('T501 a live Codex request_user_input confirms progress, a quoted prompt does not', async () => {
+    const question = prompts('codex-0.166-question-q1.txt')
+    const { mirror, show } = await mirrorShowing(question)
+    expect(mirror.screenStatus('s1')).toEqual({ busy: false, question: 'Which color?' })
+    await show([...question, ...codexBox])
+    expect(mirror.screenStatus('s1').question).toBeNull()
+    await show(['tab to add notes | enter to submit all | esc to interrupt'])
+    expect(mirror.screenStatus('s1').question).toBeNull()
+})
+
 test.describe('T501 a question on screen is no work, whatever its words above say', () => {
     test('Claude\'s first-run menus ask (theme, login method — 2.1.351)', async () => {
         for (const name of ['claude-2.1.351-login-method.txt', 'claude-2.1.351-theme-picker.txt']) {
