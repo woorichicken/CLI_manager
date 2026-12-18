@@ -420,6 +420,8 @@ export interface SendInputInput {
      * or an unsubmitted message gives it back. Whoever types first into a new bot conversation carries it.
      */
     botPreamble?: boolean
+    /** Internal (bot sessions): typed instead of `text` when no preamble goes — a thread's first message with its brief. */
+    otherwise?: string
 }
 
 export interface WaitInput {
@@ -608,6 +610,8 @@ export interface ControlApiDeps {
     plugins?: () => ControlApiPlugins | null
     /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
     bots?: () => BotService | null
+    /** A bot session's conversation already holds the person's words (ConversationService.holdsPersonWords). */
+    botConversationStarted?: (sessionId: string) => boolean
 }
 
 export interface ForkSessionInput {
@@ -651,6 +655,8 @@ export interface ControlApiStore {
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
+    /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
+    private readonly preambleClaims = new Set<string>()
 
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
@@ -1268,8 +1274,14 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean } = {}): Promise<boolean> {
-        return this.typeAndSubmit(sessionId, { text, submit: true, ...(options.botPreamble ? { botPreamble: true } : {}) }, allowed, (id) => this.deps.mirror.asksQuestion(id), agent)
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string } = {}): Promise<boolean> {
+        return this.typeAndSubmit(
+            sessionId,
+            { text, submit: true, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            allowed,
+            (id) => this.deps.mirror.asksQuestion(id),
+            agent
+        )
     }
 
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
@@ -1362,7 +1374,9 @@ export class ControlApiService {
             if (bot) {
                 text = withBotPreamble(bot, text)
                 if (text.length > MAX_TEXT_LENGTH) throw new ControlApiError(413, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong(text.length - MAX_TEXT_LENGTH))
-                this.setBotPreambleMark(sessionId, false)
+                this.preambleClaims.add(sessionId)
+            } else if (input.botPreamble && submit && input.otherwise !== undefined) {
+                text = input.otherwise
             }
             try {
                 const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
@@ -1379,12 +1393,10 @@ export class ControlApiService {
                     this.write(sessionId, '\r')
                     if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
                 }
-            } catch (error) {
-                if (bot) this.setBotPreambleMark(sessionId, true)
-                throw error
+            } finally {
+                if (bot) this.preambleClaims.delete(sessionId)
             }
-            if (bot && !submitted) this.setBotPreambleMark(sessionId, true)
-            if (bot && submitted) this.deps.bots?.()?.noteSession(this.findSession(sessionId)?.session)
+            if (bot && submitted) this.settleBotPreamble(sessionId)
         }
 
         for (const key of keys) {
@@ -1654,30 +1666,32 @@ export class ControlApiService {
     }
 
     /**
-     * Deletes the preamble a bot session owed its first message (TerminalSession.botPreamble): its conversation already
-     * holds the person's words. Taken in the typing lane, so it never pulls the mark from under a message being typed.
+     * The bot whose preamble `text` carries now, or null: the session owes it, none is being typed, the text is not a
+     * `/` command or `!` line, and the conversation holds none of the person's words yet — typed in the terminal they
+     * were its first message: then the mark goes and the conversation is kept as the bot's last.
      */
-    clearBotPreamble(sessionId: string): Promise<void> {
-        return this.inTypingLane(sessionId, async () => this.setBotPreambleMark(sessionId, false))
-    }
-
-    /** The bot whose preamble `text` carries now, or null: the session owes it and the text is not a `/` command or `!` line. */
     private botOwingPreamble(sessionId: string, text: string): string | null {
         const session = this.findSession(sessionId)?.session
-        if (!session?.bot || !session.botPreamble || !text.trim() || briefSkips(text)) return null
+        if (!session?.bot || !session.botPreamble || this.preambleClaims.has(sessionId) || !text.trim() || briefSkips(text)) return null
+        if (this.deps.botConversationStarted?.(sessionId)) {
+            this.settleBotPreamble(sessionId)
+            return null
+        }
         return session.bot
     }
 
-    private setBotPreambleMark(sessionId: string, owed: boolean): void {
+    /** The preamble went (or is no longer owed): deletes TerminalSession.botPreamble and keeps the conversation in the bot's home. */
+    private settleBotPreamble(sessionId: string): void {
         const workspaces = this.workspaces()
         for (const workspace of workspaces) {
             const session = workspace.sessions.find((s) => s.id === sessionId)
             if (!session) continue
-            if (Boolean(session.botPreamble) === owed || (owed && !session.bot)) return
-            if (owed) session.botPreamble = true
-            else delete session.botPreamble
-            this.deps.store.set('workspaces', workspaces)
-            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            if (session.botPreamble) {
+                delete session.botPreamble
+                this.deps.store.set('workspaces', workspaces)
+                this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            }
+            this.deps.bots?.()?.noteSession(session)
             return
         }
     }
@@ -1712,7 +1726,7 @@ export class ControlApiService {
         return this.botService().tidyMemory(name, input)
     }
 
-    undoBotMemoryTidy(name: string): Promise<BotUndoResult> {
+    undoBotMemoryTidy(name: unknown): Promise<BotUndoResult> {
         return this.botService().undoMemoryTidy(name)
     }
 

@@ -146,8 +146,6 @@ export interface ConversationSessionInfo {
     remoteHost?: string
     /** The bot this session is (TerminalSession.bot): its preamble is shown as a mark, not as words. */
     bot?: string
-    /** Opened by its bot row on a new conversation: the first Chat message owes the preamble (TerminalSession.botPreamble). */
-    botPreamble?: boolean
 }
 
 /** What «Fork into a new session» asks main to open (ControlApiService.openFork). */
@@ -217,9 +215,9 @@ export interface ConversationServiceDeps {
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
      * before the text and before each Enter; false throws `revoked` (F02). `agent`: whose input to read when the
      * session has no stored `cliToolName` yet. `botPreamble`: a bot session's message, which carries the preamble while
-     * the session owes it (ControlApiService decides, in its typing lane).
+     * the session owes it (ControlApiService decides, in its typing lane); `otherwise` is typed instead when it does not.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean }): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -258,8 +256,6 @@ export interface ConversationServiceDeps {
      * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
      */
     threadForkedAt?(sessionId: string): number | null
-    /** The bot session's conversation holds words of the person's already (typed in the terminal): deletes TerminalSession.botPreamble. */
-    clearBotPreamble?(sessionId: string): Promise<void>
 }
 
 interface Watched {
@@ -576,38 +572,35 @@ export class ConversationService {
         }
     }
 
-    /**
-     * A bot session still owing the preamble whose conversation already holds words of the person's (typed in the
-     * terminal, they were its first message): the mark goes. Whether this message carries the preamble is decided
-     * where it is typed (ControlApiService), so a wake typing at the same time never gets it twice.
-     */
-    private async settleBotPreamble(sessionId: string): Promise<void> {
+    /** Whether the session's conversation holds words of the person's (a command echo is not) — a bot's owed preamble then goes unsent. */
+    holdsPersonWords(sessionId: string): boolean {
         const info = this.deps.session(sessionId)
-        if (!info?.bot || !info.botPreamble || !info.cliSessionId) return
         const agent = drivenAgentOf(info)
-        if (!agent) return
+        if (!info?.cliSessionId || !agent) return false
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
-            if (read && read.turns.some(holdsOwnWords)) await this.deps.clearBotPreamble?.(sessionId)
+            return Boolean(read && read.turns.some(holdsOwnWords))
         } catch (error) {
-            console.warn('[conversation] bot preamble read failed', sessionId, error)
+            console.warn('[conversation] person words read failed', sessionId, error)
+            return false
         }
     }
 
     /**
      * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front, a
-     * bot session's with the preamble while it owes one. A send refused before its keys went (a question came up), or
-     * typed but not submitted, leaves the brief or the preamble for the next one.
+     * bot session's with the preamble while it owes one — where the preamble goes, it stands in for the brief. A send
+     * refused before its keys went (a question came up), or typed but not submitted, leaves the brief or the preamble
+     * for the next one.
      */
     private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
-        if (this.deps.session(sessionId)?.bot) {
-            await this.settleBotPreamble(sessionId)
-            return this.deps.type(sessionId, text, allowed, undefined, { botPreamble: true })
-        }
-        if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
-        this.briefedThreads.add(sessionId)
+        const bot = Boolean(this.deps.session(sessionId)?.bot)
+        const brief = this.needsBrief(sessionId, text)
+        if (!bot && !brief) return this.deps.type(sessionId, text, allowed)
+        if (brief) this.briefedThreads.add(sessionId)
         try {
-            const submitted = await this.deps.type(sessionId, withThreadBrief(text), allowed)
+            const submitted = bot
+                ? await this.deps.type(sessionId, text, allowed, undefined, { botPreamble: true, ...(brief ? { otherwise: withThreadBrief(text) } : {}) })
+                : await this.deps.type(sessionId, withThreadBrief(text), allowed)
             // left in the box, not sent: emptied and sent again (Retry, a new message), it is still the first (PR #289 review)
             if (!submitted) this.briefedThreads.delete(sessionId)
             return submitted

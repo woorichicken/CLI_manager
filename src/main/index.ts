@@ -859,7 +859,7 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
-const controlApiService = new ControlApiService({
+const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     aliasesReady: () => ensureShellAliases(),
@@ -879,6 +879,7 @@ const controlApiService = new ControlApiService({
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
     bots: () => botService,
+    botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
@@ -1256,7 +1257,7 @@ const remoteFiles = new RemoteFiles({
     mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
 })
 
-const conversationService = new ConversationService({
+const conversationService: ConversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
         for (const workspace of workspaces) {
@@ -1273,7 +1274,7 @@ const conversationService = new ConversationService({
                     cliToolName: sessionAgentName(session),
                     cliCommand: session.cliCommand,
                     name: session.name,
-                    ...(session.bot ? { bot: session.bot, ...(session.botPreamble ? { botPreamble: true } : {}) } : {})
+                    ...(session.bot ? { bot: session.bot } : {})
                 }
             }
         }
@@ -1306,7 +1307,6 @@ const conversationService = new ConversationService({
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
     threadForkedAt: (id) => sessionRelations.list().find((r) => r.to === id && !r.dismissed && r.kind === 'opened' && r.anchor)?.at ?? null,
-    clearBotPreamble: (id) => controlApiService.clearBotPreamble(id),
     onChange: (sessionId, revision) => {
         broadcast('conversation-changed', { sessionId, revision })
         phoneConversationListeners.emit(sessionId, revision)
@@ -4880,7 +4880,7 @@ app.whenReady().then(async () => {
     })
     ipcMain.handle('undo-bot-memory-tidy', async (_e, name: unknown): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => {
         try {
-            const undone = await controlApiService.undoBotMemoryTidy(String(name))
+            const undone = await controlApiService.undoBotMemoryTidy(name)
             return { ok: true, lines: undone.lines }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
