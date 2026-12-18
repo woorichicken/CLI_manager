@@ -1,7 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { RemoteBotHost } from '../../../shared/remoteBots'
 import type { TerminalSession } from '../../../shared/types'
-import { BOTS_REFRESH_MS } from '../utils/bots'
 
 export interface RemoteBotMark {
     name: string
@@ -21,6 +20,14 @@ interface Known {
     hosts: RemoteBotHost[]
     /** A bot's session id → its bot: the session slice 3b shows here is that bot's. */
     marks: ReadonlyMap<string, RemoteBotMark>
+}
+
+/** Each read is an ssh call per host: slower than this Mac's own folder, and none while the window is away. */
+export const REMOTE_BOTS_REFRESH_MS = 20_000
+
+/** The window is in front: nobody looks at the rows otherwise, so another Mac is not asked. */
+function windowInFront(): boolean {
+    return document.visibilityState !== 'hidden' && document.hasFocus()
 }
 
 const EMPTY: Known = { hosts: [], marks: new Map() }
@@ -62,9 +69,10 @@ export function reloadRemoteBots(): void {
 }
 
 /**
- * The bots of the Remote hosts that run CLI Manager (decision 0027, 2026-12-19), read while `active` — the same rule and
- * pace as this Mac's bots folder; nothing is asked otherwise and the last answer is kept. Main asks each host at most
- * once at a time and backs off a host whose last read failed.
+ * The bots of the Remote hosts that run CLI Manager (decision 0027, 2026-12-19), read while `active` — the section on
+ * screen, as this Mac's bots folder: once when it comes up, then every 20 s and on focus, only while the window is in
+ * front. Nothing is asked otherwise and the last answer is kept. Main asks each host at most once at a time and backs
+ * off a host whose last read failed.
  */
 export function useRemoteBots(active: boolean): RemoteBotHost[] {
     const snapshot = useSyncExternalStore(subscribe, () => known)
@@ -73,7 +81,7 @@ export function useRemoteBots(active: boolean): RemoteBotHost[] {
     useEffect(() => {
         if (!active) return
         load()
-        const timer = setInterval(load, BOTS_REFRESH_MS)
+        const timer = setInterval(() => { if (windowInFront()) load() }, REMOTE_BOTS_REFRESH_MS)
         const onFocus = (): void => { if (activeRef.current) load() }
         window.addEventListener('focus', onFocus)
         return () => {

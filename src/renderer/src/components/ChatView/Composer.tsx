@@ -557,6 +557,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             return
         }
         dictation.sent(dictated, taken?.text ?? outgoing)
+        if (result.status === 'sent' && result.notice) setNotice({ tone: 'error', text: result.notice })
         if (result.status === 'queued') {
             queueSeen.current = false
             setNotice({ tone: 'info', text: `${agentName} is working — it gets this when the turn ends.`, queued: true })

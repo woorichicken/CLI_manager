@@ -14,6 +14,10 @@ const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/
 const COUNT_MAX = 9_999
 /** While a press waits for slice 3b, the host's daemon is looked at again this often. */
 export const REMOTE_BOT_LOOK_AGAIN_MS = 2_000
+/** A send whose answer was lost: it may have been typed there — the Chat says so and keeps no draft to send twice. */
+export const OUTCOME_UNKNOWN_CODE = 'outcome_unknown'
+/** RemoteControlApi failures after the request may have reached the host. */
+const SENT_MAYBE_CODES: ReadonlySet<string> = new Set(['remote_timeout', 'remote_too_large'])
 /** The name the host sees in `X-Client-Name` (`bots@<this Mac>`). */
 export const REMOTE_BOTS_CLIENT = 'bots'
 
@@ -170,7 +174,8 @@ export class RemoteBots {
      * input lane, where the preamble is put in front and the conversation kept as the bot's last (`session.json`).
      */
     owedPreamble(target: string, sessionId: string): { host: HostSessionsHost; name: string } | null {
-        if (this.settled.has(sessionId)) return null
+        // with this Mac's Control API off no other Mac is reached: typed here, as before (no preamble)
+        if (this.settled.has(sessionId) || !this.deps.apiOn()) return null
         const host = this.deps.hosts().find((entry) => entry.target === target)
         if (!host) return null
         const opened = this.openedOwing.get(sessionId)
@@ -185,8 +190,16 @@ export class RemoteBots {
      * there (a question on screen, text in the input box) is thrown with its status, code and words.
      */
     async sendOwed(owed: { host: HostSessionsHost; name: string }, sessionId: string, text: string): Promise<boolean> {
-        if (!this.deps.apiOn()) throw new RemoteApiError(409, 'api_off', API_OFF)
-        const answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text } })
+        const unknown = (): RemoteApiError => new RemoteApiError(502, OUTCOME_UNKNOWN_CODE, `No answer came back from ${owed.host.name} — the message may or may not have gone. Look at the conversation before sending it again.`)
+        let answer: { status: number; body: Buffer }
+        try {
+            answer = await this.deps.call(owed.host, { method: 'POST', path: `/v1/bots/${encodeURIComponent(owed.name)}/wake`, body: { prompt: text } })
+        } catch (error) {
+            // a call that timed out or whose answer was lost may have typed it there
+            if (error instanceof RemoteApiError && SENT_MAYBE_CODES.has(error.code)) throw unknown()
+            throw error
+        }
+        if (answer.status >= 500) throw unknown()
         if (answer.status !== 200) {
             const { code, message } = answerMessage(answer.body, answer.status)
             throw new RemoteApiError(answer.status, code || 'remote_refused', `${owed.host.name}: ${message}`)
@@ -195,11 +208,13 @@ export class RemoteBots {
         try {
             woke = JSON.parse(answer.body.toString('utf-8')) as typeof woke
         } catch {
-            throw new RemoteApiError(502, 'remote_bad_answer', `${owed.host.name} answered something that is not JSON.`)
+            throw unknown()
         }
+        // typed but not submitted there: the preamble is still owed, so the next message goes the same way
+        if (woke.promptSent === false) return false
         this.openedOwing.delete(sessionId)
         this.settled.add(sessionId)
-        return woke.promptSent !== false
+        return true
     }
 
     private refresh(host: HostSessionsHost): Promise<void> {

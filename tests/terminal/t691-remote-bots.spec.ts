@@ -226,6 +226,10 @@ test.describe('T691 a bot on another Mac in the Bots section', () => {
         expect((await macCall('PATCH', '/v1/settings', { showBots: true })).status).toBe(200)
         await expect(row).toHaveCount(1, { timeout: 15_000 })
         await expect.poll(forwards, { timeout: 15_000 }).toBeGreaterThan(before)
+        // the window is not in front (a test window never has the focus): one read as the section came up, none after
+        const afterComeback = forwards()
+        await sleep(12_000)
+        expect(forwards(), 'no ssh -W every few seconds while the window is away').toBe(afterComeback)
 
         // the narrow window: the row and its host mark stay readable
         await resizeMainWindow(mac.app, 390, 844)

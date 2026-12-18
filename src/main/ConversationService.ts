@@ -36,6 +36,7 @@ import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/comp
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
 import { stripBotPreamble } from './botPreamble'
+import { OUTCOME_UNKNOWN_CODE } from './RemoteBots'
 import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
@@ -834,6 +835,10 @@ export class ConversationService {
                 this.bump(sessionId, entry)
                 return submitted ? ({ status: 'sent' } as ChatSendResult) : NOT_SUBMITTED
             } catch (error) {
+                if ((error as { code?: string }).code === OUTCOME_UNKNOWN_CODE) {
+                    this.bump(sessionId, entry)
+                    return { status: 'sent', notice: error instanceof Error ? error.message : String(error) }
+                }
                 return rejection(error)
             } finally {
                 entry.sending = false
@@ -1085,7 +1090,8 @@ export class ConversationService {
         } catch (error) {
             // a remote session dropped mid-send (decision 0018): its text may already be in the host's box —
             // put back in the queue, a later send would type it twice. A «Not sent» row keeps it (review)
-            if ((error as { code?: string }).code === 'remote_disconnected') {
+            const code = (error as { code?: string }).code
+            if (code === 'remote_disconnected' || code === OUTCOME_UNKNOWN_CODE) {
                 this.markUnsent(sessionId, message, 'failed', error instanceof Error ? error.message : String(error))
             } else {
                 entry.queue.splice(Math.min(index, entry.queue.length), 0, message)

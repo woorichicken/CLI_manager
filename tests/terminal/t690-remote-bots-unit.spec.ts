@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test'
-import { RemoteBots, parseRemoteBots, REMOTE_BOTS_MAX, REMOTE_BOTS_RETRY_MS } from '../../src/main/RemoteBots'
+import { EventEmitter } from 'events'
+import { RemoteBots, parseRemoteBots, OUTCOME_UNKNOWN_CODE, REMOTE_BOTS_MAX, REMOTE_BOTS_RETRY_MS } from '../../src/main/RemoteBots'
+import { ConversationService } from '../../src/main/ConversationService'
+import { ControlApiError } from '../../src/main/ControlApiService'
+import { TerminalMirror } from '../../src/main/TerminalMirror'
+import { TranscriptReader } from '../../src/main/TranscriptReader'
 import { HostSessions, type HostSessionsHost } from '../../src/main/HostSessions'
 import { RemoteApiError } from '../../src/main/RemoteControlApi'
 import { remoteBotOfSession } from '../../src/renderer/src/hooks/useRemoteBots'
@@ -198,6 +203,81 @@ test.describe('T690 bots on another Mac (unit)', () => {
         // a refusal there comes back with its code
         wakeAnswer = json(409, { error: { code: 'awaiting_input', message: 'The session is asking a question.' } })
         await expect(remote.sendOwed({ host: june, name: 'event' }, 's-old', 'x')).rejects.toMatchObject({ status: 409, code: 'awaiting_input' })
+    })
+
+    const owingHost = (next: () => Promise<{ status: number; body: Buffer }>, apiOn: () => boolean = () => true): RemoteBots =>
+        new RemoteBots({
+            hosts: () => [june],
+            call: async (_host, request) => (request.method === 'GET' ? json(200, { bots: [{ name: 'event', sessionId: 's-1', preambleOwed: true }] }) : next()),
+            show: async () => true,
+            apiOn
+        })
+
+    test('review (1): an answer lost after the host may have typed it is «maybe sent», never a refusal', async () => {
+        for (const lost of [
+            async () => { throw new RemoteApiError(504, 'remote_timeout', 'No answer from Mac mini june in time.') },
+            async () => { throw new RemoteApiError(502, 'remote_too_large', 'too large') },
+            async () => json(500, { error: { code: 'internal', message: 'boom' } }),
+            async () => ({ status: 200, body: Buffer.from('not json') })
+        ]) {
+            const remote = owingHost(lost)
+            await remote.list()
+            await expect(remote.sendOwed(remote.owedPreamble('macmini-june', 's-1')!, 's-1', 'hello')).rejects.toMatchObject({ code: OUTCOME_UNKNOWN_CODE })
+        }
+        // a refusal before anything was typed stays a refusal
+        const refused = owingHost(async () => { throw new RemoteApiError(409, 'remote_api_off', 'not answering') })
+        await refused.list()
+        await expect(refused.sendOwed(refused.owedPreamble('macmini-june', 's-1')!, 's-1', 'hello')).rejects.toMatchObject({ code: 'remote_api_off' })
+    })
+
+    test('review (2): typed but not submitted there — still owed, the next message goes the same way', async () => {
+        let promptSent = false
+        const remote = owingHost(async () => json(200, { status: 'typed', promptSent }))
+        await remote.list()
+        expect(await remote.sendOwed(remote.owedPreamble('macmini-june', 's-1')!, 's-1', 'hello')).toBe(false)
+        expect(remote.owedPreamble('macmini-june', 's-1')).not.toBeNull()
+        promptSent = true
+        expect(await remote.sendOwed(remote.owedPreamble('macmini-june', 's-1')!, 's-1', 'hello')).toBe(true)
+        expect(remote.owedPreamble('macmini-june', 's-1')).toBeNull()
+    })
+
+    test('review (5): this Mac\'s Control API off — nothing owed here, typed into the terminal as before', async () => {
+        let apiOn = true
+        const remote = owingHost(async () => json(200, { status: 'typed', promptSent: true }), () => apiOn)
+        await remote.list()
+        apiOn = false
+        expect(remote.owedPreamble('macmini-june', 's-1')).toBeNull()
+        apiOn = true
+        expect(remote.owedPreamble('macmini-june', 's-1')).not.toBeNull()
+    })
+
+    test('review: the Chat keeps no draft to send twice when another Mac\'s answer was lost, and says so', async () => {
+        const events = new EventEmitter()
+        const mirror = new TerminalMirror({ events, getSize: () => ({ cols: 100, rows: 24 }), hasTerminal: () => true } as never)
+        events.emit('created', 's1', 100, 24)
+        const rule = '─'.repeat(100)
+        events.emit('output', 's1', `\x1b[2J\x1b[H${['⏺ done', '', rule, '❯ ', rule, '  ? for shortcuts'].join('\r\n')}`)
+        await mirror.flush('s1')
+        let fail: Error = new ControlApiError(502, OUTCOME_UNKNOWN_CODE, 'No answer came back from Mac mini june — the message may or may not have gone.')
+        const typed: string[] = []
+        const service = new ConversationService({
+            session: () => ({ cwd: '/w', cliSessionId: 'c1', cliToolName: 'claude' }),
+            reader: new TranscriptReader({ claudeConfigDir: () => '/nonexistent', codexHome: () => '/nonexistent' }),
+            mirror,
+            hasTerminal: () => true,
+            writeInput: () => undefined,
+            type: async (_id, text) => {
+                typed.push(text)
+                throw fail
+            },
+            onChange: () => undefined,
+            agentProcess: async () => '4242'
+        })
+        const lost = await service.send('s1', 'hello')
+        expect(lost).toEqual({ status: 'sent', notice: expect.stringContaining('may or may not have gone') })
+        fail = new ControlApiError(409, 'awaiting_input', 'The session is asking a question.')
+        expect((await service.send('s1', 'again')).status).toBe('rejected')
+        expect(typed).toEqual(['hello', 'again'])
     })
 
     test('HostSessions: a press shows a session the person closed here again, and a look asked for during one runs after it', async () => {

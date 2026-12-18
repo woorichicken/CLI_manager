@@ -94,6 +94,14 @@ Any session may append to `## Open`
 - **Trigger**: Folders 에서 ⌘[ ] 가 보이지 않는 세션으로 갔다는 제보.
 - Owner: 없음
 
+### 다른 맥 봇 — 리뷰(12-19)에서 남긴 셋
+
+- **Discovered**: PR #420 독립 리뷰(팀장 a34daa55).
+- **Evidence**: ① 사이드바가 닫혀 있으면(Bots 구역이 안 보이면) 원격 목록을 안 읽어 그 맥이 연 새 대화의 `preambleOwed` 를 모른다 — 이 맥 누름으로 연 것(`opened`)만 안다(`RemoteBots.owedPreamble`). ② 그 맥 `wake` 의 거절 `details`(입력칸 초안)가 이 맥 Chat 의 「Clear and send」 초안(`draft`)으로 안 온다 — 거절 글만(`RemoteBots.sendOwed`). ③ 느린 호스트 하나가 목록을 4초 붙잡는 동안 다른 호스트 결과도 그만큼 늦고(`list` 가 `Promise.all` 을 기다림), 한 번도 읽힌 적 없는 실패 호스트는 줄도 이유도 안 보인다(문제 줄은 목록이 있을 때만).
+- **Why deferred**: 리뷰가 「막힘 없음」으로 남긴 항목 — 셋 다 기본 경로(사이드바를 연 채 깨어 있는 june 봇)를 막지 않는다.
+- **Trigger**: 사이드바를 닫은 채 원격 새 봇에 첫 말을 보냈다는 제보 · 원격 봇에서 「Clear and send」가 안 뜬다는 제보 · 호스트가 둘 이상이고 하나가 자주 꺼질 때.
+- Owner: 없음
+
 ### 봇 2차 — 바깥 창구 · 다른 봇 등록 · 봇 기억 동기화 · 봇마다 밤 정리
 - Discovered: 2026-12-17 bots-talk-1217 대화(맥북 62e52157) — 봇 1차(체크리스트 일감 · Autocron 봇 대상 · Bots 탭 · 원격 API, 브랜치 feat/bot-items-1217 → feat/bot-wake-1217 → feat/bots-tab-1217 → feat/remote-api-forward-1217)에서 사람이 「이번엔 안 한다」로 뺀 넷.
 - Evidence:
