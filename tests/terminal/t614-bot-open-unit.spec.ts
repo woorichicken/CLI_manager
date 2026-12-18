@@ -4,7 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { BotService, type BotOpenInput, type BotServiceDeps, type BotSessionInfo } from '../../src/main/BotService'
-import { createBotHome, writeBotSession } from '../../src/main/botHomes'
+import { createBotHome, readBotSession, writeBotSession } from '../../src/main/botHomes'
 import { ControlApiError, ControlApiService, type ControlApiDeps } from '../../src/main/ControlApiService'
 import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { ConversationService, type ConversationServiceDeps, type ConversationSessionInfo } from '../../src/main/ConversationService'
@@ -14,7 +14,7 @@ import { stripBotPreamble } from '../../src/main/botPreamble'
 import { botPreamble, botPreambleTooLong, withBotPreamble } from '../../src/shared/bots'
 import { withThreadBrief } from '../../src/main/threadBrief'
 import type { ConversationTurn } from '../../src/shared/conversation'
-import { botRowOfSession, sidebarBots, withBotHomesAsRows } from '../../src/renderer/src/utils/bots'
+import { botOwnSession, botRowOfSession, sidebarBots, withBotHomesAsRows } from '../../src/renderer/src/utils/bots'
 import type { TerminalSession, Workspace } from '../../src/shared/types'
 
 /**
@@ -147,6 +147,55 @@ test.describe('T614 BotService.open', () => {
         expect(g.opened).toHaveLength(1)
     })
 
+    test('round 4: a mark outside the home comes off on open; its conversation never writes over the home\'s', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        const home = path.join(h.root, 'ops')
+        const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+        writeBotSession(home, { agent: 'claude', conversationId: CONVERSATION, command: 'claude', at: 1 })
+        const old: BotSessionInfo = { id: 'old', bot: 'ops', workspacePath: '/p/elsewhere', cliToolName: 'claude', cliCommand: 'claude' }
+        h.sessions.push(old)
+        h.bots.noteSession({ ...old, cliSessionId: OTHER })
+        expect(readBotSession(home)?.conversationId).toBe(CONVERSATION)
+        expect(await h.bots.open('ops', { client: 't614' })).toEqual({ sessionId: 's-open-1', status: 'resumed' })
+        expect(h.sessions.filter((s) => s.bot === 'ops').map((s) => s.id)).toEqual(['s-open-1'])
+        expect(old.bot).toBeUndefined()
+        old.cliSessionId = OTHER
+        h.bots.noteSession(old)
+        expect(readBotSession(home)?.conversationId).toBe(CONVERSATION)
+
+        // at start and on reading the list: taken off, the session kept
+        const g = harness()
+        createBotHome(g.root, { name: 'ops' })
+        g.sessions.push({ id: 'stray', bot: 'ops', workspacePath: '/p/elsewhere' }, { id: 'own', bot: 'ops' })
+        await g.bots.releaseStrayMarks()
+        expect(g.sessions.map((s) => [s.id, s.bot ?? null])).toEqual([['stray', null], ['own', 'ops']])
+    })
+
+    test('round 4: the bots folder through a link: a session in the real home is the bot\'s, open makes no second', async () => {
+        const real = tempDir()
+        const link = path.join(tempDir(), 'bots-link')
+        fs.symlinkSync(real, link)
+        const h = harness()
+        h.deps.root = () => link
+        createBotHome(real, { name: 'ops' })
+        h.sessions.push({ id: 'live', bot: 'ops', workspacePath: path.join(real, 'ops') })
+        expect(h.bots.view('ops').sessionId).toBe('live')
+        expect(await h.bots.open('ops', { client: 't614' })).toEqual({ sessionId: 'live', status: 'live' })
+        expect(await h.bots.wake('ops', 'hi', 'api', { client: 't614' })).toMatchObject({ status: 'typed', sessionId: 'live' })
+        expect(h.opened).toEqual([])
+        expect(h.sessions.find((s) => s.id === 'live')?.bot).toBe('ops')
+        // asleep: the session opens at the real folder
+        h.sessions.splice(0)
+        await h.bots.open('ops', { client: 't614' })
+        expect(h.opened[0].path).toBe(path.join(real, 'ops'))
+        // the row: main gives the registered folders at the home, the renderer compares those
+        const bot = { name: 'ops', home: path.join(link, 'ops'), homeWorkspacePaths: [path.join(real, 'ops')] }
+        const workspaces = [{ id: 'w', name: 'ops', path: path.join(real, 'ops'), createdAt: 1, sessions: [session('live', { bot: 'ops' })] }] as Workspace[]
+        expect(botOwnSession(bot, workspaces)?.session.id).toBe('live')
+        expect(botOwnSession({ name: 'ops', home: path.join(link, 'ops') }, workspaces)).toBeNull()
+    })
+
     test('a session whose shell has exited is closed and a new one opened', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
@@ -225,6 +274,7 @@ test.describe('T614 BotService.open', () => {
         createBotHome(h.root, { name: 'ops' })
         const home = path.join(h.root, 'ops')
         const session: BotSessionInfo = { id: 'fresh', bot: 'ops', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'claude', botPreamble: true }
+        h.sessions.push(session)
         h.bots.noteSession(session)
         expect(fs.existsSync(path.join(home, '.climanager', 'session.json'))).toBe(false)
         delete session.botPreamble
@@ -478,13 +528,14 @@ test.describe('T614 the preamble goes once per new conversation, on the first me
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         const chat = await chatSetup({ bots: () => h.bots })
+        h.deps.sessions = () => atHome(h.root, (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[])
         const stored = chat.lane.stored()
         stored.cliSessionId = CONVERSATION
         const typing = chat.lane.api.typeForChat('bot', 'go', undefined, undefined, { botPreamble: true })
         await new Promise((r) => setTimeout(r, 20))
-        // what closing does: the session leaves the store and its conversation is noted in the home
-        ;(chat.lane.data.workspaces as Workspace[])[0].sessions = []
+        // what closing does: the conversation is noted in the home while the session is still stored, then it goes
         h.bots.noteSession(stored)
+        ;(chat.lane.data.workspaces as Workspace[])[0].sessions = []
         await typing.catch(() => undefined)
         expect(stored.botPreamble).toBe(true)
         expect(fs.existsSync(path.join(h.root, 'ops', '.climanager', 'session.json'))).toBe(false)
@@ -494,6 +545,7 @@ test.describe('T614 the preamble goes once per new conversation, on the first me
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         const chat = await chatSetup({ bots: () => h.bots, transcript: [{ role: 'user', text: 'typed in the terminal' }, { role: 'assistant', text: 'ok' }] })
+        h.deps.sessions = () => atHome(h.root, (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[])
         expect(chat.lane.stored().botPreamble).toBe(true)
         await chat.lane.api.sendInput('bot', { text: 'look at the queue', submit: true, refuseDraft: true, botPreamble: true })
         expect(chat.typed).toEqual(['look at the queue'])
@@ -586,6 +638,7 @@ test.describe('T614 the preamble goes once per new conversation, on the first me
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         const chat = await chatSetup({ bots: () => h.bots, transcript: [{ role: 'user', text: 'typed in the terminal' }, { role: 'assistant', text: 'ok' }] })
+        h.deps.sessions = () => atHome(h.root, (chat.lane.data.workspaces as Workspace[]).flatMap((w) => w.sessions) as BotSessionInfo[])
         expect((await chat.service.send('bot', '/model sonnet')).status).toBe('sent')
         expect(chat.typed).toEqual(['/model sonnet'])
         expect(chat.lane.stored().botPreamble).toBeUndefined()

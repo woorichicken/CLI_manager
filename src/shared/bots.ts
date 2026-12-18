@@ -306,6 +306,11 @@ export interface BotSessionRecord {
 export interface BotView {
     name: string
     home: string
+    /**
+     * The folders of the registered workspaces that are this home — the same folder through a link included (main
+     * compares them as they really are). The renderer reads a bot's home workspace from these and `home`.
+     */
+    homeWorkspacePaths?: string[]
     /** Its session in CLI Manager, if one is open. */
     sessionId: string | null
     /** Checklist items assigned to it that are not done or canceled. */

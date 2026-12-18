@@ -61,7 +61,7 @@ import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
-import { BotService } from './BotService'
+import { BotService, realPlace, samePlace } from './BotService'
 import { botsRoot } from './botHomes'
 import { botResumeCommand } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
@@ -1062,7 +1062,7 @@ const botService: BotService = new BotService({
         return result.submitted !== false
     },
     open: async (input) => {
-        const homeRegistered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => path.resolve(w.path) === path.resolve(input.path))
+        const homeRegistered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => samePlace(w.path, input.path))
         const result = await controlApiService.openSession({
             path: input.path,
             command: input.command,
@@ -1092,6 +1092,12 @@ const botService: BotService = new BotService({
         }
     },
     resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
+    homeWorkspacePaths: (home) => {
+        const place = realPlace(home)
+        return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+            .filter((w) => !w.parentWorkspaceId && !w.isPlayground && realPlace(w.path) === place)
+            .map((w) => w.path)
+    },
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
@@ -2178,6 +2184,7 @@ app.whenReady().then(async () => {
     // The first window never waits for an interactive profile. Resume-specific checks await this separately.
     void ensureShellAliases()
     validateCliSessionIds()
+    void botService.releaseStrayMarks()
     for (const ws of (store.get('workspaces') as Workspace[])) {
         for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
     }

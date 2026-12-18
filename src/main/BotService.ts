@@ -1,4 +1,5 @@
 import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, botCommandProgram, isBotName, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
@@ -75,6 +76,8 @@ export interface BotServiceDeps {
     exited(sessionId: string): boolean
     /** Closes a session the way the Control API does (its conversation reaches the home first — noteSession). */
     close(sessionId: string): void
+    /** The folders of the registered top-level workspaces at `home` — the same folder through a link too (samePlace). */
+    homeWorkspacePaths?(home: string): string[]
     /** New sessions are spawned by the main window, so it has to exist (Autocron's ensureMainWindow). */
     ensureWindow?(): Promise<void>
     now?(): number
@@ -110,19 +113,50 @@ export class BotService {
     }
 
     /**
-     * The bot's own session: marked for it and stored in its home workspace — the sidebar row's rule
-     * (renderer utils/bots botOwnSession). One marked elsewhere (from before a bot was one session) is not it.
+     * Whether `session` is its bot's own: marked for it and stored in its home workspace, the folder compared as it
+     * really is (a bots folder reached through a link is the same place). The sidebar row's rule (renderer
+     * utils/bots botOwnSession, from `homeWorkspacePaths`).
      */
+    private isOwnSession(session: BotSessionInfo): boolean {
+        return Boolean(session.bot && session.workspacePath !== undefined && samePlace(session.workspacePath, botHome(this.deps.root(), session.bot)))
+    }
+
     private sessionOf(name: string): BotSessionInfo | undefined {
-        const home = resolve(botHome(this.deps.root(), name))
-        return this.deps.sessions().find((s) => s.bot === name && s.workspacePath !== undefined && resolve(s.workspacePath) === home)
+        return this.deps.sessions().find((s) => s.bot === name && this.isOwnSession(s))
     }
 
     view(name: string): BotView {
         const root = this.deps.root()
         const counts = this.deps.itemCounts(name)
         const home = botHome(root, name)
-        return { name, home, sessionId: this.sessionOf(name)?.id ?? null, openItems: counts.open, needsYou: counts.needsYou, memory: this.memoryOrNull(home) }
+        return {
+            name,
+            home,
+            homeWorkspacePaths: this.deps.homeWorkspacePaths?.(home) ?? [],
+            sessionId: this.sessionOf(name)?.id ?? null,
+            openItems: counts.open,
+            needsYou: counts.needsYou,
+            memory: this.memoryOrNull(home)
+        }
+    }
+
+    /**
+     * Takes the mark off sessions marked for a bot outside its home (from before a bot was one session): they stay as
+     * plain sessions, their conversations not the bot's. On each bot's lane, so it never races an open.
+     */
+    releaseStrayMarks(): Promise<void> {
+        const bots = [...new Set(this.deps.sessions().filter((s) => s.bot && !this.isOwnSession(s)).map((s) => s.bot!))]
+        return Promise.all(bots.map((bot) => this.onLane(bot, () => this.releaseStrayOf(bot))
+            .catch((error) => console.warn(`[bots] could not take ${bot}'s stray marks off`, error)))).then(() => undefined)
+    }
+
+    /** On the bot's lane: its marks outside its home taken off. */
+    private releaseStrayOf(bot: string): void {
+        for (const session of this.deps.sessions()) {
+            if (session.bot !== bot || this.isOwnSession(session)) continue
+            console.log(`[bots] ${session.id} was marked for ${bot} outside its home — the mark is taken off`)
+            this.deps.assign(session.id, null)
+        }
     }
 
     private memoryOrNull(home: string): BotMemoryView | null {
@@ -162,6 +196,7 @@ export class BotService {
 
     /** `incomplete`: bot-named folders whose creation never finished and that the app will not clear (someone's file is in them). */
     list(): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
+        void this.releaseStrayMarks()
         const root = this.deps.root()
         const bots = listBotNames(root).map((name) => this.view(name))
         return { root, bots, incomplete: listIncompleteHomes(root) }
@@ -241,10 +276,13 @@ export class BotService {
      * Keeps the bot's last conversation in its home (`.climanager/session.json`) — called when a session's
      * conversation id is found, when its preamble goes and when the session closes. Sessions that are no bot's are
      * left alone, and so is one still owing the preamble: nothing was said there yet, so the next open starts a new
-     * conversation with the preamble instead of resuming an empty one.
+     * conversation with the preamble instead of resuming an empty one. Only the bot's own session (stored in its
+     * home, as it is stored now) is kept — one marked elsewhere never writes over the home's.
      */
     noteSession(session: BotSessionInfo | undefined): void {
         if (!session?.bot || !session.cliSessionId || !session.cliToolName || session.botPreamble) return
+        const placed = this.deps.sessions().find((s) => s.id === session.id)
+        if (!placed || !this.isOwnSession({ ...session, workspacePath: placed.workspacePath })) return
         if (!this.exists(session.bot)) return
         const program = botCommandProgram(session.cliCommand)
         const record: BotSessionRecord = {
@@ -280,6 +318,7 @@ export class BotService {
 
     private async wakeNow(bot: string, prompt: string, why: BotWakeWhy, origin: { client: string; caller?: string }, guard: BotTypeGuard, rechecks: number): Promise<BotWakeResult> {
         console.log(`[bots] wake ${bot} (${why}, ${origin.client})`)
+        this.releaseStrayOf(bot)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
             console.log(`[bots] ${bot}'s session ${live.id} has exited — closing it to open a new one`)
@@ -325,6 +364,7 @@ export class BotService {
 
     private async openNow(bot: string, origin: { client: string; caller?: string }, rechecks: number): Promise<BotOpenResult> {
         console.log(`[bots] open ${bot} (${origin.client})`)
+        this.releaseStrayOf(bot)
         let live = this.sessionOf(bot)
         if (live && this.deps.exited(live.id)) {
             console.log(`[bots] ${bot}'s session ${live.id} has exited — closing it to open a new one`)
@@ -367,7 +407,7 @@ export class BotService {
             throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before a session was opened.')
         }
         const opened = await this.deps.open({
-            path: home,
+            path: realPlace(home),
             command: startCommand,
             name: bot,
             prompt: prompt ?? '',
@@ -383,6 +423,19 @@ export class BotService {
             throw new ControlApiError(409, 'not_started', `The session for ${bot} did not start its terminal, so it was closed. Open the bot again.`)
         }
         return { opened, resumed: resumable }
+    }
+}
+
+/** Whether two folders are the same place, links followed (a folder that cannot be read compares as written). */
+export function samePlace(a: string, b: string): boolean {
+    return realPlace(a) === realPlace(b)
+}
+
+export function realPlace(folder: string): string {
+    try {
+        return realpathSync.native(folder)
+    } catch {
+        return resolve(folder)
     }
 }
 

@@ -262,7 +262,7 @@ test.describe('T570 bots', () => {
         }
         expect(h.sessions[1].bot).toBeUndefined()
         expect(h.bots.list().bots).toEqual([
-            { name: 'ops', home: path.join(h.root, 'ops'), sessionId: 'a', openItems: 0, needsYou: 0, memory: { lines: 0, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
+            { name: 'ops', home: path.join(h.root, 'ops'), homeWorkspacePaths: [], sessionId: 'a', openItems: 0, needsYou: 0, memory: { lines: 0, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
         ])
         await expect(h.bots.setSessionBot('zz', null)).rejects.toMatchObject({ status: 404 })
         expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
@@ -646,6 +646,7 @@ test.describe('T570 bots', () => {
     test('review 6 — session.json keeps the agent, the conversation and the command\'s program only', () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
+        h.sessions.push({ id: 'a', bot: 'ops' })
         h.bots.noteSession({ id: 'a', bot: 'ops', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'ANTHROPIC_API_KEY=sk-ant-secret claude --model opus' })
         const file = path.join(h.root, 'ops', '.climanager', 'session.json')
         expect(fs.readFileSync(file, 'utf-8')).not.toContain('sk-ant-secret')

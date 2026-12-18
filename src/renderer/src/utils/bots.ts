@@ -148,13 +148,23 @@ export function comparablePath(value: string): string {
     return `/${parts.join('/')}`
 }
 
+type BotHome = Pick<BotView, 'home' | 'homeWorkspacePaths'>
+
+/**
+ * The folders, comparable, that are the bot's home: `home` and the registered workspaces main found at the same place
+ * (through a link) — the renderer does not resolve links itself.
+ */
+export function botHomePlaces(bot: BotHome): string[] {
+    return [...new Set([bot.home, ...(bot.homeWorkspacePaths ?? [])].map(comparablePath))]
+}
+
 /**
  * Every bot's home, comparable: a workspace at one of these (and its worktrees) leaves the sidebar's folders,
  * whether or not the Bots section is on — like the Playground's. The Home workspace stays Home: a bot living
  * there is not drawn twice.
  */
-export function botHomePaths(bots: readonly Pick<BotView, 'home'>[], workspaces: readonly Pick<Workspace, 'path' | 'isHome'>[] = []): Set<string> {
-    const homes = new Set(bots.map((bot) => comparablePath(bot.home)))
+export function botHomePaths(bots: readonly BotHome[], workspaces: readonly Pick<Workspace, 'path' | 'isHome'>[] = []): Set<string> {
+    const homes = new Set(bots.flatMap(botHomePlaces))
     for (const workspace of workspaces) if (workspace.isHome) homes.delete(comparablePath(workspace.path))
     return homes
 }
@@ -179,14 +189,14 @@ export function inBotHome(workspace: Pick<Workspace, 'path' | 'parentWorkspaceId
 export function botPlaceOf(
     owner: Pick<Workspace, 'path' | 'parentWorkspaceId'>,
     workspaces: readonly Pick<Workspace, 'id' | 'path' | 'isHome'>[],
-    bots: readonly Pick<BotView, 'name' | 'home'>[],
+    bots: readonly Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>[],
     shownNames: readonly string[]
 ): { bot: string } | 'none' | null {
     const homes = botHomePaths(bots, workspaces)
     if (!inBotHome(owner, workspaces, homes)) return null
     const parent = owner.parentWorkspaceId ? workspaces.find((w) => w.id === owner.parentWorkspaceId) : undefined
     const homePath = comparablePath((parent && isBotHomeWorkspace(parent, homes) ? parent : owner).path)
-    const bot = bots.find((b) => comparablePath(b.home) === homePath && shownNames.includes(b.name))
+    const bot = bots.find((b) => botHomePlaces(b).includes(homePath) && shownNames.includes(b.name))
     return bot ? { bot: bot.name } : 'none'
 }
 
@@ -218,10 +228,10 @@ export interface BotSessionEntry {
  * sleeps. A session marked for the bot in another workspace (from before a bot was one session) stays that
  * workspace's: no row owns it.
  */
-export function botOwnSession(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[]): BotSessionEntry | null {
-    const home = comparablePath(bot.home)
+export function botOwnSession(bot: Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>, workspaces: readonly Workspace[]): BotSessionEntry | null {
+    const places = botHomePlaces(bot)
     for (const workspace of workspaces) {
-        if (workspace.isPlayground || workspace.parentWorkspaceId || comparablePath(workspace.path) !== home) continue
+        if (workspace.isPlayground || workspace.parentWorkspaceId || !places.includes(comparablePath(workspace.path))) continue
         const session = (workspace.sessions ?? []).find((entry) => entry.bot === bot.name)
         if (session) return { workspace, session }
     }
@@ -233,9 +243,9 @@ export function botOwnSession(bot: Pick<BotView, 'name' | 'home'>, workspaces: r
  * made there before a bot became one session (2026-12-18). The Folders view draws them nowhere; All sessions lists
  * them. The Home workspace is no bot's home: none there.
  */
-export function otherHomeSessions(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[], showWorktrees = true): BotSessionEntry[] {
-    const home = comparablePath(bot.home)
-    const homeWorkspace = workspaces.find((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && comparablePath(w.path) === home)
+export function otherHomeSessions(bot: Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>, workspaces: readonly Workspace[], showWorktrees = true): BotSessionEntry[] {
+    const homePlaces = botHomePlaces(bot)
+    const homeWorkspace = workspaces.find((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && homePlaces.includes(comparablePath(w.path)))
     if (!homeWorkspace) return []
     const places = [homeWorkspace, ...(showWorktrees ? workspaces.filter((w) => w.parentWorkspaceId === homeWorkspace.id) : [])]
     return places.flatMap((workspace) => (workspace.sessions ?? [])
@@ -248,7 +258,7 @@ export function otherHomeSessions(bot: Pick<BotView, 'name' | 'home'>, workspace
  * bot's own session in the section's order, an asleep bot skipped. Null when `sessionId` is no shown bot's own
  * session (another session walks its workspace's list).
  */
-export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 'name' | 'home'>[], workspaces: readonly Workspace[]): BotSessionEntry[] | null {
+export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>[], workspaces: readonly Workspace[]): BotSessionEntry[] | null {
     const row = bots.flatMap((bot) => {
         const own = botOwnSession(bot, workspaces)
         return own ? [own] : []
@@ -261,9 +271,9 @@ export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 
  * among every session, a hidden or thread one too), or nothing while it sleeps; the home's worktrees are drawn nowhere.
  * Other workspaces as they are.
  */
-export function withBotHomesAsRows(order: readonly Workspace[], bots: readonly Pick<BotView, 'name' | 'home'>[], all: readonly Workspace[]): Workspace[] {
+export function withBotHomesAsRows(order: readonly Workspace[], bots: readonly Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>[], all: readonly Workspace[]): Workspace[] {
     if (bots.length === 0) return [...order]
-    const botAt = new Map(bots.map((bot) => [comparablePath(bot.home), bot]))
+    const botAt = new Map(bots.flatMap((bot) => botHomePlaces(bot).map((place) => [place, bot] as const)))
     const homeIds = new Set(order.filter((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && botAt.has(comparablePath(w.path))).map((w) => w.id))
     return order.flatMap((workspace) => {
         if (workspace.parentWorkspaceId && homeIds.has(workspace.parentWorkspaceId)) return []

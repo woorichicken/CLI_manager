@@ -19,7 +19,7 @@ import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } fr
 import { useKnownBots } from './hooks/useBots'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
 import { noteScreenChoice } from './utils/screenChoice'
-import { botHomePaths, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
+import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -1805,7 +1805,7 @@ function App() {
     const shownBots = useMemo(() => (knownBots && showBots ? sidebarBots(knownBots, hiddenBots) : []), [knownBots, showBots, hiddenBots])
     const sidebarBotHomes = useMemo(
         () => knownBots
-            ? { all: botHomePaths(knownBots, sortedWorkspaces), shown: shownBots.map((bot) => comparablePath(bot.home)) }
+            ? { all: botHomePaths(knownBots, sortedWorkspaces), shown: shownBots.flatMap(botHomePlaces) }
             : undefined,
         [knownBots, sortedWorkspaces, shownBots]
     )
