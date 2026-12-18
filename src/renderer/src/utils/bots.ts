@@ -213,10 +213,16 @@ export interface BotSessionEntry {
     session: TerminalSession
 }
 
-/** The bot's own session (`TerminalSession.bot`) — its sidebar row — wherever it is stored, or null while it sleeps. */
-export function botOwnSession(name: string, workspaces: readonly Workspace[]): BotSessionEntry | null {
+/**
+ * The bot's own session (`TerminalSession.bot`) — its sidebar row — stored in its home workspace, or null while it
+ * sleeps. A session marked for the bot in another workspace (from before a bot was one session) stays that
+ * workspace's: no row owns it.
+ */
+export function botOwnSession(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[]): BotSessionEntry | null {
+    const home = comparablePath(bot.home)
     for (const workspace of workspaces) {
-        const session = (workspace.sessions ?? []).find((entry) => entry.bot === name)
+        if (workspace.isPlayground || workspace.parentWorkspaceId || comparablePath(workspace.path) !== home) continue
+        const session = (workspace.sessions ?? []).find((entry) => entry.bot === bot.name)
         if (session) return { workspace, session }
     }
     return null
@@ -242,9 +248,9 @@ export function otherHomeSessions(bot: Pick<BotView, 'name' | 'home'>, workspace
  * bot's own session in the section's order, an asleep bot skipped. Null when `sessionId` is no shown bot's own
  * session (another session walks its workspace's list).
  */
-export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 'name'>[], workspaces: readonly Workspace[]): BotSessionEntry[] | null {
+export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 'name' | 'home'>[], workspaces: readonly Workspace[]): BotSessionEntry[] | null {
     const row = bots.flatMap((bot) => {
-        const own = botOwnSession(bot.name, workspaces)
+        const own = botOwnSession(bot, workspaces)
         return own ? [own] : []
     })
     return row.some((entry) => entry.session.id === sessionId) ? row : null
@@ -257,7 +263,7 @@ export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 
  */
 export function withBotHomesAsRows(order: readonly Workspace[], bots: readonly Pick<BotView, 'name' | 'home'>[], all: readonly Workspace[]): Workspace[] {
     if (bots.length === 0) return [...order]
-    const botAt = new Map(bots.map((bot) => [comparablePath(bot.home), bot.name]))
+    const botAt = new Map(bots.map((bot) => [comparablePath(bot.home), bot]))
     const homeIds = new Set(order.filter((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && botAt.has(comparablePath(w.path))).map((w) => w.id))
     return order.flatMap((workspace) => {
         if (workspace.parentWorkspaceId && homeIds.has(workspace.parentWorkspaceId)) return []

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { pluginsWithPanel, type PluginsOverview } from '../../../shared/plugins'
 import type { AppPageTabWithStatus } from '../../../shared/types'
 import type { PageTabSlot } from '../../../shared/sessionTabs'
+import { noteScreenChoice } from '../utils/screenChoice'
 
 export interface PluginTab {
     /** The plugin's id, or an app page's id (`app:…` — a plugin id cannot hold a colon) */
@@ -118,6 +119,7 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
     }, [overview])
 
     const open = useCallback((pluginId: string, title: string) => {
+        noteScreenChoice()
         setTabs((current) => (current.some((tab) => tab.pluginId === pluginId) ? current : [...current, { pluginId, title }]))
         setActiveId(pluginId)
     }, [])

@@ -1956,7 +1956,6 @@ export function Sidebar({
                         onReload={reloadBots}
                         onSelect={onSelect}
                         onRemoveSession={(workspaceId, sessionId) => removeFromList(workspaceId, sessionId)}
-                        activeSessionId={activeSessionId ?? null}
                         onScreenSessionIds={onScreenIds}
                         fontSize={fontSize}
                     />

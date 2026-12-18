@@ -8,6 +8,7 @@ import { setSessionViewMode } from '../../hooks/useSessionViewMode'
 import { botItems, botOwnSession, firstNeedsYouChecklist, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
 import { sendChatCommand } from '../ChatView/chatContext'
+import { noteScreenChoice, screenChoiceCount } from '../../utils/screenChoice'
 import { NewBotForm } from '../Bots/NewBotForm'
 import { PreviewMark } from '../PreviewMark'
 import { SidebarBotMenu } from './SidebarBotMenu'
@@ -46,7 +47,6 @@ interface SidebarBotsProps {
     onSelect: (workspace: Workspace, session: TerminalSession) => void
     /** The sidebar's Delete (asks first while something runs) — the menu's End session. */
     onRemoveSession: (workspaceId: string, sessionId: string) => void
-    activeSessionId: string | null
     /** The sessions on screen — the active one and the split panes: a row whose session is among them is marked active. */
     onScreenSessionIds: readonly string[]
     fontSize: number
@@ -57,7 +57,7 @@ interface SidebarBotsProps {
  * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, an amber count of what
  * waits on the person — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
  */
-export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, activeSessionId, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
+export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
@@ -69,11 +69,7 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
     const [problem, setProblem] = useState<{ name: string; text: string } | null>(null)
     const [opening, setOpening] = useState<string | null>(null)
     const openingRef = useRef<string | null>(null)
-    const [pending, setPending] = useState<string | null>(null)
-    const pressRef = useRef(0)
-    const activeRef = useRef(activeSessionId)
-    activeRef.current = activeSessionId
-    const pendingPress = useRef(0)
+    const [pending, setPending] = useState<{ sessionId: string; choice: number } | null>(null)
     const [revealed, setRevealed] = useState<string | null>(null)
     const revealTimer = useRef<number | null>(null)
 
@@ -89,8 +85,8 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
 
     const openBot = useCallback(async (name: string) => {
         if (openingRef.current === name) return
-        const press = ++pressRef.current
-        const activeAtPress = activeRef.current
+        noteScreenChoice()
+        const choice = screenChoiceCount()
         openingRef.current = name
         setOpening(name)
         setProblem(null)
@@ -99,23 +95,19 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
             openingRef.current = null
             setOpening(null)
         }
-        if (!result.ok) {
-            setProblem({ name, text: result.message })
-            return
-        }
-        if (press !== pressRef.current || activeRef.current !== activeAtPress) return
-        pendingPress.current = press
-        setPending(result.sessionId)
+        if (screenChoiceCount() !== choice) return
+        if (!result.ok) setProblem({ name, text: result.message })
+        else setPending({ sessionId: result.sessionId, choice })
     }, [])
 
     useEffect(() => {
         if (!pending) return
-        if (pendingPress.current !== pressRef.current) {
+        if (screenChoiceCount() !== pending.choice) {
             setPending(null)
             return
         }
         for (const workspace of allWorkspaces) {
-            const session = (workspace.sessions ?? []).find((entry) => entry.id === pending)
+            const session = (workspace.sessions ?? []).find((entry) => entry.id === pending.sessionId)
             if (!session) continue
             setPending(null)
             talkIn({ workspace, session })
@@ -165,7 +157,7 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
     }, [focusName, shown])
 
     const menuBot = menu ? (bots ?? []).find((bot) => bot.name === menu.name) ?? null : null
-    const menuOwn = menuBot ? botOwnSession(menuBot.name, allWorkspaces) : null
+    const menuOwn = menuBot ? botOwnSession(menuBot, allWorkspaces) : null
 
     return (
         <div
@@ -180,7 +172,7 @@ export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots,
                 </div>
                 <div className="space-y-0.5 mb-1">
                     {shown.map((bot) => {
-                        const ownSession = botOwnSession(bot.name, allWorkspaces)?.session.id ?? null
+                        const ownSession = botOwnSession(bot, allWorkspaces)?.session.id ?? null
                         return (
                             <SidebarBotRow
                                 key={bot.name}

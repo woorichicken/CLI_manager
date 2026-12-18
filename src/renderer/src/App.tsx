@@ -18,6 +18,7 @@ import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
+import { noteScreenChoice } from './utils/screenChoice'
 import { botHomePaths, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
@@ -849,7 +850,13 @@ function App() {
         setWorkspaceOrder(prev => prev.includes(workspace.id) ? prev : [...prev, workspace.id])
     }
 
+    const chooseSplitPane = useCallback((index: number): void => {
+        noteScreenChoice()
+        setActiveSplitIndex(index)
+    }, [])
+
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
+        noteScreenChoice()
         // a session shown (sidebar, tab, link, ⌘[ ]) comes in front of a plugin page
         pluginTabs.hide()
         // If in split view, replace the active pane's session
@@ -1856,7 +1863,7 @@ function App() {
         onSelectSession: handleSelect,
         onStepTab: handleStepTab,
         onTabAction: handleTabShortcut,
-        onSetActiveSplitIndex: setActiveSplitIndex,
+        onSetActiveSplitIndex: chooseSplitPane,
         onSetFileSearchOpen: setFileSearchOpen,
         onSetFileSearchMode: setFileSearchMode,
         onToggleSidebar: () => setIsSidebarOpen(prev => !prev),
@@ -2278,6 +2285,7 @@ function App() {
     }, [])
 
     const handleOpenSettings = (category: 'general' | 'port-monitoring' | RequestableSettingsTab) => {
+        noteScreenChoice()
         setSettingsCategory(category)
         setSettingsOpen(true)
     }
@@ -2850,7 +2858,7 @@ function App() {
                                                 isActive={index === activeSplitIndex}
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
-                                                onActivate={() => setActiveSplitIndex(index)}
+                                                onActivate={() => chooseSplitPane(index)}
                                                 onClose={() => {
                                                     holdForRestart(docPane.plugin!.id, 'closed')
                                                     handleRemoveFromSplit(sessionId)
@@ -2873,7 +2881,7 @@ function App() {
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
                                                 leaveGuard={docPanes.guardFor(sessionId)}
-                                                onActivate={() => setActiveSplitIndex(index)}
+                                                onActivate={() => chooseSplitPane(index)}
                                                 onSetSource={source => docPanes.setSource(sessionId, source)}
                                                 onNavigate={path => docPanes.setPath(sessionId, path)}
                                                 onClose={() => handleRemoveFromSplit(sessionId)}
@@ -2918,7 +2926,7 @@ function App() {
                                                             window.api.openFullscreenTerminal(sessionPaneIds(splitLayout.sessionIds))
                                                         }
                                                     }}
-                                                    onPaneClick={() => setActiveSplitIndex(index)}
+                                                    onPaneClick={() => chooseSplitPane(index)}
                                                     onReorder={handleSplitReorder}
                                                     wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                     fontSize={settings.fontSize}
@@ -3066,7 +3074,7 @@ function App() {
                                                 if (splitLayout) {
                                                     const index = splitLayout.sessionIds.indexOf(sessionId)
                                                     if (index >= 0) {
-                                                        setActiveSplitIndex(index)
+                                                        chooseSplitPane(index)
                                                     }
                                                 }
                                             }}
