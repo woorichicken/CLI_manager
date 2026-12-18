@@ -19,7 +19,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No Bots tab, header button or View ▾ row, and an old
  * build's `app:bots` request opens no blank tab. Settings › Sidebar «Show Bots» off → no section, and the home is still
  * in no folder (like the Playground off); `PATCH /v1/settings {showBots:false}` the same; `{showPlayground:true}` then
- * `null` → the Playground comes and goes. In All sessions nothing lists the bots folder. 390 wide: a bot row's name still
+ * `null` → the Playground comes and goes. All sessions draws the section too (T660). 390 wide: a bot row's name still
  * shows its first letters. Codex review (2026-12-18): Home folder and Open MEMORY.md reach main's shell; a search lists
  * no bot home as a project; Go to Folder on scribe's own session brings its row into view, marked; a plain session of a
  * home has none; with triage off the sidebar, ⌘] in All sessions still reaches its sessions in the list's order. The
@@ -321,14 +321,14 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(page.getByTestId('sidebar-view-menu-list').locator('[data-view-tab="bots"]')).toHaveCount(0)
         await page.keyboard.press('Escape')
 
-        // All sessions: nothing lists the bots folder; bot sessions are there
+        // All sessions draws the section too (bots-list-1218, T660), so it reads the bots folder; bot sessions are rows there
         await countInvokes(c, ['list-bots'])
         await chooseSidebarView(page, 'list')
-        await expect(section).toHaveCount(0)
+        await expect(section).toBeVisible()
         await takeCounts(c)
         await page.waitForTimeout(6000)
-        expect((await takeCounts(c))['list-bots'] ?? 0, 'All sessions lists no bots').toBe(0)
-        await expect(page.locator(`[data-session-item="${scribeSession}"]`)).toBeVisible()
+        expect((await takeCounts(c))['list-bots'] ?? 0, 'All sessions lists the bots for its section').toBeGreaterThanOrEqual(1)
+        await expect(page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${scribeSession}"]`)).toBeVisible()
         await chooseSidebarView(page, 'folders')
         await expect(section).toBeVisible()
         await page.waitForTimeout(6000)
