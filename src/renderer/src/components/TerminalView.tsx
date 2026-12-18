@@ -10,6 +10,7 @@ import { TerminalPatternMatcher } from '../utils/terminalPatterns'
 import { registerFilePathLinks } from '../utils/filePathLinkProvider'
 import { SESSION_LINK_PROTOCOL, SESSION_LINK_REGEX } from '../utils/sessionLink'
 import { buildLinkSchemeRegex, isLinkAllowed } from '../utils/terminalLinks'
+import { deferHiddenRows } from '../utils/hiddenTerminalPaint'
 import { TerminalResizeManager } from '../utils/terminalResizeManager'
 import { resolvePathSelection, joinedPathForCopy } from '../utils/terminalPathSelection'
 import {
@@ -902,6 +903,15 @@ export function TerminalView({
     // fontSize는 별도 useEffect에서 동적으로 처리하므로 의존성에서 제외
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, cwd])
+
+    useEffect(() => {
+        const term = xtermRef.current
+        if (visible || !term) return
+        const resume = deferHiddenRows(term)
+        return () => {
+            if (xtermRef.current === term) resume?.()
+        }
+    }, [visible, id, cwd])
 
     // File path links live in their own effect so toggling the setting takes
     // effect immediately — rebuilding the terminal here would wipe scrollback.

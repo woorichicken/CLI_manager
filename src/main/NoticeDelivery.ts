@@ -62,27 +62,43 @@ export class NoticeDelivery {
 
     /** One pass; exposed for tests. Returns how many lines went in. */
     async tick(): Promise<number> {
-        if (this.running) return 0
+        return (await this.pass()).typed
+    }
+
+    /**
+     * `live`: whether to look again, told by what the pass read when it typed nothing; null when it typed something
+     * or did not run (another pass was running) — the caller reads the notices again.
+     */
+    private async pass(): Promise<{ typed: number; live: boolean | null }> {
+        if (this.running) return { typed: 0, live: null }
         this.running = true
         let typed = 0
+        let live: boolean | null = null
         try {
-            this.noteSeen()
+            const now = this.now()
+            const sessions = this.deps.sessions()
+            const notices = this.deps.store.list()
+            this.noteSeen(sessions, notices, now)
             const bySession = new Map<string, Job>()
-            for (const job of this.jobs()) if (!bySession.has(job.sessionId)) bySession.set(job.sessionId, job)
+            for (const job of this.jobsIn(sessions, notices, now)) if (!bySession.has(job.sessionId)) bySession.set(job.sessionId, job)
+            if (bySession.size === 0) live = liveIn(notices, now)
             const results = await Promise.all([...bySession.values()].map((job) => this.run(job)))
             typed = results.filter(Boolean).length
         } finally {
             this.running = false
         }
-        return typed
+        return { typed, live }
     }
 
     /** What is still to type: active notices × target agent sessions not reached yet, then release lines. */
     jobs(): Job[] {
-        const now = this.now()
-        const sessions = this.deps.sessions()
+        return this.jobsIn(this.deps.sessions(), this.deps.store.list(), this.now())
+    }
+
+    /** `notices` as read before noteSeen: its seenAt records are not what a job is told by. */
+    private jobsIn(sessions: NoticeSessionInfo[], notices: Notice[], now: Date): Job[] {
         const jobs: Job[] = []
-        for (const notice of this.deps.store.list().slice().reverse()) {
+        for (const notice of notices.slice().reverse()) {
             if (noticeActive(notice, now)) {
                 for (const session of sessions) {
                     if (!session.agent || !targetMatches(notice.target, session)) continue
@@ -103,10 +119,8 @@ export class NoticeDelivery {
         return jobs
     }
 
-    private noteSeen(): void {
-        const now = this.now()
-        const sessions = this.deps.sessions()
-        for (const notice of this.deps.store.list()) {
+    private noteSeen(sessions: NoticeSessionInfo[], notices: Notice[], now: Date): void {
+        for (const notice of notices) {
             if (!noticeActive(notice, now)) continue
             const unseen = sessions.filter((s) => !notice.sessions[s.id] && targetMatches(notice.target, s)).map((s) => s.id)
             if (unseen.length) this.deps.store.noteSeen(notice.id, unseen, now.getTime())
@@ -115,14 +129,7 @@ export class NoticeDelivery {
 
     /** A notice in effect, or a release line not typed yet. */
     private live(): boolean {
-        const now = this.now()
-        return this.deps.store.list().some((notice) =>
-            noticeActive(notice, now) ||
-            (notice.releaseTo ?? []).some((id) => {
-                const release = notice.sessions[id]?.release
-                return release !== undefined && release.sentAt === undefined && release.leftAt === undefined
-            })
-        )
+        return liveIn(this.deps.store.list(), this.now())
     }
 
     private async run(job: Job): Promise<boolean> {
@@ -164,12 +171,13 @@ export class NoticeDelivery {
     private schedule(delay: number): void {
         this.timer = setTimeout(async () => {
             this.timer = null
+            let passed: boolean | null = null
             try {
-                await this.tick()
+                passed = (await this.pass()).live
             } catch (error) {
                 console.error('[notices] tick failed', error)
             }
-            if (!this.stopped && !this.timer && this.live()) this.schedule(this.deps.tickMs ?? NOTICE_TICK_MS)
+            if (!this.stopped && !this.timer && (passed ?? this.live())) this.schedule(this.deps.tickMs ?? NOTICE_TICK_MS)
         }, delay)
         this.timer.unref?.()
     }
@@ -182,4 +190,14 @@ export class NoticeDelivery {
     private now(): Date {
         return this.deps.now?.() ?? new Date()
     }
+}
+
+function liveIn(notices: Notice[], now: Date): boolean {
+    return notices.some((notice) =>
+        noticeActive(notice, now) ||
+        (notice.releaseTo ?? []).some((id) => {
+            const release = notice.sessions[id]?.release
+            return release !== undefined && release.sentAt === undefined && release.leftAt === undefined
+        })
+    )
 }
