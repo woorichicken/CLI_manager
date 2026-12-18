@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Megaphone, Plus, X } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import type { NoticeView, SessionFolder, Workspace } from '../../../../shared/types'
 import { chatAgentOf } from '../../../../shared/conversation'
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
@@ -12,7 +12,6 @@ interface NoticesPageProps {
     active: boolean
     workspaces: Workspace[]
     onShowSession: (sessionId: string) => void
-    onClose: () => void
     onBack: () => void
 }
 
@@ -20,7 +19,7 @@ interface NoticesPageProps {
  * Session notices as a tab (decision 0025): post one, and see per notice which sessions have it — sent, waiting and
  * why, read. Main keeps and types them (NoticeStore, NoticeDelivery); this page only reads views and asks for edits.
  */
-export function NoticesPage({ active, workspaces, onShowSession, onClose, onBack }: NoticesPageProps): React.ReactElement {
+export function NoticesPage({ active, workspaces, onShowSession, onBack }: NoticesPageProps): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active, onBack)
@@ -33,12 +32,12 @@ export function NoticesPage({ active, workspaces, onShowSession, onClose, onBack
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            {active && <NoticesBody workspaces={workspaces} onShowSession={onShowSession} onClose={onClose} />}
+            {active && <NoticesBody workspaces={workspaces} onShowSession={onShowSession} />}
         </div>
     )
 }
 
-function NoticesBody({ workspaces, onShowSession, onClose }: Omit<NoticesPageProps, 'active' | 'onBack'>): React.ReactElement {
+function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'active' | 'onBack'>): React.ReactElement {
     const [notices, setNotices] = useState<NoticeView[] | null>(null)
     const [folders, setFolders] = useState<SessionFolder[]>([])
     const [composing, setComposing] = useState(false)
@@ -93,26 +92,19 @@ function NoticesBody({ workspaces, onShowSession, onClose }: Omit<NoticesPagePro
 
     return (
         <>
-            <div className="h-8 px-2 gap-1 flex items-center border-b border-white/10 bg-black/30 shrink-0">
-                <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs">
-                    <Megaphone size={12} className="shrink-0 text-blue-300" />
-                    <span className="truncate text-gray-200">Notices</span>
-                </div>
-                <button
-                    type="button"
-                    data-notice-new
-                    onClick={() => setComposing(true)}
-                    disabled={composing}
-                    className="h-6 px-2 flex items-center gap-1 rounded text-xs text-gray-300 hover:bg-white/10 disabled:opacity-40"
-                >
-                    <Plus size={12} /> New notice
-                </button>
-                <button onClick={onClose} className="p-1 hover:bg-white/10 rounded transition-colors" title="Close tab" aria-label="Close tab">
-                    <X size={12} className="text-gray-400" />
-                </button>
-            </div>
             <div className="flex-1 overflow-y-auto">
                 <div className="mx-auto max-w-[960px] p-4 space-y-3">
+                    <div className="flex justify-end">
+                        <button
+                            type="button"
+                            data-notice-new
+                            onClick={() => setComposing(true)}
+                            disabled={composing}
+                            className="h-6 px-2 flex items-center gap-1 rounded text-xs text-gray-300 hover:bg-white/10 disabled:opacity-40"
+                        >
+                            <Plus size={12} /> New notice
+                        </button>
+                    </div>
                     {composing && (
                         <NoticeForm
                             sessions={sessions}

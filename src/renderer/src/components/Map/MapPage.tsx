@@ -61,7 +61,6 @@ interface MapPageProps {
     onShowBeside: (id: string) => void
     /** Esc: back to the session tab (the Map stays in the row). */
     onBack: () => void
-    onClose: () => void
     /** the session panel's chat (fb-1203 b943c54c): the terminals' font size and the Chat settings */
     fontSize?: number
     chatPreferences?: ChatPreferences
@@ -511,7 +510,6 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 onAround={id => onScope({ ...scope, around: id })}
                 fallbackAroundId={viewedSessionId}
                 sessions={pickerSessions}
-                onClose={props.onClose}
                 backLabel={backLabel}
                 onBack={() => { history.goBack() }}
                 focus={<MapFocusMenu hiddenCount={hiddenCount} />}

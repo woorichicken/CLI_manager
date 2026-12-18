@@ -2678,7 +2678,6 @@ function App() {
                                 showWorktrees={settings.showWorktrees ?? true}
                                 showPlayground={settings.showPlayground ?? true}
                                 onShowSession={(id) => showSessions([id])}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
                                 fontSize={settings.fontSize}
                                 chatPreferences={settings.chat}
                                 onRenameSession={renameSessionById}
@@ -2707,7 +2706,6 @@ function App() {
                                 }}
                                 onShowBeside={showBeside}
                                 onBack={pluginTabs.hide}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
                                 fontSize={settings.fontSize}
                                 chatPreferences={settings.chat}
                                 onRenameSession={renameSessionById}
@@ -2718,7 +2716,6 @@ function App() {
                             <SystemMonitorPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
                             />
                         ) : tab.pluginId === NOTICES_TAB_ID ? (
@@ -2730,14 +2727,12 @@ function App() {
                                     showSessions([id])
                                     pluginTabs.hide()
                                 }}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
                             />
                         ) : tab.pluginId === PLUGINS_TAB_ID ? (
                             <PluginsPage
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
                             />
                         ) : tab.pluginId === LOOP_TAB_ID ? (
@@ -2745,7 +2740,6 @@ function App() {
                                 key={tab.pluginId}
                                 active={tab.pluginId === pluginTabs.activeId}
                                 terminalFontSize={terminalFontSize}
-                                onClose={() => pluginTabs.close(tab.pluginId)}
                                 onBack={pluginTabs.hide}
                                 reveal={loopReveal}
                             />
