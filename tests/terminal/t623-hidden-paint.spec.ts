@@ -43,6 +43,16 @@ test('T623 a hidden terminal keeps parsing at full width and paints its last out
         await waitForBufferText(page, 'log', 'AGAIN-623', 15_000)
         await show('Log 623')
         await expect(rows).toContainText('AGAIN-623')
+
+        // A new renderer attaches to a running PTY. No further output should
+        // be necessary for the restored snapshot to appear on first show.
+        await show('Other 623')
+        await page.reload()
+        await expect(rows).toHaveCount(1, { timeout: 15_000 })
+        await expect(rows).toBeHidden()
+        await waitForBufferText(page, 'log', 'AGAIN-623', 15_000)
+        await show('Log 623')
+        await expect(rows).toContainText('AGAIN-623')
         expect(ctx.pageErrors).toEqual([])
     } finally {
         await closeApp(ctx)
