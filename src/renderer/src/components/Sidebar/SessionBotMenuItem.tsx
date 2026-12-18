@@ -6,7 +6,7 @@ const ROW = 'w-full text-left px-2.5 py-1.5 text-xs text-gray-300 hover:bg-white
 /**
  * The session menu's «Clear bot» (decision 0027): only on a session that is a bot's — it takes the mark off and leaves
  * the session. No session is made a bot's here: a bot has one session, opened from its row in its home (2026-12-18).
- * Which bot the session is comes from the bots folder list (a bot's `sessionId`), so the menu needs only the session id.
+ * Read from the saved session's mark — one marked outside the bot's home (an old mark, no row's) clears the same way.
  */
 export function SessionBotMenuItem({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
     const [bot, setBot] = useState<string | null>(null)
@@ -14,8 +14,8 @@ export function SessionBotMenuItem({ sessionId, onClose }: { sessionId: string; 
 
     useEffect(() => {
         let alive = true
-        void window.api.listBots().then((result) => {
-            if (alive) setBot(result.bots.find((entry) => entry.sessionId === sessionId)?.name ?? null)
+        void window.api.getWorkspaces().then((workspaces) => {
+            if (alive) setBot(workspaces.flatMap((workspace) => workspace.sessions ?? []).find((session) => session.id === sessionId)?.bot ?? null)
         })
         return () => {
             alive = false

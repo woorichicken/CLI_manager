@@ -91,6 +91,8 @@ export interface PluginTabsApi {
     close: (pluginId: string) => void
     /** Sends the page to the back — a session tab, a sidebar row or a link shows a session. */
     hide: () => void
+    /** Sends the page to the back because the sessions on screen changed — not a choice of the person's. */
+    sendBack: () => void
     /** A drag in the tab row placed page tabs among the sessions: their new order and places (fb-1203 d9eeace2). */
     arrange: (slots: Array<{ id: string; slot?: PageTabSlot }>) => void
     /** The Browser's web tabs as they are in main: a tab per page, titled by its name, gone with the page. */
@@ -129,6 +131,7 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
     }, [])
 
     const close = useCallback((pluginId: string) => {
+        noteScreenChoice()
         setTabs((current) => current.filter((tab) => tab.pluginId !== pluginId))
         setActiveId((current) => (current === pluginId ? null : current))
         closedListener.current?.(pluginId)
@@ -155,7 +158,11 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
         setActiveId((current) => (current && current.startsWith(BROWSER_PAGE_PREFIX) && !wanted.has(current) ? null : current))
     }, [])
 
-    const hide = useCallback(() => setActiveId(null), [])
+    const sendBack = useCallback(() => setActiveId(null), [])
+    const hide = useCallback(() => {
+        noteScreenChoice()
+        setActiveId(null)
+    }, [])
 
     const arrange = useCallback((slots: Array<{ id: string; slot?: PageTabSlot }>) => {
         setTabs((current) => {
@@ -179,5 +186,5 @@ export function usePluginTabs(overview: PluginsOverview, onClosed?: (id: string)
         return () => window.removeEventListener(OPEN_APP_PAGE_EVENT, onRequest)
     }, [open])
 
-    return { tabs, activeId, open, add, close, hide, arrange, syncBrowser }
+    return { tabs, activeId, open, add, close, hide, sendBack, arrange, syncBrowser }
 }

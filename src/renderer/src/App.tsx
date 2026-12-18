@@ -155,6 +155,9 @@ function App() {
         activeSessionIdRef.current = activeSession?.id ?? null
     }, [activeSession])
     const [settingsOpen, setSettingsOpen] = useState(false)
+    useEffect(() => {
+        if (settingsOpen) noteScreenChoice()
+    }, [settingsOpen])
     const [gitPanelOpen, setGitPanelOpen] = useState(false)
     const [diffModalOpen, setDiffModalOpen] = useState(false)
     const [fileSearchOpen, setFileSearchOpen] = useState(false)
@@ -456,8 +459,8 @@ function App() {
     const keepPageForPluginPanes = useRef(false)
     useEffect(() => {
         if (keepPageForEnded.current || keepPageForPluginPanes.current) return
-        pluginTabs.hide()
-    }, [onScreenSessionKey, pluginTabs.hide])
+        pluginTabs.sendBack()
+    }, [onScreenSessionKey, pluginTabs.sendBack])
     useEffect(() => {
         keepPageForPluginPanes.current = false
     })
@@ -2285,7 +2288,6 @@ function App() {
     }, [])
 
     const handleOpenSettings = (category: 'general' | 'port-monitoring' | RequestableSettingsTab) => {
-        noteScreenChoice()
         setSettingsCategory(category)
         setSettingsOpen(true)
     }
