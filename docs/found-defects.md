@@ -35,6 +35,12 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: macmini-company 데몬이 12-16T08:56Z 에 SIGTERM 으로 끝나며 맥북이 띄운 497c586e 의 첫 셸(pid 88616)도 끝냈다. 같은 날 07:04Z 의 앱 종료는 `shutdown keepForeign` 이라 다른 맥 것을 남겼다. 누가 SIGTERM 을 보냈는지(업데이트·재시작)와 다른 맥 pty 를 남겨야 하는지 정하지 않았다.
 - Surfaced by: remote-exited-1218 조사(맥미니 daemon.log 125행).
 
+### 🐛 터미널 — spawn 마다 /dev/ptmx 하나가 닫히지 않는다(node-pty 1.0.0)
+- Date: 2026-12-18
+- Where: `node_modules/node-pty/src/unix/pty.cc` `pty_posix_spawn` — 처음 연 `low_fds[0]` 이 fd ≥ 2 면 `count = 0` 으로 빠지고, 끝의 정리 `for (; count > 0; count--)` 가 아무것도 안 닫는다. 데몬(`ptyDaemonEntry.ts`)과 앱(`TerminalManager`) 모두 같은 node-pty 를 쓴다.
+- What: 맥북 실사용 1.52.0 데몬(10일 가동)이 `/dev/ptmx` 374개를 쥐었고 살아 있는 셸은 67개. macOS 한도는 `kern.tty.ptmx_max` 511 이라 오래 켜 두면 새 세션이 `posix_spawnp failed.` 로 막힌다(release-153-blockers T421·T481 의 맥북 실패도 이것과 겹침). 1.2.0-beta 판 node-pty 는 `i <= count` 로 닫는다. 고침은 fix/pty-daemon-fd-leak-1218(T620).
+- Surfaced by: release-153-blockers.
+
 ### 🐛 설정 API — 열린 Settings 창의 Save 와 같은 순간에 온 PATCH 는 되돌려질 수 있다
 - Date: 2026-12-16
 - Where: `src/renderer/src/components/Settings.tsx` `handleSave` → IPC `save-settings`(설정을 통째로 씀). PATCH 쪽은 `src/main/index.ts` `commitSettings`.
