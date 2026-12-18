@@ -400,8 +400,15 @@ export class CdpProxy {
         if (!contents || contents.isDestroyed()) return this.error(id, 'Browser tab is no longer available')
         try {
             const clip = params.clip as { x?: number; y?: number; width?: number; height?: number } | undefined
+            // CDP's clip is in CSS pixels; capturePage's rect is in the view's, which a zoomed page scales
+            const scale = contents.getZoomFactor()
             const rect = clip && [clip.x, clip.y, clip.width, clip.height].every((value) => typeof value === 'number')
-                ? { x: Math.max(0, Math.floor(clip.x!)), y: Math.max(0, Math.floor(clip.y!)), width: Math.max(1, Math.ceil(clip.width!)), height: Math.max(1, Math.ceil(clip.height!)) }
+                ? {
+                    x: Math.max(0, Math.floor(clip.x! * scale)),
+                    y: Math.max(0, Math.floor(clip.y! * scale)),
+                    width: Math.max(1, Math.ceil(clip.width! * scale)),
+                    height: Math.max(1, Math.ceil(clip.height! * scale))
+                }
                 : undefined
             const image = await (rect ? contents.capturePage(rect, HIDDEN_CAPTURE) : contents.capturePage(undefined, HIDDEN_CAPTURE))
             const jpeg = params.format === 'jpeg'

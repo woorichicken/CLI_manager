@@ -145,7 +145,7 @@ export const CANCEL_PICK_SCRIPT = `(() => { ${REF_STATE} if (st.pick) st.pick.fi
 
 /**
  * ⌘ or pinch wheel → a zoom step: a pinch reaches the page as a wheel with ctrlKey. Only the wheels the page did not take
- * (a map's own pinch stays the map's); it logs `tag` + deltaY in pixels for main to read.
+ * (a map's own pinch stays the map's); it logs `tag` + deltaY in pixels (lines ×40, pages × the view's height) for main to read.
  */
 export function zoomWheelScript(tag: string): string {
     return `(() => {
@@ -154,7 +154,7 @@ export function zoomWheelScript(tag: string): string {
   window.addEventListener('wheel', (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
     event.preventDefault();
-    console.debug(${JSON.stringify(tag)} + (event.deltaMode === 1 ? event.deltaY * 40 : event.deltaY));
+    console.debug(${JSON.stringify(tag)} + event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? window.innerHeight : 1));
   }, { passive: false });
 })()`
 }

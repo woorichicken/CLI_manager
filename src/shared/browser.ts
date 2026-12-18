@@ -168,6 +168,18 @@ export function wheelBrowserZoom(zoom: number, deltaY: number): number {
     return Math.round(next * 100) / 100
 }
 
+/**
+ * The zoom key of an input inside a tab's page, or null: ⌘ alone with `=` `-` `0`, or ⌘ (with ⇧ or not) and `+`
+ * (Ctrl elsewhere). Any other modifier (⌥⌘-, ⌃⌘=) is the page's.
+ */
+export function browserZoomKey(input: { key: string; meta: boolean; control: boolean; alt: boolean; shift: boolean }, mac: boolean): string | null {
+    const primary = mac ? input.meta : input.control
+    const other = mac ? input.control : input.meta
+    if (!primary || other || input.alt) return null
+    if (input.key === '+') return '+'
+    return !input.shift && (input.key === '=' || input.key === '-' || input.key === '0') ? input.key : null
+}
+
 /** ⌘+ / ⌘- / ⌘0 pressed inside a tab's page: main hands the key to the window, which steps the zoom like a document's. */
 export interface BrowserZoomKey {
     id: string

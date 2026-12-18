@@ -8,6 +8,7 @@ import {
     type BrowserHistoryStep,
     cleanBrowserName,
     cleanBrowserTags,
+    browserZoomKey,
     cleanBrowserZoom,
     isAllowedBrowserUrl,
     normalizeBrowserUrl,
@@ -72,7 +73,6 @@ export interface BrowserSnapshot {
 const SNAPSHOT_ELEMENTS = 300
 const SNAPSHOT_TEXT = 4000
 const ATTACH_TIMEOUT_MS = 15_000
-const ZOOM_KEYS = new Set(['=', '+', '-', '0'])
 const KEY_CODES = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'])
 
 export class BrowserService {
@@ -313,7 +313,7 @@ export class BrowserService {
         if (this.guests.get(id) === contents) return true
         this.guests.set(id, contents)
         this.watch(tab.id, contents)
-        this.applyZoom(id)
+        if (id === this.activeId) this.applyZoom(id)
         this.listenForWheelZoom(contents)
         // the page may have set its title before the window could report the guest
         const title = contents.getTitle()
@@ -345,15 +345,15 @@ export class BrowserService {
         })
         contents.on('did-navigate', (_event, url) => {
             update({ url, ...history() })
-            this.applyZoom(id)
+            if (id === this.activeId) this.applyZoom(id)
         })
         contents.on('dom-ready', () => this.listenForWheelZoom(contents))
         contents.on('before-input-event', (event, input) => {
             // a key pressed in the page reaches the guest's own event, not the window's (Electron 39, measured: T651)
-            const primary = process.platform === 'darwin' ? input.meta : input.control
-            if (!primary || !ZOOM_KEYS.has(input.key)) return
+            const key = browserZoomKey(input, process.platform === 'darwin')
+            if (!key || this.tabs.find((entry) => entry.id === id)?.inUse) return
             event.preventDefault()
-            if (input.type === 'keyDown') this.deps.send('browser-zoom-key', { id, key: input.key })
+            if (input.type === 'keyDown') this.deps.send('browser-zoom-key', { id, key })
         })
         contents.on('console-message', (details) => {
             const message = details.message

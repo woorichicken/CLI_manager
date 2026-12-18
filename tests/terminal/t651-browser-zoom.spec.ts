@@ -4,6 +4,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import type { AddressInfo } from 'net'
+import WebSocket from 'ws'
 import { launchAppWithWorkspaces, closeApp, type LaunchResult } from './helpers'
 
 /**
@@ -25,7 +26,7 @@ async function shot(page: Page, name: string): Promise<void> {
 
 const PAGE = (title: string): string => `<!doctype html><html><head><title>${title}</title></head><body style="margin:0;height:3000px;font:16px sans-serif">
 <h1 style="margin:20px">Zoom me</h1>
-<button id="hit" style="position:absolute;left:300px;top:200px;width:120px;height:40px" onclick="document.title='clicked ' + Date.now()">Hit</button>
+<button id="hit" style="position:absolute;left:300px;top:200px;width:120px;height:40px;background:#e11d48;border:0" onclick="document.title='clicked ' + Date.now()">Hit</button>
 <div id="map" style="position:absolute;left:20px;top:120px;width:200px;height:150px;background:#ddd"></div>
 <script>document.getElementById('map').addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); document.title = 'map took the pinch' } }, { passive: false })</script>
 </body></html>`
@@ -68,12 +69,40 @@ function inGuest<T>(app: ElectronApplication, urlPart: string, code: string): Pr
 }
 
 /** A key into the page itself: the guest's input path, as a real key with the focus inside the page. */
-function keyInPage(app: ElectronApplication, urlPart: string, keyCode: string): Promise<void> {
-    return app.evaluate(({ webContents }, [part, code]) => {
-        const guest = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().includes(part))
-        guest?.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] })
-        guest?.sendInputEvent({ type: 'keyUp', keyCode: code, modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] })
-    }, [urlPart, keyCode] as const)
+function keyInPage(app: ElectronApplication, urlPart: string, keyCode: string, extra: string[] = []): Promise<void> {
+    return app.evaluate(({ webContents }, [part, code, more]) => {
+        const guest = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().includes(part as string))
+        const modifiers = [process.platform === 'darwin' ? 'meta' : 'control', ...(more as string[])] as Electron.InputEvent['modifiers']
+        guest?.sendInputEvent({ type: 'keyDown', keyCode: code as string, modifiers })
+        guest?.sendInputEvent({ type: 'keyUp', keyCode: code as string, modifiers })
+    }, [urlPart, keyCode, extra] as const)
+}
+
+/** The CDP endpoint a session gets for the tab, as an agent would use it: one request, one answer. */
+async function cdpCall(endpoint: string, targetId: string, method: string, params: object): Promise<any> {
+    const socket = new WebSocket(endpoint)
+    await new Promise<void>((resolve, reject) => {
+        socket.once('open', () => resolve())
+        socket.once('error', reject)
+    })
+    let next = 1
+    const send = (name: string, body: object, sessionId?: string): Promise<any> => new Promise((resolve) => {
+        const id = next++
+        const onMessage = (data: WebSocket.RawData): void => {
+            const message = JSON.parse(data.toString())
+            if (message.id !== id) return
+            socket.off('message', onMessage)
+            resolve(message)
+        }
+        socket.on('message', onMessage)
+        socket.send(JSON.stringify({ id, method: name, params: body, ...(sessionId ? { sessionId } : {}) }))
+    })
+    try {
+        const attached = await send('Target.attachToTarget', { targetId, flatten: true })
+        return await send(method, params, attached.result.sessionId)
+    } finally {
+        socket.close()
+    }
 }
 
 /** `up` is the wheel's Electron sign: positive scrolls up, which the page reads as a negative deltaY (a pinch outward). */
@@ -163,6 +192,14 @@ test.describe('T651 Browser tab page zoom', () => {
         await expect.poll(() => guestZoom(app, '/a')).toBe(1)
         await expect(badge(page)).toHaveCount(0)
 
+        // only ⌘ alone (⌘⇧ for +) is the zoom: ⌥⌘= and ⌃⌘- stay the page's
+        await inGuest(app, '/a', `window.__keys = []; addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey) window.__keys.push(e.key) })`)
+        await keyInPage(app, '/a', '=', ['alt'])
+        await keyInPage(app, '/a', '-', [process.platform === 'darwin' ? 'control' : 'meta'])
+        await expect.poll(() => inGuest<number>(app, '/a', 'window.__keys.length')).toBe(2)
+        expect(await guestZoom(app, '/a')).toBe(1)
+        await expect(badge(page)).toHaveCount(0)
+
         // the focus in the toolbar: the window's keys zoom the tab in front, not the terminals
         await page.locator('[data-browser-address]').focus()
         await keyInWindow(app, '=')
@@ -219,6 +256,12 @@ test.describe('T651 Browser tab page zoom', () => {
         await pageTabs.first().click()
         await expect.poll(() => guestZoom(app, '/a')).toBe(1.5)
         await expect(badge(page)).toHaveText('150%')
+        // the tab in the back loads a page on that host: the one in front keeps its zoom, as its badge says
+        await app.evaluate(({ webContents }) => webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL().includes('/same-host'))?.reload())
+        await expect.poll(() => inGuest<string>(app, '/same-host', 'document.readyState'), { timeout: 20_000 }).toBe('complete')
+        await page.waitForTimeout(500)
+        expect(await guestZoom(app, '/a')).toBe(1.5)
+        await expect(badge(page)).toHaveText('150%')
 
         // a page load in the tab (another host) keeps the tab's zoom
         await inGuest(app, '/a', `location.href = 'http://${b.replace('/b', '/a-moved')}'`)
@@ -249,6 +292,28 @@ test.describe('T651 Browser tab page zoom', () => {
         })
         expect(cdp).toMatch(/^clicked /)
         expect(await guestZoom(app, '/a-moved')).toBe(1.5)
+
+        // while a session holds the tab, ⌘= in the page is not taken: an agent's own key presses do not move the person's zoom
+        await keyInPage(app, '/a-moved', '=')
+        await page.waitForTimeout(500)
+        expect(await guestZoom(app, '/a-moved')).toBe(1.5)
+        await expect(badge(page)).toHaveText('150%')
+
+        // a CDP screenshot clipped to the button (CSS pixels) is the button on a zoomed page, not what lies at those view pixels
+        const endpoint = await agent('POST', `/v1/browser/tabs/${tabId}/cdp`)
+        expect(endpoint.status).toBe(200)
+        const picture = await cdpCall(endpoint.json.endpoint, `climanager-tab-${tabId}`, 'Page.captureScreenshot', { clip: { x: 300, y: 200, width: 120, height: 40, scale: 1 } })
+        const sample = await app.evaluate(({ nativeImage }, data) => {
+            const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
+            const { width, height } = image.getSize()
+            const bitmap = image.toBitmap()
+            const at = (Math.floor(height / 2) * width + Math.floor(width / 10)) * 4
+            return { width, height, rgb: [bitmap[at + 2], bitmap[at + 1], bitmap[at]] }
+        }, picture.result.data as string)
+        expect(sample.width / sample.height).toBeCloseTo(3, 1)
+        expect(sample.rgb[0]).toBeGreaterThan(200)
+        expect(sample.rgb[1]).toBeLessThan(60)
+        expect(sample.rgb[2]).toBeLessThan(110)
         await expect(page.locator('[data-browser-page][data-active="true"]')).toBeVisible()
     })
 })

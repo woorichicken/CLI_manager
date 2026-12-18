@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import vm from 'vm'
-import { BROWSER_ZOOM_MAX, BROWSER_ZOOM_MIN, cleanBrowserZoom, wheelBrowserZoom } from '../../src/shared/browser'
+import { BROWSER_ZOOM_MAX, BROWSER_ZOOM_MIN, browserZoomKey, cleanBrowserZoom, wheelBrowserZoom } from '../../src/shared/browser'
 import { nextBrowserZoom } from '../../src/renderer/src/components/Browser/browserZoom'
 import { zoomWheelScript } from '../../src/main/browser/browserScripts'
 
@@ -42,7 +42,7 @@ test('the wheel listener logs only ⌘ and pinch wheels the page did not take, a
     const logged: string[] = []
     const listeners: Array<{ listener: (event: unknown) => void; options: unknown }> = []
     const context = {
-        window: { addEventListener: (_type: string, listener: (event: unknown) => void, options: unknown) => listeners.push({ listener, options }) },
+        window: { innerHeight: 700, addEventListener: (_type: string, listener: (event: unknown) => void, options: unknown) => listeners.push({ listener, options }) },
         console: { debug: (line: string) => logged.push(line) }
     }
     const script = zoomWheelScript('tag-123:')
@@ -58,7 +58,29 @@ test('the wheel listener logs only ⌘ and pinch wheels the page did not take, a
     expect(wheel({ metaKey: true, deltaY: -100 })).toBe(true)
     expect(wheel({ ctrlKey: true, deltaY: 4.5 })).toBe(true)
     expect(wheel({ ctrlKey: true, deltaMode: 1, deltaY: -3 })).toBe(true)
+    expect(wheel({ metaKey: true, deltaMode: 2, deltaY: 0.5 })).toBe(true)
     expect(wheel({ deltaY: 100 })).toBe(false)
     expect(wheel({ ctrlKey: true, defaultPrevented: true, deltaY: -50 })).toBe(false)
-    expect(logged).toEqual(['tag-123:-100', 'tag-123:4.5', 'tag-123:-120'])
+    expect(logged).toEqual(['tag-123:-100', 'tag-123:4.5', 'tag-123:-120', 'tag-123:350'])
+})
+
+test('only ⌘ alone (⌘ with or without ⇧ for +) is a zoom key in the page — Ctrl elsewhere', () => {
+    const key = (k: string, mods: Partial<Record<'meta' | 'control' | 'alt' | 'shift', boolean>>, mac = true) =>
+        browserZoomKey({ key: k, meta: false, control: false, alt: false, shift: false, ...mods }, mac)
+    expect(key('=', { meta: true })).toBe('=')
+    expect(key('-', { meta: true })).toBe('-')
+    expect(key('0', { meta: true })).toBe('0')
+    expect(key('+', { meta: true, shift: true })).toBe('+')
+    expect(key('+', { meta: true })).toBe('+')
+    expect(key('=', { meta: true, alt: true })).toBeNull()
+    expect(key('-', { meta: true, alt: true })).toBeNull()
+    expect(key('=', { meta: true, control: true })).toBeNull()
+    expect(key('-', { meta: true, shift: true })).toBeNull()
+    expect(key('0', { meta: true, shift: true })).toBeNull()
+    expect(key('=', {})).toBeNull()
+    expect(key('=', { control: true })).toBeNull()
+    expect(key('a', { meta: true })).toBeNull()
+    expect(key('=', { control: true }, false)).toBe('=')
+    expect(key('=', { meta: true }, false)).toBeNull()
+    expect(key('=', { control: true, meta: true }, false)).toBeNull()
 })
