@@ -970,7 +970,7 @@ const foreignSessions = new ForeignSessions({
         controlApiService.closeSession(sessionId)
     },
     relateOpener: (openerId, sessionId) => {
-        sessionRelations.recordOpenedElsewhere(openerId, sessionId)
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     },
     onEnabled: (enabled) => {
         terminalManager.setDaemonHostsOthers(enabled)
@@ -1006,7 +1006,7 @@ const hostSessions = new HostSessions({
         controlApiService.closeSession(sessionId)
     },
     relateOpener: (openerId, sessionId) => {
-        sessionRelations.recordOpenedElsewhere(openerId, sessionId)
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     }
 })
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))

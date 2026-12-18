@@ -1,6 +1,7 @@
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
 import type { TerminalSession, Workspace } from '../shared/types'
+import { openersToRelate } from './SessionRelations'
 
 export const HOST_SESSIONS_POLL_MS = 10_000
 /** Dismissed ids kept at most per host — older ones go first (their ptys ended long ago). */
@@ -80,20 +81,6 @@ export interface HostSessionsDeps {
     /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
     relateOpener?(openerId: string, sessionId: string): void
     pollMs?: number
-}
-
-/**
- * The shown ptys whose opener (`meta.openedBy`) is a session here too, and not yet related this run — so the session
- * is drawn under the one that opened it (decision 0024, 2026-12-18).
- */
-export function openersToRelate(live: PtyDaemonTerminalInfo[], here: Set<string>, done: Set<string>): { openerId: string; sessionId: string }[] {
-    const pairs: { openerId: string; sessionId: string }[] = []
-    for (const info of live) {
-        const openerId = info.meta?.openedBy?.id
-        if (!openerId || info.exited || done.has(info.id) || !here.has(info.id) || !here.has(openerId)) continue
-        pairs.push({ openerId, sessionId: info.id })
-    }
-    return pairs
 }
 
 /**

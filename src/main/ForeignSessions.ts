@@ -1,6 +1,6 @@
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import type { TerminalSession, Workspace } from '../shared/types'
-import { openersToRelate } from './HostSessions'
+import { openersToRelate } from './SessionRelations'
 
 /** The session folder another Mac's sessions are shown in. */
 export const FOREIGN_SESSIONS_FOLDER = 'From other Macs'
