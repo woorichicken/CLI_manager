@@ -8,7 +8,7 @@ import { PhoneServer } from '../../src/main/phone/PhoneServer'
 import type { PhoneBotQuestion } from '../../src/shared/phone'
 
 /**
- * T660 — phone bots (decision 0009 amendment 2026-12-18, the person: 「모바일에서 bot 사용이 어려운데 관련 개선」 ·
+ * T681 — phone bots (decision 0009 amendment 2026-12-18, the person: 「모바일에서 bot 사용이 어려운데 관련 개선」 ·
  * 「B: 보기+깨우기+답하기」). A real PhoneServer, devices paired in a temp folder:
  *  GET /api/phone/bots/<name>/questions — watch and drive read it, masked; no cookie or a revoked device 401; another
  *  site's page 403; no such bot 404. POST /api/phone/bots/<name>/open — drive only (watch 403), another site 403, no such bot 404, a device
@@ -28,7 +28,7 @@ const QUESTION: PhoneBotQuestion = {
     askId: 'a1'
 }
 
-test.describe('T660 phone server: bot routes', () => {
+test.describe('T681 phone server: bot routes', () => {
     let server: PhoneServer
     let bare: PhoneServer
     let base = ''
@@ -86,7 +86,7 @@ test.describe('T660 phone server: bot routes', () => {
         }) as never
 
     test.beforeAll(async () => {
-        const data = fs.mkdtempSync(path.join(os.tmpdir(), 't660-server-'))
+        const data = fs.mkdtempSync(path.join(os.tmpdir(), 't681-server-'))
         devices = new PhoneDevices(path.join(data, 'devices.json'))
         server = new PhoneServer(serverDeps(data, true))
         base = `http://127.0.0.1:${(await server.apply({ enabled: true, port: 0 } as never)).port}`
