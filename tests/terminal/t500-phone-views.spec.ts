@@ -13,7 +13,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  *  3. A session's header: ‹ back to the list (a page of its own), memo · find · related under ⋯.
  *  5. A question: words typed in the chat box are its own answer (chat-mock prints `CHOSE: custom <text>`); the card
  *     leaves its «Type your own answer» field out.
- *  4. Map: All with no session open (the sidebar tree top to bottom); Around the session last open (opener above,
+ *  4. Map: All with no session open (the sidebar tree left to right — 7bf143b5); Around the session last open (opener above,
  *     what it opened below); holding a pill puts it in the middle.
  * Fails on the code before it: no tab bar, no map, the ☰ drawer. `T500_SHOTS=<dir>` + `T500_LABEL` save captures.
  */
@@ -197,8 +197,8 @@ test('T500 app: the tab bar, the session header, and the Map (Around · All)', a
     await expect(phone.getByTestId('phone-board-panel')).toHaveCount(0)
     await expect(phone.getByTestId('phone-map-mode-all')).toHaveAttribute('aria-selected', 'true')
     await expect(phone.locator('[data-testid="phone-map-node"]')).toHaveCount(6)
-    expect((await centreOf(phone, CHIEF)).y).toBeLessThan((await centreOf(phone, LEAD_A)).y)
-    expect((await centreOf(phone, LEAD_A)).y).toBeLessThan((await centreOf(phone, WORKER)).y)
+    expect((await centreOf(phone, CHIEF)).x).toBeLessThan((await centreOf(phone, LEAD_A)).x)
+    expect((await centreOf(phone, LEAD_A)).x).toBeLessThan((await centreOf(phone, WORKER)).x)
     expect(await onTop(phone, '[data-testid="phone-tabbar"]')).toBe(true)
     const before = await phone.getByTestId('phone-map-zoom-level').textContent()
     await tap(cdp, phone, '[data-testid="phone-map-zoom-in"]')

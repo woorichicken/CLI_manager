@@ -181,7 +181,6 @@ body.phone-body #root {
 }
 .phone-list-search-toggle[aria-pressed='true'] {
     color: var(--text-primary);
-    background: var(--button-hover-bg);
 }
 /* the search box under the head (1b92a570) — 16px text: iOS zooms the page into anything smaller */
 .phone-list-search {
@@ -403,6 +402,64 @@ body.phone-body #root {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+.phone-row-name-line {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+}
+.phone-row-name-line > .phone-row-name {
+    min-width: 0;
+}
+.phone-tree-count {
+    flex-shrink: 0;
+    padding: 0 6px;
+    border-radius: 9999px;
+    font-size: 11px;
+    white-space: nowrap;
+    color: var(--text-tertiary);
+    background: var(--button-hover-bg);
+}
+.phone-tree-count[data-tone='waiting'],
+.phone-tree-count-waiting {
+    color: var(--ph-vpillcolor-fcd34d);
+}
+.phone-tree-count[data-tone='error'],
+.phone-tree-count-error {
+    color: var(--ph-vpillcolor-fca5a5);
+}
+.phone-tree-count[data-tone='done'],
+.phone-tree-count-done {
+    color: var(--ph-vpillcolor-6ee7b7);
+}
+.phone-tree-fold {
+    position: relative;
+    z-index: 1;
+    flex-shrink: 0;
+    align-self: stretch;
+    width: 44px;
+    min-height: 44px;
+    margin-right: -12px;
+    padding-top: 12px;
+    display: inline-flex;
+    align-items: flex-start;
+    justify-content: center;
+    color: var(--text-tertiary);
+}
+.phone-tree-fold:active {
+    color: var(--text-primary);
+}
+.phone-tree-fold-space {
+    flex-shrink: 0;
+    align-self: stretch;
+    width: 32px;
+}
+.phone-row-wrap[data-tree-depth]:not([data-tree-depth='0']) > :is(.phone-tree-fold, .phone-tree-fold-space) {
+    border-left: 1px solid var(--border-color);
+}
+.phone-row-wrap[data-tree-depth]:not([data-tree-depth='0']):has(> .phone-tree-fold, > .phone-tree-fold-space) > .phone-row {
+    border-left: 0;
 }
 .phone-row-pin {
     display: inline;

@@ -23,7 +23,22 @@ export type ListLine =
           waiting?: number
       }
     | { kind: 'divider'; key: string }
-    | { kind: 'row'; key: string; session: PhoneSession; /** Tree only: levels under its root (0 = a root) */ depth?: number }
+    | {
+          kind: 'row'
+          key: string
+          session: PhoneSession
+          /** Tree only: levels under its root (0 = a root) */
+          depth?: number
+          branch?: TreeBranch | null
+      }
+
+export interface TreeBranch {
+    collapsed: boolean
+    count: number
+    waiting: number
+    error: number
+    done: number
+}
 
 /** The sessions the list shows: all but reply threads (1b965ad1). */
 export function listedSessions(data: PhoneSessionsResponse): PhoneSession[] {
@@ -136,6 +151,33 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
     if (unlinked.length > 0 && lines.length > 0) lines.push({ kind: 'folder', key: 'tree-unlinked', title: 'Not in a tree', folderId: null })
     for (const session of unlinked) lines.push({ kind: 'row', key: session.id, session, depth: 0 })
     return lines
+}
+
+export function foldTreeLines(lines: ListLine[], collapsed: ReadonlySet<string>): ListLine[] {
+    const treeEnd = lines.findIndex((line) => line.kind !== 'row')
+    const tree = treeEnd === -1 ? lines : lines.slice(0, treeEnd)
+    const shown: ListLine[] = []
+    let i = 0
+    while (i < tree.length) {
+        const line = tree[i]
+        if (line.kind !== 'row') {
+            shown.push(line)
+            i++
+            continue
+        }
+        const depth = line.depth ?? 0
+        let end = i + 1
+        while (end < tree.length && ((tree[end] as { depth?: number }).depth ?? 0) > depth) end++
+        const under = tree.slice(i + 1, end).flatMap((below) => (below.kind === 'row' ? [below.session] : []))
+        const folded = under.length > 0 && collapsed.has(line.session.id)
+        const count = (state: PhoneSessionState): number => (folded ? under.filter((session) => session.state === state).length : 0)
+        shown.push({
+            ...line,
+            branch: under.length > 0 ? { collapsed: folded, count: under.length, waiting: count('waiting'), error: count('error'), done: count('done') } : null
+        })
+        i = folded ? end : i + 1
+    }
+    return treeEnd === -1 ? shown : [...shown, ...lines.slice(treeEnd)]
 }
 
 /**
