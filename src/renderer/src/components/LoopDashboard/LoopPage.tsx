@@ -7,7 +7,6 @@ interface LoopPageProps {
     /** in front of the sessions */
     active: boolean
     terminalFontSize: number
-    onClose: () => void
     /** Esc on the page itself: back to the session tab (the tab stays in the row) */
     onBack: () => void
     reveal?: { terminalId: string; seq: number } | null
@@ -20,7 +19,7 @@ interface LoopPageProps {
  * nothing and runs no timer then (LoopPageActiveContext), and main sends it no loop or Autocron update
  * (`setLoopPageActive`). Closing the tab unmounts it; the loop terminals keep running in main.
  */
-export function LoopPage({ active, terminalFontSize, onClose, onBack, reveal }: LoopPageProps): React.ReactElement {
+export function LoopPage({ active, terminalFontSize, onBack, reveal }: LoopPageProps): React.ReactElement {
     const root = useRef<HTMLDivElement>(null)
     usePageTabFocus(root, active)
     usePageTabEscape(root, active, onBack)
@@ -39,7 +38,7 @@ export function LoopPage({ active, terminalFontSize, onClose, onBack, reveal }: 
             aria-hidden={!active}
             className={`absolute inset-0 z-[60] flex flex-col overflow-hidden bg-[#121216] outline-none ${active ? '' : 'invisible pointer-events-none'}`}
         >
-            <LoopDashboard active={active} terminalFontSize={terminalFontSize} onClose={onClose} reveal={reveal} />
+            <LoopDashboard active={active} terminalFontSize={terminalFontSize} reveal={reveal} />
         </div>
     )
 }
