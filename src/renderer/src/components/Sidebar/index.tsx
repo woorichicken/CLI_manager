@@ -868,10 +868,12 @@ export function Sidebar({
         onReorderSessionsProp(workspaceId, [...ordered, ...rest])
     }, [workspaces, onReorderSessionsProp])
 
-    // The Bots section (decision 0027): a bot's home (and its worktrees) is drawn there only, and nowhere with the
-    // section off — like the Playground. Read while the folders, a search or a session's menu (Go to Folder) are up.
-    const botsSectionOn = showBots && viewMode === 'folders'
-    const { bots, root: botsRoot, reload: reloadBots } = useBots(viewMode === 'folders' || searchOpen || sessionMenuOpen !== null)
+    // The Bots section (decision 0027): in both views, under the list. A bot's home (and its worktrees) is drawn there
+    // only among the folders, and nowhere with the section off — like the Playground; All sessions keeps listing a bot's
+    // sessions as rows, the one place their session menu is. Read while the folders, the section, a search or a
+    // session's menu (Go to Folder) are up.
+    const botsSectionOn = showBots
+    const { bots, root: botsRoot, reload: reloadBots } = useBots(viewMode === 'folders' || botsSectionOn || searchOpen || sessionMenuOpen !== null)
     const botHomes = useMemo(() => (bots ? botHomePaths(bots, workspaces) : NO_BOT_HOMES), [bots, workspaces])
     const notBotHome = (w: Workspace): boolean => !isBotHomeWorkspace(w, botHomes)
     // A drag orders the rows shown; a bot's home keeps its place among them, or the saved order would send it to the end.

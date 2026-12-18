@@ -22,7 +22,7 @@ export function SidebarBotsSetting({ settings, setSettings }: SidebarBotsSetting
                 <div>
                     <p className="text-sm text-gray-300">{PREVIEW_SIDEBAR_SECTIONS.has('bots') ? <PreviewMark>Show Bots</PreviewMark> : 'Show Bots'}</p>
                     <p className="text-xs text-gray-500 mt-1">
-                        The Bots section above the Playground: a row per bot — click it to talk. Off hides the section
+                        The Bots section under the sidebar's list, in Folders and in All sessions: a row per bot — click it to talk. Off hides the section
                         and the bots&apos; home folders with it, like the Playground; their sessions keep running and stay
                         in All sessions.
                     </p>

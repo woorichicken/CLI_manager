@@ -11,7 +11,14 @@ last-reviewed: 2026-09-30
 Work that was **seen in this repository**, with evidence, and deliberately left undone. Not a
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
-Any session may append to `## Open` without running a curation skill.
+Any session may append to `## Open`
+### 원격 호스트의 「Main」 빈 셸이 사이드바 「Not in a tree」에 쌓인다 (2026-12-19 실측)
+
+- **Discovered**: 총괄 905f24a2 가 사람 요청(「not in tree 에 빈 터미널이 많다」)으로 셈 — macmini-june 4 · macmini-company 6, 전부 프롬프트만 뜬 「Main」/「Terminal」 셸. 팀장 a34daa55 가 호스트에서 닫음(`clim --on <host> close`).
+- **Evidence**: 그 셸들은 호스트 앱 자기 세션(`remote.runsIn: cli-manager`, 0024 조각 3b `HostSessions`)이고 cwd 가 그 맥의 워크트리 폴더다. 호스트 앱이 워크트리를 발견해 워크스페이스를 만들 때 기본 세션 「Main」을 같이 연다 — `src/main/index.ts:1869`(워크트리 스캔) · `:2916`(워크트리 만들기) · `:2747`(add-workspace) · `:1720`(Home). 그 맥 쪽에서 셸을 아무도 안 써도, 3b 가 호스트 자기 pty 를 전부 이 맥 사이드바에 같은 id 로 띄우고 관계가 없으니 Tree 의 「Not in a tree」에 쌓인다.
+- **Why deferred**: 고칠 곳이 둘로 갈린다 — (a) 워크트리 발견·API 등록 때 기본 「Main」 셸을 만들지 않기(사람이 그 폴더를 열 때만), (b) 3b 가 띄우는 호스트 세션을 거르기(빈 셸·한 번도 입력 없는 셸은 안 띄움, 또는 호스트 폴더 아래 접기). 어느 쪽이 맞는지는 사람이 그 맥 앱에서 직접 쓰는 방식에 달렸다.
+- **Trigger**: 다음에 사이드바에 원격 「Main」 셸이 다시 5개 넘게 보일 때, 또는 0024 3b 를 다시 만질 때.
+ without running a curation skill.
 
 ## Open
 
@@ -60,6 +67,7 @@ Any session may append to `## Open` without running a curation skill.
 - Trigger: 봇을 폰에서 보거나 깨우고 싶다는 요청, 또는 Bots 탭(PR 3)을 폰에 옮길 때.
 - Fix direction: `GET /api/phone/sessions` 줄에 `bot` 을 싣고 목록 줄에 같은 표지. 깨우기는 결정 0009 범위(drive 기기만)부터 정한다.
 - 2026-12-18 PR 7(봇 = 한 줄 대화): Mac 의 「Bot ▸」 는 없어졌고(봇 세션은 앱이 봇 집에서만 연다) 봇 줄 누름이 그 세션 Chat 이 된다. 폰 Chat 은 같은 `ConversationService` 라 새 대화의 첫 말 프리앰블·「Sent with the bot preamble」 표지는 따라온다 — 폰 목록의 봇 표지와 잠든 봇 열기(`POST /v1/bots/:name/open` 의 폰 짝)만 남았다.
+- 2026-12-18 bots-list-1218: Mac 사이드바 Bots 구역이 All sessions(List·Tree)에도 생겼다(결정 0027 고침, T660) — 폰 목록의 List·Tree 짝도 이 구역을 받을 자리다.
 - Owner: 없음
 
 ### 원격 API — 30초 제한이 그 맥의 긴 `wait` 를 자른다
