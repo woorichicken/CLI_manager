@@ -18,7 +18,7 @@ import { handleMcpBody } from '../../src/main/controlApiMcp'
 import { BOT_PREAMBLE, botPreamble, isBotCommand, isBotName, isBotsFolder, itemAnsweredLine, withBotPreamble } from '../../src/shared/bots'
 
 /**
- * T570 — bots (PR 2 of the bots plan, 2026-12-17; decision 0027), without Electron:
+ * T617 — bots (PR 2 of the bots plan, 2026-12-17; decision 0027), without Electron:
  * the bots folder and a bot's home (SOUL.md needed, name rules, bot.json, `.climanager/session.json`),
  * the preamble and the «answered» line, the three ways a wake goes (typed into its session · refused
  * while a question is on screen · a session opened with the preamble · its last conversation resumed),
@@ -27,7 +27,7 @@ import { BOT_PREAMBLE, botPreamble, isBotCommand, isBotName, isBotsFolder, itemA
 
 const tempDirs: string[] = []
 function tempDir(): string {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t570-')))
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'climanger-t617-')))
     tempDirs.push(dir)
     return dir
 }
@@ -115,7 +115,7 @@ function harness(): Harness {
     return { root, bots, sessions, opened, sent, resumed, sendError, openResult, exited, closed }
 }
 
-test.describe('T570 bots', () => {
+test.describe('T617 bots', () => {
     test('the bots folder: Settings botsFolder (absolute or ~/), else $CLIMANAGER_HOME/bots, else ~/.climanager/bots', () => {
         expect(botsRoot('/srv/bots', {}, '/Users/me')).toBe('/srv/bots')
         expect(botsRoot('~/my bots', {}, '/Users/me')).toBe('/Users/me/my bots')
@@ -183,17 +183,17 @@ test.describe('T570 bots', () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         h.sessions.push({ id: 's-live', bot: 'ops' })
-        expect(await h.bots.wake('ops', 'check the queue', 'api', { client: 't570' })).toEqual({ status: 'typed', sessionId: 's-live', promptSent: true })
+        expect(await h.bots.wake('ops', 'check the queue', 'api', { client: 't617' })).toEqual({ status: 'typed', sessionId: 's-live', promptSent: true })
         expect(h.sent).toEqual([{ sessionId: 's-live', text: 'check the queue' }])
         expect(h.opened).toEqual([])
 
         h.sendError.value = new ControlApiError(409, 'awaiting_input', 'The screen shows a question or menu.')
-        await expect(h.bots.wake('ops', 'again', 'autocron', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'awaiting_input' })
+        await expect(h.bots.wake('ops', 'again', 'autocron', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'awaiting_input' })
         expect(h.opened).toEqual([])
 
-        await expect(h.bots.wake('nobody', 'x', 'api', { client: 't570' })).rejects.toMatchObject({ status: 404, code: 'bot_not_found' })
-        await expect(h.bots.wake('ops', '  ', 'api', { client: 't570' })).rejects.toMatchObject({ status: 400 })
-        await expect(h.bots.wake('Bad', 'x', 'api', { client: 't570' })).rejects.toMatchObject({ status: 400, code: 'bad_name' })
+        await expect(h.bots.wake('nobody', 'x', 'api', { client: 't617' })).rejects.toMatchObject({ status: 404, code: 'bot_not_found' })
+        await expect(h.bots.wake('ops', '  ', 'api', { client: 't617' })).rejects.toMatchObject({ status: 400 })
+        await expect(h.bots.wake('Bad', 'x', 'api', { client: 't617' })).rejects.toMatchObject({ status: 400, code: 'bad_name' })
     })
 
     test('wake: no session → one opens in its home, a new conversation owing the preamble (put in front of the prompt where it is typed); two wakes at once open one', async () => {
@@ -201,7 +201,7 @@ test.describe('T570 bots', () => {
         createBotHome(h.root, { name: 'ops', command: 'codex' })
         const [first, second] = await Promise.all([
             h.bots.wake('ops', 'morning round', 'autocron', { client: 'autocron' }),
-            h.bots.wake('ops', 'and this', 'api', { client: 't570', caller: 's-lead' })
+            h.bots.wake('ops', 'and this', 'api', { client: 't617', caller: 's-lead' })
         ])
         expect(first).toEqual({ status: 'opened', sessionId: 's-open-1', promptSent: true })
         expect(second).toEqual({ status: 'typed', sessionId: 's-open-1', promptSent: true })
@@ -213,10 +213,10 @@ test.describe('T570 bots', () => {
         const h2 = harness()
         createBotHome(h2.root, { name: 'slow' })
         h2.openResult.value = { terminalStarted: true, promptSent: false, note: 'The program is asking a question' }
-        expect(await h2.bots.wake('slow', 'hi', 'api', { client: 't570' })).toEqual({ status: 'opened', sessionId: 's-open-1', promptSent: false, note: 'The program is asking a question' })
+        expect(await h2.bots.wake('slow', 'hi', 'api', { client: 't617' })).toEqual({ status: 'opened', sessionId: 's-open-1', promptSent: false, note: 'The program is asking a question' })
         h2.sessions.splice(0)
         h2.openResult.value = { terminalStarted: false, promptSent: false }
-        await expect(h2.bots.wake('slow', 'hi', 'api', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'not_started' })
+        await expect(h2.bots.wake('slow', 'hi', 'api', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'not_started' })
         expect(h2.closed).toEqual(['s-open-2'])
     })
 
@@ -224,7 +224,7 @@ test.describe('T570 bots', () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         writeBotSession(path.join(h.root, 'ops'), { agent: 'claude', conversationId: CONVERSATION, command: 'cldy', at: 1 })
-        expect(await h.bots.wake('ops', 'continue', 'api', { client: 't570' })).toEqual({ status: 'resumed', sessionId: 's-open-1', promptSent: true })
+        expect(await h.bots.wake('ops', 'continue', 'api', { client: 't617' })).toEqual({ status: 'resumed', sessionId: 's-open-1', promptSent: true })
         expect(h.resumed).toEqual([['claude', CONVERSATION, 'cldy']])
         expect(h.opened[0]).toMatchObject({ command: `cldy --resume ${CONVERSATION}`, prompt: 'continue', bot: 'ops' })
         expect(h.opened[0].preamble).toBeUndefined()
@@ -232,7 +232,7 @@ test.describe('T570 bots', () => {
         const h2 = harness()
         createBotHome(h2.root, { name: 'ag' })
         writeBotSession(path.join(h2.root, 'ag'), { agent: 'agy', conversationId: CONVERSATION, at: 1 })
-        expect((await h2.bots.wake('ag', 'go', 'api', { client: 't570' })).status).toBe('opened')
+        expect((await h2.bots.wake('ag', 'go', 'api', { client: 't617' })).status).toBe('opened')
         expect(h2.opened[0]).toMatchObject({ prompt: 'go', preamble: true })
     })
 
@@ -248,7 +248,7 @@ test.describe('T570 bots', () => {
         expect(h.opened[0]).toMatchObject({ command: `cldy --resume ${CONVERSATION}`, prompt: 'morning' })
         expect(readBotSession(path.join(h.root, 'lead'))).toMatchObject({ conversationId: CONVERSATION })
         // a live session is not closed
-        expect(await h.bots.wake('lead', 'again', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 's-open-1' })
+        expect(await h.bots.wake('lead', 'again', 'api', { client: 't617' })).toMatchObject({ status: 'typed', sessionId: 's-open-1' })
         expect(h.closed).toEqual(['s-dead'])
     })
 
@@ -353,11 +353,11 @@ test.describe('T570 bots', () => {
             remoteHosts: () => [],
             bots: () => h.bots
         } as unknown as ControlApiDeps)
-        const made = api.createChecklist({ title: 'Trip', items: [{ text: 'Pick a venue', assignee: 'bot:ops' }, { text: 'Book it', assignee: 'session:s-gone-not' }, 'Plain'], client: 't570' })
+        const made = api.createChecklist({ title: 'Trip', items: [{ text: 'Pick a venue', assignee: 'bot:ops' }, { text: 'Book it', assignee: 'session:s-gone-not' }, 'Plain'], client: 't617' })
         const id = made.checklist.id
         api.updateChecklistItem(id, 1, { ask: { text: 'Which one?', replies: ['A', 'B'] } })
-        api.answerChecklistItem(id, 1, 'B,\nthe one by the sea', 't570')
-        const started = api.startWakeAfterAnswer(id, 1, 't570')
+        api.answerChecklistItem(id, 1, 'B,\nthe one by the sea', 't617')
+        const started = api.startWakeAfterAnswer(id, 1, 't617')
         // the answer returns at once: the wake is pending, on the item too, until the bot's session is up
         expect(started.wake).toMatchObject({ status: 'pending', sessionId: null })
         expect(api.getChecklist(id).items[0].answer).toMatchObject({ wake: { status: 'pending' } })
@@ -370,27 +370,27 @@ test.describe('T570 bots', () => {
 
         // the bot's session shows a question: the wake fails, the answer stays
         api.updateChecklistItem(id, 1, { ask: { text: 'And the date?' } })
-        api.answerChecklistItem(id, 1, 'Friday', 't570')
+        api.answerChecklistItem(id, 1, 'Friday', 't617')
         h.sendError.value = new ControlApiError(409, 'awaiting_input', 'The screen shows a question or menu.')
-        expect(await api.wakeAfterAnswer(id, 1, 't570')).toMatchObject({ status: 'failed', note: expect.stringContaining('awaiting_input') })
+        expect(await api.wakeAfterAnswer(id, 1, 't617')).toMatchObject({ status: 'failed', note: expect.stringContaining('awaiting_input') })
         expect(api.getChecklist(id).items[0].answer).toMatchObject({ text: 'Friday', wake: { status: 'failed' } })
 
         // a session assignee that is closed: failed, said so
         data.workspaces = [{ id: 'ws', name: 'W', path: '/tmp/w', sessions: [] }]
         api.updateChecklistItem(id, 2, { ask: { text: 'Which day?' } })
-        api.answerChecklistItem(id, 2, 'Monday', 't570')
-        expect(await api.wakeAfterAnswer(id, 2, 't570')).toMatchObject({ status: 'failed', sessionId: 's-gone-not', note: 'The assignee session is closed.' })
+        api.answerChecklistItem(id, 2, 'Monday', 't617')
+        expect(await api.wakeAfterAnswer(id, 2, 't617')).toMatchObject({ status: 'failed', sessionId: 's-gone-not', note: 'The assignee session is closed.' })
 
         // no assignee: nothing to tell
         api.updateChecklistItem(id, 3, { ask: { text: 'Fine?' } })
-        api.answerChecklistItem(id, 3, 'yes', 't570')
-        expect(await api.wakeAfterAnswer(id, 3, 't570')).toBeNull()
+        api.answerChecklistItem(id, 3, 'yes', 't617')
+        expect(await api.wakeAfterAnswer(id, 3, 't617')).toBeNull()
 
         // MCP: checklist_answer carries the wake; bot_list lists the bot
         h.sendError.value = null
         api.updateChecklistItem(id, 1, { ask: { text: 'Budget?' } })
         const call = async (name: string, args: Record<string, unknown>) => {
-            const parsed = (await handleMcpBody(api, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), '1.0', 't570', new AbortController().signal)) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+            const parsed = (await handleMcpBody(api, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), '1.0', 't617', new AbortController().signal)) as { result: { content: Array<{ text: string }>; isError?: boolean } }
             return { text: parsed.result.content[0].text, isError: parsed.result.isError === true }
         }
         const answered = await call('checklist_answer', { checklist: id, item: 1, text: '200' })
@@ -489,11 +489,11 @@ test.describe('T570 bots', () => {
         createBotHome(h.root, { name: 'ops' })
         h.sessions.push({ id: 's-live', bot: 'ops' })
         h.sendError.value = new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing.')
-        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
         expect(h.sent).toEqual([])
         h.sessions.splice(0)
         h.sendError.value = null
-        await h.bots.wake('ops', 'hi', 'api', { client: 't570' })
+        await h.bots.wake('ops', 'hi', 'api', { client: 't617' })
         expect(h.opened).toHaveLength(1)
         expect(h.opened[0].guard).toBeDefined()
     })
@@ -519,7 +519,7 @@ test.describe('T570 bots', () => {
             remoteHosts: () => [],
             bots: () => h.bots
         } as unknown as ControlApiDeps)
-        const id = api.createChecklist({ title: 'Trip', items: [{ text: 'Pick', assignee: 'bot:ops' }], client: 't570' }).checklist.id
+        const id = api.createChecklist({ title: 'Trip', items: [{ text: 'Pick', assignee: 'bot:ops' }], client: 't617' }).checklist.id
         // A's typing is slow (held at the gate); B is answered meanwhile
         let release!: () => void
         const gate = new Promise<void>((r) => (release = r))
@@ -534,8 +534,8 @@ test.describe('T570 bots', () => {
         }
 
         api.updateChecklistItem(id, 1, { ask: { text: 'Colour?' } })
-        api.answerChecklistItem(id, 1, 'blue', 't570')
-        const a = api.startWakeAfterAnswer(id, 1, 't570')
+        api.answerChecklistItem(id, 1, 'blue', 't617')
+        const a = api.startWakeAfterAnswer(id, 1, 't617')
         await new Promise((r) => setTimeout(r, 20))
         // B in the same millisecond as A would have shared answer.at — ids tell them apart
         const at = api.getChecklist(id).items[0].answer!.at
@@ -543,8 +543,8 @@ test.describe('T570 bots', () => {
         const stored = (data[CHECKLISTS_KEY] as Checklist[])[0].items[0]
         stored.answer!.wake!.at -= ANSWER_PENDING_MAX_MS
         api.updateChecklistItem(id, 1, { ask: { text: 'Colour, again?' } })
-        checklists.answerItem(id, checklists.list()[0].items[0].id, 'red', 't570', Date.parse(at))
-        const b = api.startWakeAfterAnswer(id, 1, 't570')
+        checklists.answerItem(id, checklists.list()[0].items[0].id, 'red', 't617', Date.parse(at))
+        const b = api.startWakeAfterAnswer(id, 1, 't617')
         release()
         const [wakeA, wakeB] = await Promise.all([a.done, b.done])
         expect(wakeA).toMatchObject({ status: 'failed', note: expect.stringContaining('superseded') })
@@ -576,9 +576,9 @@ test.describe('T570 bots', () => {
                 remoteHosts: () => [],
                 bots: () => h.bots
             } as unknown as ControlApiDeps)
-            const id = api.createChecklist({ title: 'Trip', items: ['First', { text: 'Pick', assignee: 'bot:ops' }], client: 't570' }).checklist.id
+            const id = api.createChecklist({ title: 'Trip', items: ['First', { text: 'Pick', assignee: 'bot:ops' }], client: 't617' }).checklist.id
             api.updateChecklistItem(id, 2, { ask: { text: 'Colour?' } })
-            api.answerChecklistItem(id, 2, 'blue', 't570')
+            api.answerChecklistItem(id, 2, 'blue', 't617')
             let release!: () => void
             const gate = new Promise<void>((r) => (release = r))
             const send = h.bots['deps'].send
@@ -586,7 +586,7 @@ test.describe('T570 bots', () => {
                 await gate
                 return send(...args)
             }
-            const wake = api.startWakeAfterAnswer(id, 2, 't570')
+            const wake = api.startWakeAfterAnswer(id, 2, 't617')
             return { api, checklists, h, id, wake, release }
         }
 
@@ -624,7 +624,7 @@ test.describe('T570 bots', () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         h.sessions.push({ id: 'b' })
-        const waking = h.bots.wake('ops', 'hi', 'api', { client: 't570' })
+        const waking = h.bots.wake('ops', 'hi', 'api', { client: 't617' })
         const marking = h.bots.setSessionBot('b', 'ops').catch((error: unknown) => error)
         expect(await waking).toMatchObject({ status: 'opened', sessionId: 's-open-1' })
         expect(await marking).toMatchObject({ status: 409, code: 'bot_sessions_open_from_the_bot' })
@@ -639,7 +639,7 @@ test.describe('T570 bots', () => {
             h2.sessions.push({ id: 'late', bot: 'ops' })
             return resume(...args)
         }
-        expect(await h2.bots.wake('ops', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 'late' })
+        expect(await h2.bots.wake('ops', 'hi', 'api', { client: 't617' })).toMatchObject({ status: 'typed', sessionId: 'late' })
         expect(h2.opened).toEqual([])
     })
 
@@ -700,7 +700,7 @@ test.describe('T570 bots', () => {
         createBotHome(h.root, { name: 'ops' })
         const open = h.bots['deps'].open
         h.bots['deps'].open = async (input) => ({ ...(await open(input)), promptSent: false, promptRefused: { status: 409, code: 'input_busy', message: 'The input box already has text.' } })
-        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        await expect(h.bots.wake('ops', 'hi', 'api', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
         // through the Control API (the route's code and the MCP tool's error)
         const data: Record<string, unknown> = { workspaces: [] }
         const keyStore = { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) }
@@ -713,7 +713,7 @@ test.describe('T570 bots', () => {
             bots: () => h.bots
         } as unknown as ControlApiDeps)
         h.sessions.splice(0)
-        await expect(api.wakeBot('ops', 'hi', { client: 't570' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
+        await expect(api.wakeBot('ops', 'hi', { client: 't617' })).rejects.toMatchObject({ status: 409, code: 'input_busy' })
     })
 
     test('review 2-④ — the input box and the request are looked at again right before typing, after every wait', async () => {
@@ -772,8 +772,8 @@ test.describe('T570 bots', () => {
         const results = await Promise.race([Promise.allSettled([h.bots.setSessionBot('a', 'beta'), h.bots.setSessionBot('b', 'alpha')]), timeout]) as PromiseSettledResult<unknown>[]
         expect(results.map((r) => (r as PromiseRejectedResult).reason.code)).toEqual(['bot_sessions_open_from_the_bot', 'bot_sessions_open_from_the_bot'])
         expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
-        expect(await h.bots.wake('beta', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 'b' })
-        expect(await h.bots.wake('alpha', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'opened' })
+        expect(await h.bots.wake('beta', 'hi', 'api', { client: 't617' })).toMatchObject({ status: 'typed', sessionId: 'b' })
+        expect(await h.bots.wake('alpha', 'hi', 'api', { client: 't617' })).toMatchObject({ status: 'opened' })
     })
 
     test('review 2-⑥ — command words are split by ASCII spaces only: a tab, other blanks and backslashes are refused', () => {
@@ -812,7 +812,7 @@ test.describe('T570 bots', () => {
             botWhileTyping.push(h.sessions.find((x) => x.id === args[0])?.bot)
             return send(...args)
         }
-        const waking = h.bots.wake('alpha', 'one', 'api', { client: 't570' })
+        const waking = h.bots.wake('alpha', 'one', 'api', { client: 't617' })
         const clearing = h.bots.setSessionBot('s', null)
         expect(await waking).toMatchObject({ status: 'typed', sessionId: 's' })
         expect(await clearing).toEqual({ sessionId: 's', bot: null })

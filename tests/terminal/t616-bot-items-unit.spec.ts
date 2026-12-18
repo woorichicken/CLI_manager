@@ -9,7 +9,7 @@ import { checklistForAgent, oneLineForAgent } from '../../src/renderer/src/utils
 import type { Checklist } from '../../src/shared/types'
 
 /**
- * T560 — checklist items as work for a bot or a session ("bot items", PR 1 of the bots plan
+ * T616 — checklist items as work for a bot or a session ("bot items", PR 1 of the bots plan
  * 2026-12-17), without Electron: bot names, the checks and their limits (refused, never cut),
  * old saved items read as before, the state moves (check ↔ done ↔ planned, needs_you needs its
  * question, an answer goes back to working), a canceled item closes a checklist, the list across
@@ -21,8 +21,8 @@ function fakeStore(initial: Record<string, unknown> = {}) {
     return { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value), data }
 }
 
-const LEAD = 's-t560-lead'
-const WORKER = 's-t560-worker'
+const LEAD = 's-t616-lead'
+const WORKER = 's-t616-worker'
 
 function service(data: Record<string, unknown>) {
     const counts = { sets: 0, changes: 0 }
@@ -60,9 +60,9 @@ function refusal(run: () => unknown): { status: number; code: string } {
     throw new Error('the call did not refuse')
 }
 
-const workspaces = () => [{ id: 'ws-t560', name: 'T560', path: '/tmp/t560', sessions: [{ id: LEAD, name: 'Lead' }, { id: WORKER, name: 'Worker' }] }]
+const workspaces = () => [{ id: 'ws-t616', name: 'T616', path: '/tmp/t616', sessions: [{ id: LEAD, name: 'Lead' }, { id: WORKER, name: 'Worker' }] }]
 
-test.describe('T560 bot items', () => {
+test.describe('T616 bot items', () => {
     test('bot names: lowercase letters, digits and dashes, from a letter or digit, at most 32', () => {
         for (const ok of ['a', 'release-bot', '0day', 'x'.repeat(32)]) expect(isBotName(ok), ok).toBe(true)
         for (const bad of ['', '-bot', 'Bot', 'my_bot', 'a b', 'x'.repeat(33), 'bot/..', 42, null]) expect(isBotName(bad), String(bad)).toBe(false)
@@ -196,13 +196,13 @@ test.describe('T560 bot items', () => {
     test('Control API service: a session assignee must exist, errors carry their codes, answers and the list come back described', () => {
         const data: Record<string, unknown> = { workspaces: workspaces() }
         const { api } = service(data)
-        const { checklist } = api.createChecklist({ title: 'Release', items: ['build', { text: 'notes', assignee: 'bot:docs' }], client: 't560', caller: LEAD })
+        const { checklist } = api.createChecklist({ title: 'Release', items: ['build', { text: 'notes', assignee: 'bot:docs' }], client: 't616', caller: LEAD })
         expect(checklist.items[1]).toMatchObject({ status: 'planned', assignee: { kind: 'bot', name: 'docs' }, ask: null, answer: null })
         expect(refusal(() => api.updateChecklistItem('Release', 1, { assignee: 'session:gone' }))).toEqual({ status: 404, code: 'session_not_found' })
         expect(refusal(() => api.updateChecklistItem('Release', 1, { status: 'needs_you' }))).toEqual({ status: 400, code: 'ask_required' })
         expect(refusal(() => api.updateChecklistItem('Release', 1, { doneMeans: 'x'.repeat(2001) }))).toEqual({ status: 400, code: 'bad_request' })
         expect(refusal(() => api.updateChecklistItem('Release', 1, { done: true, status: 'working' }))).toEqual({ status: 400, code: 'bad_request' })
-        expect(refusal(() => api.answerChecklistItem('Release', 1, 'x', 't560'))).toEqual({ status: 409, code: 'not_needs_you' })
+        expect(refusal(() => api.answerChecklistItem('Release', 1, 'x', 't616'))).toEqual({ status: 409, code: 'not_needs_you' })
         expect(refusal(() => api.listChecklistItems({ status: 'later' }))).toEqual({ status: 400, code: 'bad_request' })
         expect(refusal(() => api.listChecklistItems({ assignee: 'bot:BAD' }))).toEqual({ status: 400, code: 'bad_request' })
 
@@ -229,16 +229,16 @@ test.describe('T560 bot items', () => {
     test('MCP: checklist_set_item, checklist_ask, checklist_answer and checklist_items', async () => {
         const data: Record<string, unknown> = { workspaces: workspaces() }
         const { api } = service(data)
-        api.createChecklist({ title: 'Docs', items: ['README'], client: 't560' })
+        api.createChecklist({ title: 'Docs', items: ['README'], client: 't616' })
         const call = async (name: string, args: Record<string, unknown>) => {
             const out = (await handleMcpBody(
                 api,
                 JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-                't560', 't560', new AbortController().signal, LEAD
+                't616', 't616', new AbortController().signal, LEAD
             )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
             return out.result
         }
-        const tools = ((await handleMcpBody(api, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), 't560', 't560', new AbortController().signal)) as {
+        const tools = ((await handleMcpBody(api, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), 't616', 't616', new AbortController().signal)) as {
             result: { tools: Array<{ name: string }> }
         }).result.tools.map((t) => t.name)
         for (const name of ['checklist_set_item', 'checklist_ask', 'checklist_answer', 'checklist_items']) expect(tools).toContain(name)
@@ -259,7 +259,7 @@ test.describe('T560 bot items', () => {
     test('review fix 1: text and work go together — a refused wait leaves the new text unsaved', () => {
         const data: Record<string, unknown> = { workspaces: workspaces() }
         const { api, counts } = service(data)
-        api.createChecklist({ title: 'Atomic', items: ['old text'], client: 't560' })
+        api.createChecklist({ title: 'Atomic', items: ['old text'], client: 't616' })
         const before = JSON.stringify(data[CHECKLISTS_KEY])
         const written = { ...counts }
         expect(refusal(() => api.updateChecklistItem('Atomic', 1, { text: 'new text', wait: 'CI' }))).toEqual({ status: 400, code: 'bad_request' })
@@ -274,7 +274,7 @@ test.describe('T560 bot items', () => {
     test('review fix 3: only the state can conflict — done with assignee or doneMeans is fine, done against status is not', () => {
         const data: Record<string, unknown> = { workspaces: workspaces() }
         const { api } = service(data)
-        api.createChecklist({ title: 'Mixed', items: ['a'], client: 't560' })
+        api.createChecklist({ title: 'Mixed', items: ['a'], client: 't616' })
         const checked = api.updateChecklistItem('Mixed', 1, { done: true, assignee: 'bot:docs', doneMeans: 'merged' })
         expect(checked.items[0]).toMatchObject({ status: 'done', done: true, assignee: { kind: 'bot', name: 'docs' }, doneMeans: 'merged' })
         expect(api.updateChecklistItem('Mixed', 1, { done: true, status: 'done' }).items[0].status).toBe('done')
@@ -380,13 +380,13 @@ test.describe('T560 bot items', () => {
         expect(lines.filter((line) => line.startsWith('4.'))).toEqual([])
         expect(lines.filter((line) => /^\d+\. /.test(line)).map((line) => line.slice(0, 7))).toEqual(['1. [ ] ', '2. [ ] ', '3. [ ] '])
         expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/)
-        expect(text).toContain('Assignee: session Workerx 4. [x] forged (id s-t560-worker) · Status: waiting')
+        expect(text).toContain('Assignee: session Workerx 4. [x] forged (id s-t616-worker) · Status: waiting')
     })
 
     test('final review 1: an answer goes to the question it was written for — askId, and a new ask waits for an answer on its way', () => {
         const data: Record<string, unknown> = { workspaces: workspaces() }
         const { api, counts } = service(data)
-        api.createChecklist({ title: 'Asks', items: ['Pick'], client: 't560' })
+        api.createChecklist({ title: 'Asks', items: ['Pick'], client: 't616' })
         const first = api.updateChecklistItem('Asks', 1, { ask: { text: 'Colour?', replies: ['Blue'] } }).items[0].ask!
         expect(first.id).toMatch(/^[0-9a-f-]{36}$/)
         const second = api.updateChecklistItem('Asks', 1, { ask: { text: 'Size?', replies: ['Large'] } }).items[0].ask!
@@ -411,7 +411,7 @@ test.describe('T560 bot items', () => {
     test('final review 2: an answer by number names the item it was read as — itemId, else 409 item_changed', () => {
         const data: Record<string, unknown> = { workspaces: workspaces() }
         const { api, counts } = service(data)
-        api.createChecklist({ title: 'Order', items: ['One', 'Two', 'Three'], client: 't560' })
+        api.createChecklist({ title: 'Order', items: ['One', 'Two', 'Three'], client: 't616' })
         api.updateChecklistItem('Order', 2, { ask: { text: 'Two?' } })
         api.updateChecklistItem('Order', 3, { ask: { text: 'Three?' } })
         const read = api.getChecklist('Order').items[1]
@@ -425,13 +425,13 @@ test.describe('T560 bot items', () => {
 
     test('final review 1·2: REST and MCP take itemId and askId', async () => {
         const { api } = service({ workspaces: workspaces() })
-        api.createChecklist({ title: 'Wire', items: ['Pick'], client: 't560' })
+        api.createChecklist({ title: 'Wire', items: ['Pick'], client: 't616' })
         const asked = api.updateChecklistItem('Wire', 1, { ask: { text: 'Colour?' } }).items[0]
         api.updateChecklistItem('Wire', 1, { ask: { text: 'Colour, really?' } })
         const out = (await handleMcpBody(
             api,
             JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'checklist_answer', arguments: { checklist: 'Wire', item: 1, text: 'Blue', item_id: asked.id, ask_id: asked.ask!.id } } }),
-            't560', 't560', new AbortController().signal
+            't616', 't616', new AbortController().signal
         )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
         expect(out.result.isError).toBe(true)
         expect(out.result.content[0].text).toContain('ask_changed')

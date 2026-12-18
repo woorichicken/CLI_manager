@@ -361,7 +361,7 @@ finishes an item checks it. Code: `src/main/ChecklistStore.ts` (store, checks, o
 `ControlApiService.listChecklists/createChecklist/…` · renderer `hooks/useChecklists.ts`,
 `components/Checklists/`, `utils/dueDate.ts`. Item work (assignee, state, question): `src/shared/bots.ts`,
 `src/main/checklistItemWork.ts`. Tests: `t70-checklists-unit.spec.ts`, `t71-checklists.spec.ts`,
-`t560-bot-items-unit.spec.ts`, `t561-bot-items.spec.ts`.
+`t616-bot-items-unit.spec.ts`, `t561-bot-items.spec.ts`.
 
 | Piece | Contract |
 |---|---|

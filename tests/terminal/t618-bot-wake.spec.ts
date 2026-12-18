@@ -5,7 +5,7 @@ import path from 'path'
 import { REPO_ROOT, LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, toggleSidebarView } from './helpers'
 
 /**
- * T571 — a bot in the app (PR 2 of the bots plan, 2026-12-17; decision 0027). The bot's agent is chat-mock
+ * T618 — a bot in the app (PR 2 of the bots plan, 2026-12-17; decision 0027). The bot's agent is chat-mock
  * behind an executable named `claude` (the app reads it as Claude; `--copy-transcript` registers its
  * conversation in the isolated CLAUDE_CONFIG_DIR, which is how ClaudeSessionSync learns the id). In one run:
  *
@@ -37,7 +37,7 @@ function apiFor(home: string) {
     return async <T = any>(method: string, route: string, body?: unknown): Promise<{ status: number; json: T }> => {
         const res = await fetch(discovery.url + route, {
             method,
-            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't571' },
+            headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Type': 'application/json', 'X-Client-Name': 't618' },
             body: body === undefined ? undefined : JSON.stringify(body)
         })
         const text = await res.text()
@@ -67,7 +67,7 @@ function promptsIn(dir: string): string[] {
     return prompts
 }
 
-test.describe('T571 bot wake', () => {
+test.describe('T618 bot wake', () => {
     let ctx: LaunchResult | undefined
     const tempDirs: string[] = []
     const tempDir = (prefix: string) => {
@@ -84,19 +84,19 @@ test.describe('T571 bot wake', () => {
 
     test('made, woken by Autocron (opened · typed · refused on a question), resumed after closing, woken by an answer', async () => {
         test.setTimeout(300_000)
-        const home = tempDir('climanger-t571-home-')
-        const person = tempDir('climanger-t571-person-')
-        const claudeDir = tempDir('climanger-t571-claude-')
-        const bin = tempDir('climanger-t571-bin-')
+        const home = tempDir('climanger-t618-home-')
+        const person = tempDir('climanger-t618-person-')
+        const claudeDir = tempDir('climanger-t618-claude-')
+        const bin = tempDir('climanger-t618-bin-')
         const botHome = path.join(home, 'bots', BOT)
         const transcripts = path.join(claudeDir, 'projects', botHome.replace(/[^A-Za-z0-9]/g, '-'))
         fs.mkdirSync(transcripts, { recursive: true })
         const agent = path.join(bin, 'claude')
         const draftFile = path.join(bin, 'draft.txt')
-        const fake = fakeAgentShell(tempDir('climanger-t571-fake-'))
+        const fake = fakeAgentShell(tempDir('climanger-t618-fake-'))
         fs.writeFileSync(agent, `#!/bin/sh\nexec node ${MOCK} --transcript ${path.join(transcripts, 'seed.jsonl')} --copy-transcript --show-args --work-ms 300 "$@"\n`, { mode: 0o755 })
 
-        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T571WS', path: person, sessions: [{ id: 't571-person', name: 'Person' }] }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws-1', name: 'T618WS', path: person, sessions: [{ id: 't618-person', name: 'Person' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLIMANAGER_CLAUDE_SYNC_MS: '1000', CHAT_MOCK_DRAFT_FILE: draftFile, ...fake.env }
         })
@@ -105,7 +105,7 @@ test.describe('T571 bot wake', () => {
         const api = apiFor(home)
         const outputOf = async (sessionId: string): Promise<string> =>
             ((await api<{ lines?: string[] }>('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
-        await expectFakeAgents(api, 't571-person', fake.bin)
+        await expectFakeAgents(api, 't618-person', fake.bin)
 
         // 1. made
         const made = await api('POST', '/v1/bots', { name: BOT, soul: 'I scout venues.', command: agent })
@@ -117,7 +117,7 @@ test.describe('T571 bot wake', () => {
         expect((await api('POST', '/v1/bots', { name: BOT })).status).toBe(409)
 
         // 2. an Autocron bot job opens the bot's session with the preamble ahead of the prompt
-        const job = await api('POST', '/v1/crons', { name: 'T571 round', schedule: '0 8 * * 0', mode: 'bot', bot: BOT, prompt: 'hello bot', runNow: true })
+        const job = await api('POST', '/v1/crons', { name: 'T618 round', schedule: '0 8 * * 0', mode: 'bot', bot: BOT, prompt: 'hello bot', runNow: true })
         expect(job.status).toBe(201)
         expect(job.json.run).toMatchObject({ status: 'started', note: 'opened a session' })
         const sessionId = job.json.run.sessionId as string
@@ -132,7 +132,7 @@ test.describe('T571 bot wake', () => {
         // 3. run again: the same session, typed into
         await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[1]')
         const sessionCount = sessionsIn(c.userDataDir).length
-        const again = await api('POST', `/v1/crons/${encodeURIComponent('T571 round')}/run`)
+        const again = await api('POST', `/v1/crons/${encodeURIComponent('T618 round')}/run`)
         expect(again.json.run).toMatchObject({ status: 'started', sessionId, note: 'typed into its session' })
         await expect.poll(() => outputOf(sessionId), { timeout: 30_000 }).toContain('ANSWER[2]: hello bot')
         expect(sessionsIn(c.userDataDir).filter((s) => s.bot === BOT).length).toBe(1)
@@ -142,7 +142,7 @@ test.describe('T571 bot wake', () => {
         const ask = await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'ASK' })
         expect(ask.json).toMatchObject({ status: 'typed', sessionId, promptSent: true })
         await expect.poll(async () => (await api('GET', `/v1/sessions/${sessionId}`)).json.awaitingInput, { timeout: 30_000 }).toBe(true)
-        const refused = await api('POST', `/v1/crons/${encodeURIComponent('T571 round')}/run`)
+        const refused = await api('POST', `/v1/crons/${encodeURIComponent('T618 round')}/run`)
         expect(refused.json.run).toMatchObject({ status: 'failed', note: expect.stringContaining('question') })
         expect((await api('POST', `/v1/bots/${BOT}/wake`, { prompt: 'x' })).json).toMatchObject({ error: { code: 'awaiting_input' } })
 
@@ -173,7 +173,7 @@ test.describe('T571 bot wake', () => {
         await expect.poll(() => outputOf(resumedId), { timeout: 30_000 }).toContain('ANSWER[1]: welcome back')
 
         // 6. an answered item wakes its bot
-        const list = await api('POST', '/v1/checklists', { title: 'T571 trip', items: [{ text: 'Pick', assignee: `bot:${BOT}` }] })
+        const list = await api('POST', '/v1/checklists', { title: 'T618 trip', items: [{ text: 'Pick', assignee: `bot:${BOT}` }] })
         const checklistId = list.json.checklist.id as string
         expect((await api('POST', `/v1/checklists/${checklistId}/items/1`, { ask: { text: 'Which colour?', replies: ['blue', 'red'] } })).status).toBe(200)
         const answered = await api('POST', `/v1/checklists/${checklistId}/items/1/answer`, { text: 'blue' })
@@ -235,11 +235,11 @@ test.describe('T571 bot wake', () => {
         expect((await api('DELETE', `/v1/sessions/${freshSession.id}`)).status).toBe(200)
         fs.mkdirSync(path.join(home, 'bots', 'drafty', '.climanager'), { recursive: true })
         fs.writeFileSync(path.join(home, 'bots', 'drafty', '.climanager', 'session.json'), JSON.stringify({ agent: 'claude', conversationId: DRAFT_CONVERSATION, at: 1 }))
-        const resumedDraft = await mcp('bot_wake', { name: 'drafty', prompt: 'again-T571' })
+        const resumedDraft = await mcp('bot_wake', { name: 'drafty', prompt: 'again-T618' })
         expect(resumedDraft.isError, JSON.stringify(resumedDraft)).toBe(true)
         expect(resumedDraft.content[0].text).toContain('input_busy')
         const resumedSession = sessionsIn(c.userDataDir).find((s) => s.bot === 'drafty')!
         expect(resumedSession.initialCommand).toContain(`--resume ${DRAFT_CONVERSATION}`)
-        expect(await outputOf(resumedSession.id)).not.toContain('again-T571')
+        expect(await outputOf(resumedSession.id)).not.toContain('again-T618')
     })
 })
