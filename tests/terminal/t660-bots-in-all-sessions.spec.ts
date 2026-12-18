@@ -13,7 +13,7 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * session menu is there), marked with the bot. A press on awake shows its session in Chat and the view stays List; a
  * press on sleepy opens its session. Tree: the section, a press shows the session. Map and Board in front:
  * the section, a press shows the session and the page goes back. Folders as before. A search and Threads keep the section,
- * as the Folders view keeps it in a search. `showBots` off → no section in List or Tree, the bot's session still a row,
+ * as the Folders view keeps it in a search. The pick's bar sits between the list and the section. `showBots` off → no section in List or Tree, the bot's session still a row,
  * and All sessions reads no bots folder for 6 s. 390 wide: the rows' names start inside the window.
  *
  * Fails on the code before this change: All sessions draws no `[data-sidebar-bots]`. T660_BEFORE=1 (with
@@ -167,6 +167,28 @@ test.describe('T660 Bots section in All sessions', () => {
         expect(listBox && sectionBox && sectionBox.y >= listBox.y + listBox.height - 1, 'the section sits under the list').toBe(true)
         await expect(listRow(awakeSession).locator('[data-session-bot="awake"]')).toBeVisible()
         await shot(page, 'list-1280')
+        // 390 wide: the rows' names start inside the window
+        await resizeMainWindow(c.app, 390, 800)
+        await expect(section).toBeVisible()
+        const nameBox = await row('awake').boundingBox()
+        expect(nameBox && nameBox.x >= 0 && nameBox.x < 390, 'the row starts inside the window').toBe(true)
+        await page.waitForTimeout(500)
+        await shot(page, 'list-390')
+        await resizeMainWindow(c.app, 1280, 800)
+
+        // the pick's bar sits between the list and the section, covering neither
+        await listRow('t660-person').hover()
+        await page.locator('[data-session-select="t660-person"]').click()
+        const bar = page.getByTestId('session-selection-bar')
+        await expect(bar).toBeVisible()
+        const barBox = await bar.boundingBox()
+        const sectionNow = await section.boundingBox()
+        const listNow = await list.boundingBox()
+        expect(barBox && sectionNow && listNow && barBox.y >= listNow.y + listNow.height - 1 && barBox.y + barBox.height <= sectionNow.y + 1,
+            `bar ${JSON.stringify(barBox)} between list ${JSON.stringify(listNow)} and section ${JSON.stringify(sectionNow)}`).toBe(true)
+        await shot(page, 'list-pick')
+        await page.getByTestId('session-selection-clear').click()
+        await expect(bar).toHaveCount(0)
 
         // a press on awake: its session in Chat, the view stays List
         await press('awake').click()
@@ -232,14 +254,7 @@ test.describe('T660 Bots section in All sessions', () => {
         expect(await section.locator('[data-sidebar-bot]').count()).toBe(2)
         await shot(page, 'folders-1280')
 
-        // 390 wide: the rows' names start inside the window
         await chooseSidebarView(page, 'list')
-        await resizeMainWindow(c.app, 390, 800)
-        await expect(section).toBeVisible()
-        const nameBox = await row('awake').boundingBox()
-        expect(nameBox && nameBox.x >= 0 && nameBox.x < 390, 'the row starts inside the window').toBe(true)
-        await shot(page, 'list-390')
-        await resizeMainWindow(c.app, 1280, 800)
 
         // Show Bots off: no section in List or Tree, the bot's session still a row, no bots folder read
         expect((await api('PATCH', '/v1/settings', { showBots: false })).status).toBe(200)
