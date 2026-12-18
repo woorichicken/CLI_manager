@@ -1,46 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { KeyRound } from 'lucide-react'
-import type { LocalClaudeAccountView } from '../../../shared/localClaudeAccount'
+import { ACCOUNT_NAME_RULE, type LocalClaudeAccountDraft } from '../hooks/useLocalClaudeAccountDraft'
 
 const fieldClass = 'bg-black/30 border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-emerald-500/60'
-const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
-export function LocalClaudeAccountSetting() {
-    const [saved, setSaved] = useState<LocalClaudeAccountView | null>(null)
-    const [mode, setMode] = useState<'none' | 'fixed'>('none')
-    const [name, setName] = useState('')
-    const [error, setError] = useState<string | null>(null)
-
-    const take = (view: LocalClaudeAccountView): void => {
-        setSaved(view)
-        setMode(view.mode)
-        setName(view.mode === 'fixed' ? view.name : '')
-        setError(null)
-    }
+export function LocalClaudeAccountSetting({ draft }: { draft: LocalClaudeAccountDraft }) {
+    const { saved, mode, setMode, name, setName, trimmed, nameOk, changed, error } = draft
+    const save = (): void => { void draft.save() }
+    const rowRef = useRef<HTMLDivElement>(null)
+    const nameRef = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
-        let cancelled = false
-        void window.api.getLocalClaudeAccount().then((view) => { if (!cancelled) take(view) }).catch(() => { if (!cancelled) take({ mode: 'none' }) })
-        const stop = window.api.onLocalClaudeAccountChanged(take)
-        return () => {
-            cancelled = true
-            stop()
-        }
-    }, [])
-
-    const trimmed = name.trim()
-    const nameOk = mode === 'none' || NAME_PATTERN.test(trimmed)
-    const changed = saved !== null && (mode !== saved.mode || (mode === 'fixed' && saved.mode === 'fixed' && trimmed !== saved.name))
-
-    const save = async (): Promise<void> => {
-        if (!nameOk) return
-        const result = await window.api.setLocalClaudeAccount(mode === 'fixed' ? { mode: 'fixed', name: trimmed } : { mode: 'none' })
-        if (result.ok) take(result.view)
-        else setError('Not saved: a name is letters, digits, - and _ (at most 64).')
-    }
+        if (draft.revealRequest === 0) return
+        const target = nameRef.current ?? rowRef.current
+        target?.scrollIntoView({ block: 'center' })
+        nameRef.current?.focus()
+        draft.revealed()
+    }, [draft.revealRequest])
 
     return (
-        <div className="mb-8 pb-6 border-b border-white/10" data-testid="local-claude-account-setting">
+        <div ref={rowRef} className="mb-8 pb-6 border-b border-white/10" data-testid="local-claude-account-setting">
             <h3 className="text-sm font-semibold text-white mb-1 flex items-center gap-2">
                 <KeyRound size={14} className="text-emerald-400" />
                 Claude account on this Mac
@@ -65,9 +44,10 @@ export function LocalClaudeAccountSetting() {
                 </select>
                 {mode === 'fixed' && (
                     <input
+                        ref={nameRef}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') void save() }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') save() }}
                         placeholder="work"
                         aria-label="Account name"
                         className={`${fieldClass} flex-1 font-mono`}
@@ -77,7 +57,7 @@ export function LocalClaudeAccountSetting() {
                 )}
                 <button
                     type="button"
-                    onClick={() => void save()}
+                    onClick={save}
                     disabled={!changed || !nameOk}
                     className="px-3 py-1 rounded-md text-xs border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-40 disabled:hover:bg-transparent shrink-0"
                     data-testid="local-claude-account-save"
@@ -85,9 +65,9 @@ export function LocalClaudeAccountSetting() {
                     Save
                 </button>
             </div>
-            {error && <p className="text-[11px] text-red-400 mt-2">{error}</p>}
+            {error && <p className="text-[11px] text-red-400 mt-2" data-testid="local-claude-account-error">{error}</p>}
             {!error && mode === 'fixed' && !nameOk && trimmed !== '' && (
-                <p className="text-[11px] text-amber-400 mt-2">A name is letters, digits, - and _ (at most 64).</p>
+                <p className="text-[11px] text-amber-400 mt-2">{ACCOUNT_NAME_RULE}</p>
             )}
             {saved?.mode === 'fixed' && !changed && (
                 <p className={`text-[11px] mt-2 ${saved.tokenFileFound ? 'text-gray-500' : 'text-amber-400'}`} data-testid="local-claude-account-status" data-found={saved.tokenFileFound ? 'true' : 'false'}>
