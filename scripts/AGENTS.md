@@ -158,6 +158,7 @@ ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/mock-cli/record-clau
 | `pnpm release:post` | `post-release.cjs` — R2, website links, changelog |
 | `pnpm test:chat` | [Chat regression runner](../tests/chat-regression/README.md). Reads the verification catalog. Explicit watch mode polls CLI versions. App runs write isolated test results. |
 | `pnpm test:term` | Playwright terminal + agent suites |
+| `pnpm test:perf` | Performance regression checks. Writes synthetic measurements to `tests/terminal/results/<METRICS_LABEL>/`. |
 | `pnpm test:term:baseline` | Same suite, writing metrics under a `baseline` label for before/after comparison |
 
 ## Adding a script
