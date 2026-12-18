@@ -13,15 +13,18 @@ import { phoneFileNames, phoneSessionMentions } from './phoneMentions'
 import type { TerminalEventLog } from '../TerminalEventLog'
 import type { TerminalManager } from '../TerminalManager'
 import type { TerminalMirror } from '../TerminalMirror'
-import type { PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
-import type { AgentStatusUpdate, AppConfig, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
-import { DEFAULT_PHONE, playgroundShown } from '../../shared/types'
+import type { PhoneBot, PhoneBotAnswerResponse, PhoneBotOpenResponse, PhoneBotQuestion, PhoneSession, PhoneSessionsResponse, PhoneSessionState, PhoneUsageResponse } from '../../shared/phone'
+import type { AgentStatusUpdate, AppConfig, Checklist, PhoneSettings, PhoneState, SessionFolder, SessionRelation, TerminalTemplate, UsageSnapshot, UserSettings, Workspace, WorkspaceFolder } from '../../shared/types'
+import { botsShown, DEFAULT_PHONE, hiddenBotNames, playgroundShown } from '../../shared/types'
 import { remoteHostLabel, type RemoteConnectionState } from '../../shared/remoteSession'
 import { chatAgentOf, DEFAULT_QUICK_REPLIES, keepQuickReplyColors, type ChatThread } from '../../shared/conversation'
 // The sidebar's own ordering functions (pure, types only): the phone's list is the Mac's All
 // sessions List exactly because it is computed by the same code, not a copy of it.
 import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type SessionEntry } from '../../renderer/src/utils/sessionNavigation'
 import { sessionForestFor, unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
+import { botItems, botOwnSession, needsYouCount, needsYouRows, sidebarBots } from '../../renderer/src/utils/bots'
+import type { BotView } from '../../shared/bots'
+import type { PhoneRefusal } from './phoneApi'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
@@ -90,8 +93,24 @@ export interface PhoneSetupDeps {
     /** sessions orchestrating through the Control API — the Mac row's crown (59886f9c) */
     /** the ids in the order the sidebar draws sessions, as the renderer last reported it (null before it has) */
     sidebarSessionOrder(): string[] | null
+    /**
+     * The Mac's bots (decision 0027) for the list's Bots group, a bot's questions, a wake and an answer (decision 0009
+     * amendment 2026-12-18). Absent: no Bots group and no bot routes.
+     */
+    bots?: PhoneBotsDeps
     /** the feedback widget on the phone page: main's relay and terminal context (phoneFeedback.ts) */
     feedback?: PhoneFeedbackDeps
+}
+
+export interface PhoneBotsDeps {
+    /** the bots and their homes (BotService.homes — no memory read: the list polls) */
+    homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>>
+    /** every checklist, as the header keeps them */
+    checklists(): Checklist[]
+    /** the Mac row's press: BotService.open — the bot's own session, opened in its home when it has none */
+    open(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
+    /** the checklist panel's answer (ControlApiService.answerChecklistItem), then the bot told of it */
+    answer(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswerResponse | PhoneRefusal
 }
 
 export interface PhoneSetup {
@@ -221,8 +240,21 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const forest = settings?.showSessionTree === false
             ? null
             : sessionForestFor(relations, orderForAllSessions(drawn.filter((entry) => !threads.has(entry.session.id)), []))
+        let bots: PhoneBot[] | undefined
+        if (deps.bots && botsShown(settings)) {
+            const items = botItems(deps.bots.checklists())
+            const shownBots = sidebarBots(deps.bots.homes(), hiddenBotNames(settings))
+            bots = shownBots.map((bot): PhoneBot => {
+                const own = botOwnSession(bot, all)
+                const needsYou = needsYouCount(items, bot.name)
+                if (!own) return { name: bot.name, sessionId: null, needsYou }
+                const state = phoneSessionState(deps.terminals.hasTerminal(own.session.id), deps.mirror.hasExited(own.session.id), dots.get(own.session.id))
+                return { name: bot.name, sessionId: own.session.id, state, needsYou }
+            })
+        }
         return {
             sessions,
+            ...(bots && bots.length > 0 ? { bots } : {}),
             ...(Object.keys(templateLogos).length > 0 ? { templateLogos } : {}),
             sessionFolders: grouped.folders
                 .filter((group) => group.rows.some(({ session }) => !threads.has(session.id)))
@@ -240,6 +272,24 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
+    const botQuestions = (name: string): PhoneBotQuestion[] | null => {
+        if (!deps.bots || !deps.bots.homes().some((bot) => bot.name === name)) return null
+        const checklists = deps.bots.checklists()
+        const asks = new Map<string, Checklist['items'][number]['ask']>(checklists.flatMap((checklist) => checklist.items.map((item) => [`${checklist.id}:${item.id}`, item.ask] as const)))
+        return needsYouRows(checklists)
+            .filter((row) => row.bot === name)
+            .map((row) => ({
+                checklistId: row.checklistId,
+                checklistTitle: row.checklistTitle,
+                itemId: row.itemId,
+                n: row.n,
+                text: row.text,
+                question: asks.get(row.key)?.text ?? row.question,
+                replies: row.replies,
+                askedAt: row.askedAt,
+                ...(row.askId ? { askId: row.askId } : {})
+            }))
+    }
     // agent-swap is asked only while a phone looks at the usage view (3b4efdfc)
     const agentSwap = new AgentSwapReader(deps.agentSwapRun ?? runAgentSwapInLoginShell())
     const usage = async (): Promise<PhoneUsageResponse> => ({
@@ -322,6 +372,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
+        ...(deps.bots ? { botQuestions, openBot: deps.bots.open, answerBotItem: deps.bots.answer } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

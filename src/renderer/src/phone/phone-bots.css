@@ -1,0 +1,154 @@
+.phone-bots {
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 4px;
+}
+.phone-bot-wrap {
+    align-items: center;
+}
+.phone-bot-row:disabled {
+    opacity: 0.7;
+}
+.phone-bot-moon {
+    flex-shrink: 0;
+    margin-top: 5px;
+    color: var(--text-tertiary);
+}
+.phone-bot-sub {
+    color: var(--text-tertiary);
+}
+.phone-bot-needs {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ph-vpillcolor-fcd34d);
+    -webkit-tap-highlight-color: transparent;
+    background-image: radial-gradient(circle, var(--ph-vpillbg-251-191-36-01) 0 13px, transparent 13.5px);
+}
+.phone-bot-needs:focus-visible {
+    outline: 2px solid var(--ph-ln-60a5fa);
+    outline-offset: -4px;
+    border-radius: 10px;
+}
+.phone-bot-problem {
+    flex-basis: 100%;
+    margin: 0 12px 8px 30px;
+    font-size: 12px;
+    color: var(--ph-fg-fca5a5);
+}
+
+.phone-bot-sheet {
+    max-height: 80dvh;
+}
+.phone-bot-sheet-head {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.phone-bot-sheet-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.phone-bot-sheet-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+    color: var(--text-secondary);
+}
+.phone-bot-sheet-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.phone-bot-ask {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--ph-vpillborder-251-191-36-045);
+    border-radius: 10px;
+    background: var(--ph-vpillbg-251-191-36-01);
+}
+.phone-bot-ask-item {
+    margin: 0;
+    font-size: 11px;
+    color: var(--text-tertiary);
+    overflow-wrap: anywhere;
+}
+.phone-bot-ask-text {
+    margin: 0;
+    max-height: 30dvh;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--text-primary);
+}
+.phone-bot-ask-replies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.phone-bot-ask-reply {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--ph-vpillborder-251-191-36-045);
+    border-radius: 10px;
+    background: var(--background-color);
+    font-size: 14px;
+    color: var(--ph-vpillcolor-fcd34d);
+}
+.phone-bot-ask-reply:disabled,
+.phone-bot-ask-send:disabled {
+    opacity: 0.5;
+}
+.phone-bot-ask-own {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+}
+.phone-bot-ask-own textarea {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    max-height: 30dvh;
+    padding: 11px 10px;
+    resize: none;
+    border: 1px solid var(--ph-ln-255-255-255-018);
+    border-radius: 10px;
+    background: var(--background-color);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 16px;
+    line-height: 20px;
+    field-sizing: content;
+}
+.phone-bot-ask-send {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: var(--ph-bg-2563eb);
+    color: var(--ph-fg-fff);
+}

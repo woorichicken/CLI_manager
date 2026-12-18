@@ -637,6 +637,16 @@ export function PhoneApp() {
             void getSessions().then(setData).catch(() => undefined)
         }
     }
+    const openBotSession = (sessionId: string): void => {
+        setDrawer(false)
+        setUsageOpen(false)
+        navigate(sessionId, 'chat')
+        if (!data?.sessions.some((s) => s.id === sessionId)) {
+            void readList()
+                .then((next) => next && setData(next))
+                .catch(() => undefined)
+        }
+    }
     const dockPanelOpen = route.dockPanel && me.dock === true
     // A session name in the Dock: it takes the panel's place in history, so back returns to where the panel was opened.
     const openDockSession = (sessionId: string): void => {
@@ -743,7 +753,7 @@ export function PhoneApp() {
                             <span className="phone-spinner" aria-hidden="true" /> Refreshing…
                         </div>
                     )}
-                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} />
+                    <SessionList data={data} layout={layout} activeId={session?.id ?? null} canRename={me.role === 'drive'} onOpen={open} onRenamed={renamedFromList} onEnded={endedFromList} onChanged={changedFromList} onOpenBotSession={openBotSession} />
                 </aside>
             )}
             {tabbarShown && (

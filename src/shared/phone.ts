@@ -121,6 +121,53 @@ export interface PhoneEndedSession {
     by: string
 }
 
+/**
+ * One row of the phone list's «Bots» group — the Mac sidebar's Bots section (decision 0027): its shown bots, by name,
+ * the ones taken off the sidebar left out. A row is the bot's own session (`botOwnSession`), or none while it sleeps.
+ */
+export interface PhoneBot {
+    name: string
+    /** its own session in its home; null: asleep — a tap opens it (POST bots/<name>/open, drive devices) */
+    sessionId: string | null
+    /** that session's state as the list's rows have it (absent while asleep) */
+    state?: PhoneSessionState
+    /** its checklist items waiting on the person (needs_you) */
+    needsYou: number
+}
+
+/** One question a bot asked the person — the Mac checklist panel's ask box (ItemAskBox), oldest first. */
+export interface PhoneBotQuestion {
+    checklistId: string
+    checklistTitle: string
+    itemId: string
+    /** the item's 1-based place in its checklist («Item #n») */
+    n: number
+    /** the item's own words */
+    text: string
+    /** the question, masked like the chat's lines */
+    question: string
+    replies: string[]
+    askedAt: number
+    /** the answer is sent for this ask; a newer one is refused with 409 */
+    askId?: string
+}
+
+/** GET /api/phone/bots/<name>/questions */
+export interface PhoneBotQuestionsResponse {
+    questions: PhoneBotQuestion[]
+}
+
+/** POST /api/phone/bots/<name>/open — the bot's session, opened in its home when it had none */
+export interface PhoneBotOpenResponse {
+    sessionId: string
+    status: 'live' | 'resumed' | 'opened'
+}
+
+/** POST /api/phone/checklist-items/answer — answered; its bot hears of it in the background */
+export interface PhoneBotAnswerResponse {
+    status: 'answered'
+}
+
 /** POST /api/phone/end/<sessionId> — the session was closed on the Mac */
 export interface PhoneEndResponse {
     status: 'ended'
@@ -228,6 +275,11 @@ export interface PhoneSessionsResponse {
      * once per row: the list is polled and a logo is a few KB. Absent when no row draws one.
      */
     templateLogos?: Record<string, string>
+    /**
+     * The Mac sidebar's Bots section, as rows above the list (decision 0009 amendment 2026-12-18). Absent: an older
+     * Mac, or its «Show Bots» off.
+     */
+    bots?: PhoneBot[]
 }
 
 /** One document in the Artifact Dock, as the extension's side panel lists it. */
@@ -483,7 +535,11 @@ export const PHONE_API = {
     /** POST `/api/phone/pin/<sessionId>` `{ pinned: boolean }`: Pin to Top / Unpin (drive devices) */
     pin: '/api/phone/pin',
     /** POST `/api/phone/folder/<sessionId>` `{ folderId: string | null }`: into a session folder, or out (drive devices) */
-    folder: '/api/phone/folder'
+    folder: '/api/phone/folder',
+    /** GET `/api/phone/bots/<name>/questions` · POST `/api/phone/bots/<name>/open` (drive devices) */
+    bots: '/api/phone/bots',
+    /** POST `{ checklistId, itemId, askId?, text }`: answer a bot's question (drive devices) */
+    botAnswer: '/api/phone/checklist-items/answer'
 } as const
 
 /** One limit window. `resetsAt` is ISO-8601 (UTC). */

@@ -284,6 +284,21 @@ export class BotService {
         return { root, bots, incomplete: listIncompleteHomes(root) }
     }
 
+    /**
+     * The bots and their homes, without reading their memory — the phone list's Bots group, read on each list poll.
+     * Takes no mark off (`list` does): a read of the phone changes nothing on the Mac.
+     */
+    homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>> {
+        const root = this.deps.root()
+        const names = listBotNames(root)
+        if (names.length === 0) return []
+        const paths = this.deps.listing?.().homeWorkspacePaths ?? ((home: string) => this.deps.homeWorkspacePaths?.(home) ?? [])
+        return names.map((name) => {
+            const home = botHome(root, name)
+            return { name, home, homeWorkspacePaths: paths(home) }
+        })
+    }
+
     exists(name: string): boolean {
         return botExists(this.deps.root(), name)
     }
