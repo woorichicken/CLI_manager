@@ -39,6 +39,20 @@ export class SessionRelations {
     }
 
     /**
+     * `from` opened `to` on another Mac, read from the pty's `meta.openedBy` (decision 0024): shown here as an
+     * `opened` pair. Only when nothing is recorded for the pair — a pair the person removed stays removed, and a
+     * pair already shown, in either direction, is left as it is.
+     */
+    recordOpenedElsewhere(from: string, to: string, now = Date.now()): 'added' | 'exists' | 'removed_by_user' | 'self' {
+        if (from === to) return 'self'
+        const existing = this.all().find((r) => samePair(r, from, to))
+        if (existing?.dismissed) return 'removed_by_user'
+        if (existing) return 'exists'
+        this.save([...this.all(), { from, to, kind: 'opened', at: now }])
+        return 'added'
+    }
+
+    /**
      * `parent` takes `child` under it through the relation API (decision 0020) — an agent saying so on
      * purpose, where typing into a session used to say it by accident. Stored like a hand-added pair
      * (`manual`, parent first) so the tree treats both alike. A pair already shown, in either direction,

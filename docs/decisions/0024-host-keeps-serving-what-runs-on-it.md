@@ -3,7 +3,7 @@ description: When changing where a session another Mac opened on this Mac runs (
 authority: Rationale for running a remote session in the host's own terminal daemon — so both Macs' apps hold the same pty — and for letting the phone try the Macs in an order set in Settings
 status: proposed
 owner: maintainer
-last-reviewed: 2026-12-16
+last-reviewed: 2026-12-18
 ---
 
 # 0024. A remote session lives in the host's terminal daemon; the phone tries Macs in order
@@ -81,6 +81,7 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | What goes in the release before the mini updates | **Slices 1–3, marked Preview (0022)**; the phone order (4) in the next release |
 | The tmux-adopter slice on the branch | **Reverted**; the «From other Macs» folder and close rules are rewritten for the daemon in slice 3 |
 | 2026-12-15: a session running on the Mini opened sessions there; the MacBook did not list them («싱크되는 거 아니었어?») | **Slice 3b now, this direction too** («1번 등 가능한 부분 진행» — way (다) of three — (가) a reverse tunnel with the MacBook token in the Mini pty env was rejected: the token would cross Macs and the session would fail when the MacBook is off; PR #370): each app reads the daemon of each Remote host that runs CLI Manager and shows that Mac's own sessions; a `clim` inside such a session keeps opening its children on the host |
+| 2026-12-18: a lead the MacBook ran on the Mini opened workers through the Mini's API; on the MacBook they sat only in the «Mini» folder, not under the lead («내 이야기는 너가, 연 세션이 안보인다는거야») | **The opener is drawn, not only carried:** when a pty from another Mac (3a or 3b) carries `meta.openedBy` and that id is a session on this Mac too, this Mac records an `opened` pair (opener → session) of its own — once per pair, never over a pair the person removed here, nothing when the opener is not here. The folder stays the host's. Editing that pair on this Mac changes only this Mac's relations; the host's are still edited only there. T670 · T481 ⑤b |
 
 ### What 0018's tmux launcher carried, on the daemon path
 
@@ -99,7 +100,7 @@ With CLI Manager on both Macs — the person's baseline — there is another way
 | 1 ✓ | Stream factory in `PtyDaemonClient` + bridge entry + `meta` (protocol 3, announced in the hello's `features`); fake ssh (`sh -c`) | T420: a second client spawns, both see it, the opener leaving ends nothing |
 | 2 ✓ | Remote hosts entry «Open new sessions in CLI Manager» → `remote.via = 'daemon'`; open, take over after a restart, reconnect, end, refuse with a line | T421: two real apps, the bridge through `sh -c` |
 | 3a ✓ | «Sessions from other Macs» on the host: daemon kept up, other Macs' ptys shown (same id, «From other Macs»), closing detaches, quitting keeps them, the opener's size wins while it watches | T420 (daemon rules) · T421 (the Mini app reads and types into the MacBook's session, each side quits) |
-| 3b ✓ | The other way: an app lists the own sessions of each Remote host that runs CLI Manager («Open new sessions in CLI Manager» on its entry) — same id, in a session folder named after the entry; read and type, closing lets go. The host needs sshd, its daemon switch («Keep Sessions Across Restarts») on, and this release on both sides (feature `host-sessions` — an older host daemon shows nothing, quietly). Relations are carried (`openedBy` on the host's own ptys too), not drawn | T480 (daemon rules: list · attach · input · refused kill/resize/clear/shutdown/id · tombstone kept) · T481 (two apps: the Mini's API-opened session on the MacBook, typed both ways, let go, ended on the Mini, 3a unchanged) |
+| 3b ✓ | The other way: an app lists the own sessions of each Remote host that runs CLI Manager («Open new sessions in CLI Manager» on its entry) — same id, in a session folder named after the entry; read and type, closing lets go. The host needs sshd, its daemon switch («Keep Sessions Across Restarts») on, and this release on both sides (feature `host-sessions` — an older host daemon shows nothing, quietly). Relations are carried (`openedBy` on the host's own ptys too) and, since 2026-12-18, drawn when the opener is a session here | T480 (daemon rules: list · attach · input · refused kill/resize/clear/shutdown/id · tombstone kept) · T481 (two apps: the Mini's API-opened session on the MacBook, typed both ways, let go, ended on the Mini, 3a unchanged) |
 | 4 ✓ | Settings › Phone «Mac order» + live banner + SW offline fallback (0009 amendment) | T469 (unit) · T470 (two apps + 390 CDP phone): live banner and cold-open SW offline page reach the next Mac when the first is off |
 | 5 | Real pair: MacBook ↔ macmini-company on the new release | the whole note |
 

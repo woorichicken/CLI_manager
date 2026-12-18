@@ -77,7 +77,23 @@ export interface HostSessionsDeps {
     list(target: string): Promise<PtyDaemonTerminalInfo[] | null>
     open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
     close(sessionId: string): void
+    /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
+    relateOpener?(openerId: string, sessionId: string): void
     pollMs?: number
+}
+
+/**
+ * The shown ptys whose opener (`meta.openedBy`) is a session here too, and not yet related this run — so the session
+ * is drawn under the one that opened it (decision 0024, 2026-12-18).
+ */
+export function openersToRelate(live: PtyDaemonTerminalInfo[], here: Set<string>, done: Set<string>): { openerId: string; sessionId: string }[] {
+    const pairs: { openerId: string; sessionId: string }[] = []
+    for (const info of live) {
+        const openerId = info.meta?.openedBy?.id
+        if (!openerId || info.exited || done.has(info.id) || !here.has(info.id) || !here.has(openerId)) continue
+        pairs.push({ openerId, sessionId: info.id })
+    }
+    return pairs
 }
 
 /**
@@ -89,6 +105,7 @@ export class HostSessions {
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking = false
     private readonly dropping = new Set<string>()
+    private readonly related = new Set<string>()
 
     constructor(private readonly deps: HostSessionsDeps) {}
 
@@ -147,11 +164,21 @@ export class HostSessions {
                 for (const info of plan.adopt) {
                     await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
                 }
+                this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
             }
         } catch (error) {
             console.warn('[host-sessions] look-around failed:', error)
         } finally {
             this.ticking = false
+        }
+    }
+
+    private relateOpeners(live: PtyDaemonTerminalInfo[]): void {
+        if (!this.deps.relateOpener) return
+        const here = new Set(this.sessions().map((s) => s.id))
+        for (const { openerId, sessionId } of openersToRelate(live, here, this.related)) {
+            this.deps.relateOpener(openerId, sessionId)
+            this.related.add(sessionId)
         }
     }
 
