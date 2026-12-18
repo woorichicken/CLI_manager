@@ -207,48 +207,45 @@ export function hideBotProblem(hidden: readonly string[], name: string): string 
     return `${HIDDEN_BOTS_MAX} bots are off the sidebar already — put one back in Settings › Sidebar first.`
 }
 
-/** One row under a bot in the sidebar. */
+/** A session with the workspace it is stored in. */
 export interface BotSessionEntry {
     workspace: Workspace
     session: TerminalSession
 }
 
-/**
- * The sessions under a bot's row, in the order drawn and walked with ⌘[ ]: its own (`TerminalSession.bot`, wherever
- * it was opened) first, then its home workspace's other sessions, then those of the home's worktrees when worktrees
- * are shown. A bot whose home is the Home workspace lists only its own.
- */
-export function botRowSessions(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[], showWorktrees = true): BotSessionEntry[] {
-    const home = comparablePath(bot.home)
-    const homeWorkspace = workspaces.find((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && comparablePath(w.path) === home)
-    const own: BotSessionEntry[] = []
+/** The bot's own session (`TerminalSession.bot`) — its sidebar row — wherever it is stored, or null while it sleeps. */
+export function botOwnSession(name: string, workspaces: readonly Workspace[]): BotSessionEntry | null {
     for (const workspace of workspaces) {
-        for (const session of workspace.sessions ?? []) if (session.bot === bot.name) own.push({ workspace, session })
+        const session = (workspace.sessions ?? []).find((entry) => entry.bot === name)
+        if (session) return { workspace, session }
     }
-    const places = homeWorkspace
-        ? [homeWorkspace, ...(showWorktrees ? workspaces.filter((w) => w.parentWorkspaceId === homeWorkspace.id) : [])]
-        : []
-    const rest = places.flatMap((workspace) => (workspace.sessions ?? [])
-        .filter((session) => session.bot !== bot.name)
-        .map((session) => ({ workspace, session })))
-    return [...own, ...rest]
+    return null
 }
 
 /**
- * The bot row a session is walked in with ⌘[ ]: the row of the shown bot whose home (or a worktree of it) holds
- * the session. Null for a session in any other workspace — that one walks its own workspace's list, even when it
- * is a bot's own session drawn under the bot too.
+ * The sessions in a bot's home (and its worktrees, when worktrees are shown) that are not the bot's own — plain ones
+ * made there before a bot became one session (2026-12-18). The Folders view draws them nowhere; All sessions lists
+ * them. The Home workspace is no bot's home: none there.
  */
-export function botRowOfSession(
-    sessionId: string,
-    bots: readonly Pick<BotView, 'name' | 'home'>[],
-    workspaces: readonly Workspace[],
-    showWorktrees = true
-): BotSessionEntry[] | null {
-    const owner = workspaces.find((w) => (w.sessions ?? []).some((s) => s.id === sessionId))
-    const place = owner ? botPlaceOf(owner, workspaces, bots, bots.map((b) => b.name)) : null
-    const bot = place && place !== 'none' ? bots.find((b) => b.name === place.bot) : undefined
-    if (!bot) return null
-    const row = botRowSessions(bot, workspaces, showWorktrees)
+export function otherHomeSessions(bot: Pick<BotView, 'name' | 'home'>, workspaces: readonly Workspace[], showWorktrees = true): BotSessionEntry[] {
+    const home = comparablePath(bot.home)
+    const homeWorkspace = workspaces.find((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && comparablePath(w.path) === home)
+    if (!homeWorkspace) return []
+    const places = [homeWorkspace, ...(showWorktrees ? workspaces.filter((w) => w.parentWorkspaceId === homeWorkspace.id) : [])]
+    return places.flatMap((workspace) => (workspace.sessions ?? [])
+        .filter((session) => session.bot !== bot.name)
+        .map((session) => ({ workspace, session })))
+}
+
+/**
+ * What ⌘[ ] walks from a bot's session in the Folders view: the Bots section as drawn, one step a row — each shown
+ * bot's own session in the section's order, an asleep bot skipped. Null when `sessionId` is no shown bot's own
+ * session (another session walks its workspace's list).
+ */
+export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 'name'>[], workspaces: readonly Workspace[]): BotSessionEntry[] | null {
+    const row = bots.flatMap((bot) => {
+        const own = botOwnSession(bot.name, workspaces)
+        return own ? [own] : []
+    })
     return row.some((entry) => entry.session.id === sessionId) ? row : null
 }

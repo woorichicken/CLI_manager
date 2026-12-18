@@ -1036,11 +1036,16 @@ export function Sidebar({
     // "Go to Folder" (14d866d3): the Folders view, opened down to the session's row, which then
     // scrolls into view and is marked for a moment. The session on screen does not change.
     const [revealSessionId, setRevealSessionId] = useState<string | null>(null)
-    // A bot's home is drawn under its row in the Bots section (decision 0027): that row opens instead.
+    // A bot's own session is its row in the Bots section (decision 0027): Go to Folder brings that row into view.
     const [botOpenRequest, setBotOpenRequest] = useState<{ name: string } | null>(null)
     const clearBotOpenRequest = useCallback(() => setBotOpenRequest(null), [])
     const shownBotNames = showBots && bots ? bots.filter(bot => !hiddenBots.includes(bot.name)).map(bot => bot.name) : []
     const botPlaceOfWorkspace = (workspace: Workspace) => botPlaceOf(workspace, workspaces, bots ?? [], shownBotNames)
+    // in a bot's home only the bot's own session is drawn (its row); the home's other sessions are in no folder
+    const goToFolderShows = (workspace: Workspace | undefined, session: TerminalSession | undefined): boolean => {
+        const place = workspace ? botPlaceOfWorkspace(workspace) : null
+        return place === null || (place !== 'none' && session?.bot === place.bot)
+    }
     const goToFolder = (workspaceId: string, sessionId: string) => {
         const workspace = workspaces.find(w => w.id === workspaceId)
         if (!workspace) return
@@ -1050,7 +1055,6 @@ export function Sidebar({
             setBotOpenRequest({ name: botPlace.bot })
             closeSearch()
             chooseView('folders')
-            setRevealSessionId(sessionId)
             return
         }
         // A worktree is drawn under its parent, so the parent and the parent's folder open too.
@@ -1311,7 +1315,7 @@ export function Sidebar({
                             ? () => setConversationSessionId(sessionMenuOpen.sessionId)
                             : undefined}
                         onGoToFolder={isAllSessionsView && allSessionEntries.some(entry => entry.session.id === sessionMenuOpen.sessionId)
-                            && !(menuWorkspace && botPlaceOfWorkspace(menuWorkspace) === 'none')
+                            && goToFolderShows(menuWorkspace, menuSession)
                             ? () => goToFolder(sessionMenuOpen.workspaceId, sessionMenuOpen.sessionId)
                             : undefined}
                         role={menuSession?.role}
@@ -1949,8 +1953,9 @@ export function Sidebar({
                         showWorktrees={showWorktrees}
                         onReload={reloadBots}
                         onSelect={onSelect}
+                        onRemoveSession={(workspaceId, sessionId) => removeFromList(workspaceId, sessionId)}
+                        activeSessionId={activeSessionId ?? null}
                         fontSize={fontSize}
-                        rowProps={sessionListProps}
                     />
                 )}
 

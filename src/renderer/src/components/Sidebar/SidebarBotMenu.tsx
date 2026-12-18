@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { EyeOff, FileText, FolderOpen, Plus, SquareArrowOutUpRight, Sunrise, Undo2 } from 'lucide-react'
+import { EyeOff, FileText, FolderOpen, Power, Sunrise, Undo2 } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { MENU_Z_INDEX } from '../../constants/styles'
 import { tidiedWords } from '../../utils/bots'
@@ -17,22 +17,25 @@ interface SidebarBotMenuProps {
     bot: BotView
     openItems: number
     needsYou: number
-    /** The bot's own session, when it has one: Go to session takes Wake…'s place. */
+    /** The bot's own session, when it has one: End session is offered. */
     sessionId: string | null
+    /** Plain sessions in its home, made before a bot was one session: drawn nowhere in the folders, so the menu says where. */
+    otherSessions: number
     onClose: () => void
     onWake: () => void
-    onGoToSession: (sessionId: string) => void
+    /** Closes its session the sidebar's Delete way; its conversation stays in the home for the next press. */
+    onEndSession: () => void
     /** Reads the bots folder again after an undo. */
     onReload: () => void
     onRemoveFromSidebar: () => void
 }
 
 /**
- * A bot row's right-click menu in the sidebar's Bots section (decision 0027): two lines of what it holds, then
- * Wake… (or Go to session), a plain session in its home, its home in Finder, its MEMORY.md, Undo of its last memory
- * tidy-up, and Remove from Sidebar — the row only; its home folder and sessions are not touched.
+ * A bot row's right-click menu in the sidebar's Bots section (decision 0027): lines of what it holds, then Wake… (a
+ * line of work), End session while it is awake, its home in Finder, its MEMORY.md, Undo of its last memory tidy-up, and
+ * Remove from Sidebar — the row only; its home folder and sessions are not touched. Talking to it is the row's press.
  */
-export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, onClose, onWake, onGoToSession, onReload, onRemoveFromSidebar }: SidebarBotMenuProps): React.ReactElement {
+export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, otherSessions, onClose, onWake, onEndSession, onReload, onRemoveFromSidebar }: SidebarBotMenuProps): React.ReactElement {
     const menuRef = useCloseOnOutside(onClose)
     const [message, setMessage] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
@@ -54,10 +57,6 @@ export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, onCl
         else onClose()
     }
 
-    const newSession = (): Promise<void> => run(async () => {
-        const result = await window.api.openBotHomeSession(bot.name)
-        return result.ok ? null : result.message
-    })
     const openMemory = (): Promise<void> => run(async () => {
         const result = await window.api.openChatPath(`${bot.home}/MEMORY.md`)
         return result.success ? null : result.error ?? 'MEMORY.md could not be opened.'
@@ -102,19 +101,26 @@ export function SidebarBotMenu({ x, y, bot, openItems, needsYou, sessionId, onCl
                     Last draft refused: {memory.lastRefusal.message}
                 </div>
             )}
+            {otherSessions > 0 && (
+                <div className={INFO} data-sidebar-bot-other-sessions={otherSessions} title={`Sessions in ${bot.home} that are not ${bot.name}'s own`}>
+                    {otherSessions} other {otherSessions === 1 ? 'session' : 'sessions'} in this home — see All sessions
+                </div>
+            )}
             <div className="border-t border-white/10 my-0.5" />
-            {sessionId ? (
-                <button type="button" className={ROW} data-sidebar-bot-go onClick={() => { onGoToSession(sessionId); onClose() }}>
-                    <SquareArrowOutUpRight size={12} className="text-gray-400 shrink-0" /> Go to session
-                </button>
-            ) : (
-                <button type="button" className={ROW} data-sidebar-bot-wake onClick={() => { onWake(); onClose() }}>
-                    <Sunrise size={12} className="text-gray-400 shrink-0" /> Wake…
+            <button type="button" className={ROW} data-sidebar-bot-wake onClick={() => { onWake(); onClose() }} title={`Give ${bot.name} one line of work`}>
+                <Sunrise size={12} className="text-gray-400 shrink-0" /> Wake…
+            </button>
+            {sessionId && (
+                <button
+                    type="button"
+                    className={ROW}
+                    data-sidebar-bot-end
+                    onClick={() => { onEndSession(); onClose() }}
+                    title="Close its session — the conversation stays in its home, and the next press resumes it"
+                >
+                    <Power size={12} className="text-gray-400 shrink-0" /> End session
                 </button>
             )}
-            <button type="button" className={ROW} data-sidebar-bot-new-session disabled={busy} onClick={() => void newSession()} title={`A plain session in ${bot.home}`}>
-                <Plus size={12} className="text-gray-400 shrink-0" /> New session
-            </button>
             <button type="button" className={ROW} data-sidebar-bot-home title={bot.home} onClick={() => { void window.api.revealInFinder(bot.home); onClose() }}>
                 <FolderOpen size={12} className="text-gray-400 shrink-0" /> Home folder
             </button>

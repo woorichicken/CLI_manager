@@ -4,24 +4,28 @@ import type { BotView } from '../../../../shared/bots'
 import type { TerminalSession, Workspace } from '../../../../shared/types'
 import { PREVIEW_SIDEBAR_SECTIONS } from '../../../../shared/preview'
 import { requestShowChecklist, useChecklists } from '../../hooks/useChecklists'
-import { botItems, botRowSessions, botSessionId, firstNeedsYouChecklist, needsYouCount, openItemCount, sidebarBots } from '../../utils/bots'
+import { setSessionViewMode } from '../../hooks/useSessionViewMode'
+import { botItems, botOwnSession, firstNeedsYouChecklist, needsYouCount, openItemCount, otherHomeSessions, sidebarBots, type BotSessionEntry } from '../../utils/bots'
 import { SIDEBAR_BOTS_REQUEST_EVENT, takeSidebarBotsRequest } from '../../utils/sidebarViewRequest'
+import { sendChatCommand } from '../ChatView/chatContext'
 import { NewBotForm } from '../Bots/NewBotForm'
 import { PreviewMark } from '../PreviewMark'
 import { SidebarBotMenu } from './SidebarBotMenu'
-import { SidebarBotRow, type BotSessionRowProps } from './SidebarBotRow'
+import { SidebarBotRow } from './SidebarBotRow'
 
-const EXPANDED_KEY = 'sidebar-bots-expanded'
 /** The section grows with its rows up to this share of the sidebar, then scrolls inside. */
 const MAX_HEIGHT = '40%'
+/** A Chat just shown mounts a moment later: its input box is asked for the keys this often, this many times. */
+const CHAT_FOCUS_RETRY_MS = 100
+const CHAT_FOCUS_TRIES = 30
+/** How long Go to Folder marks the bot's row. */
+const REVEAL_MS = 1600
 
-function readExpanded(): string[] {
-    try {
-        const saved: unknown = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? '[]')
-        return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
-    } catch {
-        return []
-    }
+function focusChatSoon(sessionId: string, tries = CHAT_FOCUS_TRIES): void {
+    window.setTimeout(() => {
+        if (sendChatCommand(sessionId, 'focus') || tries <= 1) return
+        focusChatSoon(sessionId, tries - 1)
+    }, CHAT_FOCUS_RETRY_MS)
 }
 
 interface SidebarBotsProps {
@@ -38,48 +42,87 @@ interface SidebarBotsProps {
     showWorktrees: boolean
     onReload: () => void
     onSelect: (workspace: Workspace, session: TerminalSession) => void
+    /** The sidebar's Delete (asks first while something runs) — the menu's End session. */
+    onRemoveSession: (workspaceId: string, sessionId: string) => void
+    activeSessionId: string | null
     fontSize: number
-    rowProps: BotSessionRowProps
 }
 
 /**
  * The sidebar's Bots section (decision 0027, 2026-12-18): under the workspaces and above the Playground, a row per bot
- * — its sessions under it, its state, an amber count of what waits on the person — and «+ New bot». A bot's home
- * workspace is drawn here only, not among the folders.
+ * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, an amber count of what
+ * waits on the person — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
  */
-export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, fontSize, rowProps }: SidebarBotsProps): React.ReactElement {
+export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, activeSessionId, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
     const items = useMemo(() => botItems(checklists), [checklists])
-    const [expanded, setExpanded] = useState<string[]>(readExpanded)
     const [creating, setCreating] = useState(false)
     const [waking, setWaking] = useState<string | null>(null)
     const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null)
     const [focusName, setFocusName] = useState<string | null>(null)
     const [problem, setProblem] = useState<{ name: string; text: string } | null>(null)
+    const [opening, setOpening] = useState<string | null>(null)
+    const openingRef = useRef<string | null>(null)
+    const [pending, setPending] = useState<string | null>(null)
+    const [revealed, setRevealed] = useState<string | null>(null)
+    const revealTimer = useRef<number | null>(null)
 
     const shown = useMemo(() => sidebarBots(bots ?? [], hiddenBots), [bots, hiddenBots])
     const hiddenHere = (bots ?? []).filter((bot) => hiddenBots.includes(bot.name)).length
-    const sessions = useMemo(() => workspaces.flatMap((workspace) => workspace.sessions ?? []), [workspaces])
 
-    const setOpen = useCallback((name: string, open: boolean) => {
-        setExpanded((current) => {
-            const next = open ? [...current.filter((entry) => entry !== name), name] : current.filter((entry) => entry !== name)
-            try {
-                localStorage.setItem(EXPANDED_KEY, JSON.stringify(next))
-            } catch {
-                // private storage off: kept for this run only
-            }
-            return next
-        })
-    }, [])
+    // the session on screen in Chat, the keys in its input box — even one the person last left on the terminal
+    const talkIn = useCallback((entry: BotSessionEntry) => {
+        setSessionViewMode(entry.session.id, 'chat')
+        onSelect(entry.workspace, entry.session)
+        focusChatSoon(entry.session.id)
+    }, [onSelect])
 
+    const openBot = useCallback(async (name: string) => {
+        const own = botOwnSession(name, workspaces)
+        if (own) {
+            talkIn(own)
+            return
+        }
+        if (openingRef.current === name) return
+        openingRef.current = name
+        setOpening(name)
+        setProblem(null)
+        const result = await window.api.openBot(name)
+        openingRef.current = null
+        setOpening(null)
+        if (result.ok) setPending(result.sessionId)
+        else setProblem({ name, text: result.message })
+    }, [workspaces, talkIn])
+
+    // an opened session is shown once the window's list has it
+    useEffect(() => {
+        if (!pending) return
+        for (const workspace of workspaces) {
+            const session = (workspace.sessions ?? []).find((entry) => entry.id === pending)
+            if (!session) continue
+            setPending(null)
+            talkIn({ workspace, session })
+            return
+        }
+    }, [pending, workspaces, talkIn])
+
+    // Go to Folder on a bot's session: its row comes into view, marked for a moment
     useEffect(() => {
         if (!openRequest) return
-        setOpen(openRequest.name, true)
+        const name = openRequest.name
         onOpenRequestDone()
-    }, [openRequest, setOpen, onOpenRequestDone])
+        setRevealed(name)
+        window.requestAnimationFrame(() => {
+            sectionRef.current?.querySelector<HTMLElement>(`[data-sidebar-bot="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest' })
+        })
+        if (revealTimer.current !== null) window.clearTimeout(revealTimer.current)
+        revealTimer.current = window.setTimeout(() => setRevealed((current) => (current === name ? null : current)), REVEAL_MS)
+    }, [openRequest, onOpenRequestDone])
+    useEffect(() => () => {
+        if (revealTimer.current !== null) window.clearTimeout(revealTimer.current)
+    }, [])
 
     // the form opens at the section's foot: bring it into view, Create and Cancel with it
     useEffect(() => {
@@ -107,11 +150,7 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
     }, [focusName, shown])
 
     const menuBot = menu ? (bots ?? []).find((bot) => bot.name === menu.name) ?? null : null
-    const goToSession = (id: string): void => {
-        const workspace = workspaces.find((w) => (w.sessions ?? []).some((session) => session.id === id))
-        const session = workspace?.sessions.find((entry) => entry.id === id)
-        if (workspace && session) onSelect(workspace, session)
-    }
+    const menuOwn = menuBot ? botOwnSession(menuBot.name, workspaces) : null
 
     return (
         <div
@@ -126,15 +165,16 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
                 </div>
                 <div className="space-y-0.5 mb-1">
                     {shown.map((bot) => {
-                        const ownSession = botSessionId(bot.name, sessions)
+                        const ownSession = botOwnSession(bot.name, workspaces)?.session.id ?? null
                         return (
                             <SidebarBotRow
                                 key={bot.name}
                                 bot={bot}
-                                expanded={expanded.includes(bot.name)}
-                                onToggle={() => setOpen(bot.name, !expanded.includes(bot.name))}
                                 sessionId={ownSession}
-                                sessions={expanded.includes(bot.name) ? botRowSessions(bot, workspaces, showWorktrees) : []}
+                                active={ownSession !== null && ownSession === activeSessionId}
+                                opening={opening === bot.name}
+                                revealed={revealed === bot.name}
+                                onOpen={() => void openBot(bot.name)}
                                 problem={problem?.name === bot.name ? problem.text : null}
                                 needsYou={needsYouCount(items, bot.name)}
                                 onNeedsYou={() => {
@@ -149,7 +189,6 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
                                 waking={waking === bot.name}
                                 onWakeDone={() => setWaking(null)}
                                 fontSize={fontSize}
-                                rowProps={rowProps}
                             />
                         )
                     })}
@@ -196,13 +235,13 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
                     bot={menuBot}
                     openItems={openItemCount(items, menuBot.name)}
                     needsYou={needsYouCount(items, menuBot.name)}
-                    sessionId={botSessionId(menuBot.name, sessions)}
+                    sessionId={menuOwn?.session.id ?? null}
+                    otherSessions={otherHomeSessions(menuBot, workspaces, showWorktrees).length}
                     onClose={() => setMenu(null)}
-                    onWake={() => {
-                        setOpen(menuBot.name, true)
-                        setWaking(menuBot.name)
+                    onWake={() => setWaking(menuBot.name)}
+                    onEndSession={() => {
+                        if (menuOwn) onRemoveSession(menuOwn.workspace.id, menuOwn.session.id)
                     }}
-                    onGoToSession={goToSession}
                     onReload={onReload}
                     onRemoveFromSidebar={() => {
                         const name = menuBot.name

@@ -1827,13 +1827,10 @@ function App() {
         () => withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')),
         [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey]
     )
-    // ⌘[ ] in a bot's row walks the row as drawn (utils/bots botRowSessions), threads out like the sidebar's lists
-    const showWorktreesSetting = settings.showWorktrees ?? true
+    // ⌘[ ] from a bot's session walks the Bots section as drawn: a row a step, asleep bots skipped (utils/bots botRowOfSession)
     const sessionRowOf = useCallback(
-        (sessionId: string) => (shownBots.length > 0
-            ? botRowOfSession(sessionId, shownBots, withoutThreadSessions(sortedWorkspaces, sidebarThreadIds, onScreenKey.split('\n')), showWorktreesSetting)
-            : null),
-        [shownBots, sortedWorkspaces, sidebarThreadIds, onScreenKey, showWorktreesSetting]
+        (sessionId: string) => (shownBots.length > 0 ? botRowOfSession(sessionId, shownBots, sortedWorkspaces) : null),
+        [shownBots, sortedWorkspaces]
     )
     const ownerOfSession = useCallback((sessionId: string) => sessionOwnerById.get(sessionId)?.workspace, [sessionOwnerById])
     const navigationActiveWorkspace = useMemo(

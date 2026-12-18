@@ -87,7 +87,7 @@ export interface SessionEntry {
 
 /**
  * Every session in the order All sessions starts from (workspace order, then each workspace's own session order).
- * Bot homes are ordinary workspaces here; the Folders view's bot rows have their own order (utils/bots `botRowSessions`).
+ * Bot homes are ordinary workspaces here; the Folders view's Bots section walks a row a step (utils/bots `botRowOfSession`).
  */
 export function sessionsInSidebarOrder(
     workspaces: Workspace[],

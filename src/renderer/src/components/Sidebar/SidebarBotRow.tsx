@@ -1,21 +1,21 @@
 import React, { useRef, useState } from 'react'
-import { Bot, ChevronDown, ChevronRight, Moon } from 'lucide-react'
+import { Bot, Moon } from 'lucide-react'
 import type { BotView } from '../../../../shared/bots'
 import { useSessionScreenStatus } from '../../hooks/useSessionScreenStatus'
-import { wakePromptProblem, type BotSessionEntry } from '../../utils/bots'
+import { wakePromptProblem } from '../../utils/bots'
 import { SCREEN_STATUS_COLORS, screenStatusTitle } from './SessionItem'
-import { SidebarSessionList } from './SidebarSessionList'
-
-export type BotSessionRowProps = Omit<React.ComponentProps<typeof SidebarSessionList>, 'entries' | 'dividePinned' | 'selection'>
 
 interface SidebarBotRowProps {
     bot: BotView
-    expanded: boolean
-    onToggle: () => void
     /** The bot's own session (TerminalSession.bot), if one is open. */
     sessionId: string | null
-    /** Its sessions and its home's, drawn under the row while it is open. */
-    sessions: BotSessionEntry[]
+    /** Its session is the one on screen: the row is drawn as the selected row. */
+    active: boolean
+    /** A press is opening its session (BotService.open). */
+    opening: boolean
+    /** Marked for a moment: Go to Folder brought the row into view. */
+    revealed: boolean
+    onOpen: () => void
     needsYou: number
     onNeedsYou: () => void
     onContextMenu: (event: React.MouseEvent) => void
@@ -23,18 +23,20 @@ interface SidebarBotRowProps {
     waking: boolean
     onWakeDone: () => void
     fontSize: number
-    rowProps: BotSessionRowProps
-    /** Why the last thing asked of the row was refused (Remove from Sidebar over the cap). */
+    /** Why the last thing asked of the row was refused (an open that failed, Remove from Sidebar over the cap). */
     problem?: string | null
 }
 
-/** The bot's state where a workspace row has its count: asleep (no session), else its session's dot, if dots are on. */
-function BotState({ sessionId }: { sessionId: string | null }): React.ReactElement | null {
+/**
+ * The bot's state where a session row has its dot: asleep (no session), else its session's status dot — the sidebar's
+ * own store and setting (Settings › Sidebar «Show Session Status»), so the row reads as its session's row would.
+ */
+function BotState({ sessionId, opening }: { sessionId: string | null; opening: boolean }): React.ReactElement | null {
     const screen = useSessionScreenStatus(sessionId ?? '')
     if (!sessionId) {
         return (
-            <span className="shrink-0 flex text-gray-500" data-sidebar-bot-asleep title="Asleep">
-                <Moon size={11} aria-label="Asleep" />
+            <span className="shrink-0 flex text-gray-500" data-sidebar-bot-asleep title={opening ? 'Opening…' : 'Asleep — click to talk'}>
+                <Moon size={11} aria-label="Asleep" className={opening ? 'animate-pulse' : undefined} />
             </span>
         )
     }
@@ -44,10 +46,11 @@ function BotState({ sessionId }: { sessionId: string | null }): React.ReactEleme
 }
 
 /**
- * One bot in the sidebar's Bots section, a workspace row's shape: open it for its sessions, right-click for its menu.
- * An amber count says how many of its items wait on the person; a press opens the checklist with the first of them.
+ * One bot in the sidebar's Bots section: a single row that is its session (2026-12-18 「봇 = 한 줄 대화」). A press shows
+ * that session in Chat, opening it in the bot's home when the bot is asleep. Right-click for its menu. An amber count
+ * says how many of its items wait on the person; a press on it opens the checklist with the first of them.
  */
-export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, needsYou, onNeedsYou, onContextMenu, waking, onWakeDone, fontSize, rowProps, problem }: SidebarBotRowProps): React.ReactElement {
+export function SidebarBotRow({ bot, sessionId, active, opening, revealed, onOpen, needsYou, onNeedsYou, onContextMenu, waking, onWakeDone, fontSize, problem }: SidebarBotRowProps): React.ReactElement {
     const rowRef = useRef<HTMLDivElement>(null)
     const [prompt, setPrompt] = useState('')
     const [busy, setBusy] = useState(false)
@@ -59,9 +62,9 @@ export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, ne
         window.requestAnimationFrame(() => rowRef.current?.focus())
     }
     const wake = async (): Promise<void> => {
-        const problem = wakePromptProblem(prompt)
-        if (problem || busy) {
-            setMessage(problem)
+        const why = wakePromptProblem(prompt)
+        if (why || busy) {
+            setMessage(why)
             return
         }
         setBusy(true)
@@ -82,27 +85,31 @@ export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, ne
                 ref={rowRef}
                 role="button"
                 tabIndex={0}
-                aria-expanded={expanded}
                 data-sidebar-bot-row
+                data-active={active ? 'true' : undefined}
+                data-revealed={revealed ? 'true' : undefined}
+                aria-current={active ? 'true' : undefined}
+                aria-busy={opening || undefined}
                 onClick={(event) => {
                     if (event.detail > 0 && document.activeElement === event.currentTarget) event.currentTarget.blur()
-                    onToggle()
+                    onOpen()
                 }}
                 onKeyDown={(event) => {
                     if (event.repeat || event.target !== event.currentTarget) return
                     if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault()
-                        onToggle()
+                        onOpen()
                     }
                 }}
                 onContextMenu={onContextMenu}
-                title={bot.home}
-                className="group flex items-center gap-2 py-1.5 px-2 rounded hover:bg-white/5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 min-w-0"
+                title={sessionId ? `${bot.name} — ${bot.home}` : `${bot.name} is asleep — click to talk (${bot.home})`}
+                className={`group flex items-center gap-2 py-1.5 px-2 rounded cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 min-w-0 ${
+                    active ? 'bg-white/10 text-white' : 'hover:bg-white/5'
+                } ${revealed ? 'ring-1 ring-amber-300/60' : ''}`}
             >
-                {expanded ? <ChevronDown size={14} className="text-gray-400 shrink-0" /> : <ChevronRight size={14} className="text-gray-400 shrink-0" />}
-                <Bot size={16} className="text-sky-300 shrink-0" />
+                <Bot size={16} className={sessionId ? 'text-sky-300 shrink-0' : 'text-gray-500 shrink-0'} />
                 <span className="font-medium truncate min-w-0 flex-1" style={{ fontSize: `${fontSize}px` }} data-sidebar-bot-name>{bot.name}</span>
-                <BotState sessionId={sessionId} />
+                <BotState sessionId={sessionId} opening={opening} />
                 {needsYou > 0 && (
                     <button
                         type="button"
@@ -119,7 +126,7 @@ export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, ne
                     </button>
                 )}
             </div>
-            {waking && !sessionId && (
+            {waking && (
                 <div
                     className="ml-6 mr-1 my-0.5 flex items-center gap-1"
                     data-sidebar-bot-wake-form
@@ -158,15 +165,6 @@ export function SidebarBotRow({ bot, expanded, onToggle, sessionId, sessions, ne
             )}
             {message && <p className="ml-6 text-[10.5px] text-gray-400" data-sidebar-bot-message>{message}</p>}
             {problem && <p className="ml-6 text-[10.5px] text-amber-300" role="alert" data-sidebar-bot-problem>{problem}</p>}
-            {expanded && (
-                <div className="ml-4 pl-2 border-l border-white/5 space-y-0.5" data-sidebar-bot-sessions>
-                    {sessions.length > 0 ? (
-                        <SidebarSessionList entries={sessions} {...rowProps} />
-                    ) : waking && !sessionId ? null : (
-                        <p className="py-1 px-2 text-[11px] text-gray-500" data-sidebar-bot-empty>Asleep — right-click › Wake…</p>
-                    )}
-                </div>
-            )}
         </div>
     )
 }
