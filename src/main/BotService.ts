@@ -1,10 +1,11 @@
-import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, botCommandProgram, isBotName, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, botCommandProgram, isBotName, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
+import type { ChecklistAssignee } from '../shared/types'
 import type { TidyRunState } from './CronService'
 
 /** The parts of a stored session a bot needs. */
@@ -81,6 +82,66 @@ export interface BotServiceDeps {
     /** New sessions are spawned by the main window, so it has to exist (Autocron's ensureMainWindow). */
     ensureWindow?(): Promise<void>
     now?(): number
+    /**
+     * What `list()` reads, once for all its bots: the sessions, the item counts and the home workspaces taken from one
+     * read of the store. Without it `list()` asks `sessions`, `itemCounts` and `homeWorkspacePaths` per bot.
+     */
+    listing?(): BotListing
+}
+
+/** One `list()` call's reads, shared by its bots and dropped when it returns. */
+export interface BotListing {
+    sessions: BotSessionInfo[]
+    itemCounts(name: string): { open: number; needsYou: number }
+    homeWorkspacePaths(home: string): string[]
+}
+
+/** The stored workspace fields a bot's session and home are told by. */
+export interface BotWorkspaceInfo<S> {
+    path: string
+    parentWorkspaceId?: string
+    isPlayground?: boolean
+    sessions?: S[]
+}
+
+/** Every stored session, with its workspace folder when that is a top-level workspace (BotSessionInfo.workspacePath). */
+export function botSessionsIn<S extends object>(workspaces: ReadonlyArray<BotWorkspaceInfo<S>>): Array<S & { workspacePath?: string }> {
+    return workspaces.flatMap((w) => (w.sessions ?? []).map((s) => (w.parentWorkspaceId || w.isPlayground ? s : { ...s, workspacePath: w.path })))
+}
+
+/**
+ * The folders of the top-level workspaces registered at a home, in stored order — each workspace's real place found
+ * once for every home asked of the returned function.
+ */
+export function botHomeWorkspaceFinder(workspaces: ReadonlyArray<BotWorkspaceInfo<unknown>>): (home: string) => string[] {
+    let places: Array<{ path: string; place: string }> | null = null
+    return (home) => {
+        places ??= workspaces.filter((w) => !w.parentWorkspaceId && !w.isPlayground).map((w) => ({ path: w.path, place: realPlace(w.path) }))
+        const place = realPlace(home)
+        return places.filter((w) => w.place === place).map((w) => w.path)
+    }
+}
+
+/**
+ * Open items and needs_you items per bot from one pass over the items (ChecklistStore.items), read when the first bot
+ * is asked — a list with no bots reads no checklists. An item counts for a bot when its assignee is that bot (sameAssignee's key).
+ */
+export function botItemCounter(readItems: () => ReadonlyArray<{ item: { assignee?: ChecklistAssignee; status?: string } }>): (name: string) => { open: number; needsYou: number } {
+    let counts: Map<string, { open: number; needsYou: number }> | null = null
+    return (name) => {
+        if (!counts) {
+            counts = new Map()
+            for (const { item } of readItems()) {
+                if (item.assignee === undefined) continue
+                const key = assigneeKey(item.assignee)
+                const count = counts.get(key) ?? { open: 0, needsYou: 0 }
+                count.open += 1
+                if (item.status === 'needs_you') count.needsYou += 1
+                counts.set(key, count)
+            }
+        }
+        return { ...(counts.get(assigneeKey({ kind: 'bot', name })) ?? { open: 0, needsYou: 0 }) }
+    }
 }
 
 /** A conversation the app knows how to resume (agentResumeCommand). */
@@ -117,23 +178,38 @@ export class BotService {
      * really is (a bots folder reached through a link is the same place). The sidebar row's rule (renderer
      * utils/bots botOwnSession, from `homeWorkspacePaths`).
      */
-    private isOwnSession(session: BotSessionInfo): boolean {
-        return Boolean(session.bot && session.workspacePath !== undefined && samePlace(session.workspacePath, botHome(this.deps.root(), session.bot)))
+    private isOwnSession(session: BotSessionInfo, root = this.deps.root()): boolean {
+        return Boolean(session.bot && session.workspacePath !== undefined && samePlace(session.workspacePath, botHome(root, session.bot)))
     }
 
     private sessionOf(name: string): BotSessionInfo | undefined {
-        return this.deps.sessions().find((s) => s.bot === name && this.isOwnSession(s))
+        return this.sessionIn(this.deps.sessions(), name, this.deps.root())
     }
 
+    private sessionIn(sessions: BotSessionInfo[], name: string, root: string): BotSessionInfo | undefined {
+        return sessions.find((s) => s.bot === name && this.isOwnSession(s, root))
+    }
+
+    /** One bot, read now — `create` shows the home it has just made. */
     view(name: string): BotView {
-        const root = this.deps.root()
-        const counts = this.deps.itemCounts(name)
+        const deps = this.deps
+        return this.viewIn(name, deps.root(), {
+            get sessions() {
+                return deps.sessions()
+            },
+            itemCounts: (bot) => deps.itemCounts(bot),
+            homeWorkspacePaths: (home) => deps.homeWorkspacePaths?.(home) ?? []
+        })
+    }
+
+    private viewIn(name: string, root: string, listing: BotListing): BotView {
+        const counts = listing.itemCounts(name)
         const home = botHome(root, name)
         return {
             name,
             home,
-            homeWorkspacePaths: this.deps.homeWorkspacePaths?.(home) ?? [],
-            sessionId: this.sessionOf(name)?.id ?? null,
+            homeWorkspacePaths: listing.homeWorkspacePaths(home),
+            sessionId: this.sessionIn(listing.sessions, name, root)?.id ?? null,
             openItems: counts.open,
             needsYou: counts.needsYou,
             memory: this.memoryOrNull(home)
@@ -142,10 +218,11 @@ export class BotService {
 
     /**
      * Takes the mark off sessions marked for a bot outside its home (from before a bot was one session): they stay as
-     * plain sessions, their conversations not the bot's. On each bot's lane, so it never races an open.
+     * plain sessions, their conversations not the bot's. On each bot's lane, so it never races an open — the lane
+     * reads the sessions again; `sessions` only picks which bots to look at.
      */
-    releaseStrayMarks(): Promise<void> {
-        const bots = [...new Set(this.deps.sessions().filter((s) => s.bot && !this.isOwnSession(s)).map((s) => s.bot!))]
+    releaseStrayMarks(sessions = this.deps.sessions(), root = this.deps.root()): Promise<void> {
+        const bots = [...new Set(sessions.filter((s) => s.bot && !this.isOwnSession(s, root)).map((s) => s.bot!))]
         return Promise.all(bots.map((bot) => this.onLane(bot, () => this.releaseStrayOf(bot))
             .catch((error) => console.warn(`[bots] could not take ${bot}'s stray marks off`, error)))).then(() => undefined)
     }
@@ -196,9 +273,14 @@ export class BotService {
 
     /** `incomplete`: bot-named folders whose creation never finished and that the app will not clear (someone's file is in them). */
     list(): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
-        void this.releaseStrayMarks()
         const root = this.deps.root()
-        const bots = listBotNames(root).map((name) => this.view(name))
+        const listing = this.deps.listing?.() ?? {
+            sessions: this.deps.sessions(),
+            itemCounts: (name: string) => this.deps.itemCounts(name),
+            homeWorkspacePaths: (home: string) => this.deps.homeWorkspacePaths?.(home) ?? []
+        }
+        void this.releaseStrayMarks(listing.sessions, root)
+        const bots = listBotNames(root).map((name) => this.viewIn(name, root, listing))
         return { root, bots, incomplete: listIncompleteHomes(root) }
     }
 

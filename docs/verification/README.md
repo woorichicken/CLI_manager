@@ -55,7 +55,7 @@ P3 는 유닛·스모크로 충분하다 — E2E 를 더 쓰지 않는다. P2 �
 
 - 변경 등급 T0~T3 와 관문은 `docs/ship-bar.md`. 기능 등급과 변경 등급 중 **높은 쪽**을 따른다.
 - 불변식 시험(렌더링·훅·Control API·폰)은 루트 `AGENTS.md` 의 「Invariants」 절이 정한 스펙을 그대로 돌린다(ship-bar `invariant-specs`).
-- **CI 는 시험 9종만 돈다**(`.github/workflows/ci.yml` — loop-counter·t1·t4·t5·t6·t7·t8·t9·t31). 지도의 증명 스펙 대부분(t15·t74·t76…)은 CI 에 없다 —
+- **CI**는 `.github/workflows/ci.yml`의 터미널 10종(loop-counter·t1·t4·t5·t6·t7·t8·t9·t31·t623)과 `pnpm test:perf`를 돌린다. 지도의 증명 스펙 대부분(t15·t74·t76…)은 CI 에 없다 —
   「CI 초록」이 그 기능을 증명하지 않는다. 증명 칸 명령을 로컬에서 돌린다.
 - **새 시험이 고침을 잡는지(옛 코드에서 실패) 보이는 일은 커밋한 뒤에 한다.** 옛 코드는 `git worktree add <tmp> origin/main` 을 빌드해 `CLIMANAGER_TEST_APP_ROOT=<tmp>`(helpers 가 그 폴더의 `out/` 를 띄움)로, 고침 하나만 빼 보는 돌연변이는 커밋 뒤 고쳐 빌드·실행하고 `git checkout HEAD -- <파일>` 로 되돌린다.
   커밋 전에 `git checkout -- <파일>` 로 돌연변이를 지우면 그 파일의 안 커밋한 고침도 같이 지워진다(2026-12-16 settings-api — Settings.tsx 고침 둘을 다시 적용).

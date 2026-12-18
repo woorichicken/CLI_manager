@@ -7,12 +7,12 @@ import { APP_ROOT } from './helpers'
 import { PtyDaemonClient, ptyDaemonPaths, type DaemonPty } from '../../src/main/ptyDaemon/PtyDaemonClient'
 
 /**
- * T620 — a pty leaves no file descriptor behind once it ends. node-pty 1.0.0's `pty_posix_spawn` opened a /dev/ptmx it
+ * T624 — a pty leaves no file descriptor behind once it ends. node-pty 1.0.0's `pty_posix_spawn` opened a /dev/ptmx it
  * never closed on every spawn, so a long-running terminal host ran out of ptys (macOS kern.tty.ptmx_max, 511) and new
  * sessions failed with «posix_spawnp failed.». Measured on the daemon (the same node-pty build the app runs in-process).
  */
 
-test.describe('T620 pty file descriptors', () => {
+test.describe('T624 pty file descriptors', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const electronBinary = require('electron') as unknown as string
     const entry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
