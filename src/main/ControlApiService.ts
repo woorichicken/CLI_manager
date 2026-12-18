@@ -67,7 +67,7 @@ import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/type
 import { isApiMessage } from './ApiInputLog'
 import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
 import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
-import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import { isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
 import type { BotService } from './BotService'
 import type { BotTidyResult, BotUndoResult } from './botMemory'
 import type { BotMemoryView } from '../shared/botMemoryTidy'
@@ -384,6 +384,8 @@ export interface OpenSessionInput {
     hostSession?: RemoteTarget
     /** Internal (BotService): the session is this bot's (TerminalSession.bot). */
     bot?: string
+    /** Internal (BotService): a new conversation opened with nothing typed — TerminalSession.botPreamble. */
+    botPreamble?: boolean
     /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
     promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>
 }
@@ -1087,7 +1089,8 @@ export class ControlApiService {
             ...(input.fromOtherMac ? { fromOtherMac: input.fromOtherMac } : {}),
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
             ...(input.hidden ? { hidden: true } : {}),
-            ...(input.bot ? { bot: input.bot } : {})
+            ...(input.bot ? { bot: input.bot } : {}),
+            ...(input.bot && input.botPreamble ? { botPreamble: true } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -1630,6 +1633,20 @@ export class ControlApiService {
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
     }
 
+    /** Deletes the preamble a bot session owed its first message (TerminalSession.botPreamble): one went. */
+    clearBotPreamble(sessionId: string): void {
+        const workspaces = this.workspaces()
+        for (const workspace of workspaces) {
+            const session = workspace.sessions.find((s) => s.id === sessionId)
+            if (!session) continue
+            if (!session.botPreamble) return
+            delete session.botPreamble
+            this.deps.store.set('workspaces', workspaces)
+            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            return
+        }
+    }
+
     private botService(): BotService {
         const bots = this.deps.bots?.()
         if (!bots) throw new ControlApiError(503, 'unavailable', 'Bots are not available in this build.')
@@ -1646,6 +1663,10 @@ export class ControlApiService {
 
     wakeBot(name: string, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
         return this.botService().wake(name, prompt, 'api', origin)
+    }
+
+    openBot(name: string, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
+        return this.botService().open(name, origin)
     }
 
     botMemory(name: string): { memory: BotMemoryView } {

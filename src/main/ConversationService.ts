@@ -34,6 +34,8 @@ import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, f
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
+import { stripBotPreamble } from './botPreamble'
+import { withBotPreamble } from '../shared/bots'
 
 /**
  * The Chat view's main-process side: one conversation per terminal session,
@@ -142,6 +144,10 @@ export interface ConversationSessionInfo {
      * Reply in thread (a local resume), this Mac's skills in `/`, file links and the phone's file reads.
      */
     remoteHost?: string
+    /** The bot this session is (TerminalSession.bot): its preamble is shown as a mark, not as words. */
+    bot?: string
+    /** Opened by its bot row on a new conversation: the first Chat message owes the preamble (TerminalSession.botPreamble). */
+    botPreamble?: boolean
 }
 
 /** What «Fork into a new session» asks main to open (ControlApiService.openFork). */
@@ -251,6 +257,8 @@ export interface ConversationServiceDeps {
      * the work-session brief (threadBrief.ts, fb-1204 a71d6af7). Absent: no session is a thread.
      */
     threadForkedAt?(sessionId: string): number | null
+    /** The bot session's preamble went with a message, or it had words of the person's already: deletes TerminalSession.botPreamble. */
+    clearBotPreamble?(sessionId: string): void
 }
 
 interface Watched {
@@ -357,6 +365,8 @@ export class ConversationService {
      * before the agent records the first must not get it again. After a restart the transcript says it (`needsBrief`).
      */
     private readonly briefedThreads = new Set<string>()
+    /** Bot sessions whose first message is being typed with the preamble: a second one sent meanwhile goes without. */
+    private readonly preambleSending = new Set<string>()
     private timer: NodeJS.Timeout | null = null
     private polling = false
 
@@ -413,6 +423,7 @@ export class ConversationService {
         this.watched.delete(sessionId)
         this.unsent.delete(sessionId)
         this.briefedThreads.delete(sessionId)
+        this.preambleSending.delete(sessionId)
         this.letAnswerGo(sessionId)
         this.wholeOutputPaths.delete(sessionId)
         this.recentPaths.delete(sessionId)
@@ -453,7 +464,8 @@ export class ConversationService {
             // matched over the whole read: an entry whose turn is above the page must not take a later one
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
             // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
-            const all = stripThreadBrief(marked)
+            const briefed = stripThreadBrief(marked)
+            const all = info.bot ? stripBotPreamble(briefed, info.bot) : briefed
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -567,10 +579,47 @@ export class ConversationService {
     }
 
     /**
-     * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front.
-     * A send refused before its keys went (a question came up), or typed but not submitted, leaves the brief for the next one.
+     * The bot whose preamble goes in front of `text`, typed by the Chat into `sessionId` now, or null: a bot session its
+     * row opened on a new conversation (TerminalSession.botPreamble), the text not a `/` command or `!` line, none being
+     * typed with it now, and the conversation holding no words of the person's yet — typed in the terminal they were its
+     * first message, and the mark goes. Unreadable: it gets the preamble.
+     */
+    private botPreambleFor(sessionId: string, text: string): string | null {
+        const info = this.deps.session(sessionId)
+        if (!info?.bot || !info.botPreamble || this.preambleSending.has(sessionId) || briefSkips(text)) return null
+        if (withBotPreamble(info.bot, text).length > MAX_TEXT_LENGTH) return null
+        const agent = drivenAgentOf(info)
+        if (!agent) return null
+        if (!info.cliSessionId) return info.bot
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (read && read.turns.some(holdsOwnWords)) {
+                this.deps.clearBotPreamble?.(sessionId)
+                return null
+            }
+        } catch (error) {
+            console.warn('[conversation] bot preamble read failed', sessionId, error)
+        }
+        return info.bot
+    }
+
+    /**
+     * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front, a
+     * bot's (opened by its row) with the preamble. A send refused before its keys went (a question came up), or typed
+     * but not submitted, leaves the brief or the preamble for the next one.
      */
     private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
+        const bot = this.botPreambleFor(sessionId, text)
+        if (bot) {
+            this.preambleSending.add(sessionId)
+            try {
+                const submitted = await this.deps.type(sessionId, withBotPreamble(bot, text), allowed)
+                if (submitted) this.deps.clearBotPreamble?.(sessionId)
+                return submitted
+            } finally {
+                this.preambleSending.delete(sessionId)
+            }
+        }
         if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
         this.briefedThreads.add(sessionId)
         try {
@@ -1529,10 +1578,12 @@ export class ConversationService {
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
         // when the box holds just them, the box empties and the whole message comes back.
         // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
-        if (returned?.trim() && (holdsReturnedPrompt(box, returned) || holdsReturnedPrompt(box, withThreadBrief(returned)))) {
+        const bot = this.deps.session(sessionId)?.bot
+        const returnedWith = returned?.trim() ? [returned, withThreadBrief(returned), ...(bot ? [withBotPreamble(bot, returned)] : [])] : []
+        if (returnedWith.some((words) => holdsReturnedPrompt(box, words))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
             if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS))) return { status: 'left', reason: 'not_cleared' }
-            return { status: 'moved', text: returned.replace(/\s+$/, '') }
+            return { status: 'moved', text: (returned ?? '').replace(/\s+$/, '') }
         }
         const draft = clearableDraft(box)
         if (draft === null) return { status: 'left', reason: box.clipped || (box.typedRows ?? 0) > 1 ? 'several_lines' : 'kept' }

@@ -314,3 +314,18 @@ export interface BotView {
     /** MEMORY.md's size and its last tidy-up; null when the home's files could not be read (a link). */
     memory: BotMemoryView | null
 }
+
+/**
+ * live: the bot's session as it was · resumed: a new session resuming its last conversation · opened: a new session
+ * on a new conversation, nothing typed — the first message the Chat sends carries the preamble (TerminalSession.botPreamble).
+ */
+export type BotOpenStatus = 'live' | 'resumed' | 'opened'
+
+export interface BotOpenResult {
+    sessionId: string
+    status: BotOpenStatus
+}
+
+/** One bot, one session (2026-12-18): the app opens it in the home; no other session is made a bot's. */
+export const BOT_SESSION_FROM_ROW_CODE = 'bot_sessions_open_from_the_bot'
+export const BOT_SESSION_FROM_ROW_MESSAGE = "A bot's session is opened from its row (POST /v1/bots/:name/open or wake), in its home."

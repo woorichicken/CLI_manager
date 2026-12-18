@@ -1,4 +1,4 @@
-import { botCommandProgram, isBotName, withBotPreamble, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, botCommandProgram, isBotName, withBotPreamble, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
@@ -12,6 +12,8 @@ export interface BotSessionInfo {
     cliToolName?: string
     cliSessionId?: string
     cliCommand?: string
+    /** Opened on a new conversation by its row: the first message still owes the preamble. */
+    botPreamble?: boolean
 }
 
 /** What a wake's typing goes by: the input box must be empty, and (stillWanted) the request still current. */
@@ -23,8 +25,13 @@ export interface BotOpenInput {
     path: string
     command: string
     name: string
+    /** '' for none: the session opens and nothing is typed (BotService.open). */
     prompt: string
     bot: string
+    /** The first message the Chat sends owes the preamble (TerminalSession.botPreamble). */
+    preamble?: boolean
+    /** A resume: the conversation the session goes on with, stored once its terminal has started so its Chat reads it at once. */
+    conversation?: { agent: 'claude' | 'codex'; id: string; command: string }
     client: string
     caller?: string
     guard: BotTypeGuard
@@ -54,6 +61,8 @@ export interface BotServiceDeps {
     resumeCommand(agent: 'claude' | 'codex', conversationId: string, command: string | undefined): Promise<string>
     /** Writes `TerminalSession.bot` (null clears it) and tells the windows. */
     assign(sessionId: string, bot: string | null): void
+    /** Deletes `TerminalSession.botPreamble`: the preamble went with a message. */
+    clearPreamble?(sessionId: string): void
     /** The session's shell has exited — a lead left like that is closed and the bot woken in a new session. */
     exited(sessionId: string): boolean
     /** Closes a session the way the Control API does (its conversation reaches the home first — noteSession). */
@@ -72,14 +81,16 @@ const SET_BOT_ATTEMPTS = 5
 const WAKE_RECHECKS = 3
 
 /**
- * Bots: list, create, mark a session as a bot's, and wake one — the one way a bot is woken, whoever asks
+ * Bots: list, create, open one's session, and wake one — the one way a bot is woken, whoever asks
  * (`POST /v1/bots/:name/wake`, an Autocron job, an answered checklist item).
  *
  * Waking types into the bot's session when it has one (the Control API's input rules: a question on screen
  * refuses with 409 awaiting_input); a session whose shell has exited is closed first. Without one it opens a session in the bot's home: resuming the last
  * conversation from `.climanager/session.json`, or a new conversation whose first message starts with the
- * bot preamble. Wakes of one bot, and marking a session as that bot's, run one at a time on the bot's lane,
- * so a wake never opens a second session for a bot that got one meanwhile.
+ * bot preamble. Opening (its sidebar row, `POST /v1/bots/:name/open`) does the same with nothing typed.
+ * One bot, one session (2026-12-18): only these open it, in its home; another session is never made a bot's — its
+ * mark can only be cleared. Opens, wakes and clears of one bot run one at a time on the bot's lane, so a second
+ * session is never opened for a bot that got one meanwhile.
  */
 export class BotService {
     private readonly lanes = new Map<string, Promise<unknown>>()
@@ -181,48 +192,34 @@ export class BotService {
     }
 
     /**
-     * Marks a session as the bot's, or (null) clears its mark. A bot has at most one session. Waits on the bot's
-     * lane (the old bot's to clear, the new one's to set), so it never races a wake that is opening a session.
+     * Clears a session's bot mark (null, '' or 'none'); the session stays. A bot name is refused (409
+     * bot_sessions_open_from_the_bot): a bot's session is opened by `open` or `wake`, in its home. Waits on the bot's
+     * lane, so it never races an open or a wake of that bot.
      */
     async setSessionBot(sessionId: string, name: unknown): Promise<{ sessionId: string; bot: string | null }> {
         const clear = name === null || name === '' || name === 'none'
-        const bot = clear ? null : this.requireBot(name)
+        if (!clear) throw new ControlApiError(409, BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE)
         const found = this.deps.sessions().find((s) => s.id === sessionId)
         if (!found) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
         let held: BotSessionInfo = found
         for (let attempt = 0; attempt < SET_BOT_ATTEMPTS; attempt++) {
-            const expected: string | undefined = held.bot
-            if (clear && !expected) return { sessionId, bot: null }
-            const lanes: string[] = [...(expected ? [expected] : []), ...(bot ? [bot] : [])]
-            type Outcome = { sessionId: string; bot: string | null } | { stale: BotSessionInfo }
-            const outcome: Outcome = await this.onLanes(lanes, (): Outcome => {
+            const expected = held.bot
+            if (!expected) return { sessionId, bot: null }
+            type Outcome = { sessionId: string; bot: null } | { stale: BotSessionInfo }
+            const outcome: Outcome = await this.onLane(expected, (): Outcome => {
                 const session = this.deps.sessions().find((s) => s.id === sessionId)
                 if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
-                if (session.bot && session.bot !== expected && session.bot !== bot) return { stale: session }
-                if (!bot) {
-                    if (session.bot) {
-                        this.noteSession(session)
-                        this.deps.assign(sessionId, null)
-                    }
-                    return { sessionId, bot: null }
+                if (session.bot && session.bot !== expected) return { stale: session }
+                if (session.bot) {
+                    this.noteSession(session)
+                    this.deps.assign(sessionId, null)
                 }
-                return this.setSessionBotNow(sessionId, bot)
+                return { sessionId, bot: null }
             })
             if (!('stale' in outcome)) return outcome
             held = outcome.stale
         }
-        throw new ControlApiError(409, 'busy', `The session's bot kept changing while ${sessionId} was being marked. Try again.`)
-    }
-
-    private setSessionBotNow(sessionId: string, bot: string): { sessionId: string; bot: string | null } {
-        const session = this.deps.sessions().find((s) => s.id === sessionId)
-        if (!session) throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
-        if (session.bot === bot) return { sessionId, bot }
-        const other = this.sessionOf(bot)
-        if (other) throw new ControlApiError(409, 'bot_has_session', `${bot} already has a session (${other.id}). Close it or clear its bot first.`)
-        this.deps.assign(sessionId, bot)
-        this.noteSession({ ...session, bot })
-        return { sessionId, bot }
+        throw new ControlApiError(409, 'busy', `The session's bot kept changing while ${sessionId} was being cleared. Try again.`)
     }
 
     /**
@@ -273,7 +270,9 @@ export class BotService {
             live = this.sessionOf(bot)
         }
         if (live) {
-            const submitted = await this.deps.send(live.id, prompt, origin.client, origin.caller, guard)
+            const owed = live.botPreamble === true
+            const submitted = await this.deps.send(live.id, owed ? withBotPreamble(bot, prompt) : prompt, origin.client, origin.caller, guard)
+            if (owed && submitted) this.deps.clearPreamble?.(live.id)
             return {
                 status: 'typed',
                 sessionId: live.id,
@@ -281,13 +280,73 @@ export class BotService {
                 ...(submitted ? {} : { note: 'The prompt is in the input box but was not submitted. Press Enter there.' })
             }
         }
+        const started = await this.startSession(bot, prompt, origin, guard)
+        if (started === 'recheck') {
+            if (rechecks > 0) return this.wakeNow(bot, prompt, why, origin, guard, rechecks - 1)
+            throw new ControlApiError(409, 'busy', `${bot} kept getting a session while this wake waited. Try again.`)
+        }
+        const { opened, resumed } = started
+        if (opened.promptRefused) {
+            const { status, code, message } = opened.promptRefused
+            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`)
+        }
+        return {
+            status: resumed ? 'resumed' : 'opened',
+            sessionId: opened.sessionId,
+            promptSent: opened.promptSent,
+            ...(opened.note ? { note: opened.note } : {})
+        }
+    }
+
+    /**
+     * The bot's session, opened when it has none — its sidebar row, `POST /v1/bots/:name/open`. Nothing is typed:
+     * a resumed conversation goes on as it was; a new one (bot.json's command) owes the preamble to the first
+     * message the Chat sends. On the bot's lane, so two opens, or an open and a wake, make one session.
+     */
+    async open(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
+        const bot = this.requireBot(name)
+        return this.onLane(bot, () => this.openNow(bot, origin, WAKE_RECHECKS))
+    }
+
+    private async openNow(bot: string, origin: { client: string; caller?: string }, rechecks: number): Promise<BotOpenResult> {
+        console.log(`[bots] open ${bot} (${origin.client})`)
+        let live = this.sessionOf(bot)
+        if (live && this.deps.exited(live.id)) {
+            console.log(`[bots] ${bot}'s session ${live.id} has exited — closing it to open a new one`)
+            this.deps.close(live.id)
+            live = this.sessionOf(bot)
+        }
+        if (live) return { sessionId: live.id, status: 'live' }
+        const started = await this.startSession(bot, null, origin, {})
+        if (started === 'recheck') {
+            if (rechecks > 0) return this.openNow(bot, origin, rechecks - 1)
+            const found = this.sessionOf(bot)
+            if (found) return { sessionId: found.id, status: 'live' }
+            throw new ControlApiError(409, 'busy', `${bot} kept getting a session while this open waited. Try again.`)
+        }
+        return { sessionId: started.opened.sessionId, status: started.resumed ? 'resumed' : 'opened' }
+    }
+
+    /**
+     * Opens a session in the bot's home: resuming `.climanager/session.json`'s conversation, or a new one on
+     * bot.json's command. `prompt` null types nothing (a new conversation then owes the preamble to its first
+     * message); otherwise it is the first message, with the preamble in front on a new conversation.
+     * 'recheck': a session for the bot appeared while the command was made — the caller looks again.
+     */
+    private async startSession(
+        bot: string,
+        prompt: string | null,
+        origin: { client: string; caller?: string },
+        guard: BotTypeGuard
+    ): Promise<{ opened: BotOpened; resumed: boolean } | 'recheck'> {
         await this.deps.ensureWindow?.()
         const home = botHome(this.deps.root(), bot)
         const command = readBotCommand(home)
         const last = readBotSession(home)
-        const resumable = last && RESUMABLE_AGENTS.has(last.agent) && CONVERSATION_ID.test(last.conversationId)
-        const startCommand = resumable ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, resumeBase(command, last.command)) : command
-        if (this.sessionOf(bot) && rechecks > 0) return this.wakeNow(bot, prompt, why, origin, guard, rechecks - 1)
+        const resumable = Boolean(last && RESUMABLE_AGENTS.has(last.agent) && CONVERSATION_ID.test(last.conversationId))
+        const base = last ? resumeBase(command, last.command) : command
+        const startCommand = resumable && last ? await this.deps.resumeCommand(last.agent as 'claude' | 'codex', last.conversationId, base) : command
+        if (this.sessionOf(bot)) return 'recheck'
         if (guard.stillWanted && !guard.stillWanted()) {
             throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before a session was opened.')
         }
@@ -295,8 +354,10 @@ export class BotService {
             path: home,
             command: startCommand,
             name: bot,
-            prompt: resumable ? prompt : withBotPreamble(bot, prompt),
+            prompt: prompt === null ? '' : resumable ? prompt : withBotPreamble(bot, prompt),
             bot,
+            ...(prompt === null && !resumable ? { preamble: true } : {}),
+            ...(resumable && last ? { conversation: { agent: last.agent as 'claude' | 'codex', id: last.conversationId, command: base } } : {}),
             client: origin.client,
             ...(origin.caller ? { caller: origin.caller } : {}),
             guard
@@ -304,16 +365,7 @@ export class BotService {
         if (!opened.terminalStarted) {
             throw new ControlApiError(409, 'not_started', opened.note ?? `The session for ${bot} was added but its terminal did not start.`)
         }
-        if (opened.promptRefused) {
-            const { status, code, message } = opened.promptRefused
-            throw new ControlApiError(status, code, `${message} The session ${opened.sessionId} was opened for ${bot}; its first message was not sent.`)
-        }
-        return {
-            status: resumable ? 'resumed' : 'opened',
-            sessionId: opened.sessionId,
-            promptSent: opened.promptSent,
-            ...(opened.note ? { note: opened.note } : {})
-        }
+        return { opened, resumed: resumable }
     }
 }
 

@@ -340,9 +340,10 @@ declare global {
             listBots: () => Promise<{ root: string; bots: BotView[] }>
             createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
             wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>
-            setSessionBot: (sessionId: string, bot: string | null) => Promise<{ ok: true } | { ok: false; message: string }>
-            /** A plain session in a bot's home (registered without a folder when it is not yet). */
-            openBotHomeSession: (name: string) => Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
+            /** Takes a session's bot mark off; the session stays (no session is made a bot's from the window). */
+            clearSessionBot: (sessionId: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            /** The bot's session, opened in its home when it has none (nothing typed). */
+            openBot: (name: string) => Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }>
             undoBotMemoryTidy: (name: string) => Promise<{ ok: true; lines: number } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>

@@ -531,9 +531,9 @@ const api = {
     createBot: (name: string, soul?: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('create-bot', name, soul),
     wakeBot: (name: string, prompt: string): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> =>
         ipcRenderer.invoke('wake-bot', name, prompt),
-    setSessionBot: (sessionId: string, bot: string | null): Promise<{ ok: true } | { ok: false; message: string }> =>
-        ipcRenderer.invoke('set-session-bot', sessionId, bot),
-    openBotHomeSession: (name: string): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot-home-session', name),
+    clearSessionBot: (sessionId: string): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('set-session-bot', sessionId, null),
+    openBot: (name: string): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot', name),
     undoBotMemoryTidy: (name: string): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => ipcRenderer.invoke('undo-bot-memory-tidy', name),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
     // Chat view (ConversationService) — wrapped as a ChatTransport by renderer/src/utils/electronChatTransport.ts

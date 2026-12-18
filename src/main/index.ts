@@ -1064,8 +1064,9 @@ const botService: BotService = new BotService({
             path: input.path,
             command: input.command,
             name: input.name,
-            prompt: input.prompt,
+            ...(input.prompt ? { prompt: input.prompt } : {}),
             bot: input.bot,
+            ...(input.preamble ? { botPreamble: true } : {}),
             role: 'lead',
             // a home is drawn in the sidebar's Bots section only, so it is filed in no workspace folder
             ...(homeRegistered ? {} : { folder: '' }),
@@ -1074,6 +1075,11 @@ const botService: BotService = new BotService({
             ...(input.caller ? { caller: input.caller } : {}),
             promptGuard: { refuseDraft: true, ...(input.guard.stillWanted ? { stillWanted: input.guard.stillWanted } : {}) }
         })
+        // a resume: its conversation is stored once the terminal has started (its resume command already typed), so the
+        // Chat reads it at once instead of after the registry sync finds the agent
+        if (input.conversation && result.terminalStarted) {
+            persistDetectedSession({ terminalId: result.session.id, cliSessionId: input.conversation.id, cliToolName: input.conversation.agent, baseCommand: input.conversation.command })
+        }
         return {
             sessionId: result.session.id,
             terminalStarted: result.terminalStarted,
@@ -1084,6 +1090,7 @@ const botService: BotService = new BotService({
     },
     resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
+    clearPreamble: (sessionId) => controlApiService.clearBotPreamble(sessionId),
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
     ensureWindow: () => ensureMainWindowForCron()
@@ -1260,7 +1267,14 @@ const conversationService = new ConversationService({
                 return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
             }
             if (session) {
-                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName: sessionAgentName(session), cliCommand: session.cliCommand, name: session.name }
+                return {
+                    cwd: session.cwd || workspace.path,
+                    cliSessionId: session.cliSessionId,
+                    cliToolName: sessionAgentName(session),
+                    cliCommand: session.cliCommand,
+                    name: session.name,
+                    ...(session.bot ? { bot: session.bot, ...(session.botPreamble ? { botPreamble: true } : {}) } : {})
+                }
             }
         }
         return null
@@ -1292,6 +1306,7 @@ const conversationService = new ConversationService({
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),
     // a reply thread (threadSessionIds' rule): its first Chat message gets the work-session brief (fb-1204 a71d6af7)
     threadForkedAt: (id) => sessionRelations.list().find((r) => r.to === id && !r.dismissed && r.kind === 'opened' && r.anchor)?.at ?? null,
+    clearBotPreamble: (id) => controlApiService.clearBotPreamble(id),
     onChange: (sessionId, revision) => {
         broadcast('conversation-changed', { sessionId, revision })
         phoneConversationListeners.emit(sessionId, revision)
@@ -4853,21 +4868,11 @@ app.whenReady().then(async () => {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
         }
     })
-    // A bot row's «New session»: a plain session in the bot's home (not the bot's own — a bot is one session). An
-    // unregistered home is registered the way a wake registers it, in no workspace folder.
-    ipcMain.handle('open-bot-home-session', async (_e, name: unknown): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }> => {
+    // A bot row's press: the bot's session, opened in its home when it has none (BotService.open — nothing typed).
+    ipcMain.handle('open-bot', async (_e, name: unknown): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => {
         try {
-            const bot = controlApiService.listBots().bots.find((entry) => entry.name === name)
-            if (!bot) return { ok: false, message: `No bot "${String(name)}" in the bots folder.` }
-            const registered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => path.resolve(w.path) === path.resolve(bot.home))
-            const result = await controlApiService.openSession({
-                path: bot.home,
-                client: 'app',
-                aiMark: false,
-                focus: true,
-                ...(registered ? {} : { folder: '' })
-            })
-            return { ok: true, sessionId: result.session.id }
+            const opened = await controlApiService.openBot(String(name), { client: 'app' })
+            return { ok: true, sessionId: opened.sessionId, status: opened.status }
         } catch (error) {
             return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
         }

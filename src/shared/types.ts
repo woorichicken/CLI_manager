@@ -107,6 +107,11 @@ export interface TerminalSession {
      * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
      */
     bot?: string
+    /**
+     * A bot session opened on a new conversation by its row (BotService.open, nothing typed): the first message
+     * the Chat sends goes with the bot preamble in front, then this is deleted. Kept here so a restart still knows.
+     */
+    botPreamble?: boolean
 }
 
 export interface TerminalTemplate {
