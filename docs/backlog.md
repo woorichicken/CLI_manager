@@ -15,6 +15,11 @@ Any session may append to `## Open` without running a curation skill.
 
 ## Open
 
+### 시험 — 워크스페이스 경로를 안 준 시드는 저장소 루트라 워크트리마다 터미널이 뜬다
+
+- 관찰 (2026-12-18, release-153-blockers) — `tests/terminal/helpers.ts` 의 `launchAppWithWorkspaces` 는 `path` 가 없으면 `REPO_ROOT` 를 쓴다. 맥북 주 체크아웃엔 git 워크트리가 99개라 시험 앱 하나가 pty 약 100개를 연다. 앱 둘을 띄우는 T421·T481 이 pty 한도(511)에 닿아 실패했고, 두 스펙은 임시 폴더를 주게 고쳤다(#406).
+- 트리거 — 앱을 둘 이상 띄우는 스펙을 새로 쓰거나 맥북에서 pty 관련 실패가 다시 보일 때, 기본값을 임시 폴더로 바꾸고 저장소 루트가 꼭 필요한 스펙만 명시하게 한다.
+
 ### Control API — 새 세션의 조용한 화면과 입력 준비를 구분하기
 
 - 관찰 (2026-12-18) — T19의 네 번째 사례에서 새 세션의 `POST /v1/sessions/:id/wait`가 끝난 뒤에 보낸 Escape가 `agent-mock ready`보다 먼저 기록됐다. 바로 이어 보낸 `after escape`가 `ANSWER[1]: fter escape`로 찍혔다. 입력 준비를 확인한 뒤에는 같은 순서로 세 번 통과했다.
