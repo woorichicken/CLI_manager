@@ -31,7 +31,7 @@ interface SidebarBotRowProps {
  * The bot's state where a session row has its dot: asleep (no session), else its session's status dot — the sidebar's
  * own store and setting (Settings › Sidebar «Show Session Status»), so the row reads as its session's row would.
  */
-function BotState({ sessionId, opening }: { sessionId: string | null; opening: boolean }): React.ReactElement | null {
+export function BotState({ sessionId, opening }: { sessionId: string | null; opening: boolean }): React.ReactElement | null {
     const screen = useSessionScreenStatus(sessionId ?? '')
     if (!sessionId) {
         return (

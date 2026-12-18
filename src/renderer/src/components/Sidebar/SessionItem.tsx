@@ -18,6 +18,7 @@ import type { TreeGuide } from '../../utils/relatedSessions'
 import { splitGraphemes, splitMiddleName } from '../../utils/middleTruncate'
 import type { SessionSelection } from './SessionSelectionBar'
 import { returnFocusToSession } from '../../utils/sessionInputFocus'
+import { useRemoteBotOf } from '../../hooks/useRemoteBots'
 
 // Session status colors (claude-squad 방식)
 const SESSION_STATUS_COLORS: Record<SessionStatus, string> = {
@@ -291,6 +292,7 @@ export function SessionItem({
     treeBranch,
     treeGuide
 }: SessionItemProps) {
+    const remoteBot = useRemoteBotOf(session)
     const [tempName, setTempName] = useState(session.name)
     const [previewLines, setPreviewLines] = useState<string[] | null>(null)
     const [showPreview, setShowPreview] = useState(false)
@@ -657,6 +659,11 @@ export function SessionItem({
                         <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{session.name}</span>
                     )}
                     {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} />}
+                    {!session.bot && remoteBot && !isRenaming && (
+                        <span title={`Bot: ${remoteBot.name} on ${remoteBot.hostName}`} data-session-bot={remoteBot.name} data-session-bot-host={remoteBot.hostName} className="shrink-0">
+                            <BotMessageSquare size={10} className="text-violet-400" />
+                        </span>
+                    )}
                     {session.bot && !isRenaming && (
                         <span title={`Bot: ${session.bot}`} data-session-bot={session.bot} className="shrink-0">
                             <BotMessageSquare size={10} className="text-violet-400" />

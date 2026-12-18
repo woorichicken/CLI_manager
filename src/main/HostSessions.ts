@@ -91,6 +91,8 @@ export interface HostSessionsDeps {
 export class HostSessions {
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking = false
+    /** A look asked for while one was under way: run once more when it ends (it may have read the host before the change). */
+    private again = false
     private readonly dropping = new Set<string>()
     private readonly related = new Set<string>()
 
@@ -121,8 +123,28 @@ export class HostSessions {
         this.save({ dismissed: { ...current.dismissed, [host]: [...ids, session.id].slice(-MAX_DISMISSED) } })
     }
 
+    /**
+     * A press on a bot of that host (decision 0027, 2026-12-19): its session shows here again, one the person closed here
+     * included, without waiting for the next look.
+     */
+    reveal(target: string, sessionId: string): void {
+        const current = this.settings()
+        const ids = current.dismissed[target]
+        if (ids?.includes(sessionId)) {
+            const left = ids.filter((id) => id !== sessionId)
+            const next = { ...current.dismissed }
+            if (left.length) next[target] = left
+            else delete next[target]
+            this.save({ dismissed: next })
+        }
+        void this.tick()
+    }
+
     async tick(): Promise<void> {
-        if (this.ticking) return
+        if (this.ticking) {
+            this.again = true
+            return
+        }
         this.ticking = true
         try {
             for (const host of this.deps.hosts()) {
@@ -157,6 +179,10 @@ export class HostSessions {
             console.warn('[host-sessions] look-around failed:', error)
         } finally {
             this.ticking = false
+            if (this.again) {
+                this.again = false
+                void this.tick()
+            }
         }
     }
 

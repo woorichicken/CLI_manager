@@ -76,6 +76,22 @@ The person, after the PR 6 screens (2026-12-18 09:51): 「1.세부 탭 없애고
 | One bot, one session | 봇 하나에 세션 하나 — the app opens it in the bot's home. People, the API and `clim` cannot make another session a bot's (`409 bot_sessions_open_from_the_bot`; null clears): two sessions of one bot would wake into whichever was found first and each keep a different «last conversation». Opens and wakes of one bot run one at a time on the bot's lane, so two quick presses, or a press and a wake, make one session |
 | Plain sessions in a home | Ones made before (PR 6's New session) are drawn nowhere in the folders; All sessions lists them, and the row's menu says «N other sessions in this home — see All sessions» |
 
+## Bots on another Mac (2026-12-19)
+
+The person, after moving the event bot to the Mac mini june (2026-12-19): 「이게, 내가 bots 로 안보이는데, 세션처럼 위치 +
+대화창이 나오는게 아닌가?」 — and 「봇은 내가 명시적으로 이야기하지 않으면 맥미니(june)에서」: a bot on another Mac is
+the usual case, not the odd one. It showed only as a plain host session (0024 slice 3b).
+
+| | |
+|---|---|
+| The rows | Each Remote hosts entry that is on and runs CLI Manager (the hosts slice 3b reads, one per destination) adds its bots to the Bots section, after this Mac's, each row with its host's mark. Read over that Mac's Control API (`GET /v1/bots` through `RemoteControlApi`, decision 0005) by the same rule and pace as this Mac's bots folder — while the section is on screen, every 5 s and on window focus; otherwise nothing is asked. One read per host at a time; a list waits at most 4 s and a slow host's answer lands in the next; a failed host keeps its last list with a line saying why and is not asked again for 30 s; an app from before bots (404) shows none, quietly. Measured on the real pair: 50–70 ms a read over the kept ssh connection |
+| A press | Its session shown here (by slice 3b, under the same id) → that session in Chat, as for this Mac's bots. Asleep there, or awake but not shown here (closed here before) → `POST /v1/bots/:name/open` on that Mac (nothing typed, nothing shown on its screen), then slice 3b looks at once, a session the person closed here shown again, and the press waits up to 30 s for it; a bot whose session there is not in that Mac's terminal host (its «Keep Sessions Across Restarts» off) says so under the row |
+| What it is not | Its menu, memory, tidy-up and items are that Mac's: the row has no menu, and its waiting count only says how many (answers go through that Mac's checklist panel or `clim --on`). The row cannot be taken off the section (`hiddenBots` holds this Mac's bot names). The session here is not marked as a bot's (`TerminalSession.bot`) — this Mac's `BotService` takes marks off sessions outside a home of its own — its bot mark in All sessions comes from the remote list |
+| Drawn once | Among the folders, the bot's session is drawn in the Bots section only, not also as a plain session of the workspace slice 3b puts it in — as a bot's home is (above). All sessions keeps its row, with the bot mark, for the same reasons as this Mac's bots (bots-list-1218). With the section off, it is a plain session again |
+| Known gaps | A new conversation opened from here owes the bot preamble on that Mac (`TerminalSession.botPreamble` there); a Chat message from here goes into the session's terminal directly, not through that Mac's input lane — measured (T691): the first message goes without the preamble, that Mac still marks it owed, and its `session.json` is not written, so a new bot talked to only from here loses its conversation when its session ends (as «End session before the first message», above). A resumed or awake bot — the person's case on 2026-12-19 — owes none. ⌘[ ] in the Folders view still walks the hidden plain row. Both in `docs/backlog.md` |
+| Chat | A host session's Chat reads that Mac's transcript through the copy slice 3b's Remote Chat keeps (measured on the real event bot: its conversation found and an 0.9 MB copy kept current). Closing such a session here now drops the copy too, so shown again under the same id it finds its conversation afresh — before, a kept copy made the next look see nothing new and the Chat never came back |
+| This Mac's Control API off | No other Mac is asked and no token read into memory (decision 0005: switching the API off drops the hosts' tokens at once); the section says so in one line |
+
 ## Consequences
 
 - A bot moves, is backed up or is edited with ordinary file tools; deleting a bot is deleting its folder.

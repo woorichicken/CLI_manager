@@ -68,6 +68,7 @@ Any session may append to `## Open`
 - Fix direction: `GET /api/phone/sessions` 줄에 `bot` 을 싣고 목록 줄에 같은 표지. 깨우기는 결정 0009 범위(drive 기기만)부터 정한다.
 - 2026-12-18 PR 7(봇 = 한 줄 대화): Mac 의 「Bot ▸」 는 없어졌고(봇 세션은 앱이 봇 집에서만 연다) 봇 줄 누름이 그 세션 Chat 이 된다. 폰 Chat 은 같은 `ConversationService` 라 새 대화의 첫 말 프리앰블·「Sent with the bot preamble」 표지는 따라온다 — 폰 목록의 봇 표지와 잠든 봇 열기(`POST /v1/bots/:name/open` 의 폰 짝)만 남았다.
 - 2026-12-18 bots-list-1218: Mac 사이드바 Bots 구역이 All sessions(List·Tree)에도 생겼다(결정 0027 고침, T660) — 폰 목록의 List·Tree 짝도 이 구역을 받을 자리다.
+- 2026-12-19 remote-bots-1219: Mac Bots 구역에 다른 맥(Remote hosts)의 봇도 호스트 표지와 함께 뜨고 누르면 그 맥에서 열어 3b 세션 Chat 으로 간다(결정 0027 「Bots on another Mac」, T690·T691) — 폰은 아직 이 맥 봇도 줄이 없다. 폰 짝을 만들 때 `GET /api/phone/sessions` 의 봇 표지는 원격 봇 세션(같은 id 의 3b 세션)도 덮어야 한다.
 - Owner: 없음
 
 ### 원격 API — 30초 제한이 그 맥의 긴 `wait` 를 자른다
@@ -83,6 +84,14 @@ Any session may append to `## Open`
 - Why deferred: 봇 1차 범위 밖 · 사람 손 종료(⌘Q·트레이 Quit)는 정상.
 - Trigger: `launchctl`·스크립트·업데이트 도구가 SIGTERM 으로 앱을 끄려다 남는 일, 또는 시험 정리에서 다시 걸릴 때.
 - Fix direction: main 에서 `process.on('SIGTERM')` → `app.quit()`(종료 경로를 그대로 타게), 시험 하나(격리 앱 SIGTERM → pid 사라짐·발견 파일 지워짐).
+- Owner: 없음
+
+### 다른 맥 봇 — 여기서 연 새 대화에 프리앰블이 안 붙음 · Folders 의 ⌘[ ] 가 숨긴 줄을 밟음 (2026-12-19)
+
+- **Discovered**: remote-bots-1219 설계 검토.
+- **Evidence**: 다른 맥 봇을 이 맥에서 누르면 그 맥 `BotService.open` 이 새 대화면 그 맥 세션에 `botPreamble` 을 남긴다. 이 맥 Chat 의 첫 말은 3b 데몬 pty 로 바로 가고(`ConversationService` 가 이 맥 세션 사본의 `botPreamble` 만 본다) 그 맥 입력 lane 을 안 탄다. T691 실측: 첫 말에 프리앰블 없음 · 그 맥 `botPreamble: true` 남음 · `.climanager/session.json` 안 생김 — 이 맥에서만 말을 건 새 봇은 세션이 끝나면 대화를 잃는다(T615 「첫 말 전 End session」과 같은 길). 사람 결정(12-19)이 「봇은 기본 june」이라 새 봇의 기본 경로다. 깨어 있거나 resume 하는 봇(사람의 지금 경우)은 빚이 없다. 또 Folders 보기는 그 3b 세션 줄을 그리지 않지만 App 의 ⌘[ ] 순서(`withBotHomesAsRows`)는 여전히 그 워크스페이스 목록에 넣는다.
+- **Why deferred**: 프리앰블은 첫 말을 그 맥 API(`/v1/sessions/:id/input`)로 보내는 길이 필요하다 — Chat 보내기 경로 전체가 바뀐다. ⌘[ ] 는 원격 봇 줄을 Bots 구역 한 칸으로 넣는 `botRowOfSession` 확장이 필요하다.
+- **Trigger**: 다른 맥 봇을 새로 만들어 이 맥에서 처음 말을 걸 때, 또는 Folders 에서 ⌘[ ] 가 보이지 않는 세션으로 갔다는 제보.
 - Owner: 없음
 
 ### 봇 2차 — 바깥 창구 · 다른 봇 등록 · 봇 기억 동기화 · 봇마다 밤 정리
