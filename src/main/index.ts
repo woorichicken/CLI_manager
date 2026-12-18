@@ -1043,7 +1043,8 @@ function bringMainWindowForward(): void {
 // ---------------------------------------------------------------------------
 const botService: BotService = new BotService({
     root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
-    sessions: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => w.sessions ?? []),
+    sessions: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) =>
+        (w.sessions ?? []).map((s) => (w.parentWorkspaceId || w.isPlayground ? s : { ...s, workspacePath: w.path }))),
     itemCounts: (name) => {
         const open = checklists.items({ assignee: { kind: 'bot', name }, open: true })
         return { open: open.length, needsYou: open.filter(({ item }) => item.status === 'needs_you').length }

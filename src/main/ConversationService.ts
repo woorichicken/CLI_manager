@@ -577,12 +577,16 @@ export class ConversationService {
         const info = this.deps.session(sessionId)
         const agent = drivenAgentOf(info)
         if (!info?.cliSessionId || !agent) return false
+        const entry = this.entry(sessionId)
         try {
             const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (read?.changed) this.bump(sessionId, entry)
             return Boolean(read && read.turns.some(holdsOwnWords))
         } catch (error) {
             console.warn('[conversation] person words read failed', sessionId, error)
             return false
+        } finally {
+            this.dropIfIdle(sessionId, entry)
         }
     }
 

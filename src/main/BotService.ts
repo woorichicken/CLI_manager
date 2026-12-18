@@ -1,4 +1,5 @@
 import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, botCommandProgram, isBotName, type BotOpenResult, type BotSessionRecord, type BotView, type BotWakeResult, type BotWakeWhy } from '../shared/bots'
+import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
 import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
@@ -14,6 +15,11 @@ export interface BotSessionInfo {
     cliCommand?: string
     /** Opened on a new conversation: the first message still owes the preamble. */
     botPreamble?: boolean
+    /**
+     * The folder of the workspace it is stored in, when that is a top-level workspace (not a worktree, not the
+     * Playground). A bot's own session is the one marked for it in its home workspace.
+     */
+    workspacePath?: string
 }
 
 /** What a wake's typing goes by: the input box must be empty, and (stillWanted) the request still current. */
@@ -103,8 +109,13 @@ export class BotService {
         return this.deps.now ? this.deps.now() : Date.now()
     }
 
+    /**
+     * The bot's own session: marked for it and stored in its home workspace — the sidebar row's rule
+     * (renderer utils/bots botOwnSession). One marked elsewhere (from before a bot was one session) is not it.
+     */
     private sessionOf(name: string): BotSessionInfo | undefined {
-        return this.deps.sessions().find((s) => s.bot === name)
+        const home = resolve(botHome(this.deps.root(), name))
+        return this.deps.sessions().find((s) => s.bot === name && s.workspacePath !== undefined && resolve(s.workspacePath) === home)
     }
 
     view(name: string): BotView {

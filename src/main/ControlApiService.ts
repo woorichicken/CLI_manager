@@ -1672,12 +1672,12 @@ export class ControlApiService {
      */
     private botOwingPreamble(sessionId: string, text: string): string | null {
         const session = this.findSession(sessionId)?.session
-        if (!session?.bot || !session.botPreamble || this.preambleClaims.has(sessionId) || !text.trim() || briefSkips(text)) return null
+        if (!session?.bot || !session.botPreamble || this.preambleClaims.has(sessionId)) return null
         if (this.deps.botConversationStarted?.(sessionId)) {
             this.settleBotPreamble(sessionId)
             return null
         }
-        return session.bot
+        return !text.trim() || briefSkips(text) ? null : session.bot
     }
 
     /** The preamble went (or is no longer owed): deletes TerminalSession.botPreamble and keeps the conversation in the bot's home. */
