@@ -58,6 +58,7 @@ const SESSION_LOSS = new Set(['keep_off', 'protocol_changed', 'protocol_unknown'
 
 const REASONS = {
     current: 'already on this version',
+    running_old: 'the new version is on disk but the running app is not it (or its API did not answer) — an earlier run stopped half way; check the host by hand',
     this_mac: 'this is the Mac running the script — update it from the app',
     unreachable: 'ssh failed',
     app_missing: `no ${PRODUCT_NAME}.app in /Applications or ~/Applications`,
@@ -150,12 +151,12 @@ function pickTargets(hosts, hostRef) {
  * What to do with one host, from its probe. Returns { action: 'update' | 'skip' | 'stop', reason }.
  * `protocols` = { from, to } read from the release tags; null when unreadable.
  */
-function decide(probe, { version, protocols, localUuid, sessions, allowSessionLoss }) {
+function decide(probe, { version, protocols, localUuid, sessions, running, allowSessionLoss }) {
     if (!probe) return { action: 'stop', reason: 'unreachable' }
     if (localUuid && probe.uuid && probe.uuid === localUuid) return { action: 'skip', reason: 'this_mac' }
     if (!probe.app || probe.app === '-') return { action: 'stop', reason: 'app_missing' }
     if (!VERSION_RE.test(probe.version ?? '')) return { action: 'stop', reason: 'version_unknown' }
-    if (probe.version === version) return { action: 'skip', reason: 'current' }
+    if (probe.version === version) return running === version ? { action: 'skip', reason: 'current' } : { action: 'stop', reason: 'running_old' }
     if (probe.arch !== 'arm64' && probe.arch !== 'x86_64') return { action: 'stop', reason: 'arch_unknown' }
     const pids = mainPids(probe.ps, probe.app)
     if (pids.length === 0) return { action: 'stop', reason: 'app_not_running' }
@@ -333,6 +334,16 @@ async function sessionCount(deps, hostName) {
     }
 }
 
+/** The version the host's running app reports (its own Control API, forwarded) — not the bundle on disk. */
+async function runningVersion(deps, hostName) {
+    try {
+        const health = await deps.api('GET', `/v1/hosts/${encodeURIComponent(hostName)}/api/v1/health`)
+        return typeof health?.version === 'string' ? health.version : null
+    } catch {
+        return null
+    }
+}
+
 async function probe(deps, destination) {
     const result = deps.ssh(destination, probeScript(), SSH_TIMEOUT_MS)
     return result.status === 0 ? parseReport(result.stdout) : null
@@ -361,12 +372,14 @@ async function updateHost(deps, target, plan, opts) {
     const after = await probe(deps, target.destination)
     const check = await deps.api('POST', `/v1/hosts/${encodeURIComponent(target.name)}/check`, { timeoutMs: 40_000 }).catch(() => null)
     row.sessionsAfter = await sessionCount(deps, target.name)
+    const running = await runningVersion(deps, target.name)
 
     const problems = []
     if (after?.version !== version) problems.push(`version on disk ${after?.version ?? '?'}`)
     const newPids = mainPids(after?.ps, plan.probe.app)
     if (newPids.length !== 1 || newPids[0] === plan.decision.mainPid) problems.push('app not running again')
     if (plan.probe.daemonAlive === '1' && (after?.daemonAlive !== '1' || after?.daemonPid !== plan.probe.daemonPid)) problems.push('terminal daemon restarted')
+    if (running !== version) problems.push(`running app reports ${running ?? '?'}`)
     if (check?.check?.cliManager !== version) problems.push(`Check reports ${check?.check?.cliManager ?? '?'}`)
     if (check?.check?.cliManagerSessions !== 'ok') problems.push('bridge not ready')
     if (row.sessionsBefore != null && (row.sessionsAfter == null || row.sessionsAfter < row.sessionsBefore)) problems.push('sessions dropped')
@@ -435,8 +448,9 @@ async function main(argv = process.argv.slice(2), deps = DEFAULT_DEPS) {
         const found = await probe(deps, target.destination)
         row.from = found?.version || null
         row.sessionsBefore = await sessionCount(deps, target.name)
+        const running = found?.version === opts.version ? await runningVersion(deps, target.name) : null
         const from = found?.version && VERSION_RE.test(found.version) ? deps.protocolAt(found.version) : null
-        const decision = decide(found, { version: opts.version, protocols: { from, to: protocols.to }, localUuid: uuid, sessions: row.sessionsBefore, allowSessionLoss: opts.allowSessionLoss })
+        const decision = decide(found, { version: opts.version, protocols: { from, to: protocols.to }, localUuid: uuid, sessions: row.sessionsBefore, running, allowSessionLoss: opts.allowSessionLoss })
 
         if (decision.action === 'skip') {
             row.result = `skipped: ${REASONS[decision.reason]}`

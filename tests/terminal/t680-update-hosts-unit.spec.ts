@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -60,6 +60,7 @@ function harness(scenario: Answers, api: Partial<Record<string, unknown>> = {}) 
         api: async (method: string, p: string) => {
             apiCalls.push(`${method} ${p}`)
             if (p === '/v1/hosts') return { hosts: hostList }
+            if (p.endsWith('/api/v1/health')) return { version: (api.running as string | undefined) ?? '1.54.0' }
             if (p.endsWith('/check')) return api.check ?? { check: { connected: true, cliManager: '1.54.0', cliManagerSessions: 'ok' } }
             if (p.includes('/api/v1/sessions')) return Array.from({ length: sessions[Math.min(sessionReads++, sessions.length - 1)] }, (_, i) => ({ id: `s${i}` }))
             throw new Error(`unexpected ${p}`)
@@ -124,7 +125,9 @@ test('decide: refusals are closed — unknown means stop', () => {
     expect(hosts.decide(p(), base)).toEqual({ action: 'update', reason: null, mainPid: 53465 })
     expect(hosts.decide(null, base).reason).toBe('unreachable')
     expect(hosts.decide(p({ uuid: 'L' }), base)).toEqual({ action: 'skip', reason: 'this_mac' })
-    expect(hosts.decide(p({ version: '1.54.0' }), base)).toEqual({ action: 'skip', reason: 'current' })
+    expect(hosts.decide(p({ version: '1.54.0' }), { ...base, running: '1.54.0' })).toEqual({ action: 'skip', reason: 'current' })
+    expect(hosts.decide(p({ version: '1.54.0' }), { ...base, running: '1.53.0' })).toEqual({ action: 'stop', reason: 'running_old' })
+    expect(hosts.decide(p({ version: '1.54.0' }), { ...base, running: null })).toEqual({ action: 'stop', reason: 'running_old' })
     expect(hosts.decide(p({ app: '-' }), base).reason).toBe('app_missing')
     expect(hosts.decide(p({ version: '' }), base).reason).toBe('version_unknown')
     expect(hosts.decide(p({ arch: 'i386' }), base).reason).toBe('arch_unknown')
@@ -263,6 +266,10 @@ test('verify: dropped sessions or a restarted daemon is a failure to check by ha
     expect(await hosts.main(['--version', '1.54.0'], h2.deps)).toBe(1)
     expect(h2.output()).toContain('terminal daemon restarted')
 
+    const oldRunning = harness(happy, { running: '1.53.0' })
+    expect(await hosts.main(['--version', '1.54.0'], oldRunning.deps)).toBe(1)
+    expect(oldRunning.output()).toContain('running app reports 1.53.0')
+
     const notReady = harness(happy, { check: { check: { connected: true, cliManager: '1.54.0', cliManagerSessions: 'no-app' } } })
     expect(await hosts.main(['--version', '1.54.0'], notReady.deps)).toBe(1)
     expect(notReady.output()).toContain('bridge not ready')
@@ -273,6 +280,11 @@ test('already current and this Mac are skipped; a missing release stops before a
     expect(await hosts.main(['--version', '1.54.0'], h.deps)).toBe(0)
     expect(h.output()).toContain('skipped: already on this version')
 
+    const half = harness({ 'mini-a': { probe: [{ stdout: probeOut({ version: '1.54.0' }) }] } }, { running: '1.53.0' })
+    expect(await hosts.main(['--version', '1.54.0'], half.deps)).toBe(1)
+    expect(half.calls().map((c: { step: string }) => c.step)).toEqual(['probe'])
+    expect(half.output()).toContain('the running app is not it')
+
     const self = harness({ 'mini-a': { probe: [{ stdout: probeOut({ uuid: 'LOCAL-UUID' }) }] } })
     expect(await hosts.main(['--version', '1.54.0'], self.deps)).toBe(0)
     expect(self.calls().map((c: { step: string }) => c.step)).toEqual(['probe'])
@@ -281,4 +293,143 @@ test('already current and this Mac are skipped; a missing release stops before a
     const missing = harness(happy, { releaseExists: false })
     expect(await hosts.main(['--version', '1.54.0'], missing.deps)).toBe(1)
     expect(missing.calls()).toEqual([])
+})
+
+// --- the stage and restart scripts, run for real under /bin/sh with fake tools ahead on PATH ---
+
+function plist(version: string): string {
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>\n`
+}
+
+function bundle(at: string, version: string, mark: string): void {
+    fs.mkdirSync(path.join(at, 'Contents', 'MacOS'), { recursive: true })
+    fs.writeFileSync(path.join(at, 'Contents', 'Info.plist'), plist(version))
+    fs.writeFileSync(path.join(at, 'mark'), mark)
+}
+
+function shims(dir: string): string {
+    const bin = path.join(dir, 'bin')
+    fs.mkdirSync(bin, { recursive: true })
+    const tool = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$TOOL_LOG"\n${body}\n`, { mode: 0o755 })
+    tool('curl', 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { shift; : > "$1"; }; shift; done; exit "${FAKE_CURL_EXIT:-0}"')
+    tool('hdiutil', 'if [ "$1" = attach ]; then while [ $# -gt 0 ]; do [ "$1" = -mountpoint ] && { shift; cp -R "$FAKE_DMG_APP" "$1/"; }; shift; done; fi; exit 0')
+    tool('spctl', 'echo "$FAKE_SPCTL" >&2; exit 0')
+    tool('ps', 'printf "%s\\n" "$FAKE_PS_ARGS"')
+    tool('open', 'n=$(cat "$TOOL_LOG.open" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$TOOL_LOG.open"; [ "$n" -le "${FAKE_OPEN_FAILS:-0}" ] && exit 1; exit 0')
+    return bin
+}
+
+function runScript(script: string, env: Record<string, string>) {
+    const result = spawnSync('/bin/sh', ['-s'], { input: script, encoding: 'utf-8', env: { ...process.env, ...env } })
+    return { report: hosts.parseReport(result.stdout), log: fs.existsSync(env.TOOL_LOG) ? fs.readFileSync(env.TOOL_LOG, 'utf-8') : '' }
+}
+
+function stageWorld() {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't680-stage-'))
+    const dmgApp = path.join(home, 'dmg-src', 'CLI Manager.app')
+    bundle(dmgApp, '1.54.0', 'new')
+    const env = { HOME: home, PATH: `${shims(home)}:${process.env.PATH}`, TOOL_LOG: path.join(home, 'tools.log'), FAKE_DMG_APP: dmgApp, FAKE_SPCTL: `${APP}: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: X` }
+    const dir = path.join(home, '.climanager', 'app-updates', '1.54.0-x')
+    return { home, env, dmgApp, dir, script: hosts.stageScript({ version: '1.54.0', url: 'https://example.invalid/x.dmg', dir: '1.54.0-x' }) }
+}
+
+test('stage (real sh): notarized + right version is copied out; anything else leaves nothing staged', () => {
+    const ok = stageWorld()
+    const good = runScript(ok.script, ok.env)
+    expect(good.report.error).toBeUndefined()
+    expect(good.report.spctl).toContain('source=Notarized Developer ID')
+    expect(fs.readFileSync(path.join(ok.dir, 'new', 'CLI Manager.app', 'mark'), 'utf-8')).toBe('new')
+    expect(fs.existsSync(path.join(ok.dir, 'app.dmg'))).toBe(false)
+    expect(good.log).toMatch(/hdiutil attach .*-readonly/)
+    expect(good.log).toMatch(/hdiutil detach/)
+
+    for (const spctl of ['x: rejected\nsource=Unnotarized Developer ID', 'x: accepted\nsource=Developer ID', '']) {
+        const w = stageWorld()
+        const run = runScript(w.script, { ...w.env, FAKE_SPCTL: spctl })
+        expect(run.report.error, spctl).toBe('not_notarized')
+        expect(fs.existsSync(path.join(w.dir, 'new'))).toBe(false)
+        expect(fs.existsSync(path.join(w.dir, 'app.dmg'))).toBe(false)
+    }
+
+    const wrong = stageWorld()
+    bundle(wrong.dmgApp, '1.53.9', 'new')
+    const mismatch = runScript(wrong.script, wrong.env)
+    expect(mismatch.report.error).toBe('version_mismatch')
+    expect(mismatch.report.detail).toBe('1.53.9')
+    expect(fs.existsSync(path.join(wrong.dir, 'new'))).toBe(false)
+
+    const offline = stageWorld()
+    expect(runScript(offline.script, { ...offline.env, FAKE_CURL_EXIT: '22' }).report.error).toBe('download')
+})
+
+function restartWorld() {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 't680-restart-'))
+    const app = path.join(home, 'Applications', 'CLI Manager.app')
+    bundle(app, '1.53.0', 'old')
+    const dir = path.join(home, '.climanager', 'app-updates', '1.54.0-x')
+    bundle(path.join(dir, 'new', 'CLI Manager.app'), '1.54.0', 'new')
+    const victim = spawn('/bin/sleep', ['60'], { stdio: 'ignore' })
+    const bystander = spawn('/bin/sleep', ['60'], { stdio: 'ignore' })
+    const alive = (pid: number) => {
+        try {
+            process.kill(pid, 0)
+            return true
+        } catch {
+            return false
+        }
+    }
+    const env = { HOME: home, PATH: `${shims(home)}:${process.env.PATH}`, TOOL_LOG: path.join(home, 'tools.log'), FAKE_PS_ARGS: `${app}/Contents/MacOS/CLI Manager` }
+    const script = hosts.restartScript({ app, dir: '1.54.0-x', mainPid: victim.pid })
+    const mark = () => fs.readFileSync(path.join(app, 'mark'), 'utf-8')
+    const cleanup = () => [victim, bystander].forEach((p) => p.kill('SIGKILL'))
+    return { app, dir, victim, bystander, alive, env, script, mark, cleanup }
+}
+
+test('restart (real sh): swaps, kills only the main pid, opens; every failure puts the old app back', async () => {
+    const w = restartWorld()
+    try {
+        const run = runScript(w.script, w.env)
+        expect(run.report.error).toBeUndefined()
+        expect(run.report.killed).toBe(String(w.victim.pid))
+        await expect.poll(() => w.alive(w.victim.pid!)).toBe(false)
+        expect(w.alive(w.bystander.pid!)).toBe(true)
+        expect(w.mark()).toBe('new')
+        expect(fs.readFileSync(path.join(w.dir, 'old', 'CLI Manager.app', 'mark'), 'utf-8')).toBe('old')
+        expect(run.report.rollback).toBe(path.join(w.dir, 'old', 'CLI Manager.app'))
+        expect(run.log).toContain(`open -a ${w.app}`)
+    } finally {
+        w.cleanup()
+    }
+
+    const moved = restartWorld()
+    try {
+        const run = runScript(moved.script, { ...moved.env, FAKE_PS_ARGS: `${moved.app}/Contents/MacOS/CLI Manager /x/out/main/ptyDaemon.js` })
+        expect(run.report.error).toBe('pid_changed')
+        expect(moved.alive(moved.victim.pid!)).toBe(true)
+        expect(moved.mark()).toBe('old')
+        expect(fs.readFileSync(path.join(moved.dir, 'rejected-CLI Manager.app', 'mark'), 'utf-8')).toBe('new')
+        expect(run.log).not.toContain('open ')
+    } finally {
+        moved.cleanup()
+    }
+
+    const noOpen = restartWorld()
+    try {
+        const run = runScript(noOpen.script, { ...noOpen.env, FAKE_OPEN_FAILS: '1' })
+        expect(run.report.error).toBe('open')
+        expect(noOpen.mark()).toBe('old')
+        expect(run.log.match(/^open -a /gm)).toHaveLength(2)
+    } finally {
+        noOpen.cleanup()
+    }
+
+    const noNew = restartWorld()
+    try {
+        fs.rmSync(path.join(noNew.dir, 'new'), { recursive: true })
+        expect(runScript(noNew.script, noNew.env).report.error).toBe('move_new')
+        expect(noNew.mark()).toBe('old')
+        expect(noNew.alive(noNew.victim.pid!)).toBe(true)
+    } finally {
+        noNew.cleanup()
+    }
 })
