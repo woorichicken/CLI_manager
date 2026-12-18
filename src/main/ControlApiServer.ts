@@ -10,6 +10,7 @@ import { CRON_MADE_IN_WINDOW, type CronService } from './CronService'
 import type { StatusService } from './statusCommand'
 import type { CronInput } from '../shared/autocron'
 import { handleMcpBody } from './controlApiMcp'
+import { FORWARDED_HEADER } from './RemoteControlApi'
 
 const HOST = '127.0.0.1'
 const MAX_BODY_BYTES = 1024 * 1024
@@ -17,6 +18,8 @@ const TOKEN_BYTES = 24
 const TOKEN_STORE_KEY = 'controlApiToken'
 const DISCOVERY_FILE = 'control-api.json'
 const CALLER_SESSION_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+/** `ANY /v1/hosts/:host/api/<the host's own path>` — a call passed on to CLI Manager on that host. */
+const HOST_API_PATTERN = /^\/v1\/hosts\/([^/]+)\/api(\/.*)?$/
 
 type JsonHandler = (ctx: RequestContext) => Promise<unknown> | unknown
 
@@ -40,6 +43,8 @@ class Created {
     constructor(readonly value: unknown) {}
 }
 const created = (value: unknown): Created => new Created(value)
+
+const OPEN_FILTER_WORDS = new Set(['1', 'true', '0', 'false'])
 
 function route(method: string, template: string, handler: JsonHandler): Route {
     const keys: string[] = []
@@ -272,13 +277,39 @@ export class ControlApiServer {
             const url = new URL(req.url ?? '/', `http://${HOST}`)
             const method = req.method ?? 'GET'
             const caller = parseCaller(req.headers[CALLER_SESSION_HEADER])
+            const forwarded = req.headers[FORWARDED_HEADER.toLowerCase()] !== undefined
             if (caller) this.options.service.noteCaller(caller)
+
+            const hostApi = HOST_API_PATTERN.exec(url.pathname)
+            if (hostApi) {
+                let ref: string
+                try {
+                    ref = decodeURIComponent(hostApi[1])
+                } catch {
+                    return fail(400, 'bad_path', 'A path segment has a broken %-escape')
+                }
+                const raw = await this.readRawBody(req)
+                const contentType = req.headers['content-type']
+                const answer = await this.options.service.forwardToHost(ref, {
+                    method,
+                    path: `${hostApi[2] ?? ''}${url.search}`,
+                    body: raw.length ? raw : undefined,
+                    contentType: typeof contentType === 'string' ? contentType : undefined,
+                    client: sanitizeClient(req.headers['x-client-name'], 'api'),
+                    signal: abort.signal,
+                    forwarded
+                })
+                if (res.headersSent || res.writableEnded) return
+                res.writeHead(answer.status, { ...answer.headers, 'Content-Length': String(answer.body.length) })
+                res.end(answer.body)
+                return
+            }
 
             if (url.pathname === '/mcp') {
                 if (method !== 'POST') return send(405, undefined, { Allow: 'POST' })
                 const raw = await this.readBody(req)
                 const client = sanitizeClient(req.headers['x-client-name'], 'mcp')
-                const response = await handleMcpBody(this.options.service, raw, this.options.appVersion, client, abort.signal, caller)
+                const response = await handleMcpBody(this.options.service, raw, this.options.appVersion, client, abort.signal, caller, forwarded)
                 return response === null ? send(202) : send(200, response)
             }
 
@@ -329,7 +360,11 @@ export class ControlApiServer {
         }
     }
 
-    private readBody(req: http.IncomingMessage): Promise<string> {
+    private async readBody(req: http.IncomingMessage): Promise<string> {
+        return (await this.readRawBody(req)).toString('utf-8')
+    }
+
+    private readRawBody(req: http.IncomingMessage): Promise<Buffer> {
         return new Promise((resolve, reject) => {
             const chunks: Buffer[] = []
             let size = 0
@@ -342,7 +377,7 @@ export class ControlApiServer {
                 }
                 chunks.push(chunk)
             })
-            req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')))
+            req.on('end', () => resolve(Buffer.concat(chunks)))
             req.on('error', reject)
         })
     }
@@ -477,6 +512,23 @@ export class ControlApiServer {
                 }
                 return service.setSessionLabels(params.id, { role: body.role, tags: body.tags })
             }),
+            route('POST', '/v1/sessions/:id/bot', ({ params, body }) => {
+                if (!('bot' in body)) throw new ControlApiError(400, 'bad_request', 'Give bot: null to clear it.')
+                return service.setSessionBot(params.id, body.bot)
+            }),
+            route('GET', '/v1/bots', () => service.listBots()),
+            route('POST', '/v1/bots', ({ body }) => created(service.createBot(body))),
+            route('POST', '/v1/bots/:name/wake', ({ params, body, client, caller }) => service.wakeBot(params.name, body.prompt, { client, caller })),
+            route('POST', '/v1/bots/:name/open', ({ params, client, caller }) => service.openBot(params.name, { client, caller })),
+            route('GET', '/v1/bots/:name/memory', ({ params }) => service.botMemory(params.name)),
+            route('POST', '/v1/bots/:name/memory/tidy', ({ params, body, query }) => {
+                const dry = query.get('dry')
+                if (dry !== null && dry !== '1' && dry !== '0' && dry !== 'true' && dry !== 'false') {
+                    throw new ControlApiError(400, 'bad_request', 'dry is 1 or 0.')
+                }
+                return service.tidyBotMemory(params.name, { ...('draft' in body ? { draft: body.draft } : {}), dry: dry === '1' || dry === 'true' })
+            }),
+            route('POST', '/v1/bots/:name/memory/undo', ({ params }) => service.undoBotMemoryTidy(params.name)),
             route('POST', '/v1/sessions/:id/release', ({ params }) => {
                 service.releaseSession(params.id)
                 return { ok: true }
@@ -594,11 +646,35 @@ export class ControlApiServer {
                 return { ok: true }
             }),
             route('POST', '/v1/checklists/:checklist/items', ({ params, body }) =>
-                service.addChecklistItems(params.checklist, body.items ?? body.text)
+                service.addChecklistItems(
+                    params.checklist,
+                    body.items ?? (typeof body.text === 'string' ? { text: body.text, assignee: body.assignee, doneMeans: body.doneMeans } : body.text)
+                )
             ),
-            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body }) => ({
-                checklist: service.updateChecklistItem(params.checklist, params.item, { text: body.text, done: body.done })
+            route('POST', '/v1/checklists/:checklist/items/:item', ({ params, body, caller }) => ({
+                checklist: service.updateChecklistItem(
+                    params.checklist,
+                    params.item,
+                    { text: body.text, done: body.done, assignee: body.assignee, status: body.status, doneMeans: body.doneMeans, wait: body.wait, ask: body.ask },
+                    caller
+                )
             })),
+            route('POST', '/v1/checklists/:checklist/items/:item/answer', ({ params, body, client, caller }) => {
+                service.answerChecklistItem(params.checklist, params.item, body.text, client, { itemId: body.itemId, askId: body.askId })
+                const { wake } = service.startWakeAfterAnswer(params.checklist, typeof body.itemId === 'string' ? body.itemId : params.item, client, caller)
+                return { checklist: service.getChecklist(params.checklist), wake }
+            }),
+            route('GET', '/v1/checklist-items', ({ query }) => {
+                const open = query.get('open')
+                if (open !== null && !OPEN_FILTER_WORDS.has(open)) {
+                    throw new ControlApiError(400, 'bad_request', 'open must be 1, true, 0 or false')
+                }
+                return service.listChecklistItems({
+                    assignee: query.get('assignee') ?? undefined,
+                    status: query.get('status') ?? undefined,
+                    open: open === '1' || open === 'true'
+                })
+            }),
             route('DELETE', '/v1/checklists/:checklist/items/:item', ({ params }) => ({
                 checklist: service.removeChecklistItem(params.checklist, params.item)
             })),
@@ -623,7 +699,7 @@ export class ControlApiServer {
         }
         const input = (body: Record<string, unknown>): CronInput => ({
             name: body.name, schedule: body.schedule, mode: body.mode, agent: body.agent, template: body.template,
-            cwd: body.cwd, loopProjectId: body.loopProjectId, prompt: body.prompt, missed: body.missed, enabled: body.enabled
+            cwd: body.cwd, loopProjectId: body.loopProjectId, bot: body.bot, task: body.task, prompt: body.prompt, missed: body.missed, enabled: body.enabled
         })
         return [
             route('GET', '/v1/crons', () => crons().state()),

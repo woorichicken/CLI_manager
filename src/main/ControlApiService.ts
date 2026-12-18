@@ -12,6 +12,7 @@ import {
     type RemoteHostInputError
 } from '../shared/remoteHosts'
 import type { RemoteHostResult } from './RemoteHostStore'
+import { REMOTE_API_METHODS, RemoteApiError, remoteApiPath, type RemoteApiRequest, type RemoteApiResponse } from './RemoteControlApi'
 import { wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 import { newSessionOpensInChat } from '../shared/agentCommand'
 import { applySessionLabels, matchesSessionLabels, parseSessionWorkRole, SESSION_WORK_ROLES, type SessionWorkRole } from '../shared/sessionLabels'
@@ -29,6 +30,9 @@ import { v4 as uuidv4 } from 'uuid'
 import {
     AgentStatusUpdate,
     Checklist,
+    ChecklistAnswerWake,
+    ChecklistAssignee,
+    ChecklistItem,
     InboxRequest,
     LoopState,
     UsageSnapshot,
@@ -61,8 +65,14 @@ import {
 } from './NoticeStore'
 import type { NoticeSessionView, NoticeTarget, NoticeView } from '../shared/types'
 import { isApiMessage } from './ApiInputLog'
-import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText, isComplete } from './ChecklistStore'
+import { ChecklistStatus, ChecklistStore, checkChecklistInput, checkNewItems, cleanText, isComplete, sameAnswer, type AnswerRef, type ItemFilter } from './ChecklistStore'
+import { WORK_ERROR_STATUS, checkAnswer, checkItemWork, type WorkCheck } from './checklistItemWork'
+import { BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong, isItemClosed, itemAnsweredLine, itemState, parseAssignee, parseItemState, sameAssignee, withBotPreamble, type BotOpenResult, type BotView, type BotWakeResult, type ItemState } from '../shared/bots'
+import type { BotService } from './BotService'
+import type { BotTidyResult, BotUndoResult } from './botMemory'
+import type { BotMemoryView } from '../shared/botMemoryTidy'
 import { hookSaysRunning } from './hookRunning'
+import { briefSkips } from './threadBrief'
 import { BrowserError, type BrowserService } from './browser/BrowserService'
 import { openerLabel, type BrowserHolder, type BrowserOpener, type BrowserTab } from '../shared/browser'
 import { applySettingsPatch, settingKeysView, settingValues, SETTINGS_ELSEWHERE, type SettingKeyView } from './settingsApi'
@@ -196,6 +206,8 @@ export interface ApiSession {
     memoPages: string[]
     role: SessionWorkRole | null
     tags: string[]
+    /** The bot this session is (decision 0027), or null. */
+    bot: string | null
 }
 
 export interface ApiSessionFolder {
@@ -371,6 +383,12 @@ export interface OpenSessionInput {
     fromOtherMac?: TerminalSession['fromOtherMac']
     /** Internal: another Mac's own session, shown from its daemon (decision 0024, slice 3b). Not with `host`. */
     hostSession?: RemoteTarget
+    /** Internal (BotService): the session is this bot's (TerminalSession.bot). */
+    bot?: string
+    /** Internal (BotService): a new conversation opened with nothing typed — TerminalSession.botPreamble. */
+    botPreamble?: boolean
+    /** Internal (BotService): the first prompt goes by SendInputInput's refuseDraft and stillWanted. */
+    promptGuard?: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>
 }
 
 export interface OpenSessionResult {
@@ -381,6 +399,8 @@ export interface OpenSessionResult {
     terminalStarted: boolean
     promptSent: boolean
     note?: string
+    /** Set only with promptGuard: the refusal that kept the first message from being typed. */
+    promptRefused?: { status: number; code: string; message: string }
 }
 
 export interface SendInputInput {
@@ -390,6 +410,18 @@ export interface SendInputInput {
     force?: boolean
     client?: string
     caller?: string
+    /** Internal (bots): refuse with 409 input_busy while the input box holds text — the Chat's and notices' rule. */
+    refuseDraft?: boolean
+    /** Internal (bots): asked right before the text is typed; false → 409 superseded and nothing is typed. */
+    stillWanted?: () => boolean
+    /**
+     * Internal (bot sessions): the text may carry the bot preamble. Decided in the session's typing lane: when the
+     * session still owes it (TerminalSession.botPreamble) the preamble goes in front and the mark is taken; a refusal
+     * or an unsubmitted message gives it back. Whoever types first into a new bot conversation carries it.
+     */
+    botPreamble?: boolean
+    /** Internal (bot sessions): typed instead of `text` when no preamble goes — a thread's first message with its brief. */
+    otherwise?: string
 }
 
 export interface WaitInput {
@@ -441,6 +473,31 @@ export interface ApiChecklistItem {
     text: string
     done: boolean
     doneAt: string | null
+    /** planned · working · waiting · needs_you · done · canceled */
+    status: ItemState
+    assignee:
+        | { kind: 'bot'; name: string }
+        | { kind: 'session'; id: string; name: string | null; closed: boolean }
+        | null
+    doneMeans: string | null
+    wait: string | null
+    ask: { id: string | null; text: string; replies: string[]; at: string; by: string | null; byName: string | null } | null
+    answer: { text: string; at: string; client: string; wake: ApiItemWake | null } | null
+    updatedAt: string | null
+}
+
+/** What came of telling an item's assignee about its answer (ChecklistAnswerWake, times as ISO). */
+export interface ApiItemWake {
+    status: 'pending' | 'typed' | 'opened' | 'resumed' | 'failed'
+    sessionId: string | null
+    note: string | null
+    at: string
+}
+
+/** An item in the list across checklists, with the checklist it is on. */
+export interface ApiChecklistItemRef extends ApiChecklistItem {
+    checklistId: string
+    checklistTitle: string
 }
 
 export interface ApiChecklist {
@@ -451,6 +508,8 @@ export interface ApiChecklist {
     due: string | null
     overdue: boolean
     done: number
+    /** Items canceled: closed without being done. */
+    canceled: number
     total: number
     complete: boolean
     items: ApiChecklistItem[]
@@ -459,6 +518,16 @@ export interface ApiChecklist {
     createdByName: string | null
     createdAt: string
     updatedAt: string
+}
+
+export interface ItemEditInput {
+    text?: unknown
+    done?: unknown
+    assignee?: unknown
+    status?: unknown
+    doneMeans?: unknown
+    wait?: unknown
+    ask?: unknown
 }
 
 export interface CreateChecklistInput {
@@ -526,6 +595,8 @@ export interface ControlApiDeps {
         remove(id: string): boolean
     }
     checkRemoteHost?: (destination: string) => Promise<RemoteHostCheckResult>
+    /** CLI Manager's Control API on another Mac, over ssh to its destination; `label` is the entry's name. */
+    remoteApi?: (destination: string, label: string, request: RemoteApiRequest) => Promise<RemoteApiResponse>
     /** This Mac's «Sessions from other Macs» switch (decision 0024). */
     sessionsFromOtherMacs?: { get(): { enabled: boolean }; set(enabled: boolean): { enabled: boolean } }
     /** Settings › Agents «Claude account on this Mac» (decision 0021): a name, never a token. */
@@ -537,6 +608,10 @@ export interface ControlApiDeps {
     usage?: () => UsageSnapshot
     conversationSnapshot?: (sessionId: string, limit: number) => Promise<ConversationSnapshot>
     plugins?: () => ControlApiPlugins | null
+    /** Bots (decision 0027): their homes, the bot mark on sessions and the one way to wake one. */
+    bots?: () => BotService | null
+    /** A bot session's conversation already holds the person's words (ConversationService.holdsPersonWords). */
+    botConversationStarted?: (sessionId: string) => boolean
     /** An agent the session runs before its conversation is stored: a Codex awaiting its first message (index.ts). */
     pendingAgent?: (sessionId: string) => string | undefined
 }
@@ -582,6 +657,8 @@ export interface ControlApiStore {
 export class ControlApiService {
     private readonly lastEscapeAt = new Map<string, number>()
     private readonly typingLanes = new Map<string, Promise<void>>()
+    /** Bot sessions whose preamble is being typed: the stored mark stays until the message is seen submitted. */
+    private readonly preambleClaims = new Set<string>()
 
     private inTypingLane<T>(terminalId: string, work: () => Promise<T>): Promise<T> {
         const previous = this.typingLanes.get(terminalId) ?? Promise.resolve()
@@ -1026,7 +1103,9 @@ export class ControlApiService {
             ...(input.aiMark === false ? {} : { aiControl: { client: input.client, since: Date.now() } }),
             ...(input.fromOtherMac ? { fromOtherMac: input.fromOtherMac } : {}),
             ...(sessionFolder ? { sessionFolderId: sessionFolder.id } : {}),
-            ...(input.hidden ? { hidden: true } : {})
+            ...(input.hidden ? { hidden: true } : {}),
+            ...(input.bot ? { bot: input.bot } : {}),
+            ...(input.bot && input.botPreamble ? { botPreamble: true } : {})
         }
         applySessionLabels(session, { role, tags: input.tags })
         if (madeSessionFolder) this.deps.broadcast(SESSION_FOLDERS_CHANNEL, this.deps.sessionFolders.list())
@@ -1091,10 +1170,19 @@ export class ControlApiService {
                 )
             } else {
                 const typedAt = Date.now()
-                const submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true })
+                let submitted = false
+                let refused: string | undefined
+                try {
+                    submitted = await this.typeAndSubmit(session.id, { text: input.prompt, submit: true, ...(input.promptGuard ?? {}), ...(input.bot ? { botPreamble: true } : {}) })
+                } catch (error) {
+                    if (!input.promptGuard || !(error instanceof ControlApiError)) throw error
+                    refused = `${error.code}: ${error.message}`
+                    result.promptRefused = { status: error.status, code: error.code, message: error.message }
+                }
                 if (submitted) this.deps.noteApiInput?.(session.id, input.prompt, { caller: input.caller, client: input.client }, typedAt)
                 result.promptSent = submitted
-                if (!submitted) {
+                if (refused) addNote(`The prompt was not sent — ${refused}`)
+                else if (!submitted) {
                     addNote(
                         'The prompt was typed but is still in the input box after pressing Enter three times. ' +
                         'Read the screen and press enter with send_input keys.'
@@ -1188,8 +1276,14 @@ export class ControlApiService {
         return { ...this.describe(workspace, session), ...(submitted ? {} : { submitted: false as const }) }
     }
 
-    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string): Promise<boolean> {
-        return this.typeAndSubmit(sessionId, { text, submit: true }, allowed, (id) => this.deps.mirror.asksQuestion(id), agent)
+    async typeForChat(sessionId: string, text: string, allowed?: () => boolean, agent?: string, options: { botPreamble?: boolean; otherwise?: string } = {}): Promise<boolean> {
+        return this.typeAndSubmit(
+            sessionId,
+            { text, submit: true, ...(options.botPreamble ? { botPreamble: true, ...(options.otherwise !== undefined ? { otherwise: options.otherwise } : {}) } : {}) },
+            allowed,
+            (id) => this.deps.mirror.asksQuestion(id),
+            agent
+        )
     }
 
     async typeIntoLoop(terminalId: string, text: string, agent?: string): Promise<LoopTypeResult> {
@@ -1272,24 +1366,41 @@ export class ControlApiService {
                         'Read the screen and answer with keys, or pass force: true to type text anyway.'
                 )
             }
+            this.refuseUnwanted(sessionId, input, agent)
         }
+        this.refuseUnwanted(sessionId, { stillWanted: input.stillWanted }, agent)
 
         let submitted = true
         if (input.text !== undefined) {
             const submit = input.submit !== false
-            const text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
-            const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
-            if (text.length > 0) {
-                await this.settleAfterEscape(sessionId)
-                stillAllowed()
-                this.write(sessionId, this.encodeText(sessionId, text))
+            let text = submit ? input.text.replace(/[\r\n]+$/, '') : input.text
+            const bot = input.botPreamble && submit ? this.botOwingPreamble(sessionId, text) : null
+            if (bot) {
+                text = withBotPreamble(bot, text)
+                if (text.length > MAX_TEXT_LENGTH) throw new ControlApiError(413, BOT_PREAMBLE_TOO_LONG_CODE, botPreambleTooLong(text.length - MAX_TEXT_LENGTH))
+                this.preambleClaims.add(sessionId)
+            } else if (input.botPreamble && submit && input.otherwise !== undefined) {
+                text = input.otherwise
             }
-            if (submit) {
-                await sleep(submitDelay(text.length))
-                stillAllowed()
-                this.write(sessionId, '\r')
-                if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
+            try {
+                const placeholdersBefore = text.length > 0 && submit ? await this.pastePlaceholders(sessionId, agent) : 0
+                if (text.length > 0) {
+                    await this.settleAfterEscape(sessionId)
+                    if (input.refuseDraft && !input.force) await this.deps.mirror.flush(sessionId)
+                    stillAllowed()
+                    this.refuseUnwanted(sessionId, input.force ? { stillWanted: input.stillWanted } : input, agent)
+                    this.write(sessionId, this.encodeText(sessionId, text))
+                }
+                if (submit) {
+                    await sleep(submitDelay(text.length))
+                    stillAllowed()
+                    this.write(sessionId, '\r')
+                    if (text.length > 0) submitted = await this.confirmSubmitted(sessionId, text, stillAllowed, placeholdersBefore, agent)
+                }
+            } finally {
+                if (bot) this.preambleClaims.delete(sessionId)
             }
+            if (bot && submitted) this.settleBotPreamble(sessionId)
         }
 
         for (const key of keys) {
@@ -1301,6 +1412,20 @@ export class ControlApiService {
         }
 
         return submitted
+    }
+
+    /** refuseDraft: text left in the input box → 409 input_busy. stillWanted false → 409 superseded. Reads the mirror as flushed. */
+    private refuseUnwanted(sessionId: string, input: Pick<SendInputInput, 'refuseDraft' | 'stillWanted'>, agent?: string): void {
+        if (input.refuseDraft) {
+            const box = this.promptBox(sessionId, agent)
+            const tool = agent ?? this.findSession(sessionId)?.session.cliToolName
+            if (box?.typed.trim() || (box?.clipped === true && tool !== 'codex' && tool !== 'opencode')) {
+                throw new ControlApiError(409, 'input_busy', 'The input box already has text someone was typing. Send or clear it first, so the two do not mix.')
+            }
+        }
+        if (input.stillWanted && !input.stillWanted()) {
+            throw new ControlApiError(409, 'superseded', 'A newer request replaced this one before it was typed.')
+        }
     }
 
     private write(sessionId: string, data: string): void {
@@ -1559,6 +1684,172 @@ export class ControlApiService {
             return this.describe(workspace, session)
         }
         throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+    }
+
+    /** Writes the bot mark (BotService checks the name and that the bot has no other session). */
+    assignSessionBot(sessionId: string, bot: string | null): void {
+        const workspaces = this.workspaces()
+        for (const workspace of workspaces) {
+            const session = workspace.sessions.find((s) => s.id === sessionId)
+            if (!session) continue
+            if ((session.bot ?? null) === bot) return
+            if (bot) session.bot = bot
+            else delete session.bot
+            this.deps.store.set('workspaces', workspaces)
+            this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            return
+        }
+        throw new ControlApiError(404, 'not_found', `No session with id ${sessionId}. It may have been closed.`)
+    }
+
+    /**
+     * The bot whose preamble `text` carries now, or null: the session owes it, none is being typed, the text is not a
+     * `/` command or `!` line, and the conversation holds none of the person's words yet — typed in the terminal they
+     * were its first message: then the mark goes and the conversation is kept as the bot's last.
+     */
+    private botOwingPreamble(sessionId: string, text: string): string | null {
+        const session = this.findSession(sessionId)?.session
+        if (!session?.bot || !session.botPreamble || this.preambleClaims.has(sessionId)) return null
+        if (this.deps.botConversationStarted?.(sessionId)) {
+            this.settleBotPreamble(sessionId)
+            return null
+        }
+        return !text.trim() || briefSkips(text) ? null : session.bot
+    }
+
+    /** The preamble went (or is no longer owed): deletes TerminalSession.botPreamble and keeps the conversation in the bot's home. */
+    private settleBotPreamble(sessionId: string): void {
+        const workspaces = this.workspaces()
+        for (const workspace of workspaces) {
+            const session = workspace.sessions.find((s) => s.id === sessionId)
+            if (!session) continue
+            if (session.botPreamble) {
+                delete session.botPreamble
+                this.deps.store.set('workspaces', workspaces)
+                this.emit({ type: 'updated', workspaceId: workspace.id, sessionId, session: { ...session } })
+            }
+            this.deps.bots?.()?.noteSession(session)
+            return
+        }
+    }
+
+    private botService(): BotService {
+        const bots = this.deps.bots?.()
+        if (!bots) throw new ControlApiError(503, 'unavailable', 'Bots are not available in this build.')
+        return bots
+    }
+
+    listBots(): { root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> } {
+        return this.botService().list()
+    }
+
+    createBot(body: { name?: unknown; soul?: unknown; command?: unknown }): { bot: BotView } {
+        return { bot: this.botService().create({ name: body.name, soul: body.soul, command: body.command }) }
+    }
+
+    wakeBot(name: unknown, prompt: unknown, origin: { client: string; caller?: string }): Promise<BotWakeResult> {
+        return this.botService().wake(name, prompt, 'api', origin)
+    }
+
+    openBot(name: unknown, origin: { client: string; caller?: string }): Promise<BotOpenResult> {
+        return this.botService().open(name, origin)
+    }
+
+    botMemory(name: string): { memory: BotMemoryView } {
+        return { memory: this.botService().memory(name) }
+    }
+
+    tidyBotMemory(name: string, input: { draft?: unknown; dry?: boolean }): Promise<BotTidyResult> {
+        return this.botService().tidyMemory(name, input)
+    }
+
+    undoBotMemoryTidy(name: unknown): Promise<BotUndoResult> {
+        return this.botService().undoMemoryTidy(name)
+    }
+
+    async setSessionBot(sessionId: string, bot: unknown): Promise<ApiSession> {
+        await this.botService().setSessionBot(sessionId, bot)
+        return this.getSession(sessionId)
+    }
+
+    /**
+     * After an answer: tells the item's assignee — a bot is woken (wakeBot), a session gets the same line typed
+     * (the Control API's input rules). Returns at once: `wake` is `pending` (null when the item has no assignee)
+     * and `done` settles with the outcome. Both are kept on the answer (`answer.wake`); a failed wake never undoes
+     * the answer. Callers do not wait — opening a bot's session can take a minute.
+     */
+    startWakeAfterAnswer(ref: string, itemRef: unknown, client: string, caller?: string): { wake: ApiItemWake | null; done: Promise<ApiItemWake | null> } {
+        const target = this.requireChecklist(ref)
+        const itemId = this.requireItem(target, itemRef)
+        const index = target.items.findIndex((i) => i.id === itemId)
+        const item = target.items[index]
+        if (!item?.assignee || !item.answer) return { wake: null, done: Promise.resolve(null) }
+        const pending: ChecklistAnswerWake = { status: 'pending', at: Date.now() }
+        this.deps.checklists.noteAnswerWake(target.id, itemId, pending, { id: item.answer.id, at: item.answer.at })
+        const done = this.finishWakeAfterAnswer(target.id, itemId, item, index + 1, client, caller).catch((error) => {
+            console.warn('[bots] wake after answer:', error)
+            return null
+        })
+        return { wake: this.describeWake(pending), done }
+    }
+
+    /** startWakeAfterAnswer, waited for (tests and callers that want the outcome). */
+    wakeAfterAnswer(ref: string, itemRef: unknown, client: string, caller?: string): Promise<ApiItemWake | null> {
+        return this.startWakeAfterAnswer(ref, itemRef, client, caller).done
+    }
+
+    private describeWake(wake: ChecklistAnswerWake): ApiItemWake {
+        return { status: wake.status, sessionId: wake.sessionId ?? null, note: wake.note ?? null, at: new Date(wake.at).toISOString() }
+    }
+
+    /**
+     * Read again by the item's id right before typing: it still holds this answer (not answered again, cleared or
+     * deleted), still has the same assignee and state, and still sits at number `n` — the line names "Item #n" and
+     * goes to that assignee, so a removed item above or a new assignee makes it stale.
+     */
+    private answerIsCurrent(checklistId: string, itemId: string, answer: AnswerRef, sent?: { n: number; assignee: ChecklistAssignee; state: ItemState }): boolean {
+        const items = this.deps.checklists.get(checklistId)?.items ?? []
+        const index = items.findIndex((i) => i.id === itemId)
+        const now = items[index]
+        if (!now?.answer || !sameAnswer(now.answer, answer)) return false
+        if (!sent) return true
+        return index + 1 === sent.n && !!now.assignee && sameAssignee(now.assignee, sent.assignee) && itemState(now) === sent.state
+    }
+
+    /**
+     * A newer answer to the same item makes this one's wake stale: it is dropped before its turn and checked again
+     * right before anything is typed (stillWanted), so the assignee gets the newest answer only.
+     */
+    private async finishWakeAfterAnswer(checklistId: string, itemId: string, item: ChecklistItem, n: number, client: string, caller?: string): Promise<ApiItemWake | null> {
+        if (!item.assignee || !item.answer) return null
+        const line = itemAnsweredLine(n, item.text, item.answer.text)
+        const answer: AnswerRef = { id: item.answer.id, at: item.answer.at }
+        const sent = { n, assignee: item.assignee, state: itemState(item) }
+        const stillWanted = (): boolean => this.answerIsCurrent(checklistId, itemId, answer, sent)
+        let wake: ChecklistAnswerWake
+        try {
+            if (item.assignee.kind === 'bot') {
+                const result = await this.botService().wake(item.assignee.name, line, 'answer', { client, ...(caller ? { caller } : {}) }, { stillWanted })
+                wake = { status: result.status, sessionId: result.sessionId, ...(result.note ? { note: result.note } : {}), at: Date.now() }
+                if (!result.promptSent) wake = { ...wake, status: 'failed', note: result.note ?? 'The answer was not typed.' }
+            } else {
+                const sessionId = item.assignee.id
+                if (!this.hasSession(sessionId)) {
+                    wake = { status: 'failed', sessionId, note: 'The assignee session is closed.', at: Date.now() }
+                } else {
+                    const submitted = await this.typeAndSubmit(sessionId, { text: line, submit: true, refuseDraft: true, stillWanted })
+                    if (submitted) this.deps.noteApiInput?.(sessionId, line, { caller, client }, Date.now())
+                    wake = submitted
+                        ? { status: 'typed', sessionId, at: Date.now() }
+                        : { status: 'failed', sessionId, note: 'The line is in the input box but was not submitted.', at: Date.now() }
+                }
+            }
+        } catch (error) {
+            const note = error instanceof ControlApiError ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error)
+            wake = { status: 'failed', ...(item.assignee.kind === 'session' ? { sessionId: item.assignee.id } : {}), note, at: Date.now() }
+        }
+        this.deps.checklists.noteAnswerWake(checklistId, itemId, wake, answer)
+        return this.describeWake(wake)
     }
 
     checkRole(value: unknown): SessionWorkRole | null {
@@ -1854,6 +2145,35 @@ export class ControlApiService {
         return { host: toApiRemoteHost(entry), check: await this.deps.checkRemoteHost(destination) }
     }
 
+    /**
+     * `ANY /v1/hosts/:host/api/<path>` and MCP `host_api`: a call to the Control API of CLI Manager on a host in
+     * Settings › Remote hosts. Only an entry that is on; a destination in no entry is refused (unlike open_session's
+     * `host`). Refusals here run no ssh.
+     */
+    async forwardToHost(ref: string, input: { method: string; path: unknown; body?: Buffer; contentType?: string; client: string; signal?: AbortSignal; forwarded?: boolean }): Promise<RemoteApiResponse> {
+        if (input.forwarded) {
+            throw new ControlApiError(403, 'forwarded_call', 'This call was passed on from another Mac; it is not passed on again. Call that host from the Mac that has it in its list.')
+        }
+        const entry = findRemoteHost(this.deps.remoteHosts?.() ?? [], ref)
+        if (!entry) throw new ControlApiError(404, 'unknown_host', `No host "${ref}" in Settings › Remote hosts.`)
+        if (!entry.enabled) throw new ControlApiError(409, 'host_disabled', `The host "${entry.name}" is turned off in Settings › Remote hosts.`)
+        const destination = remoteHostDestination(entry.target)
+        if (!destination) throw new ControlApiError(409, 'bad_remote', 'The host entry does not hold a valid ssh destination.')
+        const method = input.method.toUpperCase()
+        if (!REMOTE_API_METHODS.has(method)) throw new ControlApiError(400, 'bad_method', `${input.method} is not forwarded: use GET, POST, PATCH, PUT or DELETE.`)
+        const path = remoteApiPath(input.path)
+        if (!path) {
+            throw new ControlApiError(400, 'bad_path', "The path on the host must be one of its REST routes, /v1/… — not /mcp or /v1/hosts/…/api, which would pass the call on again.")
+        }
+        if (!this.deps.remoteApi) throw new ControlApiError(503, 'unavailable', 'Calling another Mac\'s API is not available in this build.')
+        try {
+            return await this.deps.remoteApi(destination, entry.name, { method, path, body: input.body, contentType: input.contentType, client: input.client, signal: input.signal })
+        } catch (error) {
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message, error.details)
+            throw error
+        }
+    }
+
     listNotices(options: { session?: string } = {}): { notices: ApiNotice[] } {
         const store = this.noticeStore()
         const sessions = this.noticeSessionList()
@@ -2043,14 +2363,15 @@ export class ControlApiService {
     createChecklist(input: CreateChecklistInput): { checklist: ApiChecklist; created: boolean } {
         const check = checkChecklistInput(input, { requireTitle: true })
         if (!check.ok) throw new ControlApiError(400, 'bad_request', check.message)
-        const items = input.items === undefined ? { ok: true as const, texts: [] } : checkItemTexts(input.items)
+        const items = input.items === undefined ? { ok: true as const, items: [] } : checkNewItems(input.items)
         if (!items.ok) throw new ControlApiError(400, 'bad_request', items.message)
+        for (const item of items.items) this.requireAssignee(item.assignee)
         const workspaceId = this.projectOf(input.project)
         const result = this.deps.checklists.create({
             title: check.title!,
             ...(check.due ? { due: check.due } : {}),
             ...(workspaceId ? { workspaceId } : {}),
-            items: items.texts,
+            items: items.items,
             client: input.client,
             ...(input.caller && this.hasSession(input.caller) ? { createdBy: input.caller } : {})
         })
@@ -2076,16 +2397,21 @@ export class ControlApiService {
     }
 
     addChecklistItems(ref: string, itemsInput: unknown): { checklist: ApiChecklist; added: number } {
-        const items = checkItemTexts(itemsInput)
+        const items = checkNewItems(itemsInput)
         if (!items.ok) throw new ControlApiError(400, 'bad_request', items.message)
-        if (items.texts.length === 0) throw new ControlApiError(400, 'bad_request', 'items is empty')
+        if (items.items.length === 0) throw new ControlApiError(400, 'bad_request', 'items is empty')
+        for (const item of items.items) this.requireAssignee(item.assignee)
         const target = this.requireChecklist(ref)
-        const result = this.deps.checklists.addItems(target.id, items.texts)
+        const result = this.deps.checklists.addItems(target.id, items.items)
         if (!result) throw this.tooMany()
         return { checklist: this.describeChecklist(result.checklist), added: result.added }
     }
 
-    updateChecklistItem(ref: string, itemRef: unknown, input: { text?: unknown; done?: unknown }): ApiChecklist {
+    /**
+     * Text, done, and the work fields of one item: assignee ("bot:<name>" / "session:<id>" / null),
+     * status, doneMeans, wait and ask (needs_you). `caller` is recorded as who asked.
+     */
+    updateChecklistItem(ref: string, itemRef: unknown, input: ItemEditInput, caller?: string): ApiChecklist {
         const target = this.requireChecklist(ref)
         const itemId = this.requireItem(target, itemRef)
         const patch: { text?: string; done?: boolean } = {}
@@ -2097,8 +2423,84 @@ export class ControlApiService {
             if (typeof input.done !== 'boolean') throw new ControlApiError(400, 'bad_request', 'done must be true or false')
             patch.done = input.done
         }
-        if (Object.keys(patch).length === 0) throw new ControlApiError(400, 'bad_request', 'Send text or done.')
-        return this.describeChecklist(this.deps.checklists.updateItem(target.id, itemId, patch) ?? target)
+        const work = checkItemWork(input)
+        if (!work.ok) throw this.workError(work)
+        const hasWork = Object.keys(work.patch).length > 0
+        const status = work.patch.status
+        // Only the state can conflict: done says done or not, status says which state — they must agree.
+        if (patch.done !== undefined && status !== undefined && patch.done !== (status === 'done')) {
+            throw new ControlApiError(400, 'bad_request', `done: ${patch.done} and status: ${status} say different things — send one.`)
+        }
+        if (Object.keys(patch).length === 0 && !hasWork) {
+            throw new ControlApiError(400, 'bad_request', 'Send text, done, assignee, status, doneMeans, wait or ask.')
+        }
+        this.requireAssignee(work.patch.assignee)
+        const asker = caller && this.hasSession(caller) ? caller : undefined
+        const result = this.deps.checklists.setItemWork(target.id, itemId, work.patch, asker, Date.now(), patch)
+        if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
+        if (!result.ok) throw this.workError(result)
+        return this.describeChecklist(result.checklist)
+    }
+
+    /** The user's (or a lead's) answer to a needs_you item: the item goes back to working. */
+    answerChecklistItem(ref: string, itemRef: unknown, text: unknown, client: string, expect: { itemId?: unknown; askId?: unknown } = {}): ApiChecklist {
+        const answer = checkAnswer(text)
+        if (!answer.ok) throw this.workError(answer)
+        for (const key of ['itemId', 'askId'] as const) {
+            if (expect[key] !== undefined && (typeof expect[key] !== 'string' || !expect[key])) {
+                throw new ControlApiError(400, 'bad_request', `${key} must be a non-empty string`)
+            }
+        }
+        const target = this.requireChecklist(ref)
+        const itemId = this.requireItem(target, itemRef)
+        // A number names whatever item is at that place now: an item removed above moves the rest up.
+        if (expect.itemId !== undefined && expect.itemId !== itemId) {
+            throw new ControlApiError(409, 'item_changed', `Item ${String(itemRef)} of "${target.title}" is another item now — read the checklist again.`)
+        }
+        const result = this.deps.checklists.answerItem(target.id, itemId, answer.text, client, Date.now(), expect.askId as string | undefined)
+        if (result === 'missing') throw new ControlApiError(404, 'item_not_found', `No item ${String(itemRef)} in "${target.title}".`)
+        if (!result.ok) throw this.workError(result)
+        return this.describeChecklist(result.checklist)
+    }
+
+    /**
+     * Items across every checklist: `assignee` "bot:<name>" or "session:<id>", `status` one or
+     * more states (comma-separated), `open` only planned · working · waiting · needs_you.
+     */
+    listChecklistItems(input: { assignee?: unknown; status?: unknown; open?: boolean } = {}): { items: ApiChecklistItemRef[] } {
+        const filter: ItemFilter = {}
+        if (input.assignee !== undefined) {
+            const assignee = parseAssignee(input.assignee)
+            if (!assignee) throw new ControlApiError(400, 'bad_request', 'assignee must be "bot:<name>" or "session:<id>"')
+            filter.assignee = assignee
+        }
+        if (input.status !== undefined) {
+            const words = Array.isArray(input.status) ? input.status : String(input.status).split(',')
+            const states = words.map(parseItemState)
+            if (states.length === 0 || states.some((s) => !s)) {
+                throw new ControlApiError(400, 'bad_request', 'status takes planned, working, waiting, needs_you, done, canceled (comma-separated)')
+            }
+            filter.states = states as ItemState[]
+        }
+        if (input.open) filter.open = true
+        const names = this.nameIndex()
+        return {
+            items: this.deps.checklists.items(filter).map(({ checklist, item, n }) => ({
+                checklistId: checklist.id,
+                checklistTitle: checklist.title,
+                ...this.describeItem(item, n, names)
+            }))
+        }
+    }
+
+    private requireAssignee(assignee: ChecklistAssignee | null | undefined): void {
+        if (assignee?.kind === 'session' && !this.hasSession(assignee.id)) {
+            throw new ControlApiError(404, 'session_not_found', `No session with id ${assignee.id} to assign the item to.`)
+        }
+    }
+
+    private workError(failure: Exclude<WorkCheck<object>, { ok: true }>): ControlApiError {
+        return new ControlApiError(WORK_ERROR_STATUS[failure.code], failure.code, failure.message)
     }
 
     removeChecklistItem(ref: string, itemRef: unknown): ApiChecklist {
@@ -2171,6 +2573,7 @@ export class ControlApiService {
 
     private describeChecklist(checklist: Checklist, names = this.nameIndex()): ApiChecklist {
         const done = checklist.items.filter((i) => i.doneAt !== undefined).length
+        const canceled = checklist.items.filter((i) => isItemClosed(i) && i.doneAt === undefined).length
         const complete = isComplete(checklist)
         const workspaceName = checklist.workspaceId ? names.workspaces.get(checklist.workspaceId) ?? null : null
         return {
@@ -2181,20 +2584,49 @@ export class ControlApiService {
             due: checklist.due ?? null,
             overdue: !complete && checklist.due !== undefined && checklist.due < localDateKey(),
             done,
+            canceled,
             total: checklist.items.length,
             complete,
-            items: checklist.items.map((item, index) => ({
-                id: item.id,
-                n: index + 1,
-                text: item.text,
-                done: item.doneAt !== undefined,
-                doneAt: item.doneAt !== undefined ? new Date(item.doneAt).toISOString() : null
-            })),
+            items: checklist.items.map((item, index) => this.describeItem(item, index + 1, names)),
             client: checklist.client,
             createdBy: checklist.createdBy ?? null,
             createdByName: checklist.createdBy ? names.sessions.get(checklist.createdBy) ?? null : null,
             createdAt: new Date(checklist.createdAt).toISOString(),
             updatedAt: new Date(checklist.updatedAt).toISOString()
+        }
+    }
+
+    private describeItem(item: ChecklistItem, n: number, names: { sessions: Map<string, string> }): ApiChecklistItem {
+        const iso = (ms: number): string => new Date(ms).toISOString()
+        const assignee = item.assignee
+        return {
+            id: item.id,
+            n,
+            text: item.text,
+            done: item.doneAt !== undefined,
+            doneAt: item.doneAt !== undefined ? iso(item.doneAt) : null,
+            status: itemState(item),
+            assignee: !assignee
+                ? null
+                : assignee.kind === 'bot'
+                  ? { kind: 'bot', name: assignee.name }
+                  : { kind: 'session', id: assignee.id, name: names.sessions.get(assignee.id) ?? null, closed: !names.sessions.has(assignee.id) },
+            doneMeans: item.doneMeans ?? null,
+            wait: item.wait ?? null,
+            ask: item.ask
+                ? { id: item.ask.id ?? null, text: item.ask.text, replies: item.ask.replies, at: iso(item.ask.at), by: item.ask.by ?? null, byName: item.ask.by ? names.sessions.get(item.ask.by) ?? null : null }
+                : null,
+            answer: item.answer
+                ? {
+                    text: item.answer.text,
+                    at: iso(item.answer.at),
+                    client: item.answer.client,
+                    wake: item.answer.wake
+                        ? { status: item.answer.wake.status, sessionId: item.answer.wake.sessionId ?? null, note: item.answer.wake.note ?? null, at: iso(item.answer.wake.at) }
+                        : null
+                }
+                : null,
+            updatedAt: item.updatedAt !== undefined ? iso(item.updatedAt) : null
         }
     }
 
@@ -2524,7 +2956,8 @@ export class ControlApiService {
                 : null,
             memoPages: [session.memo ?? '', ...(session.memoPages ?? [])],
             role: session.role ?? null,
-            tags: session.tags ?? []
+            tags: session.tags ?? [],
+            bot: session.bot ?? null
         }
     }
 

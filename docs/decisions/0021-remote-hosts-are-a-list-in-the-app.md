@@ -3,7 +3,7 @@ description: When changing Settings › Remote hosts, where the New session dial
 authority: Rationale for keeping remote hosts as the app's own list (not ~/.ssh/config), for turning off and deleting stopping only new sessions, and for a host's Claude account being a token file the host reads, chosen once per new session
 status: active
 owner: maintainer
-last-reviewed: 2026-12-15
+last-reviewed: 2026-12-17
 ---
 
 # 0021. Remote hosts are a list the app keeps; turning one off stops only new sessions
@@ -111,6 +111,10 @@ list: a host that is off stays listed, and `inspect` reports the provider on it.
   shell ended) takes the current one — a Mac with an empty keychain wants that. A running pty, and one the daemon hands back
   (`existed: true`), keep what they started with. Remote sessions keep their entry's account (their local pty only runs
   the ssh launcher); sessions another Mac runs here are never spawned by this app. No aswap here yet (backlog).
+
+- **An entry is also the door to that Mac's Control API (2026-12-17, [0005](0005-ai-control-api-local-http.md)'s
+  amendment).** `ANY /v1/hosts/:host/api/<path>` (MCP `host_api`) reaches CLI Manager's API on an entry that is on, over
+  ssh; off or not listed is refused. Turning the entry off closes that door too.
 
 ## Consequences
 

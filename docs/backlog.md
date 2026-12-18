@@ -34,6 +34,65 @@ Any session may append to `## Open` without running a curation skill.
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
 - 트리거: 사람이 폰에서 작업 줄이 길어 못 읽겠다고 할 때.
 
+### 폰 ↔ Mac 격차 — 폰 Bots (Mac 짝: 사이드바 Bots 구역, 결정 0027)
+- Discovered: 2026-12-17 bots PR 3 — Mac 에 앱 탭 `app:bots`(Needs you 묶음·봇 카드·Wake…·New bot…)가 생겼다. 2026-12-18 PR 6 에 탭은 사이드바 Bots 구역(봇 줄·세션·앰버 수·우클릭 메뉴)으로 옮겼다.
+- Evidence: 폰 ☰ 서랍에는 Board·Dock·Usage 만 있다. 봇 needs_you 일감은 폰에서 답할 길이 없다(체크리스트도 폰에 없다).
+- Why deferred: PR 3 범위는 Mac 탭. 바깥 창구(폰)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
+- Trigger: 폰에서 봇 질문에 답하고 싶다는 요청.
+- Fix direction: 폰 목록에 Mac 사이드바처럼 Bots 묶음(봇 줄·그 세션·앰버 수 — 읽기만), 수를 누르면 그 질문에 답(빠른 답·직접 답 — drive 기기만). 판정은 `utils/bots.ts` 그대로, 답은 새 폰 경로(`POST /api/phone/checklist/answer`) — 결정 0009 고침이 필요하니 먼저 컨펌.
+- Owner: 없음
+
+### 폰 — 봇 세션 표지·봇 깨우기 (Mac 짝: 봇 계획 PR 2, 결정 0027)
+- Discovered: 2026-12-17 bots PR 2 — Mac 사이드바 줄에 `data-session-bot` 표지와 우클릭 「Bot ▸」가 생겼다.
+- Evidence: 폰 목록(`phone/SessionList.tsx`·`sessionListLines.ts`)은 따로 그려 `TerminalSession.bot` 을 안 본다. 폰에는 봇을 깨우는 길도 없다(Control API 만).
+- Why deferred: PR 2 범위는 Mac 의 봇·깨우기. 바깥 창구(폰·슬랙)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
+- Trigger: 봇을 폰에서 보거나 깨우고 싶다는 요청, 또는 Bots 탭(PR 3)을 폰에 옮길 때.
+- Fix direction: `GET /api/phone/sessions` 줄에 `bot` 을 싣고 목록 줄에 같은 표지. 깨우기는 결정 0009 범위(drive 기기만)부터 정한다.
+- 2026-12-18 PR 7(봇 = 한 줄 대화): Mac 의 「Bot ▸」 는 없어졌고(봇 세션은 앱이 봇 집에서만 연다) 봇 줄 누름이 그 세션 Chat 이 된다. 폰 Chat 은 같은 `ConversationService` 라 새 대화의 첫 말 프리앰블·「Sent with the bot preamble」 표지는 따라온다 — 폰 목록의 봇 표지와 잠든 봇 열기(`POST /v1/bots/:name/open` 의 폰 짝)만 남았다.
+- Owner: 없음
+
+### 원격 API — 30초 제한이 그 맥의 긴 `wait` 를 자른다
+- Discovered: 2026-12-17 remote-api-forward-1217(PR 4) — 팀장 결정 「30초 그대로, 백로그 줄로만」.
+- Evidence: `RemoteControlApi.ts` `REMOTE_API_TIMEOUT_MS` 가 토큰 읽기까지 합쳐 호출 하나에 30초. `/v1/sessions/:id/wait` 는 그 맥에서 최대 10분(`MAX_WAIT_MS`)이라 30초 넘는 대기는 이 맥이 `504 remote_timeout` 으로 끊는다(그 맥의 대기는 소켓이 닫혀 같이 끝남).
+- Why deferred: 첫 쓰임(맥미니 Autocron 고치기)은 짧은 호출뿐이다.
+- Trigger: 다른 맥 세션을 이 맥에서 `wait` 로 기다려야 하는 일이 처음 생길 때.
+- Fix direction: `/wait` 일 때만 본문 `timeoutMs` + 10초(최대 10분)까지 늘린다. 그동안 ssh `-W` 자식이 하나 떠 있다.
+
+### 앱이 SIGTERM 에 안 꺼진다 — 창만 닫히고 Control API 가 계속 답함
+- Discovered: 2026-12-17 bots-talk-1217 B-2 케이스 시험(격리 앱 정리) — 증거 `~/Downloads/_verify/climanager/bots/261217184212/11-sigterm-probe.txt`.
+- Evidence: main 판(989024c4)·봇 쌓기 판 둘 다, 셸 0·1개, 「Keep Sessions Across Restarts」 끔(기본, `src/main/index.ts:531`)이면 SIGTERM 뒤 10초에도 앱 pid 생존·`control-api.json` 남음. 스위치를 켜면 꺼지고 파일도 지워짐. 짐작: Chromium 이 SIGTERM 에 창만 닫고, macOS 에서 `window-all-closed`(`index.ts:5358`)가 quit 하지 않아 before-quit·will-quit 이 안 돈다.
+- Why deferred: 봇 1차 범위 밖 · 사람 손 종료(⌘Q·트레이 Quit)는 정상.
+- Trigger: `launchctl`·스크립트·업데이트 도구가 SIGTERM 으로 앱을 끄려다 남는 일, 또는 시험 정리에서 다시 걸릴 때.
+- Fix direction: main 에서 `process.on('SIGTERM')` → `app.quit()`(종료 경로를 그대로 타게), 시험 하나(격리 앱 SIGTERM → pid 사라짐·발견 파일 지워짐).
+- Owner: 없음
+
+### 봇 2차 — 바깥 창구 · 다른 봇 등록 · 봇 기억 동기화 · 봇마다 밤 정리
+- Discovered: 2026-12-17 bots-talk-1217 대화(맥북 62e52157) — 봇 1차(체크리스트 일감 · Autocron 봇 대상 · Bots 탭 · 원격 API, 브랜치 feat/bot-items-1217 → feat/bot-wake-1217 → feat/bots-tab-1217 → feat/remote-api-forward-1217)에서 사람이 「이번엔 안 한다」로 뺀 넷.
+- Evidence:
+  1. 바깥 창구(슬랙·폰에서 봇과 대화): 지금 받는 길이 없다 — 회사 슬랙은 보내기만. Orca 는 Slack → Orca Cloud 보관 → 맥이 `/v1/connector/poll` 로 당겨 봇 턴 → 같은 스레드에 답(열린 포트 없음, `orca-ref` README 18-44 · `src/shared/connectors/`). 폰은 결정 0009 가 세션 만들기를 막는다.
+  2. 다른 봇 등록: 봇 목록은 이 기계 봇 집 폴더(`<botsRoot>/<이름>/SOUL.md`)뿐이다. 다른 기계의 봇·다른 앱의 봇(Orca `bot-import`)을 들일 길이 없다.
+  3. 봇 기억 동기화: 원본은 봇이 사는 기계(사람 12-17 「일단은 봇이 사는 곳을 원본으로, 동기화는 고민 중」). 맥북에서 맥미니 봇 기억은 원격 API(PR 4) 또는 ssh 로만 읽는다.
+  4. 봇마다 밤 정리: 본부(`~/.climanager/chief`)는 `dream.mjs` 가 MEMORY 를 정리한다(Orca tidy-up 패턴). 봇 집 폴더엔 그런 정기 실행이 없다 — Autocron 봇 대상(PR 2)으로 걸 수는 있지만 시간 제한·조용히 끝내기(Orca `bot-background-run.ts` · BOT_QUIET_MARKER)가 없다.
+- Why deferred: 사람 12-17 — 1차 목적은 CLI Manager 안에서 봇을 잘 쓰는 것. 동기화는 사람이 방향을 아직 고민 중.
+- Trigger: (1) 슬랙·폰에서 봇에게 일을 맡기고 싶다는 요청 · (2) 두 번째 기계에 봇이 생길 때 · (3) 같은 봇을 두 기계에서 쓰게 될 때 · (4) 봇 MEMORY.md 가 200줄을 넘거나 낡은 줄이 눈에 띌 때.
+- Fix direction: (1) 보내기만 먼저(봇이 정해진 채널에 보고), 받기는 중계 서버 없이 맥이 당기는 Orca 방식부터 검토 · (2) 원격 API(PR 4)의 `GET /v1/hosts/:host/api/v1/bots` 로 다른 기계 봇을 목록에 읽기만 · (3) 원본 하나 + 읽기 사본(쓰기는 원본 기계로 보냄) — 양방향 병합은 피한다 · (4) Autocron 봇 대상에 「시간 제한 · 할 일 없으면 조용히」 실행 종류를 더하고 dream.mjs 의 규칙을 봇 집 폴더로.
+- Owner: 없음
+
+### 봇 1차 앱 캡처에서 본 화면 결함 — 사이드바로 옮긴 PR 6 이 안 푸는 것
+- Discovered: 2026-12-18 bots-talk-1217 앱 화면 캡처 68장(`_batches/bots-talk-1217/flow-report/app-shots/manifest.json` 의 note 42건, 워크트리 feat-bot-memory-tidy-1217 @2a53ac57). 사람이 캡처를 본 뒤 「봇을 Playground 처럼 사이드바에 · Playground 기본 끔」을 정했고(PR 6 feat/bots-sidebar-1217), 그 PR 은 Bots 탭이 없어지며 사라지는 것(390 폭·헤더 버튼·단축키·카드 Up next·카드 상태 두 말·빈 봇 워크스페이스 폴더)만 푼다.
+- Evidence(manifest id · 남는 것):
+  1. 오류 글 색이 폼마다 다름 — New bot 폼 이름 오류는 회색 안내 줄(`j1-form-bad-name`·`j1-form-taken`), 일감 담당 폼은 빨강(`j4-assign-bad`), Bots 폴더 설정은 오류인데 테두리 초록(`j8-invalid`).
+  2. 앱 안에서 누른 Wake·답이 말풍선에 「Sent through the Control API」 표지로 흐리게 그려진다(`j2-preamble`·`j5-peek-arrived`) — 앱 IPC 가 `client: 'app'` 으로 Control API 입력 길을 타서 API 입력 기록(`ApiInputLog`)에 남는다.
+  3. 세션을 전체 UUID 로 말하는 문구(`j3-in-use` — 「already has a session (<uuid>)」).
+  4. 체크리스트 일감: 담당 지정 버튼이 마우스를 올려야 보임(`j4-hover`) · Bot 칸이 봇 목록이 아닌 빈 글 칸(`j4-assign-form`) · 상태·끝이란은 사람 화면에서 바꿀 칸이 없음(`j4-working`) · 빠른 답 뒤 「Sent」 없이 줄만 사라짐(`j5-quick-reply`) · 답 뒤 Working 으로 돌아가는데 깨웠다는 말이 없음(`j5-panel-after-quick`) · 답 textarea 가 안 늘어남(`j5-direct-typed`) · 답 칸 포커스에서 Esc 로 패널이 안 닫힘(`j5-bots-after`).
+  5. Autocron: 빈 상태 안내에 봇 깨우기가 없음(`j6-autocron-empty`) · 새 작업 자리표시가 진한 글(`j6-new-job`) · tidy 실행 중 RUNS 에 진행 줄 없음(`j6-tidy-starting`) · 실패 이유가 API 호출자용 「pass force: true」이고 실패 줄에 Open session 이 없음(`j6-failed`) · 옛 실행 줄 Open session 이 같은 봇의 지금 세션 대신 닫힌 세션을 가리켜 막힘(`j6-open-closed`).
+  6. 기억 정리: 결과(뺀 것·더한 것)가 실행 줄 숫자뿐(`j7-tidied`) · 거절 이유가 잘림(`j7-refused`) · Undo 뒤 「never tidied」로 보이고 직전 거절 줄도 사라짐(`j7-undone` — `botMemoryView` 가 undo 기록 뒤 마지막 정리를 못 찾는 것으로 보임) · Undo 알림이 몇 분 남음(`j5-bots-900`).
+  7. 원격 봇(PR 4)은 화면이 없다 — clim/API 만(`j9-remote-hosts`).
+- Why deferred: 사람 12-18 지시 「캡처 발견 42개 전부는 안 함 — 사이드바로 옮기며 풀릴 것만」.
+- Trigger: 봇 2차를 시작할 때, 또는 위 화면을 다시 만질 때 그 줄부터.
+- Fix direction: 1 은 폼 오류 한 꼴(빨강 글 + 칸 테두리)로 · 2 는 앱 IPC 입력을 API 입력 기록에서 빼거나 `via` 를 「app」으로 · 3 은 세션 이름 + 앞 8자 · 6 의 never tidied 는 `log.jsonl` 의 undo 줄 다음 마지막 적용을 읽게(T600 유닛에 한 줄).
+- Owner: 없음
+
 ### 폰 — 다른 세션 알림(droplet)이 Chat 첫 줄을 6초 덮는다
 - Discovered: 2026-12-17 mobile-ux-1217 — T498 캡처 `before-02-chat-bottom`·`-03-chat-top`·`-15-offline`.
 - Evidence: `phone-droplet` 이 머리 바로 아래 위에 떠(오버레이) 대화 맨 위 말풍선·끊김 띠를 `DROPLET_HOLD_MS`(6초) 동안 가린다. 누르면 그 세션으로, ✕ 로 닫힌다.
@@ -181,7 +240,8 @@ Any session may append to `## Open` without running a curation skill.
   3. 맥미니(12-09 실측): `/opt/homebrew/bin/tmux` 있음 · crontab 비어 있음 · CLI Manager.app v1.6.0 설치돼 있으나 꺼짐.
 - Why deferred: 사람이 「일단 적립만, 구현은 승인 뒤」. 결정 0018 의 「호스트에 우리 것을 설치하지 않는다」를 고쳐야 하는 일이다.
 - Trigger: 사람이 구현을 승인할 때 · 맥북이 꺼진 동안 돌아야 할 예약이 처음 생길 때.
-- Fix direction(추천): Autocron 작업에 `host`·`remoteCwd` 칸. 저장·수정·멈춤·삭제 때 맥북 앱이 ssh 로 호스트의 launchd 예약(plist + 실행 스크립트)을 맞춘다 → 그 시각 호스트가 `tmux -L climanager new-session -d -s clim-cron-…` 로 에이전트를 띄우고 실행 기록을 호스트 파일에 남김 → 맥북 앱이 켜지면 그 기록을 읽어 Runs 에 보이고 「Open session」은 Attach 로 연다. 같이: Control API·`clim` 에 호스트 tmux 세션 Attach. 대안(비추천): 맥미니에서도 앱을 켜고 `CLIM_URL`/`CLIM_TOKEN` 터널로 — 목록이 두 앱으로 갈라지고 그 세션은 맥북에서 붙을 수 없다.
+- Fix direction(추천): Autocron 작업에 `host`·`remoteCwd` 칸. 저장·수정·멈춤·삭제 때 맥북 앱이 ssh 로 호스트의 launchd 예약(plist + 실행 스크립트)을 맞춘다 → 그 시각 호스트가 `tmux -L climanager new-session -d -s clim-cron-…` 로 에이전트를 띄우고 실행 기록을 호스트 파일에 남김 → 맥북 앱이 켜지면 그 기록을 읽어 Runs 에 보이고 「Open session」은 Attach 로 연다. 같이: Control API·`clim` 에 호스트 tmux 세션 Attach. 대안: 맥미니에서도 앱을 켜고 그 앱의 Autocron 을 맥북에서 원격 API 로 다룬다 — 목록이 두 앱으로 갈라지고 그 세션은 맥북에서 붙을 수 없지만, 사람이 12-17 「remote host 에 등록된건 할수 있도록」으로 이 길을 열었다(아래).
+- 2026-12-17 원격 API(`feat/remote-api-forward-1217` — `/v1/hosts/:host/api/…` · MCP `host_api` · `clim --on <호스트>`, 결정 0005 고침)로 맥북에서 맥미니 앱의 Autocron 을 보고·만들고·고칠 수 있게 됨 — 남은 것: 맥미니 앱이 꺼져 있을 때(그때는 `409 remote_api_off`, 예약도 안 돎).
 - Owner: 없음
 
 ### 터미널 데몬 8차 후속에서 남긴 것 — 폰 터미널 다시 그리기 · 옛 프로토콜 데몬 세션 이어받기
@@ -1103,15 +1163,6 @@ Any session may append to `## Open` without running a curation skill.
 - Why deferred: 이번 범위(폰 화면 품질) 밖이고 사용자 영향 없음.
 - Trigger: 폰 페이지를 고치며 앱을 띄워 둔 채 빌드를 되풀이하는 일이 다시 생길 때(재시작이 귀찮아질 때).
 - Fix direction: 매니페스트 파일의 mtime 이 바뀌면 목록을 다시 읽는다(요청마다 `statSync` 한 번) — 또는 개발 빌드(`CLIMANGER_TEST_USERDATA`/dev)일 때만 캐시하지 않는다.
-- Owner: 없음
-
-### 헤더 체크리스트 — 항목을 특정 세션에 배정하기
-- Discovered: 2026-10-31, 스탠드업 메모 「기획 - 리스트」 2차 기획(사람: 「특정 프로젝트에 따라서, 세션셜로 부여도 가능한건 일단 백로그로 두고 싶고」).
-- Evidence: 지금 체크리스트(`ChecklistStore`)는 세션에 묶이지 않는다 — 총괄이 `checklist_create` 로 만들고 일은 `send_input` 으로 직접 시킨다. 항목에 「누가 맡았나」 칸이 없어서
-  헤더만 봐서는 어느 세션이 그 항목을 하고 있는지 모른다.
-- Why deferred: 사람 결정 — 1차(세션마다 목록)가 세션을 닫을 때 넘기기·정리 규칙을 키웠다. 배정을 넣으면 같은 질문(맡은 세션이 닫히면?)이 항목 단위로 돌아온다.
-- Trigger: 총괄이 항목마다 세션을 적어 두는 일이 반복되거나(항목 글에 세션 이름·링크를 붙이기 시작하면), 사람이 「이 항목 누가 하고 있지?」를 헤더에서 찾을 때.
-- Fix direction: 항목에 선택 칸 `assignee`(세션 id) — 패널 줄에 세션 이름 배지(누르면 그 세션), `checklist_check` 는 그대로. 맡은 세션이 닫히면 칸만 비운다(항목은 남음).
 - Owner: 없음
 
 ### xterm 리사이즈 — 창이 커질 때 커서가 맨 아래면 스크롤백 줄이 화면으로 내려와 Claude 리페인트에 지워진다

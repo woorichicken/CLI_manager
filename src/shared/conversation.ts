@@ -103,6 +103,8 @@ export interface ConversationTurn {
      * parts hold the person's words only, this is the note, and the bubble says a note went with them.
      */
     threadBrief?: string
+    /** A bot's first message went with the bot preamble in front (botPreamble.ts): the parts hold the person's words only. */
+    botPreamble?: string
 }
 
 export type ConversationAgent = 'claude' | 'codex'

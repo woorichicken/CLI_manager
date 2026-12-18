@@ -7,6 +7,7 @@ import type { PhoneEndedSession, PhoneTestPushResult } from '../shared/phone'
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { BrowserWindowApi } from '../shared/browser'
 import type { ShellPeek } from '../shared/terminalStyle'
+import type { BotView } from '../shared/bots'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
 import type { OnboardingFinish, OnboardingState, SkillInstallResult } from '../shared/onboarding'
@@ -334,6 +335,16 @@ declare global {
             addChecklistItem: (id: string, text: string) => Promise<boolean>
             updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }) => Promise<boolean>
             removeChecklistItem: (id: string, itemId: string) => Promise<boolean>
+            setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }) => Promise<{ ok: true } | { ok: false; message: string }>
+            answerChecklistItem: (id: string, itemId: string, text: string, askId?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            listBots: () => Promise<{ root: string; bots: BotView[] }>
+            createBot: (name: string, soul?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            wakeBot: (name: string, prompt: string) => Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }>
+            /** Takes a session's bot mark off; the session stays (no session is made a bot's from the window). */
+            clearSessionBot: (sessionId: string) => Promise<{ ok: true } | { ok: false; message: string }>
+            /** The bot's session, opened in its home when it has none (nothing typed). */
+            openBot: (name: string) => Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }>
+            undoBotMemoryTidy: (name: string) => Promise<{ ok: true; lines: number } | { ok: false; message: string }>
             peekSessions: (sessionIds: string[]) => Promise<SessionPeek[]>
             getPhoneState: (options?: { tailscale?: boolean }) => Promise<PhoneState>
             setPhoneEnabled: (enabled: boolean) => Promise<PhoneState>

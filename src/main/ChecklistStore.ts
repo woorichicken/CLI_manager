@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto'
-import { Checklist, ChecklistItem } from '../shared/types'
+import { Checklist, ChecklistAnswerWake, ChecklistAssignee, ChecklistItem } from '../shared/types'
+import { isItemClosed, itemState, OPEN_ITEM_STATES, sameAssignee, type ItemState } from '../shared/bots'
 import type { RelationStore } from './SessionRelations'
+import { applyAnswer, applyItemWork, checkItemWork, setItemState, type ItemWorkPatch, type WorkCheck } from './checklistItemWork'
 
 export const CHECKLISTS_KEY = 'checklists'
 export const CHECKLISTS_CHANNEL = 'checklists'
@@ -69,6 +71,57 @@ export function checkChecklistInput(
     return { ok: true, ...patch }
 }
 
+/** A new item: its text, and who does it and what done means when the caller said so. */
+export interface NewChecklistItem {
+    text: string
+    assignee?: ChecklistAssignee
+    doneMeans?: string
+}
+
+/**
+ * Items as a caller of the Control API sent them: one, or a list, each a string or
+ * `{ text, assignee?, doneMeans? }`. Blank texts are skipped.
+ */
+export function checkNewItems(value: unknown): Checked<{ items: NewChecklistItem[] }> {
+    const list = Array.isArray(value) ? value : [value]
+    const items: NewChecklistItem[] = []
+    for (const entry of list) {
+        if (typeof entry === 'string') {
+            if (cleanText(entry)) items.push({ text: cleanText(entry) })
+            continue
+        }
+        if (!entry || typeof entry !== 'object' || typeof (entry as { text?: unknown }).text !== 'string') {
+            return { ok: false, message: 'items must be a string, { text, assignee?, doneMeans? }, or a list of them' }
+        }
+        const input = entry as { text: string; assignee?: unknown; doneMeans?: unknown }
+        const work = checkItemWork({ assignee: input.assignee, doneMeans: input.doneMeans })
+        if (!work.ok) return { ok: false, message: work.message }
+        const text = cleanText(input.text)
+        if (!text) continue
+        items.push({
+            text,
+            ...(work.patch.assignee ? { assignee: work.patch.assignee } : {}),
+            ...(work.patch.doneMeans ? { doneMeans: work.patch.doneMeans } : {})
+        })
+    }
+    return { ok: true, items }
+}
+
+/** Filter of the list across checklists (GET /v1/checklist-items). */
+export interface ItemFilter {
+    assignee?: ChecklistAssignee
+    states?: ItemState[]
+    /** Only planned, working, waiting and needs_you. */
+    open?: boolean
+}
+
+export interface FoundItem {
+    checklist: Checklist
+    item: ChecklistItem
+    /** Its number in the checklist, from 1. */
+    n: number
+}
+
 /** Items as a caller sent them: one string or a list of strings. Blank ones are skipped. */
 export function checkItemTexts(value: unknown): Checked<{ texts: string[] }> {
     const list = typeof value === 'string' ? [value] : value
@@ -78,12 +131,14 @@ export function checkItemTexts(value: unknown): Checked<{ texts: string[] }> {
     return { ok: true, texts: (list as string[]).map(cleanText).filter(Boolean) }
 }
 
+/** Every item is closed: checked (done) or canceled. An empty checklist is open. */
 export function isComplete(checklist: Checklist): boolean {
-    return checklist.items.length > 0 && checklist.items.every((i) => i.doneAt !== undefined)
+    return checklist.items.length > 0 && checklist.items.every(isItemClosed)
 }
 
+/** When the last item closed: its check, or — for a canceled item — its last change. */
 function completedAt(checklist: Checklist): number {
-    return Math.max(...checklist.items.map((i) => i.doneAt ?? 0))
+    return Math.max(...checklist.items.map((i) => i.doneAt ?? (itemState(i) === 'canceled' ? i.updatedAt ?? 0 : 0)))
 }
 
 /**
@@ -111,6 +166,13 @@ export function compareChecklists(a: Checklist, b: Checklist): number {
  * Closing a session leaves them alone. Kept in electron-store; every change is
  * announced with `onChange`, which main broadcasts to every window.
  */
+/** Which answer a wake belongs to: its id, or (answers saved before ids) its time. */
+export type AnswerRef = { id?: string; at: number }
+
+export function sameAnswer(current: AnswerRef, wanted: AnswerRef): boolean {
+    return wanted.id !== undefined ? current.id === wanted.id : current.id === undefined && current.at === wanted.at
+}
+
 export class ChecklistStore {
     constructor(
         private readonly store: RelationStore,
@@ -148,7 +210,7 @@ export class ChecklistStore {
      * full or the items do not fit.
      */
     create(
-        input: { title: string; due?: string; workspaceId?: string; items?: string[]; client: string; createdBy?: string },
+        input: { title: string; due?: string; workspaceId?: string; items?: Array<string | NewChecklistItem>; client: string; createdBy?: string },
         now = Date.now()
     ): { checklist: Checklist; created: boolean } | null {
         const all = this.all()
@@ -211,7 +273,7 @@ export class ChecklistStore {
      * added again. `added` counts what was new; null when the checklist is missing
      * or the items would not fit.
      */
-    addItems(id: string, texts: string[], now = Date.now()): { checklist: Checklist; added: number } | null {
+    addItems(id: string, texts: Array<string | NewChecklistItem>, now = Date.now()): { checklist: Checklist; added: number } | null {
         const target = this.get(id)
         if (!target) return null
         const items = appendItems(target.items, texts, now)
@@ -232,13 +294,79 @@ export class ChecklistStore {
             const item = c.items.find((i) => i.id === itemId)
             if (!item) return false
             found = true
-            if (patch.text !== undefined) item.text = patch.text
-            // Checking again keeps the first time: "when was it finished" should not move.
-            if (patch.done === true && item.doneAt === undefined) item.doneAt = now
-            if (patch.done === false) delete item.doneAt
+            applyTextAndCheck(item, patch, now)
             return true
         })
         return found ? updated : null
+    }
+
+    /**
+     * Assignee, status, doneMeans, wait or a question (needs_you) of one item. `by` is the asking
+     * session. "missing" when the checklist or the item is not there.
+     */
+    setItemWork(
+        id: string,
+        itemId: string,
+        patch: ItemWorkPatch,
+        by?: string,
+        now = Date.now(),
+        edit: { text?: string; done?: boolean } = {}
+    ): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        // Text, check and work go on one copy: a refused work field leaves the text unsaved too.
+        return this.editItem(id, itemId, now, (item) => {
+            applyTextAndCheck(item, edit, now)
+            return applyItemWork(item, patch, now, by)
+        })
+    }
+
+    /** The user's answer to a needs_you item; it goes back to working. */
+    answerItem(id: string, itemId: string, text: string, client: string, now = Date.now(), expectedAskId?: string): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        return this.editItem(id, itemId, now, (item) => applyAnswer(item, text, client, now, expectedAskId))
+    }
+
+    /**
+     * What came of telling the item's assignee about its answer (a bot woken, a line typed). Kept on the
+     * answer, so a failed wake shows beside it. Null when the item or its answer is gone, or (`answer`) the
+     * item was answered again since — that answer's own wake is kept instead.
+     */
+    noteAnswerWake(id: string, itemId: string, wake: ChecklistAnswerWake, answer?: AnswerRef): Checklist | null {
+        let found = false
+        const updated = this.change(id, wake.at, (c) => {
+            const item = c.items.find((i) => i.id === itemId)
+            if (!item?.answer) return false
+            if (answer && !sameAnswer(item.answer, answer)) return false
+            item.answer = { ...item.answer, wake }
+            found = true
+            return true
+        })
+        return found ? updated : null
+    }
+
+    /** Items across every checklist, in header order then item order. */
+    items(filter: ItemFilter = {}): FoundItem[] {
+        const found: FoundItem[] = []
+        for (const checklist of this.all()) {
+            checklist.items.forEach((item, index) => {
+                if (filter.assignee && !sameAssignee(item.assignee, filter.assignee)) return
+                const state = itemState(item)
+                if (filter.open && !OPEN_ITEM_STATES.includes(state)) return
+                if (filter.states && !filter.states.includes(state)) return
+                found.push({ checklist, item, n: index + 1 })
+            })
+        }
+        return found
+    }
+
+    private editItem(id: string, itemId: string, now: number, edit: (item: ChecklistItem) => WorkCheck<object>): WorkCheck<{ checklist: Checklist }> | 'missing' {
+        let result = 'missing' as WorkCheck<object> | 'missing'
+        const updated = this.change(id, now, (c) => {
+            const item = c.items.find((i) => i.id === itemId)
+            if (!item) return false
+            result = edit(item)
+            return result.ok
+        })
+        if (result === 'missing' || !updated) return 'missing'
+        return result.ok ? { ok: true, checklist: updated } : result
     }
 
     removeItem(id: string, itemId: string, now = Date.now()): Checklist | null {
@@ -298,16 +426,30 @@ export class ChecklistStore {
 }
 
 /** `items` plus the texts it does not have yet, in order. Null when the result would pass the cap. */
-function appendItems(items: ChecklistItem[], texts: string[], now: number): ChecklistItem[] | null {
+function appendItems(items: ChecklistItem[], texts: Array<string | NewChecklistItem>, now: number): ChecklistItem[] | null {
     const seen = new Set(items.map((i) => i.text.toLowerCase()))
     const next = [...items]
-    for (const text of texts) {
-        const key = text.toLowerCase()
+    for (const entry of texts) {
+        const added = typeof entry === 'string' ? { text: entry } : entry
+        const key = added.text.toLowerCase()
         if (seen.has(key)) continue
         seen.add(key)
-        next.push({ id: randomUUID(), text, createdAt: now })
+        next.push({ id: randomUUID(), ...added, createdAt: now })
     }
     return next.length > CHECKLIST_ITEMS_MAX ? null : next
+}
+
+/** Renames, checks (done) or unchecks (planned — only a done item) one item copy. */
+function applyTextAndCheck(item: ChecklistItem, patch: { text?: string; done?: boolean }, now: number): void {
+    if (patch.text !== undefined) item.text = patch.text
+    if (patch.done === true && itemState(item) !== 'done') {
+        setItemState(item, 'done', now)
+        item.updatedAt = now
+    }
+    if (patch.done === false && itemState(item) === 'done') {
+        setItemState(item, 'planned', now)
+        item.updatedAt = now
+    }
 }
 
 function withoutWorkspace(checklist: Checklist, now: number): Checklist {

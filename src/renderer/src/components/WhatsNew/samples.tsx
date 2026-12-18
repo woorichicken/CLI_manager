@@ -126,3 +126,25 @@ export function PluginFeedbackSample() {
         </div>
     )
 }
+
+export function BotsSample() {
+    return (
+        <div className={`${FRAME} p-2 text-[9.5px] text-gray-300`} aria-hidden="true" data-whats-new-sample="bots">
+            <div className="mb-1 font-semibold text-gray-500">BOTS</div>
+            <div className="flex items-center gap-1.5 rounded px-1 py-0.5 bg-white/5">
+                <span className="text-gray-500">▾</span>
+                <span className="text-sky-300">◆</span>
+                <span className="flex-1">release-notes</span>
+                <i className={`${DOT} inline-block bg-blue-400`} />
+                <span className="rounded-full bg-amber-400/20 px-1 text-amber-300">1</span>
+            </div>
+            <div className="ml-4 border-l border-white/10 pl-1.5 text-gray-400">release-notes · Claude Code</div>
+            <div className="mt-0.5 flex items-center gap-1.5 px-1 py-0.5 text-gray-500">
+                <span>▸</span>
+                <span className="text-sky-300/60">◆</span>
+                <span className="flex-1">triage</span>
+                <span>☾</span>
+            </div>
+        </div>
+    )
+}

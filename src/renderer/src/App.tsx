@@ -12,10 +12,14 @@ import { GitPanel } from './components/GitPanel'
 import { DiffModal } from './components/DiffModal'
 import { FileSearch } from './components/FileSearch'
 import { ConfirmationModal } from './components/Sidebar/Modals'
-import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings } from '../../shared/types'
+import { DEFAULT_CONTROL_API, DEFAULT_PHONE, Workspace, WorkspaceFolder, TerminalSession, UserSettings, IPCResult, EditorType, TerminalTemplate, PortActionLog, SessionStatus, SplitTerminalLayout, AgentStatusSource, headerButtonShown, pluginHeaderButtonShown, type HeaderButtonId, type TabShortcutAction, APP_PAGE_TABS_WITH_STATUS, withChangedSettings, playgroundShown, botsShown, hiddenBotNames } from '../../shared/types'
 import { getErrorMessage } from './utils/errorMessages'
 import { requestSidebarSearch } from './utils/sidebarSearchRequest'
-import { requestSidebarView, viewShortcutTarget } from './utils/sidebarViewRequest'
+import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
+import { useKnownBots } from './hooks/useBots'
+import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
+import { noteScreenChoice } from './utils/screenChoice'
+import { botHomePaths, botHomePlaces, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -151,6 +155,9 @@ function App() {
         activeSessionIdRef.current = activeSession?.id ?? null
     }, [activeSession])
     const [settingsOpen, setSettingsOpen] = useState(false)
+    useEffect(() => {
+        if (settingsOpen) noteScreenChoice()
+    }, [settingsOpen])
     const [gitPanelOpen, setGitPanelOpen] = useState(false)
     const [diffModalOpen, setDiffModalOpen] = useState(false)
     const [fileSearchOpen, setFileSearchOpen] = useState(false)
@@ -381,6 +388,19 @@ function App() {
     // Sidebar state
     const [sidebarWidth, setSidebarWidth] = useState(256)
     const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+    // A sidebar view asked for from outside the sidebar (What's new «Show me» on the Bots section) opens it first — the
+    // sidebar is not mounted while closed and takes the request when it mounts.
+    useEffect(() => {
+        const open = (): void => setIsSidebarOpen(true)
+        window.addEventListener(SIDEBAR_VIEW_REQUEST_EVENT, open)
+        return () => window.removeEventListener(SIDEBAR_VIEW_REQUEST_EVENT, open)
+    }, [])
+    // a bot row's «needs you» count opens the checklist panel on the checklist holding the question
+    useEffect(() => {
+        const open = (): void => setChecklistsOpen(true)
+        window.addEventListener(SHOW_CHECKLIST_EVENT, open)
+        return () => window.removeEventListener(SHOW_CHECKLIST_EVENT, open)
+    }, [])
     const hint = useShortcutHint()
     /** Settings › Sidebar › Header buttons (d5efaf86): a hidden button's shortcut still works */
     const showHeaderButton = (id: HeaderButtonId): boolean => headerButtonShown(settings, id)
@@ -439,8 +459,8 @@ function App() {
     const keepPageForPluginPanes = useRef(false)
     useEffect(() => {
         if (keepPageForEnded.current || keepPageForPluginPanes.current) return
-        pluginTabs.hide()
-    }, [onScreenSessionKey, pluginTabs.hide])
+        pluginTabs.sendBack()
+    }, [onScreenSessionKey, pluginTabs.sendBack])
     useEffect(() => {
         keepPageForPluginPanes.current = false
     })
@@ -833,7 +853,13 @@ function App() {
         setWorkspaceOrder(prev => prev.includes(workspace.id) ? prev : [...prev, workspace.id])
     }
 
+    const chooseSplitPane = useCallback((index: number): void => {
+        noteScreenChoice()
+        setActiveSplitIndex(index)
+    }, [])
+
     const handleSelect = (workspace: Workspace, session: TerminalSession) => {
+        noteScreenChoice()
         // a session shown (sidebar, tab, link, ⌘[ ]) comes in front of a plugin page
         pluginTabs.hide()
         // If in split view, replace the active pane's session
@@ -1770,15 +1796,28 @@ function App() {
         ),
         [currentActiveWorkspace, activeSession?.id, sortedWorkspaces, folders]
     )
+    // ⌘[ ] walks the Folders view as drawn: the bot homes its Bots section draws come after the list (decision 0027)
+    const knownBots = useKnownBots()
+    const hiddenBotsKey = hiddenBotNames(settings).join('\n')
+    const hiddenBots = useMemo(() => (hiddenBotsKey ? hiddenBotsKey.split('\n') : []), [hiddenBotsKey])
+    const showBots = botsShown(settings)
+    // A bot's home leaves the folders whether the section is on or not (like the Playground's); the Home workspace stays Home
+    const shownBots = useMemo(() => (knownBots && showBots ? sidebarBots(knownBots, hiddenBots) : []), [knownBots, showBots, hiddenBots])
+    const sidebarBotHomes = useMemo(
+        () => knownBots
+            ? { all: botHomePaths(knownBots, sortedWorkspaces), shown: shownBots.flatMap(botHomePlaces) }
+            : undefined,
+        [knownBots, sortedWorkspaces, shownBots]
+    )
     const workspacesInSidebarOrder = useMemo(
-        () => sidebarWorkspaceOrder(sortedWorkspaces, folders, settings.showWorktrees ?? true, settings.showPlayground ?? true),
-        [sortedWorkspaces, folders, settings.showWorktrees, settings.showPlayground]
+        () => sidebarWorkspaceOrder(sortedWorkspaces, folders, settings.showWorktrees ?? true, playgroundShown(settings), sidebarBotHomes),
+        [sortedWorkspaces, folders, settings.showWorktrees, settings.showPlayground, sidebarBotHomes]
     )
     // The phone's session list is the sidebar's All sessions: main takes the order the sidebar draws
     // sessions in from here (a workspace drag lives only in this renderer) and applies the same
     // All sessions steps to it. Sent only when the order itself changes.
     const sidebarSessionIdsKey = useMemo(
-        () => sessionsInSidebarOrder(sortedWorkspaces, folders, settings.showWorktrees ?? true, settings.showPlayground ?? true)
+        () => sessionsInSidebarOrder(sortedWorkspaces, folders, settings.showWorktrees ?? true, playgroundShown(settings))
             .map(entry => entry.session.id).join('\n'),
         [sortedWorkspaces, folders, settings.showWorktrees, settings.showPlayground]
     )
@@ -1795,9 +1834,15 @@ function App() {
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
     const onScreenKey = [activeSession?.id ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
     const navigationWorkspaces = useMemo(
-        () => withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')),
-        [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey]
+        () => withBotHomesAsRows(withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')), shownBots, sortedWorkspaces),
+        [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey, shownBots, sortedWorkspaces]
     )
+    // ⌘[ ] from a bot's session walks the Bots section as drawn: a row a step, asleep bots skipped (utils/bots botRowOfSession)
+    const sessionRowOf = useCallback(
+        (sessionId: string) => (shownBots.length > 0 ? botRowOfSession(sessionId, shownBots, sortedWorkspaces) : null),
+        [shownBots, sortedWorkspaces]
+    )
+    const ownerOfSession = useCallback((sessionId: string) => sessionOwnerById.get(sessionId)?.workspace, [sessionOwnerById])
     const navigationActiveWorkspace = useMemo(
         () => (currentActiveWorkspace ? navigationWorkspaces.find(w => w.id === currentActiveWorkspace.id) ?? currentActiveWorkspace : null),
         [currentActiveWorkspace, navigationWorkspaces]
@@ -1809,6 +1854,8 @@ function App() {
         activeWorkspace: navigationActiveWorkspace,
         activeSession,
         workspacesInSidebarOrder: navigationWorkspaces,
+        ownerOf: ownerOfSession,
+        sessionRowOf,
         splitLayout,
         activeSplitIndex,
         settingsOpen,
@@ -1819,7 +1866,7 @@ function App() {
         onSelectSession: handleSelect,
         onStepTab: handleStepTab,
         onTabAction: handleTabShortcut,
-        onSetActiveSplitIndex: setActiveSplitIndex,
+        onSetActiveSplitIndex: chooseSplitPane,
         onSetFileSearchOpen: setFileSearchOpen,
         onSetFileSearchMode: setFileSearchMode,
         onToggleSidebar: () => setIsSidebarOpen(prev => !prev),
@@ -1963,7 +2010,7 @@ function App() {
         // The sidebar's own list and order (its folders, hidden worktrees and Playground, threads out): the dialog
         // counts what the Tree shows under it (PR #291 review 1).
         const below = sessionsBelow(sessionRelations, sessionId, orderForAllSessions(
-            sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, settings.showPlayground ?? true),
+            sessionsInSidebarOrder(withoutThreadSessions(sortedWorkspaces, sidebarThreadIds), folders, settings.showWorktrees ?? true, playgroundShown(settings)),
             []
         ))
         // The running-process question is skipped when already confirmed (⌘W); the one about the sessions under it is not.
@@ -2147,6 +2194,20 @@ function App() {
         await window.api.saveSettings(updatedSettings)
     }
 
+    // A bot row's Remove from Sidebar, and Show to put it back: only `hiddenBots` changes, read from main's copy so an
+    // older one here does not undo a change saved elsewhere (PATCH /v1/settings, the Settings window).
+    // The Settings API's cap and no repeats hold here too: a refused one says why and saves nothing.
+    const handleHideBots = async (names: string[], hide: boolean): Promise<string | null> => {
+        const saved = await window.api.getSettings()
+        const current = hiddenBotNames(saved)
+        const problem = hide ? names.map((name) => hideBotProblem(current, name)).find(Boolean) ?? null : null
+        if (problem) return problem
+        const next = { ...saved, hiddenBots: names.reduce((hidden, name) => withHiddenBot(hidden, name, hide), current) }
+        setSettings(prev => ({ ...prev, hiddenBots: next.hiddenBots }))
+        await window.api.saveSettings(next)
+        return null
+    }
+
     const handleIgnoreProcess = async (processName: string, port: number) => {
         const newSettings = await logPortAction('ignore-process', processName, port)
 
@@ -2181,7 +2242,7 @@ function App() {
         const homeSettingsChanged = oldShowHome !== newShowHome || oldHomePath !== newHomePath
 
         const worktreesNowHidden = (previous.showWorktrees ?? true) && !(newSettings.showWorktrees ?? true)
-        const playgroundNowHidden = (previous.showPlayground ?? true) && !(newSettings.showPlayground ?? true)
+        const playgroundNowHidden = playgroundShown(previous) && !playgroundShown(newSettings)
 
         // Hiding worktrees removes their sidebar entry, so an active worktree
         // session would leave a terminal on screen with nothing selected in the
@@ -2298,7 +2359,8 @@ function App() {
                 relations={sessionRelations}
                 folders={folders}
                 showWorktrees={settings.showWorktrees ?? true}
-                showPlayground={settings.showPlayground ?? true}
+                showPlayground={playgroundShown(settings)}
+                noFolderRow={(workspace) => botPlaceOf(workspace, workspaces, knownBots ?? [], shownBots.map((bot) => bot.name)) === 'none'}
                 onTogglePin={(workspaceId, sessionId) => { void handleToggleSessionPin(workspaceId, sessionId) }}
                 onSetRole={(sessionId, role) => { void handleSetSessionLabels(sessionId, { role }) }}
                 onRename={renameSessionById}
@@ -2348,7 +2410,10 @@ function App() {
                     fontSize={settings.fontSize}
                     showSessionCount={settings.showSessionCount}
                     showWorktrees={settings.showWorktrees ?? true}
-                    showPlayground={settings.showPlayground ?? true}
+                    showPlayground={playgroundShown(settings)}
+                    showBots={showBots}
+                    hiddenBots={hiddenBots}
+                    onHideBots={handleHideBots}
                     showSessionTree={settings.showSessionTree ?? true}
                     onShowSessions={showSessions}
                     onResumeConversationPrepared={handleResumePrepared}
@@ -2676,7 +2741,7 @@ function App() {
                                 workspaces={sortedWorkspaces}
                                 folders={folders}
                                 showWorktrees={settings.showWorktrees ?? true}
-                                showPlayground={settings.showPlayground ?? true}
+                                showPlayground={playgroundShown(settings)}
                                 onShowSession={(id) => showSessions([id])}
                                 fontSize={settings.fontSize}
                                 chatPreferences={settings.chat}
@@ -2693,7 +2758,7 @@ function App() {
                                 workspaces={sortedWorkspaces}
                                 folders={folders}
                                 showWorktrees={settings.showWorktrees ?? true}
-                                showPlayground={settings.showPlayground ?? true}
+                                showPlayground={playgroundShown(settings)}
                                 viewedSessionId={viewedSessionId}
                                 templates={customTemplates}
                                 onCreateSession={async (workspaceId, template, name) =>
@@ -2789,7 +2854,7 @@ function App() {
                                                 isActive={index === activeSplitIndex}
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
-                                                onActivate={() => setActiveSplitIndex(index)}
+                                                onActivate={() => chooseSplitPane(index)}
                                                 onClose={() => {
                                                     holdForRestart(docPane.plugin!.id, 'closed')
                                                     handleRemoveFromSplit(sessionId)
@@ -2812,7 +2877,7 @@ function App() {
                                                 wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                 className={splitLayout.sessionIds.length === 3 && index === 2 ? 'col-span-2' : ''}
                                                 leaveGuard={docPanes.guardFor(sessionId)}
-                                                onActivate={() => setActiveSplitIndex(index)}
+                                                onActivate={() => chooseSplitPane(index)}
                                                 onSetSource={source => docPanes.setSource(sessionId, source)}
                                                 onNavigate={path => docPanes.setPath(sessionId, path)}
                                                 onClose={() => handleRemoveFromSplit(sessionId)}
@@ -2857,7 +2922,7 @@ function App() {
                                                             window.api.openFullscreenTerminal(sessionPaneIds(splitLayout.sessionIds))
                                                         }
                                                     }}
-                                                    onPaneClick={() => setActiveSplitIndex(index)}
+                                                    onPaneClick={() => chooseSplitPane(index)}
                                                     onReorder={handleSplitReorder}
                                                     wide={splitHeadersWide(splitAreaWidth, splitLayout.sessionIds.length)}
                                                     fontSize={settings.fontSize}
@@ -3005,7 +3070,7 @@ function App() {
                                                 if (splitLayout) {
                                                     const index = splitLayout.sessionIds.indexOf(sessionId)
                                                     if (index >= 0) {
-                                                        setActiveSplitIndex(index)
+                                                        chooseSplitPane(index)
                                                     }
                                                 }
                                             }}

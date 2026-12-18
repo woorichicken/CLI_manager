@@ -12,6 +12,7 @@ import { PHONE_ENDED_SESSION_CHANNEL, type PhoneEndedSession, type PhoneTestPush
 import type { DocPreviewOpenResult } from '../shared/docPreview'
 import type { KeyPress } from '../shared/shortcutKeys'
 import type { ShellPeek } from '../shared/terminalStyle'
+import type { BotView } from '../shared/bots'
 import type { PluginActionResult, PluginBrowseResult, PluginBrowseSort, PluginCallResult, PluginFeedbackList, PluginFeedbackResult, PluginFeedbackSaveInput, PluginMentionGroup, PluginPanelOpenResult, PluginPreviewResult, PluginsOverview } from '../shared/plugins'
 import type { SessionTabsState } from '../shared/sessionTabs'
 import type { AgentCli, AgentCliStatuses, GettingStartedState } from '../shared/gettingStarted'
@@ -522,6 +523,18 @@ const api = {
     addChecklistItem: (id: string, text: string): Promise<boolean> => ipcRenderer.invoke('add-checklist-item', id, text),
     updateChecklistItem: (id: string, itemId: string, patch: { text?: string; done?: boolean }): Promise<boolean> => ipcRenderer.invoke('update-checklist-item', id, itemId, patch),
     removeChecklistItem: (id: string, itemId: string): Promise<boolean> => ipcRenderer.invoke('remove-checklist-item', id, itemId),
+    setChecklistItemWork: (id: string, itemId: string, patch: { assignee?: string | null; status?: string }): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('set-checklist-item-work', id, itemId, patch),
+    answerChecklistItem: (id: string, itemId: string, text: string, askId?: string): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('answer-checklist-item', id, itemId, text, askId),
+    listBots: (): Promise<{ root: string; bots: BotView[]; incomplete: Array<{ name: string; path: string }> }> => ipcRenderer.invoke('list-bots'),
+    createBot: (name: string, soul?: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('create-bot', name, soul),
+    wakeBot: (name: string, prompt: string): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('wake-bot', name, prompt),
+    clearSessionBot: (sessionId: string): Promise<{ ok: true } | { ok: false; message: string }> =>
+        ipcRenderer.invoke('set-session-bot', sessionId, null),
+    openBot: (name: string): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => ipcRenderer.invoke('open-bot', name),
+    undoBotMemoryTidy: (name: string): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => ipcRenderer.invoke('undo-bot-memory-tidy', name),
     peekSessions: (sessionIds: string[]): Promise<SessionPeek[]> => ipcRenderer.invoke('peek-sessions', sessionIds),
     // Chat view (ConversationService) — wrapped as a ChatTransport by renderer/src/utils/electronChatTransport.ts
     // Phone connection (Settings › Phone)

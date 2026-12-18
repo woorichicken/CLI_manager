@@ -6,6 +6,9 @@
 /** View ▾ rows that open an app tab (Board, Map — 12-02). */
 export const PREVIEW_TAB_PAGES: ReadonlySet<string> = new Set(['board', 'map'])
 
+/** The sidebar's own sections (Bots — 12-18, decision 0027): the mark sits on the section's heading. */
+export const PREVIEW_SIDEBAR_SECTIONS: ReadonlySet<string> = new Set(['bots'])
+
 /** The folder + menu's built-in agent rows (Antigravity 11-25, OpenCode 11-27). */
 export const PREVIEW_AGENTS: ReadonlySet<string> = new Set(['agy', 'opencode'])
 

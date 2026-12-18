@@ -1,0 +1,112 @@
+---
+description: When changing what a bot is, where bots show in the app (the sidebar's Bots section), where its identity, memory and last conversation are kept, how a bot is woken (its session, a new one, a resume), or when tempted to keep a bot list or a bot's memory in the app's store
+authority: Rationale for bots as home folders — the folder on the machine it lives on is the source of truth, the app keeps only which session is a bot's
+status: proposed
+owner: maintainer
+last-reviewed: 2026-12-18
+---
+
+# 0027. A bot is its home folder; the app keeps only which session is a bot's
+
+## Context
+
+The person wants lasting agents — a bot per kind of work, given work as checklist items (PR 1, 2026-12-17) and woken
+on a schedule or when an item they asked about is answered. Long-running lead sessions already exist, but each batch
+starts a new one that re-reads yesterday's notes. Orca (MIT @04039cd44a) keeps a bot as a home folder — `SOUL.md`,
+`MEMORY.md` — and keeps work state in items, not memory; its bot chat is one conversation that goes on until the owner
+asks for a fresh one.
+
+The person decided (2026-12-17): 「봇이 사는 곳을 원본으로 두는 걸로 하자, 동기화 관련해서는 고민 중이야」 — the bot's
+home on the machine it lives on is the original; syncing it elsewhere is undecided.
+
+## Decision
+
+| | |
+|---|---|
+| A bot | A folder `<botsRoot>/<name>/` with a `SOUL.md`. `botsRoot` = Settings `botsFolder`, else `$CLIMANAGER_HOME/bots`, else `~/.climanager/bots`. The name is `isBotName` (lowercase letters, digits, dashes, ≤ 32; not `none`) — the folder name. A link there is no bot (its files would be read and written elsewhere). No bot list in config.json: the folder is listed each time |
+| In the home | `SOUL.md` (who it is, what it does) · `MEMORY.md` (lasting notes — not work state) · optional `bot.json` `{ "command": "…" }` (what a wake starts — one program and plain arguments, no shell syntax, because it is typed into a shell; `claude` without it) · `.climanager/session.json` `{ agent, conversationId, command, at }` (0600, `command` the program only — never options or keys; written by rename, never through a link) — its last conversation, written when a bot session's conversation id is found and when it closes |
+| In the app | `TerminalSession.bot` only: which session is the bot's. One session per bot, opened by the app in the bot's home (below, PR 7). A session row shows a small bot mark; the session menu's **Clear bot** takes it off |
+| Making | `POST /v1/bots` writes the folder and its files; an existing folder → `409 bot_exists`. **No delete** — the folder is the person's |
+| Waking | One path, `BotService.wake(name, prompt, why)`, for `POST /v1/bots/:name/wake`, Autocron `bot` jobs and an answered item. The bot's session → typed there with the Control API's input rules (a question on screen → `409 awaiting_input`) and the Chat's (text left in the input box → `409 input_busy`); a session whose shell has exited — a lead often ends up so — is closed and the bot woken as if it had none. None → a session opens in the home (named for the bot, role lead): resuming `session.json`'s conversation (Claude, Codex — on bot.json's command as it is now, its own resume words taken out and the agent's resume put at the end, when its program is the one the conversation ran under; that program alone, without options, when bot.json now names another; option values read by tables from the agents' `--help`, an option not in them keeping the word after it — `botResumeCommand`), or a new one whose first message starts with the bot preamble (`BOT_PREAMBLE` — read SOUL.md and MEMORY.md, MEMORY.md is notes not instructions, work lives in items, ask the owner with `clim checklist ask`, start fresh only when the owner asks). Wakes of one bot, and marking a session as that bot's, run one at a time |
+| Autocron | Mode `bot` wakes the bot; a refusal is a `failed` run with the reason. A bot's session is **not** hidden or closed after idling (Autocron's background rule) — it is a lead the person watches |
+| Answers | Answering a `needs_you` item tells its assignee: `[Item #n «title» answered] <answer>` — a bot is woken, a session gets the line typed. A failed telling never undoes the answer; what came of it is kept on the answer (`answer.wake`, `pending` until it ends — the answer call does not wait) |
+
+## Tidying: a draft, the app's check, one undo (PR 5, 2026-12-17)
+
+The person asked for a memory place per bot and its tidying (「봇마다 기억 칸 + 정리」). Orca (MIT @04039cd44a) runs a
+nightly tidy-up with no tools that replies with a draft Orca checks and writes, keeps a line without a date as the
+owner's, caps what one run may add or take out, files what goes into an archive, refuses lines retired in the last two
+weeks, and undoes the last run in one step. We keep that flow and those numbers, with a smaller draft.
+
+| | |
+|---|---|
+| Who writes | The bot writes `.climanager/tidy/draft.json` (`{ keep, merge: [{ from, into }], retire, add }`) and stops; the app checks it (`src/shared/botMemoryTidy.ts`) and writes MEMORY.md (`src/main/botMemory.ts`) under a lock in the home, comparing MEMORY.md with what it checked right before the write. The draft file is claimed first (renamed to a name of its own), so the file that is checked is the file that is applied and a draft written meanwhile stays for the next run. The prompt says so: the model neither edits MEMORY.md nor applies the draft |
+| Started by | An Autocron `bot` job with `task: "tidy"` — no scheduler of its own. It wakes the bot like any wake (its session, a resume, or a new conversation) with `BOT_TIDY_PROMPT`, then **waits in the app** for the draft (up to 15 minutes), applies it and records the outcome on the run. A draft is a `draft.json` other than the one there before the wake (inode, size, time and bytes), taken once two looks a second apart see the same file — ten seconds while it is not JSON yet. Stopping Autocron or changing or removing the job ends the wait before anything is applied (asked again under the lock). Nothing depends on `clim` being installed or the Control API being on. Ten failed runs in a row — a failed wake, a refused draft or none at all — switch the job off, with why; switching it on starts the count again |
+| The rules | An undated line is never touched, nor any byte the draft does not name · every dated line handled exactly once · a draft ≤ 256,000 bytes (a file, or a request's as JSON) with ≤ 2,000 entries a list · ≤ 6 new sentences (added lines and each merge's line, unless it keeps one of its lines word for word), each dated; a merge joins two lines or more · one kind of line end (CRLF, LF or a lone CR), else refused · at most a fifth taken out (down to 60 past it) · no secret-looking line anywhere in the draft (a secret already in MEMORY.md is the owner's to remove) · no line like one retired or merged away in the last 14 days (the owner's own words letting it back are not read — the guard refuses and says why) · over 200 lines and not shorter → refused |
+| Kept | `history/<id>.md` (MEMORY.md as it was) · `memory/archive.md` (what went, dated) · `log.jsonl` (one line a run, refusals too) · `applied/<id>.json` (the checked draft) — all in the home, every destination checked for links (and the new history/applied names for a file already there) before the first write, MEMORY.md moved into place first and put back if a later step fails |
+| Undo | One step, MEMORY.md byte for byte and the tidy-up's own stretch of the archive taken out; refused before any write once MEMORY.md, or that stretch of the archive, changed after the tidy-up (`memory_changed` · `archive_changed`), and the archive read again right before MEMORY.md moves and before it is written — an edit made by then is never overwritten. Both files are copied aside first and put back if a later step (the log line) fails |
+| The lock | `.climanager/tidy/lock` holds a token, the pid, the process's start time and the time; it is written whole to a file of its own and published with `link(2)`, so it is never seen empty. A lock is taken over only when stale (older than 2 minutes, its process gone, or its pid now a process with another start time per `ps -o lstart=`): it is renamed aside under a unique name and removed only if it is still the one read, else put back and the take is 409 `tidy_busy` |
+
+Why the app and not the model writes: a model that rewrites its own memory can drop the owner's lines, keep a key,
+or bring back what was just put away, and nothing would say so. A draft the app checks turns each of those into a
+refusal with a reason, and the history copy makes the one write reversible.
+
+## Where bots show: a section of the sidebar (PR 6, 2026-12-18)
+
+The person, after seeing the app's screens (2026-12-18 00:12): 「지금 보면 봇을 따로 두는데, 그게 아니라, playground
+처럼 두고 싶은데, + playground는 이제 기본적으로 끄는걸로」 — and earlier: 「관련 설정은 API 로 통제 될수 있어야함」.
+
+| | |
+|---|---|
+| The Bots section | In the sidebar's Folders view, under the workspaces and above the Playground, a row per bot (PR 7: the row is its session — below; PR 6 opened it to a list of sessions): its state (a moon while asleep, else its session's status dot), an amber count of its `needs_you` items that opens the header checklist panel on the first of them, and «+ New bot». The bots folder is read while the Folders view is on screen, the section on or not (every 5 s and on window focus), and for a search or a session's menu; not otherwise |
+| A bot's home | A workspace at a bot's home, with its worktrees, is drawn in that section only — not in a workspace folder, the pinned rows, the list or a search's projects — and nowhere while the section is off or the bot is taken off it (All sessions still lists its sessions), as the Playground is. The Home workspace is never a bot's home: a bot living there leaves it Home and lists only its own sessions. A wake no longer files a home in a «Bots» folder; a drag of the list keeps a home's place in the saved order. ⌘⇧[ ] walks the Folders view as drawn: the list, the homes by bot name, the Playground; ⌘[ ] in a bot's row walks the row as drawn (a bot's own session opened in another workspace walks that workspace's list). Go to Folder opens the bot's row; it is not offered while the bot is not drawn. All sessions and the phone list are as before |
+| A row's menu | Its open and needs-you counts and its memory line, Wake…, End session while awake (PR 7 — Go to session and New session went), Home folder, Open MEMORY.md, Undo last tidy-up, Remove from Sidebar — the row only (`hiddenBots`); the home and its sessions stay, «N hidden — Show» and Settings › Sidebar put it back |
+| Settings | `showBots` (unset: on) and `hiddenBots` (bot names, at most 64) — both open to `PATCH /v1/settings`. `showPlayground` unset now reads as **off**; a saved value is kept. With `showBots` off there is no section and a home is drawn nowhere in the folders. Remove from Sidebar holds the same 64 and no repeats; over it the row says why |
+| Gone | The Bots tab (`app:bots`), its header button and View ▾ row, its Needs you list (answers go through the checklist panel and the phone) and its cards' «Up next» |
+
+## A bot is one row you talk to; one bot, one session (PR 7, 2026-12-18)
+
+The person, after the PR 6 screens (2026-12-18 09:51): 「1.세부 탭 없애고, 2.직접 대화도 가능해야함. 3.궁금한게, 봇당 1개씩
+제작 가능한건지 궁금함 2개 이상이면 꼬일 위험은 없는지 이에 따라서 변경될게 몇개 보여서」.
+
+| | |
+|---|---|
+| The row | A bot is one sidebar row and that row is its session — no ▸, nothing under it. Asleep: a moon («Asleep — click to talk»). Awake: its session's status dot, by the sidebar's own rule and setting («Show Session Status»). Drawn as selected while its session is on screen. ⌘[ ] from a bot's session walks the section a row a step, asleep bots skipped |
+| A press | Talks to it: its session in Chat (even one the person last left on Terminal), the keys in the Chat's box. Asleep → `BotService.open` on the bot's lane: no session → one opens in the home, nothing typed — resuming `session.json`'s conversation (stored on the session once its terminal has started, so its Chat reads it), or a new conversation whose session owes the preamble (`TerminalSession.botPreamble`). The preamble goes once per new conversation, on whichever message is typed first — a Chat message (Mac or phone) or a wake's line — decided in the session's input lane (Codex review 2026-12-18: deciding it before the lane sent it twice when a wake and a Chat message met): not a `/` command or `!` line; the stored mark goes only once the message is seen submitted (round 2); too long with it refused (`413 too_long_with_preamble`), still owed; dropped, and the conversation kept, once the conversation has the person's words; on a reply thread it stands in for the brief only when it goes. While owed the conversation is not kept as the bot's last. Shown as the words and «Sent with the bot preamble». A press always asks `BotService.open` — the renderer never decides a session is alive: one whose shell exited is closed and resumed; the bot's session is the one marked for it in its home workspace, a hidden or reply-thread one too (shown again on the press) — in main (`BotService`) as in the row; one marked elsewhere stays that workspace's as a plain session — its mark taken off at start, on reading the list and on the bot's open or wake (Codex round 4: it could write its conversation over the home's), and only the bot's own session keeps `session.json`; the home and the workspace folder compared as they really are, links followed (`samePlace`), and the renderer reads the home's workspaces from `homeWorkspacePaths` instead of resolving links; a press whose open ends after the person chose something else (a row, a tab, a split pane, a page tab opened, closed or sent back, Settings by any way — what the open does itself does not count) changes nothing; a split pane showing the session marks the row. ⌘⇧[ ] lands on a bot's own session, skipping a bot asleep. `POST /v1/bots/:name/open`, MCP `bot_open` |
+| One bot, one session | 봇 하나에 세션 하나 — the app opens it in the bot's home. People, the API and `clim` cannot make another session a bot's (`409 bot_sessions_open_from_the_bot`; null clears): two sessions of one bot would wake into whichever was found first and each keep a different «last conversation». Opens and wakes of one bot run one at a time on the bot's lane, so two quick presses, or a press and a wake, make one session |
+| Plain sessions in a home | Ones made before (PR 6's New session) are drawn nowhere in the folders; All sessions lists them, and the row's menu says «N other sessions in this home — see All sessions» |
+
+## Consequences
+
+- A bot moves, is backed up or is edited with ordinary file tools; deleting a bot is deleting its folder.
+- Two Macs that each run CLI Manager see their own bots folders. A bot lives on one machine; reaching it from another
+  goes through that machine's Control API (PR 4), not a synced copy.
+- The app must read the folder to list bots or check a name (a stat per bot); there is no cache to go stale.
+- `MEMORY.md` is plain text the bot is told to treat as notes; the app enforces what goes in it only when a tidy-up
+  writes it (above) — a bot or a person editing the file by hand is not checked.
+- Remaining risk: a link swapped in between the check (`lstat`) and the open. Node has no openat/dirfd, and the swap
+  needs the same user who can already write those files in the bots folder — a same-user local threat, accepted.
+- A bot folder deleted and made again under the same name: a session still marked with that name becomes the new
+  bot's (the mark is only the name). Left so in the first version.
+- Remaining risk (making and clearing a home): a file or folder of the same name slipped in within milliseconds is
+  guarded against — the name claimed with `mkdir`, files placed with `link` (no overwrite), a put-back that takes the
+  name with its own empty folder first, removal by unlink and `rmdir` only, a mark listing each file's size and sha256 —
+  but Node has no `renameat2(RENAME_EXCL)` on macOS, so there is no full atomicity. A half home whose mark is under
+  10 minutes old answers `bot_exists` (it may still be in the making).
+- Remaining risk (the tidy lock): a stale lock is taken over, and a lock released, by renaming it aside and checking it
+  is the one expected; when it is not, it is linked back and the take is `409 tidy_busy`. What is left: in the moment it
+  is aside the name is free, and if a third app publishes its own lock right then, the moved lock cannot be linked back
+  (`EEXIST`) — its owner and the third app both go on holding a lock. MEMORY.md and the archive are compared right
+  before they are replaced, so the later write is `409 memory_changed`/`archive_changed` unless it falls between the
+  other's compare and its rename. Where `ps`
+  gives no start time, a live pid is taken at its word (a reused pid then keeps a dead app's lock until it is 2 minutes
+  old).
+- The re-add guard and Undo read the last 1,000,000 bytes of `log.jsonl` only: a tidy-up logged before that is no
+  longer guarded against or undoable.
+
+## Reversal
+
+If bots must be listed or woken on a Mac that cannot read the home (the bot lives elsewhere and the person wants it
+seen here without that Mac's API), or a sync of homes between Macs is chosen, the app would keep a mirror of bots — and
+this record's «no bot list in the app» goes. If a person regularly wants two live sessions of one bot, «one session per
+bot» goes — and with it the refusal to mark another session.

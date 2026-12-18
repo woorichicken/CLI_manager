@@ -192,7 +192,8 @@ test('T208 app: dictation → Chat, scrolled and lit; tree → Sidebar; no match
     await shortcutRow('Copy Memo Page').click()
     await expect(content.locator('[data-settings-found="true"]').filter({ hasText: 'Copy Memo Page' })).toHaveCount(1, { timeout: 5_000 })
 
-    // settings and shortcuts in one search: the settings tabs first, then Shortcuts; Enter takes the first setting
+    // settings and shortcuts in one search: the settings tab first (Sidebar — the Guide's Bots row no longer says «tab»
+    // since the Bots tab became a sidebar section, 2026-12-18), then Shortcuts; Enter takes the first setting
     await search.fill('tab')
     await expect(shortcutsGroup).toBeVisible()
     expect(await listed()).toEqual(['sidebar'])

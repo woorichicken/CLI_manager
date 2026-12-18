@@ -1,4 +1,4 @@
-import { _electron as electron, ElectronApplication, Page } from '@playwright/test'
+import { _electron as electron, ElectronApplication, Page, expect } from '@playwright/test'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -47,6 +47,10 @@ export interface SeedSession {
     /** What the session is for (decision 0015) — stored as given, so a test can seed a bad value too. */
     role?: string
     tags?: string[]
+    /** The bot this session is (TerminalSession.bot) — an old mark; the app no longer sets one on a session itself. */
+    bot?: string
+    /** Kept out of the sidebar's lists until a person opens it (TerminalSession.hidden — Autocron's background sessions). */
+    hidden?: boolean
     /** Runs on another machine over ssh (decision 0018) — a fake host in tests (fixtures/fake-ssh-host.ts). */
     remote?: { host: string; cwd?: string; command?: string }
 }
@@ -163,6 +167,8 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
                 ...(s.isPinned ? { isPinned: true } : {}),
                 ...(s.role ? { role: s.role } : {}),
                 ...(s.tags ? { tags: s.tags } : {}),
+                ...(s.bot ? { bot: s.bot } : {}),
+                ...(s.hidden ? { hidden: true } : {}),
                 ...(s.remote ? { remote: s.remote } : {})
             })),
             // get-workspaces sorts by createdAt, so seeded order has to be encoded here
@@ -719,4 +725,32 @@ export async function skipFirstRunSetup(page: Page): Promise<void> {
     await skipIntro.click()
     await page.locator('[data-wizard-skip-setup]').first().click()
     await page.locator('[data-setup-wizard]').waitFor({ state: 'detached' })
+}
+
+/**
+ * Shells in the app where a bare `claude` or `codex` is a stub that prints «FAKE-AGENT <name> <args>» and ends —
+ * a test that opens agent sessions must never start this Mac's real agent (it would run on the person's login).
+ * Pass `env` to launchAppWithWorkspaces; ZDOTDIR puts the stubs first after the login profile has run.
+ */
+export function fakeAgentShell(root: string): { env: Record<string, string>; bin: string } {
+    const bin = path.join(root, 'fake-agents')
+    const zdot = path.join(root, 'zdot')
+    fs.mkdirSync(bin, { recursive: true })
+    fs.mkdirSync(zdot, { recursive: true })
+    for (const name of ['claude', 'codex']) {
+        fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "FAKE-AGENT ${name} $*"\n`, { mode: 0o755 })
+    }
+    fs.writeFileSync(path.join(zdot, '.zshrc'), `export PATH="${bin}:$PATH"\n`)
+    return { bin, env: { ZDOTDIR: zdot, PATH: `${bin}:${process.env.PATH ?? ''}` } }
+}
+
+type ApiCall = (method: string, route: string, body?: unknown) => Promise<{ status: number; json: any }>
+
+/** Asks a session's shell where `claude` and `codex` are; fails the test unless both are fakeAgentShell's stubs. */
+export async function expectFakeAgents(api: ApiCall, sessionId: string, bin: string): Promise<void> {
+    const check = `[ "$(command -v claude)" = "${bin}/claude" ] && [ "$(command -v codex)" = "${bin}/codex" ] && echo FAKE-AGENTS-$((40+2)) || echo REAL-AGENTS-$((40+2))`
+    expect((await api('POST', `/v1/sessions/${sessionId}/input`, { text: check, force: true })).status).toBe(200)
+    const output = async (): Promise<string> =>
+        ((await api('GET', `/v1/sessions/${sessionId}/output?mode=tail&lines=200`)).json.lines ?? []).join('\n')
+    await expect.poll(async () => /(FAKE|REAL)-AGENTS-42/.exec(await output())?.[0] ?? '', { timeout: 20_000 }).toBe('FAKE-AGENTS-42')
 }

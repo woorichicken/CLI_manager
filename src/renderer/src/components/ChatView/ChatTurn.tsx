@@ -69,6 +69,7 @@ export const ChatTurn = memo(function ChatTurn({
             <div className={`chat-turn chat-turn-user${turn.via ? ' is-api' : ''}${fromOtherSession ? ' is-other-session' : ''}`} data-testid="chat-turn" data-role="user" data-via={turn.via?.kind} data-other-session={fromOtherSession || undefined} data-turn-index={index} title={turnTime(turn.ts)}>
                 {turn.via && <ApiMark via={turn.via} />}
                 {turn.threadBrief && <ThreadBriefMark note={turn.threadBrief} />}
+                {turn.botPreamble && <BotPreambleMark preamble={turn.botPreamble} />}
                 <UserParts parts={turn.parts} last={last} />
                 {said.trim() && <CopyMine text={said} />}
             </div>
@@ -187,6 +188,15 @@ function ThreadBriefMark({ note }: { note: string }) {
     return (
         <div className="chat-api-mark chat-thread-brief-mark" data-testid="chat-thread-brief-mark" title={note}>
             <Hammer size={11} aria-hidden="true" /> Sent with the work-session note
+        </div>
+    )
+}
+
+/** A bot's first message went with the bot preamble in front (main's botPreamble.ts): its tooltip is the preamble. */
+function BotPreambleMark({ preamble }: { preamble: string }) {
+    return (
+        <div className="chat-api-mark chat-bot-preamble-mark" data-testid="chat-bot-preamble-mark" title={preamble}>
+            <Bot size={11} aria-hidden="true" /> Sent with the bot preamble
         </div>
     )
 }

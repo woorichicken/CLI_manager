@@ -61,6 +61,9 @@ import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
+import { BotService, realPlace, samePlace } from './BotService'
+import { botsRoot } from './botHomes'
+import { botResumeCommand } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRunConversation } from '../shared/autocron'
 import { SessionScreenStatusPoller } from './SessionScreenStatus'
@@ -110,6 +113,7 @@ import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
+import { RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -685,11 +689,22 @@ const sessionNameOf = (id: string): string | undefined =>
 apiInputs.prune(((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) => (w.sessions ?? []).map((s) => s.id)))
 
 // Settings › Remote hosts (decision 0021): the app's own list, saved through its own IPC (never Settings' Save).
-const remoteHostStore = new RemoteHostStore(store, (hosts) => broadcast(REMOTE_HOSTS_CHANNEL, hosts))
+const remoteHostStore = new RemoteHostStore(store, (hosts) => {
+    broadcast(REMOTE_HOSTS_CHANNEL, hosts)
+    // an entry turned off, retargeted or removed: its host's token leaves memory now, not at the next call
+    remoteControlApi.hostsChanged()
+})
 const localClaudeAccount = new LocalClaudeAccountSetting(store, (view) => broadcast(LOCAL_CLAUDE_ACCOUNT_CHANNEL, view))
 /** The ssh the Check runs: a fake one in tests (test mode only), like the launcher's. */
 const remoteSshBinary = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_SSH ? process.env.CLIMANAGER_TEST_SSH : 'ssh'
 const remoteHostAppName = process.env.CLIMANGER_TEST_USERDATA && process.env.CLIMANAGER_TEST_HOST_APP ? process.env.CLIMANAGER_TEST_HOST_APP : undefined
+/** Calls to CLI Manager's Control API on a listed host: tokens kept in memory only, for entries that are on. */
+const remoteControlApi = new RemoteControlApi({
+    sshBinary: remoteSshBinary,
+    controlDir: path.join('/tmp', `climanager-ssh-${os.userInfo().uid}`),
+    thisMac: os.hostname().replace(/\.local$/, ''),
+    liveDestinations: () => remoteHostStore.list().filter((host) => host.enabled).flatMap((host) => remoteHostDestination(host.target) ?? [])
+})
 /**
  * `aswap status --json` for a host set to «Follow aswap» — asked once per new remote session, the phone's
  * login-shell path and timeout. Tests get a fake (never the person's own accounts); without one, nothing is asked.
@@ -844,7 +859,7 @@ let pluginManager: PluginManager | null = null
 
 let browserService: BrowserService | null = null
 
-const controlApiService = new ControlApiService({
+const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
@@ -864,12 +879,15 @@ const controlApiService = new ControlApiService({
     loops: () => loopManager.getState(),
     usage: () => usageTracker.getSnapshot(),
     plugins: () => pluginManager,
+    bots: () => botService,
+    botConversationStarted: (sessionId): boolean => conversationService.holdsPersonWords(sessionId),
     conversationSnapshot: (sessionId, limit): Promise<ConversationSnapshot> => conversationService.getConversation(sessionId, limit),
     watchCodexStart: (sessionId, baseCommand) => watchCodexStart(sessionId, baseCommand),
     remoteInputRefusal: (sessionId) => remoteSessions.inputRefusal(sessionId, Boolean(sessionById(sessionId)?.remote)),
     remoteHosts: () => remoteHostStore.list(),
     remoteHostStore,
     checkRemoteHost: (destination) => checkRemoteHost(destination, { sshBinary: remoteSshBinary, productName: remoteHostAppName }),
+    remoteApi: (destination, label, request) => remoteControlApi.forward(destination, label, request),
     sessionsFromOtherMacs: {
         get: () => foreignSessions.settings(),
         set: (enabled) => {
@@ -901,6 +919,8 @@ const controlApiService = new ControlApiService({
         return conversationService.fork(sessionId, request, undefined, { aiClient })
     },
     onSessionForgotten: (sessionId) => {
+        // still stored here: a bot's last conversation goes to its home for the next wake to resume
+        botService.noteSession(sessionById(sessionId))
         browserService?.forgetSession(sessionId)
         remoteFiles.forget(sessionId)
         // Every way a session is ended passes here while it is still stored: stop its remote tmux session.
@@ -1018,8 +1038,83 @@ function bringMainWindowForward(): void {
     mainWindow.show()
     mainWindow.focus()
 }
+// ---------------------------------------------------------------------------
+// Bots (decision 0027): a home folder each under the bots folder; the app keeps only which session is a
+// bot's. Waking one types into that session, or opens one in its home (resume or a new conversation).
+// ---------------------------------------------------------------------------
+const botService: BotService = new BotService({
+    root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
+    sessions: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) =>
+        (w.sessions ?? []).map((s) => (w.parentWorkspaceId || w.isPlayground ? s : { ...s, workspacePath: w.path }))),
+    itemCounts: (name) => {
+        const open = checklists.items({ assignee: { kind: 'bot', name }, open: true })
+        return { open: open.length, needsYou: open.filter(({ item }) => item.status === 'needs_you').length }
+    },
+    send: async (sessionId, text, client, caller, guard) => {
+        const result = await controlApiService.sendInput(sessionId, {
+            text,
+            submit: true,
+            client,
+            ...(caller ? { caller } : {}),
+            refuseDraft: true,
+            botPreamble: true,
+            ...(guard.stillWanted ? { stillWanted: guard.stillWanted } : {})
+        })
+        return result.submitted !== false
+    },
+    open: async (input) => {
+        const homeRegistered = ((store.get('workspaces') as Workspace[] | undefined) ?? []).some((w) => samePlace(w.path, input.path))
+        const result = await controlApiService.openSession({
+            path: input.path,
+            command: input.command,
+            name: input.name,
+            ...(input.prompt ? { prompt: input.prompt } : {}),
+            bot: input.bot,
+            ...(input.preamble ? { botPreamble: true } : {}),
+            role: 'lead',
+            // a home is drawn in the sidebar's Bots section only, so it is filed in no workspace folder
+            ...(homeRegistered ? {} : { folder: '' }),
+            focus: false,
+            client: input.client,
+            ...(input.caller ? { caller: input.caller } : {}),
+            promptGuard: { refuseDraft: true, ...(input.guard.stillWanted ? { stillWanted: input.guard.stillWanted } : {}) }
+        })
+        // a resume: its conversation is stored once the terminal has started (its resume command already typed), so the
+        // Chat reads it at once instead of after the registry sync finds the agent
+        if (input.conversation && result.terminalStarted) {
+            persistDetectedSession({ terminalId: result.session.id, cliSessionId: input.conversation.id, cliToolName: input.conversation.agent, baseCommand: input.conversation.command })
+        }
+        return {
+            sessionId: result.session.id,
+            terminalStarted: result.terminalStarted,
+            promptSent: result.promptSent,
+            note: result.note,
+            ...(result.promptRefused ? { promptRefused: result.promptRefused } : {})
+        }
+    },
+    resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
+    homeWorkspacePaths: (home) => {
+        const place = realPlace(home)
+        return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
+            .filter((w) => !w.parentWorkspaceId && !w.isPlayground && realPlace(w.path) === place)
+            .map((w) => w.path)
+    },
+    assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
+    exited: (sessionId) => terminalMirror.hasExited(sessionId),
+    close: (sessionId) => void controlApiService.closeSession(sessionId),
+    ensureWindow: () => ensureMainWindowForCron()
+})
 const cronService: CronService = new CronService({
     store: cronStore,
+    bots: {
+        wake: (name, prompt) => botService.wake(name, prompt, 'autocron', { client: 'autocron' }),
+        exists: (name) => botService.exists(name),
+        tidy: {
+            print: (name) => botService.tidyDraftPrint(name),
+            state: (name, since, before) => botService.tidyRunState(name, since, before),
+            apply: (name, input) => botService.tidyMemory(name, input)
+        }
+    },
     openSession: async (input) => {
         const result = await controlApiService.openSession({ ...input, focus: false, client: 'autocron' })
         return { sessionId: result.session.id, terminalStarted: result.terminalStarted, promptSent: result.promptSent, note: result.note }
@@ -1170,7 +1265,7 @@ const remoteFiles = new RemoteFiles({
     mentioned: (sessionId, cwd) => conversationService.remoteMentionedPaths(sessionId, cwd)
 })
 
-const conversationService = new ConversationService({
+const conversationService: ConversationService = new ConversationService({
     session: (id) => {
         const workspaces = (store.get('workspaces') as Workspace[] | undefined) ?? []
         for (const workspace of workspaces) {
@@ -1181,7 +1276,14 @@ const conversationService = new ConversationService({
                 return { remoteHost: session.remote.host, name: session.name, ...(conversation ? { cliToolName: conversation.agent, cliSessionId: conversation.id } : {}) }
             }
             if (session) {
-                return { cwd: session.cwd || workspace.path, cliSessionId: session.cliSessionId, cliToolName: sessionAgentName(session), cliCommand: session.cliCommand, name: session.name }
+                return {
+                    cwd: session.cwd || workspace.path,
+                    cliSessionId: session.cliSessionId,
+                    cliToolName: sessionAgentName(session),
+                    cliCommand: session.cliCommand,
+                    name: session.name,
+                    ...(session.bot ? { bot: session.bot } : {})
+                }
             }
         }
         return null
@@ -1205,7 +1307,7 @@ const conversationService = new ConversationService({
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed, agent) => controlApiService.typeForChat(id, text, allowed, agent),
+    type: (id, text, allowed, agent, options) => controlApiService.typeForChat(id, text, allowed, agent, options),
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
@@ -1323,6 +1425,7 @@ function persistDetectedSession(info: { terminalId: string; cliSessionId: string
             if (decision.recognized) session.cliCommand = decision.storedCommand
         }
         store.set('workspaces', workspaces)
+        botService.noteSession(session)
         broadcast('cli-session-detected', {
             workspaceId: ws.id, sessionId: info.terminalId,
             cliSessionId: info.cliSessionId, cliToolName: info.cliToolName, cliCommand: session.cliCommand
@@ -2088,6 +2191,7 @@ app.whenReady().then(async () => {
     // The first window never waits for an interactive profile. Resume-specific checks await this separately.
     void ensureShellAliases()
     validateCliSessionIds()
+    void botService.releaseStrayMarks()
     for (const ws of (store.get('workspaces') as Workspace[])) {
         for (const session of ws.sessions) if (session.cliSessionId && (session.cliToolName === 'codex' || session.cliToolName === 'claude' || session.cliToolName === 'agy' || session.cliToolName === 'opencode')) pendingSessionRestores.add(session.id)
     }
@@ -2570,6 +2674,7 @@ app.whenReady().then(async () => {
         session.cliToolName = cliToolName
         if (cliCommand) session.cliCommand = cliCommand
         store.set('workspaces', workspaces)
+        botService.noteSession(session)
         // The window's own copy of the session learns it too: the Chat button reads it, and a session
         // started from a template (`cldy` …) showed no Chat until the app restarted (fb a0699080 · fcd92be3).
         broadcast('cli-session-detected', { workspaceId, sessionId, cliSessionId, cliToolName, cliCommand: session.cliCommand })
@@ -4624,6 +4729,7 @@ app.whenReady().then(async () => {
         if (merged.enabled === previous.enabled && merged.port === previous.port && running === merged.enabled) {
             return controlApiServer.state()
         }
+        if (!merged.enabled) remoteControlApi.clear()
         return controlApiServer.apply(merged)
     })
 
@@ -4737,6 +4843,72 @@ app.whenReady().then(async () => {
     ipcMain.handle('remove-checklist-item', (_e, id: unknown, itemId: unknown): boolean =>
         typeof id === 'string' && typeof itemId === 'string' && checklists.removeItem(id, itemId) !== null
     )
+    // Work fields and answers go through the Control API service: the same checks (bot names, a
+    // session that exists, limits) whether the panel or an agent sends them.
+    ipcMain.handle('set-checklist-item-work', (_e, id: unknown, itemId: unknown, patch: unknown) => {
+        const input = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>
+        return noticeCall(() =>
+            controlApiService.updateChecklistItem(String(id), String(itemId), { assignee: input.assignee, status: input.status })
+        )
+    })
+    ipcMain.handle('answer-checklist-item', (_e, id: unknown, itemId: unknown, text: unknown, askId: unknown) => {
+        const expect = { itemId: String(itemId), ...(typeof askId === 'string' && askId ? { askId } : {}) }
+        const answered = noticeCall(() => controlApiService.answerChecklistItem(String(id), String(itemId), text, 'app', expect))
+        // the assignee hears of it in the background; what came of it is kept on the answer (answer.wake)
+        if (answered.ok) {
+            try {
+                controlApiService.startWakeAfterAnswer(String(id), String(itemId), 'app')
+            } catch (error) {
+                console.warn('[bots] wake after answer:', error)
+            }
+        }
+        return answered
+    })
+    ipcMain.handle('list-bots', () => {
+        try {
+            return controlApiService.listBots()
+        } catch {
+            return { root: '', bots: [] }
+        }
+    })
+    // The sidebar's Bots section: make a bot (its home folder) and wake one with a line the person wrote — the Control API's checks.
+    ipcMain.handle('create-bot', (_e, name: unknown, soul: unknown) =>
+        noticeCall(() => controlApiService.createBot({ name, ...(typeof soul === 'string' && soul.trim() ? { soul } : {}) }))
+    )
+    ipcMain.handle('wake-bot', async (_e, name: unknown, prompt: unknown): Promise<{ ok: true; sessionId: string; status: string; note?: string } | { ok: false; message: string }> => {
+        try {
+            const woke = await controlApiService.wakeBot(name, prompt, { client: 'app' })
+            return { ok: true, sessionId: woke.sessionId, status: woke.status, ...(woke.note ? { note: woke.note } : {}) }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    // A bot row's press: the bot's session, opened in its home when it has none (BotService.open — nothing typed).
+    ipcMain.handle('open-bot', async (_e, name: unknown): Promise<{ ok: true; sessionId: string; status: string } | { ok: false; message: string }> => {
+        try {
+            const opened = await controlApiService.openBot(name, { client: 'app' })
+            controlApiService.revealSession(opened.sessionId)
+            return { ok: true, sessionId: opened.sessionId, status: opened.status }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    ipcMain.handle('undo-bot-memory-tidy', async (_e, name: unknown): Promise<{ ok: true; lines: number } | { ok: false; message: string }> => {
+        try {
+            const undone = await controlApiService.undoBotMemoryTidy(name)
+            return { ok: true, lines: undone.lines }
+        } catch (error) {
+            return { ok: false, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
+    ipcMain.handle('set-session-bot', async (_e, sessionId: unknown, bot: unknown) => {
+        try {
+            await controlApiService.setSessionBot(String(sessionId), bot)
+            return { ok: true as const }
+        } catch (error) {
+            return { ok: false as const, message: error instanceof ControlApiError ? error.message : String(error) }
+        }
+    })
     // Chat dictation. A run belongs to the window that started it and ends when it goes away or reloads.
     const dictationOwners = new Set<number>()
     ipcMain.handle('dictation-status', () => dictation.status())

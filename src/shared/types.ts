@@ -102,6 +102,16 @@ export interface TerminalSession {
      * wait in flight (the sidebar's Disconnect AI item was removed 2026-11-28).
      */
     aiControl?: AiControlInfo
+    /**
+     * The bot this session is (a folder name under the bots folder — src/shared/bots.ts). The bot's home is the
+     * source of truth; the app keeps only which session is the bot's. At most one stored session per bot.
+     */
+    bot?: string
+    /**
+     * A bot session opened on a new conversation by its row (BotService.open, nothing typed): the first message
+     * the Chat sends goes with the bot preamble in front, then this is deleted. Kept here so a restart still knows.
+     */
+    botPreamble?: boolean
 }
 
 export interface TerminalTemplate {
@@ -265,6 +275,8 @@ export interface UserSettings {
     portActionLogs?: PortActionLog[]
     // Git Worktree 설정
     worktreePath?: string  // 커스텀 worktree 저장 경로 (없으면 기본 경로 사용)
+    /** The folder bots live in, one home folder each (src/shared/bots.ts). Unset: `$CLIMANAGER_HOME/bots`, else `~/.climanager/bots`. */
+    botsFolder?: string
     /**
      * Show worktree workspaces in the sidebar (default: true). Off also skips the
      * startup worktree scan — one `git worktree list` per parent workspace — and
@@ -272,8 +284,15 @@ export interface UserSettings {
      * running; they just have no entry point until this is turned back on.
      */
     showWorktrees?: boolean
-    /** Show the Playground section at the bottom of the sidebar (default: true). Off only hides it; running sessions are left alone. */
+    /**
+     * Show the Playground section at the bottom of the sidebar — unset reads as off since 2026-12-18 (playgroundShown).
+     * Off only hides it; running sessions are left alone.
+     */
     showPlayground?: boolean
+    /** Show the sidebar's Bots section, above the Playground (decision 0027) — unset reads as on (botsShown). */
+    showBots?: boolean
+    /** Bots taken off the sidebar (Remove from Sidebar): their row only — the home folder and sessions stay. */
+    hiddenBots?: string[]
     /**
      * Show the Source Control (Git panel) button in the main header and in split-pane headers
      * (default: true). Off only hides the buttons; nothing about git changes (fb-1117 0e6c4a0a).
@@ -1556,9 +1575,52 @@ export interface ChecklistItem {
     id: string
     /** One line, at most 200 characters. */
     text: string
-    /** Epoch ms it was checked, absent while unchecked. */
+    /** Epoch ms it was checked, absent while unchecked. Checked is the "done" state. */
     doneAt?: number
     createdAt: number
+    /** Who does it: a bot by name, or a session. A closed session's id stays (shown as closed). */
+    assignee?: ChecklistAssignee
+    /**
+     * Work state while unchecked. Absent: planned. Never set together with doneAt —
+     * done is doneAt (see src/shared/bots.ts itemState).
+     */
+    status?: 'working' | 'waiting' | 'needs_you' | 'canceled'
+    /** What "done" means for this item. Several lines, at most 2,000 characters. */
+    doneMeans?: string
+    /** While waiting: what it waits on. One line, at most 200 characters. */
+    wait?: string
+    /** The question set with needs_you. Kept after it is answered, so the answer reads against it. */
+    ask?: ChecklistItemAsk
+    /** The answer to `ask`; answering moves the item back to working. */
+    /** `id` tells one answer from the next (two can share a millisecond); answers saved before it have none. */
+    answer?: { id?: string; text: string; at: number; client: string; wake?: ChecklistAnswerWake }
+    /** Epoch ms of the last work-state change (assignee, status, ask, answer, doneMeans). */
+    updatedAt?: number
+}
+
+export type ChecklistAssignee = { kind: 'bot'; name: string } | { kind: 'session'; id: string }
+
+/**
+ * What became of telling the assignee about an answer: still under way (`pending`), the bot was woken (typed
+ * into its session, or a session opened or resumed for it), the line was typed into the assignee session, or
+ * it failed (`note`).
+ */
+export interface ChecklistAnswerWake {
+    status: 'pending' | 'typed' | 'opened' | 'resumed' | 'failed'
+    sessionId?: string
+    note?: string
+    at: number
+}
+
+export interface ChecklistItemAsk {
+    /** Tells one question from the next, so an answer goes to the question it was written for. Asks saved before it have none. */
+    id?: string
+    text: string
+    /** Quick replies, one line each, at most 5. */
+    replies: string[]
+    at: number
+    /** The session that asked (X-Caller-Session). */
+    by?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -1660,6 +1722,25 @@ export interface PhoneState {
     /** the alert key file is there but malformed: no alert goes out until it is restored or deleted */
     pushError?: string
     macs: PhoneMacItem[]
+}
+
+/** The Playground section when nothing was saved (2026-12-18: off — a person turns it on in Settings › Sidebar). */
+export const SHOW_PLAYGROUND_DEFAULT = false
+/** The Bots section when nothing was saved. */
+export const SHOW_BOTS_DEFAULT = true
+
+export function playgroundShown(settings: Pick<UserSettings, 'showPlayground'> | null | undefined): boolean {
+    return settings?.showPlayground ?? SHOW_PLAYGROUND_DEFAULT
+}
+
+export function botsShown(settings: Pick<UserSettings, 'showBots'> | null | undefined): boolean {
+    return settings?.showBots ?? SHOW_BOTS_DEFAULT
+}
+
+/** The bots taken off the sidebar — a saved value that is not a list of names reads as none. */
+export function hiddenBotNames(settings: Pick<UserSettings, 'hiddenBots'> | null | undefined): string[] {
+    const saved = settings?.hiddenBots
+    return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
 }
 
 /**

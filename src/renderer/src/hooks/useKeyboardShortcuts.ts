@@ -25,6 +25,10 @@ interface UseKeyboardShortcutsConfig {
     activeSession: TerminalSession | null
     /** Every workspace, top to bottom as the sidebar draws it. */
     workspacesInSidebarOrder: Workspace[]
+    /** The workspace a session lives in, drawn in the folders or not (a hidden bot's home is listed in All sessions only). */
+    ownerOf?: (sessionId: string) => Workspace | undefined
+    /** The list ⌘[ ] walks a session in when the sidebar draws it outside its workspace's own list — a bot's row. */
+    sessionRowOf?: (sessionId: string) => Array<{ workspace: Workspace; session: TerminalSession }> | null
     splitLayout: SplitTerminalLayout | null
     activeSplitIndex: number
     settingsOpen: boolean
@@ -138,6 +142,8 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         activeWorkspace,
         activeSession,
         workspacesInSidebarOrder,
+        ownerOf,
+        sessionRowOf,
         splitLayout,
         activeSplitIndex,
         settingsOpen,
@@ -218,11 +224,22 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             const targetId = stepInOrder(visibleOrder, currentId, direction)
             // a thread row opens as its click does — the sessions passed in leave threads out
             if (targetId && openThreadRow(targetId)) return
-            const owner = targetId ? workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === targetId)) : undefined
+            const owner = targetId ? workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === targetId)) ?? ownerOf?.(targetId) : undefined
             const target = owner?.sessions.find(s => s.id === targetId)
             if (owner && target) {
                 holdOrderFor(target.id)
                 onSelectSession(owner, target)
+                return
+            }
+        }
+
+        // a bot's row (decision 0027): its own sessions first, then its home's — the order the row is drawn in
+        const row = currentSessionId ? sessionRowOf?.(currentSessionId) : null
+        if (row && row.length > 0) {
+            const targetId = stepInOrder(row.map(entry => entry.session.id), currentSessionId, direction)
+            const entry = row.find(candidate => candidate.session.id === targetId)
+            if (entry) {
+                onSelectSession(entry.workspace, entry.session)
                 return
             }
         }
@@ -241,7 +258,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             : (currentIndex + direction + sessions.length) % sessions.length
         console.log(`[Shortcuts] navigateTab: ${currentIndex} → ${nextIndex} (${sessions[nextIndex]?.name})`)
         onSelectSession(activeWorkspace, sessions[nextIndex])
-    }, [activeWorkspace, activeSession, splitLayout, activeSplitIndex, pageTabInFront, onHidePageTab, workspacesInSidebarOrder, onSelectSession, navigateSplitPane])
+    }, [activeWorkspace, activeSession, splitLayout, activeSplitIndex, pageTabInFront, onHidePageTab, workspacesInSidebarOrder, ownerOf, sessionRowOf, onSelectSession, navigateSplitPane])
 
     const navigateWorkspace = useCallback((direction: 1 | -1) => {
         const workspacesWithSessions = workspacesInSidebarOrder.filter(w => w.sessions.length > 0)
@@ -299,7 +316,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
             }
             if (splitLayout && splitLayout.sessionIds.length > 0) {
                 const sessionId = splitLayout.sessionIds[activeSplitIndex]
-                const owner = workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === sessionId))
+                const owner = workspacesInSidebarOrder.find(w => w.sessions.some(s => s.id === sessionId)) ?? (sessionId ? ownerOf?.(sessionId) : undefined)
                 if (owner && sessionId) {
                     onCloseSession(owner.id, sessionId)
                 }
@@ -602,6 +619,7 @@ export function useKeyboardShortcuts(config: UseKeyboardShortcutsConfig): void {
         splitLayout,
         activeSplitIndex,
         workspacesInSidebarOrder,
+        ownerOf,
         templates,
         navigateSession,
         navigateWorkspace,

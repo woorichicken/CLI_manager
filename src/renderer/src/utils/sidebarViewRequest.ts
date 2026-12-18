@@ -43,3 +43,23 @@ export function takeSidebarViewRequest(): SidebarViewName | null {
     pending = null
     return view
 }
+
+export const SIDEBAR_BOTS_REQUEST_EVENT = 'sidebar-bots-request'
+
+let botsPending = false
+
+/**
+ * The sidebar's Bots section, on screen: App opens the sidebar on the view request, the sidebar shows Folders, and
+ * the section scrolls into view when it mounts or hears this (What's new «Show me», Settings › Guide).
+ */
+export function requestSidebarBots(): void {
+    botsPending = true
+    requestSidebarView('folders')
+    window.dispatchEvent(new Event(SIDEBAR_BOTS_REQUEST_EVENT))
+}
+
+export function takeSidebarBotsRequest(): boolean {
+    const asked = botsPending
+    botsPending = false
+    return asked
+}

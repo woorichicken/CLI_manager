@@ -35,6 +35,8 @@ import { claudePermissionMode, forkBaseCommand, forkCommand, forkFirstMessage, f
 import { replyForThread, replyQuote, turnsAfterFork } from '../renderer/src/components/ChatView/threadTurns'
 import { shownThreadTurnCount } from '../renderer/src/components/ChatView/chatLib'
 import { briefSkips, holdsOwnWords, stripThreadBrief, withThreadBrief } from './threadBrief'
+import { stripBotPreamble } from './botPreamble'
+import { BOT_PREAMBLE_TOO_LONG_CODE, withBotPreamble } from '../shared/bots'
 
 /**
  * The Chat view's main-process side: one conversation per terminal session,
@@ -162,6 +164,8 @@ export interface ConversationSessionInfo {
      * Reply in thread (a local resume), this Mac's skills in `/`, file links and the phone's file reads.
      */
     remoteHost?: string
+    /** The bot this session is (TerminalSession.bot): its preamble is shown as a mark, not as words. */
+    bot?: string
 }
 
 /** What «Fork into a new session» asks main to open (ControlApiService.openFork). */
@@ -232,9 +236,10 @@ export interface ConversationServiceDeps {
     /**
      * ControlApiService.typeForChat — throws ControlApiError (409 awaiting_input …). `allowed`: asked
      * before the text and before each Enter; false throws `revoked` (F02). `agent`: whose input to read when the
-     * session has no stored `cliToolName` yet.
+     * session has no stored `cliToolName` yet. `botPreamble`: a bot session's message, which carries the preamble while
+     * the session owes it (ControlApiService decides, in its typing lane); `otherwise` is typed instead when it does not.
      */
-    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent): Promise<boolean>
+    type(id: string, text: string, allowed?: () => boolean, agent?: ChatAgent, options?: { botPreamble?: boolean; otherwise?: string }): Promise<boolean>
     /**
      * Which program the terminal's shell runs now (its child processes), null when only the shell is
      * there. A queued message goes only to the program it was queued for: once the agent exits, its
@@ -488,7 +493,8 @@ export class ConversationService {
             // matched over the whole read: an entry whose turn is above the page must not take a later one
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
             // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
-            const all = stripThreadBrief(marked)
+            const briefed = stripThreadBrief(marked)
+            const all = info.bot ? stripBotPreamble(briefed, info.bot) : briefed
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}
@@ -601,15 +607,39 @@ export class ConversationService {
         }
     }
 
+    /** Whether the session's conversation holds words of the person's (a command echo is not) — a bot's owed preamble then goes unsent. */
+    holdsPersonWords(sessionId: string): boolean {
+        const info = this.deps.session(sessionId)
+        const agent = drivenAgentOf(info)
+        if (!info?.cliSessionId || !agent) return false
+        const entry = this.entry(sessionId)
+        try {
+            const read = this.deps.reader.read(sessionId, agent, info.cliSessionId, info.cwd)
+            if (read?.changed) this.bump(sessionId, entry)
+            return Boolean(read && read.turns.some(holdsOwnWords))
+        } catch (error) {
+            console.warn('[conversation] person words read failed', sessionId, error)
+            return false
+        } finally {
+            this.dropIfIdle(sessionId, entry)
+        }
+    }
+
     /**
-     * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front.
-     * A send refused before its keys went (a question came up), or typed but not submitted, leaves the brief for the next one.
+     * The Chat's typing (send, Send now, the queue): `deps.type`, a thread's first message with the brief in front, a
+     * bot session's with the preamble while it owes one — where the preamble goes, it stands in for the brief. A send
+     * refused before its keys went (a question came up), or typed but not submitted, leaves the brief or the preamble
+     * for the next one.
      */
     private async typeChat(sessionId: string, text: string, allowed?: () => boolean): Promise<boolean> {
-        if (!this.needsBrief(sessionId, text)) return this.deps.type(sessionId, text, allowed)
-        this.briefedThreads.add(sessionId)
+        const bot = Boolean(this.deps.session(sessionId)?.bot)
+        const brief = this.needsBrief(sessionId, text)
+        if (!bot && !brief) return this.deps.type(sessionId, text, allowed)
+        if (brief) this.briefedThreads.add(sessionId)
         try {
-            const submitted = await this.deps.type(sessionId, withThreadBrief(text), allowed)
+            const submitted = bot
+                ? await this.deps.type(sessionId, text, allowed, undefined, { botPreamble: true, ...(brief ? { otherwise: withThreadBrief(text) } : {}) })
+                : await this.deps.type(sessionId, withThreadBrief(text), allowed)
             // left in the box, not sent: emptied and sent again (Retry, a new message), it is still the first (PR #289 review)
             if (!submitted) this.briefedThreads.delete(sessionId)
             return submitted
@@ -1622,10 +1652,12 @@ export class ConversationService {
         // #1 +N lines]» — neither is a one-row draft, so it stayed in the terminal. The chat knows the words it sent:
         // when the box holds just them, the box empties and the whole message comes back.
         // a thread's first message came back with its brief (fb-1204 a71d6af7): the words alone go to the chat box
-        if (returned?.trim() && (holdsReturnedPrompt(box, returned) || holdsReturnedPrompt(box, withThreadBrief(returned)))) {
+        const bot = this.deps.session(sessionId)?.bot
+        const returnedWith = returned?.trim() ? [returned, withThreadBrief(returned), ...(bot ? [withBotPreamble(bot, returned)] : [])] : []
+        if (returnedWith.some((words) => holdsReturnedPrompt(box, words))) {
             if (sender && !sender.allowed()) return { status: 'left', reason: 'kept' }
             if (!(await this.emptyBox(sessionId, RETURNED_CLEAR_ROUNDS, allowed))) return { status: 'left', reason: sender && !sender.allowed() ? 'kept' : 'not_cleared' }
-            return { status: 'moved', text: returned.replace(/\s+$/, '') }
+            return { status: 'moved', text: (returned ?? '').replace(/\s+$/, '') }
         }
         const draft = clearableDraft(box)
         if (draft === null) return { status: 'left', reason: box.clipped || (box.typedRows ?? 0) > 1 ? 'several_lines' : 'kept' }
@@ -1998,6 +2030,7 @@ function rejection(error: unknown): ChatSendResult {
     if (code === 'revoked') return REVOKED
     if (code === 'exited') return { status: 'rejected', reason: 'exited', message }
     if (code === 'not_found') return { status: 'rejected', reason: 'unknown_session', message }
+    if (code === BOT_PREAMBLE_TOO_LONG_CODE) return { status: 'rejected', reason: 'too_large', message }
     return { status: 'rejected', reason: 'not_running', message }
 }
 

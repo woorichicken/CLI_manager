@@ -90,11 +90,12 @@ lsof -a -p $(cat $R/app.pid) -d cwd -Fn | tail -1            # n<내 워크트�
 ## 정리
 
 ```bash
-kill $(cat $R/app.pid); sleep 3; ps -p $(cat $R/app.pid) >/dev/null && echo "still alive" || echo gone   # 내가 띄운 PID 만
+kill $(cat $R/app.pid); sleep 5; ps -p $(cat $R/app.pid) >/dev/null && kill -9 $(cat $R/app.pid); sleep 1; ps -p $(cat $R/app.pid) >/dev/null && echo "still alive" || echo gone   # 내가 띄운 PID 만
 AGENT_BROWSER_SESSION=verify-climanager agent-browser close
 lsof -nP -iTCP:$(cat $R/cdp.port) -sTCP:LISTEN -t           # 비어 있어야 한다
 ```
 
+- SIGTERM 만으로는 안 꺼진다(터미널 데몬 스위치가 꺼진 기본값 — macOS 에서 창만 닫히고 앱이 남아 API 가 계속 답한다, main 판도 같음 · bots-talk-1217 B-2). 그래서 5초 뒤 같은 PID 에 `-9`
 - `pkill Electron`·`pkill -f electron` 금지 — 사람이 쓰는 CLI Manager 와 다른 세션의 시험 앱까지 죽는다
 - 앱을 끈 뒤 `rm -rf "${R:?}"` 로 이번 실행 폴더만 지운다(증거를 복사한 뒤)
 - 앱이 정상 종료하면 `$R/home/control-api.json` 이 지워진다. 남아 있으면 앱이 죽은 것이다(다음 `doctor` 가 낡은 pid 를 말한다)

@@ -3,7 +3,7 @@ description: When changing how an external AI drives sessions (Control API), or 
 authority: Rationale for the AI Control API's transport, access rule, and busy/idle detection
 status: active
 owner: maintainer
-last-reviewed: 2026-12-16
+last-reviewed: 2026-12-17
 ---
 
 # 0005. An AI drives sessions through an opt-in local HTTP API
@@ -74,6 +74,46 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
 - Each mirrored session costs one extra terminal emulator in the main process. Since 0006 that is
   every terminal while the API is on.
 
+## Amendment 2026-12-17 — this API reaches the API of CLI Manager on a listed host
+
+The person: «remote host 에 등록된건 할수 있도록 해야함» — drive another Mac's CLI Manager (fix an Autocron job on the
+Mac mini) from this Mac's API. `ANY /v1/hosts/:host/api/<path>` (MCP `host_api`) passes one call on to the Control API
+of CLI Manager on that host and returns its status and body. This is the opposite direction of a remote session
+calling back into this Mac's API; neither needs the other.
+
+- **Who.** Only an entry in Settings › Remote hosts that is on ([0021](0021-remote-hosts-are-a-list-in-the-app.md)).
+  A destination in no entry is `404 unknown_host` and an entry that is off `409 host_disabled` — unlike
+  `open_session`'s `host`, a raw destination is not a way in. Turning the entry off is the switch; there is no other.
+  Refusals here run no ssh.
+- **No new listening port, on either Mac.** Each call is one `ssh -W 127.0.0.1:<port> <destination>` (stdio
+  forwarding; `ControlMaster=no` with the kept `ControlPath`, so it rides the connection the app already keeps when
+  there is one). Node's HTTP client writes the request into ssh's stdin and reads the answer from its stdout. The host's
+  server is unchanged: it sees a local connection, `Host: 127.0.0.1:<its port>`, no `Origin`, its own token.
+- **The host's token stays in memory.** It is read over ssh from the host's discovery file
+  (`${CLIMANAGER_HOME:-$HOME/.climanager}/control-api.json`, through `/bin/sh` and a sentinel line) and kept in main's
+  memory for entries that are on — never written, logged, put in argv or returned. A `401` reads the file once more
+  (a regenerated token), so does a refused port (the host app restarted on another one); no file or nothing listening is
+  `409 remote_api_off`.
+- **Trust is ssh's.** Whoever can ssh to the host as that user already has its shell, its discovery file and so its
+  API; this adds no reach beyond what the registered entry's ssh key gives. The caller still needs this Mac's token.
+- **Who called, there.** `X-Client-Name` is `<this caller's client>@<this Mac's name>`, so an Autocron job made from
+  here is marked with it and stops when the host's API is switched off, like any API-made job. `X-Caller-Session` is
+  not passed on: a session id from this Mac means nothing there.
+- **One hop, no loops.** Only the host's REST routes (`/v1/…`) are passed on — not `/mcp`, whose `host_api` would
+  pass the call on to a host in *that* Mac's list, nor `/v1/hosts/…/api`. Every passed-on call carries
+  `X-Climanager-Forwarded`, set by this Mac and not by the caller, and a server that sees it refuses to pass the call on
+  again (`403 forwarded_call`, route and MCP alike).
+- **A caller that goes away.** One that disconnected while the token was read sends nothing; the read's ssh ends. One
+  that disconnects after the call went out gets nothing back — this Mac ends ssh and drops the answer — but the host may
+  already have done what it received. A timeout or a disconnect ends ssh's process group with SIGTERM and, after 2 s,
+  SIGKILL (a ProxyCommand helper that ignores SIGTERM too). Turning an entry off, removing it or pointing it elsewhere
+  drops its token at once; a token read still under way when the list changes is not kept.
+- **Nothing in the answer sends the caller elsewhere.** A 3xx from the host is `502 remote_redirect`, and `Location`,
+  `Content-Location`, `Refresh` and `Set-Cookie` never come back: a client that follows a redirect re-sends this Mac's
+  token, method and body, and a relative `Location` would land on this Mac's own API.
+- **Limits.** 1 MB request body (the server's own), 30 s per call (the token read included — a long `wait` on the
+  host is cut there), 16 MB answer.
+
 ## Reversal
 
 - **Default flipped on 2026-12-15** (person's decision: the author's Macs must always have it on; the
@@ -83,5 +123,7 @@ JSON-only responses) at `/mcp` so Claude Code can use it as a tool server with o
   can replace screen parsing for busy/idle — keep the screen for question detection unless hooks
   report those too.
 - The access rule was widened on 2026-09-30; see [0006](0006-control-api-reaches-every-session.md).
+- Removing the 2026-12-17 amendment: drop the `/v1/hosts/:host/api` route, `host_api` and `RemoteControlApi`. Nothing
+  is left on either Mac — no file, no port; a kept ssh connection ends on its own after 120 s.
 - If the MCP surface grows past a handful of methods (resources, prompts, server-initiated
   requests), switch to the official SDK instead of extending the hand-rolled handler.

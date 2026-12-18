@@ -3,7 +3,7 @@ import { RemoteHostMark } from '../RemoteHostMark'
 import { describeSessionLabels } from '../../../../shared/sessionLabels'
 import { SessionRoleIcon } from './SessionRoleIcon'
 import { createPortal } from 'react-dom'
-import { Terminal, Trash2, GripVertical, Bot, Pin, ChevronDown, ChevronRight } from 'lucide-react'
+import { Terminal, Trash2, GripVertical, Bot, BotMessageSquare, Pin, ChevronDown, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
 import { Reorder, useDragControls, AnimatePresence, motion } from 'framer-motion'
 import { TerminalSession, Workspace, SessionStatus } from '../../../../shared/types'
@@ -657,6 +657,11 @@ export function SessionItem({
                         <span className={workspaceLabel ? 'truncate min-w-0' : 'truncate flex-1'} style={{ fontSize: `${fontSize}px` }}>{session.name}</span>
                     )}
                     {session.remote && !isRenaming && <RemoteHostMark host={session.remote.host} sessionId={session.id} cwd={session.remote.cwd} />}
+                    {session.bot && !isRenaming && (
+                        <span title={`Bot: ${session.bot}`} data-session-bot={session.bot} className="shrink-0">
+                            <BotMessageSquare size={10} className="text-violet-400" />
+                        </span>
+                    )}
                     {session.isPinned && !isRenaming && (
                         <span title="Pinned to the top of All sessions" data-session-pinned={session.id} className="shrink-0">
                             <Pin size={10} className="text-blue-400" />

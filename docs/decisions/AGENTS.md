@@ -48,6 +48,7 @@ know X".
 | [0024](0024-host-keeps-serving-what-runs-on-it.md) | A remote session lives in the host's terminal daemon (both Macs' apps hold one pty); the phone tries Macs in an order set in Settings | proposed — plan; the tmux-adopter slice is superseded |
 | [0025](0025-session-notices.md) | A session notice is pushed once into each resting agent session; reading is what the API records | active |
 | [0026](0026-browser-tab-in-its-own-partition.md) | A Browser tab in its own partition; any session drives any tab one at a time, over REST or the tab's own CDP endpoint (Orca's proxy); a pick goes to an input box, unsent; logins copied once for named sites; a remote chat's file links copy from the host | active |
+| [0027](0027-a-bot-is-its-home-folder.md) | A bot is its home folder (SOUL.md, MEMORY.md, its last conversation); the app keeps only which session is a bot's; one wake path — its session, a resume, or a new conversation with the preamble | proposed |
 
 ## Template
 

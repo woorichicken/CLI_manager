@@ -27,7 +27,7 @@ Reaching a session is not a relation: reading, typing into or waiting on a sessi
 
 Name a session for its work ("Fix the sidebar overlap"), not for its role or batch. Put those in open_session's role (lead · work · talk · watch) and tags (the batch, the project) — or set_session_labels later — and find them again with list_sessions role / tag.
 
-When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone.
+When you coordinate work across sessions, keep the plan in a checklist the user sees in CLI Manager's header: checklist_create with a title, the items, a due date (YYYY-MM-DD) and the project (workspace name). Give the work to sessions as usual with send_input, and check items off with checklist_check as they finish — any session may check them. Checklists belong to no session: closing a session leaves them alone. An item can be work for a bot or a session: checklist_set_item gives it an assignee, a status and what done means, and checklist_items lists the work across checklists (your own: assignee "session:" plus $CLIMANAGER_SESSION_ID). When an item needs the user's decision, checklist_ask puts the question with up to five quick replies in the header; their answer moves it back to working and wakes the assignee. A bot (bot_list) is a lasting agent with a home folder and one session: give it work as an item assigned to "bot:<name>" and bot_wake it.
 
 When the user explicitly asks to split the conversation — to move one topic into a new session and keep going here ("split this off", "fork this into a new session", "세션 나눠줘") — call fork_session on the session the conversation is in (your own: $CLIMANAGER_SESSION_ID), not open_session with the context retyped. scope "whole" (the default) gives the new session the agent's own fork of the whole conversation (Claude --fork-session, Codex fork); "excerpt" starts a fresh agent whose first message is the last few turns, copied. Put what the new session should work on in message. The new session opens in the background under this one in Related; tell the user its name. Do not split on your own initiative.
 
@@ -472,6 +472,21 @@ const TOOLS: ToolDefinition[] = [
         }
     },
     {
+        name: 'host_api',
+        description:
+            "Call CLI Manager's Control API on another Mac — a host in Settings › Remote hosts that is on (see list_hosts) — over ssh. path is that Mac's own REST route (GET /v1/crons, POST /v1/crons, GET /v1/sessions, …, the same routes this API has); body is the JSON body. That Mac needs CLI Manager running with its Control API on (remote_api_off otherwise). Returns that Mac's status and JSON answer; an error answer comes back as an error with its code.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                host: { type: 'string', description: "The host's id or name in Settings › Remote hosts." },
+                method: { type: 'string', description: 'GET (default), POST, PATCH, PUT or DELETE.' },
+                path: { type: 'string', description: 'The route on that Mac, starting with /v1/ — e.g. /v1/crons or /v1/sessions?scope=all. Not /mcp, and not that Mac\'s own /v1/hosts/…/api.' },
+                body: { type: 'object', description: 'JSON body for POST, PATCH and PUT.' }
+            },
+            required: ['host', 'path']
+        }
+    },
+    {
         name: 'sessions_from_other_macs',
         description:
             "This Mac's «Sessions from other Macs» switch (Settings › Remote hosts): while on, its terminal host stays up for another Mac's CLI Manager to open sessions in over ssh, and those sessions are listed here under «From other Macs». Without enabled it only reads the switch; with enabled true or false it sets it. Turning it off ends nothing: sessions already running stay.",
@@ -629,7 +644,24 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
                 checklist: { type: 'string', description: 'Checklist id or exact title.' },
-                items: { type: 'array', items: { type: 'string' }, description: 'One line each.' }
+                items: {
+                    type: 'array',
+                    items: {
+                        anyOf: [
+                            { type: 'string' },
+                            {
+                                type: 'object',
+                                properties: {
+                                    text: { type: 'string' },
+                                    assignee: { type: 'string', description: '"bot:<name>" or "session:<id>".' },
+                                    done_means: { type: 'string', description: 'What done means for it (at most 2,000 characters).' }
+                                },
+                                required: ['text']
+                            }
+                        ]
+                    },
+                    description: 'One line each — a string, or { text, assignee?, done_means? }.'
+                }
             },
             required: ['checklist', 'items']
         }
@@ -645,6 +677,137 @@ const TOOLS: ToolDefinition[] = [
                 done: { type: 'boolean', description: 'Default true.' }
             },
             required: ['checklist', 'item']
+        }
+    },
+    {
+        name: 'checklist_set_item',
+        description:
+            'Set the work side of a checklist item: who does it (assignee "bot:<name>" or "session:<id>", "none" clears), its status (planned, working, waiting, done, canceled — needs_you goes through checklist_ask), what done means, and what a waiting item waits on.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                assignee: { type: ['string', 'null'], description: '"bot:<name>" (lowercase letters, digits, dashes), "session:<id>", or "none".' },
+                status: { type: 'string', enum: ['planned', 'working', 'waiting', 'done', 'canceled'] },
+                done_means: { type: ['string', 'null'], description: 'What done means for this item; null clears. At most 2,000 characters.' },
+                wait: { type: ['string', 'null'], description: 'With status waiting: what it waits on, one line (200 characters).' }
+            },
+            required: ['checklist', 'item']
+        }
+    },
+    {
+        name: 'checklist_ask',
+        description:
+            "Put a question to the user on a checklist item: it becomes needs_you and the header shows the question with its quick replies. The user's answer comes back with checklist_items (answer) and moves the item to working.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                text: { type: 'string', description: 'The question, with what the user needs to decide (at most 8,000 characters).' },
+                replies: { type: 'array', items: { type: 'string' }, description: 'Up to 5 quick replies, one line each (80 characters).' }
+            },
+            required: ['checklist', 'item', 'text']
+        }
+    },
+    {
+        name: 'checklist_answer',
+        description: 'Answer the question on a needs_you checklist item (as the user asked you to). The item goes back to working, and its assignee is told: a bot is woken with "[Item #n «…» answered] <answer>", a session gets that line typed. The result says what came of it (wake).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                checklist: { type: 'string', description: 'Checklist id or exact title.' },
+                item: { type: ['integer', 'string'], description: 'Item number from 1, or its id.' },
+                text: { type: 'string', description: 'The answer.' },
+                item_id: { type: 'string', description: 'The item id you read (checklist_items). Sent: refused (item_changed) when the number now names another item.' },
+                ask_id: { type: 'string', description: 'The question id you read (ask.id). Sent: refused (ask_changed) when the question changed since.' }
+            },
+            required: ['checklist', 'item', 'text']
+        }
+    },
+    {
+        name: 'bot_list',
+        description:
+            "List bots: each is a home folder (SOUL.md, MEMORY.md) under the bots folder. Shows its home, its session in CLI Manager if one is open, and its open and needs_you checklist items.",
+        inputSchema: { type: 'object', properties: {} }
+    },
+    {
+        name: 'bot_create',
+        description:
+            'Make a bot: a home folder with SOUL.md (who it is and what it does), an empty MEMORY.md and, with command, bot.json (the program a wake starts; claude by default). Refused when the folder exists.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'Lowercase letters, digits and dashes (up to 32) — the folder name.' },
+                soul: { type: 'string', description: 'SOUL.md text. A short template when omitted.' },
+                command: { type: 'string', description: 'The program to start, one line (e.g. "claude", "codex").' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_wake',
+        description:
+            "Wake a bot with a message. Typed into its session when it has one (refused like send_input while a question is on screen); otherwise a session opens in its home — resuming its last conversation, or a new one that first reads SOUL.md and MEMORY.md. Returns status typed · opened · resumed and the session id.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot.' },
+                prompt: { type: 'string', description: 'What to tell it.' }
+            },
+            required: ['name', 'prompt']
+        }
+    },
+    {
+        name: 'bot_open',
+        description:
+            "Open a bot's session without telling it anything: its session when it has one, else a session in its home — resuming its last conversation, or a new one whose first message (sent from the Chat) starts with the bot preamble. Returns the session id and status live · resumed · opened. A bot has one session; only bot_open and bot_wake make it.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot.' } }, required: ['name'] }
+    },
+    {
+        name: 'bot_memory_tidy',
+        description:
+            "Tidy a bot's MEMORY.md from a draft: { keep: [lines kept], merge: [{ from: [lines], into: \"YYYY-MM-DD one line\" }], retire: [lines moved to memory/archive.md], add: [\"YYYY-MM-DD new line\", at most 6] }. Without draft, the bot's .climanager/tidy/draft.json is read. Every dated line goes in exactly one of keep, merge.from or retire; lines without a date are the owner's and stay. Refused when it names a line not in MEMORY.md, touches an owner's line, takes out more than a fifth, adds back a line retired in the last 14 days, or writes something that looks like a secret. dry: check only. The app writes the file — one Undo puts it back.",
+        inputSchema: {
+            type: 'object',
+            properties: {
+                name: { type: 'string', description: 'The bot.' },
+                draft: { type: 'object', description: 'The draft. Omit to read the bot\'s .climanager/tidy/draft.json.' },
+                dry: { type: 'boolean', description: 'Check and show what would change; write nothing.' }
+            },
+            required: ['name']
+        }
+    },
+    {
+        name: 'bot_memory_undo',
+        description: "Undo a bot's last memory tidy-up: MEMORY.md back as it was (byte for byte) and the lines it moved to the archive taken out. Refused when MEMORY.md changed after it, and after one undo.",
+        inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'The bot.' } }, required: ['name'] }
+    },
+    {
+        name: 'set_session_bot',
+        description: "Clear a session's bot mark with bot null; the session stays. A bot name is refused: a bot's session is opened by bot_open or bot_wake, in its home. Separate from set_session_labels.",
+        inputSchema: {
+            type: 'object',
+            properties: { ...sessionIdProperty, bot: { type: ['string', 'null'], description: 'null.' } },
+            required: ['session_id', 'bot']
+        }
+    },
+    {
+        name: 'checklist_items',
+        description:
+            'List checklist items across every checklist, with their checklist, number, assignee, status, question and answer. Filter by assignee and status.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                assignee: { type: 'string', description: '"bot:<name>" or "session:<id>".' },
+                status: {
+                    type: 'array',
+                    items: { type: 'string', enum: ['planned', 'working', 'waiting', 'needs_you', 'done', 'canceled'] },
+                    description: 'Only these states.'
+                },
+                open: { type: 'boolean', description: 'Only planned, working, waiting and needs_you. Default false.' }
+            }
         }
     },
     {
@@ -762,6 +925,9 @@ const TOOLS: ToolDefinition[] = [
 
 class InvalidParams extends Error {}
 
+/** How much of a host's non-JSON error answer a tool result shows. */
+const HOST_API_ERROR_TEXT = 2_000
+
 function hostArgs(args: Record<string, unknown>): Record<string, unknown> {
     const body: Record<string, unknown> = {}
     if ('name' in args) body.name = args.name
@@ -852,7 +1018,8 @@ async function callTool(
     args: Record<string, unknown>,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<string> {
     switch (name) {
         case 'list_workspaces':
@@ -1048,6 +1215,35 @@ async function callTool(
             return JSON.stringify(service.removeRemoteHost(str(args, 'host', true) ?? ''), null, 1)
         case 'check_host':
             return JSON.stringify(await service.checkRemoteHost(str(args, 'host', true) ?? ''), null, 1)
+        case 'host_api': {
+            const host = str(args, 'host', true) ?? ''
+            const body = args.body
+            if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) throw new InvalidParams('body must be an object')
+            const payload = body ? Buffer.from(JSON.stringify(body)) : undefined
+            const answer = await service.forwardToHost(host, {
+                method: str(args, 'method') ?? 'GET',
+                path: str(args, 'path', true),
+                body: payload,
+                contentType: payload ? 'application/json' : undefined,
+                client,
+                signal,
+                forwarded
+            })
+            const text = answer.body.toString('utf-8')
+            let parsed: unknown = text
+            try {
+                parsed = text ? JSON.parse(text) : null
+            } catch {
+                parsed = text
+            }
+            if (answer.status >= 400) {
+                const remote = (parsed as { error?: { code?: unknown; message?: unknown } } | null)?.error
+                const code = typeof remote?.code === 'string' ? remote.code : 'remote_error'
+                const message = typeof remote?.message === 'string' ? remote.message : text.slice(0, HOST_API_ERROR_TEXT)
+                throw new ControlApiError(answer.status, code, `${host} answered ${answer.status}: ${message}`)
+            }
+            return JSON.stringify({ status: answer.status, body: parsed }, null, 1)
+        }
         case 'sessions_from_other_macs': {
             const enabled = bool(args, 'enabled')
             return JSON.stringify(enabled === undefined ? service.sessionsFromOtherMacs() : service.setSessionsFromOtherMacs({ enabled }), null, 1)
@@ -1105,8 +1301,63 @@ async function callTool(
                 null,
                 1
             )
-        case 'checklist_add_items':
-            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, args.items), null, 1)
+        case 'checklist_add_items': {
+            const items = Array.isArray(args.items)
+                ? args.items.map((entry: unknown) =>
+                      entry && typeof entry === 'object' && 'done_means' in entry
+                          ? { ...(entry as Record<string, unknown>), doneMeans: (entry as Record<string, unknown>).done_means }
+                          : entry
+                  )
+                : args.items
+            return JSON.stringify(service.addChecklistItems(str(args, 'checklist', true)!, items), null, 1)
+        }
+        case 'checklist_set_item': {
+            const checklist = service.updateChecklistItem(
+                str(args, 'checklist', true)!,
+                args.item,
+                { assignee: args.assignee, status: args.status, doneMeans: args.done_means, wait: args.wait },
+                caller
+            )
+            return JSON.stringify(checklist, null, 1)
+        }
+        case 'checklist_ask': {
+            const checklist = service.updateChecklistItem(
+                str(args, 'checklist', true)!,
+                args.item,
+                { ask: { text: str(args, 'text', true), replies: args.replies } },
+                caller
+            )
+            return JSON.stringify(checklist, null, 1)
+        }
+        case 'checklist_answer': {
+            const ref = str(args, 'checklist', true)!
+            const itemId = str(args, 'item_id')
+            service.answerChecklistItem(ref, args.item, str(args, 'text', true), client, { itemId, askId: str(args, 'ask_id') })
+            const { wake } = service.startWakeAfterAnswer(ref, itemId ?? args.item, client, caller)
+            return JSON.stringify({ checklist: service.getChecklist(ref), wake }, null, 1)
+        }
+        case 'bot_list':
+            return JSON.stringify(service.listBots(), null, 1)
+        case 'bot_create':
+            return JSON.stringify(service.createBot({ name: str(args, 'name', true), soul: str(args, 'soul'), command: str(args, 'command') }), null, 1)
+        case 'bot_wake':
+            return JSON.stringify(await service.wakeBot(str(args, 'name', true)!, str(args, 'prompt', true), { client, caller }), null, 1)
+        case 'bot_open':
+            return JSON.stringify(await service.openBot(str(args, 'name', true)!, { client, caller }), null, 1)
+        case 'bot_memory_tidy':
+            return JSON.stringify(
+                await service.tidyBotMemory(str(args, 'name', true)!, { ...(args.draft !== undefined ? { draft: args.draft } : {}), dry: bool(args, 'dry') ?? false }),
+                null,
+                1
+            )
+        case 'bot_memory_undo':
+            return JSON.stringify(await service.undoBotMemoryTidy(str(args, 'name', true)!), null, 1)
+        case 'set_session_bot': {
+            if (!('bot' in args)) throw new InvalidParams('Give bot: null to clear it.')
+            return JSON.stringify(await service.setSessionBot(str(args, 'session_id', true)!, args.bot), null, 1)
+        }
+        case 'checklist_items':
+            return JSON.stringify(service.listChecklistItems({ assignee: args.assignee, status: args.status, open: bool(args, 'open') }), null, 1)
         case 'checklist_check': {
             const checklist = service.updateChecklistItem(str(args, 'checklist', true)!, args.item, { done: bool(args, 'done') ?? true })
             return `${checklist.title}: ${checklist.done}/${checklist.total} checked${checklist.complete ? ' — all done' : ''}.`
@@ -1131,7 +1382,8 @@ async function handleOne(
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<Record<string, unknown> | null> {
     if (!request || typeof request !== 'object' || request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
         return rpcError(request?.id, JSONRPC_INVALID_REQUEST, 'Invalid JSON-RPC request')
@@ -1168,7 +1420,7 @@ async function handleOne(
                 return rpcError(id, JSONRPC_INVALID_PARAMS, 'tools/call needs name and an arguments object')
             }
             try {
-                const text = await callTool(service, name, args, client, signal, caller)
+                const text = await callTool(service, name, args, client, signal, caller, forwarded)
                 return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } }
             } catch (error) {
                 if (error instanceof InvalidParams) return rpcError(id, JSONRPC_INVALID_PARAMS, error.message)
@@ -1189,7 +1441,8 @@ export async function handleMcpBody(
     appVersion: string,
     client: string,
     signal: AbortSignal,
-    caller?: string
+    caller?: string,
+    forwarded = false
 ): Promise<unknown | null> {
     let parsed: unknown
     try {
@@ -1201,12 +1454,12 @@ export async function handleMcpBody(
     // Batches were removed in 2025-06-18 but older clients may still send them.
     if (Array.isArray(parsed)) {
         const responses = (
-            await Promise.all(parsed.map((r) => handleOne(service, r as JsonRpcRequest, appVersion, client, signal, caller)))
+            await Promise.all(parsed.map((r) => handleOne(service, r as JsonRpcRequest, appVersion, client, signal, caller, forwarded)))
         ).filter((r) => r !== null)
         return responses.length > 0 ? responses : null
     }
 
-    return handleOne(service, parsed as JsonRpcRequest, appVersion, client, signal, caller)
+    return handleOne(service, parsed as JsonRpcRequest, appVersion, client, signal, caller, forwarded)
 }
 
 export const MCP_TOOL_NAMES = TOOLS.map((t) => t.name)

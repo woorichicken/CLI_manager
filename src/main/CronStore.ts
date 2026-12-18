@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
-import { CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
+import { CronBotTask, CronInput, CronJob, CronMissed, CronMode, CronRun } from '../shared/autocron'
 import { DEFAULT_MISSED, MISSED_POLICIES, MissedPolicy, parseCron, WITHIN_MINUTES_MAX } from '../shared/cron'
+import { isBotName } from '../shared/bots'
 
 export const CRONS_KEY = 'autocrons'
 export const CRON_RUNS_KEY = 'autocronRuns'
@@ -60,7 +61,16 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
 
     const name = text(pick('name'), 'name', CRON_NAME_MAX, creating)
     if (!name.ok) return name
-    const prompt = text(pick('prompt'), 'prompt', CRON_PROMPT_MAX, creating)
+
+    let task: CronBotTask | undefined = base?.task
+    if (input.task !== undefined) {
+        if (input.task === null || input.task === '' || input.task === 'prompt') task = undefined
+        else if (input.task === 'tidy') task = 'tidy'
+        else return { ok: false, message: 'task must be "tidy" or "prompt"' }
+    }
+    const modeAfter = input.mode !== undefined ? input.mode : (base?.mode ?? 'new')
+    const tidy = task === 'tidy' && modeAfter === 'bot'
+    const prompt = tidy ? ({ ok: true, value: '' } as const) : text(pick('prompt'), 'prompt', CRON_PROMPT_MAX, creating || (base?.task === 'tidy' && !base.prompt))
     if (!prompt.ok) return prompt
 
     let schedule = base?.schedule
@@ -73,11 +83,11 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
 
     let mode: CronMode = base?.mode ?? 'new'
     if (input.mode !== undefined) {
-        if (input.mode !== 'new' && input.mode !== 'attach') return { ok: false, message: 'mode must be "new" or "attach"' }
+        if (input.mode !== 'new' && input.mode !== 'attach' && input.mode !== 'bot') return { ok: false, message: 'mode must be "new", "attach" or "bot"' }
         mode = input.mode
     }
 
-    const optional = (key: 'agent' | 'template' | 'cwd' | 'loopProjectId', max: number): Checked<{ value?: string }> => {
+    const optional = (key: 'agent' | 'template' | 'cwd' | 'loopProjectId' | 'bot', max: number): Checked<{ value?: string }> => {
         if (!(key in input) || input[key] === undefined) return { ok: true, value: base?.[key] }
         return text(input[key], key, max, false)
     }
@@ -89,6 +99,8 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
     if (!cwd.ok) return cwd
     const loopProjectId = optional('loopProjectId', 200)
     if (!loopProjectId.ok) return loopProjectId
+    const bot = optional('bot', 40)
+    if (!bot.ok) return bot
 
     let missed = base?.missed ?? { ...DEFAULT_MISSED }
     if (input.missed !== undefined) {
@@ -107,8 +119,14 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
         if (!agent.value && !template.value) return { ok: false, message: 'a "new" job needs agent (e.g. "claude") or template' }
         if (agent.value && template.value) return { ok: false, message: 'pass either agent or template, not both' }
         if (!cwd.value) return { ok: false, message: 'a "new" job needs cwd (the folder to open the session in)' }
-    } else if (!loopProjectId.value) {
-        return { ok: false, message: 'an "attach" job needs loopProjectId (a project in the Loop Dashboard)' }
+    } else if (mode === 'attach') {
+        if (!loopProjectId.value) return { ok: false, message: 'an "attach" job needs loopProjectId (a project in the Loop Dashboard)' }
+    } else if (!bot.value || !isBotName(bot.value)) {
+        return { ok: false, message: 'a "bot" job needs bot (a bot\'s name: lowercase letters, digits and dashes)' }
+    }
+    if (task === 'tidy' && mode !== 'bot') {
+        if (input.task === 'tidy') return { ok: false, message: 'task "tidy" is for a "bot" job' }
+        task = undefined
     }
 
     return {
@@ -120,8 +138,8 @@ export function checkCronInput(input: CronInput, base?: CronJob): Checked<{ job:
             mode,
             ...(mode === 'new'
                 ? { ...(agent.value ? { agent: agent.value } : {}), ...(template.value ? { template: template.value } : {}), cwd: cwd.value }
-                : { loopProjectId: loopProjectId.value }),
-            prompt: prompt.value ?? base!.prompt,
+                : mode === 'attach' ? { loopProjectId: loopProjectId.value } : { bot: bot.value, ...(tidy ? { task: 'tidy' as const } : {}) }),
+            prompt: tidy ? '' : (prompt.value ?? base!.prompt),
             missed
         }
     }
@@ -187,13 +205,21 @@ export class CronStore {
         // Only a new name is checked: pausing one of two old same-name jobs must still work.
         if (!sameName(checked.job.name, before.name) && this.nameTaken(checked.job.name, id)) return { ok: false, message: `a job named "${checked.job.name}" already exists` }
         const job: CronJob = { ...before, ...checked.job, updatedAt: now }
+        if (!checked.job.task) delete job.task
+        if (job.enabled) delete job.stoppedReason
+        if (!before.enabled && job.enabled) job.failuresCountFrom = now
         // checkCronInput returns only the fields the job keeps, so anything else from `before` goes:
         // the other mode's fields, and the agent or template the form switched away from.
         if (job.mode === 'new') {
             delete job.loopProjectId
+            delete job.bot
             if (!checked.job.agent) delete job.agent
             if (!checked.job.template) delete job.template
-        } else { delete job.agent; delete job.template; delete job.cwd }
+        } else {
+            delete job.agent; delete job.template; delete job.cwd
+            if (job.mode === 'attach') delete job.bot
+            else delete job.loopProjectId
+        }
         const next = [...all]
         next[index] = job
         this.store.set(CRONS_KEY, next)
@@ -202,6 +228,19 @@ export class CronStore {
         if ((!before.enabled && job.enabled) || before.schedule !== job.schedule) this.setCheckedAt(id, now)
         this.onChange()
         return { ok: true, job }
+    }
+
+    /** Switches a job off by Autocron's own decision, with why (shown as the job's problem until it is switched on). */
+    stop(id: string, reason: string, now = Date.now()): CronJob | null {
+        const all = this.list()
+        const index = all.findIndex((j) => j.id === id)
+        if (index < 0) return null
+        const job: CronJob = { ...all[index], enabled: false, stoppedReason: reason, updatedAt: now }
+        const next = [...all]
+        next[index] = job
+        this.store.set(CRONS_KEY, next)
+        this.onChange()
+        return job
     }
 
     remove(id: string): boolean {
@@ -234,9 +273,9 @@ export class CronStore {
 
     /**
      * Changes a run already recorded — a background session closed (closedAt · conversation) or resumed
-     * in a new session (sessionId). Null when the run is gone (its job removed, or cut at CRON_RUNS_MAX).
+     * in a new session (sessionId), or a tidy run's outcome (status · note). Null when the run is gone (its job removed, or cut at CRON_RUNS_MAX).
      */
-    updateRun(id: string, patch: Partial<Pick<CronRun, 'sessionId' | 'closedAt' | 'conversation'>>): CronRun | null {
+    updateRun(id: string, patch: Partial<Pick<CronRun, 'sessionId' | 'closedAt' | 'conversation' | 'status' | 'note'>>): CronRun | null {
         const all = this.runs()
         const index = all.findIndex((r) => r.id === id)
         if (index < 0) return null
