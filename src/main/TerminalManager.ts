@@ -133,6 +133,10 @@ export interface TerminalEvents {
 const KEYS_REFUSED_LINE = '\r\n\x1b[2m[Not sent — the terminal host is reconnecting. Type again once it is back.]\x1b[0m\r\n'
 const HOST_LOST_LINE = '\r\n\x1b[2m[Terminal host stopped — this shell ended. Press Enter to start a new shell here.]\x1b[0m\r\n'
 const FOREIGN_GONE_LINE = '\r\n\x1b[2m[This session is no longer running in CLI Manager here — the other Mac ended it.]\x1b[0m\r\n'
+const remoteLostTrackLine = (host: string): string =>
+    `\r\n\x1b[2m[Lost track of this session on ${host.replace(/[\u0000-\u001f\u007f]/g, '')}. Press Enter to reconnect — it is not started again while it still runs there.]\x1b[0m\r\n`
+/** A remote pty read as ended without its exit code is checked on its host once in this window, then left to Enter. */
+const REMOTE_RECHECK_WINDOW_MS = 30_000
 const hostSessionGoneLine = (host: string): string =>
     `\r\n\x1b[2m[This session is no longer running on ${host.replace(/[\u0000-\u001f\u007f]/g, '')} — it was ended there.]\x1b[0m\r\n`
 
@@ -610,6 +614,37 @@ export class TerminalManager {
         }
     }
 
+    private remoteRechecked = new Map<string, number>()
+
+    /**
+     * A remote pty this client stopped following without the host's exit code (exit -1: it no longer knows the pty, or
+     * an answer did not come): ask the host. Still running there → take it over again, the session never reads as
+     * ended. Gone or no answer → a line, and Enter reconnects (an attach first — a live pty is never started twice).
+     */
+    private async recheckRemote(id: string, lost: unknown): Promise<void> {
+        const target = this.remotePtys.get(id)
+        const last = this.remoteRechecked.get(id) ?? 0
+        const recheck = target !== undefined && Date.now() - last > REMOTE_RECHECK_WINDOW_MS
+        if (recheck) this.remoteRechecked.set(id, Date.now())
+        // From here keys are not sent to the old pty: Enter reconnects (an attach first), the rest is not sent.
+        this.hostLost.add(id)
+        const listed = recheck ? await this.remoteClient(target).list().catch(() => null) : null
+        if (this.terminals.get(id) !== lost || !this.hostLost.has(id)) return
+        if (listed?.some((t) => t.id === id && !t.exited) && this.remoteRoute?.(id)) {
+            await this.restartAfterHostLoss(id)
+            // An open view still shows the frame from before: draw it again from the mirror the attach refilled.
+            if (this.remotePtys.has(id)) {
+                this.flushOutput(id)
+                for (const win of BrowserWindow.getAllWindows()) {
+                    if (!win.isDestroyed()) win.webContents.send(`terminal-redraw-${id}`)
+                }
+            }
+            return
+        }
+        this.deliverOutput(id, remoteLostTrackLine(target ?? 'the host'))
+        this.events.emit('exited', id, { by: 'host', exitCode: -1 })
+    }
+
     /**
      * The session was ended on purpose (decision 0024): its pty on the host ends too — also when no view of this run took
      * it over yet (it ran on from an earlier run). Never waits on the network for the caller.
@@ -929,6 +964,7 @@ export class TerminalManager {
         this.keysRefusedTold.delete(id)
         this.endedWithHost.delete(id)
         this.startedFresh.delete(id)
+        this.remoteRechecked.delete(id)
         this.clearBuffer(id)
         this.clearHolds(id)
         this.clearPendingOutput(id)
@@ -1090,9 +1126,14 @@ export class TerminalManager {
         if (!this.hostLost.delete(id) || this.spawning.has(id)) return
         const size = this.sizes.get(id) ?? { cols: 80, rows: 24 }
         const opened = this.openedIn.get(id) ?? { cwd: os.homedir() }
+        // A remote session starts again on its host, never on this Mac — not even when its route is gone meanwhile.
+        const remote = this.remotePtys.has(id) || this.remoteFailed.has(id)
+        const route = remote ? this.remoteRoute?.(id) : null
+        if (remote && !route) {
+            this.hostLost.add(id)
+            return
+        }
         this.terminals.delete(id)
-        // A remote session starts again on its host, never on this Mac.
-        const route = this.remotePtys.has(id) || this.remoteFailed.has(id) ? this.remoteRoute?.(id) : null
         this.remotePtys.delete(id)
         const start = (route ? this.openRemotePty(id, route, size.cols, size.rows) : this.spawnWithHistory(id, opened.cwd, size.cols, size.rows, opened.shell))
             .then(() => undefined)
@@ -1637,6 +1678,10 @@ export class TerminalManager {
             ptyProcess.onExit(({ exitCode, signal, hostLost }: DaemonPtyExit) => {
                 this.exitedPtys.add(ptyProcess)
                 if (this.terminals.get(id) !== ptyProcess) return
+                if (!hostLost && exitCode === -1 && !signal && this.remotePtys.has(id)) {
+                    void this.recheckRemote(id, ptyProcess)
+                    return
+                }
                 if (hostLost || this.endedWithHost.delete(id)) {
                     // Nothing else tells the person: the screen would just stop, and what they type would go nowhere.
                     this.deliverOutput(id, HOST_LOST_LINE)

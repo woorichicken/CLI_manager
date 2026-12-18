@@ -609,6 +609,15 @@ export class PtyDaemonClient {
         return running.command.includes(this.launch.entry) && Math.abs(running.startedAtMs - startedAtMs) <= START_TIME_TOLERANCE_MS
     }
 
+    /**
+     * Whether a pty may still run after a request went unanswered. Another Mac's daemon is never read as gone for being
+     * slow: this client has no daemon.pid to look at for it, and only an answer (the pty's exit, an unknown id, another
+     * incarnation, a refusing bridge) ends a session there.
+     */
+    private hostMayStillRun(): boolean {
+        return Boolean(this.options.transport) || this.daemonAlive()
+    }
+
     /** The daemon's ptys, or null when no daemon answers (none was ever started, or it is gone). */
     async list(): Promise<PtyDaemonTerminalInfo[] | null> {
         try {
@@ -642,7 +651,7 @@ export class PtyDaemonClient {
         const reply = await this.request({ t: 'attach', rid: 0, id })
         if (!reply.ok || !reply.attach) {
             if (this.ptys.get(id) === p) this.ptys.delete(id)
-            if (!reply.ok && (reply.error === 'timeout' || reply.error === 'disconnected') && this.daemonAlive()) {
+            if (!reply.ok && (reply.error === 'timeout' || reply.error === 'disconnected') && this.hostMayStillRun()) {
                 throw new PtyDaemonSilentError(`pty daemon did not answer attach ${id}: ${reply.error}`)
             }
             return null
@@ -1140,7 +1149,8 @@ export class PtyDaemonClient {
                     return
                 }
                 // Slow is not ended (Orca: only an endpoint that is gone is death): ask our daemon again while it runs.
-                if (!reply.ok && reply.error === 'timeout' && this.daemonAlive()) continue
+                if (this.closed) return
+                if (!reply.ok && reply.error === 'timeout' && this.hostMayStillRun()) continue
                 if (!reply.ok || !reply.attach || reply.attach.gen !== p.gen) {
                     this.forget(p.id, p)
                     p.emitExit({ exitCode: -1 })

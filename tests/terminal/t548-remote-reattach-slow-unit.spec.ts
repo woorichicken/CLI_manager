@@ -1,0 +1,389 @@
+import { test, expect } from '@playwright/test'
+import fs from 'fs'
+import Module from 'module'
+import os from 'os'
+import path from 'path'
+import { Duplex } from 'stream'
+import { PtyDaemonClient, PtyDaemonSilentError, ptyDaemonPaths, type DaemonPty, type DaemonPtyExit, type PtyDaemonTransport } from '../../src/main/ptyDaemon/PtyDaemonClient'
+import { commandTransport } from '../../src/main/ptyDaemon/remoteTransport'
+import { APP_ROOT } from './helpers'
+
+/**
+ * T548 — a remote session in another Mac's daemon is not ended because the host was slow to answer (decision 0024).
+ * 12-17: three sessions on macmini-company showed «exited» on the MacBook while their shells ran on — no exit in the
+ * host's daemon.log, no «Terminal host stopped» line. The MacBook's ssh bridge had been opened again (recover), and a
+ * reattach over a slow pipe that takes longer than the request timeout read «no answer» as «ended»: the remote client's
+ * `daemonAlive()` looks at a local daemon.pid that never exists.
+ *
+ * Electron-less, as T420: the built daemon started by a «host app» client, the «remote» client's pipe is
+ * `sh -c "<bridge>"`, and a gate in front of that pipe holds what the host sends (after the hello) — a slow network.
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const electronBinary = require('electron') as unknown as string
+const daemonEntry = path.join(APP_ROOT, 'out/main/ptyDaemon.js')
+const bridgeEntry = path.join(APP_ROOT, 'out/main/ptyDaemonBridge.js')
+
+/** Longer than the client's request timeout (REQUEST_TIMEOUT_MS, 10 s). */
+const SLOW_MS = 12_500
+
+/** What main sent to the renderer: an open view is told to draw again from the mirror (`terminal-redraw-<id>`). */
+const sentToWindows: string[] = []
+const fakeWindow = { isDestroyed: () => false, webContents: { send: (channel: string) => sentToWindows.push(channel) } }
+
+type Loader = (request: string, parent: unknown, isMain: boolean) => unknown
+const moduleWithLoad = Module as unknown as { _load: Loader }
+const realLoad = moduleWithLoad._load
+moduleWithLoad._load = function (request, parent, isMain) {
+    if (request === 'node-pty') return {}
+    if (request === 'electron') return { ipcMain: { handle: () => undefined, on: () => undefined }, BrowserWindow: { getAllWindows: () => [fakeWindow] } }
+    return realLoad.call(this, request, parent, isMain)
+}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalManager } = require('../../src/main/TerminalManager') as typeof import('../../src/main/TerminalManager')
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { TerminalMirror } = require('../../src/main/TerminalMirror') as typeof import('../../src/main/TerminalMirror')
+moduleWithLoad._load = realLoad
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+function collect(p: DaemonPty): () => string {
+    let out = ''
+    p.onData((d) => {
+        out += d
+    })
+    return () => out
+}
+
+function exits(p: DaemonPty): DaemonPtyExit[] {
+    const seen: DaemonPtyExit[] = []
+    p.onExit((e) => seen.push(e))
+    return seen
+}
+
+async function until(read: () => string, text: string, ms = 10_000): Promise<void> {
+    await expect.poll(read, { timeout: ms }).toContain(text)
+}
+
+/**
+ * A pipe whose inbound bytes can be held back once armed: the first line (the hello) passes, later bytes wait until
+ * released. What the client writes goes out at once.
+ */
+class Gate {
+    armed = false
+    private helloSeen = false
+    private held: Buffer[] = []
+    private outer: Duplex | null = null
+
+    wrap(inner: Duplex): Duplex {
+        const outer = new Duplex({
+            read() {},
+            write(chunk, _encoding, callback) {
+                inner.write(chunk, callback)
+            },
+            final(callback) {
+                inner.end()
+                callback()
+            },
+            destroy(error, callback) {
+                inner.destroy()
+                callback(error)
+            }
+        })
+        this.outer = outer
+        inner.on('data', (chunk: Buffer) => {
+            if (!this.armed) {
+                outer.push(chunk)
+                return
+            }
+            if (!this.helloSeen) {
+                const newline = chunk.indexOf(0x0a)
+                if (newline < 0) {
+                    outer.push(chunk)
+                    return
+                }
+                this.helloSeen = true
+                outer.push(chunk.subarray(0, newline + 1))
+                if (newline + 1 < chunk.length) this.held.push(chunk.subarray(newline + 1))
+                return
+            }
+            this.held.push(chunk)
+        })
+        inner.on('end', () => outer.push(null))
+        inner.on('error', (e) => outer.destroy(e))
+        inner.on('close', () => {
+            if (!outer.destroyed) outer.destroy()
+        })
+        return outer
+    }
+
+    /** Hold from the next pipe's second line on (a reconnect), or from now on this pipe (`now`). */
+    arm(now = false): void {
+        this.armed = true
+        this.helloSeen = now
+    }
+
+    release(): void {
+        this.armed = false
+        for (const chunk of this.held.splice(0)) this.outer?.push(chunk)
+    }
+}
+
+test.describe('T548 a slow host does not end a remote daemon session', () => {
+    test.setTimeout(90_000)
+    const dirs: string[] = []
+    const daemons: number[] = []
+    const clients: PtyDaemonClient[] = []
+
+    test.afterEach(async () => {
+        for (const c of clients.splice(0)) c.disconnect()
+        for (const pid of daemons.splice(0)) {
+            try {
+                process.kill(pid, 'SIGKILL')
+            } catch { /* gone */ }
+        }
+        for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+    })
+
+    function tempDir(name: string): string {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `climanger-t548-${name}-`))
+        dirs.push(dir)
+        return dir
+    }
+
+    async function hostApp(userData: string): Promise<PtyDaemonClient> {
+        const saved = process.env.CLIMANGER_TEST_USERDATA
+        process.env.CLIMANGER_TEST_USERDATA = 'pty-daemon-test'
+        const client = new PtyDaemonClient(ptyDaemonPaths(userData), { execPath: electronBinary, entry: daemonEntry })
+        try {
+            await client.ensure()
+        } finally {
+            if (saved === undefined) delete process.env.CLIMANGER_TEST_USERDATA
+            else process.env.CLIMANGER_TEST_USERDATA = saved
+        }
+        clients.push(client)
+        if (client.daemon) daemons.push(client.daemon.pid)
+        return client
+    }
+
+    /** The MacBook's client for the host: every pipe goes through `gate`; `pipes` keeps the inner ones to cut. */
+    function remoteMac(userData: string, home: string, gate: Gate, pipes: Duplex[] = []): PtyDaemonClient {
+        const inner = commandTransport(
+            'sh',
+            ['-c', `ELECTRON_RUN_AS_NODE=1 exec "$0" "$1" --user-data "$2"`, electronBinary, bridgeEntry, userData],
+            'macmini-company',
+            { ...process.env, HOME: home, SHELL: '/bin/sh' }
+        )
+        const transport: PtyDaemonTransport = {
+            describe: inner.describe,
+            open() {
+                const pipe = inner.open()
+                pipes.push(pipe)
+                return gate.wrap(pipe)
+            }
+        }
+        const client = new PtyDaemonClient(ptyDaemonPaths(tempDir('unused')), { execPath: '/nonexistent', entry: '/nonexistent' }, { transport })
+        clients.push(client)
+        return client
+    }
+
+    const spawnRemote = (client: PtyDaemonClient, id: string): Promise<DaemonPty> =>
+        client.spawn({ id, file: '', args: [], cwd: '~', cols: 90, rows: 24, env: { TERM: 'xterm-256color' }, meta: { name: '기획', from: 'MacBook' } })
+
+    test('the pipe drops and the new one is slow to answer the reattach: the session runs on, nothing ended', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const gate = new Gate()
+        const pipes: Duplex[] = []
+        const remote = remoteMac(userData, tempDir('home'), gate, pipes)
+        const pty = await spawnRemote(remote, 'slow-reconnect')
+        const out = collect(pty)
+        const seen = exits(pty)
+        pty.write('echo BEFORE-$((1+1))\n')
+        await until(out, 'BEFORE-2')
+
+        gate.arm()
+        pipes[0].destroy()
+        await expect.poll(() => pipes.length, { timeout: 15_000 }).toBeGreaterThan(1)
+        await sleep(SLOW_MS)
+        expect(seen, 'a reattach the host was slow to answer is not an exit').toEqual([])
+        gate.release()
+
+        await expect.poll(() => remote.connected, { timeout: 15_000 }).toBe(true)
+        await sleep(500)
+        pty.write('echo AFTER-$((2+2))\n')
+        await until(out, 'AFTER-4', 20_000)
+        expect(seen).toEqual([])
+        expect(alive(pty.pid)).toBe(true)
+        expect((await host.list())?.filter((t) => t.id === 'slow-reconnect' && !t.exited)).toHaveLength(1)
+    })
+
+    test('a reattach after a gap that the host answers late does not end the session', async () => {
+        const userData = tempDir('ud')
+        await hostApp(userData)
+        const gate = new Gate()
+        const remote = remoteMac(userData, tempDir('home'), gate)
+        const pty = await spawnRemote(remote, 'slow-gap')
+        const out = collect(pty)
+        const seen = exits(pty)
+        pty.write('echo BEFORE-$((3+3))\n')
+        await until(out, 'BEFORE-6')
+
+        gate.arm(true)
+        const reattached = remote.reattach(pty)
+        await sleep(SLOW_MS)
+        expect(seen, 'no answer within the timeout is not an exit').toEqual([])
+        gate.release()
+        await reattached
+        pty.write('echo AFTER-$((4+4))\n')
+        await until(out, 'AFTER-8')
+        expect(seen).toEqual([])
+    })
+
+    test('a first attach the host does not answer in time throws instead of reading as «nothing there»', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const gate = new Gate()
+        const first = remoteMac(userData, tempDir('home'), gate)
+        await spawnRemote(first, 'slow-attach')
+        // The next app run's client: its attach must not come back null, or the app would spawn the id again.
+        const gate2 = new Gate()
+        const later = remoteMac(userData, tempDir('home2'), gate2)
+        await later.ensure()
+        gate2.arm(true)
+        const asked = later.attach('slow-attach').then(
+            (r) => ({ value: r }),
+            (e: unknown) => ({ error: e })
+        )
+        const result = await asked
+        gate2.release()
+        expect('error' in result && result.error instanceof PtyDaemonSilentError, `attach answered ${JSON.stringify('value' in result ? result.value : null)}`).toBe(true)
+        expect((await host.list())?.filter((t) => t.id === 'slow-attach')).toHaveLength(1)
+    })
+
+    test('control: the host\'s shell really ends — that exit arrives', async () => {
+        const userData = tempDir('ud')
+        await hostApp(userData)
+        const remote = remoteMac(userData, tempDir('home'), new Gate())
+        const pty = await spawnRemote(remote, 'ends')
+        const seen = exits(pty)
+        pty.write('exit 7\n')
+        await expect.poll(() => seen.length, { timeout: 10_000 }).toBe(1)
+        expect(seen[0].exitCode).toBe(7)
+        expect(seen[0].hostLost).toBeUndefined()
+    })
+
+    test('control: the host app ended the pty while the pipe was down — the reattach reads it as ended', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const pipes: Duplex[] = []
+        const remote = remoteMac(userData, tempDir('home'), new Gate(), pipes)
+        const pty = await spawnRemote(remote, 'killed-meanwhile')
+        const seen = exits(pty)
+        const listed = (await host.list())?.find((t) => t.id === 'killed-meanwhile')
+        pipes[0].destroy()
+        host.killDetached('killed-meanwhile', listed!.gen)
+        await expect.poll(() => seen.length, { timeout: 20_000 }).toBe(1)
+        expect(seen[0].hostLost).toBeUndefined()
+    })
+
+    /** The app side: TerminalManager (Electron and node-pty stubbed) with the real mirror, its remote route over the bridge. */
+    function macApp(userData: string, route: { on: boolean } = { on: true }): { tm: InstanceType<typeof TerminalManager>; mirror: InstanceType<typeof TerminalMirror>; out: () => string; created: () => number } {
+        const tm = new TerminalManager()
+        const mirror = new TerminalMirror(tm)
+        let out = ''
+        let created = 0
+        tm.events.on('output', (_id: string, data: string) => {
+            out += data
+        })
+        tm.events.on('created', () => {
+            created++
+        })
+        tm.setHistoryProvider({
+            prepare: async () => undefined,
+            snapshot: async () => null,
+            clear: () => undefined,
+            adopt: (id, snapshot) => mirror.adopt(id, { cols: snapshot.cols, rows: snapshot.rows }, snapshot.data, snapshot.title ?? null)
+        })
+        const home = tempDir('home')
+        tm.setRemoteDaemons({
+            route: () => (route.on ? { target: 'macmini-company', meta: { name: '기획', from: 'MacBook' } } : null),
+            client: () => remoteMac(userData, home, new Gate())
+        })
+        return { tm, mirror, out: () => out, created: () => created }
+    }
+
+    test('the app reads a remote pty as ended without an exit code: still running on the host, it is taken over again', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const { tm, mirror, out } = macApp(userData)
+        await (tm as any).attachView('r1', os.tmpdir(), 90, 24)
+        await expect.poll(() => tm.hasTerminal('r1'), { timeout: 10_000 }).toBe(true)
+        tm.writeInput('r1', 'echo ONE-$((5+5))\r')
+        await until(out, 'ONE-10')
+        const shell = (await host.list())?.find((t) => t.id === 'r1')?.pid
+
+        const first = (tm as any).terminals.get('r1') as DaemonPty
+        sentToWindows.length = 0
+        first.emitExit({ exitCode: -1 })
+        // Typed while the host is asked: not sent to the old pty (it would reach the agent unseen, as on 12-17).
+        tm.writeInput('r1', 'LEAKED-KEYS')
+        await expect.poll(() => (tm as any).terminals.get('r1') !== first, { timeout: 10_000 }).toBe(true)
+        const seenByHost = await host.attach('r1')
+        expect(seenByHost?.attach.snapshot, 'keys typed during the check never reached the host').not.toContain('LEAKED-KEYS')
+        seenByHost?.pty.confirmAttached()
+        if (seenByHost) host.detach(seenByHost.pty)
+        await expect.poll(() => sentToWindows, { timeout: 5_000, message: 'the open view is drawn again from the refilled mirror' }).toContain('terminal-redraw-r1')
+        expect(mirror.hasExited('r1'), 'the session never reads as exited').toBe(false)
+        tm.writeInput('r1', 'echo TWO-$((6+6))\r')
+        await until(out, 'TWO-12')
+        expect(mirror.hasExited('r1')).toBe(false)
+        expect((await host.list())?.filter((t) => t.id === 'r1').map((t) => t.pid), 'the same shell, not a second one').toEqual([shell])
+        tm.killTerminal('r1')
+    })
+
+    test('the session\'s route is gone when it is checked: no shell is started on this Mac, on the check or on Enter', async () => {
+        const userData = tempDir('ud')
+        await hostApp(userData)
+        const route = { on: true }
+        const { tm, created } = macApp(userData, route)
+        await (tm as any).attachView('r3', os.tmpdir(), 90, 24)
+        await expect.poll(() => tm.hasTerminal('r3'), { timeout: 10_000 }).toBe(true)
+        const before = created()
+        const first = (tm as any).terminals.get('r3') as DaemonPty
+        route.on = false
+        first.emitExit({ exitCode: -1 })
+        await sleep(3_000)
+        tm.writeInput('r3', '\r')
+        await sleep(2_000)
+        expect(created(), 'nothing was started — not here, not there').toBe(before)
+        expect((tm as any).terminals.get('r3')).toBe(first)
+        tm.killTerminal('r3')
+    })
+
+    test('control: gone on the host — a line, and Enter starts it again there', async () => {
+        const userData = tempDir('ud')
+        const host = await hostApp(userData)
+        const { tm, mirror, out } = macApp(userData)
+        await (tm as any).attachView('r2', os.tmpdir(), 90, 24)
+        await expect.poll(() => tm.hasTerminal('r2'), { timeout: 10_000 }).toBe(true)
+        const listed = (await host.list())?.find((t) => t.id === 'r2')
+        host.killDetached('r2', listed!.gen)
+        await expect.poll(async () => (await host.list())?.some((t) => t.id === 'r2' && !t.exited), { timeout: 10_000 }).toBe(false)
+        ;((tm as any).terminals.get('r2') as DaemonPty).emitExit({ exitCode: -1 })
+        await until(out, 'Press Enter to reconnect')
+        expect(mirror.hasExited('r2')).toBe(true)
+        tm.writeInput('r2', '\r')
+        await expect.poll(async () => (await host.list())?.some((t) => t.id === 'r2' && !t.exited), { timeout: 15_000 }).toBe(true)
+        tm.killTerminal('r2')
+    })
+})

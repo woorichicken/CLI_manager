@@ -21,6 +21,14 @@ Any session may append to `## Open` without running a curation skill.
 - 범위 — `src/main/ControlApiService.ts`의 `waitForIdle`은 출력이 조용한 시간을 본다. 그 결과만으로 셸에서 다음 프로그램으로 넘어갔는지는 알 수 없다. 이번 회차는 기존 API의 의미를 유지한다.
 - 트리거 — 새 세션 첫 입력 또는 `/wait` 계약을 다룰 때 시작 지연을 제어한 모의 프로그램으로 재현한다. 기존 대기 동작을 유지하면서 호출자가 프로그램의 준비 신호까지 기다릴 수 있는 방안을 검토한다. Escape 다음 첫 글자와 명령 전달 횟수를 검사한다.
 
+### 데몬 재attach — 답 없는 호스트에 attach 를 끝없이 다시 묻는다
+- Discovered: 2026-12-18 remote-exited-1218 독립 검증(PR #398).
+- Evidence: `PtyDaemonClient.reattach` 는 `timeout` 이면 `hostMayStillRun()` 동안 10초마다 다시 묻고 상한이 없다. 로컬은 원래 같은 모양(`daemonAlive()` 동안), #398 이 원격도 같게 했다. 연결은 살아 있는데 호스트가 영영 답하지 않으면 그 pty 는 끝도 다시 붙음도 아닌 채 남는다.
+- Why deferred: 늦음을 끝으로 읽던 결함(세션이 exited 로 보이고 키가 보이지 않게 감)이 더 컸다. 상한을 두면 그때 무엇을 보일지(「Lost track」 줄 + Enter) 정해야 한다.
+- Trigger: 재attach 가 몇 분씩 멈춘 채 화면이 안 움직였다는 제보, 또는 호스트 daemon.log 에 같은 id 의 attach 가 계속 쌓임.
+- Fix direction: 몇 번(예 6번·1분) 뒤 원격은 `recheckRemote` 와 같은 줄을 띄우고 Enter 에 맡기기, 로컬은 지금대로.
+- Owner: 없음
+
 ### 폰 작업 줄의 「실행 중 카드 + 출력 보기」 (2026-12-17 mobile-ux-1217 M4 남은 것)
 
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
