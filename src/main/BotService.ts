@@ -205,11 +205,13 @@ export class BotService {
     private viewIn(name: string, root: string, listing: BotListing): BotView {
         const counts = listing.itemCounts(name)
         const home = botHome(root, name)
+        const own = this.sessionIn(listing.sessions, name, root)
         return {
             name,
             home,
             homeWorkspacePaths: listing.homeWorkspacePaths(home),
-            sessionId: this.sessionIn(listing.sessions, name, root)?.id ?? null,
+            sessionId: own?.id ?? null,
+            ...(own?.botPreamble ? { preambleOwed: true as const } : {}),
             openItems: counts.open,
             needsYou: counts.needsYou,
             memory: this.memoryOrNull(home)

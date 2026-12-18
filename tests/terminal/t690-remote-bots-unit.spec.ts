@@ -167,6 +167,39 @@ test.describe('T690 bots on another Mac (unit)', () => {
         expect(remoteBotOfSession(marks, { id: 's-1', remote: { host: 'macmini-june', via: 'daemon' } } as never)).toBeUndefined()
     })
 
+    test('a new conversation\'s first message goes through the host\'s wake (the preamble there); then plain typing', async () => {
+        const calls: Array<{ path: string; body?: unknown }> = []
+        let wakeAnswer = json(200, { status: 'typed', sessionId: 's-new', promptSent: true })
+        const remote = new RemoteBots({
+            hosts: () => [june],
+            call: async (_host, request) => {
+                calls.push({ path: request.path, ...(request.body !== undefined ? { body: request.body } : {}) })
+                if (request.method === 'GET') return json(200, { bots: [{ name: 'event', sessionId: 's-old', preambleOwed: true }, { name: 'quiet', sessionId: 's-q' }] })
+                if (request.path.endsWith('/open')) return json(200, { sessionId: 's-new', status: 'opened' })
+                return wakeAnswer
+            },
+            show: async () => true,
+            apiOn: () => true
+        })
+        await remote.list()
+        // the host says it owes; another host's id or a bot that owes nothing does not
+        expect(remote.owedPreamble('macmini-june', 's-old')).toMatchObject({ name: 'event' })
+        expect(remote.owedPreamble('macmini-june', 's-q')).toBeNull()
+        expect(remote.owedPreamble('macmini-company', 's-old')).toBeNull()
+        expect(parseRemoteBots({ bots: [{ name: 'x', sessionId: null, preambleOwed: true }] })[0].preambleOwed).toBeUndefined()
+        // a press here that opened a new conversation owes too, before any list says so
+        expect(await remote.open('h-june', 'event')).toMatchObject({ ok: true, status: 'opened' })
+        const owed = remote.owedPreamble('macmini-june', 's-new')
+        expect(owed).toMatchObject({ name: 'event' })
+        expect(remote.botOf('macmini-june', 's-new')).toBe('event')
+        expect(await remote.sendOwed(owed!, 's-new', 'hello')).toBe(true)
+        expect(calls.at(-1)).toEqual({ path: '/v1/bots/event/wake', body: { prompt: 'hello' } })
+        expect(remote.owedPreamble('macmini-june', 's-new')).toBeNull()
+        // a refusal there comes back with its code
+        wakeAnswer = json(409, { error: { code: 'awaiting_input', message: 'The session is asking a question.' } })
+        await expect(remote.sendOwed({ host: june, name: 'event' }, 's-old', 'x')).rejects.toMatchObject({ status: 409, code: 'awaiting_input' })
+    })
+
     test('HostSessions: a press shows a session the person closed here again, and a look asked for during one runs after it', async () => {
         const store = new Map<string, unknown>([['hostSessions', { dismissed: { 'macmini-june': ['s-closed', 's-other'] } }], ['workspaces', []]])
         let lists = 0

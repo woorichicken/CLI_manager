@@ -184,18 +184,26 @@ test.describe('T691 a bot on another Mac in the Bots section', () => {
         await expect(chat.locator('[data-testid="chat-answer"]', { hasText: 'Echo:' }).first()).toBeVisible({ timeout: 30_000 })
         await shot(page, 'folders-1280')
 
-        // the bot preamble a new conversation owes on the Mini: a Chat message from here goes into the session's terminal,
-        // not through the Mini's input lane — measured, a known gap (decision 0027 «Bots on another Mac», backlog)
+        // the bot preamble a new conversation owes on the Mini: the first message from here goes through the Mini's wake,
+        // so its BotService puts the preamble in front, takes the mark and keeps the conversation as the bot's last
         const transcript = path.join(box.home, '.claude', 'projects', '-h-event', `${conversation}.jsonl`)
-        const firstUser = fs.readFileSync(transcript, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
-            .find((entry) => entry.type === 'user')
-        const firstText = JSON.stringify(firstUser?.message?.content ?? '')
-        const miniSession = storedSessions(mini.userDataDir).find((s) => s.id === sessionId)
+        const firstUserText = (): string => {
+            const firstUser = fs.readFileSync(transcript, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+                .find((entry) => entry.type === 'user')
+            return JSON.stringify(firstUser?.message?.content ?? '')
+        }
+        expect(firstUserText()).toContain('hello event from the MacBook')
+        expect(firstUserText(), 'the preamble went in front of the first message').toContain('You are event')
+        await expect.poll(() => storedSessions(mini.userDataDir).find((s) => s.id === sessionId)?.botPreamble ?? null, { timeout: 10_000 }).toBeNull()
         const sessionJson = path.join(miniApiHome, 'bots', 'event', '.climanager', 'session.json')
-        const facts = { preambleInFirstMessage: firstText.includes('You are event'), miniStillOwes: miniSession?.botPreamble === true, sessionJsonWritten: fs.existsSync(sessionJson) }
-        console.log('[t691] preamble facts', JSON.stringify(facts))
-        expect(facts).toEqual({ preambleInFirstMessage: false, miniStillOwes: true, sessionJsonWritten: false })
-        expect(firstText).toContain('hello event from the MacBook')
+        await expect.poll(() => fs.existsSync(sessionJson), { timeout: 30_000, message: 'the Mini keeps the conversation as the bot\'s last' }).toBe(true)
+        expect(JSON.parse(fs.readFileSync(sessionJson, 'utf8')).conversationId).toBe(conversation)
+        // the Chat here shows the words, the preamble folded away as on the Mini
+        await expect(chat.getByText('Sent with the bot preamble').first()).toBeVisible({ timeout: 15_000 })
+        // the second message is typed here, plainly — nothing owed any more
+        await composer.fill('second from the MacBook')
+        await composer.press('Enter')
+        await expect.poll(miniTail, { timeout: 20_000 }).toContain('ANSWER[2]: second from the MacBook')
 
         // ⑤ closed here (let go), the row still says it is awake there; a press shows it again
         expect((await macCall('DELETE', `/v1/sessions/${sessionId}`)).status).toBe(200)

@@ -313,6 +313,11 @@ export interface BotView {
     homeWorkspacePaths?: string[]
     /** Its session in CLI Manager, if one is open. */
     sessionId: string | null
+    /**
+     * That session is a new conversation still owing the bot preamble to its first message — another Mac that shows
+     * the session (0024 slice 3b) sends that message through this Mac's wake, so the preamble goes (2026-12-19).
+     */
+    preambleOwed?: true
     /** Checklist items assigned to it that are not done or canceled. */
     openItems: number
     needsYou: number

@@ -222,6 +222,8 @@ export interface ConversationMirror {
 
 export interface ConversationServiceDeps {
     session(id: string): ConversationSessionInfo | null
+    /** The bot of another Mac whose session this is (shown here by 0024 slice 3b): its Chat shows the words without the preamble. */
+    remoteBotName?(id: string): string | undefined
     reader: TranscriptReader
     mirror: ConversationMirror
     hasTerminal(id: string): boolean
@@ -494,7 +496,8 @@ export class ConversationService {
             const marked = this.deps.markApiTurns ? this.deps.markApiTurns(sessionId, read.turns) : read.turns
             // a thread's first message shows the person's words: what the renderer compares with what it sent (fb-1204 a71d6af7)
             const briefed = stripThreadBrief(marked)
-            const all = info.bot ? stripBotPreamble(briefed, info.bot) : briefed
+            const botName = info.bot ?? this.deps.remoteBotName?.(sessionId)
+            const all = botName ? stripBotPreamble(briefed, botName) : briefed
             const turns = all.slice(-Math.max(1, Math.min(limit, 2000)))
             // the screen follows shift+tab at once; the record only names the mode of the last prompt
             const screenMeta = agent === 'claude' ? { ...(entry.screenMode ? { mode: entry.screenMode } : {}), ...(entry.background ? { background: entry.background } : {}) } : {}

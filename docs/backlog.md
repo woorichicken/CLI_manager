@@ -86,12 +86,12 @@ Any session may append to `## Open`
 - Fix direction: main 에서 `process.on('SIGTERM')` → `app.quit()`(종료 경로를 그대로 타게), 시험 하나(격리 앱 SIGTERM → pid 사라짐·발견 파일 지워짐).
 - Owner: 없음
 
-### 다른 맥 봇 — 여기서 연 새 대화에 프리앰블이 안 붙음 · Folders 의 ⌘[ ] 가 숨긴 줄을 밟음 (2026-12-19)
+### 다른 맥 봇 — Folders 의 ⌘[ ] 가 숨긴 줄을 밟음 (2026-12-19)
 
 - **Discovered**: remote-bots-1219 설계 검토.
-- **Evidence**: 다른 맥 봇을 이 맥에서 누르면 그 맥 `BotService.open` 이 새 대화면 그 맥 세션에 `botPreamble` 을 남긴다. 이 맥 Chat 의 첫 말은 3b 데몬 pty 로 바로 가고(`ConversationService` 가 이 맥 세션 사본의 `botPreamble` 만 본다) 그 맥 입력 lane 을 안 탄다. T691 실측: 첫 말에 프리앰블 없음 · 그 맥 `botPreamble: true` 남음 · `.climanager/session.json` 안 생김 — 이 맥에서만 말을 건 새 봇은 세션이 끝나면 대화를 잃는다(T615 「첫 말 전 End session」과 같은 길). 사람 결정(12-19)이 「봇은 기본 june」이라 새 봇의 기본 경로다. 깨어 있거나 resume 하는 봇(사람의 지금 경우)은 빚이 없다. 또 Folders 보기는 그 3b 세션 줄을 그리지 않지만 App 의 ⌘[ ] 순서(`withBotHomesAsRows`)는 여전히 그 워크스페이스 목록에 넣는다.
-- **Why deferred**: 프리앰블은 첫 말을 그 맥 API(`/v1/sessions/:id/input`)로 보내는 길이 필요하다 — Chat 보내기 경로 전체가 바뀐다. ⌘[ ] 는 원격 봇 줄을 Bots 구역 한 칸으로 넣는 `botRowOfSession` 확장이 필요하다.
-- **Trigger**: 다른 맥 봇을 새로 만들어 이 맥에서 처음 말을 걸 때, 또는 Folders 에서 ⌘[ ] 가 보이지 않는 세션으로 갔다는 제보.
+- **Evidence**: Folders 보기는 다른 맥 봇의 3b 세션 줄을 그리지 않고 Bots 구역 줄로만 두지만(`Sidebar/index.tsx` `foldersDrawBotsOnly`), App 의 ⌘[ ] 순서(`withBotHomesAsRows`)는 여전히 그 세션을 그 워크스페이스 목록에 넣는다. (같은 PR 의 첫 판에 있던 「새 대화 첫 말에 프리앰블 없음」은 팀장 결정으로 그 PR 에서 고쳤다 — 그 맥 `wake` 로 보냄, 결정 0027.)
+- **Why deferred**: 원격 봇 줄을 Bots 구역 한 칸으로 넣는 `botRowOfSession` 확장이 필요하다.
+- **Trigger**: Folders 에서 ⌘[ ] 가 보이지 않는 세션으로 갔다는 제보.
 - Owner: 없음
 
 ### 봇 2차 — 바깥 창구 · 다른 봇 등록 · 봇 기억 동기화 · 봇마다 밤 정리

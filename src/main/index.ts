@@ -114,7 +114,7 @@ import { RemoteHostStore, REMOTE_HOSTS_CHANNEL } from './RemoteHostStore'
 import { LocalClaudeAccountSetting } from './LocalClaudeAccountSetting'
 import { LOCAL_CLAUDE_ACCOUNT_CHANNEL, localClaudeAccountFor } from '../shared/localClaudeAccount'
 import { checkRemoteHost } from './RemoteHostCheck'
-import { RemoteControlApi } from './RemoteControlApi'
+import { RemoteApiError, RemoteControlApi } from './RemoteControlApi'
 import { restoredHistoryMarker } from './restoredHistoryMarker'
 
 /**
@@ -1019,7 +1019,12 @@ terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(
 const remoteBots = new RemoteBots({
     hosts: () => hostSessionsHosts(remoteHostStore.list()),
     call: async (host, request) => {
-        const answer = await remoteControlApi.forward(host.target, host.name, { method: request.method, path: request.path, client: REMOTE_BOTS_CLIENT })
+        const answer = await remoteControlApi.forward(host.target, host.name, {
+            method: request.method,
+            path: request.path,
+            client: REMOTE_BOTS_CLIENT,
+            ...(request.body !== undefined ? { body: Buffer.from(JSON.stringify(request.body)), contentType: 'application/json' } : {})
+        })
         return { status: answer.status, body: answer.body }
     },
     apiOn: () => controlApiServer.state().running,
@@ -1343,7 +1348,24 @@ const conversationService: ConversationService = new ConversationService({
     awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
-    type: (id, text, allowed, agent, options) => controlApiService.typeForChat(id, text, allowed, agent, options),
+    remoteBotName: (id) => {
+        const remote = sessionById(id)?.remote
+        return remote?.hostOwned ? remoteBots.botOf(remote.host, id) : undefined
+    },
+    type: async (id, text, allowed, agent, options) => {
+        // another Mac's bot on a new conversation (decision 0027, 2026-12-19): its first message goes through that
+        // Mac's wake, so its BotService puts the preamble in front and keeps the conversation as the bot's last
+        const remote = sessionById(id)?.remote
+        const owed = remote?.hostOwned ? remoteBots.owedPreamble(remote.host, id) : null
+        if (!owed) return controlApiService.typeForChat(id, text, allowed, agent, options)
+        if (allowed && !allowed()) throw new ControlApiError(401, 'revoked', 'This device was disconnected from the Mac.')
+        try {
+            return await remoteBots.sendOwed(owed, id, text)
+        } catch (error) {
+            if (error instanceof RemoteApiError) throw new ControlApiError(error.status, error.code, error.message)
+            throw error
+        }
+    },
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),

@@ -5,6 +5,8 @@ export interface RemoteBotView {
     sessionId: string | null
     needsYou: number
     openItems: number
+    /** Its session there is a new conversation owing the bot preamble (BotView.preambleOwed). */
+    preambleOwed?: true
 }
 
 /** One host's bots: the last answer it gave, and why the last read failed when it did. */
