@@ -1,5 +1,5 @@
 diff --git a/src/unix/pty.cc b/src/unix/pty.cc
-index cb5649eff179294c9be25b659eed9dcfc5920cec..508be94629a198878208f6c5d298573d008ef44a 100644
+index cb5649eff179294c9be25b659eed9dcfc5920cec..83137d7be49523d04af877bd83ed92bb790a94e4 100644
 --- a/src/unix/pty.cc
 +++ b/src/unix/pty.cc
 @@ -718,8 +718,14 @@ pty_posix_spawn(char** argv, char** env,
@@ -17,7 +17,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..508be94629a198878208f6c5d298573d
  
    for (; count < 3; count++) {
      low_fds[count] = posix_openpt(O_RDWR);
-@@ -731,59 +737,60 @@ pty_posix_spawn(char** argv, char** env,
+@@ -731,59 +737,65 @@ pty_posix_spawn(char** argv, char** env,
                POSIX_SPAWN_SETSIGDEF |
                POSIX_SPAWN_SETSIGMASK |
                POSIX_SPAWN_SETSID;
@@ -36,9 +36,14 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..508be94629a198878208f6c5d298573d
    }
  
 -  int res = grantpt(*master) || unlockpt(*master);
-+  res = grantpt(*master) || unlockpt(*master);
++  res = grantpt(*master);
    if (res == -1) {
 -    return;
++    goto done;
++  }
++
++  res = unlockpt(*master);
++  if (res == -1) {
 +    goto done;
    }
  
@@ -92,7 +97,7 @@ index cb5649eff179294c9be25b659eed9dcfc5920cec..508be94629a198878208f6c5d298573d
    /* Reset all signal the child to their default behavior */
    sigfillset(&signal_set);
    *err = posix_spawnattr_setsigdefault(&attrs, &signal_set);
-@@ -804,9 +811,16 @@ pty_posix_spawn(char** argv, char** env,
+@@ -804,9 +816,16 @@ pty_posix_spawn(char** argv, char** env,
  done:
    posix_spawn_file_actions_destroy(&acts);
    posix_spawnattr_destroy(&attrs);
