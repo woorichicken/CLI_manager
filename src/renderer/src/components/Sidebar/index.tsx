@@ -855,6 +855,7 @@ export function Sidebar({
     // (TerminalSession.hidden). Search still finds both, and the one on screen keeps its row.
     const threadIds = useMemo(() => unlistedSessionIds(sessionRelations, workspaces), [sessionRelations, workspaces])
     const onScreenKey = [activeSessionId ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
+    const onScreenIds = useMemo(() => onScreenKey.split('\n').filter(Boolean), [onScreenKey])
     const listedWorkspaces = useMemo(
         () => withoutThreadSessions(workspaces, threadIds, onScreenKey.split('\n')),
         [workspaces, threadIds, onScreenKey]
@@ -1946,6 +1947,7 @@ export function Sidebar({
                         bots={bots}
                         root={botsRoot}
                         workspaces={listedWorkspaces}
+                        allWorkspaces={workspaces}
                         hiddenBots={hiddenBots}
                         onHideBots={onHideBots}
                         openRequest={botOpenRequest}
@@ -1955,6 +1957,7 @@ export function Sidebar({
                         onSelect={onSelect}
                         onRemoveSession={(workspaceId, sessionId) => removeFromList(workspaceId, sessionId)}
                         activeSessionId={activeSessionId ?? null}
+                        onScreenSessionIds={onScreenIds}
                         fontSize={fontSize}
                     />
                 )}

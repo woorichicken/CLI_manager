@@ -18,7 +18,7 @@ import { requestSidebarSearch } from './utils/sidebarSearchRequest'
 import { requestSidebarView, viewShortcutTarget, SIDEBAR_VIEW_REQUEST_EVENT } from './utils/sidebarViewRequest'
 import { useKnownBots } from './hooks/useBots'
 import { SHOW_CHECKLIST_EVENT } from './hooks/useChecklists'
-import { botHomePaths, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withHiddenBot } from './utils/bots'
+import { botHomePaths, botPlaceOf, botRowOfSession, comparablePath, hideBotProblem, sidebarBots, withBotHomesAsRows, withHiddenBot } from './utils/bots'
 import { PanelLeft, Search, LayoutGrid, MessageSquare, Megaphone, Monitor, Repeat, GitCompare, Bot, Globe } from 'lucide-react'
 import { SplitTerminalHeader } from './components/SplitTerminalHeader'
 import { SessionBreadcrumb } from './components/SessionBreadcrumb'
@@ -1824,8 +1824,8 @@ function App() {
     const replyThreadIds = useMemo(() => threadSessionIds(sessionRelations), [sessionRelations])
     const onScreenKey = [activeSession?.id ?? '', ...(splitLayout?.sessionIds ?? [])].join('\n')
     const navigationWorkspaces = useMemo(
-        () => withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')),
-        [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey]
+        () => withBotHomesAsRows(withoutThreadSessions(workspacesInSidebarOrder, sidebarThreadIds, onScreenKey.split('\n')), shownBots, sortedWorkspaces),
+        [workspacesInSidebarOrder, sidebarThreadIds, onScreenKey, shownBots, sortedWorkspaces]
     )
     // ⌘[ ] from a bot's session walks the Bots section as drawn: a row a step, asleep bots skipped (utils/bots botRowOfSession)
     const sessionRowOf = useCallback(

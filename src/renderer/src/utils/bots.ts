@@ -249,3 +249,20 @@ export function botRowOfSession(sessionId: string, bots: readonly Pick<BotView, 
     })
     return row.some((entry) => entry.session.id === sessionId) ? row : null
 }
+
+/**
+ * What ⌘[ ] and ⌘⇧[ ] walk in the Folders view: a shown bot's home stands for its row — its own session alone (found
+ * among every session, a hidden or thread one too), or nothing while it sleeps; the home's worktrees are drawn nowhere.
+ * Other workspaces as they are.
+ */
+export function withBotHomesAsRows(order: readonly Workspace[], bots: readonly Pick<BotView, 'name' | 'home'>[], all: readonly Workspace[]): Workspace[] {
+    if (bots.length === 0) return [...order]
+    const botAt = new Map(bots.map((bot) => [comparablePath(bot.home), bot.name]))
+    const homeIds = new Set(order.filter((w) => !w.isHome && !w.isPlayground && !w.parentWorkspaceId && botAt.has(comparablePath(w.path))).map((w) => w.id))
+    return order.flatMap((workspace) => {
+        if (workspace.parentWorkspaceId && homeIds.has(workspace.parentWorkspaceId)) return []
+        if (!homeIds.has(workspace.id)) return [workspace]
+        const own = botOwnSession(botAt.get(comparablePath(workspace.path))!, all)
+        return own ? [{ ...workspace, sessions: [own.session] }] : []
+    })
+}

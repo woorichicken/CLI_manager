@@ -31,8 +31,10 @@ function focusChatSoon(sessionId: string, tries = CHAT_FOCUS_TRIES): void {
 interface SidebarBotsProps {
     bots: BotView[] | null
     root: string
-    /** The workspaces the sidebar lists (threads and Autocron's background sessions out). */
+    /** The workspaces the sidebar lists (threads and Autocron's background sessions out): the menu's count of a home's other sessions. */
     workspaces: Workspace[]
+    /** Every workspace with every session: a bot's own session is found here even when it is hidden or a reply thread. */
+    allWorkspaces: Workspace[]
     hiddenBots: readonly string[]
     /** Remove from Sidebar (`hide`), or Show to put rows back — why it was refused, or null. */
     onHideBots: (names: string[], hide: boolean) => Promise<string | null>
@@ -45,6 +47,8 @@ interface SidebarBotsProps {
     /** The sidebar's Delete (asks first while something runs) — the menu's End session. */
     onRemoveSession: (workspaceId: string, sessionId: string) => void
     activeSessionId: string | null
+    /** The sessions on screen — the active one and the split panes: a row whose session is among them is marked active. */
+    onScreenSessionIds: readonly string[]
     fontSize: number
 }
 
@@ -53,7 +57,7 @@ interface SidebarBotsProps {
  * — the row is its session (a press talks to it in Chat, opening it when asleep), its state, an amber count of what
  * waits on the person — and «+ New bot». A bot's home workspace is drawn nowhere among the folders.
  */
-export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, activeSessionId, fontSize }: SidebarBotsProps): React.ReactElement {
+export function SidebarBots({ bots, root, workspaces, allWorkspaces, hiddenBots, onHideBots, openRequest, onOpenRequestDone, showWorktrees, onReload, onSelect, onRemoveSession, activeSessionId, onScreenSessionIds, fontSize }: SidebarBotsProps): React.ReactElement {
     const sectionRef = useRef<HTMLDivElement>(null)
     const newButton = useRef<HTMLButtonElement>(null)
     const checklists = useChecklists()
@@ -66,6 +70,10 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
     const [opening, setOpening] = useState<string | null>(null)
     const openingRef = useRef<string | null>(null)
     const [pending, setPending] = useState<string | null>(null)
+    const pressRef = useRef(0)
+    const activeRef = useRef(activeSessionId)
+    activeRef.current = activeSessionId
+    const pendingPress = useRef(0)
     const [revealed, setRevealed] = useState<string | null>(null)
     const revealTimer = useRef<number | null>(null)
 
@@ -80,33 +88,40 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
     }, [onSelect])
 
     const openBot = useCallback(async (name: string) => {
-        const own = botOwnSession(name, workspaces)
-        if (own) {
-            talkIn(own)
-            return
-        }
         if (openingRef.current === name) return
+        const press = ++pressRef.current
+        const activeAtPress = activeRef.current
         openingRef.current = name
         setOpening(name)
         setProblem(null)
         const result = await window.api.openBot(name)
-        openingRef.current = null
-        setOpening(null)
-        if (result.ok) setPending(result.sessionId)
-        else setProblem({ name, text: result.message })
-    }, [workspaces, talkIn])
+        if (openingRef.current === name) {
+            openingRef.current = null
+            setOpening(null)
+        }
+        if (!result.ok) {
+            setProblem({ name, text: result.message })
+            return
+        }
+        if (press !== pressRef.current || activeRef.current !== activeAtPress) return
+        pendingPress.current = press
+        setPending(result.sessionId)
+    }, [])
 
-    // an opened session is shown once the window's list has it
     useEffect(() => {
         if (!pending) return
-        for (const workspace of workspaces) {
+        if (pendingPress.current !== pressRef.current) {
+            setPending(null)
+            return
+        }
+        for (const workspace of allWorkspaces) {
             const session = (workspace.sessions ?? []).find((entry) => entry.id === pending)
             if (!session) continue
             setPending(null)
             talkIn({ workspace, session })
             return
         }
-    }, [pending, workspaces, talkIn])
+    }, [pending, allWorkspaces, talkIn])
 
     // Go to Folder on a bot's session: its row comes into view, marked for a moment
     useEffect(() => {
@@ -150,7 +165,7 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
     }, [focusName, shown])
 
     const menuBot = menu ? (bots ?? []).find((bot) => bot.name === menu.name) ?? null : null
-    const menuOwn = menuBot ? botOwnSession(menuBot.name, workspaces) : null
+    const menuOwn = menuBot ? botOwnSession(menuBot.name, allWorkspaces) : null
 
     return (
         <div
@@ -165,13 +180,13 @@ export function SidebarBots({ bots, root, workspaces, hiddenBots, onHideBots, op
                 </div>
                 <div className="space-y-0.5 mb-1">
                     {shown.map((bot) => {
-                        const ownSession = botOwnSession(bot.name, workspaces)?.session.id ?? null
+                        const ownSession = botOwnSession(bot.name, allWorkspaces)?.session.id ?? null
                         return (
                             <SidebarBotRow
                                 key={bot.name}
                                 bot={bot}
                                 sessionId={ownSession}
-                                active={ownSession !== null && ownSession === activeSessionId}
+                                active={ownSession !== null && onScreenSessionIds.includes(ownSession)}
                                 opening={opening === bot.name}
                                 revealed={revealed === bot.name}
                                 onOpen={() => void openBot(bot.name)}
