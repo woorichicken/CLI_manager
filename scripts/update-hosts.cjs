@@ -26,7 +26,7 @@
  * protocol. So the script stops — and asks a person — when keepSessionsAcrossRestarts is off, when
  * PTY_DAEMON_PROTOCOL differs between the installed version's tag and the target tag, or when the
  * running daemon speaks another protocol. Anything it cannot read counts as "stop", not "fine".
- * `--allow-session-loss` is the person's answer to that question.
+ * The script has no switch to go on anyway (decision 2026-12-19): ending sessions is a person's call.
  *
  * Usage:
  *   node scripts/update-hosts.cjs --check                     # what it would do; writes nothing on any host
@@ -53,7 +53,7 @@ const SSH_TIMEOUT_MS = 60_000
 const STAGE_TIMEOUT_MS = 15 * 60_000
 const VERSION_RE = /^\d+\.\d+\.\d+$/
 
-/** Refusals that only a person may override (with --allow-session-loss): each one ends the host's sessions. */
+/** Refusals where going on would end the host's sessions — the row says to ask a person. */
 const SESSION_LOSS = new Set(['keep_off', 'protocol_changed', 'protocol_unknown', 'daemon_protocol', 'no_daemon'])
 
 const REASONS = {
@@ -151,7 +151,7 @@ function pickTargets(hosts, hostRef) {
  * What to do with one host, from its probe. Returns { action: 'update' | 'skip' | 'stop', reason }.
  * `protocols` = { from, to } read from the release tags; null when unreadable.
  */
-function decide(probe, { version, protocols, localUuid, sessions, running, allowSessionLoss }) {
+function decide(probe, { version, protocols, localUuid, sessions, running }) {
     if (!probe) return { action: 'stop', reason: 'unreachable' }
     if (localUuid && probe.uuid && probe.uuid === localUuid) return { action: 'skip', reason: 'this_mac' }
     if (!probe.app || probe.app === '-') return { action: 'stop', reason: 'app_missing' }
@@ -162,7 +162,6 @@ function decide(probe, { version, protocols, localUuid, sessions, running, allow
     if (pids.length === 0) return { action: 'stop', reason: 'app_not_running' }
     if (pids.length > 1) return { action: 'stop', reason: 'app_ambiguous' }
     const mainPid = pids[0]
-    const stop = (reason) => ({ action: allowSessionLoss && SESSION_LOSS.has(reason) ? 'update' : 'stop', reason, mainPid })
     const checks = [
         [probe.keep !== 'true', 'keep_off'],
         [protocols?.from == null || protocols?.to == null, 'protocol_unknown'],
@@ -170,7 +169,7 @@ function decide(probe, { version, protocols, localUuid, sessions, running, allow
         [probe.daemonAlive === '1' && Number(probe.daemonProtocol) !== protocols?.to, 'daemon_protocol'],
         [probe.daemonAlive !== '1' && sessions !== 0, 'no_daemon']
     ]
-    for (const [failed, reason] of checks) if (failed) return stop(reason)
+    for (const [failed, reason] of checks) if (failed) return { action: 'stop', reason }
     return { action: 'update', reason: null, mainPid }
 }
 
@@ -388,11 +387,10 @@ async function updateHost(deps, target, plan, opts) {
 }
 
 function parseArgs(argv) {
-    const opts = { check: false, version: null, host: null, allowSessionLoss: false }
+    const opts = { check: false, version: null, host: null }
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]
         if (arg === '--check') opts.check = true
-        else if (arg === '--allow-session-loss') opts.allowSessionLoss = true
         else if (arg === '--version') opts.version = argv[++i]
         else if (arg === '--host') opts.host = argv[++i]
         else throw new Error(`unknown argument ${arg}`)
@@ -450,23 +448,22 @@ async function main(argv = process.argv.slice(2), deps = DEFAULT_DEPS) {
         row.sessionsBefore = await sessionCount(deps, target.name)
         const running = found?.version === opts.version ? await runningVersion(deps, target.name) : null
         const from = found?.version && VERSION_RE.test(found.version) ? deps.protocolAt(found.version) : null
-        const decision = decide(found, { version: opts.version, protocols: { from, to: protocols.to }, localUuid: uuid, sessions: row.sessionsBefore, running, allowSessionLoss: opts.allowSessionLoss })
+        const decision = decide(found, { version: opts.version, protocols: { from, to: protocols.to }, localUuid: uuid, sessions: row.sessionsBefore, running })
 
         if (decision.action === 'skip') {
             row.result = `skipped: ${REASONS[decision.reason]}`
             continue
         }
         if (decision.action === 'stop') {
-            row.result = `stopped: ${REASONS[decision.reason]}${SESSION_LOSS.has(decision.reason) ? ' — ask a person (--allow-session-loss)' : ''}`
+            row.result = `stopped: ${REASONS[decision.reason]}${SESSION_LOSS.has(decision.reason) ? ' — ask a person' : ''}`
             failed = true
             continue
         }
-        const lossNote = decision.reason ? ` (sessions will end: ${REASONS[decision.reason]})` : ''
         if (opts.check) {
-            row.result = `would update — kill pid ${decision.mainPid}, open again${lossNote}`
+            row.result = `would update — kill pid ${decision.mainPid}, open again`
             continue
         }
-        log(`${target.name}: updating ${row.from} → ${opts.version}${lossNote}`)
+        log(`${target.name}: updating ${row.from} → ${opts.version}`)
         const ok = await updateHost(deps, target, { row, probe: found, decision }, opts)
         if (!ok) failed = true
     }

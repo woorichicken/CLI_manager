@@ -120,7 +120,7 @@ test('report parsing, protocol constant, destinations, DMG url', () => {
 })
 
 test('decide: refusals are closed — unknown means stop', () => {
-    const base = { version: '1.54.0', protocols: { from: 3, to: 3 }, localUuid: 'L', sessions: 2, allowSessionLoss: false }
+    const base = { version: '1.54.0', protocols: { from: 3, to: 3 }, localUuid: 'L', sessions: 2 }
     const p = (over: Record<string, string> = {}, ps = PS) => hosts.parseReport(probeOut(over, ps))
     expect(hosts.decide(p(), base)).toEqual({ action: 'update', reason: null, mainPid: 53465 })
     expect(hosts.decide(null, base).reason).toBe('unreachable')
@@ -141,12 +141,8 @@ test('decide: refusals are closed — unknown means stop', () => {
     expect(hosts.decide(p({ daemonAlive: '0' }), base).reason).toBe('no_daemon')
     expect(hosts.decide(p({ daemonAlive: '0' }), { ...base, sessions: null }).reason).toBe('no_daemon')
     expect(hosts.decide(p({ daemonAlive: '0' }), { ...base, sessions: 0 }).action).toBe('update')
-    for (const reason of ['keep_off', 'protocol_changed']) {
-        const probe = reason === 'keep_off' ? p({ keep: 'false' }) : p()
-        const opts = reason === 'keep_off' ? base : { ...base, protocols: { from: 3, to: 4 } }
-        expect(hosts.decide(probe, { ...opts, allowSessionLoss: true })).toEqual({ action: 'update', reason, mainPid: 53465 })
-    }
-    expect(hosts.decide(p({}, [...PS, `70000 ${BIN}`]), { ...base, allowSessionLoss: true }).action).toBe('stop')
+    expect(hosts.decide(p({ keep: 'false' }), base)).toEqual({ action: 'stop', reason: 'keep_off' })
+    expect(hosts.decide(p(), { ...base, protocols: { from: 3, to: 4 } })).toEqual({ action: 'stop', reason: 'protocol_changed' })
 })
 
 test('the generated scripts parse under /bin/sh and the probe reads a real bundle and settings', () => {
@@ -235,6 +231,14 @@ for (const [name, answers, api, reason] of [
         expect(h.output()).toContain(reason)
     })
 }
+
+test('no switch ends sessions: --allow-session-loss is not an option, a session-ending stop says ask a person', async () => {
+    const h = harness({ 'mini-a': { probe: [{ stdout: probeOut({ keep: 'false' }) }] } })
+    await expect(hosts.main(['--version', '1.54.0', '--allow-session-loss'], h.deps)).rejects.toThrow('unknown argument --allow-session-loss')
+    expect(h.calls()).toEqual([])
+    expect(await hosts.main(['--version', '1.54.0'], h.deps)).toBe(1)
+    expect(h.output()).toContain('Keep Sessions Across Restarts is off — a restart ends every session — ask a person')
+})
 
 test('not notarized: stage refuses, restart never runs', async () => {
     const notNotarized = `${S}\nerror=not_notarized\ndetail=${APP}: rejected source=Unnotarized Developer ID\n`
