@@ -1,9 +1,9 @@
 ---
-description: When changing how a phone reaches the app (Settings › Phone), who it lets in, or whether a phone may resize a terminal
+description: When changing how a phone reaches the app (Settings › Phone), who it lets in, whether a phone may resize a terminal, or what a phone may do with bots
 authority: Rationale for the phone connection's separate server, its access rule, and the Mac-size terminal
 status: active
 owner: maintainer
-last-reviewed: 2026-12-13
+last-reviewed: 2026-12-18
 ---
 
 # 0009. A phone reaches the app through a second, opt-in server — never the Control API
@@ -146,6 +146,35 @@ in the list), the one it is in ticked, and «No folder» when it is in one.
   404 `unknown_folder` — main checks the id itself, because the Control API's move also takes a name (and can
   find two of them). Making, renaming and deleting folders, moving a session to another workspace, and dragging
   stay on the Mac. Copy Path stays out: it would send the Mac's absolute path to the phone.
+
+## Amendment 2026-12-18 — the phone may wake a bot and answer its questions
+
+The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개선」 and, asked how far, «B: 보기 + 깨우기 + 답하기»
+(see, wake, answer). The phone may wake **the bot's own session in its home** and answer **a bot's** questions —
+`drive` devices only. It still makes no other session: what it wakes is what the Mac sidebar's bot row opens
+([0027](0027-a-bot-is-its-home-folder.md) «A bot is one row you talk to»), never a session of the phone's choosing.
+
+- **Seeing.** `GET /api/phone/sessions` carries `bots`: the bots the Mac sidebar's Bots section draws, by name
+  (`sidebarBots` — the ones taken off the sidebar left out; none while «Show Bots» is off), each with its own session
+  (`botOwnSession`, the row's rule), that session's state, and its `needs_you` count. The phone draws them as a
+  «Bots» group above the list. A bot's session stays in the list too, as the Mac's All sessions keeps it.
+- **Waking.** `POST /api/phone/bots/<name>/open` runs the Mac row's press (`BotService.open` on the bot's lane —
+  its live session, else one opened in its home resuming `session.json` or a new conversation, nothing typed) and
+  answers the session id; the phone shows it in Chat. `drive` only (403 `view_only`), the Host/Origin checks as every
+  POST, the device asked again after the body (401), no such bot 404. The event log records «opened the bot <name>».
+- **Answering.** `GET /api/phone/bots/<name>/questions` lists the bot's `needs_you` items, oldest asked first (the
+  checklist panel's ask box: the question, its quick replies), masked like the chat's lines — read by watch and drive
+  alike, as the count is, and only from the phone page itself (another site's `Origin` or `Sec-Fetch-Site` 403, as the
+  other phone reads). `POST /api/phone/checklist-items/answer` `{ checklistId, itemId, askId?, text }` is the
+  panel's answer (`ControlApiService.answerChecklistItem`, then its assignee told — `startWakeAfterAnswer`), `drive`
+  only; an item not assigned to a bot the phone shows is 404 `not_a_bot_question`; a question answered or changed
+  meanwhile is the service's 409, shown on the sheet in a line. The event log records «answered <bot>'s question» on
+  the bot's session. The sheet is a history entry: Back closes it.
+- **Only the bots the Mac sidebar shows.** A bot taken off the sidebar (`hiddenBots`), or every bot while «Show
+  Bots» is off, is 404 `unknown_bot` to the questions and open routes and its items 404 to the answer route — the phone
+  reaches what the Mac person can see in the Bots section, no more.
+- **Still on the Mac.** Making a bot, Wake… with words, End session, the memory and its tidy-up, Remove from Sidebar,
+  and any checklist that is not a bot's.
 
 ## Amendment 2026-12-13 — offline fallback page in `sw.js` for switching Macs (0024 slice 4)
 

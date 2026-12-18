@@ -5357,6 +5357,33 @@ app.whenReady().then(async () => {
                 throw error
             }
         },
+        bots: {
+            homes: () => botService.homes(),
+            checklists: () => checklists.list(),
+            open: async (name) => {
+                try {
+                    const opened = await controlApiService.openBot(name, { client: 'phone' })
+                    return { sessionId: opened.sessionId, status: opened.status }
+                } catch (error) {
+                    if (error instanceof ControlApiError) return { refused: { status: error.status, code: error.code, message: error.message } }
+                    throw error
+                }
+            },
+            answer: ({ checklistId, itemId, askId, text }) => {
+                try {
+                    controlApiService.answerChecklistItem(checklistId, itemId, text, 'phone', { itemId, ...(askId ? { askId } : {}) })
+                } catch (error) {
+                    if (error instanceof ControlApiError) return { refused: { status: error.status, code: error.code, message: error.message } }
+                    throw error
+                }
+                try {
+                    controlApiService.startWakeAfterAnswer(checklistId, itemId, 'phone')
+                } catch (error) {
+                    console.warn('[bots] wake after a phone answer:', error)
+                }
+                return { status: 'answered' }
+            }
+        },
         hookStatus: (id) => agentStatusResolver.getStatus(id),
         lastTurnError: lastTurnApiError,
         unseenDone: phoneUnseenDone,

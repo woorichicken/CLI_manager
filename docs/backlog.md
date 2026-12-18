@@ -52,24 +52,6 @@ Any session may append to `## Open`
 - 근거: 리뷰 페이지 `~/Downloads/_batches/mobile-ux-1217/review-muse/data.html` M4. 밝은 화면에서 작업 줄은 흰 카드·40px 줄로 바꿨지만(CSS), 목업의 「테스트 실행 중 · 38/41 · 출력 보기」 한 장 카드와 바꾼 파일 목록 카드는 `WorkBlock` 구조를 폰에서만 다르게 그려야 해서 안 했다.
 - 트리거: 사람이 폰에서 작업 줄이 길어 못 읽겠다고 할 때.
 
-### 폰 ↔ Mac 격차 — 폰 Bots (Mac 짝: 사이드바 Bots 구역, 결정 0027)
-- Discovered: 2026-12-17 bots PR 3 — Mac 에 앱 탭 `app:bots`(Needs you 묶음·봇 카드·Wake…·New bot…)가 생겼다. 2026-12-18 PR 6 에 탭은 사이드바 Bots 구역(봇 줄·세션·앰버 수·우클릭 메뉴)으로 옮겼다.
-- Evidence: 폰 ☰ 서랍에는 Board·Dock·Usage 만 있다. 봇 needs_you 일감은 폰에서 답할 길이 없다(체크리스트도 폰에 없다).
-- Why deferred: PR 3 범위는 Mac 탭. 바깥 창구(폰)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
-- Trigger: 폰에서 봇 질문에 답하고 싶다는 요청.
-- Fix direction: 폰 목록에 Mac 사이드바처럼 Bots 묶음(봇 줄·그 세션·앰버 수 — 읽기만), 수를 누르면 그 질문에 답(빠른 답·직접 답 — drive 기기만). 판정은 `utils/bots.ts` 그대로, 답은 새 폰 경로(`POST /api/phone/checklist/answer`) — 결정 0009 고침이 필요하니 먼저 컨펌.
-- Owner: 없음
-
-### 폰 — 봇 세션 표지·봇 깨우기 (Mac 짝: 봇 계획 PR 2, 결정 0027)
-- Discovered: 2026-12-17 bots PR 2 — Mac 사이드바 줄에 `data-session-bot` 표지와 우클릭 「Bot ▸」가 생겼다.
-- Evidence: 폰 목록(`phone/SessionList.tsx`·`sessionListLines.ts`)은 따로 그려 `TerminalSession.bot` 을 안 본다. 폰에는 봇을 깨우는 길도 없다(Control API 만).
-- Why deferred: PR 2 범위는 Mac 의 봇·깨우기. 바깥 창구(폰·슬랙)는 사람 결정으로 백로그(2026-12-17 대화 6턴).
-- Trigger: 봇을 폰에서 보거나 깨우고 싶다는 요청, 또는 Bots 탭(PR 3)을 폰에 옮길 때.
-- Fix direction: `GET /api/phone/sessions` 줄에 `bot` 을 싣고 목록 줄에 같은 표지. 깨우기는 결정 0009 범위(drive 기기만)부터 정한다.
-- 2026-12-18 PR 7(봇 = 한 줄 대화): Mac 의 「Bot ▸」 는 없어졌고(봇 세션은 앱이 봇 집에서만 연다) 봇 줄 누름이 그 세션 Chat 이 된다. 폰 Chat 은 같은 `ConversationService` 라 새 대화의 첫 말 프리앰블·「Sent with the bot preamble」 표지는 따라온다 — 폰 목록의 봇 표지와 잠든 봇 열기(`POST /v1/bots/:name/open` 의 폰 짝)만 남았다.
-- 2026-12-18 bots-list-1218: Mac 사이드바 Bots 구역이 All sessions(List·Tree)에도 생겼다(결정 0027 고침, T660) — 폰 목록의 List·Tree 짝도 이 구역을 받을 자리다.
-- Owner: 없음
-
 ### 원격 API — 30초 제한이 그 맥의 긴 `wait` 를 자른다
 - Discovered: 2026-12-17 remote-api-forward-1217(PR 4) — 팀장 결정 「30초 그대로, 백로그 줄로만」.
 - Evidence: `RemoteControlApi.ts` `REMOTE_API_TIMEOUT_MS` 가 토큰 읽기까지 합쳐 호출 하나에 30초. `/v1/sessions/:id/wait` 는 그 맥에서 최대 10분(`MAX_WAIT_MS`)이라 30초 넘는 대기는 이 맥이 `504 remote_timeout` 으로 끊는다(그 맥의 대기는 소켓이 닫혀 같이 끝남).

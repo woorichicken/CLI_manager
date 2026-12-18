@@ -23,6 +23,10 @@ import {
     PHONE_API,
     PHONE_MEMO_MAX_PAGE_CHARS,
     PHONE_MEMO_MAX_PAGES,
+    type PhoneBotAnswerResponse,
+    type PhoneBotOpenResponse,
+    type PhoneBotQuestion,
+    type PhoneBotQuestionsResponse,
     type PhoneEndResponse,
     type PhoneMemoWriteResult,
     type PhoneMoveFolderResponse,
@@ -135,6 +139,18 @@ export interface PhoneApiDeps {
      * API's move does: the Mac's window follows. Absent: no folder route (decision 0009 amendment 2026-12-03).
      */
     moveSessionToFolder?(sessionId: string, folderId: string | null): 'moved' | 'unknown_session' | 'unknown_folder'
+    /**
+     * A bot's questions waiting on the person (needs_you items assigned to it), oldest first, unmasked — the route
+     * masks them. Null for no such bot. Absent: no bot routes (decision 0009 amendment 2026-12-18).
+     */
+    botQuestions?(name: string): PhoneBotQuestion[] | null
+    /**
+     * The bot's own session, opened in its home when it has none — the Mac row's press (BotService.open, nothing
+     * typed). Never another session. Absent: no open route.
+     */
+    openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
+    /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
+    answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
     /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
@@ -145,6 +161,18 @@ export interface PhoneApiDeps {
     sessionFileNames?(sessionId: string, query: string): Promise<string[]>
     /** a file on its way to a device: stopped if the device is disconnected */
     trackDownload(stop: () => void): () => void
+}
+
+/** What the Control API said no with (its status, code and words), passed to the phone as they are. */
+export interface PhoneRefusal {
+    refused: { status: number; code: string; message: string }
+}
+
+/** An answer the Mac kept: the bot it was for, and that bot's session when it has one (the event log's line goes there). */
+export interface PhoneBotAnswered extends PhoneBotAnswerResponse {
+    bot: string
+    n: number
+    sessionId: string | null
 }
 
 function refuseRevoked(res: http.ServerResponse): void {
@@ -423,6 +451,73 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
         return
     }
 
+    const botRoute = /^\/api\/phone\/bots\/([^/]+)\/(questions|open)$/.exec(path)
+    if (botRoute && botRoute[2] === 'questions' && method === 'GET' && deps.botQuestions) {
+        if (!askedByThePage(req)) {
+            send(res, 403, { error: 'cross_site' })
+            return
+        }
+        const name = decodedSegment(botRoute[1])
+        const questions = name === null ? null : deps.botQuestions(name)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (!questions) {
+            send(res, 404, { error: 'unknown_bot' })
+            return
+        }
+        const reply: PhoneBotQuestionsResponse = { questions: questions.map((question) => maskQuestion(question, deps)) }
+        send(res, 200, reply)
+        return
+    }
+    if (botRoute && botRoute[2] === 'open' && method === 'POST' && deps.openBot) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to wake a bot.' })
+            return
+        }
+        const name = decodedSegment(botRoute[1])
+        await readJson(req)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        if (name === null) {
+            send(res, 404, { error: 'unknown_bot' })
+            return
+        }
+        const opened = await deps.openBot(name)
+        if ('refused' in opened) {
+            send(res, opened.refused.status, { error: opened.refused.code, message: opened.refused.message })
+            return
+        }
+        deps.recordPhoneInput(opened.sessionId, `opened the bot ${name}`)
+        send(res, 200, opened)
+        return
+    }
+    if (path === PHONE_API.botAnswer && method === 'POST' && deps.answerBotItem) {
+        if (deps.access.role !== 'drive') {
+            send(res, 403, { error: 'view_only', message: 'This device can only watch. Pair it again with "Can type" to answer.' })
+            return
+        }
+        const body = await readJson(req)
+        if (!deps.stillAllowed()) return refuseRevoked(res)
+        const field = (key: string): string | null => (typeof body?.[key] === 'string' && body[key] ? (body[key] as string) : null)
+        const checklistId = field('checklistId')
+        const itemId = field('itemId')
+        const text = typeof body?.text === 'string' ? body.text : null
+        const askId = body?.askId === undefined ? undefined : field('askId')
+        if (!checklistId || !itemId || text === null || askId === null) {
+            send(res, 400, { error: 'bad_request', message: 'Send checklistId, itemId and text (and askId, when the question had one).' })
+            return
+        }
+        const answered = deps.answerBotItem({ checklistId, itemId, text, ...(askId ? { askId } : {}) })
+        if ('refused' in answered) {
+            send(res, answered.refused.status, { error: answered.refused.code, message: answered.refused.message })
+            return
+        }
+        const detail = `answered ${answered.bot}'s question (item #${answered.n})`
+        if (answered.sessionId) deps.recordPhoneInput(answered.sessionId, detail)
+        else console.log(`[phone] ${detail}`)
+        const reply: PhoneBotAnswerResponse = { status: answered.status }
+        send(res, 200, reply)
+        return
+    }
+
     const chat = /^\/api\/phone\/chat\/([^/]+)\/([a-z-]+)$/.exec(path)
     if (chat) {
         const sessionId = decodeURIComponent(chat[1])
@@ -641,6 +736,18 @@ function maskPrompt(snapshot: ConversationSnapshot, maskLine: (text: string) => 
         ...(snapshot.prompt.preview ? { preview: snapshot.prompt.preview.map(maskLine) } : {})
     }
     return { ...snapshot, prompt }
+}
+
+function maskQuestion(question: PhoneBotQuestion, deps: PhoneApiDeps): PhoneBotQuestion {
+    const lines = question.question.split('\n')
+    const masked = deps.maskLines ? deps.maskLines(lines) : lines.map(deps.maskLine)
+    return {
+        ...question,
+        text: deps.maskLine(question.text),
+        checklistTitle: deps.maskLine(question.checklistTitle),
+        question: masked.join('\n'),
+        replies: question.replies.map(deps.maskLine)
+    }
 }
 
 function memoMask(deps: PhoneApiDeps): MemoMask {

@@ -10,6 +10,8 @@ import { usePhoneChatSettings } from './phoneChatSettings'
 import { drivesChat } from '../../../shared/conversation'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
+import { PhoneBotsGroup } from './PhoneBotsGroup'
+import { PhoneBotQuestionsSheet } from './PhoneBotQuestionsSheet'
 import type { ListLayout } from './phoneListLayout'
 
 /**
@@ -95,7 +97,8 @@ export function SessionList({
     onOpen,
     onRenamed,
     onEnded,
-    onChanged
+    onChanged,
+    onOpenBotSession
 }: {
     data: PhoneSessionsResponse | null
     /** List or Tree: the tab bar's choice (PhoneApp keeps it) */
@@ -110,7 +113,11 @@ export function SessionList({
     onEnded?: (id: string) => void
     /** a pin or a folder move the Mac kept: read the list now, not at the next poll (main orders it) */
     onChanged?: () => void
+    /** a bot row's session, to show in Chat */
+    onOpenBotSession?: (sessionId: string) => void
 }) {
+    const [questionsBot, setQuestionsBot] = useState<string | null>(null)
+    const closeQuestions = useCallback(() => setQuestionsBot(null), [])
     const [renamingId, setRenamingId] = useState<string | null>(null)
     const rowAnswersOn = usePhoneChatSettings().rowAnswers
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
@@ -268,6 +275,9 @@ export function SessionList({
                     <button type="button" className="phone-status-empty-clear" data-testid="phone-list-filter-clear" onClick={() => setFilter(null)}>Clear filter</button>
                 </div>
             )}
+            {data?.bots && data.bots.length > 0 && !searching && onOpenBotSession && (
+                <PhoneBotsGroup bots={data.bots} activeId={activeId} canDrive={canRename} onOpened={onOpenBotSession} onQuestions={setQuestionsBot} />
+            )}
             {found && found.length === 0 && <div className="phone-empty" data-testid="phone-list-search-empty">No session matches “{query.trim()}”.</div>}
             {!data && <div className="phone-empty">Loading sessions…</div>}
             {data && data.sessions.length === 0 && <div className="phone-empty">No sessions on the Mac.</div>}
@@ -374,6 +384,9 @@ export function SessionList({
                     canWrite={canRename}
                     onClose={() => setMemoId(null)}
                 />
+            )}
+            {questionsBot && (
+                <PhoneBotQuestionsSheet bot={questionsBot} canAnswer={canRename} onClose={closeQuestions} onAnswered={() => onChanged?.()} />
             )}
             {endSession && (
                 <PhoneEndSheet
