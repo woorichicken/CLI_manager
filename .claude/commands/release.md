@@ -53,6 +53,11 @@ node scripts/release.cjs --version X.Y.Z --publish --notes /tmp/release-notes.md
 DATABASE_URL=... nohup sh -c 'node scripts/post-release.cjs --version X.Y.Z --notes /tmp/changelog.json > /tmp/post.log 2>&1; \
   echo "EXIT=$?" >> /tmp/post.log' >/dev/null 2>&1 &
 disown
+
+# 연결된 맥 업데이트(2026-12-19 사람 결정) — Remote hosts 에 켜져 있고 「그 맥 CLI Manager」인 맥들을 우리가 올린다.
+# 이 맥은 대상 아님(사람이 앱에서). 먼저 --check 로 무엇을 할지 보고, 「ask a person」 줄이 있으면 멈추고 묻는다.
+node scripts/update-hosts.cjs --version X.Y.Z --check
+node scripts/update-hosts.cjs --version X.Y.Z
 ```
 
 ## 원격(맥미니)에서 돌릴 때

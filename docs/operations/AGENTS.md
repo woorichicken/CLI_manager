@@ -35,7 +35,13 @@ Two scripts cover the whole flow; do not perform these steps by hand.
 node scripts/release.cjs --version X.Y.Z --build      # ~10 min, run detached
 node scripts/release.cjs --version X.Y.Z --publish --notes notes.md
 DATABASE_URL=... node scripts/post-release.cjs --version X.Y.Z --notes changelog.json
+node scripts/update-hosts.cjs --version X.Y.Z    # connected Macs (runsCliManager); --check first
 ```
+
+The last line is the person's decision of 2026-12-19: the Macs this one drives as remote hosts are
+updated by us, not left to their own Install button. It restarts each host's app with `kill -9`
+(never Quit — Quit ends the daemon's terminals) so the sessions survive, and stops before touching a
+host whose sessions would not (`keepSessionsAcrossRestarts` off, daemon protocol changed).
 
 Procedure and rationale live in
 [`.claude/rules/deploy-workflow.md`](../../.claude/rules/deploy-workflow.md); the scripts themselves
