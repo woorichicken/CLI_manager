@@ -8,9 +8,10 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
 /**
  * T641 — fb-1218b on a 390×844 touch phone (CDP touch, scale 3, the owner's serve header — T500's way), light theme:
  *  130dad44  the list head's search close × is the 🔍's size and place: no dark square around it, centred on the title's
- *            line, a 44px target still.
+ *            line, a 44px target still; a press shows a disc inside the head line, not the 44px square past it.
  *  bbc5ac84  Tree: a row with sessions under it folds and unfolds them (▸/▾), says `+N` while folded, and the phone keeps
- *            the folds across a reload.
+ *            the folds across a reload. A folded row over the open session is marked (the Mac's holdsActive); «Not in a
+ *            tree» rows line their dots up with the tree's.
  *  7bf143b5  Map › All runs left to right — a level per column, siblings stacked — and opens at a zoom that fits the width:
  *            no sideways scroll.
  *  24b6f03b  the answer foot's icons sit closer: each a 44px target, none over another, the same step between all of them.
@@ -167,6 +168,20 @@ test('T641 130dad44: the search close × sits where the 🔍 sat, the same size,
     expect.soft(open.background, `no square behind the × ${detail}`).toBe(closed.background)
     expect.soft(open.button.w, `44px target ${detail}`).toBeGreaterThanOrEqual(44)
     expect.soft(open.button.h, `44px target ${detail}`).toBeGreaterThanOrEqual(44)
+    // a press shows a disc inside the head line, not a 44px square past it (PR #412 review)
+    const pressed = await phone.evaluate(async () => {
+        const button = document.querySelector('[data-testid="phone-list-search-toggle"]')!
+        const style = getComputedStyle(button)
+        return { color: style.backgroundColor, image: style.backgroundImage }
+    })
+    expect.soft(pressed.image, `no press background yet ${JSON.stringify(pressed)}`).toBe('none')
+    const node = await cdp.send('DOM.getDocument').then((doc) => cdp.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '[data-testid="phone-list-search-toggle"]' }))
+    await cdp.send('CSS.enable')
+    await cdp.send('CSS.forcePseudoState', { nodeId: node.nodeId, forcedPseudoClasses: ['active'] })
+    const active = await toggle.evaluate((button) => ({ color: getComputedStyle(button).backgroundColor, image: getComputedStyle(button).backgroundImage }))
+    expect.soft(active.color, `pressed: no square ${JSON.stringify(active)}`).toBe('rgba(0, 0, 0, 0)')
+    expect.soft(active.image, `pressed: a disc ${JSON.stringify(active)}`).toMatch(/radial-gradient/)
+    await cdp.send('CSS.forcePseudoState', { nodeId: node.nodeId, forcedPseudoClasses: [] })
     // the × still closes the search
     await tap(cdp, phone, '[data-testid="phone-list-search-toggle"]')
     await expect(phone.getByTestId('phone-list-search')).toHaveCount(0)
@@ -181,6 +196,9 @@ test('T641 bbc5ac84: Tree rows fold their branch (▸/▾, +N) and the phone kee
     await expect(phone.locator(row(WORKER))).toBeVisible()
     const fold = (id: string) => phone.locator(`[data-testid="phone-tree-fold"][data-session-id="${id}"]`)
     await shot(phone, 'bbc5ac84-tree-open')
+    // «Not in a tree» rows line their dots up with the tree's (PR #412 review)
+    const dotX = (id: string) => phone.locator(`${row(id)} .phone-dot`).evaluate((el) => el.getBoundingClientRect().left)
+    expect.soft(await dotX(SOLO), 'loose row dot under the root dot').toBeCloseTo(await dotX(CHIEF), 0)
     // only the rows with sessions under them fold
     await expect(fold(CHIEF)).toHaveAttribute('aria-expanded', 'true')
     await expect(fold(LEAD_A)).toHaveAttribute('aria-expanded', 'true')
@@ -217,8 +235,22 @@ test('T641 bbc5ac84: Tree rows fold their branch (▸/▾, +N) and the phone kee
     await tap(cdp, phone, '[data-testid="phone-list-search-toggle"]')
     await expect(phone.locator(row(WORKER))).toHaveCount(0)
 
+    // the open session inside a folded branch: the folded row says it holds it (the Mac's holdsActive)
+    await tap(cdp, phone, `[data-testid="phone-tree-fold"][data-session-id="${LEAD_A}"]`)
+    await tap(cdp, phone, row(WORKER))
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible()
+    await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await expect(phone.locator(row(LEAD_A))).toBeVisible()
+    await tap(cdp, phone, `[data-testid="phone-tree-fold"][data-session-id="${LEAD_A}"]`)
+    await expect(phone.locator(row(WORKER))).toHaveCount(0)
+    await expect(phone.locator(`[data-tree-holds-active="${LEAD_A}"]`)).toHaveCount(1)
+    await expect(phone.locator(`[data-tree-holds-active="${LEAD_B}"]`)).toHaveCount(0)
+    await shot(phone, 'bbc5ac84-tree-holds-active')
+
     await phone.reload()
-    await expect(phone.getByTestId('phone-session-list')).toBeVisible({ timeout: 20_000 })
+    await expect(phone.locator(`[data-testid="phone-session"][data-session-id="${WORKER}"]`)).toBeVisible({ timeout: 20_000 })
+    await tap(cdp, phone, '[data-testid="phone-menu-button"]')
+    await expect(phone.getByTestId('phone-session-list')).toBeVisible()
     await expect(phone.locator(row(LEAD_A))).toBeVisible()
     await expect(phone.locator(row(WORKER))).toHaveCount(0)
     await expect(fold(LEAD_A)).toHaveAttribute('aria-expanded', 'false')

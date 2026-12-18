@@ -171,7 +171,7 @@ export function SessionList({
     // waits until the box closes — a filter the line no longer shows would hide rows without saying why
     const shownFilter = searching ? null : filter
     const treeShownLines = data && treeShown ? treeLines(data, shownFilter) : null
-    const lines = found ?? (treeShownLines ? foldTreeLines(treeShownLines, treeFolded) : data ? listLines(data, folded, shownFilter) : [])
+    const lines = found ?? (treeShownLines ? foldTreeLines(treeShownLines, treeFolded, activeId) : data ? listLines(data, folded, shownFilter) : [])
     // nothing in that state (not: all of it inside folded folders — their headings still say so)
     const filteredEmpty = !!data && !!shownFilter && !listedSessions(data).some((session) => session.state === shownFilter)
     // the parts List heads now (session folders and «No folder»): what fold-all folds. Counted from the headings drawn,
@@ -309,6 +309,7 @@ export function SessionList({
                         key={line.key}
                         className="phone-row-wrap"
                         data-tree-depth={line.depth}
+                        data-tree-holds-active={branch?.holdsActive ? line.session.id : undefined}
                         style={line.depth ? { paddingLeft: line.depth * TREE_INDENT_PX } : undefined}
                     >
                         {branch && (

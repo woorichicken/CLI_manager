@@ -34,6 +34,7 @@ export type ListLine =
 
 export interface TreeBranch {
     collapsed: boolean
+    holdsActive: boolean
     count: number
     waiting: number
     error: number
@@ -153,7 +154,7 @@ export function treeLines(data: PhoneSessionsResponse, filter: ListFilter | null
     return lines
 }
 
-export function foldTreeLines(lines: ListLine[], collapsed: ReadonlySet<string>): ListLine[] {
+export function foldTreeLines(lines: ListLine[], collapsed: ReadonlySet<string>, activeId: string | null = null): ListLine[] {
     const treeEnd = lines.findIndex((line) => line.kind !== 'row')
     const tree = treeEnd === -1 ? lines : lines.slice(0, treeEnd)
     const shown: ListLine[] = []
@@ -173,11 +174,22 @@ export function foldTreeLines(lines: ListLine[], collapsed: ReadonlySet<string>)
         const count = (state: PhoneSessionState): number => (folded ? under.filter((session) => session.state === state).length : 0)
         shown.push({
             ...line,
-            branch: under.length > 0 ? { collapsed: folded, count: under.length, waiting: count('waiting'), error: count('error'), done: count('done') } : null
+            branch:
+                under.length > 0
+                    ? {
+                          collapsed: folded,
+                          holdsActive: folded && under.some((below) => below.id === activeId),
+                          count: under.length,
+                          waiting: count('waiting'),
+                          error: count('error'),
+                          done: count('done')
+                      }
+                    : null
         })
         i = folded ? end : i + 1
     }
-    return treeEnd === -1 ? shown : [...shown, ...lines.slice(treeEnd)]
+    const unlinked = treeEnd === -1 ? [] : lines.slice(treeEnd).map((line): ListLine => (line.kind === 'row' ? { ...line, branch: null } : line))
+    return [...shown, ...unlinked]
 }
 
 /**
