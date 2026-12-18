@@ -526,6 +526,16 @@ export interface FilteredOut {
     chipsReveal: boolean
 }
 
+/**
+ * Every turn read is one the chat leaves out whatever its chips say — prompts Stop ended before an answer, their words
+ * back in the message box: the chat reads as one with no conversation yet, not as a blank page (found-defects 12-07).
+ */
+export function onlyLeftOutTurns(turns: ConversationTurn[], filters: TurnFilters): boolean {
+    if (turns.length === 0) return false
+    const chipsOff = withFiltersOff(filters, CHAT_FILTERS)
+    return !turns.some((turn, index) => turnShown(turn, index, chipsOff))
+}
+
 export function turnsFilteredOut(turns: ConversationTurn[], filters: TurnFilters): FilteredOut | null {
     if (turns.length === 0) return null
     if (turns.some((turn, index) => turnShown(turn, index, filters))) return null

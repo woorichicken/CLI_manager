@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
-import { Infinity as InfinityIcon, CalendarClock, PanelLeft, X } from 'lucide-react'
+import { Infinity as InfinityIcon, CalendarClock, PanelLeft } from 'lucide-react'
 import { TerminalView } from '../TerminalView'
 import { LoopList } from './LoopList'
 import { LoopStatsModal } from './LoopStatsModal'
@@ -76,8 +76,6 @@ export interface LoopDashboardProps {
     active: boolean
     /** the session terminals' size (⌘+ / ⌘-), shared with the loop terminals */
     terminalFontSize: number
-    /** closes the Loop tab */
-    onClose: () => void
     /** a loop terminal to show (an attach run's «Open session»); `seq` changes for each request */
     reveal?: { terminalId: string; seq: number } | null
 }
@@ -86,7 +84,7 @@ export interface LoopDashboardProps {
  * The Loop Dashboard: the promoted /loop terminals and the Autocron jobs. A tab of the main window since fb-1204
  * 6a5d4ff2 (LoopPage) — it was a window of its own (`?mode=loop`).
  */
-export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: LoopDashboardProps) {
+export function LoopDashboard({ active, terminalFontSize, reveal }: LoopDashboardProps) {
     const { projects, sessions, sessionForProject, openTerminal, restart, remove } = useLoops(active)
     const prefs = useTerminalPrefs()
 
@@ -245,10 +243,8 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
     return (
         <LoopPageActiveContext.Provider value={active}>
         <div ref={rootRef} className="h-full w-full flex flex-col text-white overflow-hidden" data-loop-layout={layout.mode}>
-            {/* Title row: the two tabs, and the page's close (as the Board's) */}
-            <div className="h-9 flex items-center justify-between px-3 shrink-0 border-b border-white/5">
+            <div className="h-9 flex items-center px-3 shrink-0 border-b border-white/5">
                 <div className="flex items-center gap-1 min-w-0">
-                    {!collapsed && <span className="text-xs font-semibold text-gray-400 mr-2 whitespace-nowrap">Loop Dashboard</span>}
                     <button
                         type="button"
                         onClick={() => setTab('loops')}
@@ -269,16 +265,6 @@ export function LoopDashboard({ active, terminalFontSize, onClose, reveal }: Loo
                         <span className="font-semibold">Autocron</span>
                     </button>
                 </div>
-                <button
-                    type="button"
-                    onClick={onClose}
-                    className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white shrink-0"
-                    title="Close tab"
-                    aria-label="Close the Loop tab"
-                    data-testid="loop-page-close"
-                >
-                    <X size={14} />
-                </button>
             </div>
 
             {tab === 'autocron' && (

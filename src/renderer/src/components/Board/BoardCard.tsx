@@ -26,6 +26,9 @@ export const BOARD_STATE_LABELS: Record<SessionScreenState, string> = {
     idle: 'Idle'
 }
 
+/** A session whose shell has exited: its card and its panel's header say so (fb-1217 db194774). */
+export const EXITED_LABEL = 'Exited'
+
 /** Five shapes, so the state reads without colour too (mock `stIcon`): half-filled ring · ! · × · ✓ · dashed ring. */
 export function BoardStatusIcon({ state, size = 13 }: { state: SessionScreenState; size?: number }): React.ReactElement {
     const c = BOARD_STATE_COLOURS[state]
@@ -74,6 +77,8 @@ export interface BoardCardModel {
     /** a remote session's host and folder there: the sidebar's host mark on the name's line (fb-1205 2081d033) */
     remoteHost?: string
     remoteCwd?: string
+    /** the session's shell has exited (its peek): said on the card, whatever its last state */
+    exited?: boolean
 }
 
 const CARD_TONES: Record<SessionScreenState, string> = {
@@ -112,15 +117,17 @@ export const BoardCard = React.memo(function BoardCard({ card, display, depth = 
             type="button"
             data-board-card={card.id}
             data-state={card.state}
+            data-exited={card.exited ? 'true' : undefined}
             data-depth={depth}
             onClick={event => onShow(card.id, pressAction(event.detail, hasPrimaryModifier(event)) === 'go')}
-            title={`${card.name} — ${BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
+            title={`${card.name} — ${card.exited ? EXITED_LABEL : BOARD_STATE_LABELS[card.state]}\nClick to open it beside the Board · ⌘ Click or Enter to go to the session · Right-click for its menu`}
             style={depth > 0 ? { marginLeft: Math.min(depth, 2) * 12 } : undefined}
             className={`block w-auto min-w-0 text-left rounded-[7px] border px-2 py-1.5 transition-colors hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 ${CARD_TONES[card.state]}`}
         >
             <div className="flex items-center gap-1.5 text-xs text-gray-100 min-w-0">
                 {display.statusIcon && <BoardStatusIcon state={card.state} />}
                 <span className="truncate min-w-0" data-board-card-name>{card.name}</span>
+                {card.exited && <span className="shrink-0 rounded px-1 text-[10px] text-red-300 bg-red-500/15" data-board-card-exited>{EXITED_LABEL}</span>}
                 {card.remoteHost && <RemoteHostMark host={card.remoteHost} sessionId={card.id} cwd={card.remoteCwd} compact />}
             </div>
             {showLine && card.line && (

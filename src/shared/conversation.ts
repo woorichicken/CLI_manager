@@ -62,7 +62,8 @@ export type ToolPart = {
 }
 
 export type ConversationPart =
-    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer' }
+    /** `error`: what the agent printed when its turn ended on an API error (Claude `isApiErrorMessage`), not an answer */
+    | { kind: 'text'; text: string; phase?: 'commentary' | 'final_answer'; error?: true }
     /** the agent's reasoning; folded, shown on request */
     | { kind: 'thinking'; text: string }
     | { kind: 'skill'; skill: SkillActivity }
@@ -283,6 +284,18 @@ export interface UnsentMessage extends QueuedMessage {
     message: string
 }
 
+/** An agent that cannot reach its API and retries inside the turn: why, and which try of how many when it says. */
+export interface AgentRetry {
+    reason: string
+    attempt?: number
+    of?: number
+}
+
+/** A retry in one line, without its countdown: `Retrying 6/10 — Can't reach the API server …`. */
+export function retryWords(retry: AgentRetry): string {
+    return `Retrying${retry.attempt !== undefined ? ` ${retry.attempt}/${retry.of}` : ''} — ${retry.reason}`
+}
+
 export interface ConversationSnapshot {
     sessionId: string
     /** the session's sidebar name (an answer's «Copy for agent» names it — fb-1123 45127b82) */
@@ -308,6 +321,13 @@ export interface ConversationSnapshot {
     truncated: boolean
     /** the agent's screen shows a turn in progress */
     working: boolean
+    /**
+     * The terminal's program ended: nothing typed here reaches anyone. `host`: the terminal host took the shell down,
+     * and Enter in the terminal starts a new one there; `shell`: it ended on its own. Absent: it runs (or an older Mac).
+     */
+    exited?: 'shell' | 'host' | 'resumable'
+    /** the agent cannot reach its API and retries inside the turn (still working); absent when it does not */
+    retry?: AgentRetry
     /** a question menu on screen, or null */
     prompt: PromptMenu | null
     /**
@@ -318,6 +338,11 @@ export interface ConversationSnapshot {
     suggestion?: string | null
     /** messages sent from the chat while the agent worked, waiting for the turn to end, oldest first */
     queued: QueuedMessage[]
+    /**
+     * Why the queue waits although the agent neither works nor asks: what blocks its first message now (the terminal's
+     * input line holds text, a question with no card, …). Absent once it can go.
+     */
+    queueHeld?: { reason: string; message: string }
     /** queued messages that did not go, oldest first (absent from a Mac that predates them) */
     unsent?: UnsentMessage[]
     /** model · effort · context, from the transcript; null before the first answer records them */
@@ -354,7 +379,7 @@ export type ChatSendResult =
      */
     | {
           status: 'rejected'
-          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed'
+          reason: 'awaiting_input' | 'input_busy' | 'not_running' | 'exited' | 'empty' | 'too_large' | 'unknown_session' | 'not_submitted' | 'no_agent' | 'revoked' | 'conversation_changed' | 'agent_starting' | 'no_input_line'
           message: string
           /**
            * `input_busy`: the text in the agent's input box, when the chat may offer to clear it — one

@@ -145,12 +145,8 @@ test('T239 phone chat: 🔍 opens the find bar — count, next and previous by a
     await expect(view).toHaveAttribute('data-touch', 'true')
     await shot(phone, 'chat-390')
 
-    // the 🔍 sits in the header, Chat only
-    const open = phone.getByTestId('phone-chat-find')
-    await expect(open).toBeVisible()
-    await reachable(phone, '[data-testid="phone-chat-find"]')
-    // with #251's Related button the Chat header holds memo · 🔍 · Related · Chat | Terminal: all inside 390, none on
-    // another, and the name still has room (T247 measures the Terminal header, where the 🔍 is not)
+    // the 🔍 is under the header's ⋯ (mobile-ux-1217): the header keeps ‹ · the name · ⋯ · Chat | Terminal
+    await reachable(phone, '[data-testid="phone-session-more"]')
     const header = await phone.evaluate(() => {
         const box = (sel: string) => {
             const el = document.querySelector(sel)
@@ -158,19 +154,19 @@ test('T239 phone chat: 🔍 opens the find bar — count, next and previous by a
             const r = el.getBoundingClientRect()
             return { left: r.left, right: r.right }
         }
-        return {
-            title: box('[data-testid="phone-session-title"]'),
-            buttons: ['[data-testid="phone-memo-button"]', '[data-testid="phone-chat-find"]', '[data-testid="phone-related-button"]', '.phone-lens'].map(box),
-            width: window.innerWidth
-        }
+        return { title: box('[data-testid="phone-session-title"]'), buttons: ['[data-testid="phone-session-more"]', '.phone-lens'].map(box), width: window.innerWidth }
     })
     console.log(`[T239] chat header title width ${((header.title?.right ?? 0) - (header.title?.left ?? 0)).toFixed(1)}px`)
     const parts = [header.title, ...header.buttons].filter((b): b is { left: number; right: number } => b !== null)
-    expect(parts.length, 'title, memo, 🔍, Related and the lens are all there').toBe(5)
+    expect(parts.length, 'title, ⋯ and the lens are all there').toBe(3)
     for (const b of parts) expect(b.right, 'inside the phone').toBeLessThanOrEqual(header.width + 0.5)
     const sorted = [...parts].sort((a, b) => a.left - b.left)
     for (let i = 1; i < sorted.length; i++) expect(sorted[i].left, 'no two side by side overlap').toBeGreaterThanOrEqual(sorted[i - 1].right - 0.5)
-    expect(header.title!.right - header.title!.left, 'the name keeps room').toBeGreaterThanOrEqual(48)
+    expect(header.title!.right - header.title!.left, 'the name keeps room').toBeGreaterThanOrEqual(150)
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
+    const open = phone.getByTestId('phone-chat-find')
+    await expect(open).toBeVisible()
+    await reachable(phone, '[data-testid="phone-chat-find"]')
     await tap(cdp, phone, '[data-testid="phone-chat-find"]')
     const bar = phone.getByTestId('chat-find')
     await expect(bar).toBeVisible()
@@ -224,6 +220,7 @@ test('T239 phone chat: 🔍 opens the find bar — count, next and previous by a
     expect(await phone.evaluate(() => document.activeElement?.tagName ?? ''), 'no keyboard raised on close').not.toBe('TEXTAREA')
 
     // a second open starts fresh and still finds; the Terminal tab has no 🔍
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await tap(cdp, phone, '[data-testid="phone-chat-find"]')
     await expect(bar).toBeVisible()
     await phone.getByTestId('chat-find-input').fill('point 3 of part 29')
@@ -231,6 +228,7 @@ test('T239 phone chat: 🔍 opens the find bar — count, next and previous by a
     await tap(cdp, phone, '[data-testid="phone-lens-terminal"]')
     await expect(open).toHaveCount(0)
     await tap(cdp, phone, '[data-testid="phone-lens-chat"]')
+    await tap(cdp, phone, '[data-testid="phone-session-more"]')
     await expect(open).toBeVisible()
     expect(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
 })

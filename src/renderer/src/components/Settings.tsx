@@ -32,6 +32,7 @@ import type { SettingsCategory } from './settingsIndex'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { TemplateLogoField } from './TemplateLogoField'
 import { useModalKeyboard } from '../hooks/useModalKeyboard'
+import { useLocalClaudeAccountDraft } from '../hooks/useLocalClaudeAccountDraft'
 
 type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'ready' | 'error'
 
@@ -92,6 +93,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     const [templates, setTemplates] = useState<TerminalTemplate[]>([])
     const [editingTemplate, setEditingTemplate] = useState<TerminalTemplate | null>(null)
     const [activeCategory, setActiveCategory] = useState<SettingsCategory>(initialCategory)
+    const claudeAccount = useLocalClaudeAccountDraft(isOpen)
     /** the setting the search opened (74c893e6): its tab scrolls to it once drawn */
     const [revealTitle, setRevealTitle] = useState<{ title: string; at: number } | null>(null)
     const contentRef = useRef<HTMLDivElement>(null)
@@ -246,6 +248,12 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
     loopNowRef.current = loopConfig
 
     const handleSave = async () => {
+        if (claudeAccount.changed && !claudeAccount.nameOk) {
+            void claudeAccount.save()
+            setActiveCategory('agents')
+            claudeAccount.reveal()
+            return
+        }
         // loop detection is edited apart from the rest; the App saves `settings` back whole after this, so it carries the same value
         await window.api.saveSettings({ ...settings, loopDetection: loopConfig })
         await window.api.saveTemplates(templates)
@@ -253,6 +261,11 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
             // Ignore errors saving loop config
         })
         onSave?.({ ...settingsNowRef.current, loopDetection: loopNowRef.current })
+        if (!(await claudeAccount.save())) {
+            setActiveCategory('agents')
+            claudeAccount.reveal()
+            return
+        }
         onClose()
     }
 
@@ -404,6 +417,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
         return (loaded.settings !== undefined && loaded.settings !== comparableSettings(settings))
             || (loaded.templates !== undefined && loaded.templates !== JSON.stringify(templates))
             || (loaded.loop !== undefined && loaded.loop !== JSON.stringify(loopConfig))
+            || claudeAccount.changed
     }
     const OPENED_BEHIND = 'Opened in a tab. Save or Cancel your other changes to see it.'
 
@@ -417,6 +431,9 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                         <h2 className="text-lg font-semibold text-white">Settings</h2>
                         <button
                             onClick={onClose}
+                            title="Close Settings"
+                            aria-label="Close Settings"
+                            data-testid="settings-close"
                             className="p-1 hover:bg-white/10 rounded transition-colors"
                         >
                             <X size={18} className="text-gray-400" />
@@ -1417,7 +1434,7 @@ export function Settings({ isOpen, onClose, onSave, initialCategory = 'general',
                             {activeCategory === 'agents' && (
                                 <AgentSkillSettings apiEnabled={settings.controlApi?.enabled ?? false} />
                             )}
-                            {activeCategory === 'agents' && <LocalClaudeAccountSetting />}
+                            {activeCategory === 'agents' && <LocalClaudeAccountSetting draft={claudeAccount} />}
                             {activeCategory === 'agents' && (
                                 <BotsFolderSetting
                                     value={settings.botsFolder}

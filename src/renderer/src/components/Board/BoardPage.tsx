@@ -70,7 +70,6 @@ interface BoardPageProps {
     showPlayground: boolean
     /** shows a session (the Board goes to the back) — Enter on a card, «Go to session» in its panel */
     onShowSession: (id: string) => void
-    onClose: () => void
     /** the session panel's chat (fb-1203 cd60f1da): the terminals' font size and the Chat settings */
     fontSize?: number
     chatPreferences?: ChatPreferences
@@ -88,7 +87,7 @@ interface BoardPageProps {
  * come from main's status poller (the store), which runs while this tab is open even with the sidebar's dots off;
  * the last line and time from a peek every few seconds, only while the page is in front.
  */
-export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, onClose, fontSize, chatPreferences, onRenameSession, onSessionLink, onPeekChange }: BoardPageProps): React.ReactElement {
+export function BoardPage({ active, workspaces, folders, showWorktrees, showPlayground, onShowSession, fontSize, chatPreferences, onRenameSession, onSessionLink, onPeekChange }: BoardPageProps): React.ReactElement {
     const relations = useSessionRelations()
     // behind the sessions it draws nothing: a status change there must not rebuild every card
     const { statuses, running } = useAllSessionScreenStatuses(active)
@@ -152,6 +151,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
             const leadId = leads.get(session.id)
             const line = state === 'waiting' && status?.question ? { line: status.question, lineKind: 'question' as const }
                 : state === 'error' && status?.error ? { line: status.error, lineKind: 'error' as const }
+                : state === 'working' && status?.retry ? { line: status.retry, lineKind: 'error' as const }
                 : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
             const model: BoardCardModel = {
                 id: session.id,
@@ -166,7 +166,8 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 tags: session.tags ?? [],
                 workspaceName: workspace.name,
                 remoteHost: session.remote?.host,
-                remoteCwd: session.remote?.cwd
+                remoteCwd: session.remote?.cwd,
+                ...(peek?.state === 'exited' ? { exited: true } : {})
             }
             const before = previousCards.current.get(session.id)
             map.set(session.id, before && sameCard(before, model) ? before : model)
@@ -296,7 +297,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                 onToggleDisplay={toggleDisplay}
                 onResetDisplay={resetDisplay}
                 agentCounts={agentCounts}
-                onClose={onClose}
             />
             <div className="flex-1 min-h-0 session-peek-row">
                 <div className="flex-1 min-w-0 min-h-0 flex flex-col">
@@ -316,6 +316,7 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
                     <SessionPeekPanel
                         session={peekSession}
                         state={stateOf(peekSession.id)}
+                        exited={peeks.get(peekSession.id)?.state === 'exited'}
                         lastOutputAt={peeks.get(peekSession.id)?.lastOutputAt}
                         fontSize={fontSize}
                         preferences={chatPreferences}
@@ -333,6 +334,6 @@ export function BoardPage({ active, workspaces, folders, showWorktrees, showPlay
 function sameCard(a: BoardCardModel, b: BoardCardModel): boolean {
     return a.name === b.name && a.state === b.state && a.line === b.line && a.lineKind === b.lineKind && a.ago === b.ago
         && a.agent === b.agent && a.templateId === b.templateId && a.leadName === b.leadName && a.workspaceName === b.workspaceName
-        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd
+        && a.remoteHost === b.remoteHost && a.remoteCwd === b.remoteCwd && a.exited === b.exited
         && a.sub?.finished === b.sub?.finished && a.sub?.total === b.sub?.total && a.tags.join('\n') === b.tags.join('\n')
 }

@@ -1,0 +1,36 @@
+
+  >_ OpenAI Codex (v0.178.0)
+     /tmp/fixture/work
+
+
+› Use the shell to run: sleep 8 ; then reply with the word DONE only.
+
+
+• I’ll run sleep 8 now.
+
+    ▸ Running sleep 8
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (6s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close
+
+• Queued follow-up inputs
+  ↳ queued second
+    ⇧← edit last queued message
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra low · /tmp/fixture/work · Run sleep command
+  ← for agents · ? for shortcuts                                                     ⚠ 1 warning · f2 to view

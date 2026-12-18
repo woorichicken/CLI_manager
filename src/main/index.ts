@@ -16,7 +16,7 @@ import { promisify } from 'util'
 import os from 'os'
 import { rgPath } from '@vscode/ripgrep'
 
-import { TerminalManager } from './TerminalManager'
+import { TerminalManager, processAgeSeconds } from './TerminalManager'
 import { PtyDaemonClient, ptyDaemonPaths } from './ptyDaemon/PtyDaemonClient'
 import { commandTransport, sshBridgeTransport } from './ptyDaemon/remoteTransport'
 import { FOREIGN_SESSIONS_FOLDER, ForeignSessions, SESSIONS_FROM_OTHER_MACS_CHANNEL } from './ForeignSessions'
@@ -29,7 +29,7 @@ import { countSessionActivity } from './systemMonitorInfo'
 import { CLISessionTracker } from './CLISessionTracker'
 import { codexResumeFromArgv, CodexSessionLocator } from './CodexSessionLocator'
 import { AgentConversations, AgentConversationError } from './agentConversations'
-import { decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
+import { agentResumeInput, decideAgentCommand, newSessionOpensInChat } from '../shared/agentCommand'
 import { screenBackground } from './screenLines'
 import type { AgentConversationConnectInput } from '../shared/conversation'
 import { LoopManager } from './LoopManager'
@@ -348,7 +348,7 @@ const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const agentResumeCommand = async (agent: 'claude' | 'codex', id: string, savedCommand: string | undefined): Promise<string> => {
     await ensureShellAliases()
     const decision = decideAgentCommand(savedCommand, agent, (name) => cliSessionTracker.resolveAlias(name))
-    return `${decision.inputCommand} ${agent === 'codex' ? 'resume' : '--resume'} ${id}`
+    return agentResumeInput(decision.inputCommand, agent, id)
 }
 
 const terminalManager = new TerminalManager(cliSessionTracker)
@@ -862,6 +862,7 @@ let browserService: BrowserService | null = null
 const controlApiService: ControlApiService = new ControlApiService({
     browser: () => browserService,
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
+    pendingAgent: (id) => (codexAwaitingFirstMessage.has(id) ? 'codex' : undefined),
     aliasesReady: () => ensureShellAliases(),
     store,
     terminals: terminalManager,
@@ -1303,12 +1304,18 @@ const conversationService: ConversationService = new ConversationService({
     home: os.homedir(),
     mirror: terminalMirror,
     hasTerminal: (id) => terminalManager.hasTerminal(id),
+    awaitsNewShell: (id) => terminalManager.awaitsNewShell(id),
     writeInput: (id, data) => terminalManager.writeInput(id, data),
     inputRefusal: (id) => remoteSessions.inputRefusal(id, Boolean(sessionById(id)?.remote)),
     type: (id, text, allowed, agent, options) => controlApiService.typeForChat(id, text, allowed, agent, options),
     // a queued message goes only to the program it was queued for (F03). A remote session's front
     // program here is the ssh launcher for as long as it lives: the agent is the host's, one id for it
     agentProcess: (id) => (sessionById(id)?.remote ? Promise.resolve('remote') : terminalManager.foregroundProgram(id)),
+    agentAgeSeconds: (id, group) => (sessionById(id)?.remote ? Promise.resolve(null) : processAgeSeconds(group)),
+    shellAgeSeconds: (id) => {
+        const pid = sessionById(id)?.remote ? undefined : terminalManager.shellPid(id)
+        return pid === undefined ? Promise.resolve(null) : processAgeSeconds(String(pid))
+    },
     resolveAlias: (name) => cliSessionTracker.resolveAlias(name),
     openFork: (input) => controlApiService.openFork(input),
     markApiTurns: (sessionId, turns) => apiInputs.mark(sessionId, turns, sessionNameOf),

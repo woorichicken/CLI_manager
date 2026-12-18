@@ -2,6 +2,20 @@ import { v4 as uuidv4 } from 'uuid'
 import { lastCommandWords } from '../shared/agentCommand'
 import { isInteractiveCodex, parseCodexResumePosition } from './CodexSessionLocator'
 
+/**
+ * The last command of a line as the shell reads its words — quotes taken off, so `'/opt/homebrew/bin/codex'` and
+ * `"/Applications/My Tools/claude"` name their program (fb-1217 W3). `aliasable`: the command word is written bare, the
+ * only way the shell looks it up as an alias (`'cldy'`, `"cx"` and `\cldy` run a program of that name). A line the
+ * shell would not finish, or one that pipes or redirects, falls back to splitting on blanks.
+ */
+function lastCommandTokens(commandLine: string): { tokens: string[]; aliasable: boolean } {
+    const words = lastCommandWords(commandLine)
+    if (words) return { tokens: words.words.map((word) => word.text), aliasable: words.words[0]?.raw === words.words[0]?.text }
+    const lastSegment = commandLine.split(/&&|;/).pop()?.trim() ?? commandLine
+    const tokens = lastSegment.split(/\s+/).filter(Boolean)
+    return { tokens, aliasable: !/^['"\\]/.test(tokens[0] ?? '') }
+}
+
 export interface CLIToolConfig {
     name: string
     commands: string[]
@@ -330,13 +344,16 @@ export class CLISessionTracker {
         }
     }
 
+    /** The shell expands an alias only for a bare command word: unquoted, unescaped, no path (`/tmp/cldy` · `./cx` run that file). */
+    private aliasOf(word: string, bare: boolean): string | undefined {
+        return bare && !word.includes('/') ? this.aliases.get(word) : undefined
+    }
+
     /** True when the command line (aliases resolved) starts an interactive Codex conversation. */
     isCodexStart(commandLine: string): boolean {
-        const lastSegment = commandLine.split(/&&|;/).pop()?.trim() ?? commandLine
-        const tokens = lastSegment.split(/\s+/).filter(Boolean)
+        const { tokens, aliasable } = lastCommandTokens(commandLine)
         if (tokens.length === 0) return false
-        const name = tokens[0].split('/').pop() || tokens[0]
-        const expansion = this.aliases.get(name)
+        const expansion = this.aliasOf(tokens[0], aliasable)
         const effective = expansion ? `${expansion} ${tokens.slice(1).join(' ')}`.trim().split(/\s+/) : tokens
         return isInteractiveCodex(effective)
     }
@@ -346,8 +363,7 @@ export class CLISessionTracker {
         const last = lastCommandWords(commandLine)
         if (!last) return null
         const tokens = last.words.map((word) => word.text)
-        const name = tokens[0].split('/').pop() || tokens[0]
-        const expansion = this.aliases.get(name)
+        const expansion = this.aliasOf(tokens[0], last.words[0].raw === last.words[0].text)
         const effective = expansion ? [...expansion.trim().split(/\s+/), ...tokens.slice(1)] : tokens
         const result = parseCodexResumePosition(effective)
         if (!result) return null
@@ -391,8 +407,7 @@ export class CLISessionTracker {
         // Templates chain setup before the agent (`glm-on && cldy`). The flag is
         // appended to the whole line, so it lands on the last command — which is
         // also the one that has to be recognised.
-        const lastSegment = commandLine.split(/&&|;/).pop()?.trim() ?? commandLine
-        const tokens = lastSegment.split(/\s+/)
+        const { tokens, aliasable } = lastCommandTokens(commandLine)
         if (tokens.length === 0) return null
 
         const baseCommand = tokens[0]
@@ -400,8 +415,7 @@ export class CLISessionTracker {
         // Find matching CLI tool by command name
         // Handle both bare command and full path (e.g., /usr/local/bin/claude)
         // An alias is resolved first: `cldy` is claude wearing a hat.
-        const commandName = baseCommand.split('/').pop() || baseCommand
-        const expansion = this.aliases.get(commandName)
+        const expansion = this.aliasOf(baseCommand, aliasable)
         const effectiveTokens = expansion ? `${expansion} ${tokens.slice(1).join(' ')}`.trim().split(/\s+/) : tokens
         const effectiveName = (effectiveTokens[0] ?? '').split('/').pop() || ''
         const config = this.cliTools.find((t) =>
@@ -421,7 +435,7 @@ export class CLISessionTracker {
 
         // Check for skip flags anywhere in the command
         for (const token of effectiveTokens) {
-            if (config.skipIfFlags.includes(token)) {
+            if (config.skipIfFlags.includes(token) || (token.startsWith('--') && config.skipIfFlags.includes(token.split('=')[0]))) {
                 return null
             }
         }

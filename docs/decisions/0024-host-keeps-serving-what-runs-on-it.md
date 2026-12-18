@@ -137,6 +137,15 @@ Three places to look, so a failure on the real pair can be read later without re
 
 No crash or error service is added; these stay on the two Macs.
 
+### A slow host is not an ended session (2026-12-18)
+
+The MacBook showed three sessions on macmini-company as exited while their shells ran on: a reattach over a slow ssh pipe
+that answered after the 10 s request timeout was read as «ended» — the remote client has no daemon.pid to check. Now only
+an answer ends a remote session (its exit, an unknown id, another incarnation, a refusing bridge); slowness asks again.
+And whatever ends a remote pty without an exit code (-1), the app asks the host: still running → it attaches to the same
+shell again; gone or no answer → «Lost track … Press Enter to reconnect», and Enter attaches first. Keys typed meanwhile
+are not sent. T548.
+
 ### Set from the command line (2026-12-11)
 
 Every switch this needs is in the Control API, so `clim` sets it up without Settings: the entry's `runsCliManager`

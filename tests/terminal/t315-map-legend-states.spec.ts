@@ -41,7 +41,7 @@ async function legendFits(page: Page): Promise<void> {
     const toolbar = page.locator('[data-map-toolbar]')
     const fit = await toolbar.evaluate((el) => {
         const box = el.getBoundingClientRect()
-        const parts = Array.from(el.querySelectorAll('[data-map-legend-state], [data-map-legend-item], [aria-label="Close the Map tab"]')).map(p => p.getBoundingClientRect())
+        const parts = Array.from(el.querySelectorAll('[data-map-legend-state], [data-map-legend-item]')).map(p => p.getBoundingClientRect())
         return {
             overflow: el.scrollWidth - el.clientWidth,
             inside: parts.every(p => p.left >= box.left - 0.5 && p.right <= box.right + 0.5 && p.top >= box.top - 0.5 && p.bottom <= box.bottom + 0.5)
@@ -49,13 +49,6 @@ async function legendFits(page: Page): Promise<void> {
     })
     expect(fit.overflow).toBeLessThanOrEqual(0)
     expect(fit.inside).toBe(true)
-    // the close button sits beside the legend, at its right — never on a row of its own (900 did that at first)
-    const close = (await page.locator('[aria-label="Close the Map tab"]').boundingBox())!
-    const legend = (await page.locator('[data-map-legend]').boundingBox())!
-    const middle = close.y + close.height / 2
-    expect(middle).toBeGreaterThanOrEqual(legend.y)
-    expect(middle).toBeLessThanOrEqual(legend.y + legend.height)
-    expect(close.x).toBeGreaterThanOrEqual(legend.x + legend.width)
 }
 
 test('T315 the Map legend shows the pills\' colours (fb-1204b ec7cf50b)', async () => {

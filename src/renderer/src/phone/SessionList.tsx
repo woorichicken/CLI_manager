@@ -6,10 +6,11 @@ import { countStates, listedSessions, listLines, NO_FOLDER_PART, searchLines, tr
 import { PhoneStatusSummary } from './PhoneStatusSummary'
 import { SessionRow } from './SessionRow'
 import { PhoneRowAnswers } from './PhoneRowAnswers'
+import { usePhoneChatSettings } from './phoneChatSettings'
 import { drivesChat } from '../../../shared/conversation'
 import { SessionRowMenu } from './SessionRowMenu'
 import { PhoneEndSheet } from './PhoneEndSheet'
-import { keepLayout, PhoneListViewMenu, readLayout, type ListLayout } from './PhoneListViewMenu'
+import type { ListLayout } from './phoneListLayout'
 
 /**
  * The sessions on the Mac, read only, as one list in the Mac's own order: the sidebar's
@@ -61,6 +62,7 @@ const TREE_INDENT_PX = 14
 
 export function SessionList({
     data,
+    layout = 'list',
     activeId,
     canRename = false,
     onOpen,
@@ -69,6 +71,8 @@ export function SessionList({
     onChanged
 }: {
     data: PhoneSessionsResponse | null
+    /** List or Tree: the tab bar's choice (PhoneApp keeps it) */
+    layout?: ListLayout
     activeId: string | null
     /** this device may type (drive): a held press renames */
     canRename?: boolean
@@ -81,6 +85,7 @@ export function SessionList({
     onChanged?: () => void
 }) {
     const [renamingId, setRenamingId] = useState<string | null>(null)
+    const rowAnswersOn = usePhoneChatSettings().rowAnswers
     // the ⋯ menu that is open (f683eafe), and the memo it opened — over the drawer (written there too: the ⋯ is for drive devices)
     const [menuId, setMenuId] = useState<string | null>(null)
     const [memoId, setMemoId] = useState<string | null>(null)
@@ -89,7 +94,6 @@ export function SessionList({
     const [endSession, setEndSession] = useState<PhoneSession | null>(null)
     const closeEnd = useCallback(() => setEndSession(null), [])
     const closeMenu = useCallback(() => setMenuId(null), [])
-    const [layout, setLayout] = useState<ListLayout>(readLayout)
     const [folded, setFolded] = useState<ReadonlySet<string>>(readFolded)
     const toggleFolded = useCallback((part: string) => {
         setFolded((before) => {
@@ -154,18 +158,8 @@ export function SessionList({
             }}
         >
             <div className="phone-list-head">
-                <span className="phone-list-title">All sessions</span>
+                <span className="phone-list-title">{treeShown ? 'Tree' : 'All sessions'}</span>
                 {data && <span className="phone-group-count">{listedSessions(data).length}</span>}
-                {data && (
-                    <PhoneListViewMenu
-                        view={treeShown ? 'tree' : 'list'}
-                        treeOffered={!!data.tree}
-                        onChoose={(choice) => {
-                            setLayout(choice)
-                            keepLayout(choice)
-                        }}
-                    />
-                )}
                 {/* no «N waiting» here any more: the status line right under the head counts it, as a pill that filters
                     (phone-gap-1202 r2 — the two said the same number one line apart) */}
                 {parts.length > 0 && (
@@ -310,7 +304,7 @@ export function SessionList({
                                 onChanged={onChanged}
                             />
                         )}
-                        {canRename && !renaming && line.session.state === 'waiting' && drivesChat(line.session.agent) && <PhoneRowAnswers session={line.session} />}
+                        {rowAnswersOn && canRename && !renaming && line.session.state === 'waiting' && drivesChat(line.session.agent) && <PhoneRowAnswers session={line.session} />}
                     </div>
                 )
             })}

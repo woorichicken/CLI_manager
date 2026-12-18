@@ -5,6 +5,9 @@ import { isValidRemoteCwd } from '../../../shared/remoteSession'
 import { remoteHostDestination } from '../../../shared/remoteHosts'
 import { useRemoteHosts } from './RemoteHosts/RemoteHostsSettings'
 import { requestSettingsTab } from '../utils/openSettings'
+import { builtinTemplatesFor, type AgentCli } from '../../../shared/gettingStarted'
+import { useAgentCliStatus } from '../hooks/useAgentCliStatus'
+import { useMainAgent } from '../hooks/useMainAgent'
 
 /** What the sidebar's "New Terminal" menu calls a shell with nothing started in it. */
 const PLAIN_TERMINAL: TerminalTemplate = {
@@ -45,7 +48,8 @@ const THIS_MAC = ''
 
 /**
  * Start a session: pick the project and what runs in it, the way the sidebar's
- * "New Terminal" menu does, and name it. Opened from the Related list (Map tab) and from
+ * "New Terminal" menu does — its built-in agent rows (main agent first), Plain Terminal, then the person's own
+ * templates, in that order (fb-1218 d39de899) — and name it. Opened from the Related list (Map tab) and from
  * the All sessions list (report c63a93c0), so both make sessions the same way.
  * The `data-related-new-*` hooks predate the second caller and are kept as they are.
  */
@@ -67,7 +71,18 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
     const [creating, setCreating] = useState(false)
     // The app reports a failed start by resolving to nothing, not by throwing: say so and keep what was typed.
     const [failed, setFailed] = useState(false)
-    const choices = [PLAIN_TERMINAL, ...templates]
+    const mainAgent = useMainAgent()
+    const agentStatuses = useAgentCliStatus()
+    const builtins = builtinTemplatesFor(templates, mainAgent)
+    const agentOf = new Map<string, AgentCli>(builtins.map(({ id, agent }) => [id, agent]))
+    const choices: TerminalTemplate[] = [...builtins.map(({ agent: _agent, ...row }) => row), PLAIN_TERMINAL, ...templates]
+    const choiceLabel = (choice: TerminalTemplate): string => {
+        const agent = agentOf.get(choice.id)
+        const base = choice.command ? `${choice.name} — ${choice.command}` : choice.name
+        if (!agent) return base
+        const notes = [agent === mainAgent ? 'main' : null, agentStatuses[agent] === 'missing' ? 'not installed' : null].filter(Boolean)
+        return notes.length ? `${base} (${notes.join(', ')})` : base
+    }
     const template = choices.find(choice => choice.id === templateId) ?? PLAIN_TERMINAL
 
     // a host turned off or deleted while the dialog is open is no longer offered
@@ -225,8 +240,8 @@ export function NewSessionDialog({ defaultWorkspaceId, workspaces, templates, on
                     data-related-new-template
                 >
                     {choices.map(choice => (
-                        <option key={choice.id} value={choice.id} className="bg-gray-900">
-                            {choice.command ? `${choice.name} — ${choice.command}` : choice.name}
+                        <option key={choice.id} value={choice.id} className="bg-gray-900" data-builtin-template={agentOf.get(choice.id)}>
+                            {choiceLabel(choice)}
                         </option>
                     ))}
                 </select>}

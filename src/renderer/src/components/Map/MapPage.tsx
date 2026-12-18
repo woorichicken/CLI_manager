@@ -61,7 +61,6 @@ interface MapPageProps {
     onShowBeside: (id: string) => void
     /** Esc: back to the session tab (the Map stays in the row). */
     onBack: () => void
-    onClose: () => void
     /** the session panel's chat (fb-1203 b943c54c): the terminals' font size and the Chat settings */
     fontSize?: number
     chatPreferences?: ChatPreferences
@@ -329,6 +328,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
         const peek = hoverPeeks.get(hoverId)
         const line = state === 'waiting' && status?.question ? { line: status.question, lineKind: 'question' as const }
             : state === 'error' && status?.error ? { line: status.error, lineKind: 'error' as const }
+            : state === 'working' && status?.retry ? { line: status.retry, lineKind: 'error' as const }
             : { line: peek?.lastLine ?? '', lineKind: 'line' as const }
         const up = sessionTreeFor(mapRelations, hoverId, shownWorkspaces, 'oldest').ancestors
         return {
@@ -427,6 +427,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
     const panelIds = useMemo(() => (panelId ? [panelId] : []), [panelId])
     const panelPeeks = useBoardPeeks(panelIds, active && panelId !== null)
     const panelLastOutputAt = panelId ? panelPeeks.get(panelId)?.lastOutputAt ?? hoverPeeks.get(panelId)?.lastOutputAt : undefined
+    const panelExited = panelId ? (panelPeeks.get(panelId) ?? hoverPeeks.get(panelId))?.state === 'exited' : false
     // a reply thread (an `opened` pair with a reply anchor — threadSessionIds) opens at its fork, as in Chat
     const panelForkedAt = panelId
         ? relations.find(relation => !relation.dismissed && relation.kind === 'opened' && relation.anchor && relation.to === panelId)?.at
@@ -509,7 +510,6 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                 onAround={id => onScope({ ...scope, around: id })}
                 fallbackAroundId={viewedSessionId}
                 sessions={pickerSessions}
-                onClose={props.onClose}
                 backLabel={backLabel}
                 onBack={() => { history.goBack() }}
                 focus={<MapFocusMenu hiddenCount={hiddenCount} />}
@@ -558,6 +558,7 @@ export function MapPage(props: MapPageProps): React.ReactElement {
                         <SessionPeekPanel
                             session={panelSession}
                             state={stateOf(panelSession.id)}
+                            exited={panelExited}
                             forkedAt={panelForkedAt}
                             lastOutputAt={panelLastOutputAt}
                             fontSize={props.fontSize}

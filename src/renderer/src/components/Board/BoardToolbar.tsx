@@ -1,5 +1,5 @@
 import React from 'react'
-import { ChevronDown, Columns3, Eye, X } from 'lucide-react'
+import { ChevronDown, Eye } from 'lucide-react'
 import type { SessionScreenState } from '../../../../shared/types'
 import { SESSION_WORK_ROLES, SESSION_WORK_ROLE_LABELS } from '../../../../shared/sessionLabels'
 import { BOARD_AGENT_CHOICES, BOARD_DISPLAY_KEYS, type BoardAgentChoice, type BoardDisplay, type BoardFilter, type BoardGroup, type BoardStateFilter } from '../../utils/board'
@@ -44,15 +44,15 @@ interface BoardToolbarProps {
     onResetDisplay: () => void
     /** how many sessions each agent has (`none` = a shell) — Agent ▾ lists all five, the empty ones greyed out */
     agentCounts: Record<BoardAgentChoice, number>
-    onClose: () => void
 }
 
 /**
- * The Board's top row (mock A, r5): title and count · waiting · error · not seen pills (they filter) · Group ▾ ·
- * Agent ▾ · Role ▾ · the eye menu (what cards show, saved per group) · close. The Board | List switch went (fb-1203
+ * The Board's top row (mock A, r5): count · waiting · error · not seen pills (they filter) · Group ▾ ·
+ * Agent ▾ · Role ▾ · the eye menu (what cards show, saved per group). The tab row already names and closes the page
+ * (fb-1218 fa3c18e4). The Board | List switch went (fb-1203
  * fbb437b1): one column of cards said less than the lanes and the status columns.
  */
-export function BoardToolbar({ total, counts, filter, onFilter, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts, onClose }: BoardToolbarProps): React.ReactElement {
+export function BoardToolbar({ total, counts, filter, onFilter, group, onGroup, display, onToggleDisplay, onResetDisplay, agentCounts }: BoardToolbarProps): React.ReactElement {
     const setFilter = onFilter
     const setGroup = onGroup
     const toggleDisplay = onToggleDisplay
@@ -60,9 +60,7 @@ export function BoardToolbar({ total, counts, filter, onFilter, group, onGroup, 
     // wraps on a narrow window: the controls go to a second line rather than over the pills
     return (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3.5 py-2.5 border-b border-white/10 shrink-0 min-w-0" data-board-bar>
-            <Columns3 size={14} className="shrink-0 text-blue-300" />
-            <b className="text-sm text-gray-100 shrink-0">Board</b>
-            <span className="text-gray-500 text-xs shrink-0" data-board-total>{total}</span>
+            <span className="text-gray-500 text-xs shrink-0"><span data-board-total>{total}</span> {total === 1 ? 'session' : 'sessions'}</span>
             <div className="flex items-center gap-1 ml-1.5 min-w-0" data-board-pills>
                 {PILLS.map(pill => {
                     const on = filter.states.includes(pill.state)
@@ -144,16 +142,6 @@ export function BoardToolbar({ total, counts, filter, onFilter, group, onGroup, 
                         </div>
                     )}
                 />
-                <button
-                    type="button"
-                    data-board-close
-                    onClick={onClose}
-                    className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-400"
-                    title="Close tab"
-                    aria-label="Close Board"
-                >
-                    <X size={14} />
-                </button>
             </div>
         </div>
     )

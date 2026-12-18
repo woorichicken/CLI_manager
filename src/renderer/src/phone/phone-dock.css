@@ -37,7 +37,7 @@
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-    background: #0f0f14;
+    background: var(--ph-bg-0f0f14);
     color: var(--text-primary);
 }
 /* wide: the list stays beside it, as it stays beside a session */
@@ -68,8 +68,8 @@
     padding: 8px 12px;
     flex-shrink: 0;
     font-size: 12px;
-    color: #fbbf24;
-    background: rgba(251, 191, 36, 0.08);
+    color: var(--ph-fg-fbbf24);
+    background: var(--ph-bg-251-191-36-008);
 }
 
 .phone-dock-list {
@@ -163,8 +163,8 @@
     border-radius: 4px;
     font-size: 10px;
     line-height: 16px;
-    color: #fca5a5;
-    background: rgba(248, 113, 113, 0.12);
+    color: var(--ph-fg-fca5a5);
+    background: var(--ph-bg-248-113-113-012);
 }
 
 /* the session's name: a thumb-sized target of its own beside the row */
@@ -175,7 +175,7 @@
     padding: 0 8px;
     border-radius: 6px;
     font-size: 11px;
-    color: #93c5fd;
+    color: var(--ph-fg-93c5fd);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -219,16 +219,16 @@
     grid-area: track;
     height: 8px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--ph-bg-255-255-255-008);
     overflow: hidden;
 }
 .phone-usage-fill {
     display: block;
     height: 100%;
-    background: rgb(96, 165, 250);
+    background: var(--ph-bg-96-165-250);
 }
 .phone-usage-fill.is-warn {
-    background: #fbbf24;
+    background: var(--ph-bg-fbbf24);
 }
 .phone-usage-pct {
     grid-area: pct;
@@ -245,7 +245,7 @@
     padding: 6px 0;
 }
 .phone-usage-account + .phone-usage-account {
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
+    border-top: 1px solid var(--ph-ln-255-255-255-004);
 }
 .phone-usage-account-head {
     display: flex;
@@ -266,15 +266,15 @@
     padding: 0 6px;
     border-radius: 999px;
     font-size: 10px;
-    color: rgb(147, 197, 253);
-    background: rgba(59, 130, 246, 0.2);
+    color: var(--ph-fg-147-197-253);
+    background: var(--ph-bg-59-130-246-02);
 }
 .phone-usage-badge.is-dim {
     color: var(--text-secondary);
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--ph-bg-255-255-255-006);
 }
 .phone-usage-warn {
     padding: 2px 12px 0 48px;
     font-size: 11px;
-    color: #fbbf24;
+    color: var(--ph-fg-fbbf24);
 }

@@ -18,6 +18,7 @@ import type { SessionRelation } from '../../src/shared/types'
 
 const MOCK = path.join(REPO_ROOT, 'scripts/mock-cli/chat-mock.cjs')
 const LABEL = process.env.T170_LABEL ?? 'run'
+const CARET_ROUNDS = 10
 const ME = '170a0001-0000-4000-8000-000000000001'
 const KID_OLD = '170b0002-0000-4000-8000-000000000002'
 const KID_NEW = '170b0003-0000-4000-8000-000000000003'
@@ -148,9 +149,20 @@ test('T170 @ lists sessions above files, filters, picks a link without sending, 
 
     // ↑/↓ and Tab work as they do for files: Tab picks the highlighted session
     await composer.fill('@')
+    await expect.poll(() => mentioned()).toEqual([KID_NEW, KID_OLD, SIBLING, PARENT, STRANGER])
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Tab')
     await expect(composer).toHaveValue('T170 kid old (climanager://session/170b0002) ')
+    // Typing on at once keeps its order: the caret was put back after the pick a frame later, behind the first
+    // letters typed (3 of 30 came out «zxy», «yzx»). Each round picks and types with no wait between.
+    for (let round = 0; round < CARET_ROUNDS; round++) {
+        await composer.fill('@')
+        await expect.poll(() => mentioned()).toEqual([KID_NEW, KID_OLD, SIBLING, PARENT, STRANGER])
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('Tab')
+        await page.keyboard.type('xyz')
+        await expect(composer).toHaveValue('T170 kid old (climanager://session/170b0002) xyz')
+    }
     // Esc closes the menu and keeps the text
     await composer.fill('@zeta')
     await expect(menu).toBeVisible()

@@ -381,6 +381,7 @@ const frameOf = (phone: Page): FrameLocator => phone.frameLocator('[data-testid=
 
 async function openDock(cdp: CDPSession, phone: Page): Promise<void> {
     await tap(cdp, phone, phone.getByTestId('phone-menu-button'))
+    await phone.getByTestId('phone-list-more').click()
     await tap(cdp, phone, phone.getByTestId('phone-dock-entry'))
     await expect(phone.getByTestId('phone-dock-panel')).toBeVisible()
     await expect(phone.getByTestId('phone-dock-row').first()).toBeVisible({ timeout: 10_000 })
@@ -489,6 +490,7 @@ test('T105 the phone\'s Back walks the same way; a row with no session asks who 
 
     // from the bare list too: the Dock over no session at all
     await phone.goto(`${base}/`)
+    await phone.getByTestId('phone-list-more').click()
     await tap(cdp, phone, phone.getByTestId('phone-dock-entry'))
     await expect(phone.getByTestId('phone-dock-row').first()).toBeVisible({ timeout: 10_000 })
     await tap(cdp, phone, rowBody(phone, 'Orphan page'))
@@ -503,6 +505,7 @@ test('T105 the row\'s session closes while its report is open: the words stay an
     test.setTimeout(150_000)
     const { app, page, base, transcript } = await launch()
     const { phone, cdp } = await openPhone(app, `${base}/`, 't105-gone')
+    await phone.getByTestId('phone-list-more').click()
     await tap(cdp, phone, phone.getByTestId('phone-dock-entry'))
     await expect(phone.getByTestId('phone-dock-row').first()).toBeVisible({ timeout: 10_000 })
     await tap(cdp, phone, rowBody(phone, 'Session report'))
@@ -547,6 +550,7 @@ test('T105 a view-only device sees the list and opens nothing', async () => {
     await phone.getByTestId('phone-pair-label').fill('Watcher')
     await phone.getByTestId('phone-pair-submit').click()
     await expect(phone.getByTestId('phone-who')).toContainText('view only', { timeout: 10_000 })
+    await phone.getByTestId('phone-list-more').click()
     await tap(cdp, phone, phone.getByTestId('phone-dock-entry'))
     await expect(phone.getByTestId('phone-dock-row').first()).toBeVisible({ timeout: 10_000 })
     await shot(phone, 'watch')

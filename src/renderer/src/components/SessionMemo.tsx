@@ -343,18 +343,21 @@ export const SessionMemo = forwardRef<SessionMemoHandle, SessionMemoProps>(
         const readCaret = (e: React.SyntheticEvent<HTMLTextAreaElement>) => setCaret(e.currentTarget.selectionStart ?? 0)
         const reading = isOpen && !isEditing && !!memo
         const readCommands = useMemoReadCommands(sessionId, memo, reading)
+        const pickedCaret = useRef<number | null>(null)
+        useLayoutEffect(() => {
+            const at = pickedCaret.current
+            pickedCaret.current = null
+            if (at !== null) textareaRef.current?.setSelectionRange(at, at)
+        })
         const commandMenu = useMemoCommands({
             sessionId,
             text: memo,
             caret,
             active: isOpen && (isEditing || !memo),
             onPick: (text, at) => {
+                pickedCaret.current = at
                 writePage(text)
                 setCaret(at)
-                requestAnimationFrame(() => {
-                    const ta = textareaRef.current
-                    if (ta) ta.selectionStart = ta.selectionEnd = at
-                })
             },
         })
 

@@ -77,7 +77,8 @@ export function PhoneRelatedSheet({
         const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
         close.current?.focus()
         return () => {
-            if (opener?.isConnected) opener.focus()
+            if (opener?.isConnected && opener !== document.body) opener.focus()
+            else document.querySelector<HTMLElement>('[data-testid="phone-session-more"]')?.focus()
         }
     }, [])
     useEffect(() => {
