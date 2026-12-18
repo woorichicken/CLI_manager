@@ -644,8 +644,9 @@ export function PhoneApp() {
         if (target) navigate(target.id, target.agent ? rememberedLens(target.id) ?? 'chat' : 'terminal', true)
     }
     const showList = wide || !session || drawer
-    const tabbarShown = (showList || boardOpen || mapOpen) && (wide || (!dockPanelOpen && !usageOpen))
-    const activeTab: PhoneTab = mapOpen ? 'map' : boardOpen ? 'board' : layout === 'tree' && data?.tree ? 'tree' : 'list'
+    const tabbarShown = wide || (!dockPanelOpen && !usageOpen)
+    const onSessionScreen = !wide && !!session && !drawer && !boardOpen && !mapOpen
+    const activeTab: PhoneTab | null = mapOpen ? 'map' : boardOpen ? 'board' : onSessionScreen ? null : layout === 'tree' && data?.tree ? 'tree' : 'list'
     if (session) lastSessionId.current = session.id
     const feedback = phoneFeedbackAvailable(me, phoneFeedbackConfigured())
     const badge = data && chatSettings.alerts ? waitingElsewhere(data.sessions, session?.id ?? null) : 0
@@ -749,14 +750,17 @@ export function PhoneApp() {
                 <PhoneTabBar
                     active={activeTab}
                     treeOffered={!!data?.tree}
-                    waiting={data && chatSettings.alerts ? waitingElsewhere(data.sessions, null) : 0}
+                    waiting={data && chatSettings.alerts ? waitingElsewhere(data.sessions, onSessionScreen ? session.id : null) : 0}
                     onTab={(tab: PhoneTab) => {
                         if (tab === 'board') return openBoard()
                         if (tab === 'map') return openMap()
                         setLayout(tab)
+                        if (!wide && session && !drawer) {
+                            navigate(null, null, isViewEntry(window.history.state))
+                            return
+                        }
                         if (boardOpen) closeBoard()
                         if (mapOpen) closeMap()
-                        if (!wide && session) setDrawer(true)
                     }}
                 />
             )}
