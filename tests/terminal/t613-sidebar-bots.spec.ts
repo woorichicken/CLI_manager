@@ -10,21 +10,20 @@ import { REPO_ROOT, LaunchResult, chooseSidebarView, closeApp, launchAppWithWork
  * the person's own bots folder or Claude is touched.
  *
  * The first screen has no Playground (off unless turned on) and a «BOTS» heading with «+ New bot». New bot → the form
- * → the row, with the keys on it. Two bots over the API: scribe woken (awake), triage asleep (a moon). A bot's home
- * workspace is in no folder and not in the list — only under its row; no «Bots» workspace folder is made. A question
- * on triage's item → an amber «1» on its row → a press opens the checklist panel on that checklist. Right-click:
- * the info lines, Wake… / Go to session, New session, Home folder, Open MEMORY.md, Undo (off, with its reason), Remove
- * from Sidebar. Wake… with one line → triage's session under its row. New session → a plain session in scribe's home
- * under scribe. Remove from Sidebar → no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No Bots tab,
- * header button or View ▾ row, and an old build's `app:bots` request opens no blank tab. Settings › Sidebar «Show Bots»
- * off → no section, and the home is still in no folder (like the Playground off); `PATCH /v1/settings {showBots:false}`
- * the same; `{showPlayground:true}` then `null` → the Playground comes and goes. In All sessions nothing lists the bots
- * folder. 390 wide: a bot row's name still shows its first letters.
- * Codex review (2026-12-18): Home folder and Open MEMORY.md reach main's shell; ⌘] in triage's row walks it as drawn
- * (its own session first, though a plain one was made before it); a search lists no bot home as a project; Go to Folder
- * on a session of scribe's home opens scribe's closed row and marks the session; with triage off the sidebar, ⌘] in
- * All sessions still reaches its sessions in the list's order. Captures r2: Wake…'s box hides «Asleep — …», the New bot
- * form scrolls into the section's box, Show Bots' words match what off does.
+ * → the row, with the keys on it. Two bots over the API: scribe woken (awake), triage asleep (a moon, «Asleep — click to
+ * talk»). A bot's home workspace is in no folder and not in the list; a row is the bot's session — nothing opens under it
+ * (PR 7); no «Bots» workspace folder is made. A question on triage's item → an amber «1» on its row → a press opens the
+ * checklist panel on that checklist. Right-click: the info lines, Wake…, End session while awake, Home folder, Open
+ * MEMORY.md, Undo (off, with its reason), Remove from Sidebar — no New session or Go to session. Wake… with one line →
+ * triage awake. Plain sessions made in triage's home (the API) are drawn nowhere in the folders. Remove from Sidebar →
+ * no row, `hiddenBots` saved → «1 hidden — Show» brings it back. No Bots tab, header button or View ▾ row, and an old
+ * build's `app:bots` request opens no blank tab. Settings › Sidebar «Show Bots» off → no section, and the home is still
+ * in no folder (like the Playground off); `PATCH /v1/settings {showBots:false}` the same; `{showPlayground:true}` then
+ * `null` → the Playground comes and goes. In All sessions nothing lists the bots folder. 390 wide: a bot row's name still
+ * shows its first letters. Codex review (2026-12-18): Home folder and Open MEMORY.md reach main's shell; a search lists
+ * no bot home as a project; Go to Folder on scribe's own session brings its row into view, marked; a plain session of a
+ * home has none; with triage off the sidebar, ⌘] in All sessions still reaches its sessions in the list's order. The
+ * New bot form scrolls into the section's box; Show Bots' words match what off does. Talking to a bot is T615.
  *
  * Fails on the code before this change: there is no `[data-sidebar-bots]`, and the Playground shows by default. The
  * review's checks are soft, so a run on the build before them (CLIMANAGER_TEST_APP_ROOT) reports each one.
@@ -164,7 +163,7 @@ test.describe('T613 sidebar Bots section', () => {
         await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-sidebar-bot]')?.getAttribute('data-sidebar-bot') ?? '')).toBe('helper')
         expect(fs.existsSync(path.join(home, 'bots', 'helper', 'SOUL.md'))).toBe(true)
         await expect(row('helper')).toHaveAttribute('data-state', 'asleep')
-        await expect(row('helper').locator('[data-sidebar-bot-asleep]')).toHaveAttribute('title', 'Asleep')
+        await expect(row('helper').locator('[data-sidebar-bot-asleep]')).toHaveAttribute('title', 'Asleep — click to talk')
 
         // two bots over the API; scribe awake
         expect((await api('POST', '/v1/bots', { name: 'scribe', command: agentFor('scribe') })).status).toBe(201)
@@ -183,12 +182,8 @@ test.describe('T613 sidebar Bots section', () => {
         expect(scribeHome.folderId).toBeUndefined()
         expect((config.folders ?? []).map((f: any) => f.name)).not.toContain('Bots')
         await expect(page.locator(`[data-workspace-item="${scribeHome.id}"]`)).toHaveCount(0)
-        await row('scribe').locator('[data-sidebar-bot-row]').click()
-        await expect(row('scribe').locator(`[data-session-item="${scribeSession}"]`)).toBeVisible()
-        await expect(row('triage').locator('[data-sidebar-bot-empty]')).toHaveCount(0)
-        await row('triage').locator('[data-sidebar-bot-row]').click()
-        await expect(row('triage').locator('[data-sidebar-bot-empty]')).toHaveText('Asleep — right-click › Wake…')
-        expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sidebar-bots-expanded') ?? '[]')).sort()).toEqual(['scribe', 'triage'])
+        // a row is the bot's session (PR 7): nothing opens under it
+        await expect(section.locator('[data-session-item]')).toHaveCount(0)
 
         // a question on triage's item: the amber count, and a press opens the checklist panel on that checklist
         const made = await api('POST', '/v1/checklists', { title: 'T613 questions', items: [{ text: 'Close it?', assignee: 'bot:triage' }, { text: 'Notes', assignee: 'bot:scribe' }] })
@@ -216,18 +211,18 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(menu.locator('[data-sidebar-bot-menu-items]')).toHaveText('1 open · 1 needs you')
         await expect(menu.locator('[data-bot-memory-summary]')).toContainText('Memory:')
         await expect(menu.locator('[data-bot-memory-summary]')).toContainText('never tidied')
-        for (const item of ['[data-sidebar-bot-wake]', '[data-sidebar-bot-new-session]', '[data-sidebar-bot-home]', '[data-sidebar-bot-memory-open]', '[data-bot-memory-undo]', '[data-sidebar-bot-remove]']) {
+        for (const item of ['[data-sidebar-bot-wake]', '[data-sidebar-bot-home]', '[data-sidebar-bot-memory-open]', '[data-bot-memory-undo]', '[data-sidebar-bot-remove]']) {
             await expect(menu.locator(item), item).toHaveCount(1)
         }
-        await expect(menu.locator('[data-sidebar-bot-go]')).toHaveCount(0)
+        for (const gone of ['[data-sidebar-bot-go]', '[data-sidebar-bot-new-session]', '[data-sidebar-bot-end]']) await expect(menu.locator(gone), gone).toHaveCount(0)
         await expect(menu.locator('[data-bot-memory-undo]')).toBeDisabled()
         await expect(menu.locator('[data-bot-memory-undo]').locator('xpath=..')).toHaveAttribute('title', 'Nothing to undo: it was never tidied.')
         await shot(page, 'menu')
         await page.keyboard.press('Escape')
         await expect(menu).toHaveCount(0)
         await row('scribe').locator('[data-sidebar-bot-row]').click({ button: 'right' })
-        await expect(page.locator('[data-sidebar-bot-menu="scribe"] [data-sidebar-bot-go]')).toHaveCount(1)
-        await expect(page.locator('[data-sidebar-bot-menu="scribe"] [data-sidebar-bot-wake]')).toHaveCount(0)
+        await expect(page.locator('[data-sidebar-bot-menu="scribe"] [data-sidebar-bot-end]')).toHaveCount(1)
+        await expect(page.locator('[data-sidebar-bot-menu="scribe"] [data-sidebar-bot-wake]')).toHaveCount(1)
         // another row's right-click (a workspace row, above the section — the open menu may cover the bot rows) closes it
         await page.locator('[data-workspace-item="ws-1"] > [role="button"]').click({ button: 'right' })
         await expect(page.locator('[data-sidebar-bot-menu="scribe"]')).toHaveCount(0)
@@ -247,17 +242,15 @@ test.describe('T613 sidebar Bots section', () => {
         await expect.poll(shellCalls).toContain(`open ${path.join(home, 'bots', 'triage', 'MEMORY.md')}`)
         await expect(menu).toHaveCount(0)
 
-        // a plain session at triage's home before it wakes, and one after: saved [plain1, bot, plain2], drawn [bot, plain1, plain2]
-        const newSessionUnder = async (bot: string): Promise<string> => {
-            const known = new Set(readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions.map((s: any) => s.id)))
-            await row(bot).locator('[data-sidebar-bot-row]').click({ button: 'right' })
-            await page.locator(`[data-sidebar-bot-menu="${bot}"] [data-sidebar-bot-new-session]`).click()
-            await expect.poll(() => readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions).filter((s: any) => !known.has(s.id)).length, { timeout: 10_000 }).toBe(1)
-            return readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions).find((s: any) => !known.has(s.id)).id as string
+        // a plain session at triage's home before it wakes, and one after (the API — the row has no New session): neither drawn
+        const plainAt = async (bot: string): Promise<string> => {
+            const made = await api('POST', '/v1/sessions', { path: path.join(home, 'bots', bot), name: `plain ${bot}` })
+            expect([200, 201]).toContain(made.status)
+            return made.json.session.id as string
         }
-        const triagePlain1 = await newSessionUnder('triage')
+        const triagePlain1 = await plainAt('triage')
 
-        // Wake… with one line: triage's session under its row
+        // Wake… with one line: triage's session is its row
         await row('triage').locator('[data-sidebar-bot-row]').click({ button: 'right' })
         await menu.locator('[data-sidebar-bot-wake]').click()
         const input = row('triage').locator('[data-sidebar-bot-wake-input]')
@@ -268,33 +261,18 @@ test.describe('T613 sidebar Bots section', () => {
         await expect(row('triage')).toHaveAttribute('data-state', 'awake', { timeout: 60_000 })
         const triageSession = readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions).find((s: any) => s.bot === 'triage')?.id as string
         expect(triageSession).toBeTruthy()
-        await expect(row('triage').locator(`[data-session-item="${triageSession}"]`)).toBeVisible({ timeout: 10_000 })
-        const triagePlain2 = await newSessionUnder('triage')
+        const triagePlain2 = await plainAt('triage')
         const triageHome = readConfig(c.userDataDir).workspaces.find((w: any) => path.resolve(w.path) === path.join(home, 'bots', 'triage'))
         expect(triageHome.sessions.map((s: any) => s.id)).toEqual([triagePlain1, triageSession, triagePlain2])
-        await softly.poll(() => row('triage').locator('[data-session-item]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-session-item'))))
-            .toEqual([triageSession, triagePlain1, triagePlain2])
-        // ⌘[ ] walks the row as drawn: plain1 → plain2 → (round) the bot's own → plain2 back
-        await row('triage').locator(`[data-session-item="${triagePlain1}"]`).click()
-        await expect.poll(visibleSession).toBe(triagePlain1)
-        await page.keyboard.press('Meta+BracketRight')
-        await softly.poll(visibleSession).toBe(triagePlain2)
-        await page.keyboard.press('Meta+BracketRight')
-        await softly.poll(visibleSession).toBe(triageSession)
-        await page.keyboard.press('Meta+BracketLeft')
-        await softly.poll(visibleSession).toBe(triagePlain2)
+        await page.waitForTimeout(500)
+        for (const id of [triagePlain1, triageSession, triagePlain2]) await expect(page.locator(`[data-session-item="${id}"]`)).toHaveCount(0)
 
-        // Wake…'s box open on an asleep bot's row: no «Asleep — right-click › Wake…» under it
-        await row('helper').locator('[data-sidebar-bot-row]').click()
-        await expect(row('helper').locator('[data-sidebar-bot-empty]')).toBeVisible()
+        // Wake…'s box opens and closes with Esc
         await row('helper').locator('[data-sidebar-bot-row]').click({ button: 'right' })
         await page.locator('[data-sidebar-bot-menu="helper"] [data-sidebar-bot-wake]').click()
         await expect(row('helper').locator('[data-sidebar-bot-wake-input]')).toBeFocused()
-        await expect(row('helper').locator('[data-sidebar-bot-empty]')).toHaveCount(0)
         await page.keyboard.press('Escape')
         await expect(row('helper').locator('[data-sidebar-bot-wake-input]')).toHaveCount(0)
-        await expect(row('helper').locator('[data-sidebar-bot-empty]')).toBeVisible()
-        await row('helper').locator('[data-sidebar-bot-row]').click()
 
         // with the rows full, «+ New bot» brings its form into view: Create inside the section's scroll box
         await section.locator('[data-sidebar-bots-new]').click()
@@ -307,18 +285,6 @@ test.describe('T613 sidebar Bots section', () => {
         await shot(page, 'new-form-full')
         await section.locator('[data-bots-new-form]').getByRole('button', { name: 'Cancel' }).click()
         await expect(section.locator('[data-bots-new-form]')).toHaveCount(0)
-
-        // New session in scribe's home: a plain session (no bot mark) under scribe
-        const before = new Set(readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions.map((s: any) => s.id)))
-        await row('scribe').locator('[data-sidebar-bot-row]').click({ button: 'right' })
-        await page.locator('[data-sidebar-bot-menu="scribe"] [data-sidebar-bot-new-session]').click()
-        await expect(page.locator('[data-sidebar-bot-menu="scribe"]')).toHaveCount(0, { timeout: 10_000 })
-        await expect.poll(() => readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions).filter((s: any) => !before.has(s.id)).length, { timeout: 10_000 }).toBe(1)
-        const fresh = readConfig(c.userDataDir).workspaces.flatMap((w: any) => w.sessions.map((s: any) => ({ ...s, workspaceId: w.id }))).find((s: any) => !before.has(s.id))
-        expect(fresh.workspaceId).toBe(scribeHome.id)
-        expect(fresh.bot).toBeUndefined()
-        expect(fresh.aiControl).toBeUndefined()
-        await expect(row('scribe').locator(`[data-session-item="${fresh.id}"]`)).toBeVisible({ timeout: 10_000 })
 
         // Remove from Sidebar → «1 hidden — Show» → back
         await row('helper').locator('[data-sidebar-bot-row]').click({ button: 'right' })
@@ -368,18 +334,22 @@ test.describe('T613 sidebar Bots section', () => {
         await page.waitForTimeout(6000)
         expect((await takeCounts(c))['list-bots'] ?? 0, 'the section lists them while it is on screen').toBeGreaterThanOrEqual(1)
 
-        // Go to Folder on a session of scribe's home, its row closed: the row opens and the session is marked
-        await row('scribe').locator('[data-sidebar-bot-row]').click()
-        await expect(row('scribe').locator('[data-sidebar-bot-sessions]')).toHaveCount(0)
+        // Go to Folder on scribe's own session: the Folders view, scribe's row brought into view and marked; a plain
+        // session of a home has no Go to Folder — it is in no folder
         await chooseSidebarView(page, 'list')
-        await page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${fresh.id}"]`).click({ button: 'right' })
+        await page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${scribeSession}"]`).click({ button: 'right' })
         await page.locator('[data-sidebar-menu="session"]').getByTestId('session-menu-go-to-folder').click()
         await expect(page.locator('[data-testid="sidebar-view-menu"][data-view="folders"]')).toBeVisible()
-        const revealed = row('scribe').locator(`[data-session-item="${fresh.id}"]`)
-        await softly(revealed).toBeVisible()
+        const revealed = row('scribe').locator('[data-sidebar-bot-row]')
         await softly(revealed).toHaveAttribute('data-revealed', 'true')
         await softly(revealed).toBeInViewport()
         await shot(page, 'go-to-folder')
+        await chooseSidebarView(page, 'list')
+        await page.locator(`[data-testid="sidebar-all-sessions"] [data-session-item="${triagePlain1}"]`).click({ button: 'right' })
+        await expect(page.locator('[data-sidebar-menu="session"]')).toBeVisible()
+        await expect(page.locator('[data-sidebar-menu="session"]').getByTestId('session-menu-go-to-folder')).toHaveCount(0)
+        await page.keyboard.press('Escape')
+        await chooseSidebarView(page, 'folders')
 
         // a hidden bot's sessions are listed in All sessions only: ⌘] reaches one there, in the list's order
         expect((await api('PATCH', '/v1/settings', { hiddenBots: ['triage'] })).status).toBe(200)

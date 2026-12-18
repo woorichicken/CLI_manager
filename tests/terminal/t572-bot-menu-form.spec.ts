@@ -5,9 +5,10 @@ import path from 'path'
 import { LaunchResult, closeApp, expectFakeAgents, fakeAgentShell, launchAppWithWorkspaces, openLoopTab, toggleSidebarView } from './helpers'
 
 /**
- * T572 — the window's two bot controls (decision 0027): the session menu's «Bot ▸» marks a session as a
- * bot's (the sidebar mark follows; a bot that already has a session refuses, and the menu says why; None
- * clears it), and the Autocron form's «Wake a bot» saves a «bot» job for the bot picked from the bots folder.
+ * T572 — the window's two bot controls (decision 0027): the session menu offers no way to make a session a bot's (one
+ * bot, one session, opened from its row — PR 7, 2026-12-18) — only «Clear bot» on a session that already is one (the
+ * sidebar mark goes; the session stays), and the API refuses a bot name (409 bot_sessions_open_from_the_bot) while
+ * null clears; and the Autocron form's «Wake a bot» saves a «bot» job for the bot picked from the bots folder.
  */
 
 interface StoredSession { id: string; bot?: string }
@@ -51,7 +52,7 @@ test.describe('T572 bot menu and form', () => {
         for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
     })
 
-    test('Bot ▸ marks a session, refuses a bot with a session, clears; the Autocron form saves a bot job', async () => {
+    test('no Bot ▸ to pick a bot; Clear bot on a bot\'s session; the API refuses a mark; the Autocron form saves a bot job', async () => {
         test.setTimeout(120_000)
         const home = tempDir('climanger-t572-home-')
         const folder = tempDir('climanger-t572-ws-')
@@ -59,42 +60,41 @@ test.describe('T572 bot menu and form', () => {
         makeBot(home, 'scout')
         makeBot(home, 'keeper')
         fs.mkdirSync(path.join(home, 'bots', 'not-a-bot'))
-        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-a', name: 'T572 A' }, { id: 's-b', name: 'T572 B' }] }], {
+        ctx = await launchAppWithWorkspaces([{ id: 'ws', name: 'T572', path: folder, sessions: [{ id: 's-a', name: 'T572 A', bot: 'scout' }, { id: 's-b', name: 'T572 B' }] }], {
             settings: { showHomeWorkspace: false, controlApi: { enabled: true, port: 0 } },
             env: { CLIMANAGER_HOME: home, ...fake.env }
         })
         const { page, userDataDir } = ctx
         await expect.poll(() => fs.existsSync(path.join(home, 'control-api.json')), { timeout: 15_000 }).toBe(true)
-        await expectFakeAgents(apiFor(home), 's-a', fake.bin)
+        const api = apiFor(home)
+        await expectFakeAgents(api, 's-b', fake.bin)
         await toggleSidebarView(page)
         const rowA = page.locator('[data-session-item="s-a"]')
-        await expect(rowA).toBeVisible()
-        await expect(rowA.locator('[data-session-bot]')).toHaveCount(0)
-
-        await rowA.click({ button: 'right' })
-        await page.getByTestId('session-menu-bot').hover()
-        const submenu = page.getByTestId('session-menu-bot-submenu')
-        await expect(submenu.locator('[data-bot-option]')).toHaveCount(3)
-        expect(await submenu.locator('[data-bot-option]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-bot-option')))).toEqual(['keeper', 'scout', 'none'])
-        await submenu.locator('[data-bot-option="scout"]').click()
-        await expect(page.locator('[data-sidebar-menu="session"]')).toHaveCount(0)
         await expect(rowA.locator('[data-session-bot="scout"]')).toBeVisible()
-        await expect.poll(() => stored(userDataDir, 's-a')?.bot).toBe('scout')
 
+        // a plain session: no Bot row at all
         await page.locator('[data-session-item="s-b"]').click({ button: 'right' })
-        await page.getByTestId('session-menu-bot').hover()
-        await expect(submenu.locator('[data-bot-option="scout"]')).toContainText('in use')
-        await submenu.locator('[data-bot-option="scout"]').click()
-        await expect(page.getByTestId('session-menu-bot-error')).toContainText('scout already has a session')
-        expect(stored(userDataDir, 's-b')?.bot).toBeUndefined()
+        await expect(page.locator('[data-sidebar-menu="session"]')).toBeVisible()
+        await page.waitForTimeout(500)
+        await expect(page.getByTestId('session-menu-bot')).toHaveCount(0)
+        await expect(page.getByTestId('session-menu-bot-clear')).toHaveCount(0)
         await page.keyboard.press('Escape')
 
+        // the API: a name is refused, the session unchanged
+        const refused = await api('POST', '/v1/sessions/s-b/bot', { bot: 'keeper' })
+        expect(refused.status).toBe(409)
+        expect(refused.json.error.code).toBe('bot_sessions_open_from_the_bot')
+        expect(stored(userDataDir, 's-b')?.bot).toBeUndefined()
+
+        // a bot's session: Clear bot takes the mark off, the session stays
         await rowA.click({ button: 'right' })
-        await page.getByTestId('session-menu-bot').hover()
-        await expect(submenu.locator('[data-bot-option="scout"]')).toContainText('✓')
-        await submenu.locator('[data-bot-option="none"]').click()
+        const clear = page.getByTestId('session-menu-bot-clear')
+        await expect(clear).toContainText('scout')
+        await clear.click()
         await expect(rowA.locator('[data-session-bot]')).toHaveCount(0)
         await expect.poll(() => stored(userDataDir, 's-a')?.bot ?? null).toBeNull()
+        expect(stored(userDataDir, 's-a')).toBeTruthy()
+        expect((await api('POST', '/v1/sessions/s-a/bot', { bot: null })).status).toBe(200)
 
         const loop = await openLoopTab(page)
         await loop.getByTestId('loop-tab-autocron').click()

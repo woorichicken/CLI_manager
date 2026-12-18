@@ -47,6 +47,8 @@ export interface SeedSession {
     /** What the session is for (decision 0015) — stored as given, so a test can seed a bad value too. */
     role?: string
     tags?: string[]
+    /** The bot this session is (TerminalSession.bot) — an old mark; the app no longer sets one on a session itself. */
+    bot?: string
     /** Runs on another machine over ssh (decision 0018) — a fake host in tests (fixtures/fake-ssh-host.ts). */
     remote?: { host: string; cwd?: string; command?: string }
 }
@@ -163,6 +165,7 @@ export async function launchAppWithWorkspaces(workspaces: SeedWorkspace[], optio
                 ...(s.isPinned ? { isPinned: true } : {}),
                 ...(s.role ? { role: s.role } : {}),
                 ...(s.tags ? { tags: s.tags } : {}),
+                ...(s.bot ? { bot: s.bot } : {}),
                 ...(s.remote ? { remote: s.remote } : {})
             })),
             // get-workspaces sorts by createdAt, so seeded order has to be encoded here

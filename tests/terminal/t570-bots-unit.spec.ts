@@ -245,21 +245,23 @@ test.describe('T570 bots', () => {
         expect(h.closed).toEqual(['s-dead'])
     })
 
-    test('one session per bot; the mark clears; a bot session keeps its conversation in its home', async () => {
+    test('one session per bot: no session is made a bot\'s; the mark clears and the conversation is kept in its home', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
-        h.sessions.push({ id: 'a', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'claude' }, { id: 'b' })
-        expect(await h.bots.setSessionBot('a', 'ops')).toEqual({ sessionId: 'a', bot: 'ops' })
-        expect(readBotSession(path.join(h.root, 'ops'))).toMatchObject({ agent: 'claude', conversationId: CONVERSATION, command: 'claude' })
-        await expect(h.bots.setSessionBot('b', 'ops')).rejects.toMatchObject({ status: 409, code: 'bot_has_session' })
-        await expect(h.bots.setSessionBot('b', 'ghost')).rejects.toMatchObject({ status: 404, code: 'bot_not_found' })
-        await expect(h.bots.setSessionBot('zz', 'ops')).rejects.toMatchObject({ status: 404 })
+        h.sessions.push({ id: 'a', bot: 'ops', cliToolName: 'claude', cliSessionId: CONVERSATION, cliCommand: 'claude' }, { id: 'b' })
+        // PR 7 (2026-12-18): a bot name is refused, whoever asks — a bot's session is opened from its row, in its home
+        for (const name of ['ops', 'ghost']) {
+            await expect(h.bots.setSessionBot('b', name)).rejects.toMatchObject({ status: 409, code: 'bot_sessions_open_from_the_bot' })
+        }
+        expect(h.sessions[1].bot).toBeUndefined()
         expect(h.bots.list().bots).toEqual([
             { name: 'ops', home: path.join(h.root, 'ops'), sessionId: 'a', openItems: 0, needsYou: 0, memory: { lines: 0, tidiedAt: null, canUndo: false, changedSinceTidy: false, lastRefusal: null } }
         ])
+        await expect(h.bots.setSessionBot('zz', null)).rejects.toMatchObject({ status: 404 })
         expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
         expect(h.sessions[0].bot).toBeUndefined()
-        expect(await h.bots.setSessionBot('b', 'ops')).toEqual({ sessionId: 'b', bot: 'ops' })
+        expect(readBotSession(path.join(h.root, 'ops'))).toMatchObject({ agent: 'claude', conversationId: CONVERSATION, command: 'claude' })
+        expect(await h.bots.setSessionBot('b', 'none')).toEqual({ sessionId: 'b', bot: null })
 
         const before = fs.readFileSync(path.join(h.root, 'ops', '.climanager', 'session.json'), 'utf-8')
         h.bots.noteSession({ id: 'x', cliToolName: 'claude', cliSessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' })
@@ -611,14 +613,14 @@ test.describe('T570 bots', () => {
         expect(same.h.sent.map((s) => s.text)).toEqual(['[Item #2 «Pick» answered] blue'])
     })
 
-    test('review 5 — marking a session waits for a wake that is opening one: no second session for the bot', async () => {
+    test('review 5 — a mark asked for while a wake opens a session is refused: no second session for the bot', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'ops' })
         h.sessions.push({ id: 'b' })
         const waking = h.bots.wake('ops', 'hi', 'api', { client: 't570' })
-        const marking = h.bots.setSessionBot('b', 'ops')
+        const marking = h.bots.setSessionBot('b', 'ops').catch((error: unknown) => error)
         expect(await waking).toMatchObject({ status: 'opened', sessionId: 's-open-1' })
-        await expect(marking).rejects.toMatchObject({ status: 409, code: 'bot_has_session' })
+        expect(await marking).toMatchObject({ status: 409, code: 'bot_sessions_open_from_the_bot' })
         expect(h.sessions.filter((s) => s.bot === 'ops').map((s) => s.id)).toEqual(['s-open-1'])
 
         // a session marked while a wake waits on resumeCommand: the wake types into it instead of opening a second
@@ -753,20 +755,17 @@ test.describe('T570 bots', () => {
         expect(written).toEqual(['wake up', '\r'])
     })
 
-    test('review 2-⑤ — swapping two sessions\' bots in opposite directions at once does not hang; the lanes work after an error', async () => {
+    test('review 2-⑤ — swapping two sessions\' bots is refused at once; the lanes work after', async () => {
         const h = harness()
         createBotHome(h.root, { name: 'alpha' })
         createBotHome(h.root, { name: 'beta' })
         h.sessions.push({ id: 'a', bot: 'alpha' }, { id: 'b', bot: 'beta' })
         const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('the swaps waited on each other')), 2000))
         const results = await Promise.race([Promise.allSettled([h.bots.setSessionBot('a', 'beta'), h.bots.setSessionBot('b', 'alpha')]), timeout]) as PromiseSettledResult<unknown>[]
-        expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected'])
-        expect(results.map((r) => (r as PromiseRejectedResult).reason.code)).toEqual(['bot_has_session', 'bot_has_session'])
-        // after those errors the same lanes still run: clear a, then b takes alpha, a takes beta
+        expect(results.map((r) => (r as PromiseRejectedResult).reason.code)).toEqual(['bot_sessions_open_from_the_bot', 'bot_sessions_open_from_the_bot'])
         expect(await h.bots.setSessionBot('a', null)).toEqual({ sessionId: 'a', bot: null })
-        expect(await h.bots.setSessionBot('b', 'alpha')).toEqual({ sessionId: 'b', bot: 'alpha' })
-        expect(await h.bots.setSessionBot('a', 'beta')).toEqual({ sessionId: 'a', bot: 'beta' })
-        expect(await h.bots.wake('alpha', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 'b' })
+        expect(await h.bots.wake('beta', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'typed', sessionId: 'b' })
+        expect(await h.bots.wake('alpha', 'hi', 'api', { client: 't570' })).toMatchObject({ status: 'opened' })
     })
 
     test('review 2-⑥ — command words are split by ASCII spaces only: a tab, other blanks and backslashes are refused', () => {
@@ -794,9 +793,9 @@ test.describe('T570 bots', () => {
         }
     })
 
-    test('review 3-② — a mark change that took a stale lane looks again: a session a wake is typing into is not moved under it', async () => {
+    test('review 3-② — a clear waits for the wake typing into the session: the mark is not taken off under it', async () => {
         const h = harness()
-        for (const name of ['alpha', 'beta', 'gamma']) createBotHome(h.root, { name })
+        createBotHome(h.root, { name: 'alpha' })
         h.sessions.push({ id: 's', bot: 'alpha' })
         const send = h.bots['deps'].send
         const botWhileTyping: Array<string | undefined> = []
@@ -806,15 +805,11 @@ test.describe('T570 bots', () => {
             return send(...args)
         }
         const waking = h.bots.wake('alpha', 'one', 'api', { client: 't570' })
-        const toBeta = h.bots.setSessionBot('s', 'beta')
-        const wakeBeta = h.bots.wake('beta', 'two', 'api', { client: 't570' })
-        const toGamma = h.bots.setSessionBot('s', 'gamma')
+        const clearing = h.bots.setSessionBot('s', null)
         expect(await waking).toMatchObject({ status: 'typed', sessionId: 's' })
-        expect(await toBeta).toEqual({ sessionId: 's', bot: 'beta' })
-        expect(await wakeBeta).toMatchObject({ status: 'typed', sessionId: 's' })
-        expect(await toGamma).toEqual({ sessionId: 's', bot: 'gamma' })
-        expect(botWhileTyping).toEqual(['alpha', 'beta'])
-        expect(h.sessions.find((x) => x.id === 's')?.bot).toBe('gamma')
+        expect(await clearing).toEqual({ sessionId: 's', bot: null })
+        expect(botWhileTyping).toEqual(['alpha'])
+        expect(h.sessions.find((x) => x.id === 's')?.bot).toBeUndefined()
     })
 
     test('review 3-③ — a working folder left by a creation that never finished is removed once stale; nothing else is touched', () => {

@@ -7,12 +7,13 @@ import { HIDDEN_BOTS_MAX } from '../../src/shared/bots'
 import {
     botHomePaths,
     botPlaceOf,
+    botOwnSession,
     botRowOfSession,
-    botRowSessions,
     comparablePath,
     hideBotProblem,
     inBotHome,
     isBotHomeWorkspace,
+    otherHomeSessions,
     sidebarBots,
     withHiddenBot
 } from '../../src/renderer/src/utils/bots'
@@ -93,9 +94,10 @@ test.describe('bot homes', () => {
         expect(set.has('/b/alpha')).toBe(true)
         const order = sidebarWorkspaceOrder(atHome, [], true, false, { all: set, shown: ['/b/scribe'] }).map((w) => w.id)
         expect(order).toEqual(['home', 'one'])
-        // under the bot: only its own sessions, never the Home workspace's
+        // the Home workspace is no home: its sessions are no «other sessions in this home»; the bot's own is its row
         const withOwn = [ws('home', '/b/scribe', { isHome: true }, [session('h1'), session('mine', { bot: 'scribe' })])]
-        expect(botRowSessions(bot('scribe', '/b/scribe'), withOwn).map((e) => e.session.id)).toEqual(['mine'])
+        expect(otherHomeSessions(bot('scribe', '/b/scribe'), withOwn)).toEqual([])
+        expect(botOwnSession('scribe', withOwn)?.session.id).toBe('mine')
     })
 
     test('a home\'s worktrees go with it: out of the folders, under the bot, after the home (review 4)', () => {
@@ -111,28 +113,27 @@ test.describe('bot homes', () => {
         const shown = { all: set, shown: ['/b/scribe'] }
         expect(sidebarWorkspaceOrder(list, [], true, false, shown).map((w) => w.id)).toEqual(['one', 'one-wt', 'scribe-home', 'wt'])
         expect(sidebarWorkspaceOrder(list, [], true, false, { all: set, shown: [] }).map((w) => w.id)).toEqual(['one', 'one-wt'])
-        expect(botRowSessions(bot('scribe', '/b/scribe'), list).map((e) => e.session.id)).toEqual(['h1', 'w1'])
-        expect(botRowSessions(bot('scribe', '/b/scribe'), list, false).map((e) => e.session.id)).toEqual(['h1'])
+        expect(otherHomeSessions(bot('scribe', '/b/scribe'), list).map((e) => e.session.id)).toEqual(['h1', 'w1'])
+        expect(otherHomeSessions(bot('scribe', '/b/scribe'), list, false).map((e) => e.session.id)).toEqual(['h1'])
     })
 
-    test('⌘[ ] in a bot\'s row walks the row as drawn, its own session first (review 5)', () => {
-        // a plain session made at the home before the bot woke: saved [plain, bot], drawn [bot, plain]
+    test('⌘[ ] from a bot\'s session walks the Bots section: a row a step, asleep bots skipped (PR 7)', () => {
         const list = [
-            ws('one', '/p/one', {}, [session('o1'), session('away', { bot: 'scribe' })]),
-            ws('scribe-home', '/b/scribe', {}, [session('plain'), session('own', { bot: 'scribe' })]),
-            ws('wt', '/b/scribe-wt/x', { parentWorkspaceId: 'scribe-home' }, [session('w1')])
+            ws('one', '/p/one', {}, [session('o1')]),
+            ws('scribe-home', '/b/scribe', {}, [session('plain'), session('own-s', { bot: 'scribe' })]),
+            ws('alpha-home', '/b/alpha', {}, [session('own-a', { bot: 'alpha' })]),
+            ws('quiet-home', '/b/quiet', {}, [session('q-plain')])
         ]
-        const drawn = botRowSessions(bot('scribe', '/b/scribe'), list).map((e) => e.session.id)
-        expect(drawn).toEqual(['away', 'own', 'plain', 'w1'])
-        const shown = [bot('scribe', '/b/scribe')]
-        for (const id of ['own', 'plain', 'w1']) {
-            expect(botRowOfSession(id, shown, list)?.map((e) => e.session.id)).toEqual(drawn)
-        }
-        // a session living in another workspace walks that workspace's list, the bot's own one included
-        expect(botRowOfSession('away', shown, list)).toBeNull()
+        const shown = sidebarBots(BOTS, [])
+        // alpha, quiet (asleep — skipped), scribe: one step each
+        expect(botRowOfSession('own-a', shown, list)?.map((e) => e.session.id)).toEqual(['own-a', 'own-s'])
+        expect(botRowOfSession('own-s', shown, list)?.map((e) => e.session.id)).toEqual(['own-a', 'own-s'])
+        // a plain session in a home, or any other session, walks its own workspace's list
+        expect(botRowOfSession('plain', shown, list)).toBeNull()
         expect(botRowOfSession('o1', shown, list)).toBeNull()
-        // a bot not drawn: no row
-        expect(botRowOfSession('plain', [], list)).toBeNull()
+        // a bot taken off the sidebar is no step
+        expect(botRowOfSession('own-s', sidebarBots(BOTS, ['scribe']), list)).toBeNull()
+        expect(botRowOfSession('own-a', sidebarBots(BOTS, ['scribe']), list)?.map((e) => e.session.id)).toEqual(['own-a'])
     })
 
     test('Go to Folder\'s place: under the bot, nowhere when it is not drawn, else the folders (review 7)', () => {
@@ -169,14 +170,16 @@ test.describe('bot homes', () => {
         expect(applySettingsPatch(undefined, { hiddenBots: withHiddenBot(full.slice(1), 'new', true) }).ok).toBe(true)
     })
 
-    test('under a bot: its own session wherever it was opened, first; then its home\'s other sessions', () => {
+    test('a bot\'s row is its own session wherever it is stored; its home\'s others are counted apart', () => {
         const list = [
             ws('elsewhere', '/p/x', {}, [session('x1'), session('mine', { bot: 'scribe' })]),
             ws('scribe-home', '/b/scribe/', {}, [session('h1'), session('h2')]),
             ws('other', '/b/scribe-two', {}, [session('o1')])
         ]
-        expect(botRowSessions(bot('scribe', '/b/scribe'), list).map((e) => e.session.id)).toEqual(['mine', 'h1', 'h2'])
-        expect(botRowSessions(bot('nobody', '/b/nobody'), list)).toEqual([])
+        expect(botOwnSession('scribe', list)?.session.id).toBe('mine')
+        expect(botOwnSession('nobody', list)).toBeNull()
+        expect(otherHomeSessions(bot('scribe', '/b/scribe'), list).map((e) => e.session.id)).toEqual(['h1', 'h2'])
+        expect(otherHomeSessions(bot('nobody', '/b/nobody'), list)).toEqual([])
     })
 })
 

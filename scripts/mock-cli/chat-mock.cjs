@@ -39,6 +39,8 @@
  *                         the saved command (T117 Fork)
  *   --fresh-transcript <file>  a start that is not a plain resume (`--fork-session`, Codex `fork`, no `--resume`) writes its
  *                         records here instead of --transcript: a fork is a new conversation, the parent's file stays as it was
+ *   --registry            a plain resume (`--resume <id>`) registers <id> in CLAUDE_CONFIG_DIR/sessions as Claude Code does, so the
+ *                         app finds the resumed conversation (a resumed bot, T615)
  *   --copy-transcript     a fork copies the parent's records into a unique sibling transcript, retaining their timestamps
  *                         and UUIDs, then writes its own records there. Registers the child under the explicitly supplied
  *                         CLAUDE_CONFIG_DIR; --fresh-transcript also receives new records only (T117 thread panel).
@@ -101,7 +103,7 @@ const arg = (name, fallback) => {
 }
 /** the mock's own options; the rest of argv is what the app typed after the saved command */
 const OWN_VALUE_FLAGS = new Set(['--transcript', '--agent', '--work-ms', '--user-delay-ms', '--name', '--spinner', '--mode-row', '--permission-mode', '--fresh-transcript', '--suggest', '--lose-enters', '--drop-enters', '--give-back'])
-const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder'])
+const OWN_FLAGS = new Set(['--continue', '--show-args', '--copy-transcript', '--paste-placeholder', '--registry'])
 const START_ARGS = []
 for (let i = 2; i < process.argv.length; i++) {
     if (OWN_VALUE_FLAGS.has(process.argv[i])) i++
@@ -125,6 +127,15 @@ if (COPY_CHILD) {
     fs.mkdirSync(registryDir, { recursive: true })
     const registry = path.join(registryDir, `${process.pid}.json`)
     fs.writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: SESSION_ID, startedAt: Date.now(), kind: 'interactive' }))
+    process.on('exit', () => { try { fs.unlinkSync(registry) } catch {} })
+}
+if (process.argv.includes('--registry') && PLAIN_RESUME && START_ARGS[0] !== 'resume') {
+    if (!process.env.CLAUDE_CONFIG_DIR) throw new Error('--registry requires an isolated CLAUDE_CONFIG_DIR')
+    const resumed = START_ARGS[START_ARGS.indexOf('--resume') + 1]
+    const registryDir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions')
+    fs.mkdirSync(registryDir, { recursive: true })
+    const registry = path.join(registryDir, `${process.pid}.json`)
+    fs.writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: resumed, startedAt: Date.now(), kind: 'interactive' }))
     process.on('exit', () => { try { fs.unlinkSync(registry) } catch {} })
 }
 const AGENT = arg('--agent', 'claude')
