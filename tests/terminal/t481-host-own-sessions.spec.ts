@@ -77,7 +77,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         test.setTimeout(300_000)
         const miniHome = temp('climanager-t481-mini-home-')
         const miniApi = temp('climanager-t481-mini-api-')
-        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini seed' }] }], {
+        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t481-mini-ws-'), name: 'Mini work', sessions: [{ id: 'mini-seed', name: 'Mini seed' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: miniHome, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_PTY_DAEMON: '1', CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { sessionsFromOtherMacs: { enabled: true } }
@@ -104,7 +104,7 @@ test.describe('T481 the MacBook shows the Mini\'s own sessions', () => {
         const macHome = temp('climanager-t481-mac-home-')
         const macApi = temp('climanager-t481-mac-api-')
         const bridge = `HOME=${q(miniHome)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
-        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t481-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_REMOTE_BRIDGE: bridge, CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
@@ -188,7 +188,7 @@ rl.on('line', (line) => {
 `
         )
         const macApi = temp('climanager-t481-mac-api-')
-        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t481-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: {
                 HOME: temp('climanager-t481-mac-home-'),

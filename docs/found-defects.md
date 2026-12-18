@@ -29,12 +29,6 @@ prevents recurrence (a test, a rule, a decision record) before deleting.
 - What: Playwright 의 `connectOverCDP(<endpoint>)` 는 기본 맥락을 세우며 `Browser.setDownloadBehavior` 를 보내고, proxy 가 그것을 거절해 `Protocol error (Browser.setDownloadBehavior): … not available on an in-app Browser tab.` 로 끝난다(12-18 맥북에서 앱 + 탭 하나로 재현). Playwright 를 쓰는 agent-browser 0.8.4 에 `--cdp <endpoint>` 를 줘도 같은 이유로 「Failed to connect via CDP」. 자체 CDP 클라이언트인 agent-browser 0.45.1(`AGENT_BROWSER_CDP`)은 붙는다(T487). 거절을 풀지(적용 없이 성공으로 답하기 등) 결정 문구를 고칠지는 정하지 않았다 — T487:280 이 거절을 지킨다.
 - Surfaced by: release-153-blockers(T487 agent-browser 케이스).
 
-### 🐛 T421 첫 시험 — origin/main(1fc6708b)에서도 `terminalStarted` 가 false 로 실패한다
-- Date: 2026-12-18
-- Where: `tests/terminal/t421-remote-daemon-sessions.spec.ts:109`.
-- What: 맥북 앱의 원격 attach 는 `unknown_terminal` 로 바로 답받고 spawn 으로 가는데, `POST /v1/sessions` 의 15초 안에 pty 가 안 선다. 이 맥북 로컬에서 `PtyDaemonClient.ts` 를 origin/main 판으로 되돌려 빌드해도 같은 줄에서 실패했다(remote-exited-1218). CI(`.github/workflows/ci.yml` 「Terminal + agent tests」)는 T421 을 돌리지 않아 CI 로는 가를 수 없다 — 원격 러너나 다른 맥에서 origin/main 으로 한 번 돌려 환경 탓인지 볼 것. 둘째 시험은 통과.
-- Surfaced by: remote-exited-1218 회귀 실행.
-
 ### ❓ 터미널 데몬 — SIGTERM 은 다른 맥의 pty 까지 끝낸다
 - Date: 2026-12-18
 - Where: `src/main/ptyDaemon/ptyDaemonEntry.ts` SIGTERM 처리(로그 「SIGTERM: ending every terminal」).

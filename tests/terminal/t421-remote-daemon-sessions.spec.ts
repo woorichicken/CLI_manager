@@ -76,7 +76,7 @@ test.describe('T421 remote sessions in another Mac\'s CLI Manager', () => {
         test.setTimeout(240_000)
         const miniHome = temp('climanager-t421-mini-home-')
         const miniApi = temp('climanager-t421-mini-api-')
-        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', name: 'Mini work', sessions: [{ id: 'mini-own', name: 'Mini own' }] }], {
+        const mini = await launchAppWithWorkspaces([{ id: 'ws-mini', path: temp('climanager-t421-mini-ws-'), name: 'Mini work', sessions: [{ id: 'mini-own', name: 'Mini own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: miniHome, CLIMANAGER_HOME: miniApi, CLIMANAGER_TEST_FOREIGN_SESSIONS_MS: '500' },
             config: { sessionsFromOtherMacs: { enabled: true } }
@@ -93,7 +93,7 @@ test.describe('T421 remote sessions in another Mac\'s CLI Manager', () => {
         const macApi = temp('climanager-t421-mac-api-')
         // ssh lands in the host's home: the bridge runs with the Mini's HOME
         const bridge = `HOME=${q(miniHome)} ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(mini.userDataDir)}`
-        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t421-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: macHome, CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_REMOTE_BRIDGE: bridge },
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
@@ -172,7 +172,7 @@ test.describe('T421 remote sessions in another Mac\'s CLI Manager', () => {
         const emptyHost = temp('climanager-t421-empty-')
         const macApi = temp('climanager-t421-mac-api-')
         const bridge = `ELECTRON_RUN_AS_NODE=1 exec ${q(electronBinary)} ${q(bridgeEntry)} --user-data ${q(emptyHost)}`
-        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
+        const mac = await launchAppWithWorkspaces([{ id: 'ws-mac', path: temp('climanager-t421-mac-ws-'), name: 'MacBook work', sessions: [{ id: 'mac-own', name: 'MacBook own' }] }], {
             settings: { controlApi: { enabled: true, port: 0 } },
             env: { HOME: temp('climanager-t421-mac-home-'), CLIMANAGER_HOME: macApi, CLIMANAGER_TEST_REMOTE_BRIDGE: bridge },
             config: { remoteHosts: [{ id: 'h-mini', name: 'Mini', target: 'mini-host', enabled: true, runsCliManager: true, createdAt: 1 }] }
