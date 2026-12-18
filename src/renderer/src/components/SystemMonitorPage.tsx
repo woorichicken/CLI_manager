@@ -105,17 +105,21 @@ function SystemMonitorBody() {
 
     return (
         <>
-            <button
-                onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
-                disabled={loading}
-                className="absolute top-1.5 right-1.5 z-10 p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
-                title="Refresh"
-                aria-label="Refresh"
-                data-system-monitor-refresh
-            >
-                <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-            <div className="flex-1 min-h-0 overflow-auto p-4">
+            <div className="shrink-0 px-4 pt-3">
+                <div className="mx-auto w-full flex justify-end" style={{ maxWidth: hasStatus ? MAX_WIDTH : MAX_WIDTH_ALONE }}>
+                    <button
+                        onClick={() => { fetchInfo(); setStatusRefreshKey(k => k + 1) }}
+                        disabled={loading}
+                        className="p-1 hover:bg-white/10 rounded transition-colors disabled:opacity-50"
+                        title="Refresh"
+                        aria-label="Refresh"
+                        data-system-monitor-refresh
+                    >
+                        <RefreshCw size={12} className={`text-gray-400 ${loading ? 'animate-spin' : ''}`} />
+                    </button>
+                </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-auto px-4 pb-4 pt-2">
             <div
                 ref={contentRef}
                 data-system-monitor-panel

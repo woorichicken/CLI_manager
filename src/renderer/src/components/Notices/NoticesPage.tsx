@@ -92,19 +92,21 @@ function NoticesBody({ workspaces, onShowSession }: Omit<NoticesPageProps, 'acti
 
     return (
         <>
-            <div className="flex-1 overflow-y-auto">
-                <div className="mx-auto max-w-[960px] p-4 space-y-3">
-                    <div className="flex justify-end">
-                        <button
-                            type="button"
-                            data-notice-new
-                            onClick={() => setComposing(true)}
-                            disabled={composing}
-                            className="h-6 px-2 flex items-center gap-1 rounded text-xs text-gray-300 hover:bg-white/10 disabled:opacity-40"
-                        >
-                            <Plus size={12} /> New notice
-                        </button>
-                    </div>
+            <div className="shrink-0 px-4 pt-3">
+                <div className="mx-auto max-w-[960px] flex justify-end">
+                    <button
+                        type="button"
+                        data-notice-new
+                        onClick={() => setComposing(true)}
+                        disabled={composing}
+                        className="h-6 px-2 flex items-center gap-1 rounded text-xs text-gray-300 hover:bg-white/10 disabled:opacity-40"
+                    >
+                        <Plus size={12} /> New notice
+                    </button>
+                </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto">
+                <div className="mx-auto max-w-[960px] px-4 pb-4 pt-2 space-y-3">
                     {composing && (
                         <NoticeForm
                             sessions={sessions}

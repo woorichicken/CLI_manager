@@ -83,8 +83,8 @@ test.describe('T6.1 Loop Dashboard renders with seeded project', () => {
         // Open loop window (AC2: second window loads LoopDashboard)
         const loopPage = await openLoopTab(page)
 
-        // AC2: Loop Dashboard title bar is visible
-        await expect(loopPage.getByText('Loop Dashboard')).toBeVisible({ timeout: 15_000 })
+        // AC2: the Loop tab's page is drawn — its Loops · Autocron switch (the tab row names the page, fb-1218 fa3c18e4)
+        await expect(loopPage.getByTestId('loop-tab-loops')).toBeVisible({ timeout: 15_000 })
 
         // AC3: The seeded project name is visible in the sidebar list
         await expect(loopPage.getByText('LoopProjectAlpha')).toBeVisible({ timeout: 15_000 })

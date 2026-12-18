@@ -58,6 +58,34 @@ async function leafTexts(root: Locator): Promise<string[]> {
         .map((node) => (node.textContent ?? '').trim()))
 }
 
+/** Makes the scrolling box around `inside` long, scrolls it to the end, and checks `button` did not move or hide. */
+async function stillAfterScroll(page: Page, inside: Locator, button: Locator): Promise<void> {
+    const before = (await button.boundingBox())!
+    const scrolled = await inside.evaluate((element) => {
+        let box: HTMLElement | null = element as HTMLElement
+        while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+        if (!box) return 0
+        const filler = document.createElement('div')
+        filler.style.height = '3000px'
+        filler.setAttribute('data-t571-filler', '')
+        element.appendChild(filler)
+        box.scrollTop = box.scrollHeight
+        return box.scrollTop
+    })
+    expect(scrolled).toBeGreaterThan(1000)
+    await page.waitForTimeout(200)
+    await expect(button).toBeInViewport()
+    const after = (await button.boundingBox())!
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1)
+    const covered = await button.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return top !== null && !element.contains(top)
+    })
+    expect(covered).toBe(false)
+    await inside.evaluate((element) => element.querySelector('[data-t571-filler]')?.remove())
+}
+
 let ctx: LaunchResult | null = null
 let root = ''
 test.afterEach(async () => {
@@ -103,16 +131,19 @@ test('T571 an app tab\'s page has no second title or close button', async () => 
         }
     }
 
-    // what the tab row does not do stays, at the page's top right
+    // what the tab row does not do stays, at the top right in a row of its own: over no card, and still there after the
+    // page's content scrolls (r2 review — a floating Refresh covered a card's corner, New notice scrolled away)
     await openAppTab('app:monitor', 'System Monitor')(page)
     const monitor = page.locator('[data-system-monitor-page]')
     const refresh = monitor.locator('button[title="Refresh"]')
     await expect(refresh).toBeVisible()
-    const monitorBox = (await monitor.boundingBox())!
+    await expect(monitor.locator('[data-system-monitor-panel]')).toHaveAttribute('data-ready', 'true')
+    const panelBox = (await monitor.locator('[data-system-monitor-panel]').boundingBox())!
     const refreshBox = (await refresh.boundingBox())!
-    expect(refreshBox.x + refreshBox.width).toBeGreaterThan(monitorBox.x + monitorBox.width - 40)
-    expect(refreshBox.y).toBeLessThan(monitorBox.y + 40)
     expect(refreshBox.height).toBeLessThanOrEqual(28)
+    expect(Math.abs(refreshBox.x + refreshBox.width - (panelBox.x + panelBox.width))).toBeLessThanOrEqual(2)
+    expect(refreshBox.y + refreshBox.height).toBeLessThanOrEqual(panelBox.y)
+    await stillAfterScroll(page, monitor.locator('[data-system-monitor-panel]'), refresh)
 
     await openAppTab('app:notices', 'Notices')(page)
     const notices = page.locator('[data-notices-page]')
@@ -122,6 +153,7 @@ test('T571 an app tab\'s page has no second title or close button', async () => 
     const newBox = (await newNotice.boundingBox())!
     expect(newBox.y).toBeLessThan(noticesBox.y + 48)
     expect(newBox.x).toBeGreaterThan(noticesBox.x + noticesBox.width / 2)
+    await stillAfterScroll(page, notices.locator('[data-notices-empty]'), newNotice)
 
     await openAppTab('app:loop', 'Loop')(page)
     await expect(page.getByTestId('loop-tab-loops')).toBeVisible()
