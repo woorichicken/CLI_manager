@@ -155,6 +155,7 @@ export function WorkspaceItem({
                             }}
                             className="p-1 hover:bg-blue-500/20 rounded mr-1"
                             title="Open in editor"
+                            aria-label="Open in editor"
                         >
                             <FolderOpen size={12} className="text-gray-400 hover:text-blue-400" />
                         </button>
@@ -167,6 +168,8 @@ export function WorkspaceItem({
                             onContextMenu(e, workspace.id)
                         }}
                         className={clsx("p-1 hover:bg-white/10 rounded", !workspace.isHome && "mr-1")}
+                        title="New session…"
+                        aria-label="New session…"
                     >
                         <Plus size={12} className="text-gray-400" />
                     </button>
@@ -180,6 +183,8 @@ export function WorkspaceItem({
                                 onRemoveWorkspace(workspace.id)
                             }}
                             className="p-1 hover:bg-red-500/20 rounded"
+                            title="Delete Workspace"
+                            aria-label="Delete Workspace"
                         >
                             <Trash2 size={12} className="text-gray-400 hover:text-red-400" />
                         </button>
