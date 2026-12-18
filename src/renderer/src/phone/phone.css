@@ -1611,28 +1611,29 @@ body.phone-body #root {
 }
 
 .phone-app {
-    --phone-tabbar-height: 60px;
+    --phone-tabbar-height: 56px;
 }
 .phone-tabbar {
     position: absolute;
-    left: 12px;
-    right: 12px;
-    bottom: calc(10px + env(safe-area-inset-bottom));
-    z-index: 70;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 58;
     display: flex;
     justify-content: space-around;
     align-items: center;
-    height: var(--phone-tabbar-height);
-    padding: 0 6px;
-    border-radius: 32px;
+    height: calc(var(--phone-tabbar-height) + env(safe-area-inset-bottom));
+    padding: 0 6px env(safe-area-inset-bottom);
+    box-sizing: border-box;
     background: var(--glass-bg);
     -webkit-backdrop-filter: blur(36px);
     backdrop-filter: blur(36px);
-    box-shadow: inset 0 0 0 1px var(--border-color), 0 8px 40px rgba(0, 0, 0, 0.12);
+    border-top: 1px solid var(--border-color);
 }
 .phone-wide .phone-tabbar {
     right: auto;
-    width: 276px;
+    width: 300px;
+    border-right: 1px solid var(--border-color);
 }
 .phone-tab {
     position: relative;
@@ -1671,18 +1672,35 @@ body.phone-body #root {
     line-height: 16px;
 }
 .phone-app[data-tabbar='shown'] {
-    --phone-tabbar-space: calc(var(--phone-tabbar-height) + 20px + env(safe-area-inset-bottom));
+    --phone-tabbar-space: calc(var(--phone-tabbar-height) + env(safe-area-inset-bottom));
+}
+:root[data-keyboard] .phone-app[data-tabbar='shown'] {
+    --phone-tabbar-space: 0px;
+}
+:root[data-keyboard] .phone-tabbar {
+    display: none;
+}
+.phone-narrow[data-tabbar='shown'] {
+    padding-bottom: var(--phone-tabbar-space);
+}
+.phone-wide[data-tabbar='shown'] .phone-sidebar {
+    padding-bottom: var(--phone-tabbar-space);
+}
+.phone-narrow[data-tabbar='shown'] .phone-sidebar.phone-drawer,
+.phone-narrow[data-tabbar='shown'] .phone-dock-panel {
+    bottom: var(--phone-tabbar-space);
 }
 .phone-app[data-tabbar='shown'] .phone-list {
-    padding-bottom: var(--phone-tabbar-space);
+    padding-bottom: 12px;
 }
-.phone-app[data-tabbar='shown'] .phone-board-panel,
-.phone-app[data-tabbar='shown'] .phone-map-panel {
-    padding-bottom: var(--phone-tabbar-space);
+.phone-app[data-tabbar='shown'] .phone-session-body .chat-view,
+.phone-app[data-tabbar='shown'] .phone-term-input {
+    padding-bottom: 0;
 }
 .phone-narrow[data-drawer='open'] .phone-tabbar {
     right: auto;
-    width: calc(min(86vw, 340px) - 24px);
+    width: min(86vw, 340px);
+    border-right: 1px solid var(--border-color);
 }
 .phone-list-more {
     position: relative;
