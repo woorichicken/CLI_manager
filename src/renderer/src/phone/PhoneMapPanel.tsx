@@ -4,7 +4,7 @@ import type { PhoneRelatedResponse, PhoneSession, PhoneSessionsResponse } from '
 import { PHONE_API } from '../../../shared/phone'
 import { getJson } from './api'
 import { createLongPress } from './longPress'
-import { aroundLayout, fitMapZoom, forestLayout, MAP_PILL_WIDTH, MAP_ZOOM_STEPS, nextMapZoom, type MapLayout, type MapNode } from './phoneMap'
+import { aroundLayout, fitMapZoom, forestLayout, MAP_ZOOM_STEPS, nextMapZoom, type MapLayout, type MapNode } from './phoneMap'
 import { listedSessions } from './sessionListLines'
 import './phone-dock.css'
 import './phone-map.css'
@@ -18,7 +18,7 @@ const STATE_WORDS: Partial<Record<PhoneSession['state'], string>> = {
     error: 'Turn failed'
 }
 
-function Pill({ node, session, onOpen, onCentre }: { node: MapNode; session: PhoneSession; onOpen: () => void; onCentre: (() => void) | null }) {
+function Pill({ node, width, session, onOpen, onCentre }: { node: MapNode; width: number; session: PhoneSession; onOpen: () => void; onCentre: (() => void) | null }) {
     const centre = useRef(onCentre)
     centre.current = onCentre
     const eatClick = useRef(false)
@@ -40,7 +40,7 @@ function Pill({ node, session, onOpen, onCentre }: { node: MapNode; session: Pho
             data-session-id={session.id}
             data-role={node.role}
             data-state={session.state}
-            style={{ left: node.x, top: node.y, width: MAP_PILL_WIDTH }}
+            style={{ left: node.x, top: node.y, width }}
             title={onCentre ? `${session.name} — tap to open, hold to put it in the middle` : session.name}
             onPointerDown={(event) => press.down(event.clientX, event.clientY)}
             onPointerMove={(event) => press.move(event.clientX, event.clientY)}
@@ -187,12 +187,18 @@ export function PhoneMapPanel({
                 {mode === 'around' && !centreId && <p className="phone-dock-empty">Open a session, then its map shows what is around it.</p>}
                 {drawn && (
                     <div className="phone-map-scale" style={{ width: drawn.width * shownZoom, height: drawn.height * shownZoom }}>
-                        <div className="phone-map-world" style={{ width: drawn.width, height: drawn.height, transform: `scale(${shownZoom})` }} data-zoom={shownZoom}>
+                        <div className="phone-map-world" data-flow={drawn.flow} style={{ width: drawn.width, height: drawn.height, transform: `scale(${shownZoom})` }} data-zoom={shownZoom}>
                             <svg className="phone-map-edges" width={drawn.width} height={drawn.height} aria-hidden="true">
                                 {drawn.edges.map((edge) => {
                                     const from = drawn.nodes.find((node) => node.id === edge.from)
                                     const to = drawn.nodes.find((node) => node.id === edge.to)
                                     if (!from || !to) return null
+                                    if (drawn.flow === 'right') {
+                                        const x1 = from.x + drawn.pillWidth / 2
+                                        const x2 = to.x - drawn.pillWidth / 2
+                                        const midX = (x1 + x2) / 2
+                                        return <path key={`${edge.from}>${edge.to}`} d={`M${x1} ${from.y} C${midX} ${from.y} ${midX} ${to.y} ${x2} ${to.y}`} />
+                                    }
                                     const mid = (from.y + to.y) / 2
                                     return <path key={`${edge.from}>${edge.to}`} d={`M${from.x} ${from.y} C${from.x} ${mid} ${to.x} ${mid} ${to.x} ${to.y}`} />
                                 })}
@@ -204,6 +210,7 @@ export function PhoneMapPanel({
                                     <Pill
                                         key={node.id}
                                         node={node}
+                                        width={drawn.pillWidth}
                                         session={session}
                                         onOpen={() => onOpen(session)}
                                         onCentre={
