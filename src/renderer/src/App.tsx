@@ -89,6 +89,7 @@ import { requestGoToFolder } from './utils/goToFolderRequest'
 import { usePlugins } from './hooks/usePlugins'
 import { zoomFocusedDocument } from './components/HtmlDoc/HtmlDocView'
 import { zoomFocusedMap } from './utils/mapZoom'
+import { zoomFocusedBrowser } from './components/Browser/browserZoom'
 import { useDocPanes } from './hooks/useDocPanes'
 import { isDocPaneId, pluginPanesToClose, sessionPaneIds, splitAfterRemoveAll, splitPanesGone } from './utils/docPanes'
 import { GettingStartedCard } from './components/GettingStarted/GettingStartedCard'
@@ -813,7 +814,7 @@ function App() {
     useEffect(() => {
         const cleanup = window.api.onTerminalZoom((key: string) => {
             // a document or the Map with the focus zooms itself, not the terminals (5c6ddf8f · fb-1203 942dddd9)
-            if (zoomFocusedDocument(key) || zoomFocusedMap(key)) return
+            if (zoomFocusedDocument(key) || zoomFocusedMap(key) || zoomFocusedBrowser(key)) return
             // Cmd/Ctrl + = 또는 + (확대)
             if (key === '=' || key === '+') {
                 setTerminalFontSize(prev => Math.min(prev + FONT_SIZE_STEP, MAX_FONT_SIZE))

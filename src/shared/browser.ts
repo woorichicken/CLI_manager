@@ -25,6 +25,11 @@ export interface BrowserTab {
     canGoForward: boolean
     openedAt: number
     inUse: BrowserTabUse | null
+    /**
+     * The page zoom the person set on this tab (1 = 100%), kept while the app runs. Chromium shares a zoom between the
+     * pages of one host, so the tab gets its own again whenever it comes to the front or loads a page.
+     */
+    zoom: number
 }
 
 /** Who is using the tab now: others are refused until it is released, its CDP client leaves and it idles, or its session ends. */
@@ -144,6 +149,31 @@ export function pickMessage(pick: BrowserPick, comment: string): string {
 export type BrowserResult<T> = { ok: T; error?: undefined } | { ok?: undefined; error: string }
 
 /** The window's side of the Browser tab (preload `window.api.browser`). */
+/** The document zoom's ends (Chrome's 50%–300%): the keys step between them, the wheel and a pinch stay inside them. */
+export const BROWSER_ZOOM_MIN = 0.5
+export const BROWSER_ZOOM_MAX = 3
+/** ⌘ or a pinch on the wheel: the Map's rate — a mouse notch (deltaY ±100) is ×0.82 or ×1.22, a pinch is smooth. */
+const BROWSER_WHEEL_RATE = 0.002
+
+/** A zoom the window or the API asks for: a number within the ends, rounded to a whole percent; null otherwise. */
+export function cleanBrowserZoom(value: unknown): number | null {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null
+    const rounded = Math.round(value * 100) / 100
+    return rounded >= BROWSER_ZOOM_MIN && rounded <= BROWSER_ZOOM_MAX ? rounded : null
+}
+
+/** The zoom after a ⌘ wheel or pinch step of `deltaY` (pixels), held within the ends. */
+export function wheelBrowserZoom(zoom: number, deltaY: number): number {
+    const next = Math.min(BROWSER_ZOOM_MAX, Math.max(BROWSER_ZOOM_MIN, zoom * Math.exp(-deltaY * BROWSER_WHEEL_RATE)))
+    return Math.round(next * 100) / 100
+}
+
+/** ⌘+ / ⌘- / ⌘0 pressed inside a tab's page: main hands the key to the window, which steps the zoom like a document's. */
+export interface BrowserZoomKey {
+    id: string
+    key: string
+}
+
 export interface BrowserWindowApi {
     state: () => Promise<BrowserResult<BrowserState>>
     onState: (listener: (state: BrowserState) => void) => () => void
@@ -161,6 +191,9 @@ export interface BrowserWindowApi {
     attach: (id: string, webContentsId: number) => Promise<BrowserResult<boolean>>
     pick: (id: string) => Promise<BrowserResult<BrowserPick | null>>
     cancelPick: (id: string) => Promise<BrowserResult<void>>
+    /** Sets the tab's page zoom (1 = 100%). */
+    zoom: (id: string, factor: number) => Promise<BrowserResult<BrowserTab>>
+    onZoomKey: (listener: (request: BrowserZoomKey) => void) => () => void
     cookieSources: () => Promise<BrowserResult<BrowserCookieSource[]>>
     importCookies: (sourceId: string, domains: string[]) => Promise<BrowserResult<BrowserCookieImport>>
     clearCookies: () => Promise<BrowserResult<boolean>>
