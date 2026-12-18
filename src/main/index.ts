@@ -61,7 +61,7 @@ import { ApiInputLog } from './ApiInputLog'
 import { CHECKLISTS_CHANNEL, ChecklistStore, checkChecklistInput, checkItemTexts, cleanText } from './ChecklistStore'
 import { CronStore } from './CronStore'
 import { CronService, CRON_MADE_IN_WINDOW } from './CronService'
-import { BotService, realPlace, samePlace } from './BotService'
+import { BotService, botHomeWorkspaceFinder, botItemCounter, botSessionsIn, samePlace } from './BotService'
 import { botsRoot } from './botHomes'
 import { botResumeCommand } from '../shared/bots'
 import { waitForWindowLoad } from './windowLoad'
@@ -1042,13 +1042,20 @@ function bringMainWindowForward(): void {
 // Bots (decision 0027): a home folder each under the bots folder; the app keeps only which session is a
 // bot's. Waking one types into that session, or opens one in its home (resume or a new conversation).
 // ---------------------------------------------------------------------------
+function storedWorkspaces(): Workspace[] {
+    return (store.get('workspaces') as Workspace[] | undefined) ?? []
+}
 const botService: BotService = new BotService({
     root: () => botsRoot((store.get('settings') as UserSettings | undefined)?.botsFolder),
-    sessions: () => ((store.get('workspaces') as Workspace[] | undefined) ?? []).flatMap((w) =>
-        (w.sessions ?? []).map((s) => (w.parentWorkspaceId || w.isPlayground ? s : { ...s, workspacePath: w.path }))),
-    itemCounts: (name) => {
-        const open = checklists.items({ assignee: { kind: 'bot', name }, open: true })
-        return { open: open.length, needsYou: open.filter(({ item }) => item.status === 'needs_you').length }
+    sessions: () => botSessionsIn(storedWorkspaces()),
+    itemCounts: (name) => botItemCounter(() => checklists.items({ assignee: { kind: 'bot', name }, open: true }))(name),
+    listing: () => {
+        const workspaces = storedWorkspaces()
+        return {
+            sessions: botSessionsIn(workspaces),
+            itemCounts: botItemCounter(() => checklists.items({ open: true })),
+            homeWorkspacePaths: botHomeWorkspaceFinder(workspaces)
+        }
     },
     send: async (sessionId, text, client, caller, guard) => {
         const result = await controlApiService.sendInput(sessionId, {
@@ -1093,12 +1100,7 @@ const botService: BotService = new BotService({
         }
     },
     resumeCommand: async (agent, id, command) => botResumeCommand(agent, id, command ?? agent),
-    homeWorkspacePaths: (home) => {
-        const place = realPlace(home)
-        return ((store.get('workspaces') as Workspace[] | undefined) ?? [])
-            .filter((w) => !w.parentWorkspaceId && !w.isPlayground && realPlace(w.path) === place)
-            .map((w) => w.path)
-    },
+    homeWorkspacePaths: (home) => botHomeWorkspaceFinder(storedWorkspaces())(home),
     assign: (sessionId, bot) => controlApiService.assignSessionBot(sessionId, bot),
     exited: (sessionId) => terminalMirror.hasExited(sessionId),
     close: (sessionId) => void controlApiService.closeSession(sessionId),
