@@ -8,16 +8,19 @@ import {
     type BrowserHistoryStep,
     cleanBrowserName,
     cleanBrowserTags,
+    browserZoomKey,
+    cleanBrowserZoom,
     isAllowedBrowserUrl,
     normalizeBrowserUrl,
     type BrowserHolder,
     type BrowserOpener,
     type BrowserPick,
     type BrowserState,
-    type BrowserTab
+    type BrowserTab,
+    wheelBrowserZoom
 } from '../../shared/browser'
 import { CdpProxy, HIDDEN_CAPTURE } from './cdp/cdpProxy'
-import { BROWSER_WORLD_ID, CANCEL_PICK_SCRIPT, focusForFillScript, locateScript, PICK_SCRIPT, snapshotScript } from './browserScripts'
+import { BROWSER_WORLD_ID, CANCEL_PICK_SCRIPT, focusForFillScript, locateScript, PICK_SCRIPT, snapshotScript, zoomWheelScript } from './browserScripts'
 
 export class BrowserError extends Error {
     constructor(readonly status: number, readonly code: string, message: string) {
@@ -82,6 +85,8 @@ export class BrowserService {
     private readonly tokens = new Map<string, { key: string; token: string }>()
     private readonly lastUsed = new Map<string, number>()
     private sweeper: ReturnType<typeof setInterval> | null = null
+    /** What a tab's isolated-world wheel listener logs before a zoom delta: the page cannot read it, so it cannot fake one. */
+    private readonly wheelTag = `climanager-zoom-${randomBytes(8).toString('hex')}:`
 
     constructor(private readonly deps: BrowserServiceDeps) {
         this.now = deps.now ?? Date.now
@@ -114,7 +119,8 @@ export class BrowserService {
             canGoBack: false,
             canGoForward: false,
             openedAt: this.now(),
-            inUse: null
+            inUse: null,
+            zoom: 1
         }
         this.tabs.push(tab)
         if (input.activate !== false || !this.activeId) this.activeId = tab.id
@@ -141,7 +147,26 @@ export class BrowserService {
     select(id: string): void {
         this.tab(id)
         this.activeId = id
+        this.applyZoom(id)
         this.changed()
+    }
+
+    setZoom(id: string, factor: unknown): BrowserTab {
+        const tab = this.tab(id)
+        const zoom = cleanBrowserZoom(factor)
+        if (zoom === null) throw new BrowserError(400, 'bad_zoom', 'zoom must be a number from 0.5 to 3.')
+        tab.zoom = zoom
+        this.applyZoom(id)
+        this.changed()
+        return tab
+    }
+
+    /** Chromium keeps one zoom per host for every tab: the tab's own goes back on when it shows or loads a page. */
+    private applyZoom(id: string): void {
+        const tab = this.tabs.find((entry) => entry.id === id)
+        const guest = this.guests.get(id)
+        if (!tab || !guest || guest.isDestroyed()) return
+        if (Math.abs(guest.getZoomFactor() - tab.zoom) > 0.001) guest.setZoomFactor(tab.zoom)
     }
 
     assign(id: string, sessionId: string | null): BrowserTab {
@@ -288,6 +313,8 @@ export class BrowserService {
         if (this.guests.get(id) === contents) return true
         this.guests.set(id, contents)
         this.watch(tab.id, contents)
+        if (id === this.activeId) this.applyZoom(id)
+        this.listenForWheelZoom(contents)
         // the page may have set its title before the window could report the guest
         const title = contents.getTitle()
         const url = contents.getURL()
@@ -316,7 +343,30 @@ export class BrowserService {
             canGoBack: contents.navigationHistory.canGoBack(),
             canGoForward: contents.navigationHistory.canGoForward()
         })
-        contents.on('did-navigate', (_event, url) => update({ url, ...history() }))
+        contents.on('did-navigate', (_event, url) => {
+            update({ url, ...history() })
+            if (id === this.activeId) this.applyZoom(id)
+        })
+        contents.on('dom-ready', () => this.listenForWheelZoom(contents))
+        contents.on('before-input-event', (event, input) => {
+            // a key pressed in the page reaches the guest's own event, not the window's (Electron 39, measured: T651)
+            const key = browserZoomKey(input, process.platform === 'darwin')
+            if (!key || this.tabs.find((entry) => entry.id === id)?.inUse) return
+            event.preventDefault()
+            if (input.type === 'keyDown') this.deps.send('browser-zoom-key', { id, key })
+        })
+        contents.on('console-message', (details) => {
+            const message = details.message
+            if (typeof message !== 'string' || !message.startsWith(this.wheelTag)) return
+            const deltaY = Number(message.slice(this.wheelTag.length))
+            const tab = this.tabs.find((entry) => entry.id === id)
+            if (!tab || !Number.isFinite(deltaY) || this.guests.get(id) !== contents) return
+            const zoom = wheelBrowserZoom(tab.zoom, deltaY)
+            if (zoom === tab.zoom) return
+            tab.zoom = zoom
+            this.applyZoom(id)
+            this.changed()
+        })
         contents.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame) update({ url, ...history() }) })
         contents.on('did-start-loading', () => update({ loading: true }))
         contents.on('did-stop-loading', () => update({ loading: false, ...history() }))
@@ -361,6 +411,15 @@ export class BrowserService {
         })
     }
 
+    /**
+     * ⌘ or a pinch on the wheel. On macOS Chromium never turns a wheel into a zoom (no `zoom-changed`) and Electron
+     * keeps the pinch's visual zoom off, so a listener in our isolated world takes the wheel the page left alone.
+     */
+    private listenForWheelZoom(contents: WebContents): void {
+        if (contents.isDestroyed()) return
+        void this.run(contents, zoomWheelScript(this.wheelTag)).catch(() => undefined)
+    }
+
     private async run<T>(contents: WebContents, code: string): Promise<T> {
         return (await contents.executeJavaScriptInIsolatedWorld(BROWSER_WORLD_ID, [{ code }], false)) as T
     }
@@ -381,7 +440,9 @@ export class BrowserService {
         const contents = await this.held(id, holder)
         const { x, y } = await this.locate(contents, ref)
         this.stillHeld(id, holder)
-        const at = { x: Math.round(x), y: Math.round(y) }
+        // the page measures in CSS pixels; input lands in the view's, which a zoomed page scales
+        const scale = contents.getZoomFactor()
+        const at = { x: Math.round(x * scale), y: Math.round(y * scale) }
         contents.sendInputEvent({ type: 'mouseMove', ...at })
         contents.sendInputEvent({ type: 'mouseDown', ...at, button: 'left', clickCount: 1 })
         contents.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 })
@@ -424,11 +485,12 @@ export class BrowserService {
         if (!picked) return null
         let screenshotPath: string | null = null
         try {
+            const scale = contents.getZoomFactor()
             const rect = {
-                x: Math.max(0, Math.floor(picked.rect.x)),
-                y: Math.max(0, Math.floor(picked.rect.y)),
-                width: Math.max(1, Math.ceil(picked.rect.width)),
-                height: Math.max(1, Math.ceil(picked.rect.height))
+                x: Math.max(0, Math.floor(picked.rect.x * scale)),
+                y: Math.max(0, Math.floor(picked.rect.y * scale)),
+                width: Math.max(1, Math.ceil(picked.rect.width * scale)),
+                height: Math.max(1, Math.ceil(picked.rect.height * scale))
             }
             const image = await contents.capturePage(rect)
             if (!image.isEmpty()) screenshotPath = this.writeImage('browser-picks', `${randomUUID().slice(0, 8)}.png`, image.toPNG())

@@ -97,6 +97,7 @@ export function setupBrowser(deps: BrowserSetupDeps): BrowserService {
     handle('browser-attach', (id, contentsId) => service.attach(String(id), typeof contentsId === 'number' ? webContents.fromId(contentsId) : undefined))
     handle('browser-pick', (id) => service.pick(String(id)))
     handle('browser-cancel-pick', (id) => service.cancelPick(String(id)))
+    handle('browser-zoom', (id, factor) => service.setZoom(String(id), factor))
     handle('browser-cookie-sources', () => {
         const root = cookieRoot()
         return root ? listCookieSources(root).map((source) => ({ id: source.id, label: source.label })) : []

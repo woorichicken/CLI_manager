@@ -9,7 +9,7 @@ const TABS: ReadonlyArray<{ tab: PhoneTab; label: string; testId: string; Icon: 
     { tab: 'map', label: 'Map', testId: 'phone-tab-map', Icon: Share2 }
 ]
 
-export function PhoneTabBar({ active, treeOffered, waiting, onTab }: { active: PhoneTab; treeOffered: boolean; waiting: number; onTab: (tab: PhoneTab) => void }) {
+export function PhoneTabBar({ active, treeOffered, waiting, onTab }: { active: PhoneTab | null; treeOffered: boolean; waiting: number; onTab: (tab: PhoneTab) => void }) {
     return (
         <nav className="phone-tabbar" aria-label="Views" data-testid="phone-tabbar">
             {TABS.map(({ tab, label, testId, Icon }) => (

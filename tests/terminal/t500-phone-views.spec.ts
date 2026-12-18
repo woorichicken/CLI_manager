@@ -10,7 +10,7 @@ import { closeApp, launchAppWithWorkspaces, type LaunchResult, REPO_ROOT, resize
  *  1. Light by default; the phone's settings switch it to Dark and the choice survives a reload.
  *  2. The views' tab bar under the list: List · Tree · Board · Map, a finger's size each, over the Board and the Map
  *     (nothing covers it). Dock and Usage moved to the list's ⋯.
- *  3. A session's header: ‹ back to the list (a page of its own), memo · find · related under ⋯.
+ *  3. A session's header: ‹ back to the list (a page of its own), memo · find · related under ⋯; the bar stays under it.
  *  5. A question: words typed in the chat box are its own answer (chat-mock prints `CHOSE: custom <text>`); the card
  *     leaves its «Type your own answer» field out.
  *  4. Map: All with no session open (the sidebar tree left to right — 7bf143b5); Around the session last open (opener above,
@@ -219,7 +219,8 @@ test('T500 app: the tab bar, the session header, and the Map (Around · All)', a
 
     await tap(cdp, phone, node(LEAD_A))
     await expect(phone.getByTestId('phone-session')).toBeVisible()
-    await expect(phone.getByTestId('phone-tabbar')).toHaveCount(0)
+    await expect(phone.getByTestId('phone-tabbar'), 'the bar stays under a session (fb-1218b cb0c5a9d)').toBeVisible()
+    await expect(phone.locator('[data-testid="phone-tabbar"] [aria-current="page"]')).toHaveCount(0)
     await expect(phone.getByTestId('phone-menu-button')).toHaveAttribute('aria-label', 'Sessions')
     await expect(phone.getByTestId('phone-memo-button')).toHaveCount(0)
     await tap(cdp, phone, '[data-testid="phone-session-more"]')

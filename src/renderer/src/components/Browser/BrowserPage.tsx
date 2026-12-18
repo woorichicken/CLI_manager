@@ -4,6 +4,7 @@ import { BROWSER_PARTITION, openerLabel, pickMessage, type BrowserPick, type Bro
 import { usePageTabFocus } from '../../hooks/usePageTabFocus'
 import { usePageTabEscape } from '../../hooks/usePageTabEscape'
 import { LoginImport } from './LoginImport'
+import { nextBrowserZoom, setBrowserZoomTarget } from './browserZoom'
 
 export interface BrowserSessionChoice {
     id: string
@@ -57,6 +58,29 @@ export function BrowserPage({ active, shownId, state, sessions, onBack, onNewTab
     useEffect(() => {
         if (active && shownId) void window.api.browser.select(shownId)
     }, [active, shownId])
+
+    const tabsRef = useRef(state.tabs)
+    tabsRef.current = state.tabs
+    const asked = useRef(new Map<string, number>())
+    const zoomTab = useCallback((id: string, key: string): void => {
+        const tab = tabsRef.current.find((entry) => entry.id === id)
+        if (!tab) return
+        const from = asked.current.get(id) ?? tab.zoom
+        const next = nextBrowserZoom(from, key)
+        if (next === null || next === from) return
+        asked.current.set(id, next)
+        void window.api.browser.zoom(id, next).finally(() => {
+            if (asked.current.get(id) === next) asked.current.delete(id)
+        })
+    }, [])
+    useEffect(() => window.api.browser.onZoomKey((request) => zoomTab(request.id, request.key)), [zoomTab])
+    useEffect(() => {
+        const element = root.current
+        if (!active || !element || !shownId) return
+        const entry = { root: element, zoom: (key: string) => zoomTab(shownId, key) }
+        setBrowserZoomTarget(entry)
+        return () => setBrowserZoomTarget(null)
+    }, [active, shownId, zoomTab])
 
     const startPick = useCallback(async () => {
         if (!activeTab || picking) return
@@ -204,6 +228,18 @@ function BrowserToolbar({ active, tab, picking, sessions, onPick, onCancelPick, 
                         title={busyWhy}
                     />
                 </form>
+                {tab && Math.abs(tab.zoom - 1) > 0.001 && (
+                    <button
+                        type="button"
+                        data-browser-zoom={tab.zoom}
+                        onClick={() => void window.api.browser.zoom(tab.id, 1)}
+                        className="h-7 px-2 rounded text-[11px] tabular-nums text-gray-300 border border-white/10 hover:bg-white/10 shrink-0"
+                        title="Page zoom — click for 100% (⌘0). ⌘+ and ⌘- step it; ⌘ or a pinch on the page zooms too."
+                        aria-label={`Zoom ${Math.round(tab.zoom * 100)}% — reset to 100%`}
+                    >
+                        {Math.round(tab.zoom * 100)}%
+                    </button>
+                )}
                 {meta && <span className="hidden lg:inline text-[11px] text-gray-400 truncate max-w-[160px] shrink-0" data-browser-tab-meta title={meta}>{meta}</span>}
                 <label className="flex items-center gap-1 shrink-0 text-[11px] text-gray-400" title="Picks from this tab go to this session first, and its agent may drive the tab">
                     <span className="shrink-0">For</span>
