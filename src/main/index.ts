@@ -5364,10 +5364,6 @@ app.whenReady().then(async () => {
                 }
             },
             answer: ({ checklistId, itemId, askId, text }) => {
-                const item = checklists.get(checklistId)?.items.find((entry) => entry.id === itemId)
-                if (item?.assignee?.kind !== 'bot') {
-                    return { refused: { status: 404, code: 'not_a_bot_question', message: 'No bot asked this — read the questions again.' } }
-                }
                 try {
                     controlApiService.answerChecklistItem(checklistId, itemId, text, 'phone', { itemId, ...(askId ? { askId } : {}) })
                 } catch (error) {

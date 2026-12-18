@@ -164,10 +164,15 @@ The person, 2026-12-18: 「모바일에서 bot 사용이 어려운데 관련 개
   POST, the device asked again after the body (401), no such bot 404. The event log records «opened the bot <name>».
 - **Answering.** `GET /api/phone/bots/<name>/questions` lists the bot's `needs_you` items, oldest asked first (the
   checklist panel's ask box: the question, its quick replies), masked like the chat's lines — read by watch and drive
-  alike, as the count is. `POST /api/phone/checklist-items/answer` `{ checklistId, itemId, askId?, text }` is the
+  alike, as the count is, and only from the phone page itself (another site's `Origin` or `Sec-Fetch-Site` 403, as the
+  other phone reads). `POST /api/phone/checklist-items/answer` `{ checklistId, itemId, askId?, text }` is the
   panel's answer (`ControlApiService.answerChecklistItem`, then its assignee told — `startWakeAfterAnswer`), `drive`
-  only; an item not assigned to a bot is 404 `not_a_bot_question`; a question answered or changed meanwhile is the
-  service's 409, shown on the sheet in a line.
+  only; an item not assigned to a bot the phone shows is 404 `not_a_bot_question`; a question answered or changed
+  meanwhile is the service's 409, shown on the sheet in a line. The event log records «answered <bot>'s question» on
+  the bot's session. The sheet is a history entry: Back closes it.
+- **Only the bots the Mac sidebar shows.** A bot taken off the sidebar (`hiddenBots`), or every bot while «Show
+  Bots» is off, is 404 `unknown_bot` to the questions and open routes and its items 404 to the answer route — the phone
+  reaches what the Mac person can see in the Bots section, no more.
 - **Still on the Mac.** Making a bot, Wake… with words, End session, the memory and its tidy-up, Remove from Sidebar,
   and any checklist that is not a bot's.
 

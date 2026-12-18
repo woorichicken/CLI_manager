@@ -10,10 +10,10 @@ import type { PhoneBotQuestion } from '../../src/shared/phone'
 /**
  * T660 — phone bots (decision 0009 amendment 2026-12-18, the person: 「모바일에서 bot 사용이 어려운데 관련 개선」 ·
  * 「B: 보기+깨우기+답하기」). A real PhoneServer, devices paired in a temp folder:
- *  GET /api/phone/bots/<name>/questions — watch and drive read it, masked; no cookie or a revoked device 401; no such
- *  bot 404. POST /api/phone/bots/<name>/open — drive only (watch 403), another site 403, no such bot 404, a device
+ *  GET /api/phone/bots/<name>/questions — watch and drive read it, masked; no cookie or a revoked device 401; another
+ *  site's page 403; no such bot 404. POST /api/phone/bots/<name>/open — drive only (watch 403), another site 403, no such bot 404, a device
  *  disconnected while the body is on its way opens nothing (401). POST /api/phone/checklist-items/answer — drive only,
- *  a bad body 400, the Mac's refusal (409) passed as it is. Without the Mac's side (an older main), no route.
+ *  a bad body 400, the Mac's refusal (409) passed as it is, the event log's line on the bot's session. Without the Mac's side (an older main), no route.
  */
 
 const QUESTION: PhoneBotQuestion = {
@@ -49,7 +49,7 @@ test.describe('T660 phone server: bot routes', () => {
             headers: { ...(cookie ? { cookie } : {}), origin, 'content-type': 'application/json' },
             body: typeof body === 'string' ? body : JSON.stringify(body)
         })
-    const get = (at: string, route: string, cookie?: string) => fetch(`${at}${route}`, { headers: cookie ? { cookie } : {} })
+    const get = (at: string, route: string, cookie?: string, headers: Record<string, string> = {}) => fetch(`${at}${route}`, { headers: { ...(cookie ? { cookie } : {}), ...headers } })
     const errorOf = async (res: Response): Promise<string> => ((await res.json()) as { error: string }).error
 
     const serverDeps = (data: string, withRoutes: boolean) =>
@@ -76,10 +76,10 @@ test.describe('T660 phone server: bot routes', () => {
                           opens.push(name)
                           return { sessionId: 'bot-session', status: 'resumed' }
                       },
-                      answerBotItem: (input: { itemId: string }) => {
+                      answerBotItem: (input: { itemId: string; text: string }) => {
                           if (input.itemId === 'gone') return { refused: { status: 409, code: 'not_needs_you', message: 'Item 3 is not waiting on an answer.' } }
                           answers.push(input)
-                          return { status: 'answered' }
+                          return { status: 'answered', bot: 'scout', n: 2, sessionId: input.text === 'Red' ? null : 'bot-session' }
                       }
                   }
                 : {})
@@ -113,6 +113,10 @@ test.describe('T660 phone server: bot routes', () => {
             expect(body.questions).toEqual([{ ...QUESTION, question: 'Which colour?\nkey: [REDACTED]', replies: ['Blue', '[REDACTED]'] }])
         }
         const reader = pairAs('watch', 'Reader 2')
+        // another site's page cannot read a bot's questions, as with the other phone reads
+        expect((await get(base, route, reader.cookie, { origin: 'https://evil.example' })).status).toBe(403)
+        expect((await get(base, route, reader.cookie, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+        expect((await get(base, route, reader.cookie, { 'sec-fetch-site': 'same-origin' })).status).toBe(200)
         const quiet = await get(base, '/api/phone/bots/quiet/questions', reader.cookie)
         expect(await quiet.json()).toEqual({ questions: [] })
         const none = await get(base, '/api/phone/bots/nobody/questions', reader.cookie)
@@ -175,7 +179,10 @@ test.describe('T660 phone server: bot routes', () => {
         expect(await answered.json()).toEqual({ status: 'answered' })
         const noAsk = await post(base, route, { checklistId: 'c1', itemId: 'i1', text: 'Red' }, drive.cookie)
         expect(noAsk.status).toBe(200)
+        expect(await noAsk.json()).toEqual({ status: 'answered' })
         expect(answers).toEqual([good, { checklistId: 'c1', itemId: 'i1', text: 'Red' }])
+        // the event log's line goes to the bot's session; with none, nothing is recorded against a session
+        expect(recorded.filter(([, detail]) => detail.startsWith('answered'))).toEqual([['bot-session', "answered scout's question (item #2)"]])
     })
 
     test('a device disconnected while its body is on its way opens and answers nothing (401)', async () => {

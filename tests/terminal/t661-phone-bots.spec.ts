@@ -18,6 +18,10 @@ import { claudeProjectSlug } from '../../src/main/TranscriptReader'
  * Mac meanwhile: the phone's answer is refused (409) and the sheet says so in a line. A view-only device sees the rows,
  * a tap on an asleep bot opens nothing, and the routes refuse it (403). «Show Bots» off on the Mac: no group.
  *
+ * r2 (security review): a bot taken off the Mac sidebar, or every bot while «Show Bots» is off, is 404 to the phone
+ * (questions and open); an item asked by hushed or by a plain session is 404 not_a_bot_question and stays unanswered.
+ * Back closes the question sheet; with the keyboard up (416) the answer box, send and ✕ stay above it.
+ *
  * T661_SHOTS=<dir> + T661_LABEL save the list (light and dark) and the question sheet before the checks;
  * T661_BEFORE=1 only takes the list's two captures (the old build has no group).
  */
@@ -97,6 +101,18 @@ const readConfig = (userDataDir: string): any => JSON.parse(fs.readFileSync(path
 const botSessions = (userDataDir: string, bot: string): any[] =>
     readConfig(userDataDir).workspaces.flatMap((w: any) => (w.sessions ?? []).filter((s: any) => s.bot === bot))
 
+async function metrics(cdp: CDPSession, height: number): Promise<void> {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+}
+
+/** POSTs and GETs from the phone page itself (its cookie and origin): the status and the error code */
+const fromPhone = (phone: Page, method: 'GET' | 'POST', route: string, body?: unknown): Promise<[number, string]> =>
+    phone.evaluate(async ({ method, route, body }) => {
+        const res = await fetch(route, method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) } : {})
+        const json = await res.json().catch(() => ({}))
+        return [res.status, (json as { error?: string }).error ?? ''] as [number, string]
+    }, { method, route, body })
+
 const botRow = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"]`
 const needs = (name: string) => `[data-testid="phone-bot-row"][data-bot="${name}"] ~ [data-testid="phone-bot-needs"]`
 
@@ -135,9 +151,21 @@ test('T661 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     const woke = await api('POST', '/v1/bots/awake/wake', { prompt: 'hello awake' })
     expect(woke.status).toBe(200)
     const awakeSession = woke.json.sessionId as string
-    const list = await api('POST', '/v1/checklists', { title: 'T661 trip', items: [{ text: 'Pick a colour', assignee: 'bot:sleepy' }, { text: 'Pick a day', assignee: 'bot:awake' }] })
+    const list = await api('POST', '/v1/checklists', {
+        title: 'T661 trip',
+        items: [
+            { text: 'Pick a colour', assignee: 'bot:sleepy' },
+            { text: 'Pick a day', assignee: 'bot:awake' },
+            { text: 'Hushed asks', assignee: 'bot:hushed' },
+            { text: 'A session asks', assignee: 'session:t661-person' }
+        ]
+    })
+    expect(list.status).toBe(201)
     const checklistId = list.json.checklist.id as string
+    const itemIds = (list.json.checklist.items as Array<{ id: string }>).map((item) => item.id)
     expect((await api('POST', `/v1/checklists/${checklistId}/items/1`, { ask: { text: 'Which colour for the cover?', replies: ['Blue', 'Red'] } })).status).toBe(200)
+    expect((await api('POST', `/v1/checklists/${checklistId}/items/3`, { ask: { text: 'Hushed question?' } })).status).toBe(200)
+    expect((await api('POST', `/v1/checklists/${checklistId}/items/4`, { ask: { text: 'Session question?' } })).status).toBe(200)
 
     const { phone, cdp } = await openPhone(app, `${base}/`, 't661-phone')
     if (process.env.T661_BEFORE === '1') {
@@ -168,6 +196,15 @@ test('T661 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     const groupBox = await group.boundingBox()
     const firstRow = await phone.locator('[data-testid="phone-session-row"]').first().boundingBox()
     expect(groupBox!.y + groupBox!.height).toBeLessThanOrEqual(firstRow!.y + 1)
+    // a bot the Mac sidebar does not show, and a question no bot asked: the phone reaches neither (r2)
+    expect(await fromPhone(phone, 'GET', '/api/phone/bots/hushed/questions')).toEqual([404, 'unknown_bot'])
+    expect(await fromPhone(phone, 'POST', '/api/phone/bots/hushed/open')).toEqual([404, 'unknown_bot'])
+    expect(await fromPhone(phone, 'POST', '/api/phone/checklist-items/answer', { checklistId, itemId: itemIds[2], text: 'yes' })).toEqual([404, 'not_a_bot_question'])
+    expect(await fromPhone(phone, 'POST', '/api/phone/checklist-items/answer', { checklistId, itemId: itemIds[3], text: 'yes' })).toEqual([404, 'not_a_bot_question'])
+    expect(botSessions(userDataDir, 'hushed')).toHaveLength(0)
+    const unanswered = readConfig(userDataDir).checklists.find((cl: any) => cl.id === checklistId).items
+    expect(unanswered[2].answer).toBeUndefined()
+    expect(unanswered[3].answer).toBeUndefined()
     await shot(phone, 'list-light')
     await phone.evaluate(() => localStorage.setItem('phone-theme', 'dark'))
     await phone.reload()
@@ -215,6 +252,28 @@ test('T661 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     expect(sheetBox!.y).toBeGreaterThanOrEqual(0)
     expect(sheetBox!.y + sheetBox!.height).toBeLessThanOrEqual(845)
     await shot(phone, 'questions-light')
+    // Back closes the sheet, and the page stays where it was (r2)
+    const listUrl = phone.url()
+    await phone.evaluate(() => window.history.back())
+    await expect(sheet).toHaveCount(0)
+    expect(phone.url()).toBe(listUrl)
+    await expect(phone.getByTestId('phone-bots')).toBeVisible()
+    // the keyboard up (Chrome shrinks the page to 416): the answer box and its send button stay above it (r2)
+    await tap(cdp, phone, needs('sleepy'))
+    await expect(sheet).toBeVisible()
+    await phone.getByTestId('phone-bot-answer-input').focus()
+    await metrics(cdp, 416)
+    await expect.poll(() => phone.evaluate(() => window.innerHeight)).toBe(416)
+    for (const selector of ['[data-testid="phone-bot-answer-input"]', '[data-testid="phone-bot-answer-send"]', '[data-testid="phone-bot-questions-close"]']) {
+        await expect.poll(async () => {
+            const box = await phone.locator(selector).boundingBox()
+            return !!box && box.y >= 0 && box.y + box.height <= 416
+        }, { message: `${selector} above the keyboard` }).toBe(true)
+    }
+    await shot(phone, 'questions-keyboard')
+    await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await metrics(cdp, 844)
+    await expect.poll(() => phone.evaluate(() => window.innerHeight)).toBe(844)
     await tap(cdp, phone, '[data-testid="phone-bot-reply"]')
     await expect(sheet.getByTestId('phone-bot-questions-empty')).toBeVisible({ timeout: 10_000 })
     const item = readConfig(userDataDir).checklists.find((cl: any) => cl.id === checklistId).items[0]
@@ -222,6 +281,8 @@ test('T661 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     expect(item.status).toBe('working')
     await expect(page.locator('[data-sidebar-bot="sleepy"] [data-sidebar-bot-needs]')).toHaveCount(0, { timeout: 10_000 })
     await tap(cdp, phone, '[data-testid="phone-bot-questions-close"]')
+    await expect(sheet).toHaveCount(0)
+    expect(await phone.evaluate(() => window.history.state)).not.toBe('phone-bot-questions')
     await expect(phone.locator(needs('sleepy'))).toHaveCount(0, { timeout: 10_000 })
 
     // answered on the Mac while the phone's sheet is open: the phone's answer is refused in a line
@@ -263,4 +324,6 @@ test('T661 phone: the Bots group — rows, a tap talks (an asleep bot opened onc
     // «Show Bots» off on the Mac: no group
     expect((await api('PATCH', '/v1/settings', { showBots: false })).status).toBe(200)
     await expect(phone.getByTestId('phone-bots')).toHaveCount(0, { timeout: 10_000 })
+    expect(await fromPhone(phone, 'GET', '/api/phone/bots/sleepy/questions')).toEqual([404, 'unknown_bot'])
+    expect(await fromPhone(phone, 'POST', '/api/phone/bots/sleepy/open')).toEqual([404, 'unknown_bot'])
 })

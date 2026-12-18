@@ -46,8 +46,15 @@
     color: var(--ph-fg-fca5a5);
 }
 
+.phone-bot-layer {
+    inset: auto;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--phone-visible-height, 100dvh);
+}
 .phone-bot-sheet {
-    max-height: 80dvh;
+    max-height: calc(var(--phone-visible-height, 100dvh) - 24px);
 }
 .phone-bot-sheet-head {
     display: flex;

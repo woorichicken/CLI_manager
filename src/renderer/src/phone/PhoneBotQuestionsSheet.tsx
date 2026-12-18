@@ -6,6 +6,8 @@ import { ITEM_WORK_LIMITS } from '../../../shared/bots'
 import { getJson, PhoneApiError, postJson } from './api'
 import { useSheetDrag } from './useSheetDrag'
 
+export const BOT_QUESTIONS_ENTRY = 'phone-bot-questions'
+
 const questionKey = (question: PhoneBotQuestion): string => `${question.checklistId}:${question.itemId}:${question.askId ?? ''}`
 
 export function PhoneBotQuestionsSheet({
@@ -24,8 +26,21 @@ export function PhoneBotQuestionsSheet({
     const [drafts, setDrafts] = useState<Record<string, string>>({})
     const [sending, setSending] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
-    const { sheet, scrim, grab } = useSheetDrag(onClose, sending === null)
+    const dismiss = useCallback((): void => {
+        if (window.history.state === BOT_QUESTIONS_ENTRY) window.history.back()
+        else onClose()
+    }, [onClose])
+    const { sheet, scrim, grab } = useSheetDrag(dismiss, sending === null)
     const closeButton = useRef<HTMLButtonElement>(null)
+
+    useEffect(() => {
+        if (window.history.state !== BOT_QUESTIONS_ENTRY) window.history.pushState(BOT_QUESTIONS_ENTRY, '', window.location.href)
+        const pop = (): void => {
+            if (window.history.state !== BOT_QUESTIONS_ENTRY) onClose()
+        }
+        window.addEventListener('popstate', pop)
+        return () => window.removeEventListener('popstate', pop)
+    }, [onClose])
 
     const load = useCallback(async (): Promise<void> => {
         try {
@@ -44,11 +59,11 @@ export function PhoneBotQuestionsSheet({
     useEffect(() => {
         closeButton.current?.focus()
         const key = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') onClose()
+            if (event.key === 'Escape') dismiss()
         }
         document.addEventListener('keydown', key)
         return () => document.removeEventListener('keydown', key)
-    }, [onClose])
+    }, [dismiss])
 
     const answer = async (question: PhoneBotQuestion, words: string): Promise<void> => {
         const text = words.trim()
@@ -74,8 +89,8 @@ export function PhoneBotQuestionsSheet({
     }
 
     return createPortal(
-        <div className="phone-end-layer">
-            <div ref={scrim} className="phone-end-scrim" aria-hidden="true" onClick={onClose} />
+        <div className="phone-end-layer phone-bot-layer">
+            <div ref={scrim} className="phone-end-scrim" aria-hidden="true" onClick={dismiss} />
             <section ref={sheet} className="phone-end-sheet phone-bot-sheet" role="dialog" aria-modal="true" aria-labelledby="phone-bot-sheet-title" data-testid="phone-bot-questions">
                 <div className="phone-sheet-grab phone-bot-sheet-head" {...grab}>
                     <div className="phone-sheet-handle" aria-hidden="true" />
@@ -83,7 +98,7 @@ export function PhoneBotQuestionsSheet({
                         <h2 id="phone-bot-sheet-title" className="phone-end-title">
                             <strong>{bot}</strong> asks
                         </h2>
-                        <button ref={closeButton} type="button" className="phone-bot-sheet-close" aria-label="Close" data-testid="phone-bot-questions-close" onClick={onClose}>
+                        <button ref={closeButton} type="button" className="phone-bot-sheet-close" aria-label="Close" data-testid="phone-bot-questions-close" onClick={dismiss}>
                             <X size={18} />
                         </button>
                     </div>

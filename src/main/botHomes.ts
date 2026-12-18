@@ -87,6 +87,15 @@ export function listBotNames(root: string, now = Date.now()): string[] {
     return names.filter((name) => botExists(root, name)).sort()
 }
 
+/** The bots in `root`, read only: no working folder of a creation is cleared (`listBotNames` clears them). */
+export function readBotNames(root: string): string[] {
+    try {
+        return readdirSync(root).filter((name) => botExists(root, name)).sort()
+    } catch {
+        return []
+    }
+}
+
 /** createBotHome's own working folder: `.new-<bot name>-<12 hex>`. */
 const STAGING_NAME = /^\.new-[a-z0-9][a-z0-9-]{0,31}-[0-9a-f]{12}$/
 /** A working folder this old was left by a creation that never finished (the app was killed while writing). */

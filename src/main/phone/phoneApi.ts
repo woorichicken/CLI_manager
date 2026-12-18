@@ -150,7 +150,7 @@ export interface PhoneApiDeps {
      */
     openBot?(name: string): Promise<PhoneBotOpenResponse | PhoneRefusal>
     /** The Mac checklist panel's answer to a bot's needs_you item, and the bot told of it. Absent: no answer route. */
-    answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswerResponse | PhoneRefusal
+    answerBotItem?(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal
     /** absent: no file routes (phoneFiles.ts) */
     files?: PhoneFilesDeps
     /** where the Chat saves attachments; absent: the app's (chatAttachmentRoot) */
@@ -166,6 +166,13 @@ export interface PhoneApiDeps {
 /** What the Control API said no with (its status, code and words), passed to the phone as they are. */
 export interface PhoneRefusal {
     refused: { status: number; code: string; message: string }
+}
+
+/** An answer the Mac kept: the bot it was for, and that bot's session when it has one (the event log's line goes there). */
+export interface PhoneBotAnswered extends PhoneBotAnswerResponse {
+    bot: string
+    n: number
+    sessionId: string | null
 }
 
 function refuseRevoked(res: http.ServerResponse): void {
@@ -446,6 +453,10 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
 
     const botRoute = /^\/api\/phone\/bots\/([^/]+)\/(questions|open)$/.exec(path)
     if (botRoute && botRoute[2] === 'questions' && method === 'GET' && deps.botQuestions) {
+        if (!askedByThePage(req)) {
+            send(res, 403, { error: 'cross_site' })
+            return
+        }
         const name = decodedSegment(botRoute[1])
         const questions = name === null ? null : deps.botQuestions(name)
         if (!deps.stillAllowed()) return refuseRevoked(res)
@@ -499,7 +510,11 @@ export async function handlePhoneApi(req: http.IncomingMessage, res: http.Server
             send(res, answered.refused.status, { error: answered.refused.code, message: answered.refused.message })
             return
         }
-        send(res, 200, answered)
+        const detail = `answered ${answered.bot}'s question (item #${answered.n})`
+        if (answered.sessionId) deps.recordPhoneInput(answered.sessionId, detail)
+        else console.log(`[phone] ${detail}`)
+        const reply: PhoneBotAnswerResponse = { status: answered.status }
+        send(res, 200, reply)
         return
     }
 

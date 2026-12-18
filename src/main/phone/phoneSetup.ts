@@ -24,7 +24,7 @@ import { groupBySessionFolder, orderForAllSessions, sessionsInSidebarOrder, type
 import { sessionForestFor, unlistedSessionIds } from '../../renderer/src/utils/relatedSessions'
 import { botItems, botOwnSession, needsYouCount, needsYouRows, sidebarBots } from '../../renderer/src/utils/bots'
 import type { BotView } from '../../shared/bots'
-import type { PhoneRefusal } from './phoneApi'
+import type { PhoneBotAnswered, PhoneRefusal } from './phoneApi'
 import { workspacesInLoadOrder } from '../workspaceLoadOrder'
 import { PhoneDevices } from './PhoneDevices'
 import { dockHostFiles, dockLocation, PhoneDock } from './phoneDock'
@@ -113,6 +113,9 @@ export interface PhoneBotsDeps {
     answer(input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswerResponse | PhoneRefusal
 }
 
+const NOT_A_BOT_QUESTION: PhoneRefusal = { refused: { status: 404, code: 'not_a_bot_question', message: 'No bot on the phone asked this — read the questions again.' } }
+const UNKNOWN_BOT = (name: string): PhoneRefusal => ({ refused: { status: 404, code: 'unknown_bot', message: `No bot ${name} on the phone.` } })
+
 export interface PhoneSetup {
     server: PhoneServer
     /** apply the saved setting at startup */
@@ -174,6 +177,10 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         const seen = new Set(listed.map((entry) => entry.session.id))
         return [...listed, ...loadOrder.filter((entry) => !seen.has(entry.session.id))]
     }
+
+    const shownBots = (settings = deps.store.get('settings') as UserSettings | undefined) =>
+        deps.bots && botsShown(settings) ? sidebarBots(deps.bots.homes(), hiddenBotNames(settings)) : []
+    const shownBotNames = (): string[] => shownBots().map((bot) => bot.name)
 
     const listSessions = (): PhoneSessionsResponse => {
         const dots = new Map(poller.snapshot().changes.map((c) => [c.sessionId, c]))
@@ -243,8 +250,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         let bots: PhoneBot[] | undefined
         if (deps.bots && botsShown(settings)) {
             const items = botItems(deps.bots.checklists())
-            const shownBots = sidebarBots(deps.bots.homes(), hiddenBotNames(settings))
-            bots = shownBots.map((bot): PhoneBot => {
+            bots = shownBots(settings).map((bot): PhoneBot => {
                 const own = botOwnSession(bot, all)
                 const needsYou = needsYouCount(items, bot.name)
                 if (!own) return { name: bot.name, sessionId: null, needsYou }
@@ -272,8 +278,22 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         }
     }
     const sessionExists = (id: string): boolean => findSession(id) !== null
+    const openBot = async (name: string): Promise<PhoneBotOpenResponse | PhoneRefusal> =>
+        deps.bots && shownBotNames().includes(name) ? deps.bots.open(name) : UNKNOWN_BOT(name)
+    const answerBotItem = (input: { checklistId: string; itemId: string; askId?: string; text: string }): PhoneBotAnswered | PhoneRefusal => {
+        if (!deps.bots) return NOT_A_BOT_QUESTION
+        const checklist = deps.bots.checklists().find((entry) => entry.id === input.checklistId)
+        const index = checklist?.items.findIndex((entry) => entry.id === input.itemId) ?? -1
+        const assignee = index >= 0 ? checklist!.items[index].assignee : undefined
+        if (assignee?.kind !== 'bot' || !shownBotNames().includes(assignee.name)) return NOT_A_BOT_QUESTION
+        const answered = deps.bots.answer(input)
+        if ('refused' in answered) return answered
+        const own = deps.bots.homes().find((bot) => bot.name === assignee.name)
+        const session = own ? botOwnSession(own, workspaces()) : null
+        return { ...answered, bot: assignee.name, n: index + 1, sessionId: session?.session.id ?? null }
+    }
     const botQuestions = (name: string): PhoneBotQuestion[] | null => {
-        if (!deps.bots || !deps.bots.homes().some((bot) => bot.name === name)) return null
+        if (!deps.bots || !shownBotNames().includes(name)) return null
         const checklists = deps.bots.checklists()
         const asks = new Map<string, Checklist['items'][number]['ask']>(checklists.flatMap((checklist) => checklist.items.map((item) => [`${checklist.id}:${item.id}`, item.ask] as const)))
         return needsYouRows(checklists)
@@ -372,7 +392,7 @@ export function setupPhone(deps: PhoneSetupDeps): PhoneSetup {
         ...(deps.endSession ? { endSession: deps.endSession } : {}),
         ...(deps.pinSession ? { pinSession: deps.pinSession } : {}),
         ...(deps.moveSessionToFolder ? { moveSessionToFolder: deps.moveSessionToFolder } : {}),
-        ...(deps.bots ? { botQuestions, openBot: deps.bots.open, answerBotItem: deps.bots.answer } : {}),
+        ...(deps.bots ? { botQuestions, openBot, answerBotItem } : {}),
         dock,
         conversation: deps.conversation,
         saveAttachment: (name, bytes) => saveChatAttachment(join(os.tmpdir(), 'climanager-chat'), name, bytes),

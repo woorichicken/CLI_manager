@@ -2,7 +2,7 @@ import { BOT_SESSION_FROM_ROW_CODE, BOT_SESSION_FROM_ROW_MESSAGE, assigneeKey, b
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
 import { ControlApiError } from './ControlApiService'
-import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotCommand, readBotSession, writeBotSession } from './botHomes'
+import { botExists, botHome, createBotHome, listBotNames, listIncompleteHomes, readBotNames, readBotCommand, readBotSession, writeBotSession } from './botHomes'
 import { botMemoryView, botTidyDraftPrint, tidyBotMemory, tidyRunState, undoBotMemoryTidy, type BotTidyInput, type BotTidyResult, type BotUndoResult } from './botMemory'
 import type { BotMemoryView, BotTidyDraftPrint } from '../shared/botMemoryTidy'
 import type { ChecklistAssignee } from '../shared/types'
@@ -284,13 +284,10 @@ export class BotService {
         return { root, bots, incomplete: listIncompleteHomes(root) }
     }
 
-    /**
-     * The bots and their homes, without reading their memory — the phone list's Bots group, read on each list poll.
-     * Takes no mark off (`list` does): a read of the phone changes nothing on the Mac.
-     */
+    /** The bots and their homes, read only — no memory read, no mark taken off, no working folder cleared. */
     homes(): Array<Pick<BotView, 'name' | 'home' | 'homeWorkspacePaths'>> {
         const root = this.deps.root()
-        const names = listBotNames(root)
+        const names = readBotNames(root)
         if (names.length === 0) return []
         const paths = this.deps.listing?.().homeWorkspacePaths ?? ((home: string) => this.deps.homeWorkspacePaths?.(home) ?? [])
         return names.map((name) => {
