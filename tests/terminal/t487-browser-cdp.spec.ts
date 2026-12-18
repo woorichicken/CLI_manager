@@ -125,7 +125,7 @@ function fakeGuest(host: object): any {
     Object.assign(guest, {
         isDestroyed: () => false, getType: () => 'webview', hostWebContents: host,
         getTitle: () => '', getURL: () => 'http://127.0.0.1/', isLoading: () => false,
-        setWindowOpenHandler: () => undefined, close: () => undefined,
+        setWindowOpenHandler: () => undefined, close: () => undefined, getZoomFactor: () => 1, setZoomFactor: () => undefined,
         executeJavaScriptInIsolatedWorld: async () => { throw new Error('the page was asked although the hold was lost') }
     })
     return guest

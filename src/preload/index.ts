@@ -3,7 +3,7 @@ import type { LocalClaudeAccountView } from '../shared/localClaudeAccount'
 import type { RemoteConnectionInfo, RemoteConversation } from '../shared/remoteSession'
 import type { RemoteHost, RemoteHostCheckResult, RemoteHostInput, RemoteHostSaveResult } from '../shared/remoteHosts'
 import { electronAPI } from '@electron-toolkit/preload'
-import type { BrowserState, BrowserWindowApi } from '../shared/browser'
+import type { BrowserState, BrowserWindowApi, BrowserZoomKey } from '../shared/browser'
 import { Workspace, TerminalSession, UserSettings, IPCResult, SystemInfo, StatusCommandResult, LOOP_CHANNELS, LoopState, LoopSession, LoopDetectionConfig, LoopUpdatePayload, UsageSnapshot, AgentStatusUpdate, HookInstallState, HookIntegrationSettings, UsageAlertSettings, DiffBase, DiffSummary, FileDiff, SessionStatus, AgentStatusSource, ControlApiSettings, ControlApiState, ControlApiSessionEvent, SessionRelation, SessionFolder, SessionPeek, InboxRequest, NoticeView, NoticeDraft, NoticeCallResult, Checklist, TerminalAttachResult, FeedbackRelayRequest, FeedbackRelayResponse, FeedbackTerminalContext, SessionScreenStatusMessage, SESSION_SCREEN_STATUS_CHANNEL, AppPageTabWithStatus, APP_PAGE_TAB_OPEN_CHANNEL, SETTINGS_CHANGED_CHANNEL, type SettingsChangedEvent } from '../shared/types'
 import { CRON_CHANNELS, CronInput, CronOpenTerminal, CronRun, CronState, CronView } from '../shared/autocron'
 import type { AgentConversationList, AgentConversationConnectInput, AgentConversationConnectResult, AgentConversationFailure, AttachResult, BackgroundTaskList, ChatCommand, ChatForkRequest, ChatForkResult, ChatThread, ChatThreadEntry, ChatSendOptions, ChatSendResult, DraftFromTerminalResult, DraftToTerminalResult, RemoteFileResult, ConversationSnapshot, InterruptResult, PromptAnswer, PromptAnswerResult } from '../shared/conversation'
@@ -39,6 +39,12 @@ const browser: BrowserWindowApi = {
     attach: (id, webContentsId) => ipcRenderer.invoke('browser-attach', id, webContentsId),
     pick: (id) => ipcRenderer.invoke('browser-pick', id),
     cancelPick: (id) => ipcRenderer.invoke('browser-cancel-pick', id),
+    zoom: (id, factor) => ipcRenderer.invoke('browser-zoom', id, factor),
+    onZoomKey: (listener) => {
+        const wrapped = (_event: Electron.IpcRendererEvent, request: BrowserZoomKey): void => listener(request)
+        ipcRenderer.on('browser-zoom-key', wrapped)
+        return () => ipcRenderer.removeListener('browser-zoom-key', wrapped)
+    },
     cookieSources: () => ipcRenderer.invoke('browser-cookie-sources'),
     importCookies: (sourceId, domains) => ipcRenderer.invoke('browser-import-cookies', sourceId, domains),
     clearCookies: () => ipcRenderer.invoke('browser-clear-cookies')
