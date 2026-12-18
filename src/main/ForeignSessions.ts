@@ -1,5 +1,6 @@
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import type { TerminalSession, Workspace } from '../shared/types'
+import { openersToRelate } from './SessionRelations'
 
 /** The session folder another Mac's sessions are shown in. */
 export const FOREIGN_SESSIONS_FOLDER = 'From other Macs'
@@ -48,6 +49,8 @@ export interface ForeignSessionsDeps {
     list(): Promise<PtyDaemonTerminalInfo[] | null>
     open(info: PtyDaemonTerminalInfo): Promise<void>
     close(sessionId: string): void
+    /** `openerId` opened `sessionId` on the other Mac and both are sessions here: put them in a relation. */
+    relateOpener?(openerId: string, sessionId: string): void
     /** The switch changed: the daemon is kept up while it is on. */
     onEnabled?(enabled: boolean): void
     pollMs?: number
@@ -61,6 +64,7 @@ export class ForeignSessions {
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking = false
     private readonly dropping = new Set<string>()
+    private readonly related = new Set<string>()
 
     constructor(private readonly deps: ForeignSessionsDeps) {}
 
@@ -126,10 +130,20 @@ export class ForeignSessions {
                 if (!this.settings().enabled) break
                 await this.deps.open(info).catch((error) => console.warn('[foreign-sessions] could not show', info.id, error))
             }
+            this.relateOpeners(live.filter((t) => t.meta?.from))
         } catch (error) {
             console.warn('[foreign-sessions] look-around failed:', error)
         } finally {
             this.ticking = false
+        }
+    }
+
+    private relateOpeners(live: PtyDaemonTerminalInfo[]): void {
+        if (!this.deps.relateOpener) return
+        const here = new Set(this.sessions().map((s) => s.id))
+        for (const { openerId, sessionId } of openersToRelate(live, here, this.related)) {
+            this.deps.relateOpener(openerId, sessionId)
+            this.related.add(sessionId)
         }
     }
 

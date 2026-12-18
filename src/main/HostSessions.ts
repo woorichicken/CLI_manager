@@ -1,6 +1,7 @@
 import type { PtyDaemonTerminalInfo } from './ptyDaemon/protocol'
 import { remoteHostDestination, type RemoteHost } from '../shared/remoteHosts'
 import type { TerminalSession, Workspace } from '../shared/types'
+import { openersToRelate } from './SessionRelations'
 
 export const HOST_SESSIONS_POLL_MS = 10_000
 /** Dismissed ids kept at most per host — older ones go first (their ptys ended long ago). */
@@ -77,6 +78,8 @@ export interface HostSessionsDeps {
     list(target: string): Promise<PtyDaemonTerminalInfo[] | null>
     open(info: PtyDaemonTerminalInfo, host: HostSessionsHost): Promise<void>
     close(sessionId: string): void
+    /** `openerId` opened `sessionId` on the host and both are sessions here: put them in a relation. */
+    relateOpener?(openerId: string, sessionId: string): void
     pollMs?: number
 }
 
@@ -89,6 +92,7 @@ export class HostSessions {
     private timer: ReturnType<typeof setInterval> | null = null
     private ticking = false
     private readonly dropping = new Set<string>()
+    private readonly related = new Set<string>()
 
     constructor(private readonly deps: HostSessionsDeps) {}
 
@@ -147,11 +151,21 @@ export class HostSessions {
                 for (const info of plan.adopt) {
                     await this.deps.open(info, host).catch((error) => console.warn('[host-sessions] could not show', info.id, error))
                 }
+                this.relateOpeners(live.filter((t) => t.hostOwn && !t.meta?.from))
             }
         } catch (error) {
             console.warn('[host-sessions] look-around failed:', error)
         } finally {
             this.ticking = false
+        }
+    }
+
+    private relateOpeners(live: PtyDaemonTerminalInfo[]): void {
+        if (!this.deps.relateOpener) return
+        const here = new Set(this.sessions().map((s) => s.id))
+        for (const { openerId, sessionId } of openersToRelate(live, here, this.related)) {
+            this.deps.relateOpener(openerId, sessionId)
+            this.related.add(sessionId)
         }
     }
 

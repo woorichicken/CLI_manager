@@ -1,5 +1,5 @@
-import { SessionRelation, SessionRelationAnchor, SessionRelationKind } from '../shared/types'
-import { splitTreeRelations } from '../renderer/src/utils/relatedSessions'
+import { SessionRelation, SessionRelationAnchor, SessionRelationKind, Workspace } from '../shared/types'
+import { splitTreeRelations, wouldMakeLoop } from '../renderer/src/utils/relatedSessions'
 
 export const SESSION_RELATIONS_KEY = 'sessionRelations'
 export const SESSION_RELATIONS_CHANNEL = 'session-relations'
@@ -12,6 +12,27 @@ export interface RelationStore {
 
 function samePair(relation: SessionRelation, a: string, b: string): boolean {
     return (relation.from === a && relation.to === b) || (relation.from === b && relation.to === a)
+}
+
+/** A pty another Mac shows: its id, whether it ended, and the session that opened it (decision 0024). */
+export interface OpenedElsewhere {
+    id: string
+    exited?: unknown
+    meta?: { openedBy?: { id: string } }
+}
+
+/**
+ * The ptys whose opener (`meta.openedBy`) is another session here, both shown here, and not related yet this run
+ * (`done`) — so the session is drawn under the one that opened it (decision 0024, 2026-12-18).
+ */
+export function openersToRelate(live: OpenedElsewhere[], here: ReadonlySet<string>, done: ReadonlySet<string>): { openerId: string; sessionId: string }[] {
+    const pairs: { openerId: string; sessionId: string }[] = []
+    for (const info of live) {
+        const openerId = info.meta?.openedBy?.id
+        if (!openerId || openerId === info.id || info.exited || done.has(info.id) || !here.has(info.id) || !here.has(openerId)) continue
+        pairs.push({ openerId, sessionId: info.id })
+    }
+    return pairs
 }
 
 /**
@@ -39,16 +60,34 @@ export class SessionRelations {
     }
 
     /**
+     * `from` opened `to` on another Mac, read from the pty's `meta.openedBy` (decision 0024): shown here as an
+     * `opened` pair marked `other-mac`. Only when nothing is recorded for the pair — a pair the person removed, or the
+     * API took apart, stays so, and a pair already shown, in either direction, is left as it is — and when it would not
+     * close a loop in the tree (as the relation API refuses one).
+     */
+    recordOpenedElsewhere(from: string, to: string, workspaces: Workspace[], now = Date.now()): 'added' | 'exists' | 'removed' | 'self' | 'would_loop' {
+        if (from === to) return 'self'
+        const all = this.all()
+        const existing = all.find((r) => samePair(r, from, to))
+        if (existing?.dismissed) return 'removed'
+        if (existing) return 'exists'
+        if (wouldMakeLoop(all.filter((r) => !r.dismissed), from, to, workspaces)) return 'would_loop'
+        this.save([...all, { from, to, kind: 'opened', at: now, source: 'other-mac' }])
+        return 'added'
+    }
+
+    /**
      * `parent` takes `child` under it through the relation API (decision 0020) — an agent saying so on
      * purpose, where typing into a session used to say it by accident. Stored like a hand-added pair
      * (`manual`, parent first) so the tree treats both alike. A pair already shown, in either direction,
      * is left as it is; a pair the person removed stays removed — the API cannot overrule their hand.
      */
     addFromApi(parent: string, child: string, now = Date.now()): 'added' | 'exists' | 'removed_by_user' {
-        const existing = this.all().find((r) => samePair(r, parent, child))
-        if (existing?.dismissed) return 'removed_by_user'
-        if (existing) return 'exists'
-        this.save([...this.all(), { from: parent, to: child, kind: 'manual', at: now, source: 'api' }])
+        const all = this.all()
+        const existing = all.find((r) => samePair(r, parent, child))
+        if (existing?.dismissed && existing.source !== 'other-mac') return 'removed_by_user'
+        if (existing && !existing.dismissed) return 'exists'
+        this.save([...all.filter((r) => r !== existing), { from: parent, to: child, kind: 'manual', at: now, source: 'api' }])
         return 'added'
     }
 
@@ -57,6 +96,7 @@ export class SessionRelations {
      * `opened` pair from an API open, an old `connected` pair, a pair the API added. A pair the person dragged
      * in and a reply thread (a fork's anchored pair) are theirs: refused. The record goes with no marker, so
      * the API can add it again; a pair the person removed is not shown, so there is nothing to take apart.
+     * A pair read from another Mac (`other-mac`) stays, `dismissed`: the next look at that Mac does not bring it back.
      */
     deleteFromApi(a: string, b: string): 'removed' | 'none' | 'added_by_user' | 'reply_thread' {
         const all = this.all()
@@ -64,7 +104,8 @@ export class SessionRelations {
         if (!shown) return 'none'
         if (shown.anchor || shown.fromReplyThread) return 'reply_thread'
         if (shown.kind === 'manual' && shown.source !== 'api') return 'added_by_user'
-        this.save(all.filter((r) => r !== shown))
+        if (shown.source === 'other-mac') this.save(all.map((r) => (r === shown ? { ...r, dismissed: true } : r)))
+        else this.save(all.filter((r) => r !== shown))
         return 'removed'
     }
 
@@ -84,6 +125,7 @@ export class SessionRelations {
             if (!samePair(r, a, b) || r.dismissed) return r
             changed = true
             const { anchor: _anchor, ...relation } = r
+            if (relation.source === 'other-mac') delete relation.source
             return { ...relation, dismissed: true }
         })
         if (changed) this.save(next)

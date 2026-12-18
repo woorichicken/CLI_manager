@@ -969,6 +969,9 @@ const foreignSessions = new ForeignSessions({
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
     },
+    relateOpener: (openerId, sessionId) => {
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
+    },
     onEnabled: (enabled) => {
         terminalManager.setDaemonHostsOthers(enabled)
         // two apps on one daemon would both take these over (followup8 #8)
@@ -1001,6 +1004,9 @@ const hostSessions = new HostSessions({
     },
     close: (sessionId) => {
         controlApiService.closeSession(sessionId)
+    },
+    relateOpener: (openerId, sessionId) => {
+        sessionRelations.recordOpenedElsewhere(openerId, sessionId, (store.get('workspaces') as Workspace[] | undefined) ?? [])
     }
 })
 terminalManager.setLocalClaudeAccount((id) => localClaudeAccountFor(sessionById(id), localClaudeAccount.current()))
