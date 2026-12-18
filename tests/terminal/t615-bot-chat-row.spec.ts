@@ -355,7 +355,7 @@ test.describe('T615 a bot is one row you talk to', () => {
         fs.mkdirSync(botsRoot, { recursive: true })
         expect(createBotHome(botsRoot, { name: 'hid' }).ok).toBe(true)
         const seeded = [
-            { id: 'ws-1', name: 'T615RWS', path: person, sessions: [{ id: 't615r-person', name: 'Person' }] },
+            { id: 'ws-1', name: 'T615RWS', path: person, sessions: [{ id: 't615r-person', name: 'Person' }, { id: 't615r-other', name: 'Other' }] },
             { id: 'ws-hid', name: 'hid', path: botHome('hid'), sessions: [{ id: 'hid-plain', name: 'Plain' }, { id: 'hid-own', name: 'hid', bot: 'hid', hidden: true }] }
         ]
         const env = { CLIMANAGER_HOME: home, CLAUDE_CONFIG_DIR: claudeDir, ...fake.env }
@@ -419,6 +419,8 @@ test.describe('T615 a bot is one row you talk to', () => {
         expect((await api('POST', '/v1/bots', { name: '123' })).status).toBe(201)
         const ipc = await page.evaluate(() => (window as unknown as { api: { openBot: (name: unknown) => Promise<{ ok: boolean; message?: string }> } }).api.openBot(123))
         expect.soft(ipc).toEqual({ ok: false, message: 'name must be a string.' })
+        const undo = await page.evaluate(() => (window as unknown as { api: { undoBotMemoryTidy: (name: unknown) => Promise<{ ok: boolean; message?: string }> } }).api.undoBotMemoryTidy(123))
+        expect.soft(undo).toEqual({ ok: false, message: 'name must be a string.' })
         await page.waitForTimeout(500)
         expect.soft(sessionsOf(c.userDataDir).some((s) => s.bot === '123')).toBe(false)
 
@@ -428,18 +430,40 @@ test.describe('T615 a bot is one row you talk to', () => {
             const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
             const original = handlers.get('open-bot')!
             ;(globalThis as Record<string, unknown>).__t615OpenBot = original
+            ;(globalThis as Record<string, unknown>).__t615OpensDone = 0
             handlers.set('open-bot', async (...args: unknown[]) => {
                 await new Promise((resolve) => setTimeout(resolve, 2500))
-                return original(...args)
+                try {
+                    return await original(...args)
+                } finally {
+                    ;(globalThis as unknown as Record<string, number>).__t615OpensDone++
+                }
             })
         })
+        const opensDone = (): Promise<number> => c.app.evaluate(() => (globalThis as unknown as Record<string, number>).__t615OpensDone)
         expect((await api('POST', '/v1/sessions/hid-own/focus')).status).toBe(200)
         await expect.poll(visibleSession).toBe('hid-own')
         await press('slow').click()
         await personRow().click()
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(1)
         await expect(row('slow')).toHaveAttribute('data-state', 'awake', { timeout: 30_000 })
-        await page.waitForTimeout(1500)
+        await page.waitForTimeout(1000)
         expect.soft(await visibleSession()).toBe('t615r-person')
+        // round 2, 2: while the open is on its way the person goes to another session and back — still their choice
+        await press('slow').click()
+        await page.locator('[data-session-item="t615r-other"]').click()
+        await expect.poll(visibleSession).toBe('t615r-other')
+        await personRow().click()
+        await expect.poll(visibleSession).toBe('t615r-person')
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(2)
+        await page.waitForTimeout(1000)
+        expect.soft(await visibleSession()).toBe('t615r-person')
+        // round 2, 1–2: bot rows A → B → A quickly — the last press wins, whatever ends first
+        await press('slow').click()
+        await press('hid').click()
+        await press('slow').click()
+        await expect.poll(opensDone, { timeout: 30_000 }).toBe(5)
+        await expect.poll(visibleSession, { timeout: 10_000 }).toBe(botSession('slow').id).catch(softly)
         await c.app.evaluate(({ ipcMain }) => {
             const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, unknown> })._invokeHandlers
             handlers.set('open-bot', (globalThis as Record<string, unknown>).__t615OpenBot)
@@ -493,7 +517,8 @@ test.describe('T615 a bot is one row you talk to', () => {
         await page.waitForTimeout(1500)
         expect((await api('POST', `/v1/sessions/${second.id}/input`, { text: 'exit', submit: true })).status).toBe(200)
         await page.waitForTimeout(1500)
-        await personRow().click()
+        // round 2, 1: the exited session is the one on screen when its row is pressed
+        expect(await visibleSession()).toBe(second.id)
         await press('once').click()
         await expect.poll(() => botSession('once')?.id ?? '', { timeout: 30_000 }).not.toBe(second.id).catch(softly)
         const third = botSession('once')

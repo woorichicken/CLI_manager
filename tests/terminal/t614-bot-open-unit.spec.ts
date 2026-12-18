@@ -295,6 +295,10 @@ interface Lane {
     /** Enters to lose before one takes (the line stays in the box). */
     loseEnters: { value: number }
     stored(): TerminalSession
+    /** Empties the input box (a person deleting what was left there). */
+    clearBox(): void
+    /** Whether the conversation holds the person's words — what ConversationService.holdsPersonWords reads. */
+    started: { value: () => boolean }
 }
 
 /** The real ControlApiService typing lane over a fake terminal: a line typed, Enter submits it and empties the box. */
@@ -335,10 +339,12 @@ function lane(sessionExtra: Partial<TerminalSession>, bots?: () => BotService): 
         { get: (target, key) => (key in target ? (target as Record<string | symbol, unknown>)[key] : () => false) }
     )
     const quiet = new Proxy({}, { get: () => () => false })
+    const started = { value: (): boolean => false }
     const api = new ControlApiService({
         store: { get: (key: string) => data[key], set: (key: string, value: unknown) => void (data[key] = value) },
         terminals,
         mirror,
+        botConversationStarted: () => started.value(),
         broadcast: () => {},
         hookStatus: () => null,
         relations: quiet,
@@ -348,7 +354,7 @@ function lane(sessionExtra: Partial<TerminalSession>, bots?: () => BotService): 
         ...(bots ? { bots } : {})
     } as unknown as ControlApiDeps)
     const stored = (): TerminalSession => (data.workspaces as Workspace[])[0].sessions[0]
-    return { api, data, submitted, loseEnters, stored }
+    return { api, data, submitted, loseEnters, stored, clearBox: () => void (line = ''), started }
 }
 
 interface ChatSetup {
@@ -360,7 +366,7 @@ interface ChatSetup {
 }
 
 /** A bot session 'bot' of «ops» in its home; `owed` — a new conversation (TerminalSession.botPreamble). */
-async function chatSetup(options: { owed?: boolean; transcript?: Array<{ role: 'user' | 'assistant'; text: string }>; linked?: boolean; bots?: () => BotService } = {}): Promise<ChatSetup> {
+async function chatSetup(options: { owed?: boolean; transcript?: Array<{ role: 'user' | 'assistant'; text: string }>; linked?: boolean; bots?: () => BotService; forkedAt?: number } = {}): Promise<ChatSetup> {
     const home = tempDir()
     const cwd = path.join(home, 'ops')
     fs.mkdirSync(cwd, { recursive: true })
@@ -396,9 +402,11 @@ async function chatSetup(options: { owed?: boolean; transcript?: Array<{ role: '
         writeInput: () => undefined,
         type: (id, value, allowed, agent, typeOptions) => it.api.typeForChat(id, value, allowed, agent, typeOptions),
         onChange: () => undefined,
-        clearBotPreamble: (id) => it.api.clearBotPreamble(id)
+        ...(options.forkedAt !== undefined ? { threadForkedAt: () => options.forkedAt! } : {})
     }
-    return { service: new ConversationService(deps), typed: it.submitted, deps, lane: it }
+    const service = new ConversationService(deps)
+    it.started.value = () => service.holdsPersonWords('bot')
+    return { service, typed: it.submitted, deps, lane: it }
 }
 
 test.describe('T614 the preamble goes once per new conversation, on the first message typed', () => {
@@ -418,20 +426,65 @@ test.describe('T614 the preamble goes once per new conversation, on the first me
         expect(typed).toEqual(['/model sonnet', '!ls', withBotPreamble('ops', 'start')])
     })
 
-    test('refused before typing, or typed and not submitted: the mark is given back', async () => {
+    test('refused before typing, or typed and not submitted: still owed — the next message carries it, once', async () => {
         const { lane: it } = await chatSetup()
         await expect(it.api.sendInput('bot', { text: 'go', submit: true, botPreamble: true, stillWanted: () => false })).rejects.toMatchObject({ code: 'superseded' })
         expect(it.stored().botPreamble).toBe(true)
-        // refused after the preamble was put in front (the device lost access as it typed): given back
+        // refused after the preamble was put in front (the device lost access as it typed)
         await expect(it.api.typeForChat('bot', 'go', () => false, undefined, { botPreamble: true })).rejects.toMatchObject({ code: 'revoked' })
         expect(it.stored().botPreamble).toBe(true)
         expect(it.submitted).toEqual([])
+        expect(await it.api.typeForChat('bot', 'go', undefined, undefined, { botPreamble: true })).toBe(true)
+        expect(await it.api.typeForChat('bot', 'more', undefined, undefined, { botPreamble: true })).toBe(true)
+        expect(it.submitted).toEqual([withBotPreamble('ops', 'go'), 'more'])
+        expect(it.stored().botPreamble).toBeUndefined()
 
-        it.loseEnters.value = 99
-        const left = await it.api.sendInput('bot', { text: 'go', submit: true, botPreamble: true })
-        expect(left.submitted).toBe(false)
-        expect(it.stored().botPreamble).toBe(true)
-        it.loseEnters.value = 0
+        const left = await chatSetup()
+        left.lane.loseEnters.value = 99
+        expect((await left.lane.api.sendInput('bot', { text: 'go', submit: true, botPreamble: true })).submitted).toBe(false)
+        expect(left.lane.stored().botPreamble).toBe(true)
+        left.lane.loseEnters.value = 0
+        left.lane.clearBox()
+        expect(await left.lane.api.typeForChat('bot', 'go', undefined, undefined, { botPreamble: true })).toBe(true)
+        expect(left.lane.submitted).toEqual([withBotPreamble('ops', 'go')])
+    })
+
+    test('the session closed before the message was seen submitted: the stored mark stays, no session.json', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        const chat = await chatSetup({ bots: () => h.bots })
+        const stored = chat.lane.stored()
+        stored.cliSessionId = CONVERSATION
+        const typing = chat.lane.api.typeForChat('bot', 'go', undefined, undefined, { botPreamble: true })
+        await new Promise((r) => setTimeout(r, 20))
+        // what closing does: the session leaves the store and its conversation is noted in the home
+        ;(chat.lane.data.workspaces as Workspace[])[0].sessions = []
+        h.bots.noteSession(stored)
+        await typing.catch(() => undefined)
+        expect(stored.botPreamble).toBe(true)
+        expect(fs.existsSync(path.join(h.root, 'ops', '.climanager', 'session.json'))).toBe(false)
+    })
+
+    test('the first message went from the terminal, then a wake: the wake carries no preamble, the mark goes, the conversation is kept', async () => {
+        const h = harness()
+        createBotHome(h.root, { name: 'ops' })
+        const chat = await chatSetup({ bots: () => h.bots, transcript: [{ role: 'user', text: 'typed in the terminal' }, { role: 'assistant', text: 'ok' }] })
+        expect(chat.lane.stored().botPreamble).toBe(true)
+        await chat.lane.api.sendInput('bot', { text: 'look at the queue', submit: true, refuseDraft: true, botPreamble: true })
+        expect(chat.typed).toEqual(['look at the queue'])
+        expect(chat.lane.stored().botPreamble).toBeUndefined()
+        expect(JSON.parse(fs.readFileSync(path.join(h.root, 'ops', '.climanager', 'session.json'), 'utf8'))).toMatchObject({ conversationId: CONVERSATION })
+    })
+
+    test('a bot session that is a reply thread: its first message has the brief, unless the preamble goes in its place', async () => {
+        const thread = await chatSetup({ owed: false, forkedAt: 1 })
+        await thread.service.send('bot', 'check the list')
+        await thread.service.send('bot', 'and then')
+        expect(thread.typed).toEqual([withThreadBrief('check the list'), 'and then'])
+
+        const owing = await chatSetup({ forkedAt: 1 })
+        await owing.service.send('bot', 'check the list')
+        expect(owing.typed).toEqual([withBotPreamble('ops', 'check the list')])
     })
 
     test('too long with the preamble: refused with how much to cut, nothing typed, still owed', async () => {
@@ -564,5 +617,9 @@ test.describe('T614 ⌘[ ] in the Bots section', () => {
         const steps = withBotHomesAsRows(listed, bots, all)
         expect(steps.map((w) => [w.id, w.sessions.map((x) => x.id)])).toEqual([['p', ['p-1']], ['z', ['z-own']]])
         expect(withBotHomesAsRows(listed, [], all)).toEqual(listed)
+        // an old session marked for the bot outside its home stays its own workspace's: not doubled, the home no step
+        const outside = listed.map((w) => (w.id === 'p' ? { ...w, sessions: [session('p-1'), session('p-old', { bot: 'zeta' })] } : w))
+        expect(withBotHomesAsRows(outside, bots, outside).map((w) => [w.id, w.sessions.map((x) => x.id)])).toEqual([['p', ['p-1', 'p-old']]])
+        expect(botRowOfSession('p-old', bots, outside)).toBeNull()
     })
 })

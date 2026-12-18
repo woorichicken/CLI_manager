@@ -97,7 +97,7 @@ test.describe('bot homes', () => {
         // the Home workspace is no home: its sessions are no «other sessions in this home»; the bot's own is its row
         const withOwn = [ws('home', '/b/scribe', { isHome: true }, [session('h1'), session('mine', { bot: 'scribe' })])]
         expect(otherHomeSessions(bot('scribe', '/b/scribe'), withOwn)).toEqual([])
-        expect(botOwnSession('scribe', withOwn)?.session.id).toBe('mine')
+        expect(botOwnSession(bot('scribe', '/b/scribe'), withOwn)?.session.id).toBe('mine')
     })
 
     test('a home\'s worktrees go with it: out of the folders, under the bot, after the home (review 4)', () => {
@@ -170,14 +170,16 @@ test.describe('bot homes', () => {
         expect(applySettingsPatch(undefined, { hiddenBots: withHiddenBot(full.slice(1), 'new', true) }).ok).toBe(true)
     })
 
-    test('a bot\'s row is its own session wherever it is stored; its home\'s others are counted apart', () => {
+    test('a bot\'s row is its own session in its home; one marked elsewhere stays its workspace\'s; the home\'s others are counted apart', () => {
         const list = [
-            ws('elsewhere', '/p/x', {}, [session('x1'), session('mine', { bot: 'scribe' })]),
+            ws('elsewhere', '/p/x', {}, [session('x1'), session('old', { bot: 'scribe' })]),
             ws('scribe-home', '/b/scribe/', {}, [session('h1'), session('h2')]),
             ws('other', '/b/scribe-two', {}, [session('o1')])
         ]
-        expect(botOwnSession('scribe', list)?.session.id).toBe('mine')
-        expect(botOwnSession('nobody', list)).toBeNull()
+        expect(botOwnSession(bot('scribe', '/b/scribe'), list)).toBeNull()
+        const withOwn = list.map((w) => (w.id === 'scribe-home' ? { ...w, sessions: [...w.sessions, session('mine', { bot: 'scribe' })] } : w))
+        expect(botOwnSession(bot('scribe', '/b/scribe'), withOwn)?.session.id).toBe('mine')
+        expect(botOwnSession(bot('nobody', '/b/nobody'), list)).toBeNull()
         expect(otherHomeSessions(bot('scribe', '/b/scribe'), list).map((e) => e.session.id)).toEqual(['h1', 'h2'])
         expect(otherHomeSessions(bot('nobody', '/b/nobody'), list)).toEqual([])
     })
