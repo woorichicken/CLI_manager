@@ -12,6 +12,15 @@ Work that was **seen in this repository**, with evidence, and deliberately left 
 roadmap and not a wishlist: every entry names a path and a trigger that makes it actionable.
 
 Any session may append to `## Open`
+### 다른 맥 — 그 호스트에서 도는 세션을 연 맥과 상관없이 모두 보이게 (2026-12-19 사람 요청)
+
+- **Discovered**: 맥미니(macmini-1)에 Remote hosts 「June」(`macmini-june`, runsCliManager)을 넣은 뒤 June 데몬의 셸 넷 중 하나(`event` — June 자기 세션)만 맥미니 사이드바 「June」 폴더에 떴다. 나머지 셋(리디자인 팀장 · CLI 피드백 june · 스탠드업 이름표 목업)은 다른 맥(맥북)이 연 세션이라 June 에서 「From other Macs」에 있고, 맥미니엔 안 보인다. 사람: 「가능하면 작업하던 거 전부 보였으면 좋겠는데 일단 백로그로」.
+- **Evidence**: `src/main/HostSessions.ts` `planHostSessions` 가 `t.hostOwn && !t.meta?.from` 만 띄운다 — 데몬은 다른 맥 손님에게 그 호스트 자기 pty 만 보여 준다(결정 0024 3b, T480 「원격 손님은 호스트 자기 pty 만」). 연 맥(`meta.from`)의 pty 는 그 맥 3a 몫이라 셋째 맥에는 길이 없다.
+- **Why deferred**: 셋째 맥이 남이 연 세션을 붙여 보면 같은 세션이 두 맥에 「주인 세션」으로 뜨고, 닫기·이름·resize·끝내기 권한을 누가 갖는지(연 맥 · 호스트 · 셋째 맥)를 다시 정해야 한다 — 결정 0024 고침이 먼저다.
+- **Trigger**: 맥이 셋 이상(맥북 · 맥미니 · June)인 채로 다른 맥이 연 세션을 다른 맥에서 이어 봐야 하는 일이 다시 생길 때.
+- **Fix direction**: 데몬 hello 에 새 feature(예 `all-sessions`)로 다른 맥 손님에게 `meta.from` 이 다른 맥인 pty 도 목록·attach·input 만 허용 → `HostSessions` 가 그것도 「<항목 이름>」 폴더에 읽기·입력 세션으로(닫기는 detach, kill·resize 거절 — 호스트 자기 세션과 같은 규칙), 연 맥 이름을 줄에 표지. T480·T481 에 셋째 맥 경우를 더한다.
+- **Owner**: 없음
+
 ### 원격 호스트의 「Main」 빈 셸이 사이드바 「Not in a tree」에 쌓인다 (2026-12-19 실측)
 
 - **Discovered**: 총괄 905f24a2 가 사람 요청(「not in tree 에 빈 터미널이 많다」)으로 셈 — macmini-june 4 · macmini-company 6, 전부 프롬프트만 뜬 「Main」/「Terminal」 셸. 팀장 a34daa55 가 호스트에서 닫음(`clim --on <host> close`).
